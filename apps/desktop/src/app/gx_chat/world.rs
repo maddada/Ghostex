@@ -594,7 +594,10 @@ fn settings_moved(
             .is_some_and(|quiet| Some(quiet) != state.transcript_view.quiet_view_settings)
         || settings
             .composer_row
-            .is_some_and(|row| row != state.core.composer_row))
+            .is_some_and(|row| row != state.core.composer_row)
+        || settings
+            .status_line
+            .is_some_and(|on| on == state.pickers.context.status_line_off))
     .then(|| Event::SettingsChanged(Box::new(settings.clone())))
 }
 
