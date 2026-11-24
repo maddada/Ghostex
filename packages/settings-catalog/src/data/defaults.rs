@@ -20,6 +20,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:AgentProviders 2026-09-04 DECISION:
     // User: new installs must start with Agent approvals set to Keep default. Running supported agents without approval is an explicit opt-in.
     ("agentAcceptAllEnabled", J::Bool(false)),
+    // Per-agent opt-in map (`{ "<family>": true }`) for running supported agents through Ghostex's
+    // structured ACP host (`server/src/acp/`). Off by default so CLI mode stays unchanged.
+    ("agentAcpMode", J::Obj(&[])),
     // CDXC:AgentProviders 2026-11-14 DECISION: off by default, and on only with its confirmation
     // beside it (folder_trust.rs).
     ("trustProjectFoldersAutomatically", J::Bool(false)),
@@ -594,6 +597,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // identifiers unless they explicitly enable the pane overlay.
     ("showQuickModelPickerInTerminal", J::Bool(true)),
     ("showSessionIdInTerminalPanes", J::Bool(false)),
+    // CDXC:SessionChat 2026-11-24 DECISION:
+    // User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Native Chat is the default for all new users and onboarding never offers terminal-based chat; existing users' saved `"terminal"` preferences stay respected until terminal-based chat is removed.
     ("preferredAgentInterface", J::Str("chat")),
     // No per-agent overrides: every agent follows the global Default Agent View
     // until the user picks a different view for that agent in Settings > Agents.
