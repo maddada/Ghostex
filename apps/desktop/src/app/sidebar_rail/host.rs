@@ -61,7 +61,9 @@ impl GhostexGpuiApp {
             return state;
         }
         match key {
-            "search" | "commands" | "connectPhone" | "settings" => state.available = true,
+            "search" | "findPrompts" | "commands" | "connectPhone" | "settings" => {
+                state.available = true
+            }
             "notifications" => {
                 state.available = self.titlebar_notification_bell_visible();
                 state.showing = self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Notifications);
@@ -178,6 +180,7 @@ impl GhostexGpuiApp {
         let sidebar_action = |action: &str| json!({"type": "sidebarAction", "action": action});
         match key {
             "search" => self.dispatch_native_sidebar_ui(sidebar_action("sessions"), cx),
+            "findPrompts" => self.open_gpui_find_prompts_modal(cx),
             "commands" => self
                 .dispatch_native_sidebar_ui(sidebar_action(ghostex_gx_core::COMMANDS_ACTION), cx),
             "connectPhone" => self.dispatch_native_sidebar_ui(sidebar_action("remoteSetup"), cx),

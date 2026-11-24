@@ -83,6 +83,7 @@ pub(crate) fn sidebar_rail_pins() -> Vec<String> {
 pub(crate) fn rail_item_icon(key: &str) -> &'static str {
     match key {
         "search" => "titlebar/search.svg",
+        "findPrompts" => "titlebar/file-search.svg",
         "notifications" => "titlebar/bell.svg",
         "mainHub" => "titlebar/ghostex-flower.svg",
         "agentsHub" => "titlebar/users-group.svg",

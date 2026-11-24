@@ -38,8 +38,8 @@ pub(super) const BOOST_PREVIEW: &str = "boostPreview";
 pub(super) const BOOST_MENU_WIDTH: f32 = 460.0;
 pub(super) const BOOST_PREVIEW_WIDTH: f32 = 236.0;
 /// The Boosts "Try a Boost" offers on a new chat, in order (the phone's `TRY_A_BOOST` in
-/// cards/Boosts.tsx is the same list).
-const TRY_A_BOOST: [&str; 4] = ["live-page", "chart", "compare", "computer-use"];
+/// cards/Boosts.tsx is the same list; `map` joins when the pane has room or under `+N`).
+const TRY_A_BOOST: [&str; 5] = ["live-page", "chart", "compare", "computer-use", "map"];
 /// The preview card's content height: its title, the picture, the description (up to
 /// three lines) and what a click does.
 const PREVIEW_HEIGHT: f32 = 228.0;
@@ -215,7 +215,7 @@ impl NativeChatView {
                 .when(!open, |pill| {
                     pill.tooltip(|window, cx| {
                         gpui_component::tooltip::Tooltip::new(
-                            "Boosts: the agent answers with a page, a chart, a browser run and more",
+                            "Boosts (*): ask for a Live page, chart, diagram, or browser run in one click",
                         )
                         .build(window, cx)
                     })
@@ -477,9 +477,7 @@ impl NativeChatView {
                                     .opacity(0.0)
                                     .group_hover(group.clone(), |button| button.opacity(1.0))
                                     .hover(|style| {
-                                        style
-                                            .text_color(p.foreground)
-                                            .bg(p.foreground.opacity(0.1))
+                                        style.text_color(p.foreground).bg(p.foreground.opacity(0.1))
                                     })
                                     .child(
                                         svg()
@@ -892,6 +890,137 @@ impl NativeChatView {
                         }))
                 }))
                 .children(more)
+                .into_any_element(),
+        )
+    }
+
+    /// Subtle, inline prompt-aware Boost suggestions just above the chat box when what the user is
+    /// typing matches one or two Boosts (gx-chat-core `extras/boosts.rs` `contextual_suggestions`).
+    /// Never floats over content and stays out of the way once a Boost is added or dismissed for
+    /// this draft.
+    pub(super) fn render_contextual_boost_suggestions(
+        &self,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.boost_suggestions_dismissed_draft_id.as_deref() == Some(self.draft_id.as_str()) {
+            return None;
+        }
+        let boosts = self.boosts()?;
+        let suggested_ids = boosts["suggestions"].as_array()?;
+        if suggested_ids.is_empty() {
+            return None;
+        }
+        let rows = boosts["list"].as_array()?;
+        let matched: Vec<Value> = suggested_ids
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(|id| rows.iter().find(|row| row["id"] == id).cloned())
+            .collect();
+        if matched.is_empty() {
+            return None;
+        }
+        let s = p.scale;
+        let tone = accent(p.light);
+        let draft_id = self.draft_id.clone();
+        Some(
+            div()
+                .id("contextual-boost-suggestions")
+                .role(gpui::Role::Group)
+                .aria_label("Suggested Boosts")
+                .w_full()
+                .overflow_hidden()
+                .flex()
+                .flex_nowrap()
+                .justify_start()
+                .px(px(8.0 * s))
+                .pb(px(6.0 * s))
+                .items_center()
+                .gap(px(6.0 * s))
+                .text_size(px(13.0 * s))
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .items_center()
+                        .gap(px(5.0 * s))
+                        .text_color(p.muted)
+                        .child(
+                            svg()
+                                .path("titlebar/sparkles.svg")
+                                .size(px(13.0 * s))
+                                .text_color(tone),
+                        )
+                        .child("Boost this"),
+                )
+                .children(matched.into_iter().map(|row| {
+                    let id = text(&row, "id");
+                    let description = text(&row, "description");
+                    div()
+                        .id(gpui::ElementId::Name(
+                            format!("contextual-boost-{id}").into(),
+                        ))
+                        .role(gpui::Role::Button)
+                        .aria_label(format!("Add {} Boost", text(&row, "label")))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0 * s))
+                        .px(px(9.0 * s))
+                        .py(px(3.0 * s))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .rounded_full()
+                        .border(px(s))
+                        .border_color(tone.opacity(0.35))
+                        .bg(tone.opacity(0.08))
+                        .text_color(p.foreground)
+                        .chat_cursor_pointer()
+                        .hover(|style| style.bg(tone.opacity(0.16)))
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(description.clone())
+                                .build(window, cx)
+                        })
+                        .child(
+                            svg()
+                                .path(text(&row, "iconPath"))
+                                .size(px(14.0 * s))
+                                .text_color(tone),
+                        )
+                        .child(text(&row, "label"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let draft = this.draft.clone();
+                            this.invoke(json!({"type": "toggleBoost", "id": id, "text": draft}), cx)
+                        }))
+                }))
+                .child(
+                    div()
+                        .id("contextual-boost-dismiss")
+                        .role(gpui::Role::Button)
+                        .aria_label("Dismiss Boost suggestion")
+                        .flex_shrink_0()
+                        .size(px(22.0 * s))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .chat_cursor_pointer()
+                        .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new("Dismiss for this message")
+                                .build(window, cx)
+                        })
+                        .child(
+                            svg()
+                                .path("titlebar/x.svg")
+                                .size(px(12.0 * s))
+                                .text_color(p.muted),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.boost_suggestions_dismissed_draft_id = Some(draft_id.clone());
+                            cx.notify();
+                        })),
+                )
                 .into_any_element(),
         )
     }

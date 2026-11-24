@@ -322,6 +322,8 @@ pub(crate) struct NativeChatView {
     pub(super) boost_menu_requested: bool,
     /// Where the strip's Boost pill was painted, which its menu lines up with (boosts.rs).
     pub(super) boost_pill_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Draft id for which the user dismissed inline contextual Boost suggestions (boosts.rs).
+    pub(super) boost_suggestions_dismissed_draft_id: Option<String>,
     /// The note and text boxes of the open question forms, by `<form id>:<question>`.
     pub(super) form_inputs: std::collections::HashMap<String, super::question_form::FormInput>,
     /// Transcript search (Cmd+F): the field, and the navigation it last scrolled to.
@@ -721,6 +723,7 @@ impl NativeChatView {
             boost_scroll: gpui::ScrollHandle::new(),
             boost_menu_requested: false,
             boost_pill_bounds: Default::default(),
+            boost_suggestions_dismissed_draft_id: None,
             form_inputs: Default::default(),
             search_input: None,
             search_subscription: None,
