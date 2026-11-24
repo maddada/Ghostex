@@ -269,7 +269,6 @@ pub(crate) fn record_gpui_rail_intro_answered_telemetry(layout: &'static str) {
 }
 
 /// Zero-PII onboarding milestone (`server/src/telemetry/taxonomy.rs` `ONBOARDING_STEPS`).
-#[allow(dead_code)]
 pub(crate) fn record_gpui_onboarding_step_telemetry(step: &'static str) {
     record_gpui_client_event_on_thread("onboarding.step", serde_json::json!({ "step": step }));
 }
@@ -454,7 +453,9 @@ fn sleep_before_retry(attempt: usize, deadline: Instant, advised: Option<Duratio
 }
 
 fn parse_client_event_http_response(response: &[u8]) -> Option<(u16, &str)> {
-    let split = response.windows(4).position(|window| window == b"\r\n\r\n")?;
+    let split = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")?;
     let headers = std::str::from_utf8(&response[..split]).ok()?;
     let status = headers
         .lines()
