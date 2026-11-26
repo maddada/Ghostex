@@ -6078,6 +6078,14 @@ ends a turn on those three words only in a Regular call with that switch on.
 They save the computer's settings, so the desktop and the phone talk
 with the same voice at the same speed and in the same mode. It shows
 the same "Last conversation" card with Continue, Start fresh and Forget.
+With an updated phone app, a call from the phone plays quiet waiting music while the agent
+thinks or runs a tool: it starts once the agent has been busy for 1.5 s and fades out as soon as
+the agent speaks, you talk, or the call ends. It plays in the call's own audio, so it follows the
+call to the speaker, Bluetooth or CarPlay, and never plays in Dictate or Read aloud. Its settings
+are in the phone's Settings > Voice under Calls on this phone and are kept on that phone, not on
+the computer: a Waiting music switch (on by default), its own volume from 0 to 100 % (30 % by
+default), and a choice of pieces, each with a short preview that also works while the switch is
+off. Calls from the desktop have no waiting music.
 
 The voice agent is a built-in extension, on by default; its settings are
 Settings > Voice Agent, under App in the Settings sidebar right below Dictation.
