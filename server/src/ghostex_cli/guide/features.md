@@ -6078,10 +6078,12 @@ ends a turn on those three words only in a Regular call with that switch on.
 They save the computer's settings, so the desktop and the phone talk
 with the same voice at the same speed and in the same mode. It shows
 the same "Last conversation" card with Continue, Start fresh and Forget.
-With an updated phone app, a call from the phone plays quiet waiting music while the agent
-thinks or runs a tool: it starts once the agent has been busy for 1.5 s and fades out as soon as
-the agent speaks or you talk, and stops when the call ends. It plays in the call's own audio, so it follows the
-call to the speaker, Bluetooth or CarPlay, and never plays in Dictate or Read aloud. Its settings
+With a phone app version that has waiting music (it comes with a new app version, not with an
+update of Ghostex on the computer or an over-the-air update of the app), a live voice call from
+the phone plays quiet waiting music while the agent works: once the agent has first spoken in the
+call, it starts when the agent has been thinking or running a tool for 1.5 s without a break,
+fades out as soon as the agent speaks or you talk, and stops when the call ends. It plays in the
+call's own audio and never plays in recorded-turn calls, Dictate or Read aloud. Its settings
 are in the phone's Settings > Voice under Calls on this phone and are kept on that phone, not on
 the computer: a Waiting music switch (on by default), its own volume from 0 to 100 % (30 % by
 default), and a choice of pieces, each with a short preview that also works while the switch is
