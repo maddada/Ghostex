@@ -6246,22 +6246,30 @@ can be set to Whole, Summarize or Omit; Diffs, Commands, Code, File paths and
 Long answers to Summarize or Omit. Where two settings meet, the stricter one
 wins: Omit beats Summarize, and Summarize beats Whole. With Diffs or Commands
 set to Omit, Ghostex doesn't send an approval's change or command to the voice
-provider at all: the agent says the approval's content is hidden by your
-setting, and you can still approve or deny it by voice without hearing it. Its
+provider: the agent says the approval's content is hidden by your setting.
+Where that approval can be answered by voice, you can still approve or deny it
+without hearing it; some approvals can only be answered in the terminal. Its
 choices keep only what answering them does ("Allow once", "Allow and don't ask
-again", "Deny"); one Ghostex can't tell apart is offered by its number. An
-approval whose tool doesn't say whether it runs a command or changes files is
-hidden as soon as either is set to Omit. For questions, code, file paths and
-long answers, Omit only tells the agent not to say them: the provider still
-gets the text they are in. With Questions and options set to Omit the agent
-says that a question waits and you answer by the option's number or in the
-app. When a session's agent writes a command or a diff into its own chat
-message and you have that message read to you, that text goes to the provider
-too. Whole exists only for questions and options. What the agent gets of a
-question is capped: a question card up to 600 characters of the question, 200
-of each option and 300 of an option's description; a Ghostex form or Live page
-up to 400 of a question, 300 of its detail, 200 of each option and of its
-detail, and 200 of the form's title.
+again", "Allow for this session", "Deny"; a choice that approves every request
+of the session or switches to auto mode says so); one Ghostex can't tell apart
+is offered by its number. An approval whose tool doesn't say whether it runs a
+command or changes files is hidden as soon as either is set to Omit. Notes
+from an earlier conversation are used for Continue, for recalling it and for
+the next summary only if every kind you set to Omit now was also omitted while
+they were made; otherwise they are left out, and on Continue or a recall the
+agent says so. For questions, code, file paths and long answers, Omit only
+tells the agent not to say them: the provider still gets the text they are in.
+With Questions and options set to Omit the agent says that a question waits
+and you answer by the option's number or in the app. When a session's agent
+writes a command or a diff into its own chat message, that text can still
+reach the provider: when you have that message read to you, and in a call
+about that session, which starts with its latest messages. Whole exists only
+for questions and options. A question card's fields are capped at 600
+characters of the question, 200 of each option and 300 of an option's
+description; a Ghostex form's or Live page's at 400 of a question, 300 of its
+detail, 200 of each option and of its detail, and 200 of the form's title.
+What a session waits on, as the agent lists it, can carry a question's words
+in full.
 
 It needs an API key: pick xAI Grok Voice (the default) or OpenAI GPT Realtime
 in Settings > Voice Agent, pick a voice, and paste the provider's key there
