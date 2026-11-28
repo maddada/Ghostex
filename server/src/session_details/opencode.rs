@@ -102,7 +102,7 @@ fn iso(ms: Option<i64>) -> Option<String> {
         .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
-/// `{running, finished}` background shells of OpenCode session `id`.
+/// `{running, finished, stoppable}` background shells of OpenCode session `id`.
 fn background(client: &Client, directory: &str, id: &str, messages: &[Value]) -> Option<Value> {
     let shells = client.request_in("GET", "/api/shell", directory).ok()?;
     let running: Vec<Value> = shells["data"]
@@ -165,8 +165,10 @@ fn background(client: &Client, directory: &str, id: &str, messages: &[Value]) ->
         .collect();
     finished.reverse();
     finished.truncate(FINISHED_KEPT);
+    // `stoppable` is what lets the chat offer "Stop background work" (it shows the row only when
+    // gxserver says so, packages/gx-chat-core/src/extras/background_tasks.rs).
     (!running.is_empty() || !finished.is_empty())
-        .then(|| json!({"running": running, "finished": finished}))
+        .then(|| json!({"running": running, "finished": finished, "stoppable": true}))
 }
 
 #[derive(Clone, Default)]

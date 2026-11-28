@@ -54,17 +54,30 @@ pub(crate) fn latest_activity_from_text(text: &str) -> Option<String> {
 /// The latest output line of background task `task_id`, read from the output file `path` names.
 ///
 /// CDXC:SessionDetails 2026-11-29 WHY:
-/// The path can come from the transcript (the launch's result text, which for a command that went to the background late also holds what the command printed), so it is read only when it is that task's own `…/tasks/<task id>.output` and a regular file: any other path would show the last line of a file the task never wrote, and opening a named pipe waits for a writer and never returns.
+/// The path can come from the transcript (the launch's result text, which for a command that went to the background late also holds what the command printed), so it is read only when it is that task's own `…/tasks/<task id>.output` and a regular file: any other path would show the last line of a file the task never wrote, and opening a named pipe waits for a writer and never returns. The file is opened without waiting and the check is made on the opened file, so a path swapped for a pipe between a check and the open cannot hold the read either (review of GitHub #824).
 pub(crate) fn read_task_latest_activity(path: &Path, task_id: &str) -> Option<String> {
-    if !is_task_output(path, task_id) || !std::fs::metadata(path).ok()?.is_file() {
+    if !is_task_output(path, task_id) {
         return None;
     }
     read_latest_activity_from_file(path)
 }
 
-/// Reads the latest non-empty output line from the tail of `path`, if it is an existing file.
+/// Opens `path` for reading when it is a regular file, without ever waiting on a pipe or a device.
+fn open_regular_file(path: &Path) -> Option<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let file = options.open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
+/// Reads the latest non-empty output line from the tail of `path`, if it is a regular file.
 fn read_latest_activity_from_file(path: &Path) -> Option<String> {
-    let mut file = File::open(path).ok()?;
+    let mut file = open_regular_file(path)?;
     let len = file.metadata().ok()?.len();
     if len == 0 {
         return None;
@@ -135,6 +148,30 @@ pub(crate) fn agent_stop_support(agent: Option<&str>) -> (bool, Option<String>) 
     }
 }
 
+/// What the chat is told when the only background work left is watches.
+pub(crate) const WATCHES_NOT_STOPPABLE: &str =
+    "Ghostex can't stop Claude's watches. Ask Claude to stop them.";
+
+/// Whether the chat offers "Stop background work" for `agent`'s running background `tasks`
+/// (`count` is how many the agent says are running), and why not when false.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// Review of GitHub #824. A watch (Claude's Monitor) sends what it prints straight to Claude and writes no `…/tasks/<id>.output`, so there is no process a stop can tell is its own: the stop answered "already ended" for a running watch, and Stop background work counted it as stopped. Reporting it as still running would tell the user to try again something that can never work, so stopping is not offered for watches at all: with only watches running the row says why, a watch's own row has no stop button (packages/gx-chat-core/src/extras/session_details/document.rs), and Stop background work ends the commands and leaves the watches (http.rs).
+pub(crate) fn stop_support_for_tasks(
+    agent: Option<&str>,
+    tasks: &[SessionChatBackgroundTask],
+    count: u64,
+) -> (bool, Option<String>) {
+    let (supported, reason) = agent_stop_support(agent);
+    let only_watches = !tasks.is_empty()
+        && count <= tasks.len() as u64
+        && tasks.iter().all(|task| task.kind == "monitor");
+    if supported && only_watches {
+        return (false, Some(WATCHES_NOT_STOPPABLE.to_string()));
+    }
+    (supported, reason)
+}
+
 /// The process of the session's own Claude, for a Native chat (the host's child) and a Terminal
 /// one (the agent the process scan finds below the session's zmx daemon).
 ///
@@ -175,9 +212,9 @@ fn is_task_output(path: &Path, task_id: &str) -> bool {
 /// Maps each Claude task id currently held open by a descendant of `agent_pid` to its output file.
 #[cfg(unix)]
 fn find_task_output_paths(agent_pid: i64) -> HashMap<String, PathBuf> {
-    let tree = super::background_stop::ProcessTree::read(agent_pid);
+    let tree = super::background_stop::ProcessTree::read(&[agent_pid]);
     let mut paths = HashMap::new();
-    for pid in tree.below(agent_pid, |_, _| false) {
+    for pid in tree.below(agent_pid, |_, _| true) {
         for path in crate::zmx::process_open_file_paths(pid) {
             if let Some(task_id) = super::background_stop::task_id_from_output_path(&path) {
                 paths.entry(task_id.to_string()).or_insert(path);

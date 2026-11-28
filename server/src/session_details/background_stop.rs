@@ -1,8 +1,9 @@
 //! Ending the processes of a session's background commands.
 //!
 //! CDXC:SessionDetails 2026-11-29 WHY:
-//! Review of GitHub #824. The stop used to send SIGTERM to whatever a second and third `ps` listed and answer "stopped" without looking: a command that ignores SIGTERM kept running under a row that said Stopping for good, a pid could have gone to another process between the list and the signal, and Ghostex's own processes had no protection if a command had started them (`cargo xtask start` from a background shell holds the app as its child until the start exits). Now one process list is read; every target's parent is checked against it and its start time kept; right before each signal the pid must still be that same process (the start time, since a target's parent changes to init as soon as the shell above it ends) and must not be one of Ghostex's own; SIGKILL follows for what is still there two seconds later; and the answer names the commands that ended and the ones still running.
-//! SEE-ALSO: server/src/session_details/http.rs (the answer's `stoppedCount` and `stillRunningCount`), packages/gx-chat-core/src/extras/session_details/settle.rs (what the chat says).
+//! Reviews of GitHub #824. The stop used to send SIGTERM to whatever a second and third `ps` listed and answer "stopped" without looking: a command that ignores SIGTERM kept running under a row that said Stopping for good, a pid could have gone to another process between the list and the signal, Ghostex's own processes had no protection if a command had started them (`cargo xtask start` from a background shell holds the app as its child until the start exits), and whatever the command started between the list and the signal lived on under an answer that said stopped (a shell that starts a child every 2 ms left 12 behind). So the stop works in this order. The command's shell is the process below the agent whose own output (descriptor 1 or 2) is the task's file, never one that merely has the file open (a `tail -f` of it in another command). The shell and everything below it are stopped in place (SIGSTOP) and the process list is read again until a read made after all of them had stopped shows nothing new: a stopped process starts nothing, so the set is whole. Then SIGTERM and SIGCONT, two seconds, and the same again with SIGKILL for what is left. Before every signal the pid must still be that same process (its start time, since a process's parent changes to init as soon as the shell above it ends) and none of Ghostex's own. Nothing is ever left stopped: whatever is still there at the end is resumed. The answer names the commands that ended and the ones still running, and a command counts as still running while anything it started is: a process the stop could not end, or one it would not touch because it is named like one of Ghostex's programs.
+//! What a command starts while it ends itself after SIGTERM (a `trap` that runs a cleanup) and leaves behind is not followed: its parent is gone by then, and it is the command's own way of ending.
+//! SEE-ALSO: server/src/session_details/http.rs (which commands are asked for, and the answer's `stoppedCount` and `stillRunningCount`), packages/gx-chat-core/src/extras/session_details/settle.rs (what the chat says).
 
 #![cfg_attr(not(unix), allow(unused_imports, dead_code))]
 
@@ -14,7 +15,12 @@ use std::time::{Duration, Instant};
 const TERM_GRACE: Duration = Duration::from_secs(2);
 /// How long the kernel gets to take a process away after SIGKILL.
 const KILL_GRACE: Duration = Duration::from_millis(500);
+/// How long newly found processes get to come to a stop after SIGSTOP before the list is read again.
+const STOP_GRACE: Duration = Duration::from_millis(250);
+/// How many times the list is read again for processes started before their parent had stopped.
+const FREEZE_ROUNDS: usize = 8;
 const POLL: Duration = Duration::from_millis(50);
+const STOP_POLL: Duration = Duration::from_millis(2);
 
 /// The names Ghostex's own long-running programs are started under: the server, the app and its
 /// page helpers. Every macOS helper (`Ghostex Helper (GPU)`) lives in a folder whose path's first
@@ -58,7 +64,7 @@ pub(super) fn task_id_from_output_path(path: &Path) -> Option<&str> {
     .then_some(stem)
 }
 
-/// The processes at and below one agent, from one read of the process table.
+/// The processes at and below some roots, from one read of the process table.
 #[cfg(unix)]
 pub(super) struct ProcessTree {
     /// Parent and command line by pid.
@@ -68,13 +74,11 @@ pub(super) struct ProcessTree {
 
 #[cfg(unix)]
 impl ProcessTree {
-    pub(super) fn read(root: i64) -> Self {
+    pub(super) fn read(roots: &[i64]) -> Self {
         let mut rows = HashMap::new();
         let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
-        for row in crate::zmx::process_tree_rows_below(root) {
-            if row.pid() != root {
-                children.entry(row.ppid()).or_default().push(row.pid());
-            }
+        for row in crate::zmx::process_tree_rows_below(roots) {
+            children.entry(row.ppid()).or_default().push(row.pid());
             rows.insert(row.pid(), (row.ppid(), row.command().to_string()));
         }
         Self { rows, children }
@@ -94,15 +98,15 @@ impl ProcessTree {
             .map_or("", |(_, command)| command.as_str())
     }
 
-    /// The processes below `root`, nearest first. `skip` names the ones the walk neither lists nor
-    /// goes below.
-    pub(super) fn below(&self, root: i64, skip: impl Fn(i64, &str) -> bool) -> Vec<i64> {
+    /// The processes below `root`, nearest first. `enter` says for each whether the walk lists it
+    /// and goes below it.
+    pub(super) fn below(&self, root: i64, mut enter: impl FnMut(i64, &str) -> bool) -> Vec<i64> {
         let mut found = Vec::new();
         let mut seen = HashSet::from([root]);
         let mut queue = VecDeque::from([root]);
         while let Some(pid) = queue.pop_front() {
             for child in self.children.get(&pid).into_iter().flatten() {
-                if seen.insert(*child) && !skip(*child, self.command(*child)) {
+                if seen.insert(*child) && enter(*child, self.command(*child)) {
                     found.push(*child);
                     queue.push_back(*child);
                 }
@@ -112,19 +116,42 @@ impl ProcessTree {
     }
 }
 
-/// Ghostex's own processes, which a stop never signals and never looks below: this gxserver and
-/// the app that started it by pid, and any gxserver, Ghostex app, page helper or zmx daemon by the
-/// name it was started under, wherever it sits. Everything below one of them (every other
-/// session's agent, when the app itself hangs under a command) is left alone with it.
+/// What a process is to a stop.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// Any other program: the stop ends it.
+    Ordinary,
+    /// This gxserver, the app that started it, or a program of the installed app this gxserver
+    /// runs from: never signalled, never looked below, and no part of any command.
+    Ghostex,
+    /// Named like one of Ghostex's programs but not from this install (a development build a
+    /// command runs, or a program that took the name): never signalled either, since a name is
+    /// all there is to go by, but the command that started it counts as still running.
+    Lookalike,
+}
+
+/// Tells Ghostex's own processes from a command's.
 ///
 /// CDXC:SessionDetails 2026-11-29 WHY:
-/// The program is told by the first word of its command line, not by its executable file: `ghostex` is a link to the gxserver file (CDXC:Release 2026-10-23 in server/src/main.rs), so by file every `ghostex web` a command runs would read as gxserver and never be stopped.
+/// The program is told by the first word of its command line, not by its executable file: `ghostex` is a link to the gxserver file (CDXC:Release 2026-10-23 in server/src/main.rs), so by file every `ghostex web` a command runs would read as gxserver and never be stopped. A process named like Ghostex's but outside this install is left alone all the same and reported: answering "stopped" while a development gxserver a command started lives on was the dishonest half of the first version.
 #[cfg(unix)]
 struct GhostexProcesses {
     own: i64,
     parent: i64,
     /// The installed app's folder (`/opt/ghostex`, `Ghostex.app`) when this gxserver runs from one.
     app_root: Option<String>,
+}
+
+#[cfg(unix)]
+fn program_name(command: &str) -> &str {
+    command
+        .split_whitespace()
+        .next()
+        .map(Path::new)
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
 }
 
 #[cfg(unix)]
@@ -153,37 +180,47 @@ impl GhostexProcesses {
         }
     }
 
-    fn includes(&self, pid: i64, command: &str) -> bool {
+    fn standing(&self, pid: i64, command: &str) -> Standing {
         if pid <= 1 || pid == self.own || pid == self.parent {
-            return true;
+            return Standing::Ghostex;
         }
-        if crate::zmx::process_identity::zmx_daemon_session_name(command).is_some() {
-            return true;
+        let daemon = crate::zmx::process_identity::zmx_daemon_session_name(command).is_some();
+        // Started from inside the installed app: the path after the app's folder names the
+        // program, also when the folder's own path holds a space.
+        if let Some(inside) = self
+            .app_root
+            .as_deref()
+            .and_then(|root| command.strip_prefix(root))
+            .filter(|rest| rest.starts_with('/'))
+        {
+            return if !daemon && GHOSTEX_TOOLS.contains(&program_name(inside)) {
+                Standing::Ordinary
+            } else {
+                Standing::Ghostex
+            };
         }
-        let name = command
-            .split_whitespace()
-            .next()
-            .map(Path::new)
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        if GHOSTEX_PROGRAMS.contains(&name) {
-            return true;
+        if daemon || GHOSTEX_PROGRAMS.contains(&program_name(command)) {
+            Standing::Lookalike
+        } else {
+            Standing::Ordinary
         }
-        // Anything else started from inside the installed app, its command-line tools aside.
-        !GHOSTEX_TOOLS.contains(&name)
-            && self
-                .app_root
-                .as_deref()
-                .and_then(|root| command.strip_prefix(root))
-                .is_some_and(|rest| rest.starts_with('/'))
     }
 }
 
-/// `pid`'s parent and a value that stays the same for as long as `pid` is the same process (its
-/// start time); `None` once it is gone or only a zombie is left.
+/// What the kernel says about a process right now.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+struct Facts {
+    parent: i64,
+    /// Stays the same for as long as the pid is the same process (its start time).
+    start: (u64, u64),
+    /// Stopped by SIGSTOP: it runs nothing and starts nothing until SIGCONT.
+    stopped: bool,
+}
+
+/// `None` once `pid` is gone or only a zombie is left.
 #[cfg(target_os = "linux")]
-fn parent_and_start(pid: i64) -> Option<(i64, (u64, u64))> {
+fn facts(pid: i64) -> Option<Facts> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // comm can hold spaces and parentheses; the state is the first field after the last `)`.
     let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
@@ -191,16 +228,26 @@ fn parent_and_start(pid: i64) -> Option<(i64, (u64, u64))> {
     let parent = fields.next()?.parse::<i64>().ok()?;
     // Field 22, the start time in clock ticks since boot: 17 more fields after the parent.
     let start = fields.nth(17)?.parse::<u64>().ok()?;
-    (!matches!(state, "Z" | "X")).then_some((parent, (start, 0)))
+    (!matches!(state, "Z" | "X")).then_some(Facts {
+        parent,
+        start: (start, 0),
+        stopped: matches!(state, "T" | "t"),
+    })
 }
 
 #[cfg(target_os = "macos")]
-fn parent_and_start(pid: i64) -> Option<(i64, (u64, u64))> {
-    crate::zmx::process_table_macos::process_parent_and_start(pid)
+fn facts(pid: i64) -> Option<Facts> {
+    let (parent, start, stopped) =
+        crate::zmx::process_table_macos::process_parent_start_stopped(pid)?;
+    Some(Facts {
+        parent,
+        start,
+        stopped,
+    })
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn parent_and_start(_pid: i64) -> Option<(i64, (u64, u64))> {
+fn facts(_pid: i64) -> Option<Facts> {
     None
 }
 
@@ -228,18 +275,29 @@ fn command_now(_pid: i64) -> Option<String> {
     None
 }
 
-/// One process to end: the pid and the start time that proves it is still that process.
+/// One process of a command: the pid, the start time that proves it is still that process, and
+/// the command's shell it was found under (`holder`).
 #[cfg(unix)]
 #[derive(Clone, Copy)]
 struct Target {
     pid: i64,
     start: (u64, u64),
+    holder: i64,
 }
 
 #[cfg(unix)]
 impl Target {
+    fn facts(self) -> Option<Facts> {
+        facts(self.pid).filter(|facts| facts.start == self.start)
+    }
+
     fn alive(self) -> bool {
-        parent_and_start(self.pid).is_some_and(|(_, start)| start == self.start)
+        self.facts().is_some()
+    }
+
+    /// Alive and not stopped yet.
+    fn running(self) -> bool {
+        self.facts().is_some_and(|facts| !facts.stopped)
     }
 
     /// Sends `signal` when the pid is still this process and still none of Ghostex's own.
@@ -252,96 +310,257 @@ impl Target {
         }
         // A shell may have replaced itself (`exec`) with one of Ghostex's programs since the list.
         match command_now(self.pid) {
-            Some(command) if !ghostex.includes(self.pid, &command) => unsafe {
+            Some(command) if ghostex.standing(self.pid, &command) == Standing::Ordinary => unsafe {
                 libc::kill(pid, signal);
             },
             _ => {}
         }
     }
+
+    /// Lets the process run again. SIGCONT does nothing to a process that is not stopped, so this
+    /// one signal asks nothing about what the process is: nothing a stop touched stays stopped.
+    fn resume(self) {
+        if let Ok(pid) = i32::try_from(self.pid) {
+            if pid > 1 && self.alive() {
+                unsafe {
+                    libc::kill(pid, libc::SIGCONT);
+                }
+            }
+        }
+    }
+}
+
+/// Every process a stop has stopped in place, resumed when the stop is over however it ends.
+#[cfg(unix)]
+#[derive(Default)]
+struct Frozen {
+    targets: Vec<Target>,
+    /// Processes found below a command that the stop does not touch for their name, with the
+    /// start time that tells whether each is still there.
+    lookalikes: Vec<Target>,
 }
 
 #[cfg(unix)]
-fn wait_until_gone(targets: &[Target], grace: Duration) -> Vec<Target> {
-    let deadline = Instant::now() + grace;
-    loop {
-        let left: Vec<Target> = targets
-            .iter()
-            .copied()
-            .filter(|target| target.alive())
-            .collect();
-        if left.is_empty() || Instant::now() >= deadline {
-            return left;
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        self.resume_all();
+    }
+}
+
+#[cfg(unix)]
+impl Frozen {
+    fn knows(&self, pid: i64) -> bool {
+        self.targets.iter().any(|target| target.pid == pid)
+    }
+
+    /// Stops `seeds` in place, then everything below every process it holds that is still there,
+    /// reading the process list again until a read made after all of them had stopped shows
+    /// nothing new.
+    fn freeze(&mut self, seeds: Vec<Target>, ghostex: &GhostexProcesses) {
+        let mut fresh = seeds;
+        for _ in 0..FREEZE_ROUNDS {
+            for target in &fresh {
+                target.signal(libc::SIGSTOP, ghostex);
+            }
+            for target in fresh.drain(..) {
+                if !self.knows(target.pid) {
+                    self.targets.push(target);
+                }
+            }
+            let deadline = Instant::now() + STOP_GRACE;
+            while self.targets.iter().any(|target| target.running()) && Instant::now() < deadline {
+                std::thread::sleep(STOP_POLL);
+            }
+            let live: Vec<Target> = self
+                .targets
+                .iter()
+                .copied()
+                .filter(|target| target.alive())
+                .collect();
+            let roots: Vec<i64> = live.iter().map(|target| target.pid).collect();
+            let tree = ProcessTree::read(&roots);
+            for above in live {
+                let mut lookalikes = Vec::new();
+                let below = tree.below(above.pid, |pid, command| {
+                    match ghostex.standing(pid, command) {
+                        Standing::Ordinary => true,
+                        Standing::Ghostex => false,
+                        Standing::Lookalike => {
+                            lookalikes.push(pid);
+                            false
+                        }
+                    }
+                });
+                for pid in below {
+                    if self.knows(pid) || fresh.iter().any(|target| target.pid == pid) {
+                        continue;
+                    }
+                    // Still the process the list saw: the same parent, read with its start time.
+                    if let Some(facts) =
+                        facts(pid).filter(|facts| tree.parent(pid) == Some(facts.parent))
+                    {
+                        fresh.push(Target {
+                            pid,
+                            start: facts.start,
+                            holder: above.holder,
+                        });
+                    }
+                }
+                for pid in lookalikes {
+                    if self.lookalikes.iter().any(|known| known.pid == pid) {
+                        continue;
+                    }
+                    if let Some(facts) = facts(pid) {
+                        self.lookalikes.push(Target {
+                            pid,
+                            start: facts.start,
+                            holder: above.holder,
+                        });
+                    }
+                }
+            }
+            if fresh.is_empty() {
+                return;
+            }
         }
-        std::thread::sleep(POLL);
+        // Still finding more after every round: they are ended with the rest, not stopped first.
+        for target in fresh {
+            if !self.knows(target.pid) {
+                self.targets.push(target);
+            }
+        }
+    }
+
+    fn signal_all(&self, signal: libc::c_int, ghostex: &GhostexProcesses) {
+        for target in &self.targets {
+            target.signal(signal, ghostex);
+        }
+    }
+
+    fn resume_all(&self) {
+        for target in &self.targets {
+            target.resume();
+        }
+    }
+
+    /// Waits until every process is gone or `grace` is over.
+    fn wait_until_gone(&self, grace: Duration) -> Vec<Target> {
+        let deadline = Instant::now() + grace;
+        loop {
+            let left: Vec<Target> = self
+                .targets
+                .iter()
+                .copied()
+                .filter(|target| target.alive())
+                .collect();
+            if left.is_empty() || Instant::now() >= deadline {
+                return left;
+            }
+            std::thread::sleep(POLL);
+        }
     }
 }
 
 /// Ends the background commands `wanted` (Claude task ids) running under `agent_pid`: each shell
-/// that holds a wanted `…/tasks/<id>.output` open and everything it started. `Ok(None)` when no
-/// process holds one, which is a command that already ended.
+/// whose own output is a wanted `…/tasks/<id>.output` and everything it started. `Ok(None)` when
+/// no process writes to one, which is a command that already ended.
 #[cfg(unix)]
 pub(super) fn stop_background_tasks(
     agent_pid: i64,
     wanted: &HashSet<String>,
 ) -> Result<Option<StopOutcome>, String> {
     let ghostex = GhostexProcesses::new();
-    let tree = ProcessTree::read(agent_pid);
+    let tree = ProcessTree::read(&[agent_pid]);
     if !tree.contains(agent_pid) {
         return Err("The session's agent isn't running.".to_string());
     }
-    let skip = |pid: i64, command: &str| ghostex.includes(pid, command);
-    let mut holders: Vec<(String, i64)> = Vec::new();
-    for pid in tree.below(agent_pid, skip) {
-        for path in crate::zmx::process_open_file_paths(pid) {
+    let task_of = |pid: i64| -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for path in crate::zmx::process_identity::process_output_file_paths(pid) {
             if let Some(id) = task_id_from_output_path(&path).filter(|id| wanted.contains(*id)) {
-                if !holders
-                    .iter()
-                    .any(|(known, holder)| known == id && *holder == pid)
-                {
-                    holders.push((id.to_string(), pid));
+                if !ids.iter().any(|known| known == id) {
+                    ids.push(id.to_string());
                 }
             }
         }
+        ids
+    };
+    // The commands' shells, by task id, and the commands whose shell the stop does not touch.
+    let mut holders: Vec<(String, i64)> = Vec::new();
+    let mut untouched: Vec<String> = Vec::new();
+    let mut lookalikes: Vec<i64> = Vec::new();
+    let below_agent = tree.below(agent_pid, |pid, command| {
+        match ghostex.standing(pid, command) {
+            Standing::Ordinary => true,
+            Standing::Ghostex => false,
+            Standing::Lookalike => {
+                lookalikes.push(pid);
+                false
+            }
+        }
+    });
+    for pid in below_agent {
+        holders.extend(task_of(pid).into_iter().map(|id| (id, pid)));
     }
-    if holders.is_empty() {
+    for pid in lookalikes {
+        untouched.extend(task_of(pid));
+    }
+    if holders.is_empty() && untouched.is_empty() {
         return Ok(None);
     }
-    // The shell first so it cannot start anything new, then everything it started.
-    let mut targets: Vec<Target> = Vec::new();
-    let mut by_task: Vec<(String, Vec<i64>)> = Vec::new();
-    for (id, holder) in holders {
-        let mut pids = vec![holder];
-        pids.extend(tree.below(holder, skip));
-        for pid in &pids {
-            if targets.iter().any(|target| target.pid == *pid) {
-                continue;
-            }
-            // Still the process the list saw: the same parent, read with its start time.
-            if let Some((parent, start)) = parent_and_start(*pid) {
-                if tree.parent(*pid) == Some(parent) {
-                    targets.push(Target { pid: *pid, start });
-                }
-            }
+    let mut seeds: Vec<Target> = Vec::new();
+    for (_, holder) in &holders {
+        if seeds.iter().any(|target| target.pid == *holder) {
+            continue;
         }
-        match by_task.iter_mut().find(|(known, _)| *known == id) {
-            Some((_, known)) => known.extend(pids),
-            None => by_task.push((id, pids)),
+        // Still the process the list saw: the same parent, read with its start time.
+        if let Some(facts) =
+            facts(*holder).filter(|facts| tree.parent(*holder) == Some(facts.parent))
+        {
+            seeds.push(Target {
+                pid: *holder,
+                start: facts.start,
+                holder: *holder,
+            });
         }
     }
-    for target in &targets {
-        target.signal(libc::SIGTERM, &ghostex);
+    let mut frozen = Frozen::default();
+    frozen.freeze(seeds, &ghostex);
+    // SIGTERM waits on a stopped process until SIGCONT lets it run.
+    frozen.signal_all(libc::SIGTERM, &ghostex);
+    frozen.resume_all();
+    let left = frozen.wait_until_gone(TERM_GRACE);
+    if !left.is_empty() {
+        // What is left may have started more in those two seconds.
+        frozen.freeze(left, &ghostex);
+        frozen.signal_all(libc::SIGKILL, &ghostex);
     }
-    let left = wait_until_gone(&targets, TERM_GRACE);
-    for target in &left {
-        target.signal(libc::SIGKILL, &ghostex);
-    }
-    let left = wait_until_gone(&left, KILL_GRACE);
+    let mut left = frozen.wait_until_gone(KILL_GRACE);
+    left.extend(
+        frozen
+            .lookalikes
+            .iter()
+            .copied()
+            .filter(|target| target.alive()),
+    );
     let mut outcome = StopOutcome::default();
-    for (id, pids) in by_task {
-        if left.iter().any(|target| pids.contains(&target.pid)) {
-            outcome.still_running.push(id);
+    let mut ids: Vec<&String> = Vec::new();
+    for id in holders.iter().map(|(id, _)| id).chain(&untouched) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    for id in ids {
+        let still_running = untouched.contains(id)
+            || left.iter().any(|target| {
+                holders
+                    .iter()
+                    .any(|(known, holder)| known == id && *holder == target.holder)
+            });
+        if still_running {
+            outcome.still_running.push(id.clone());
         } else {
-            outcome.stopped.push(id);
+            outcome.stopped.push(id.clone());
         }
     }
     Ok(Some(outcome))

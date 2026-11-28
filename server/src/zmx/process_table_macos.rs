@@ -269,17 +269,20 @@ pub(crate) fn process_start_time(pid: i64) -> Option<(u64, u64)> {
     bsd_info(pid).map(|info| (info.pbi_start_tvsec, info.pbi_start_tvusec))
 }
 
-/// `pid`'s parent and when it started (seconds, microseconds), read together from one kernel
-/// record; `None` once it is gone or only a zombie is left. A pid with the same start time is the
-/// same process, which is what a caller about to signal it checks (session_details/background_stop.rs).
-pub(crate) fn process_parent_and_start(pid: i64) -> Option<(i64, (u64, u64))> {
-    // `SZOMB` in <sys/proc.h>.
+/// `pid`'s parent, when it started (seconds, microseconds) and whether it is stopped (SIGSTOP),
+/// read together from one kernel record; `None` once it is gone or only a zombie is left. A pid
+/// with the same start time is the same process, which is what a caller about to signal it checks
+/// (session_details/background_stop.rs).
+pub(crate) fn process_parent_start_stopped(pid: i64) -> Option<(i64, (u64, u64), bool)> {
+    // `SSTOP` and `SZOMB` in <sys/proc.h>.
+    const STOPPED: u32 = 4;
     const ZOMBIE: u32 = 5;
     let pid = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
     let info = bsd_info(pid)?;
     (info.pbi_status != ZOMBIE).then_some((
         i64::from(info.pbi_ppid),
         (info.pbi_start_tvsec, info.pbi_start_tvusec),
+        info.pbi_status == STOPPED,
     ))
 }
 

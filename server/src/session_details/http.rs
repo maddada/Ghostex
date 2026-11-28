@@ -493,9 +493,10 @@ fn read_claude_sections(
 
 /// `/api/stopSessionBackgroundTask`: ends one background command (`taskId`), or all background
 /// work (`all: true`), of a Claude or OpenCode session. It answers once the commands are gone or
-/// could not be ended, with `stoppedCount` and `stillRunningCount`. Agents with no safe external stop
-/// mechanism (Codex, Grok, Pi, OMP, Antigravity, Cursor, Hermes, Empryo, Gemini, Copilot, etc.)
-/// do nothing and return an `unsupported` error explaining why.
+/// could not be ended, with `stoppedCount` and `stillRunningCount`. For Claude only a command the
+/// chat lists as background work is ended, and never a watch, which Ghostex cannot stop. Agents
+/// with no safe external stop mechanism (Codex, Grok, Pi, OMP, Antigravity, Cursor, Hermes,
+/// Empryo, Gemini, Copilot, etc.) do nothing and return an `unsupported` error explaining why.
 pub(crate) async fn handle_stop_session_background_task_http(
     state: &AppState,
     endpoint_path: String,
@@ -581,16 +582,33 @@ pub(crate) async fn handle_stop_session_background_task_http(
                 &session,
             )
             .ok_or_else(|| "The session's agent isn't running.".to_string())?;
-            // Stop all ends what the chat lists as background work, never the command Claude is
-            // running in the turn right now (CDXC:SessionDetails 2026-11-29 in background_stop.rs).
-            let wanted: std::collections::HashSet<String> = if stop_all {
+            // Only what the chat lists as background work is ever asked for, by Stop background
+            // work and by one command's own stop: the command Claude is running in the turn right
+            // now writes to a `…/tasks/<id>.output` too, and a caller that named its id would end
+            // it. Watches are not asked for at all (CDXC:SessionDetails 2026-11-29 in background.rs).
+            let listed =
                 crate::session_chat_claude_fleet::read_claude_background_tasks(&session, u64::MAX)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|task| task.id)
-                    .collect()
+                    .unwrap_or_default();
+            let wanted: std::collections::HashSet<String> = if stop_all {
+                let commands: std::collections::HashSet<String> = listed
+                    .iter()
+                    .filter(|task| task.kind != "monitor")
+                    .map(|task| task.id.clone())
+                    .collect();
+                if commands.is_empty() && !listed.is_empty() {
+                    return Err(super::background::WATCHES_NOT_STOPPABLE.to_string());
+                }
+                commands
             } else {
-                std::iter::once(task_id).collect()
+                match listed.iter().find(|task| task.id == task_id) {
+                    Some(task) if task.kind == "monitor" => {
+                        return Err(
+                            "Ghostex can't stop a watch. Ask Claude to stop it.".to_string()
+                        );
+                    }
+                    Some(_) => std::iter::once(task_id).collect(),
+                    None => return Err("That command has already ended.".to_string()),
+                }
             };
             super::background_stop::stop_background_tasks(agent_pid, &wanted)
         })

@@ -3495,7 +3495,9 @@ line, time and a stop button, then the finished ones; clicking the chat's
 Background pill opens the panel at this card or, without the panel or on the
 phone, opens the Background menu with each task's latest activity line and a
 Stop background work row for agents that support stopping background tasks, and
-the pill hides while the panel shows); and Agent
+the pill hides while the panel shows; Stop background work ends every running
+command and says so when one is still running, and a watch Claude set up, the
+rows that read Watching, has no stop button: ask Claude to stop it); and Agent
 (the agent's other settings). Limits holds Plan limits (each limit with when it
 resets), Cost and time and Cache, each showing every row the agent reports, and
 a Customize session details button, which picks what the Chat Status Line pins. A card's title folds

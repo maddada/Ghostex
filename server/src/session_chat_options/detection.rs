@@ -990,7 +990,7 @@ pub fn detect_session_chat_terminal_state(
                 if !tasks.is_empty() {
                     let count = tasks.len() as u64;
                     let (stoppable, stop_unsupported_reason) =
-                        crate::session_details::agent_stop_support(Some(family));
+                        crate::session_details::stop_support_for_tasks(Some(family), &tasks, count);
                     let unit = if count == 1 { "shell" } else { "shells" };
                     activity = Some(
                         crate::session_chat_terminal_activity::SessionChatTerminalActivity {
@@ -1589,10 +1589,6 @@ pub fn detect_session_chat_terminal_state(
         .and_then(|activity| activity.background.as_mut())
         .filter(|_| agent == Some(SessionChatOptionAgent::Claude))
     {
-        let (stoppable, stop_unsupported_reason) =
-            crate::session_details::agent_stop_support(Some("claude"));
-        work.stoppable = Some(stoppable);
-        work.stop_unsupported_reason = stop_unsupported_reason;
         if let Some(session) = repository
             .get_session(project_id, session_id)
             .ok()
@@ -1615,6 +1611,10 @@ pub fn detect_session_chat_terminal_state(
                 );
             }
         }
+        let (stoppable, stop_unsupported_reason) =
+            crate::session_details::stop_support_for_tasks(Some("claude"), &work.tasks, work.count);
+        work.stoppable = Some(stoppable);
+        work.stop_unsupported_reason = stop_unsupported_reason;
     }
     if activity.is_none() && agent == Some(SessionChatOptionAgent::Codex) {
         if let Some(session) = repository
@@ -1627,7 +1627,7 @@ pub fn detect_session_chat_terminal_state(
             if !tasks.is_empty() {
                 let count = tasks.len() as u64;
                 let (stoppable, stop_unsupported_reason) =
-                    crate::session_details::agent_stop_support(Some("codex"));
+                    crate::session_details::stop_support_for_tasks(Some("codex"), &tasks, count);
                 let unit = if count == 1 { "shell" } else { "shells" };
                 activity = Some(
                     crate::session_chat_terminal_activity::SessionChatTerminalActivity {
