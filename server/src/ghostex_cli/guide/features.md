@@ -1504,7 +1504,7 @@ where they are while you open, change and close views.
   Links and Side Chat in the chat box), then the place's own rows (Snooze and
   Park in the sidebar; the chat box's folded controls, View and Stop Reading in
   a chat), then Coordinator, Mark Thread Done, Copy and Tag As. **More** holds
-  Sleep, Fork, Full Reload, Switch Account, Delayed Send and Note, then Close
+  Sleep, Fork, Bring Back to Parent, Full Reload, Switch Account, Delayed Send and Note, then Close
   After Done, Handoff / Export, Link to, Branches, Make Coordinator and
   Postpone By, then the place's rarer rows (Move to Group, Sleep Below and
   Close Below in the sidebar; Stash Prompt, Skills, Context window and Options
@@ -1815,13 +1815,19 @@ Fork from here, in the ⋯ menu under one of your messages or under the agent's
 last reply of a turn (a long press on the message on the phone), makes the
 same kind of fork, but its conversation ends at that message: everything after
 it is left out, and the original session carries on untouched. It works for
-Claude Code sessions; other agents fork only the whole conversation. From a
+every agent: Claude Code cuts its own history at that message, and every other
+agent starts a new chat of the same agent in the same folder seeded with the
+recent prompts and replies up to that message, linked in Branches. From a
 terminal: `ghostex fork-session <selector> --message-id <id>`, with the id
 `ghostex read-session-chat <selector> --json` shows for the message.
-Once a conversation has forks, a small branch button in the chat's top right
-lists every session that shares the earlier history, including the thread you
-forked away from, and switches to the one you pick; a stopped branch is resumed
-when you open it.
+Once a conversation has forks, **Branches** (in the chat box's ⋯ menu) lists
+every session that shares the earlier history, including the thread you forked
+away from, and switches to the one you pick; a stopped branch is resumed when
+you open it. On a forked session, **Bring back to parent** in Branches (or
+**Bring Back to Parent** in the session's **More** menu) sends only the fork's
+new turns back into the parent conversation, waking a stopped parent first, and
+repeats send only turns added since the last Bring back:
+`ghostex bring-back-fork <selector> --json`.
 
 - Sleeping frees RAM; Auto Sleep does it for Terminal-based agent chats after idle minutes
   (Native chats manage themselves, see below). Auto Sleep runs
