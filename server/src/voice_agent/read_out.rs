@@ -2,13 +2,13 @@
 //! paths, long answers), the lines they add to the call's instructions, and the content-free
 //! texts that stand in for an approval whose diff or command the user chose to leave out.
 //!
-//! CDXC:VoiceMode 2026-11-28 DECISION:
-//! User: the read-out is configurable, with today's behaviour as the default: diffs, commands, code and paths are summarized, and only questions and options are read whole. Diffs, commands, code, paths and long answers offer "summarize" or "omit"; questions and options offer "whole", "summarize" or "omit", where "whole" is the whole question and every option in plain words, with code, paths, commands, URLs and ids inside them still summarized. The existing caps stay. Where two settings meet, the stricter one wins for what is spoken (omit, then summarize, then whole). An approval's diff or command reaches the voice provider only while its setting is not "omit", and such an approval can still be answered by voice, unheard, after the agent says its content is hidden. Nothing new goes to the provider.
+//! CDXC:VoiceMode 2026-11-28 WHY: the read-out is configurable, with today's behaviour as the default: diffs, commands, code and paths are summarized, and only questions and options are read whole. Diffs, commands, code, paths and long answers offer "summarize" or "omit"; questions and options offer "whole", "summarize" or "omit", where "whole" is the whole question and every option in plain words, with code, paths, commands, URLs and ids inside them still summarized, because the instructions in prompt.rs never have those read aloud. The existing caps stay. Where two settings meet, the stricter one wins for what is spoken (omit, then summarize, then whole). An approval's diff or command reaches the voice provider only while its setting is not "omit", and such an approval can still be answered by voice, unheard, where it can be answered by voice at all, after the agent says its content is hidden. Nothing new goes to the provider.
 //!
 //! CDXC:VoiceMode 2026-11-28 WHY: gxserver can only withhold what it can tell apart: an approval's structured title, detail and rows. Code, paths, long answers and questions arrive inside free text (a session's own messages, a question's words), so for them "omit" is a line in the model's instructions only, and the provider still receives that text. An approval whose kind is unknown (a tool name or screen prompt that names neither a command nor a change) is hidden when either diffs or commands is "omit", since its content can be either.
 //!
 //! CDXC:VoiceMode 2026-11-28 WHY: with every setting at its default the instructions gain nothing (`instructions` is empty), so a computer with no saved setting, and an older phone that never sends one, get exactly what calls got before these settings.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::paths::GxserverPaths;
@@ -143,13 +143,27 @@ impl ReadOut {
 
     /// Whether an approval with `content` is kept from the provider.
     pub(super) fn hides(self, content: Content) -> bool {
-        let diffs = self.levels[DIFFS] == Level::Omit;
-        let commands = self.levels[COMMANDS] == Level::Omit;
+        let omitted = self.omitted();
         match content {
-            Content::Command => commands,
-            Content::Change => diffs,
-            Content::Unknown => diffs || commands,
+            Content::Command => omitted.commands,
+            Content::Change => omitted.diffs,
+            Content::Unknown => omitted.diffs || omitted.commands,
         }
+    }
+
+    /// Which of diffs and commands are kept from the provider.
+    pub(super) fn omitted(self) -> Omitted {
+        Omitted {
+            diffs: self.levels[DIFFS] == Level::Omit,
+            commands: self.levels[COMMANDS] == Level::Omit,
+        }
+    }
+
+    /// Whether notes of an earlier call, made while `made` held, may go to the provider now: each
+    /// kind kept from it now must have been kept from it then too.
+    pub(super) fn allows_notes(self, made: Omitted) -> bool {
+        let now = self.omitted();
+        (!now.diffs || made.diffs) && (!now.commands || made.commands)
     }
 
     /// The `## Read-out settings` section of the call's instructions; empty while every setting
@@ -187,6 +201,24 @@ impl ReadOut {
             "\n\n## Read-out settings\nThe user chose how much you read out. These lines narrow the rules above; where several apply, follow the stricter one (leaving out beats summarizing, and summarizing beats reading whole).\n{}",
             lines.join("\n")
         )
+    }
+}
+
+/// Which of diffs and commands were kept from the provider for a whole call, recorded with its
+/// notes (`readOutOmitted` in memory.rs). Notes recorded before these settings read as neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Omitted {
+    pub(super) diffs: bool,
+    pub(super) commands: bool,
+}
+
+impl Omitted {
+    /// What was kept from the provider for both stretches of a call.
+    pub(super) fn and(self, other: Self) -> Self {
+        Self {
+            diffs: self.diffs && other.diffs,
+            commands: self.commands && other.commands,
+        }
     }
 }
 
@@ -308,7 +340,9 @@ pub(super) fn tool_content(tool: &str) -> Content {
 /// The approval a terminal notice asks for, or `None` when it asks something else (resuming,
 /// switching a model, trusting a folder): the permission prompts the screen readers turn into
 /// `permissionPrompt` notices (Claude, Copilot, Antigravity, Grok, OMP; `notice_from_picker` in
-/// session_chat_notice/classify.rs) and OMP's tool approval left to its terminal.
+/// session_chat_notice/classify.rs), OMP's tool approval left to its terminal, Cursor's command
+/// approval (session_chat_cursor_decision.rs) and Codex's approval dialogs, told apart by their
+/// heading (`codex_approval_heading` in session_chat_codex_dialog.rs).
 pub(super) fn notice_approval(notice: &Value) -> Option<Approval> {
     let text = |key: &str| {
         notice
@@ -317,16 +351,32 @@ pub(super) fn notice_approval(notice: &Value) -> Option<Approval> {
             .map(str::trim)
             .unwrap_or_default()
     };
+    let (kind, title) = (text("kind"), text("title"));
     let command = !text("approvalCommand").is_empty();
     let request = notice
         .get("permissionRequest")
         .filter(|request| request.is_object());
-    let approval = text("kind")
-        == crate::session_chat_notice::SESSION_CHAT_NOTICE_PERMISSION_PROMPT
-        || (text("kind") == crate::session_chat_notice::SESSION_CHAT_NOTICE_OMP_INPUT_BLOCKED
-            && text("title") == crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE)
+    let screen_content = if kind
+        == crate::session_chat_notice::SESSION_CHAT_NOTICE_CURSOR_INPUT_BLOCKED
+        && title == crate::session_chat_cursor_decision::CURSOR_COMMAND_APPROVAL_TITLE
+    {
+        Some(Content::Command)
+    } else if kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_CODEX_INPUT_BLOCKED {
+        use crate::session_chat_codex_dialog::{codex_approval_heading, CodexApproval};
+        codex_approval_heading(title).map(|approval| match approval {
+            CodexApproval::Command => Content::Command,
+            CodexApproval::Edits => Content::Change,
+            CodexApproval::Other => Content::Unknown,
+        })
+    } else {
+        None
+    };
+    let approval = kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_PERMISSION_PROMPT
+        || (kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_OMP_INPUT_BLOCKED
+            && title == crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE)
         || command
-        || request.is_some();
+        || request.is_some()
+        || screen_content.is_some();
     if !approval {
         return None;
     }
@@ -340,7 +390,7 @@ pub(super) fn notice_approval(notice: &Value) -> Option<Approval> {
     let content = if command {
         Content::Command
     } else {
-        tool_content(source_tool)
+        screen_content.unwrap_or_else(|| tool_content(source_tool))
     };
     Some(Approval {
         tool: String::new(),
@@ -363,12 +413,16 @@ const REST_HIDDEN: &str = " (rest hidden by your read-out setting)";
 /// is read the way Ghostex already reads these rows: an approving row starts with Yes, Allow or
 /// Approve (the Autopilot's `approving_row`, server/src/server/autopilot_answers.rs) or is OMP's
 /// "Always Approve" (session_chat_omp_blocking.rs); it is remembered when it says "don't ask",
-/// "always" or "remember" (`approving_row` again) or switches to auto mode (Claude's "Yes, and
-/// switch to auto mode", session_chat_resume_prompt.rs), and lasts the session when it says "this
+/// "always" or "remember" (`approving_row` again), and lasts the session when it says "this
 /// session" or "this conversation" (Claude's "allow all edits during this session", Antigravity's
 /// "always allow in this conversation"); a denying row starts with No, Deny or Reject (the
-/// Autopilot's denying row). Any other row ("Never allow: …", an unknown picker) becomes its
-/// number only, since inventing an effect for it could approve what the user meant to refuse.
+/// Autopilot's denying row). A row that turns on a mode for every later request names that reach,
+/// so it never sounds like remembering one kind of approval: Grok's always-approve mode ("Yes, and
+/// don't ask again for anything (always-approve mode)", which approves the rest of the session,
+/// session_chat_grok_permission.rs) and Claude's auto mode ("Yes, and switch to auto mode", which
+/// then handles the prompts, session_chat_resume_prompt.rs). Any other row ("Never allow: …", an
+/// unknown picker) becomes its number only, since inventing an effect for it could approve what
+/// the user meant to refuse.
 pub(super) fn hidden_row(label: &str, number: usize) -> HiddenRow {
     let lower = label.trim().to_lowercase();
     let first = lower
@@ -379,13 +433,21 @@ pub(super) fn hidden_row(label: &str, number: usize) -> HiddenRow {
     let approves = matches!(first, "yes" | "allow" | "approve")
         || lower.starts_with("always approve")
         || lower.starts_with("always allow");
+    let reach = |label: &str| HiddenRow {
+        label: label.to_string(),
+        classified: true,
+    };
+    if approves && lower.contains("always-approve mode") {
+        return reach("Always approve every request in this session");
+    }
+    if approves && lower.contains("auto mode") {
+        return reach("Allow and switch to auto mode for later requests");
+    }
     let (said, bare): (&str, &[&str]) = if matches!(first, "no" | "deny" | "reject") {
         ("Deny", &["no", "deny", "reject"])
     } else if approves && contains_any(&["this session", "this conversation"]) {
         ("Allow for this session", &["allow for this session"])
-    } else if approves
-        && contains_any(&["don't ask", "dont ask", "always", "remember", "auto mode"])
-    {
+    } else if approves && contains_any(&["don't ask", "dont ask", "always", "remember"]) {
         (
             "Allow and don't ask again",
             &["always approve", "always allow"],

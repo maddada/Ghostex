@@ -10,6 +10,7 @@
 //! CDXC:VoiceMode 2026-10-20 WHY:
 //! The summary is made from gxserver's own captions after the call, not by the voice model before hang-up: it works the same after Hang up, the idle hang-up, a dropped provider connection or a restart (the pending file waits on disk), costs a fraction of a cent instead of voice-rate audio tokens, and xAI documents no silent text reply.
 //! CDXC:VoiceMode 2026-11-26 SEE-ALSO: the card is no longer offered at the start of a call; that DECISION, which supersedes the card part above, is on `offered_at_start`.
+//! CDXC:VoiceMode 2026-11-28 WHY: notes can carry an approval's diff or command a call heard while it was summarized. So each call records which of the two were kept from the provider for all of it (`readOutOmitted`, read_out.rs `Omitted`), and Continue, recall and the next summary use earlier notes only while every kind kept from the provider now was kept from it when they were made (`ReadOut::allows_notes`); otherwise the agent says they are not used. Notes from before these settings count as made with nothing kept back.
 
 use std::fs;
 use std::io::Write as _;
@@ -22,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::provider::Provider;
+use super::read_out::{Omitted, ReadOut};
 use super::{keys, registry};
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
@@ -79,6 +81,9 @@ pub(super) struct Memory {
     pub(super) gist: String,
     pub(super) ended_at: chrono::DateTime<chrono::Utc>,
     pub(super) provider: String,
+    /// What was kept from the provider while the notes' calls ran.
+    #[serde(default)]
+    pub(super) read_out_omitted: Omitted,
 }
 
 impl Memory {
@@ -110,6 +115,9 @@ struct Pending {
     continued: bool,
     user_turns: u64,
     lines: Vec<LogLine>,
+    /// What was kept from the provider for the whole call so far.
+    #[serde(default)]
+    read_out_omitted: Omitted,
 }
 
 /// The running call's transcript, mirrored to its pending file as it grows so a crash or restart
@@ -119,6 +127,8 @@ pub(super) struct CallLog {
     path: Option<PathBuf>,
     pending: Pending,
     chars: usize,
+    /// Where the read-out settings are read each time a line is recorded.
+    paths: Option<GxserverPaths>,
 }
 
 impl CallLog {
@@ -128,9 +138,11 @@ impl CallLog {
             pending: Pending {
                 conversation_id: conversation_id.to_string(),
                 provider: provider.id().to_string(),
+                read_out_omitted: ReadOut::read(paths).omitted(),
                 ..Pending::default()
             },
             chars: 0,
+            paths: Some(paths.clone()),
         }
     }
 
@@ -182,6 +194,12 @@ impl CallLog {
         };
         if text.is_empty() {
             return;
+        }
+        if let Some(paths) = &self.paths {
+            self.pending.read_out_omitted = self
+                .pending
+                .read_out_omitted
+                .and(ReadOut::read(paths).omitted());
         }
         if who == "User" {
             self.pending.user_turns += 1;
@@ -319,6 +337,19 @@ pub(super) fn continue_message(memory: &Memory) -> String {
     )
 }
 
+/// Why earlier notes are not used (memory.rs's 2026-11-28 WHY at the top).
+const WITHHELD_NOTES: &str = "The notes from the previous voice conversation are not used: they were made before the user's read-out setting kept diffs or commands from you.";
+
+/// Whether `memory`'s notes may go to the provider under the read-out settings saved now.
+pub(super) fn notes_allowed(paths: &GxserverPaths, memory: &Memory) -> bool {
+    ReadOut::read(paths).allows_notes(memory.read_out_omitted)
+}
+
+/// The message Continue adds when the notes may not go to the provider (`notes_allowed`).
+pub(super) fn withheld_message() -> String {
+    format!("{MEMORY_PREFIX} The user wants to continue your previous voice conversation. {WITHHELD_NOTES} Tell the user so in one short sentence, then wait for the user.")
+}
+
 /// The `recall_last_conversation` tool ("pick up where we left off"): the same notes Continue
 /// hands over.
 pub(super) fn recall(paths: &GxserverPaths) -> Result<Value, String> {
@@ -326,6 +357,9 @@ pub(super) fn recall(paths: &GxserverPaths) -> Result<Value, String> {
         "Nothing is remembered from a previous voice conversation, so there is nothing to pick up."
             .to_string()
     })?;
+    if !notes_allowed(paths, &memory) {
+        return Err(format!("{WITHHELD_NOTES} Tell the user so."));
+    }
     Ok(json!({
         "ok": true,
         "ended": ago(memory.ended_at),
@@ -418,11 +452,12 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
             return;
         }
     };
-    let previous = pending
-        .continued
-        .then(|| read(&state.paths))
-        .flatten()
-        .map(|memory| memory.summary);
+    let (previous, read_out_omitted) = carried_notes(
+        pending.continued,
+        pending.read_out_omitted,
+        read(&state.paths),
+        ReadOut::read(&state.paths),
+    );
     let messages = summary_messages(&pending, previous.as_deref());
     let mut attempt = 0;
     let outcome = loop {
@@ -453,6 +488,7 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
                 gist,
                 ended_at: pending.updated_at.unwrap_or_else(chrono::Utc::now),
                 provider: provider.id().to_string(),
+                read_out_omitted,
             };
             match serde_json::to_vec_pretty(&memory)
                 .map_err(|error| error.to_string())
@@ -472,6 +508,22 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
             fail(message);
             let _ = fs::remove_file(&path);
         }
+    }
+}
+
+/// The earlier notes a call's summary carries forward, and what was kept from the provider for
+/// the notes it makes: the call's own record `call`, and the earlier notes' record too when they
+/// are carried. Notes go only to a call that `continued` them and only while `read_out` allows
+/// them (`ReadOut::allows_notes`).
+pub(super) fn carried_notes(
+    continued: bool,
+    call: Omitted,
+    previous: Option<Memory>,
+    read_out: ReadOut,
+) -> (Option<String>, Omitted) {
+    match previous.filter(|memory| continued && read_out.allows_notes(memory.read_out_omitted)) {
+        Some(memory) => (Some(memory.summary), call.and(memory.read_out_omitted)),
+        None => (None, call),
     }
 }
 

@@ -1457,14 +1457,22 @@ impl Conversation {
     }
 
     /// Continue: adds the remembered conversation as a `[Ghostex memory]` message (the way
-    /// announcements go in) and asks for a reply, which recaps it in a sentence.
+    /// announcements go in) and asks for a reply, which recaps it in a sentence. Notes the
+    /// read-out settings keep from the provider now are not added: the message says they are not
+    /// used, and the clients are told nothing was continued (memory.rs, `notes_allowed`).
     async fn continue_memory(&mut self) -> Result<(), Ended> {
         let Some(remembered) = memory::read(&self.state.paths) else {
             self.to_client(json!({"type": "memory", "state": "none"}));
             return Ok(());
         };
+        let allowed = memory::notes_allowed(&self.state.paths, &remembered);
         if !self.call_log.continued() {
-            self.call_log.set_continued(true);
+            let text = if allowed {
+                self.call_log.set_continued(true);
+                memory::continue_message(&remembered)
+            } else {
+                memory::withheld_message()
+            };
             self.last_talk = Instant::now();
             if self.response_active {
                 self.provider_send(json!({"type": "response.cancel"}))
@@ -1473,14 +1481,18 @@ impl Conversation {
             self.stop_playback(false).await?;
             self.provider_send(json!({
                 "type": "conversation.item.create",
-                "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": memory::continue_message(&remembered)}]},
+                "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
             }))
             .await?;
             self.create_response_now().await?;
         }
-        self.to_client(
-            json!({"type": "memory", "state": "continued", "memory": remembered.to_client()}),
-        );
+        if self.call_log.continued() {
+            self.to_client(
+                json!({"type": "memory", "state": "continued", "memory": remembered.to_client()}),
+            );
+        } else {
+            self.to_client(json!({"type": "memory", "state": "none"}));
+        }
         Ok(())
     }
 

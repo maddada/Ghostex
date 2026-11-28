@@ -552,20 +552,61 @@ pub fn detect_codex_dialog(text: &str) -> Option<TerminalDialog> {
     detect_codex_dialog_as_drawn(text).map(update_prompt_dialog)
 }
 
-/// Whether a line is the heading of a Codex approval dialog (a command, terminal input, network
-/// access, permissions, edits or an MCP tool's), as session_chat_codex_blocking.rs names them.
-fn is_codex_approval_heading(line: &str) -> bool {
-    const HEADINGS: [&str; 6] = [
-        "Would you like to run the following command",
-        "Would you like to send input to terminal",
-        "Would you like to send input to the existing terminal",
-        "Do you want to approve network access to",
-        "Would you like to grant these permissions",
-        "Would you like to make the following edits",
+/// What a Codex approval dialog asks to approve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CodexApproval {
+    /// A command, or input sent to the terminal a command runs in.
+    Command,
+    /// Edits to files.
+    Edits,
+    /// Network access, permissions or an MCP tool's call.
+    Other,
+}
+
+/// What a Codex approval dialog whose heading is `line` asks to approve (a command, terminal
+/// input, network access, permissions, edits or an MCP tool's), as session_chat_codex_blocking.rs
+/// names them; `None` when `line` is no such heading.
+pub(crate) fn codex_approval_heading(line: &str) -> Option<CodexApproval> {
+    const HEADINGS: [(&str, CodexApproval); 6] = [
+        (
+            "Would you like to run the following command",
+            CodexApproval::Command,
+        ),
+        (
+            "Would you like to send input to terminal",
+            CodexApproval::Command,
+        ),
+        (
+            "Would you like to send input to the existing terminal",
+            CodexApproval::Command,
+        ),
+        (
+            "Do you want to approve network access to",
+            CodexApproval::Other,
+        ),
+        (
+            "Would you like to grant these permissions",
+            CodexApproval::Other,
+        ),
+        (
+            "Would you like to make the following edits",
+            CodexApproval::Edits,
+        ),
     ];
     let line = line.trim();
-    HEADINGS.iter().any(|heading| line.starts_with(heading))
-        || line.trim_end_matches('.').ends_with("needs your approval")
+    HEADINGS
+        .iter()
+        .find(|(heading, _)| line.starts_with(heading))
+        .map(|(_, approval)| *approval)
+        .or_else(|| {
+            line.trim_end_matches('.')
+                .ends_with("needs your approval")
+                .then_some(CodexApproval::Other)
+        })
+}
+
+fn is_codex_approval_heading(line: &str) -> bool {
+    codex_approval_heading(line).is_some()
 }
 
 fn detect_codex_dialog_as_drawn(text: &str) -> Option<TerminalDialog> {
