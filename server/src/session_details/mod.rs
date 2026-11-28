@@ -37,7 +37,7 @@ mod scan;
 mod skills;
 
 pub(crate) use background::{
-    agent_stop_support, enrich_claude_tasks_latest_activity, read_latest_activity_from_file,
+    agent_stop_support, enrich_claude_tasks_latest_activity, read_task_latest_activity,
 };
 pub(crate) use changes::read_changes;
 pub(crate) use codex::read_codex_running_background_tasks;

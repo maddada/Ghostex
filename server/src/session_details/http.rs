@@ -577,7 +577,16 @@ pub(crate) async fn handle_stop_session_background_task_http(
             )
             .ok_or_else(|| "The session's agent isn't running.".to_string())?;
             if stop_all {
-                super::background::stop_all_background_tasks_for_pid(agent_pid)
+                let listed: std::collections::HashSet<String> =
+                    crate::session_chat_claude_fleet::read_claude_background_tasks(
+                        &session,
+                        u64::MAX,
+                    )
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|task| task.id)
+                    .collect();
+                super::background::stop_all_background_tasks_for_pid(agent_pid, &listed)
             } else {
                 super::background::stop_background_task_for_pid(agent_pid, &task_id).map(|()| 1)
             }

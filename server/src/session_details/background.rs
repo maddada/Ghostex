@@ -48,8 +48,19 @@ pub(crate) fn latest_activity_from_text(text: &str) -> Option<String> {
     None
 }
 
+/// The latest output line of background task `task_id`, read from the output file `path` names.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// The path can come from the transcript (the launch's result text, which for a command that went to the background late also holds what the command printed), so it is read only when it is that task's own `…/tasks/<task id>.output` and a regular file: any other path would show the last line of a file the task never wrote, and opening a named pipe waits for a writer and never returns.
+pub(crate) fn read_task_latest_activity(path: &Path, task_id: &str) -> Option<String> {
+    if !is_task_output(path, task_id) || !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    read_latest_activity_from_file(path)
+}
+
 /// Reads the latest non-empty output line from the tail of `path`, if it is an existing file.
-pub(crate) fn read_latest_activity_from_file(path: &Path) -> Option<String> {
+fn read_latest_activity_from_file(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     if len == 0 {
@@ -240,7 +251,7 @@ pub(crate) fn enrich_claude_tasks_latest_activity(
     for task in tasks.iter_mut() {
         if task.latest_activity.is_none() {
             if let Some(path) = open_paths.get(&task.id) {
-                task.latest_activity = read_latest_activity_from_file(path);
+                task.latest_activity = read_task_latest_activity(path, &task.id);
             }
         }
     }
@@ -260,7 +271,12 @@ fn terminate_holders(holders: &[i64]) -> Result<(), String> {
             }
         }
     }
+    let own = i64::from(std::process::id());
     for pid in targets {
+        // Never a process group (0 or below), init or gxserver itself, whatever the process list said.
+        if pid <= 1 || pid == own {
+            continue;
+        }
         if let Ok(pid) = i32::try_from(pid) {
             unsafe {
                 libc::kill(pid, libc::SIGTERM);
@@ -289,17 +305,26 @@ pub(super) fn stop_background_task_for_pid(agent_pid: i64, task_id: &str) -> Res
     terminate_holders(&holders)
 }
 
-/// Ends all background commands running under `agent_pid` (any descendant holding a
-/// `…/tasks/<id>.output` file open), returning the number of distinct task ids stopped.
+/// Ends the background commands `listed` running under `agent_pid` (a descendant holding one of
+/// their `…/tasks/<id>.output` files open), returning the number of distinct task ids stopped.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// Claude gives every shell command a `tasks/<id>.output` file, the one it is running in the turn right now too (seen in a Native Claude chat: the foreground command's shell has it as stdout). Ending every holder under the agent therefore also ended the command Claude was in the middle of. Stop all takes the task ids the chat lists as background work (the transcript's launches, `read_claude_background_tasks`) and ends only their holders.
 #[cfg(unix)]
-pub(super) fn stop_all_background_tasks_for_pid(agent_pid: i64) -> Result<usize, String> {
+pub(super) fn stop_all_background_tasks_for_pid(
+    agent_pid: i64,
+    listed: &HashSet<String>,
+) -> Result<usize, String> {
+    if listed.is_empty() {
+        return Err("No running background commands were found.".to_string());
+    }
     let below = descendants(agent_pid)?;
     let mut holders: Vec<i64> = Vec::new();
     let mut task_ids: HashSet<String> = HashSet::new();
     for pid in below {
         let mut matched = false;
         for path in crate::zmx::process_open_file_paths(pid) {
-            if let Some(id) = task_id_from_output_path(&path) {
+            if let Some(id) = task_id_from_output_path(&path).filter(|id| listed.contains(*id)) {
                 task_ids.insert(id.to_string());
                 matched = true;
             }
@@ -321,6 +346,9 @@ pub(super) fn stop_background_task_for_pid(_agent_pid: i64, _task_id: &str) -> R
 }
 
 #[cfg(not(unix))]
-pub(super) fn stop_all_background_tasks_for_pid(_agent_pid: i64) -> Result<usize, String> {
+pub(super) fn stop_all_background_tasks_for_pid(
+    _agent_pid: i64,
+    _listed: &HashSet<String>,
+) -> Result<usize, String> {
     Err("Stopping background work isn't available on Windows yet.".to_string())
 }

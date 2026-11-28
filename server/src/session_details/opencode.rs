@@ -350,11 +350,21 @@ pub(super) fn stop_all_opencode_shells(
     if ids.is_empty() {
         return Err("No running background commands were found.".to_string());
     }
+    // Every shell is asked, also after one refuses (it may have ended by itself since the list was
+    // read); the call fails only when none stopped.
+    let mut stopped = 0;
+    let mut first_error = None;
     for shell in &ids {
-        client
-            .request_in("DELETE", &format!("/api/shell/{shell}"), &directory)
-            .map_err(|error| error.message)?;
+        match client.request_in("DELETE", &format!("/api/shell/{shell}"), &directory) {
+            Ok(_) => stopped += 1,
+            Err(error) => {
+                first_error.get_or_insert(error.message);
+            }
+        }
     }
     crate::session_chat_opencode::invalidate(&id);
-    Ok(ids.len())
+    match first_error {
+        Some(error) if stopped == 0 => Err(error),
+        _ => Ok(stopped),
+    }
 }

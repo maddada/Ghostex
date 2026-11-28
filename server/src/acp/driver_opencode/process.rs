@@ -602,16 +602,28 @@ pub(super) fn stop_session_shells_counted(
             "No running background commands were found.".to_string()
         });
     }
+    // Every shell is asked, also after one refuses (it may have ended by itself since the list was
+    // read); the call fails only when none stopped.
+    let mut stopped = 0;
+    let mut first_error = None;
     for sh in &shell_ids {
-        http.request_in(
+        match http.request_in(
             "DELETE",
             &format!("/api/shell/{sh}"),
             directory,
             None,
             HTTP_TIMEOUT,
-        )?;
+        ) {
+            Ok(_) => stopped += 1,
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
     }
-    Ok(shell_ids.len())
+    match first_error {
+        Some(error) if stopped == 0 => Err(error),
+        _ => Ok(stopped),
+    }
 }
 
 pub(super) fn interrupt_active_turn(

@@ -201,7 +201,7 @@ impl ClaudeBackgroundLaunches {
             .into_iter()
             .map(|(id, launch)| {
                 let latest_activity = launch.output_file.as_deref().and_then(|path| {
-                    crate::session_details::read_latest_activity_from_file(Path::new(path))
+                    crate::session_details::read_task_latest_activity(Path::new(path), id)
                 });
                 SessionChatBackgroundTask {
                     id: id.clone(),
