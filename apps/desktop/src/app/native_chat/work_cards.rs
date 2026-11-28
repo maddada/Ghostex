@@ -2513,6 +2513,25 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let s = p.scale;
+        Some(
+            self.approval_command_column(key, row, p, cx)?
+                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
+                .pr(px(DOCK_ROW_PAD_X * s))
+                .pb(px(6.0 * s))
+                .into_any_element(),
+        )
+    }
+
+    /// [`dock_command_block`]'s path, command, toggle and cut notice without the dock row's
+    /// insets, for the details panel too (dock_ask_modal.rs).
+    pub(super) fn approval_command_column(
+        &self,
+        key: &str,
+        row: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
         let command = text(row, "command");
         let path = text(row, "path");
         let has_command = !command.trim().is_empty();
@@ -2643,9 +2662,6 @@ impl NativeChatView {
         });
         Some(
             div()
-                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                .pr(px(DOCK_ROW_PAD_X * s))
-                .pb(px(6.0 * s))
                 .w_full()
                 .min_w_0()
                 .flex()
@@ -2661,8 +2677,7 @@ impl NativeChatView {
                             .text_color(p.card_muted)
                             .child(cut),
                     )
-                })
-                .into_any_element(),
+                }),
         )
     }
 

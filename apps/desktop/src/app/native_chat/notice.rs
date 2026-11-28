@@ -757,10 +757,15 @@ impl NativeChatView {
         } else {
             Vec::new()
         };
+        // The spans belong to the title that is drawn: a panel's own title is not the notice's.
+        let panel_title = Some(text(&notice["dialog"]["presentation"], "title"))
+            .filter(|title| panel && !title.is_empty());
         let title_display = if approval {
             Some(&notice["approval"]["titleDisplay"])
-        } else {
+        } else if panel_title.is_none() {
             Some(&notice["titleDisplay"])
+        } else {
+            None
         };
         let detail_display = approval.then_some(&notice["approval"]["sourceDisplay"]);
         Some(self.tone_card_with_displays(
@@ -769,9 +774,7 @@ impl NativeChatView {
                 title: if approval {
                     text(&notice["approval"], "title")
                 } else {
-                    Some(text(&notice["dialog"]["presentation"], "title"))
-                        .filter(|title| panel && !title.is_empty())
-                        .unwrap_or_else(|| text(notice, "title"))
+                    panel_title.unwrap_or_else(|| text(notice, "title"))
                 },
                 detail: text(&notice["approval"], "source"),
                 trailing,

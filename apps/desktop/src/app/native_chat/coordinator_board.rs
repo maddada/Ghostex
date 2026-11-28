@@ -2050,6 +2050,7 @@ impl NativeChatView {
                     code.to_string()
                 });
                 dock["commandMore"] = json!(more);
+                dock["commandCut"] = relayed["codeCut"].clone();
             }
             if !text(relayed, "path").trim().is_empty() {
                 dock["path"] = relayed["path"].clone();

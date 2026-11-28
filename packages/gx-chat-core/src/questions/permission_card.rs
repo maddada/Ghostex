@@ -99,8 +99,8 @@ pub fn presentation(request: &Value, notice_title: &str) -> Option<Value> {
     let path_display = path
         .as_deref()
         .map(|path| crate::questions::approval_text::inspect(path, false));
-    let title_display = crate::questions::approval_text::inspect(&title, false);
-    let source_display = crate::questions::approval_text::inspect(&source, false);
+    let title_display = crate::questions::approval_text::inspect_prose(&title);
+    let source_display = crate::questions::approval_text::inspect_prose(&source);
     let code_preview = code_display.as_ref().and_then(|display| {
         display
             .short
@@ -123,7 +123,7 @@ pub fn presentation(request: &Value, notice_title: &str) -> Option<Value> {
     let note = text(request, "note");
     let reason_display = note
         .as_deref()
-        .map(|note| crate::questions::approval_text::inspect(note, false));
+        .map(crate::questions::approval_text::inspect_prose);
     let reason = note.map(|note| {
         let label = text(request, "noteLabel");
         json!({

@@ -123,6 +123,23 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
     if has_chips {
         body_unscaled += 22.0;
     }
+    // An approval's path and command block (`approval_command_column`), as its preview draws.
+    if row["commandLines"] == true {
+        let shown = row["commandDisplay"]["previewText"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| text(row, "command"));
+        let extra_lines = [
+            !text(row, "path").is_empty(),
+            row["commandDisplay"]["omittedChars"].as_u64().unwrap_or(0) > 0,
+            !text(row, "commandCut").is_empty(),
+        ]
+        .iter()
+        .filter(|shown| **shown)
+        .count() as f32;
+        body_unscaled +=
+            (wrapped_lines(&shown, 7.4, body_col) + extra_lines) * PROSE_LINE_HEIGHT + 16.0;
+    }
     let detail_body = text(row, "body");
     if !detail_body.is_empty() {
         if has_chips {
@@ -966,7 +983,21 @@ impl NativeChatView {
         let body_lead = if has_text { OPENED_ROW_GAP - 2.0 } else { 0.0 };
         let detail = text(&row, "body");
         let mut first_body = true;
+        // An approval's path and command, drawn as its row draws them (their hidden characters
+        // marked, the start and end of a long one, a click copies it), never as Markdown: a
+        // command's own backticks closed the code block it was written in and the rest of it was
+        // drawn as live text here (CDXC:SessionChat 2026-11-29 in gx-chat-core
+        // extras/dock_approvals.rs).
+        let approval_command = (row["commandLines"] == true)
+            .then(|| self.approval_command_column(&format!("dock-ask:{key}"), &row, p, cx))
+            .flatten();
+        let has_approval_command = approval_command.is_some();
+        if let Some(block) = approval_command {
+            column = column.child(div().w_full().min_w_0().mt(px(body_lead * s)).child(block));
+            first_body = false;
+        }
         if !detail.is_empty() {
+            let body_lead = if has_approval_command { 8.0 } else { body_lead };
             first_body = false;
             column = column.child(div().mt(px(body_lead * s)).child(self.ask_markdown(
                 &format!("dock-ask:{key}"),
@@ -1008,7 +1039,10 @@ impl NativeChatView {
             );
             first_body = false;
         }
-        let command_strip = self.needs_you_command_strip(&key, &row, false, p, cx);
+        // The approval's command is already above; its copy chip would show it twice.
+        let command_strip = (!has_approval_command)
+            .then(|| self.needs_you_command_strip(&key, &row, false, p, cx))
+            .flatten();
         let has_command_strip = command_strip.is_some();
         if let Some(strip) = command_strip {
             column = column.child(

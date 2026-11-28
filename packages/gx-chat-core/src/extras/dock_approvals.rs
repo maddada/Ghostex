@@ -209,9 +209,11 @@ fn open_row(state: &ChatState) -> Option<Value> {
             } else {
                 choice.label.clone()
             };
+            // A label can hold part of the command ("Yes, and don't ask again for … commands"),
+            // so its markers are written into it like the command's.
             json!({
-                "label": label,
-                "tooltip": tooltip,
+                "label": crate::questions::approval_text::plain_visible(&label),
+                "tooltip": crate::questions::approval_text::plain_visible(&tooltip),
                 "recommended": false,
                 "picked": picked_label.as_deref() == Some(choice.label.as_str()),
                 "command": { "type": "answer", "answer": choice.answer },
@@ -277,8 +279,8 @@ fn open_row(state: &ChatState) -> Option<Value> {
     let note_text = format!("{caution}{}", text(&reason, "text").trim())
         .trim()
         .to_string();
-    let note_display = (!note_text.is_empty())
-        .then(|| crate::questions::approval_text::inspect(&note_text, false));
+    let note_display =
+        (!note_text.is_empty()).then(|| crate::questions::approval_text::inspect_prose(&note_text));
     let note = json!({
         "text": note_text,
         "display": note_display.as_ref().filter(|d| d.has_hidden),
@@ -292,29 +294,31 @@ fn open_row(state: &ChatState) -> Option<Value> {
     } else {
         title
     };
-    let title_display = crate::questions::approval_text::inspect(&row_title, false);
-    // The panel a click on the row opens: the path, the command (with hidden/control markers
-    // visible), why it asks, where from, then the full words of an answer whose button says less.
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(path_display) = &path_display {
-        parts.push(format!("`{}`", path_display.full_text));
-    }
-    if let Some(command_display) = &command_display {
-        parts.push(format!("```\n{}\n```", command_display.full_text));
-    }
-    if !cut.is_empty() {
-        parts.push(format!("_{cut}_"));
-    }
-    parts.extend([
-        note_display
-            .as_ref()
-            .map(|d| d.full_text.clone())
-            .unwrap_or_default(),
-        crate::questions::approval_text::plain_visible(source.trim()),
-    ]);
+    let title_display = crate::questions::approval_text::inspect_prose(&row_title);
+    // The words of the panel a click on the row opens, under its path and command: why it asks,
+    // where from, then the full words of an answer whose button says less.
+    //
+    // CDXC:SessionChat 2026-11-29 WHY: This text is drawn as Markdown, and it used to hold the command in a three-backtick fence and the path in a code span. A command with a backtick line of its own closed the fence, and the rest of it became live Markdown in a panel with working answer buttons: links, "Paste in terminal" links, even a code block with a Run button. The path and the command are no longer in it: the panel draws them from `pathDisplay` and `commandDisplay` as the row does. What is left is the agent's own words, written with every Markdown character escaped.
+    let mut parts: Vec<String> = vec![
+        crate::questions::approval_text::markdown_plain(
+            &note_display
+                .as_ref()
+                .map(|d| d.full_text.clone())
+                .unwrap_or_default(),
+        ),
+        crate::questions::approval_text::markdown_plain(
+            &crate::questions::approval_text::plain_visible(source.trim()),
+        ),
+    ];
     parts.extend(buttons.iter().filter_map(|button| {
         let tooltip = text(button, "tooltip");
-        (!tooltip.is_empty()).then(|| format!("**{}**: {tooltip}", text(button, "label")))
+        (!tooltip.is_empty()).then(|| {
+            format!(
+                "**{}**: {}",
+                crate::questions::approval_text::markdown_plain(text(button, "label")),
+                crate::questions::approval_text::markdown_plain(tooltip),
+            )
+        })
     }));
     let body = parts
         .into_iter()
@@ -367,9 +371,14 @@ fn settled_row(key: &str, line: &Value) -> Value {
         "key": key,
         "kind": "approvalSettled",
         "status": if denied { "denied" } else { "approved" },
+        // The picked answer's own words can hold part of the command, so they are written with
+        // their markers like the command after them.
         "title": match text(line, "command") {
-            "" => text(line, "text").to_string(),
-            command => format!("{} \u{b7} {command}", text(line, "text")),
+            "" => crate::questions::approval_text::plain_visible(text(line, "text")),
+            command => format!(
+                "{} \u{b7} {command}",
+                crate::questions::approval_text::plain_visible(text(line, "text"))
+            ),
         },
         "detail": [],
         "age": "",

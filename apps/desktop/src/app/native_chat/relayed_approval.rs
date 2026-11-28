@@ -143,6 +143,12 @@ impl NativeChatView {
                     })),
                 );
             }
+            // gxserver's own cut of the command ("12 more lines in the terminal"), whatever the
+            // card shortened: the end shown above is not the command's end.
+            let cut = text(card, "codeCut");
+            if !cut.is_empty() {
+                column = column.child(div().text_size(px(12.0 * s)).text_color(p.muted).child(cut));
+            }
             body.push(column.into_any_element());
         }
         let reason = text(&card["reason"], "text");
