@@ -49,7 +49,7 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
                 );
                 crate::questions::notice_checkboxes::decorate(object);
                 // The plan "Ready to code?" asks about is already its card in the conversation,
-                // so the approval card keeps only the question and its choices (Q5376, Q5377 in
+                // so the approval card keeps only the question and its choices (Q5376 in
                 // transcript/plan_card.rs).
                 if object.contains_key("plan")
                     && crate::transcript::plan_card::plan_card_waits(&state.messages.list)

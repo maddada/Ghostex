@@ -23,11 +23,6 @@ pub struct PendingState {
     pub terminal_stream: Option<TerminalStream>,
     /// The tool row read off the screen, and the hold that bridges the terminal's repaint gaps.
     pub terminal_tool: Option<ChatMessage>,
-    /// The newest tool row read off the screen, kept while the transcript has retired it: the
-    /// output it paints is what a running command's open row shows live
-    /// (`session::terminal::live_command_output`). Another kind of activity clears it; a missing
-    /// sample (a repaint gap) keeps it.
-    pub terminal_tool_sample: Option<ChatMessage>,
     /// When the hold expires, or `None` when no hold is armed.
     pub terminal_tool_hold_until_ms: Option<f64>,
     /// gxserver's `shell-command` activity: a `!` command still running, with the output the

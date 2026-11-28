@@ -1961,22 +1961,6 @@ pub fn row_detail(
         patch,
     }) = pair.result
     else {
-        // A command still running shows what the agent's terminal paints of it so far.
-        let mut detail = detail;
-        if let Some(ChatBlock::ToolCall { name, input, .. }) = pair.call {
-            if crate::session::working::is_working(state)
-                && crate::transcript::tool_rows::tool_glyph(name) == "terminal"
-            {
-                if let Some(output) = crate::session::terminal::live_command_output(
-                    state,
-                    name,
-                    input,
-                    source.timestamp,
-                ) {
-                    detail["liveOutput"] = output.into();
-                }
-            }
-        }
         return Some(detail);
     };
     if !crate::transcript::output_cut::is_cut(output) {

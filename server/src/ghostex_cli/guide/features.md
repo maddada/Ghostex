@@ -2492,10 +2492,7 @@ chats, `/compact` summarizes the conversation to reduce context, just like
 `/summarize`.
 In Claude Code, Codex, and OpenCode chats, start a message with `!` to run a shell command
 in that agent's session, for example `! pwd`. The command and its output appear
-in the chat. A command the agent runs itself shows a chevron while it
-is still running: click the row to see the command and, for Claude in a
-Terminal-based session, its output live (the last lines Claude's terminal shows);
-the whole output shows once the command finishes.
+in the chat.
 A side chat is a separate conversation beside the main one: ask something on the
 side without interrupting or derailing the agent's work. Side Chat in the chat
 box's More actions puts a Side Chat pill in the chat box (typing `/btw` on its own
