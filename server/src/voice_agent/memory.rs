@@ -380,6 +380,26 @@ pub(super) fn recall(paths: &GxserverPaths) -> Result<Value, String> {
     }))
 }
 
+/// The memory whose notes a `recall_last_conversation` result `output` carries, if they may still
+/// go to the provider: the tool runs in a task of its own, so the read-out settings (or the
+/// memory) can change before the conversation hands its result on. Checked again there on the
+/// same notes; any other notes are never put in their place.
+pub(super) fn recalled_still_allowed(
+    paths: &GxserverPaths,
+    output: &Value,
+) -> Result<Memory, String> {
+    let notes = output.get("notes").and_then(Value::as_str);
+    let memory = read(paths)
+        .filter(|memory| notes == Some(memory.summary.as_str()))
+        .ok_or_else(|| {
+            "The notes from the previous voice conversation changed while they were read. Call recall_last_conversation again.".to_string()
+        })?;
+    if !notes_allowed(paths, &memory) {
+        return Err(format!("{WITHHELD_NOTES} Tell the user so."));
+    }
+    Ok(memory)
+}
+
 /// The call ended: makes its summary in the background. A call where the user said nothing keeps
 /// the previous memory.
 pub(super) fn call_ended(state: Arc<AppState>, mut log: CallLog) {

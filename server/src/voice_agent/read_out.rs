@@ -469,26 +469,40 @@ const REST_HIDDEN: &str = " (rest hidden by your read-out setting)";
 ///
 /// CDXC:VoiceMode 2026-11-28 WHY: a hidden row keeps what answering it does, so a one-time Allow
 /// and an Allow that is remembered never sound the same, and nothing else of its words. Its effect
-/// is read the way Ghostex already reads these rows: an approving row starts with Yes, Allow or
-/// Approve (the Autopilot's `approving_row`, server/src/server/autopilot_answers.rs) or is OMP's
-/// "Always Approve" (session_chat_omp_blocking.rs); it is remembered when it says "don't ask",
-/// "always" or "remember" (`approving_row` again), and lasts the session when it says "this
-/// session" or "this conversation" (Claude's "allow all edits during this session", Antigravity's
-/// "always allow in this conversation"); a denying row starts with No, Deny or Reject (the
-/// Autopilot's denying row). A row that turns on a mode for every later request names that reach,
-/// so it never sounds like remembering one kind of approval: Grok's always-approve mode ("Yes, and
-/// don't ask again for anything (always-approve mode)", which approves the rest of the session,
-/// session_chat_grok_permission.rs) and Claude's auto mode ("Yes, and switch to auto mode", which
-/// then handles the prompts, session_chat_resume_prompt.rs). Any other row ("Never allow: …", an
-/// unknown picker) becomes its number only, since inventing an effect for it could approve what
-/// the user meant to refuse.
+/// is read from the row's action, never from the command or prefix it quotes (an Antigravity
+/// prefix such as 'git auto mode' is a command, not a mode): the words before the first quoted
+/// part or "start with". An approving row starts with Yes, Allow or Approve (the Autopilot's
+/// `approving_row`, server/src/server/autopilot_answers.rs) or is OMP's "Always Approve"
+/// (session_chat_omp_blocking.rs); it is remembered when it says "don't ask", "always" or
+/// "remember" (`approving_row` again), and lasts the session when it says "this session" or "this
+/// conversation" (Antigravity's "always allow in this conversation"); a denying row starts with
+/// No, Deny or Reject (the Autopilot's denying row). A row whose reach is wider than one kind of
+/// approval names it: Grok's always-approve mode ("Yes, and don't ask again for anything
+/// (always-approve mode)", which approves the rest of the session,
+/// session_chat_grok_permission.rs), Claude's auto mode ("Yes, and switch to auto mode", which
+/// then handles the prompts) and accept edits ("Yes, and switch to accept edits (auto-approve file
+/// edits and common file commands) for this session", session_chat_resume_prompt.rs), and Claude's
+/// "allow all edits during this session". Antigravity's prefix grants ("for commands that start
+/// with '…'") say that they cover only commands that start the same way. Any other row ("Never
+/// allow: …", an unknown picker) becomes its number only, since inventing an effect for it could
+/// approve what the user meant to refuse.
 pub(super) fn hidden_row(label: &str, number: usize) -> HiddenRow {
     let lower = label.trim().to_lowercase();
     let first = lower
         .split(|c: char| !c.is_alphanumeric())
         .next()
         .unwrap_or_default();
-    let contains_any = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
+    let earliest = |markers: &[&str]| markers.iter().filter_map(|marker| lower.find(marker)).min();
+    let prefix_start = earliest(&[" start with", " starts with", " starting with"]);
+    let quote_start = earliest(&[" '", " \"", " `", " \u{2018}", " \u{201c}"]);
+    let lead_end = [prefix_start, quote_start]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(lower.len());
+    let lead = &lower[..lead_end];
+    let prefix_grant = prefix_start == Some(lead_end);
+    let lead_has = |needles: &[&str]| needles.iter().any(|needle| lead.contains(needle));
     let approves = matches!(first, "yes" | "allow" | "approve")
         || lower.starts_with("always approve")
         || lower.starts_with("always allow");
@@ -496,17 +510,36 @@ pub(super) fn hidden_row(label: &str, number: usize) -> HiddenRow {
         label: label.to_string(),
         classified: true,
     };
-    if approves && lower.contains("always-approve mode") {
+    if approves && lead.contains("(always-approve mode)") {
         return reach("Always approve every request in this session");
     }
-    if approves && lower.contains("auto mode") {
+    if lead.starts_with("yes, and switch to auto mode") {
         return reach("Allow and switch to auto mode for later requests");
     }
+    if lead.starts_with("yes, and switch to accept edits") {
+        return reach(
+            "Allow and auto-approve file edits and common file commands for this session",
+        );
+    }
+    let session = lead_has(&["this session", "this conversation"]);
+    let remembered = lead_has(&["don't ask", "dont ask", "always", "remember"]);
     let (said, bare): (&str, &[&str]) = if matches!(first, "no" | "deny" | "reject") {
         ("Deny", &["no", "deny", "reject"])
-    } else if approves && contains_any(&["this session", "this conversation"]) {
+    } else if approves && prefix_grant && session {
+        (
+            "Allow commands that start the same way for this session",
+            &[],
+        )
+    } else if approves && prefix_grant && remembered {
+        (
+            "Allow commands that start the same way and don't ask again",
+            &[],
+        )
+    } else if approves && session && lead.contains("all edits") {
+        ("Allow all edits for this session", &[])
+    } else if approves && session {
         ("Allow for this session", &["allow for this session"])
-    } else if approves && contains_any(&["don't ask", "dont ask", "always", "remember"]) {
+    } else if approves && remembered {
         (
             "Allow and don't ask again",
             &["always approve", "always allow"],

@@ -839,6 +839,16 @@ impl Conversation {
                 label,
                 outcome,
             } => {
+                // The recall ran in a task of its own: its notes go on only if the read-out
+                // settings saved now still allow them (memory.rs, `recalled_still_allowed`).
+                let mut outcome = outcome;
+                let mut recalled = None;
+                if name == "recall_last_conversation" && outcome.ok {
+                    match memory::recalled_still_allowed(&self.state.paths, &outcome.output) {
+                        Ok(remembered) => recalled = Some(remembered),
+                        Err(refused) => outcome = super::tools::failure(refused),
+                    }
+                }
                 let mut finished = json!({
                     "type": "tool",
                     "phase": "finished",
@@ -900,8 +910,8 @@ impl Conversation {
                     self.confirm = OpenConfirm::from_frame(&frame);
                     self.to_client(frame);
                 }
-                if name == "recall_last_conversation" && outcome.ok {
-                    self.memory_recalled();
+                if let Some(remembered) = recalled {
+                    self.memory_recalled(remembered);
                 }
                 self.provider_send(json!({
                     "type": "conversation.item.create",
@@ -1497,11 +1507,8 @@ impl Conversation {
     }
 
     /// The agent fetched the remembered conversation itself ("pick up where we left off"): the
-    /// clients show it as continued, and this call's summary carries it forward.
-    fn memory_recalled(&mut self) {
-        let Some(remembered) = memory::read(&self.state.paths) else {
-            return;
-        };
+    /// clients show `remembered` as continued, and this call's summary carries it forward.
+    fn memory_recalled(&mut self, remembered: memory::Memory) {
         self.call_log.set_continued(true);
         self.to_client(
             json!({"type": "memory", "state": "continued", "memory": remembered.to_client()}),
