@@ -2,7 +2,7 @@ use crate::json::opt;
 use crate::rows::{row, section, Page, Section};
 
 /// Settings › Voice Agent: the voice agent's provider with the key it needs right under it, its
-/// voice, speed and call mode, and its memory. Dictation is its own page (dictation.rs).
+/// voice, speed and call mode, what it reads out, and its memory. Dictation is its own page (dictation.rs).
 ///
 /// CDXC:VoiceMode 2026-11-08 SEE-ALSO: the split from Q1269's single Voice page, Q1710 and Q1711 are in dictation.rs (CDXC:VoiceMode 2026-11-08). The page keeps the `voiceAgent` id, so deep links, `ghostex settings open --tab voiceAgent` and the help catalog keep working.
 ///
@@ -20,7 +20,7 @@ pub(crate) fn page() -> Page {
     Page {
         id: "voiceAgent",
         title: "Voice Agent",
-        sections: vec![provider(), memory()],
+        sections: vec![provider(), read_out(), memory()],
     }
 }
 
@@ -55,6 +55,34 @@ pub(crate) fn provider() -> Section {
             ]),
             row("voiceAgentWaitForReply", "The agent answers", "When I pause: the voice agent answers when you stop speaking. When I say a turn word: it keeps listening until you end with one of the call language's turn words (English \"reply\", \"over\" or \"go ahead\", German \"fertig\" or \"antworte\", and the English ones for any other language until you set some), then answers, and each Regular call starts with it asking you to say one of them when you finish speaking. Shown while the call mode is Regular: a push-to-talk turn ends when you let go of the talk button. A change applies to your next call."),
             row("voiceAgentTurnWords", "Turn words", "The words that end your turn, separated by commas, for one language at a time: English \"reply\", \"over\" and \"go ahead\", German \"fertig\" and \"antworte\", and the English ones for any other language until you set some. Up to 8, each up to 40 characters. Reset to defaults puts that language's own words back."),
+        ],
+    )
+}
+
+/// CDXC:VoiceMode 2026-11-28 SEE-ALSO: what each level does, the defaults (today's read-out) and why "omit" withholds only an approval's diff or command from the provider are in server/src/voice_agent/read_out.rs, which reads these six keys and checks them for `/api/setVoiceAgentSettings`.
+pub(crate) fn read_out() -> Section {
+    section(
+        "readOut",
+        "Read-out",
+        vec![
+            row("voiceAgentReadQuestions", "Questions and options", "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. A question card gives it up to 600 characters of the question, 200 of each option and 300 of an option's description; a Ghostex form or Live page up to 400 of a question, 300 of its detail, 200 of each option and of its detail, and 200 of the form's title.").options(&[
+                opt("Whole", "whole"), opt("Summarize", "summarize"), opt("Omit", "omit"),
+            ]),
+            row("voiceAgentReadDiffs", "Diffs", "Summarize: the agent says in a few words what an approval would change. Omit: Ghostex doesn't send an approval's change to the voice provider at all; the agent says its content is hidden and you can still approve or deny it by voice.").options(&[
+                opt("Summarize", "summarize"), opt("Omit", "omit"),
+            ]),
+            row("voiceAgentReadCommands", "Commands", "Summarize: the agent says in a few words what an approval's command does. Omit: Ghostex doesn't send an approval's command to the voice provider at all; the agent says its content is hidden and you can still approve or deny it by voice.").options(&[
+                opt("Summarize", "summarize"), opt("Omit", "omit"),
+            ]),
+            row("voiceAgentReadCode", "Code", "Summarize: the agent describes code in a few words and never reads it out. Omit: it only says there is code. The provider still gets the text the code is in.").options(&[
+                opt("Summarize", "summarize"), opt("Omit", "omit"),
+            ]),
+            row("voiceAgentReadPaths", "File paths", "Summarize: the agent names files and folders in a few words and never reads a path out. Omit: it leaves them out. The provider still gets the text the paths are in.").options(&[
+                opt("Summarize", "summarize"), opt("Omit", "omit"),
+            ]),
+            row("voiceAgentReadLongAnswers", "Long answers", "Summarize: the agent retells a long message in its own words. Omit: it only says the message is long, and you read it in the app. The provider still gets the message.").options(&[
+                opt("Summarize", "summarize"), opt("Omit", "omit"),
+            ]),
         ],
     )
 }

@@ -1,0 +1,421 @@
+//! What the voice agent reads out: six settings (questions and options, diffs, commands, code,
+//! paths, long answers), the lines they add to the call's instructions, and the content-free
+//! texts that stand in for an approval whose diff or command the user chose to leave out.
+//!
+//! CDXC:VoiceMode 2026-11-28 DECISION:
+//! User: the read-out is configurable, with today's behaviour as the default: diffs, commands, code and paths are summarized, and only questions and options are read whole. Diffs, commands, code, paths and long answers offer "summarize" or "omit"; questions and options offer "whole", "summarize" or "omit", where "whole" is the whole question and every option in plain words, with code, paths, commands, URLs and ids inside them still summarized. The existing caps stay. Where two settings meet, the stricter one wins for what is spoken (omit, then summarize, then whole). An approval's diff or command reaches the voice provider only while its setting is not "omit", and such an approval can still be answered by voice, unheard, after the agent says its content is hidden. Nothing new goes to the provider.
+//!
+//! CDXC:VoiceMode 2026-11-28 WHY: gxserver can only withhold what it can tell apart: an approval's structured title, detail and rows. Code, paths, long answers and questions arrive inside free text (a session's own messages, a question's words), so for them "omit" is a line in the model's instructions only, and the provider still receives that text. An approval whose kind is unknown (a tool name or screen prompt that names neither a command nor a change) is hidden when either diffs or commands is "omit", since its content can be either.
+//!
+//! CDXC:VoiceMode 2026-11-28 WHY: with every setting at its default the instructions gain nothing (`instructions` is empty), so a computer with no saved setting, and an older phone that never sends one, get exactly what calls got before these settings.
+
+use serde_json::{json, Map, Value};
+
+use crate::paths::GxserverPaths;
+
+/// How much of one kind of content the agent reads out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Level {
+    Whole,
+    Summarize,
+    Omit,
+}
+
+impl Level {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Whole => "whole",
+            Self::Summarize => "summarize",
+            Self::Omit => "omit",
+        }
+    }
+}
+
+/// One setting: its key in the settings file, its field in `readOut`, its default and the levels
+/// it offers.
+struct Kind {
+    key: &'static str,
+    field: &'static str,
+    default: Level,
+    levels: &'static [Level],
+}
+
+const SUMMARIZE_OR_OMIT: &[Level] = &[Level::Summarize, Level::Omit];
+
+const QUESTIONS: usize = 0;
+const DIFFS: usize = 1;
+const COMMANDS: usize = 2;
+const CODE: usize = 3;
+const PATHS: usize = 4;
+const LONG_ANSWERS: usize = 5;
+
+const KINDS: [Kind; 6] = [
+    Kind {
+        key: "voiceAgentReadQuestions",
+        field: "questions",
+        default: Level::Whole,
+        levels: &[Level::Whole, Level::Summarize, Level::Omit],
+    },
+    Kind {
+        key: "voiceAgentReadDiffs",
+        field: "diffs",
+        default: Level::Summarize,
+        levels: SUMMARIZE_OR_OMIT,
+    },
+    Kind {
+        key: "voiceAgentReadCommands",
+        field: "commands",
+        default: Level::Summarize,
+        levels: SUMMARIZE_OR_OMIT,
+    },
+    Kind {
+        key: "voiceAgentReadCode",
+        field: "code",
+        default: Level::Summarize,
+        levels: SUMMARIZE_OR_OMIT,
+    },
+    Kind {
+        key: "voiceAgentReadPaths",
+        field: "paths",
+        default: Level::Summarize,
+        levels: SUMMARIZE_OR_OMIT,
+    },
+    Kind {
+        key: "voiceAgentReadLongAnswers",
+        field: "longAnswers",
+        default: Level::Summarize,
+        levels: SUMMARIZE_OR_OMIT,
+    },
+];
+
+impl Kind {
+    /// `value` when this kind offers it.
+    fn level(&self, value: &str) -> Option<Level> {
+        self.levels
+            .iter()
+            .copied()
+            .find(|level| level.as_str() == value)
+    }
+}
+
+/// The six settings as saved (each missing or unknown value is its default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ReadOut {
+    levels: [Level; 6],
+}
+
+impl Default for ReadOut {
+    fn default() -> Self {
+        Self {
+            levels: KINDS.map(|kind| kind.default),
+        }
+    }
+}
+
+impl ReadOut {
+    /// The computer's settings, read fresh from the shared settings file.
+    pub(super) fn read(paths: &GxserverPaths) -> Self {
+        Self::from_settings(&super::keys::read_settings(paths))
+    }
+
+    pub(super) fn from_settings(settings: &Value) -> Self {
+        Self {
+            levels: KINDS.map(|kind| {
+                settings
+                    .get(kind.key)
+                    .and_then(Value::as_str)
+                    .and_then(|value| kind.level(value))
+                    .unwrap_or(kind.default)
+            }),
+        }
+    }
+
+    /// `readOut` of `/api/readVoiceAgent`: each kind's level by its field.
+    pub(super) fn to_client(self) -> Value {
+        Value::Object(
+            KINDS
+                .iter()
+                .zip(self.levels)
+                .map(|(kind, level)| (kind.field.to_string(), json!(level.as_str())))
+                .collect(),
+        )
+    }
+
+    /// Whether an approval with `content` is kept from the provider.
+    pub(super) fn hides(self, content: Content) -> bool {
+        let diffs = self.levels[DIFFS] == Level::Omit;
+        let commands = self.levels[COMMANDS] == Level::Omit;
+        match content {
+            Content::Command => commands,
+            Content::Change => diffs,
+            Content::Unknown => diffs || commands,
+        }
+    }
+
+    /// The `## Read-out settings` section of the call's instructions; empty while every setting
+    /// is at its default. Each line only narrows the read-out rules the instructions already have.
+    pub(super) fn instructions(self) -> String {
+        let level = |index: usize| self.levels[index];
+        let mut lines: Vec<&str> = Vec::new();
+        match level(QUESTIONS) {
+            Level::Whole => {}
+            Level::Summarize => lines.push("- Questions and options: give each question and its options in a few words of your own instead of word for word."),
+            Level::Omit => lines.push("- Questions and options: never read them out, not even when the user asks for them. Say that a question is waiting and that its text is hidden by the user's read-out setting; the user answers by the option's number or in the app."),
+        }
+        if level(DIFFS) == Level::Omit {
+            lines.push("- Diffs and file changes: Ghostex keeps them from you. Never describe what a change does, even when the user asks.");
+        }
+        if level(COMMANDS) == Level::Omit {
+            lines.push("- Commands: Ghostex keeps them from you. Never describe what a command does, even when the user asks.");
+        }
+        if level(DIFFS) == Level::Omit || level(COMMANDS) == Level::Omit {
+            lines.push("- An approval whose content is hidden says so. Before the user approves or denies it, tell them its content is hidden by their read-out setting; they can still answer it. Pick a choice marked \"rest hidden\" only when the user names it by its number after hearing that part of it is hidden.");
+        }
+        if level(CODE) == Level::Omit {
+            lines.push("- Code: never describe or summarize it; say only that there is code.");
+        }
+        if level(PATHS) == Level::Omit {
+            lines.push("- File paths: leave them out, file and folder names included.");
+        }
+        if level(LONG_ANSWERS) == Level::Omit {
+            lines.push("- Long answers: when a message or reply runs longer than about three sentences, do not retell it; say only that it is long and that the user can read it in the app.");
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        format!(
+            "\n\n## Read-out settings\nThe user chose how much you read out. These lines narrow the rules above; where several apply, follow the stricter one (leaving out beats summarizing, and summarizing beats reading whole).\n{}",
+            lines.join("\n")
+        )
+    }
+}
+
+/// `readOutOptions` of `/api/readVoiceAgent`: the levels each kind offers, by its field.
+pub(super) fn client_options() -> Value {
+    Value::Object(
+        KINDS
+            .iter()
+            .map(|kind| {
+                (
+                    kind.field.to_string(),
+                    json!(kind
+                        .levels
+                        .iter()
+                        .map(|level| level.as_str())
+                        .collect::<Vec<_>>()),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// The settings patch for `readOut` of `/api/setVoiceAgentSettings` (an object of fields, each
+/// optional), or why it is refused.
+pub(super) fn settings_patch(read_out: &Value) -> Result<Map<String, Value>, String> {
+    let Some(fields) = read_out.as_object() else {
+        return Err("readOut must be an object.".to_string());
+    };
+    let mut patch = Map::new();
+    for (field, value) in fields {
+        let Some(kind) = KINDS.iter().find(|kind| kind.field == field) else {
+            return Err(format!(
+                "readOut has no setting {field}; it has {}.",
+                KINDS.map(|kind| kind.field).join(", ")
+            ));
+        };
+        let offered = || {
+            kind.levels
+                .iter()
+                .map(|level| level.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let Some(level) = value.as_str().and_then(|value| kind.level(value)) else {
+            return Err(format!("readOut.{field} must be one of {}.", offered()));
+        };
+        patch.insert(kind.key.to_string(), json!(level.as_str()));
+    }
+    Ok(patch)
+}
+
+/// What an approval would show: a command, a change to files, or something it does not say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Content {
+    Command,
+    Change,
+    Unknown,
+}
+
+impl Content {
+    fn hidden_word(self) -> &'static str {
+        match self {
+            Self::Command => "command",
+            Self::Change => "change",
+            Self::Unknown => "details",
+        }
+    }
+}
+
+/// An approval a session waits on: the tool it is for and what it would show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Approval {
+    pub(super) tool: String,
+    pub(super) content: Content,
+}
+
+impl Approval {
+    /// The approval of a hook card for `tool`.
+    pub(super) fn of_tool(tool: &str) -> Self {
+        Self {
+            tool: tool.trim().to_string(),
+            content: tool_content(tool),
+        }
+    }
+
+    /// What stands in for its title and its `waitingOn` while it is hidden.
+    pub(super) fn hidden_title(&self) -> String {
+        let tool = if self.tool.is_empty() {
+            "a tool"
+        } else {
+            self.tool.as_str()
+        };
+        format!(
+            "Approval for {tool} ({} hidden by your read-out setting)",
+            self.content.hidden_word()
+        )
+    }
+}
+
+/// What a tool's approval shows, by the tool's name as the agents' hooks report it (Claude's
+/// `Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`; Codex's `shell`, `exec_command`,
+/// `apply_patch`; OMP's `bash`, `edit`, `write`).
+pub(super) fn tool_content(tool: &str) -> Content {
+    let name = tool.trim().to_ascii_lowercase();
+    match name.as_str() {
+        "bash" | "shell" | "powershell" | "exec" | "exec_command" | "local_shell"
+        | "run_terminal_cmd" | "run_shell_command" => Content::Command,
+        "edit"
+        | "multiedit"
+        | "write"
+        | "notebookedit"
+        | "apply_patch"
+        | "str_replace_editor"
+        | "str_replace_based_edit_tool" => Content::Change,
+        _ => Content::Unknown,
+    }
+}
+
+/// The approval a terminal notice asks for, or `None` when it asks something else (resuming,
+/// switching a model, trusting a folder): the permission prompts the screen readers turn into
+/// `permissionPrompt` notices (Claude, Copilot, Antigravity, Grok, OMP; `notice_from_picker` in
+/// session_chat_notice/classify.rs) and OMP's tool approval left to its terminal.
+pub(super) fn notice_approval(notice: &Value) -> Option<Approval> {
+    let text = |key: &str| {
+        notice
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+    };
+    let command = !text("approvalCommand").is_empty();
+    let request = notice
+        .get("permissionRequest")
+        .filter(|request| request.is_object());
+    let approval = text("kind")
+        == crate::session_chat_notice::SESSION_CHAT_NOTICE_PERMISSION_PROMPT
+        || (text("kind") == crate::session_chat_notice::SESSION_CHAT_NOTICE_OMP_INPUT_BLOCKED
+            && text("title") == crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE)
+        || command
+        || request.is_some();
+    if !approval {
+        return None;
+    }
+    // Claude's panel names the tool first ("Bash command · from the general-purpose agent").
+    let source_tool = request
+        .and_then(|request| request.get("source"))
+        .and_then(Value::as_str)
+        .and_then(|source| source.split_whitespace().next())
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .unwrap_or_default();
+    let content = if command {
+        Content::Command
+    } else {
+        tool_content(source_tool)
+    };
+    Some(Approval {
+        tool: String::new(),
+        content,
+    })
+}
+
+/// A hidden notice row: its content-free label, and whether its effect could be told.
+pub(super) struct HiddenRow {
+    pub(super) label: String,
+    pub(super) classified: bool,
+}
+
+const REST_HIDDEN: &str = " (rest hidden by your read-out setting)";
+
+/// The content-free label of picker row `number` (from 1) whose own `label` is hidden.
+///
+/// CDXC:VoiceMode 2026-11-28 WHY: a hidden row keeps what answering it does, so a one-time Allow
+/// and an Allow that is remembered never sound the same, and nothing else of its words. Its effect
+/// is read the way Ghostex already reads these rows: an approving row starts with Yes, Allow or
+/// Approve (the Autopilot's `approving_row`, server/src/server/autopilot_answers.rs) or is OMP's
+/// "Always Approve" (session_chat_omp_blocking.rs); it is remembered when it says "don't ask",
+/// "always" or "remember" (`approving_row` again) and lasts the session when it says "this
+/// session" or "this conversation" (Claude's "allow all edits during this session", Antigravity's
+/// "always allow in this conversation"); a denying row starts with No, Deny or Reject (the
+/// Autopilot's denying row). Any other row ("Never allow: …", an unknown picker) becomes its
+/// number only, since inventing an effect for it could approve what the user meant to refuse.
+pub(super) fn hidden_row(label: &str, number: usize) -> HiddenRow {
+    let lower = label.trim().to_lowercase();
+    let first = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or_default();
+    let contains_any = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
+    let approves = matches!(first, "yes" | "allow" | "approve")
+        || lower.starts_with("always approve")
+        || lower.starts_with("always allow");
+    let (said, bare): (&str, &[&str]) = if matches!(first, "no" | "deny" | "reject") {
+        ("Deny", &["no", "deny", "reject"])
+    } else if approves && contains_any(&["this session", "this conversation"]) {
+        ("Allow for this session", &["allow for this session"])
+    } else if approves && contains_any(&["don't ask", "dont ask", "always", "remember"]) {
+        (
+            "Allow and don't ask again",
+            &["always approve", "always allow"],
+        )
+    } else if approves {
+        (
+            "Allow once",
+            &["yes", "allow", "approve", "allow once", "approve once"],
+        )
+    } else {
+        return HiddenRow {
+            label: format!("Option {number} (hidden by your read-out setting)"),
+            classified: false,
+        };
+    };
+    let plain = lower.trim_end_matches(|c: char| c == '.' || c == '!' || c.is_whitespace());
+    let label = if bare.contains(&plain) {
+        said.to_string()
+    } else {
+        format!("{said}{REST_HIDDEN}")
+    };
+    HiddenRow {
+        label,
+        classified: true,
+    }
+}
+
+/// What a hidden approval's view tells the model, `unclassified` when some of its rows could not
+/// be told apart.
+pub(super) fn hidden_note(unclassified: bool) -> String {
+    let mut note = String::from("The user's read-out setting hides what this approval would do. Before the user approves or denies it, tell them its content is hidden by their read-out setting; they can still answer it by voice.");
+    if unclassified {
+        note.push_str(" Some of its choices are hidden and could not be classified: tell the user so, and that they can answer by the option's number or in the app.");
+    }
+    note
+}

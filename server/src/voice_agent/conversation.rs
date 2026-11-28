@@ -1622,11 +1622,13 @@ impl Conversation {
         }
         let mut update = self.session_update.clone();
         // The new scope's instructions keep the call's language and, while the call waits for the
-        // turn words, what the model is told about them (as the call started, socket.rs).
+        // turn words, what the model is told about them (as the call started, socket.rs), and the
+        // read-out settings as they are now.
         let mut instructions = prompt::instructions(self.focus.as_ref(), self.call_language.code);
         if self.wait_for_reply {
             instructions.push_str(&turn_word_instructions(&self.call_language.turn_words));
         }
+        instructions.push_str(&super::read_out::ReadOut::read(&self.state.paths).instructions());
         update["session"]["instructions"] = json!(instructions);
         update["session"]["tools"] = tools::definitions(self.focus.as_ref());
         self.session_update = update.clone();
