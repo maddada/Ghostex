@@ -1920,7 +1920,14 @@ pub fn row_detail(
     index: usize,
 ) -> Option<Value> {
     let _ = context;
-    let detail = row_detail_scope(&state.transcript_view.projected, kind, message_id, index)?;
+    let working_directory = state.transcript_view.working_directory.as_deref();
+    let detail = row_detail_scope(
+        &state.transcript_view.projected,
+        kind,
+        message_id,
+        index,
+        working_directory,
+    )?;
     if kind != "tool" {
         return Some(detail);
     }
@@ -1952,10 +1959,13 @@ pub fn row_detail(
                 call_id: call_id.clone(),
                 patch: patch.clone(),
             };
-            Some(open_tool_detail(&ToolPair {
-                call: pair.call,
-                result: Some(&whole),
-            }))
+            Some(open_tool_detail(
+                &ToolPair {
+                    call: pair.call,
+                    result: Some(&whole),
+                },
+                working_directory,
+            ))
         }
         None => {
             let mut detail = detail;
@@ -1992,6 +2002,7 @@ pub fn row_detail_scope(
     kind: &str,
     message_id: &str,
     index: usize,
+    working_directory: Option<&str>,
 ) -> Option<Value> {
     let source = &cache.get(message_id)?.source;
     let (files, tools) = message_tool_rows(source);
@@ -2003,7 +2014,9 @@ pub fn row_detail_scope(
             "preview": crate::transcript::file_change_rows::file_change_preview_end(&change.lines),
         }));
     }
-    tools.get(index).map(open_tool_detail)
+    tools
+        .get(index)
+        .map(|pair| open_tool_detail(pair, working_directory))
 }
 
 /// "2 held notes went in with this message" under a user's message, with each note (who sent it

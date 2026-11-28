@@ -64,6 +64,7 @@ pub mod routine_cards;
 pub mod rows;
 pub mod run_command;
 pub mod script_loops;
+pub mod search_results;
 pub mod sent_message;
 pub mod sent_message_script;
 pub mod session_mentions;
