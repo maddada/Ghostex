@@ -4271,7 +4271,7 @@ inactive projects. The appearance override and light palette apply to Ghostex on
 Terminal background (Settings > Themes > Terminal colours) is Black / white by default: pure black
 behind dark terminals and pure white behind light ones. Choose Follow theme to use
 the theme's background color instead, or Custom color to pick your own for both
-dark and light mode. A theme preset (Settings > Themes, under Appearance) sets Follow theme.
+dark and light mode.
 
 Terminals are see-through only while the window is: set Transparency to Dark only
 or Always (Settings > Themes > Window transparency; it starts Off on Windows and Dark only on
@@ -9193,19 +9193,21 @@ setting it would put back was changed again.
 Settings > Themes shows this in the Themes group, under Appearance. The themes row starts with
 **Default**, Ghostex's own look (it puts the shipped colours, glass and Animated background back),
 then the seven **Art** themes, Ghostex's main themes: Moonwater (a quiet mountain night in ink and
-silver), Polar (Polar Night, deep ink navy with a polar mountain artwork and crisp ice-blue accents),
-Glasshouse (a secret garden after dark), Red Earth (sculpted dunes in warm embers), Deep
+silver), Polar (Polar Night, a frozen sea of pack ice under a faint aurora, in cold graphite with
+ice-white text and an aurora green accent), Glasshouse (a few fronds against the fogged glass of a
+greenhouse at night), Red Earth (sculpted dunes in soft clay and dusty rose), Deep
 Current (luminous ocean currents), Night Garden (wildflowers in a plum dusk) and Nocturne Canyon
 (a desert under a hazy moon). An art theme paints its artwork behind the sidebar and the work
 area and keeps the window solid, so your desktop never shows through; its colours, text, grey
-text and accent come from the artwork. Then come five **Agent-made** looks (Firefly, Ember,
-Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84, Inkstone and Orchid
-Dusk) and the twenty presets (Catppuccin, Dracula, Solarized, Tokyo Night,
-Nord, Kanagawa, Everforest, Gruvbox Material), each of which also sets its theme's own text, grey
-text, accent, link, status, message, code and selection colours. Every tile is a screenshot of
-Ghostex in that theme.
+text and accent come from the artwork. Then four **Light** art themes: Tide (Morning Tide, a misty
+coastline in sea glass blue and sand), Sage (Sage Hill, soft meadows in sage and cream), Lilac
+(Lilac Hour, hills over a still lake at first light) and Paper (Rice Paper, an ink wash landscape
+on warm paper with a cinnabar accent); applying one switches Appearance to Light and sets light
+mode's colours and artwork, leaving dark mode as it was. Then come five **Agent-made** looks
+(Firefly, Ember, Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84,
+Inkstone and Orchid Dusk). Every tile is a screenshot of Ghostex in that theme.
 A theme starts with its own backdrop: its still artwork for Default, every Art theme and every Agent-made look
-(you can still switch any of them to Animated in Artwork below), and a preset keeps whatever you had. **Your themes**, under the row, keeps
+(you can still switch any of them to Animated in Artwork below). **Your themes**, under the row, keeps
 looks you save: **Save current theme** names the look on screen (its colours, artwork and
 transparency) and adds it as a tile showing a small Ghostex window in its colours, with its
 artwork behind; clicking one switches to it (with **Undo** until the next switch), and its …
@@ -9237,8 +9239,8 @@ want, generates a custom artwork image with Codex, applies it with
 `ghostex theme background image <path>` together with matching theme colours, and offers to tweak
 it or save it to **Your themes** (`ghostex theme save <name>`). **Describe a look**, under
 that, has **Ask an agent**, which opens a Help chat with a starter prompt as its draft. The
-looks are dark mode looks: applying one while the app shows light mode switches Appearance to
-Dark. A look never changes your fonts (nor does a preset). The looks share Inkstone's calm way:
+dark themes and looks switch an app showing light mode to Dark, and the light themes switch it to
+Light. No theme changes your fonts. The looks share Inkstone's calm way:
 a deep, muted colour, paper-white text, a muted accent, faint borders and an Animated
 background, each in its own hue. Inkstone is also how dark mode looks out of the box: the
 custom colour #46506a, Inkstone's theme colours (a cinnabar accent) and the Ink Animated background
@@ -9311,24 +9313,6 @@ Ghostex restarts. The first time Ghostex finds a display scale above 100% on
 COSMIC while UI Scale is raised, it offers once to set UI Scale back
 to 100%.
 Settings: `interfaceScalePercent`, `interfaceScaleAreasSeparately`, `linuxDisplayScale`, `agentManagerZoomPercent`, `sessionChatZoomPercent`, `filesZoomPercent`, `terminalFontSize`.
-The presets, in the Themes group under Appearance, are twenty theme cards in one row (after the
-agent-made looks) that scrolls sideways (swipe sideways, hold Shift and turn the wheel, or drag with a finger); a
-thin line separates families: Catppuccin (Mocha, Macchiato, Frappé, Latte), Dracula
-and Alucard, Solarized, Tokyo Night (Night, Storm, Moon, Day), Nord, Kanagawa (Wave,
-Dragon, Lotus), Everforest, and Gruvbox (Material); a moon or sun marks dark and
-light ones, and the picked card is brought into view when the page opens. Use Tab or Shift+Tab to focus a card, then Enter or Space to
-choose it. Clicking one or choosing it with the keyboard makes Ghostex look like
-that theme in one step: it switches Appearance to the preset's mode, sets that mode's colour to a custom colour
-and Colourfulness to Full so the work area, chat and terminals show the theme's own
-background, picks the theme's terminal palette, and sets Terminal background to
-Follow theme. The same family's preset for the other mode comes along: a light preset
-always brings its dark partner, a dark preset brings its light partner unless you
-picked a light colour yourself since opening Settings (Nord has no light partner).
-Chat theme, Terminal theme, transparency, fonts and text strength stay as they are,
-and every value stays editable afterwards; a card shows as picked while the settings
-still match it. Solarized Dark's work area is a shade redder than the theme's
-#002b36, the nearest the dark work area can draw. The palettes come from the themes'
-own projects (licences in the app's third-party notices).
 Colours: Appearance, three preview cards (System, Light, or Dark; System is the
 default and follows the operating system appearance); Dark mode colour and Light
 mode colour, each a row of sixteen small colour squares (Graphite, the light mode
@@ -9350,7 +9334,7 @@ is; it has no control of its own. More colour options can set the sidebar and
 work area colourfulness separately, and show the active pane outline and its
 colour.
 Picking a colour square never overwrites the custom values, so picking the + square again
-restores them (a theme preset does set them).
+restores them (a theme does set them).
 Layout (Settings > Window & Layout > Window frame, `windowLayout`) picks how the window is drawn.
 **Framed work area**, the default, draws the work area as a card inside the window: a thin margin
 all around it and a hairline border, framed with the sidebar hidden and in full screen, with web
@@ -9371,11 +9355,7 @@ the default starts on the custom colour. The accent color (status highlights,
 accent text, advanced-setting markers) has no setting of its own: it follows the
 dark theme's tint hue, and a neutral tint keeps the sky-blue accent.
 
-On the phone, **Settings > Interface > Presets** offers the Catppuccin,
-Dracula, Solarized, Tokyo Night, Nord, Kanagawa, Everforest and Gruvbox Material
-families. Tapping a preset sets the app colours, colourfulness, terminal
-palette and terminal background together; you can change each afterwards.
-**Colours** has Appearance (System, Light, Dark), Dark mode colour, Light mode
+On the phone, **Colours** has Appearance (System, Light, Dark), Dark mode colour, Light mode
 colour and Colourfulness from Subtle to Full; **Set the sidebar and work area
 separately** gives each its own slider, and a custom colour uses a hex field.
 **Chat theme** and **Terminal theme** can Follow app, System, Light or Dark
