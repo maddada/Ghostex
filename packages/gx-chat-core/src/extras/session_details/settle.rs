@@ -119,6 +119,38 @@ pub fn settle_rpc(
     context: &ChatContext,
     mut next_request_id: impl FnMut() -> u64,
 ) -> Option<Vec<Effect>> {
+    if state.extras.session_details.stop_all_request == Some(request_id) {
+        state.extras.session_details.stop_all_request = None;
+        state.core.claim_refusal();
+        state.core.request_publish();
+        return Some(match outcome {
+            RpcOutcome::Ok { result } => {
+                if result.get("stoppedCount").and_then(Value::as_u64) == Some(0) {
+                    state.extras.session_details.stopping_all = false;
+                }
+                if state.extras.session_details.visible
+                    && state.extras.session_details.request.is_none()
+                    && enabled(state)
+                {
+                    state.extras.session_details.progressive_followups = 0;
+                    vec![read(state, false, None, next_request_id())]
+                } else {
+                    Vec::new()
+                }
+            }
+            RpcOutcome::Err { message, .. } => {
+                state.extras.session_details.stopping_all = false;
+                vec![Effect::Toast {
+                    level: "error".to_string(),
+                    message: if message.trim().is_empty() {
+                        "Background work couldn't be stopped.".to_string()
+                    } else {
+                        message.clone()
+                    },
+                }]
+            }
+        });
+    }
     if let Some(at) = state
         .extras
         .session_details
@@ -232,6 +264,18 @@ pub fn settle_collapsed(state: &mut ChatState, value: Option<&str>) {
 
 /// Background commands asked to stop leave the list once they are no longer running.
 pub fn prune_stopping(state: &mut ChatState) {
+    let has_background = state
+        .session
+        .terminal_activity
+        .as_ref()
+        .and_then(|activity| activity.get("background"))
+        .is_some_and(Value::is_object);
+    if state.extras.session_details.stopping_all
+        && state.extras.session_details.stop_all_request.is_none()
+        && !has_background
+    {
+        state.extras.session_details.stopping_all = false;
+    }
     if state.extras.session_details.stopping.is_empty() {
         return;
     }

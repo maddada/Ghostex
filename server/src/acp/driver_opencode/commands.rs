@@ -17,7 +17,8 @@ use super::approvals::{
 use super::events::reconcile_session;
 use super::http::is_auth_error;
 use super::process::{
-    handle_rewind, interrupt_active_turn, stop_opencode_gracefully, OpenCodeProcess,
+    handle_rewind, interrupt_active_turn, stop_opencode_gracefully, stop_session_shells_counted,
+    OpenCodeProcess,
 };
 use super::state::{
     build_opencode_file_attachments, extract_skill_references, parse_model_reference,
@@ -58,6 +59,49 @@ pub(super) fn dispatch_command(
             }
             activity.sync();
             ep.ack(id, true, json!({ "aborted": true }), None);
+        }
+        "stop_background" => {
+            let Some(proc) = proc_opt.as_ref() else {
+                ep.ack(
+                    id,
+                    false,
+                    Value::Null,
+                    Some("OpenCode server is not running."),
+                );
+                return false;
+            };
+            let sid = state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .session_id
+                .clone();
+            let Some(sid) = sid else {
+                ep.ack(
+                    id,
+                    false,
+                    Value::Null,
+                    Some("This OpenCode session has no conversation yet."),
+                );
+                return false;
+            };
+            let task_id = params
+                .get("taskId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match stop_session_shells_counted(&proc.http, &sid, cwd, task_id) {
+                Ok(stopped_count) => {
+                    reconcile_session(&proc.http, state, activity, true);
+                    activity.sync();
+                    ep.ack(
+                        id,
+                        true,
+                        json!({ "stopped": true, "stoppedCount": stopped_count }),
+                        None,
+                    );
+                }
+                Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
+            }
         }
         "approve" => {
             let Some(proc) = proc_opt.as_ref() else {

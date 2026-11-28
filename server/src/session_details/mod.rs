@@ -36,7 +36,11 @@ mod running_work;
 mod scan;
 mod skills;
 
+pub(crate) use background::{
+    agent_stop_support, enrich_claude_tasks_latest_activity, read_latest_activity_from_file,
+};
 pub(crate) use changes::read_changes;
+pub(crate) use codex::read_codex_running_background_tasks;
 pub(crate) use environment::read_environment;
 pub(crate) use gate::claude_task_tools_environment;
 pub(crate) use http::{handle_read_session_details_http, handle_stop_session_background_task_http};

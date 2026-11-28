@@ -395,6 +395,27 @@ pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), Doma
     })
 }
 
+/// Stop one (`task_id = Some`) or all (`task_id = None`) running background shells on an active
+/// Native OpenCode session.
+pub(crate) async fn stop_opencode_background(
+    project_id: &str,
+    session_id: &str,
+    task_id: Option<&str>,
+) -> Result<Value, String> {
+    if live(project_id, session_id, "stop_background").is_none() {
+        return Err("The OpenCode session isn't running.".to_string());
+    }
+    request(
+        project_id,
+        session_id,
+        "stop_background",
+        json!({ "taskId": task_id }),
+        Duration::from_secs(10),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
 /// Answer a pending ACP `session/request_permission` request.
 pub(crate) async fn answer_permission(
     project_id: &str,

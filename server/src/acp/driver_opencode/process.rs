@@ -546,6 +546,15 @@ pub(super) fn spawn_and_init_opencode(
 }
 
 pub(super) fn stop_session_shells(http: &OpenCodeHttp, session_id: &str, directory: &str) {
+    let _ = stop_session_shells_counted(http, session_id, directory, None);
+}
+
+pub(super) fn stop_session_shells_counted(
+    http: &OpenCodeHttp,
+    session_id: &str,
+    directory: &str,
+    only_shell_id: Option<&str>,
+) -> Result<usize, String> {
     let mut shell_ids = Vec::new();
     if let Ok(messages) = http.fetch_messages(session_id) {
         for m in messages {
@@ -554,7 +563,9 @@ pub(super) fn stop_session_shells(http: &OpenCodeHttp, session_id: &str, directo
                     .as_str()
                     .filter(|id| crate::session_chat_opencode::safe_id(id))
                 {
-                    if !shell_ids.iter().any(|e| e == sh) {
+                    if only_shell_id.is_none_or(|wanted| wanted == sh)
+                        && !shell_ids.iter().any(|e| e == sh)
+                    {
                         shell_ids.push(sh.to_string());
                     }
                 }
@@ -575,22 +586,32 @@ pub(super) fn stop_session_shells(http: &OpenCodeHttp, session_id: &str, directo
                     .as_str()
                     .filter(|id| crate::session_chat_opencode::safe_id(id))
                 {
-                    if !shell_ids.iter().any(|e| e == id) {
+                    if only_shell_id.is_none_or(|wanted| wanted == id)
+                        && !shell_ids.iter().any(|e| e == id)
+                    {
                         shell_ids.push(id.to_string());
                     }
                 }
             }
         }
     }
-    for sh in shell_ids {
-        let _ = http.request_in(
+    if shell_ids.is_empty() {
+        return Err(if only_shell_id.is_some() {
+            "That background command has already ended.".to_string()
+        } else {
+            "No running background commands were found.".to_string()
+        });
+    }
+    for sh in &shell_ids {
+        http.request_in(
             "DELETE",
             &format!("/api/shell/{sh}"),
             directory,
             None,
             HTTP_TIMEOUT,
-        );
+        )?;
     }
+    Ok(shell_ids.len())
 }
 
 pub(super) fn interrupt_active_turn(

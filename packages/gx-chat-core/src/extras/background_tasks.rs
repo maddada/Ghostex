@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::extras::activity::format_activity_elapsed;
 use crate::extras::time::parse_iso_millis;
+use crate::state::ChatState;
 
 /// Rows shown before the rest fold into "+N more".
 pub const MAX_BACKGROUND_TASK_ROWS: usize = 3;
@@ -22,12 +23,110 @@ pub fn has_background_task_clock(activity: &Value) -> bool {
         .is_some_and(|tasks| !tasks.is_empty())
 }
 
-/// `{ info, rows: [{ id, prefix, title, command, elapsed }], more, grouped, title, meta }` for the
-/// strip, `info` being what each row's (i) says and `grouped` whether two or more tasks fold under
-/// one "Background tasks" row (`title`, with `meta` its muted count), or `None` when the activity
-/// carries no `background` (another kind, or a gxserver that predates the field, whose strip keeps
-/// the footer's own label).
-pub fn background_tasks(activity: &Value, now_ms: f64, utc_offset_minutes: i32) -> Option<Value> {
+fn agent_display_name(agent: Option<&str>) -> &'static str {
+    match agent.map(str::trim) {
+        Some("claude") => "Claude Code",
+        Some("openclaude") => "OpenClaude",
+        Some("codex") => "Codex",
+        Some("opencode") => "OpenCode",
+        Some("grok") => "Grok",
+        Some("pi") => "Pi",
+        Some("omp") => "OMP",
+        Some("antigravity") => "Antigravity",
+        Some("cursor") => "Cursor",
+        Some("hermes") => "Hermes",
+        Some("empryo") => "Empryo",
+        Some("gemini") => "Gemini",
+        Some("copilot") => "Copilot",
+        _ => "This agent",
+    }
+}
+
+/// Whether Ghostex can stop background work for `activity` / `agent`, and the plain reason when
+/// it cannot. Prefers the server's explicit `stoppable` / `stopUnsupportedReason` fields when
+/// present so platform constraints (e.g. Windows) and new agents stay owned by gxserver.
+pub fn stop_support(
+    background: Option<&serde_json::Map<String, Value>>,
+    agent: Option<&str>,
+) -> (bool, Option<String>) {
+    if let Some(background) = background {
+        if let Some(stoppable) = background.get("stoppable").and_then(Value::as_bool) {
+            if stoppable {
+                return (true, None);
+            }
+            let reason = background
+                .get("stopUnsupportedReason")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|reason| !reason.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    format!(
+                        "{} doesn't support stopping background work.",
+                        agent_display_name(agent)
+                    )
+                });
+            return (false, Some(reason));
+        }
+    }
+    match agent.map(str::trim) {
+        Some("claude" | "openclaude" | "opencode") => (true, None),
+        _ => (
+            false,
+            Some(format!(
+                "{} doesn't support stopping background work.",
+                agent_display_name(agent)
+            )),
+        ),
+    }
+}
+
+/// Stop support for the current chat session.
+pub fn stop_support_for_state(state: &ChatState) -> (bool, Option<String>) {
+    let background = state
+        .session
+        .terminal_activity
+        .as_ref()
+        .and_then(|activity| activity.get("background"))
+        .and_then(Value::as_object);
+    stop_support(background, state.session.agent.as_deref())
+}
+
+/// The "Stop background work" menu row model shared by the Background pill menu and the Session
+/// details Background tasks card.
+pub fn stop_row(
+    background: Option<&serde_json::Map<String, Value>>,
+    agent: Option<&str>,
+    stopping: bool,
+) -> Value {
+    let (stoppable, unsupported_reason) = stop_support(background, agent);
+    json!({
+        "label": if stopping {
+            "Stopping background work\u{2026}"
+        } else {
+            "Stop background work"
+        },
+        "iconPath": "titlebar/player-stop.svg",
+        "disabled": !stoppable || stopping,
+        "stopping": stopping,
+        "danger": stoppable && !stopping,
+        "reason": unsupported_reason,
+        "command": (stoppable && !stopping).then(|| json!({ "type": "stopBackgroundWork" })),
+    })
+}
+
+/// `{ info, rows: [{ id, prefix, title, command, latestActivity, elapsed }], more, grouped, title,
+/// meta, count, stop }` for the strip, `info` being what each row's (i) says and `grouped` whether
+/// two or more tasks fold under one "Background tasks" row (`title`, with `meta` its muted count),
+/// or `None` when the activity carries no `background` (another kind, or a gxserver that predates
+/// the field, whose strip keeps the footer's own label).
+pub fn background_tasks(
+    activity: &Value,
+    agent: Option<&str>,
+    stopping: bool,
+    now_ms: f64,
+    utc_offset_minutes: i32,
+) -> Option<Value> {
     let background = activity.get("background")?.as_object()?;
     let tasks: Vec<&Value> = background
         .get("tasks")
@@ -48,12 +147,18 @@ pub fn background_tasks(activity: &Value, now_ms: f64, utc_offset_minutes: i32) 
                 .get("startedAt")
                 .and_then(Value::as_str)
                 .and_then(|at| parse_iso_millis(at, utc_offset_minutes));
+            let latest_activity = task
+                .get("latestActivity")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|line| !line.is_empty());
             json!({
                 "id": task.get("id").cloned().unwrap_or(Value::Null),
                 "prefix": (task.get("kind").and_then(Value::as_str) == Some("monitor"))
                     .then_some("Watching"),
                 "title": task.get("title").and_then(Value::as_str).unwrap_or_default(),
                 "command": task.get("command").and_then(Value::as_str),
+                "latestActivity": latest_activity,
                 "elapsed": started
                     .map(|started| format_activity_elapsed(((now_ms - started) / 1_000.0).max(0.0))),
             })
@@ -68,6 +173,7 @@ pub fn background_tasks(activity: &Value, now_ms: f64, utc_offset_minutes: i32) 
         (true, n) => Some(format!("{n} commands still running in the background")),
         (false, n) => Some(format!("+{n} more")),
     };
+    let stop = stop_row(Some(background), agent, stopping);
     Some(json!({
         "info": info,
         "rows": rows,
@@ -76,5 +182,6 @@ pub fn background_tasks(activity: &Value, now_ms: f64, utc_offset_minutes: i32) 
         "title": "Background tasks",
         "meta": format!("{count} running"),
         "count": count,
+        "stop": stop,
     }))
 }

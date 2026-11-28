@@ -272,6 +272,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SessionDetailsList
         | ActionKind::SessionDetailsStop
         | ActionKind::SessionDetailsOpen
+        | ActionKind::StopBackgroundWork
         | ActionKind::WherePill => Family::Extras,
 
         ActionKind::ReadAloudMessage

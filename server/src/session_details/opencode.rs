@@ -116,12 +116,20 @@ fn background(client: &Client, directory: &str, id: &str, messages: &[Value]) ->
         .filter_map(|shell| {
             let shell_id = shell["id"].as_str().filter(|shell_id| safe_id(shell_id))?;
             let command = shell["command"].as_str().unwrap_or_default();
+            let latest_activity = shell
+                .get("output")
+                .or_else(|| shell.get("stdout"))
+                .or_else(|| shell.get("tail"))
+                .or_else(|| shell.get("lastLine"))
+                .and_then(Value::as_str)
+                .and_then(super::background::latest_activity_from_text);
             Some(json!({
                 "id": shell_id,
                 "kind": "shell",
                 "title": cut(command.lines().next().unwrap_or(command), MAX_TITLE_CHARS),
                 "command": command,
                 "startedAt": iso(shell.pointer("/time/started").and_then(Value::as_i64)),
+                "latestActivity": latest_activity,
                 "stoppable": true,
             }))
         })
@@ -299,4 +307,54 @@ pub(super) fn stop_opencode_shell(
         .map_err(|error| error.message)?;
     crate::session_chat_opencode::invalidate(&id);
     Ok(())
+}
+
+/// Ends all running OpenCode background shells of session `session`, returning how many stopped.
+pub(super) fn stop_all_opencode_shells(
+    session: &Value,
+    folder: Option<&str>,
+) -> Result<usize, String> {
+    let id = read_runtime_text(session, "agentSessionId")
+        .filter(|id| safe_id(id))
+        .ok_or_else(|| "This OpenCode session has no conversation yet.".to_string())?;
+    let client = Client::discover().map_err(|error| error.message)?;
+    let directory = snapshot(&id)
+        .ok()
+        .and_then(|snapshot| {
+            snapshot
+                .info
+                .pointer("/location/directory")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .or_else(|| folder.map(str::to_string))
+        .ok_or_else(|| "OpenCode didn't say where this session runs.".to_string())?;
+    let shells = client
+        .request_in("GET", "/api/shell", &directory)
+        .map_err(|error| error.message)?;
+    let ids: Vec<String> = shells["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            row.pointer("/metadata/sessionID").and_then(Value::as_str) == Some(id.as_str())
+                && row["status"] == "running"
+        })
+        .filter_map(|row| {
+            row["id"]
+                .as_str()
+                .filter(|id| safe_id(id))
+                .map(str::to_string)
+        })
+        .collect();
+    if ids.is_empty() {
+        return Err("No running background commands were found.".to_string());
+    }
+    for shell in &ids {
+        client
+            .request_in("DELETE", &format!("/api/shell/{shell}"), &directory)
+            .map_err(|error| error.message)?;
+    }
+    crate::session_chat_opencode::invalidate(&id);
+    Ok(ids.len())
 }

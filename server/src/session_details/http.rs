@@ -491,7 +491,10 @@ fn read_claude_sections(
     Ok(())
 }
 
-/// `/api/stopSessionBackgroundTask`: ends one background command of a Claude or OpenCode session.
+/// `/api/stopSessionBackgroundTask`: ends one background command (`taskId`), or all background
+/// work (`all: true`), of a Claude or OpenCode session. Agents with no safe external stop
+/// mechanism (Codex, Grok, Pi, OMP, Antigravity, Cursor, Hermes, Empryo, Gemini, Copilot, etc.)
+/// do nothing and return an `unsupported` error explaining why.
 pub(crate) async fn handle_stop_session_background_task_http(
     state: &AppState,
     endpoint_path: String,
@@ -505,44 +508,84 @@ pub(crate) async fn handle_stop_session_background_task_http(
             text_param(&params, "sessionId"),
             text_param(&params, "taskId"),
         );
-        if project_id.is_empty() || session_id.is_empty() || task_id.is_empty() {
+        let stop_all = params.get("all").and_then(Value::as_bool) == Some(true);
+        if project_id.is_empty() || session_id.is_empty() || (!stop_all && task_id.is_empty()) {
             return Err(failure(
                 "invalidParams",
-                "stopSessionBackgroundTask requires projectId, sessionId and taskId.",
+                "stopSessionBackgroundTask requires projectId, sessionId and either taskId or all: true.",
             ));
         }
-        // Claude's task ids are short and plain; anything else is no task of Claude's.
-        if !task_id.chars().all(|character| {
-            character.is_ascii_alphanumeric() || character == '-' || character == '_'
-        }) {
+        if !task_id.is_empty()
+            && !task_id.chars().all(|character| {
+                character.is_ascii_alphanumeric() || character == '-' || character == '_'
+            })
+        {
             return Err(failure(
                 "invalidParams",
                 "That isn't a background command id.",
             ));
         }
         let (session, project) = read_session(state, &project_id, &session_id)?;
-        if crate::session_chat_follower::session_chat_display_agent_for_session(&session).as_deref()
-            == Some("opencode")
-        {
+        let raw_agent = crate::session_chat_follower::session_chat_display_agent_for_session(&session);
+        let agent = crate::agents::identity::normalize_agent_id(raw_agent.as_deref());
+        let (supported, unsupported_reason) =
+            super::background::agent_stop_support(raw_agent.as_deref());
+        if !supported {
+            return Err(failure(
+                "unsupported",
+                unsupported_reason.unwrap_or_else(|| {
+                    "This agent doesn't support stopping background work.".to_string()
+                }),
+            ));
+        }
+        if agent.as_deref() == Some("opencode") {
+            let single = (!stop_all).then_some(task_id.as_str());
+            if crate::acp::channel::channel_state(&project_id, &session_id).is_some() {
+                let result = crate::acp::channel::stop_opencode_background(
+                    &project_id,
+                    &session_id,
+                    single,
+                )
+                .await
+                .map_err(|message| failure("failed", message))?;
+                return Ok(result);
+            }
             let folder =
                 crate::session_git_status::effective_session_git_cwd(&session, project.as_ref());
-            tokio::task::spawn_blocking(move || {
-                super::opencode::stop_opencode_shell(&session, folder.as_deref(), &task_id)
+            let stopped_count = tokio::task::spawn_blocking(move || {
+                if stop_all {
+                    super::opencode::stop_all_opencode_shells(&session, folder.as_deref())
+                } else {
+                    super::opencode::stop_opencode_shell(&session, folder.as_deref(), &task_id)
+                        .map(|()| 1)
+                }
             })
             .await
             .map_err(|error| failure("internalError", error.to_string()))?
             .map_err(|message| failure("failed", message))?;
-            return Ok(json!({"stopped": true}));
+            return Ok(json!({"stopped": true, "stoppedCount": stopped_count}));
         }
-        let zmx_name = crate::zmx::provider_zmx_session_name(&session)?;
         let home = state.paths.home_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            super::background::stop_background_task(&home, &zmx_name, &task_id)
+        let pid_project_id = project_id.clone();
+        let pid_session_id = session_id.clone();
+        let stopped_count = tokio::task::spawn_blocking(move || {
+            let agent_pid = super::background::agent_pid_for_session(
+                &home,
+                &pid_project_id,
+                &pid_session_id,
+                &session,
+            )
+            .ok_or_else(|| "The session's agent isn't running.".to_string())?;
+            if stop_all {
+                super::background::stop_all_background_tasks_for_pid(agent_pid)
+            } else {
+                super::background::stop_background_task_for_pid(agent_pid, &task_id).map(|()| 1)
+            }
         })
         .await
         .map_err(|error| failure("internalError", error.to_string()))?
         .map_err(|message| failure("failed", message))?;
-        Ok(json!({"stopped": true}))
+        Ok(json!({"stopped": true, "stoppedCount": stopped_count}))
     }
     .await;
     match outcome {

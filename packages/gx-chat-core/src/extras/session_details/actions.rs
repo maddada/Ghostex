@@ -89,6 +89,31 @@ pub fn handle(
                 params: Box::new(json!({ "taskId": id })),
             }]
         }
+        ActionKind::StopBackgroundWork => {
+            let (stoppable, reason) =
+                crate::extras::background_tasks::stop_support_for_state(state);
+            if !stoppable {
+                return vec![Effect::Toast {
+                    level: "info".to_string(),
+                    message: reason.unwrap_or_else(|| {
+                        "This agent doesn't support stopping background work.".to_string()
+                    }),
+                }];
+            }
+            let details = &mut state.extras.session_details;
+            if details.stopping_all {
+                return Vec::new();
+            }
+            details.stopping_all = true;
+            let request_id = next_request_id();
+            details.stop_all_request = Some(request_id);
+            state.core.request_publish();
+            vec![Effect::SendRpc {
+                request_id,
+                method: ChatRpcMethod::StopSessionBackgroundTask,
+                params: Box::new(json!({ "all": true })),
+            }]
+        }
         ActionKind::SessionDetailsOpen => open(action),
         _ => Vec::new(),
     }

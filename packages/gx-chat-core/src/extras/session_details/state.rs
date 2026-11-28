@@ -23,6 +23,10 @@ pub struct SessionDetailsState {
     pub stops: Vec<(u64, String)>,
     /// Background commands asked to stop, until they leave the running list.
     pub stopping: Vec<String>,
+    /// In-flight request for "Stop background work" (all running background work).
+    pub stop_all_request: Option<u64>,
+    /// Whether "Stop background work" is waiting for the background tasks to leave the list.
+    pub stopping_all: bool,
     /// The user's own folds, remembered across restarts: the ids of sections they folded, and
     /// `<id>:open` for a section folded by default ([`FOLDED_BY_DEFAULT`]) that they unfolded. The
     /// Overview and Limits areas fold here too, as `area:<id>` (document.rs `area_fold_id`). Read
