@@ -26,6 +26,7 @@ mod session_chat_agent_gone;
 mod settings_sync_appearance;
 mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
+mod tracker_sign_in_gate;
 mod voice_remote_sessions;
 #[cfg(unix)]
 mod work_mode_pass;
