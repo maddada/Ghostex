@@ -433,6 +433,10 @@ pub fn usage() -> String {
             "acknowledge-session-attention <selector>",
             "Mark a session's shared attention event as seen",
         ),
+        format_help_command(
+            "mark-session-unread <selector>",
+            "Mark a session unread so its unseen indicator shows",
+        ),
         format_help_command("focus-group <groupId>", "Focus a project group"),
     ]
     .join("\n");

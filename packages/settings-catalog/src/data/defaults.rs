@@ -582,6 +582,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Keep this default-on even after adding macOS permission prompts and test
     // controls; users should opt out explicitly when they do not want banners.
     ("showMacOSAttentionNotifications", J::Bool(true)),
+    ("showAppIconUnreadBadge", J::Bool(true)),
     // CDXC:Notifications 2026-11-07 DECISION: All stays the default; Needs you only (approved with PR #457) is the rule in packages/gx-core/src/attention.rs.
     ("attentionAlertsFor", J::Str("all")),
     ("workerNotifications", J::Str("off")),

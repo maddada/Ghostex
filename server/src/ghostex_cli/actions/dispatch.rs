@@ -128,6 +128,12 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
             let params = with_resolved_gxserver_session_params(&Value::Object(object), flags)?;
             rpc::call_gxserver_rpc("/api/updateAgentActivity", &params, flags)
         }
+        "markSessionUnread" => {
+            let mut object = payload.as_object().cloned().unwrap_or_default();
+            object.insert("event".to_string(), json!("markUnread"));
+            let params = with_resolved_gxserver_session_params(&Value::Object(object), flags)?;
+            rpc::call_gxserver_rpc("/api/updateAgentActivity", &params, flags)
+        }
         "focusSession" => {
             let params = with_resolved_gxserver_session_params(payload, flags)?;
             rpc::call_gxserver_rpc("/api/focusSession", &params, flags)

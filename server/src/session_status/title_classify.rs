@@ -521,6 +521,7 @@ pub(super) fn normalize_activity_event(value: Option<&str>) -> Option<String> {
                     | "terminalError"
                     | "terminalExited"
                     | "acknowledge"
+                    | "markUnread"
             )
         })
         .map(str::to_string)

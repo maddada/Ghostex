@@ -193,7 +193,13 @@ pub fn classify_thread_session(
     // real question or permission prompt. Real Antigravity prompts (`session_chat_antigravity_permission.rs`,
     // folder trust, `ask_question`) are caught above before reaching this fallback.
     if activity == "attention"
-        && attention_source(session).as_deref() != Some(TURN_COMPLETE_ATTENTION_SOURCE)
+        && !matches!(
+            attention_source(session).as_deref(),
+            Some(
+                TURN_COMPLETE_ATTENTION_SOURCE
+                    | crate::session_status::MANUAL_UNREAD_ATTENTION_SOURCE
+            )
+        )
         && !is_antigravity_session(session)
     {
         return ThreadState::Waiting;

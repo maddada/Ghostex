@@ -43,6 +43,16 @@ impl GhostexGpuiApp {
         self.gx_store_attention_intent(Intent::TerminalEscape { session }, cx);
     }
 
+    /// Marks an idle session unread: sets the unseen dot locally and reports `markUnread` to the
+    /// session's daemon (Q5425).
+    pub(crate) fn gx_store_mark_session_unread(
+        &mut self,
+        session: SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.gx_store_attention_intent(Intent::MarkSessionUnread { session }, cx);
+    }
+
     fn gx_store_attention_intent(&mut self, intent: Intent, cx: &mut gpui::Context<Self>) {
         let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
         if !output.changes.is_empty() {

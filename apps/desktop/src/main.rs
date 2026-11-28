@@ -7,6 +7,7 @@ GPUI still has schema-sized privacy-boundary serde_json::json! payloads outside 
 */
 mod app;
 mod app_icon;
+mod app_icon_badge;
 #[cfg(any(target_os = "linux", test))]
 mod appimage_signature;
 mod assets;
@@ -333,6 +334,7 @@ fn main() {
     // A WSL gxserver reads its own copy of the settings file (settings_mirror.rs, GitHub #732).
     #[cfg(target_os = "windows")]
     shared_settings::observe_settings_saved(windows_terminal_backend::settings_file_saved);
+    shared_settings::observe_settings_saved(app_icon_badge::on_settings_saved);
     app::gx_store::initialize_client_storage_at_start();
     // Before anything reads or writes terminal settings, so the first config Ghostex
     // terminals load is the copied one.

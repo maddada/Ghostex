@@ -195,6 +195,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("searchConversation", "Search Conversation", "search"),
     keyed(row("promptEditor", "Prompt Editor", "edit"), "promptEditor"),
     toggle("snooze", "Snooze", "alarm", "Unsnooze", "alarm"),
+    row("markUnread", "Mark Unread", "circle-dot"),
     toggle("park", "Park", "archive", "Unpark", "archive"),
     row("box", "Box", "world"),
     row("cleanUpWorktree", "Clean Up Worktree", "archive"),
@@ -326,6 +327,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
             rows: &[
                 "cleanUpWorktree",
                 "keepWorktree",
+                "markUnread",
                 "snooze",
                 "park",
                 "moveToProject",
@@ -344,6 +346,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
             rows: &[
                 "cleanUpWorktree",
                 "keepWorktree",
+                "markUnread",
                 "snooze",
                 "park",
                 "moveToProject",
