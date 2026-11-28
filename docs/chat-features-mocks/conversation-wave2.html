@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ghostex-page" content="v2">
+<title>Seven new pieces of the chat: pick the looks</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* The page's own words. */
+  .how { margin: -2px 0 0; font-size: 13px; line-height: 1.45; color: var(--gx-muted); }
+  .how b { color: var(--gx-fg); font-weight: 600; }
+  .item-note { color: var(--gx-muted); font-size: 13.5px; line-height: 1.5; }
+
+  /* The chat's own palette (apps/desktop/src/app/native_chat/appearance.rs, chat_text_look.rs,
+     tone_card.rs, notice-tone.json, single-line-card.json), dark first, light under the switch. */
+  .chat {
+    --c-bg: #0d0d0d; --c-panel: #161616; --c-input: #141414; --c-border: #1c1c1c;
+    --c-cardline: rgba(255,255,255,.08); --c-hair: rgba(255,255,255,.06);
+    --c-fg: #fcfcfc; --c-prose: #b4b8c0; --c-muted: #9e9e9e; --c-cardmuted: #b4b8bf;
+    --c-btn: rgba(255,255,255,.10); --c-btn-strong: rgba(255,255,255,.20); --c-hover: rgba(252,252,252,.03);
+    --c-tile: rgba(252,252,252,.05); --c-link: #6cb4ff; --c-bubble: #1f344a;
+    --c-warn: #fbbf24; --c-approval: #fb923c; --c-info: #7dd3fc; --c-ok: #34d399; --c-err: #fb7185;
+    --c-composer: #141414; --c-composer-line: #202020; --c-strip: rgba(255,255,255,.025);
+    --c-win-line: rgba(255,255,255,.10); --c-shadow: 0 10px 30px rgba(0,0,0,.35);
+    width: 320px; box-sizing: border-box; padding: 16px 14px;
+    border-radius: 12px; background: var(--c-bg); border: 1px solid var(--c-win-line); box-shadow: var(--c-shadow);
+    font: 14px/22.75px "DM Sans", system-ui, sans-serif; color: var(--c-prose);
+    display: flex; flex-direction: column; gap: 16px; text-align: left;
+  }
+  [data-gx-theme=light] .chat {
+    --c-bg: #f4f4f5; --c-panel: #fbfbfb; --c-input: #ececed; --c-border: #dddddd;
+    --c-cardline: #dddddd; --c-hair: rgba(0,0,0,.08);
+    --c-fg: #27272a; --c-prose: #4d4d50; --c-muted: #71717b; --c-cardmuted: #71717b;
+    --c-btn: rgba(0,0,0,.07); --c-btn-strong: rgba(0,0,0,.16); --c-hover: rgba(39,39,42,.03);
+    --c-tile: rgba(39,39,42,.05); --c-link: #1447e6; --c-bubble: #dee6f5;
+    --c-warn: #b45309; --c-approval: #c2410c; --c-info: #0369a1; --c-ok: #059669; --c-err: #be123c;
+    --c-composer: #fbfbfb; --c-composer-line: #e4e4e5; --c-strip: rgba(0,0,0,.02);
+    --c-win-line: rgba(0,0,0,.12); --c-shadow: 0 10px 30px rgba(0,0,0,.10);
+  }
+  .chat.wide { width: 380px; }
+  section > .gx-frame { display: flex; justify-content: center; }
+  .chat * { box-sizing: border-box; }
+  .chat p { margin: 0; }
+  .mono { font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", ui-monospace, monospace; }
+
+  /* Icons: the app's own SVGs as masks, so they take the colour the app gives them. */
+  .i { display: inline-block; flex: none; width: 14px; height: 14px; background: currentColor;
+    -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
+  .i-term { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/terminal-2.svg); mask-image: url(../../apps/desktop/assets/titlebar/terminal-2.svg); }
+  .i-world { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/world.svg); mask-image: url(../../apps/desktop/assets/titlebar/world.svg); }
+  .i-file { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/file-text.svg); mask-image: url(../../apps/desktop/assets/titlebar/file-text.svg); }
+  .i-search { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/file-search.svg); mask-image: url(../../apps/desktop/assets/titlebar/file-search.svg); }
+  .i-branch { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/git-branch.svg); mask-image: url(../../apps/desktop/assets/titlebar/git-branch.svg); }
+  .i-fork { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/git-fork.svg); mask-image: url(../../apps/desktop/assets/titlebar/git-fork.svg); }
+  .i-up { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/chevron-up.svg); mask-image: url(../../apps/desktop/assets/titlebar/chevron-up.svg); }
+  .i-arrowup { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/arrow-up.svg); mask-image: url(../../apps/desktop/assets/titlebar/arrow-up.svg); }
+  .i-down { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/chevron-down.svg); mask-image: url(../../apps/desktop/assets/titlebar/chevron-down.svg); }
+  .i-right { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/chevron-right.svg); mask-image: url(../../apps/desktop/assets/titlebar/chevron-right.svg); }
+  .i-warn { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/alert-triangle.svg); mask-image: url(../../apps/desktop/assets/titlebar/alert-triangle.svg); }
+  .i-shield { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/shield-check.svg); mask-image: url(../../apps/desktop/assets/titlebar/shield-check.svg); }
+  .i-plan { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/list-check.svg); mask-image: url(../../apps/desktop/assets/titlebar/list-check.svg); }
+  .i-copy { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/copy.svg); mask-image: url(../../apps/desktop/assets/titlebar/copy.svg); }
+  .i-save { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/device-floppy.svg); mask-image: url(../../apps/desktop/assets/titlebar/device-floppy.svg); }
+  .i-clock { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/clock.svg); mask-image: url(../../apps/desktop/assets/titlebar/clock.svg); }
+  .i-check { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/check.svg); mask-image: url(../../apps/desktop/assets/titlebar/check.svg); }
+  .i-open { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/arrow-up-right.svg); mask-image: url(../../apps/desktop/assets/titlebar/arrow-up-right.svg); }
+  .i-loader { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/loader2.svg); mask-image: url(../../apps/desktop/assets/titlebar/loader2.svg); }
+  .i-desk { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/box.svg); mask-image: url(../../apps/desktop/assets/titlebar/box.svg); }
+  .i-attach { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/link.svg); mask-image: url(../../apps/desktop/assets/titlebar/link.svg); }
+  .i-x { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/x.svg); mask-image: url(../../apps/desktop/assets/titlebar/x.svg); }
+  .i-spark { -webkit-mask-image: url(../../apps/desktop/assets/titlebar/sparkles.svg); mask-image: url(../../apps/desktop/assets/titlebar/sparkles.svg); }
+  .i-claude { -webkit-mask-image: url(../../packages/core-ui/assets/claude.svg); mask-image: url(../../packages/core-ui/assets/claude.svg); color: #d97757; }
+
+  /* Transcript pieces. */
+  .bubble { align-self: flex-end; max-width: 80%; padding: 8px 12px; border-radius: 16px;
+    background: var(--c-bubble); color: var(--c-fg); }
+  .prose { color: var(--c-prose); }
+  .prose code, .inline-code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12.6px;
+    padding: 1px 5px; border-radius: 5px; background: var(--c-input); border: 1px solid var(--c-border); color: var(--c-fg); }
+  .qline { display: flex; align-items: center; gap: 8px; min-height: 22px; color: var(--c-muted); }
+  .qline .ok { color: var(--c-ok); }
+  .rail { margin-left: 18px; padding-left: 12px; border-left: 1px solid var(--c-border);
+    display: flex; flex-direction: column; gap: 2px; margin-top: -10px; }
+
+  .trow { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; min-width: 0; }
+  .trow.hover { background: var(--c-hover); }
+  .tile { width: 22px; height: 22px; border-radius: 6px; background: var(--c-tile); color: var(--c-muted);
+    display: flex; align-items: center; justify-content: center; flex: none; }
+  .tile .i { width: 13px; height: 13px; }
+  .tname { color: var(--c-fg); font-weight: 500; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tprev { color: var(--c-muted); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12.6px;
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 0; }
+  .tmeta { margin-left: auto; flex: none; font-size: 11.5px; color: var(--c-muted); opacity: .8; white-space: nowrap; }
+  .shimmer { background: linear-gradient(90deg, var(--c-muted) 0%, var(--c-fg) 45%, var(--c-muted) 70%);
+    -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .spin { color: var(--c-muted); width: 12px; height: 12px; }
+  .chev { width: 12px; height: 12px; color: var(--c-muted); }
+
+  .out { background: var(--c-input); border-radius: 6px; padding: 8px 10px; color: var(--c-prose);
+    font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; line-height: 19px;
+    white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .out .dim { color: var(--c-muted); }
+  .out .okc { color: var(--c-ok); }
+  .out .errc { color: var(--c-err); }
+  .out.live { position: relative; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26px);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 26px); }
+  .lastline { margin: -2px 0 0 38px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px;
+    line-height: 18px; color: var(--c-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Tone card (tone_card.rs: 14px radius, 14/12 padding, 15px icon, 28px buttons). */
+  .card { border: 1px solid var(--c-cardline); border-radius: 14px; background: var(--c-panel); color: var(--c-cardmuted); min-width: 0; }
+  .card-h { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+  .card-h .i { width: 15px; height: 15px; }
+  .card-t { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .card-title { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--c-fg); }
+  .card-detail { font-size: 12px; line-height: 16px; color: var(--c-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-b { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 21px; }
+  .card-f { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 14px 12px; }
+  .card-f .grow { flex: 1; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 8px;
+    background: var(--c-btn); color: var(--c-fg); font-size: 13px; white-space: nowrap; flex: none; }
+  .btn.strong { background: var(--c-btn-strong); }
+  .btn .i { width: 14px; height: 14px; }
+  .btn.small { height: 24px; padding: 0 9px; font-size: 12.5px; border-radius: 7px; }
+  .ibtn { width: 24px; height: 24px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center;
+    color: var(--c-muted); flex: none; }
+  .ibtn.fill { background: var(--c-btn); color: var(--c-fg); }
+  .ibtn .i { width: 14px; height: 14px; }
+
+  .plan-md { color: var(--c-prose); font-size: 13.5px; line-height: 21px; }
+  .plan-md h4 { margin: 0 0 4px; font-size: 14px; color: var(--c-fg); font-weight: 600; }
+  .plan-md ol { margin: 0; padding-left: 20px; }
+  .plan-md.fade { max-height: 128px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent);
+    mask-image: linear-gradient(#000 55%, transparent); }
+  .more { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--c-muted); height: 22px; }
+
+  .choice { display: flex; align-items: center; gap: 11px; padding: 8px 12px; border-radius: 8px;
+    border: 1px solid var(--c-cardline); color: var(--c-fg); font-size: 14px; line-height: 19.25px; }
+  .choice.on { background: rgba(229,229,229,.06); }
+  .num { width: 20px; height: 20px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11.5px; font-weight: 700; border: 1px solid var(--c-cardline); color: var(--c-cardmuted); flex: none; }
+  .choice.on .num { background: var(--c-fg); color: var(--c-bg); border-color: var(--c-fg); }
+  .choices { display: flex; flex-direction: column; gap: 6px; }
+
+  /* One-line card (single-line-card.json: 44px, radius 10, 28px tile). */
+  .one { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; border-radius: 10px;
+    border: 1px solid var(--c-hair); background: var(--c-input); min-width: 0; }
+  .one .tile28 { width: 28px; height: 28px; border-radius: 8px; background: var(--c-tile); color: var(--c-fg);
+    display: flex; align-items: center; justify-content: center; flex: none; }
+  .one .tile28 .i { width: 16px; height: 16px; opacity: .8; }
+  .one .t { color: var(--c-fg); font-weight: 500; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--c-hair);
+    font-size: 11.5px; line-height: 16px; color: var(--c-muted); white-space: nowrap; flex: none; }
+
+  /* Search results. */
+  .res { display: flex; gap: 9px; padding: 6px 8px; border-radius: 8px; min-width: 0; }
+  .res.hover { background: var(--c-hover); }
+  .res .fav { width: 16px; height: 16px; border-radius: 4px; background: var(--c-tile); color: var(--c-muted);
+    display: flex; align-items: center; justify-content: center; flex: none; margin-top: 2px; }
+  .res .fav .i { width: 11px; height: 11px; }
+  .res-body { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+  .res-title { color: var(--c-fg); font-size: 13.5px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .res-site { color: var(--c-muted); font-size: 12px; line-height: 16px; }
+  .res-snip { color: var(--c-muted); font-size: 12.5px; line-height: 18px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .res-line { display: flex; align-items: center; gap: 9px; padding: 5px 8px; border-radius: 8px; min-width: 0; }
+  .res-line .res-title { flex: 1; min-width: 0; }
+  .res-line .res-site { flex: none; white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 2px 8px; }
+  .site { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 99px;
+    border: 1px solid var(--c-cardline); background: var(--c-input); color: var(--c-fg); font-size: 12.5px; white-space: nowrap; flex: none; }
+  .site .i { width: 12px; height: 12px; color: var(--c-muted); }
+  .site.hover { background: var(--c-btn); }
+  .tip { align-self: flex-start; margin: 2px 0 0 8px; padding: 8px 10px; border-radius: 10px; max-width: 280px;
+    background: var(--c-panel); border: 1px solid var(--c-cardline); box-shadow: var(--c-shadow); font-size: 12.5px; line-height: 18px; color: var(--c-muted); }
+  .tip b { display: block; color: var(--c-fg); font-weight: 500; }
+  .frow { display: flex; align-items: center; gap: 9px; padding: 5px 8px; border-radius: 8px; min-width: 0; }
+  .frow .i { width: 14px; height: 14px; color: var(--c-muted); }
+  .frow .path { flex: 1; min-width: 0; color: var(--c-fg); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12.6px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .frow .path span { color: var(--c-muted); }
+  .frow .n { flex: none; font-size: 11.5px; color: var(--c-muted); white-space: nowrap; }
+
+  /* Notice line and divider (status_rows.rs divider: 12.5px medium, muted). */
+  .nline { display: flex; align-items: center; gap: 8px; color: var(--c-muted); font-size: 13px; line-height: 19px; min-width: 0; }
+  .nline .txt { flex: 1; min-width: 0; }
+  .nline b { color: var(--c-fg); font-weight: 500; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12.4px; }
+  .divider { display: flex; align-items: center; gap: 8px; color: var(--c-muted); font-size: 12.5px; font-weight: 500; }
+  .divider .rule { height: 1px; flex: 1; min-width: 0; background: var(--c-border); }
+  .divider .lbl { min-width: 0; text-align: center; }
+  .divider .lnk { color: var(--c-fg); }
+  .divider .lnk .i { margin-left: 3px; vertical-align: -1px; }
+  .divider .lnk .i { width: 12px; height: 12px; color: var(--c-muted); }
+  .divider .i-fork { width: 14px; height: 14px; }
+  .older { opacity: 1; }
+
+  /* Composer (composer.rs: pill strip on top, the box, model chip and send). */
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  .composer { border: 1px solid var(--c-composer-line); border-radius: 14px; background: var(--c-composer); overflow: hidden; }
+  .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; background: var(--c-strip); border-bottom: 1px solid var(--c-composer-line); }
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 7px;
+    border: 1px solid var(--c-composer-line); color: var(--c-fg); font-size: 12.5px; white-space: nowrap; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .chip .i { width: 12px; height: 12px; color: var(--c-muted); }
+  .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-warn); }
+  .chip-note { font-size: 12px; color: var(--c-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .ph { padding: 10px 12px 16px; color: var(--c-muted); font-size: 14px; }
+  .cbar { display: flex; align-items: center; gap: 8px; padding: 0 10px 10px; font-size: 13px; color: var(--c-fg); }
+  .cbar .model { display: inline-flex; align-items: center; gap: 6px; }
+  .cbar .model small { color: var(--c-muted); font-size: 13px; }
+  .cbar .sp { flex: 1; }
+  .send { width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .send.idle { background: var(--c-btn-strong); color: var(--c-muted); }
+  .send.idle .i { width: 13px; height: 13px; }
+  .send.stop { border: 1px solid var(--c-cardline); }
+  .send.stop i { width: 9px; height: 9px; border-radius: 2px; background: var(--c-fg); display: block; }
+  [data-gx-theme=light] .send.stop { background: #f6b5b5; border-color: transparent; }
+  [data-gx-theme=light] .send.stop i { background: #7a2929; }
+  .working { display: flex; align-items: center; gap: 8px; min-height: 24px; padding: 0 6px; font-size: 13px; color: var(--c-muted); }
+  .working .i { width: 14px; height: 14px; }
+  .working .sp { flex: 1; }
+  .fsbtn { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 7px; background: var(--c-btn-strong);
+    color: var(--c-fg); font-size: 12.5px; white-space: nowrap; flex: none; }
+
+  /* Minimap column beside the transcript (minimap.rs, minimap.json at scale 1.3). */
+  .chat.withmap { flex-direction: row; gap: 0; padding-right: 4px; }
+  .withmap .col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  .map { width: 46px; flex: none; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 6px; padding-right: 4px; }
+  .map.hidden .dashes { opacity: 0; }
+  .dashes { position: relative; display: flex; flex-direction: column; align-items: flex-end; padding-right: 0; }
+  .dashes::after { content: ""; position: absolute; top: 0; bottom: 0; right: 15px; width: 1px; background: var(--c-border); opacity: .6; }
+  .dash { height: 10.4px; display: flex; align-items: center; justify-content: flex-end; }
+  .dash i { display: block; height: 2.6px; border-radius: 9px; background: var(--c-muted); opacity: .35; }
+  .dash.in i { background: var(--c-fg); opacity: .9; }
+  .dash.near i { opacity: .75; }
+  .arrow { width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--c-muted); }
+  .arrow.hover { background: var(--c-btn); color: var(--c-fg); }
+  .arrow .i { width: 14px; height: 14px; }
+  .map.hidden .arrow { opacity: .7; }
+
+  .mini-bubble { align-self: flex-end; max-width: 78%; padding: 6px 10px; border-radius: 14px; background: var(--c-bubble); color: var(--c-fg); font-size: 13px; line-height: 19px; }
+  .mini-prose { font-size: 13px; line-height: 19px; color: var(--c-prose); }
+  .caption { font-size: 12px; color: var(--gx-muted); margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<gx-questions submit="Send to the agent">
+  <header>
+    <span class="gx-eyebrow">Chat · conversation features</span>
+    <h1>Seven new pieces of the chat: pick the looks</h1>
+    <p class="gx-lede">Mockups for seven things you chose to build in the conversation view. Each one sits in a small piece of a real chat, drawn with the chat's own colours, sizes and icons. Flip dark and light with the switch beside the title.</p>
+    <div class="gx-chips">
+      <span class="gx-chip"><b>7</b> features</span>
+      <span class="gx-chip"><b>11</b> questions</span>
+      <span class="gx-chip">Recommended picks open selected</span>
+    </div>
+  </header>
+
+  <!-- ============ 1. Plan card ============ -->
+  <h2>1. Plan card in the chat</h2>
+  <p class="item-note">Today the plan only lives inside Claude's Ready to code card while it waits. Afterwards it is gone from the chat. The plan card keeps it, with the Copy and Save to Markdown actions the chat already has.</p>
+
+  <gx-wide><div class="gx-options" style="--gx-option-min:356px">
+    <section data-question="PLACEHOLDER-1" data-choice="Preview with Show full plan">
+      <span class="gx-ribbon">Recommended</span>
+      <h3>A. Preview with Show full plan</h3>
+      <p class="how">The first lines of the plan, fading out, then <b>Show full plan</b>. Copy and Save to Markdown in the footer.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="bubble">Plan how to add retries to uploads</div>
+        <div class="qline"><i class="i i-clock"></i><span>Worked for 42s · 6 tool calls</span></div>
+        <div class="card">
+          <div class="card-h"><i class="i i-plan" style="color:var(--c-muted)"></i>
+            <div class="card-t"><span class="card-title">Plan</span><span class="card-detail">Add retries to uploads · 5 steps</span></div>
+          </div>
+          <div class="card-b">
+            <div class="plan-md fade">
+              <h4>Add retries to uploads</h4>
+              <ol>
+                <li>Wrap <code class="inline-code">uploadPart</code> in a retry helper</li>
+                <li>Back off 1s, 2s, 4s with jitter</li>
+                <li>Stop on 4xx except 429</li>
+                <li>Show "Retrying" on the upload row</li>
+                <li>Cover it in uploads.test.ts</li>
+              </ol>
+            </div>
+            <span class="more"><i class="i i-down chev"></i>Show full plan</span>
+          </div>
+          <div class="card-f">
+            <span class="btn"><i class="i i-copy"></i>Copy</span>
+            <span class="btn"><i class="i i-save"></i>Save to Markdown</span>
+          </div>
+        </div>
+        <div class="qline"><i class="i i-spark"></i><span>Working · 2 tool calls</span></div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-1" data-choice="One-line card">
+      <h3>B. One-line card</h3>
+      <p class="how">A <b>44px line</b> like the other one-line cards. Click it to open the whole plan; Copy and Save sit at its right end.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="bubble">Plan how to add retries to uploads</div>
+        <div class="qline"><i class="i i-clock"></i><span>Worked for 42s · 6 tool calls</span></div>
+        <div class="one">
+          <span class="tile28"><i class="i i-plan"></i></span>
+          <span class="t">Plan: Add retries to uploads</span>
+          <span class="ibtn"><i class="i i-copy"></i></span>
+          <span class="ibtn"><i class="i i-save"></i></span>
+          <i class="i i-right chev"></i>
+        </div>
+        <div class="qline"><i class="i i-spark"></i><span>Working · 2 tool calls</span></div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-1" data-choice="Whole plan, always open">
+      <h3>C. Whole plan, always open</h3>
+      <p class="how">The plan in full, never folded. Long plans make the chat <b>much longer</b>.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="bubble">Plan how to add retries to uploads</div>
+        <div class="card">
+          <div class="card-h"><i class="i i-plan" style="color:var(--c-muted)"></i>
+            <div class="card-t"><span class="card-title">Plan</span></div>
+            <span class="ibtn"><i class="i i-copy"></i></span>
+            <span class="ibtn"><i class="i i-save"></i></span>
+          </div>
+          <div class="card-b">
+            <div class="plan-md">
+              <h4>Add retries to uploads</h4>
+              <ol>
+                <li>Wrap <code class="inline-code">uploadPart</code> in a retry helper</li>
+                <li>Back off 1s, 2s, 4s with jitter</li>
+                <li>Stop on 4xx except 429</li>
+                <li>Show "Retrying" on the upload row</li>
+                <li>Cover it in uploads.test.ts</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+  </div></gx-wide>
+  <gx-question tag="PLACEHOLDER-1" title="Plan card in the chat: which look?">
+    <p>A is recommended: you can reread a plan without it taking over the chat, and both actions are buttons you already know from other cards.</p>
+    <gx-choice value="Preview with Show full plan" recommended>A. Preview with Show full plan</gx-choice>
+    <gx-choice value="One-line card">B. One-line card</gx-choice>
+    <gx-choice value="Whole plan, always open">C. Whole plan, always open</gx-choice>
+  </gx-question>
+
+  <gx-wide><div class="gx-options" style="--gx-option-min:356px">
+    <section data-question="PLACEHOLDER-2" data-choice="Approval card holds the plan, then becomes the Plan card">
+      <span class="gx-ribbon">Recommended</span>
+      <h3>A. Plan stays in the approval card until you answer</h3>
+      <p class="how">While Claude waits, the plan is <b>whole</b> in Ready to code, as today. Once you answer, the card turns into the Plan card in the same place.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="card">
+          <div class="card-h"><i class="i i-shield" style="color:var(--c-approval)"></i>
+            <div class="card-t"><span class="card-title">Ready to code?</span></div>
+          </div>
+          <div class="card-b">
+            <div class="plan-md">
+              <h4>Add retries to uploads</h4>
+              <ol>
+                <li>Wrap <code class="inline-code">uploadPart</code> in a retry helper</li>
+                <li>Back off 1s, 2s, 4s with jitter</li>
+                <li>Stop on 4xx except 429</li>
+              </ol>
+            </div>
+            <div class="choices">
+              <div class="choice on"><span class="num">1</span>Yes, and auto-accept edits</div>
+              <div class="choice"><span class="num">2</span>Yes, and manually approve edits</div>
+              <div class="choice"><span class="num">3</span>No, keep planning</div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-2" data-choice="Plan card at once, approval card shows only the choices">
+      <h3>B. Plan card at once, choices below it</h3>
+      <p class="how">The Plan card appears <b>as soon as the plan does</b>; Ready to code below it keeps only the choices. You open the plan to read all of it.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="card">
+          <div class="card-h"><i class="i i-plan" style="color:var(--c-muted)"></i>
+            <div class="card-t"><span class="card-title">Plan</span><span class="card-detail">Add retries to uploads · 5 steps</span></div>
+          </div>
+          <div class="card-b">
+            <div class="plan-md fade" style="max-height:90px">
+              <h4>Add retries to uploads</h4>
+              <ol><li>Wrap <code class="inline-code">uploadPart</code> in a retry helper</li><li>Back off 1s, 2s, 4s with jitter</li></ol>
+            </div>
+            <span class="more"><i class="i i-down chev"></i>Show full plan</span>
+          </div>
+          <div class="card-f"><span class="btn"><i class="i i-copy"></i>Copy</span><span class="btn"><i class="i i-save"></i>Save to Markdown</span></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><i class="i i-shield" style="color:var(--c-approval)"></i>
+            <div class="card-t"><span class="card-title">Ready to code?</span></div>
+          </div>
+          <div class="card-b">
+            <div class="choices">
+              <div class="choice on"><span class="num">1</span>Yes, and auto-accept edits</div>
+              <div class="choice"><span class="num">2</span>Yes, and manually approve edits</div>
+              <div class="choice"><span class="num">3</span>No, keep planning</div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+  </div></gx-wide>
+  <gx-question tag="PLACEHOLDER-2" title="Plan card in the chat: where is the plan while Claude waits for your answer?">
+    <p>A is recommended: you read the whole plan when you decide, and the plan never shows twice. B shows the plan card earlier but folds the plan you are about to approve.</p>
+    <gx-choice value="Approval card holds the plan, then becomes the Plan card" recommended>A. Plan stays in the approval card until you answer</gx-choice>
+    <gx-choice value="Plan card at once, approval card shows only the choices">B. Plan card at once, choices below it</gx-choice>
+  </gx-question>
+
+  <!-- ============ 2. Live output ============ -->
+  <h2>2. Live output while the agent's command runs</h2>
+  <p class="item-note">Today only the ! commands you type show their output live. The agent's own commands show output once they finish. Here a long test run is still going.</p>
+
+  <gx-wide><div class="gx-options" style="--gx-option-min:356px">
+    <section data-question="PLACEHOLDER-3" data-choice="Opens by itself while it runs">
+      <span class="gx-ribbon">Recommended</span>
+      <h3>A. Opens by itself while it runs</h3>
+      <p class="how">A command running <b>longer than 3 seconds</b> opens its output, scrolled to the end, and folds back to its normal row when it finishes.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="bubble">Run the tests and fix what fails</div>
+        <div class="qline"><i class="i i-spark"></i><span>Working · 3 tool calls</span></div>
+        <div class="rail">
+          <div class="trow"><span class="tile"><i class="i i-term"></i></span><span class="tname shimmer">Running</span><span class="tprev">cargo test</span><span class="tmeta">1m 12s</span><i class="i i-loader spin"></i></div>
+          <div class="out live"><span class="dim">test uploads::retry_backoff ... ok</span>
+test uploads::stops_on_404 ... ok
+test uploads::retries_429 ... ok
+test sync::large_folder ... <span class="dim">running</span>
+<span class="dim">   Compiling gx-sync v0.4.1</span></div>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-3" data-choice="Newest line under the row">
+      <h3>B. Newest line under the row</h3>
+      <p class="how">Only the <b>latest output line</b> shows under the running row. Click the row to see all of it, live.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="bubble">Run the tests and fix what fails</div>
+        <div class="qline"><i class="i i-spark"></i><span>Working · 3 tool calls</span></div>
+        <div class="rail">
+          <div class="trow"><span class="tile"><i class="i i-term"></i></span><span class="tname shimmer">Running</span><span class="tprev">cargo test</span><span class="tmeta">1m 12s</span><i class="i i-loader spin"></i></div>
+          <div class="lastline" style="margin-left:30px">test sync::large_folder ... running</div>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-3" data-choice="Closed until you click">
+      <h3>C. Closed until you click</h3>
+      <p class="how">The row looks as today, with a <b>chevron</b>. Clicking it while it runs opens the live output.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="bubble">Run the tests and fix what fails</div>
+        <div class="qline"><i class="i i-spark"></i><span>Working · 3 tool calls</span></div>
+        <div class="rail">
+          <div class="trow hover"><span class="tile"><i class="i i-term"></i></span><span class="tname shimmer">Running</span><span class="tprev">cargo test</span><span class="tmeta">1m 12s</span><i class="i i-right chev"></i></div>
+        </div>
+      </div></div>
+    </section>
+  </div></gx-wide>
+  <gx-question tag="PLACEHOLDER-3" title="Live output while the agent's command runs: how does it show?">
+    <p>A is recommended: it is what your own ! commands already do, so you see why a build is slow without asking for it, and quick commands never flicker open.</p>
+    <gx-choice value="Opens by itself while it runs" recommended>A. Opens by itself while it runs</gx-choice>
+    <gx-choice value="Newest line under the row">B. Newest line under the row</gx-choice>
+    <gx-choice value="Closed until you click">C. Closed until you click</gx-choice>
+  </gx-question>
+
+  <!-- ============ 3. Search results ============ -->
+  <h2>3. Web and file search results as a list</h2>
+  <p class="item-note">Today a search row says "Searched the web for X · 8 results", and opening it shows the raw output. Here the row is opened.</p>
+
+  <gx-wide><div class="gx-options" style="--gx-option-min:356px">
+    <section data-question="PLACEHOLDER-4" data-choice="Title, site and snippet">
+      <span class="gx-ribbon">Recommended</span>
+      <h3>A. Title, site and snippet</h3>
+      <p class="how">Each result is a row: <b>title</b>, the site under it, two lines of snippet. Click opens the page.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="trow"><span class="tile"><i class="i i-world"></i></span><span class="tname">Searched the web for</span><span class="tprev">backoff jitter</span><span class="tmeta">8 results</span></div>
+        <div class="rail" style="margin-top:-14px">
+          <div class="res hover"><span class="fav"><i class="i i-world"></i></span><div class="res-body"><span class="res-title">Exponential Backoff And Jitter</span><span class="res-site">aws.amazon.com</span><span class="res-snip">Adding jitter spreads retries out so clients stop hitting the server in waves after a failure.</span></div></div>
+          <div class="res"><span class="fav"><i class="i i-world"></i></span><div class="res-body"><span class="res-title">Retry strategies for HTTP clients</span><span class="res-site">developer.mozilla.org</span><span class="res-snip">When to retry, which status codes are safe and how Retry-After changes the wait.</span></div></div>
+          <div class="res"><span class="fav"><i class="i i-world"></i></span><div class="res-body"><span class="res-title">Backoff in practice: capping the delay</span><span class="res-site">blog.example.dev</span><span class="res-snip">Cap the delay at 30 seconds and give up after five tries.</span></div></div>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-4" data-choice="Title and site only">
+      <h3>B. Title and site only</h3>
+      <p class="how">One line per result, <b>no snippet</b>: more results fit, less to read.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="trow"><span class="tile"><i class="i i-world"></i></span><span class="tname">Searched the web for</span><span class="tprev">backoff jitter</span><span class="tmeta">8 results</span></div>
+        <div class="rail" style="margin-top:-14px">
+          <div class="res-line"><span class="fav" style="width:16px;height:16px;border-radius:4px;background:var(--c-tile);display:flex;align-items:center;justify-content:center;color:var(--c-muted);flex:none"><i class="i i-world" style="width:11px;height:11px"></i></span><span class="res-title">Exponential Backoff And Jitter</span><span class="res-site">aws.amazon.com</span></div>
+          <div class="res-line"><span class="fav" style="width:16px;height:16px;border-radius:4px;background:var(--c-tile);display:flex;align-items:center;justify-content:center;color:var(--c-muted);flex:none"><i class="i i-world" style="width:11px;height:11px"></i></span><span class="res-title">Retry strategies for HTTP clients</span><span class="res-site">mozilla.org</span></div>
+          <div class="res-line"><span class="fav" style="width:16px;height:16px;border-radius:4px;background:var(--c-tile);display:flex;align-items:center;justify-content:center;color:var(--c-muted);flex:none"><i class="i i-world" style="width:11px;height:11px"></i></span><span class="res-title">Backoff in practice: capping the delay</span><span class="res-site">example.dev</span></div>
+          <div class="res-line"><span class="fav" style="width:16px;height:16px;border-radius:4px;background:var(--c-tile);display:flex;align-items:center;justify-content:center;color:var(--c-muted);flex:none"><i class="i i-world" style="width:11px;height:11px"></i></span><span class="res-title">Idempotent requests and retries</span><span class="res-site">stripe.com</span></div>
+          <div class="res-line"><span class="fav" style="width:16px;height:16px;border-radius:4px;background:var(--c-tile);display:flex;align-items:center;justify-content:center;color:var(--c-muted);flex:none"><i class="i i-world" style="width:11px;height:11px"></i></span><span class="res-title">Thundering herd problem</span><span class="res-site">wikipedia.org</span></div>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-4" data-choice="Site chips">
+      <h3>C. Site chips</h3>
+      <p class="how">One small <b>chip per site</b>, wrapping. Hover shows the title and snippet; click opens it.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="trow"><span class="tile"><i class="i i-world"></i></span><span class="tname">Searched the web for</span><span class="tprev">backoff jitter</span><span class="tmeta">8 results</span></div>
+        <div style="display:flex;flex-direction:column;margin-top:-12px">
+          <div class="chips">
+            <span class="site hover"><i class="i i-world"></i>aws.amazon.com</span>
+            <span class="site"><i class="i i-world"></i>mozilla.org</span>
+            <span class="site"><i class="i i-world"></i>example.dev</span>
+            <span class="site"><i class="i i-world"></i>stripe.com</span>
+            <span class="site"><i class="i i-world"></i>wikipedia.org</span>
+            <span class="site">+3</span>
+          </div>
+          <div class="tip"><b>Exponential Backoff And Jitter</b>Adding jitter spreads retries out so clients stop hitting the server in waves.</div>
+        </div>
+      </div></div>
+    </section>
+  </div></gx-wide>
+  <gx-question tag="PLACEHOLDER-4" title="Web search results in the chat: which look?">
+    <p>A is recommended: the snippet is what tells you whether a source is worth opening, which is the point of checking the agent's sources.</p>
+    <gx-choice value="Title, site and snippet" recommended>A. Title, site and snippet</gx-choice>
+    <gx-choice value="Title and site only">B. Title and site only</gx-choice>
+    <gx-choice value="Site chips">C. Site chips</gx-choice>
+  </gx-question>
+
+  <section data-question="PLACEHOLDER-5" data-choice="Yes, build the file list like this">
+    <h3>File search: matched files as a list</h3>
+    <p class="how">A file search opens onto its <b>files</b>, each with how many lines matched. Click opens the file at the first match; the row's right-click menu is the one file rows already have.</p>
+    <div class="gx-frame"><div class="chat wide">
+      <div class="trow"><span class="tile"><i class="i i-search"></i></span><span class="tname">Searched for</span><span class="tprev">uploadPart in src</span><span class="tmeta">4 files</span></div>
+      <div class="rail" style="margin-top:-14px">
+        <div class="frow"><i class="i i-file"></i><span class="path"><span>src/upload/</span>uploads.ts</span><span class="n">6 matches</span></div>
+        <div class="frow"><i class="i i-file"></i><span class="path"><span>src/upload/</span>retry.ts</span><span class="n">2 matches</span></div>
+        <div class="frow"><i class="i i-file"></i><span class="path"><span>src/sync/</span>queue.ts</span><span class="n">1 match</span></div>
+        <div class="frow"><i class="i i-file"></i><span class="path"><span>src/upload/</span>uploads.test.ts</span><span class="n">9 matches</span></div>
+      </div>
+    </div></div>
+  </section>
+  <gx-question tag="PLACEHOLDER-5" title="File search results in the chat: build the file list like this?">
+    <p>One obvious design: it copies the file rows the chat already draws for edited files.</p>
+    <gx-choice value="Yes, build the file list like this" recommended>Yes, build it like this</gx-choice>
+    <gx-choice value="Change the file list">Change it<small>Say how in the note.</small></gx-choice>
+  </gx-question>
+
+  <!-- ============ 4. Branch changed ============ -->
+  <h2>4. Branch changed notice with Switch back</h2>
+  <p class="item-note">This chat last ran on <code>feature/upload-retry</code>. Since then something switched the project to <code>main</code>. Today nothing says so.</p>
+
+  <gx-wide><div class="gx-options" style="--gx-option-min:356px">
+    <section data-question="PLACEHOLDER-6" data-choice="Line in the chat">
+      <span class="gx-ribbon">Recommended</span>
+      <h3>A. Line in the chat</h3>
+      <p class="how">A quiet line at the end of the chat, with <b>Switch back</b>. It stays in the chat as a record, and reads "Switched back to …" after you press it.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="prose">Retries are in <code>uploads.ts</code> and the tests pass.</div>
+        <div class="nline"><i class="i i-branch"></i><span class="txt">This chat last ran on <b>feature/upload-retry</b>. The project is now on <b>main</b>.</span><span class="btn small">Switch back</span></div>
+        <div class="composer">
+          <div class="strip"><span class="chip"><i class="i i-desk"></i>uploader</span><span class="chip"><i class="i i-branch"></i>main</span></div>
+          <div class="ph">Tab to Queue, @ files, / commands</div>
+          <div class="cbar"><span class="model"><i class="i i-claude"></i>Opus 5.5 <small>High</small></span><span class="sp"></span><span class="send idle"><i class="i i-arrowup"></i></span></div>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-6" data-choice="Card above the chat box">
+      <h3>B. Card above the chat box</h3>
+      <p class="how">A notice card that <b>sits above the box</b> until you switch back or close it. Harder to miss, gone once dealt with.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="prose">Retries are in <code>uploads.ts</code> and the tests pass.</div>
+        <div class="stack">
+          <div class="card">
+            <div class="card-h"><i class="i i-branch" style="color:var(--c-info)"></i>
+              <div class="card-t"><span class="card-title">Branch changed</span></div>
+              <span class="ibtn"><i class="i i-x"></i></span>
+            </div>
+            <div class="card-b" style="font-size:13px;line-height:19px">This chat last ran on feature/upload-retry. The project is now on main.</div>
+            <div class="card-f"><span class="btn strong">Switch back</span></div>
+          </div>
+          <div class="composer">
+            <div class="strip"><span class="chip"><i class="i i-desk"></i>uploader</span><span class="chip"><i class="i i-branch"></i>main</span></div>
+            <div class="ph">Tab to Queue, @ files, / commands</div>
+            <div class="cbar"><span class="model"><i class="i i-claude"></i>Opus 5.5 <small>High</small></span><span class="sp"></span><span class="send idle"><i class="i i-arrowup"></i></span></div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-6" data-choice="On the branch chip in the chat box">
+      <h3>C. On the branch chip in the chat box</h3>
+      <p class="how">The <b>branch chip</b> the box already shows gets a dot, the old branch and Switch back beside it. Nothing in the chat itself.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="prose">Retries are in <code>uploads.ts</code> and the tests pass.</div>
+        <div class="composer">
+          <div class="strip"><span class="chip"><i class="i i-desk"></i>uploader</span><span class="chip"><span class="dot"></span>main</span><span class="chip-note">was feature/upload-retry</span><span class="btn small" style="margin-left:auto">Switch back</span></div>
+          <div class="ph">Tab to Queue, @ files, / commands</div>
+          <div class="cbar"><span class="model"><i class="i i-claude"></i>Opus 5.5 <small>High</small></span><span class="sp"></span><span class="send idle"><i class="i i-arrowup"></i></span></div>
+        </div>
+      </div></div>
+    </section>
+  </div></gx-wide>
+  <gx-question tag="PLACEHOLDER-6" title="Branch changed notice: where does it show?">
+    <p>A is recommended: it is the notice line you asked for, it shows exactly where the chat picks up again, and it leaves a record of the switch. B is louder; C is the smallest but easy to miss.</p>
+    <gx-choice value="Line in the chat" recommended>A. Line in the chat</gx-choice>
+    <gx-choice value="Card above the chat box">B. Card above the chat box</gx-choice>
+    <gx-choice value="On the branch chip in the chat box">C. On the branch chip in the chat box</gx-choice>
+  </gx-question>
+
+  <!-- ============ 5. Forked from ============ -->
+  <h2>5. Forked from line in the chat</h2>
+  <p class="item-note">A forked chat carries the messages it was forked with. The line sits where the fork happened, in the same divider style as the chat's "Agent was interrupted" marker. Clicking the name opens the chat it came from.</p>
+
+  <section data-question="PLACEHOLDER-7" data-choice="Yes, build the Forked from line like this">
+    <h3>Forked from divider</h3>
+    <div class="gx-frame"><div class="chat wide">
+      <div class="bubble">Add retries to uploads</div>
+      <div class="prose">Done. Retries back off 1s, 2s, 4s and stop on 4xx.</div>
+      <div class="divider"><span class="rule"></span><i class="i i-fork"></i><span class="lbl">Forked from <span class="lnk">Upload retries<i class="i i-open"></i></span></span><span class="rule"></span></div>
+      <div class="bubble">Try a fixed 2 second delay instead</div>
+      <div class="qline"><i class="i i-spark"></i><span>Working · 1 tool call</span></div>
+    </div></div>
+  </section>
+  <gx-question tag="PLACEHOLDER-7" title="Forked from line in the chat: build it like this?">
+    <p>One obvious design: it copies the "Agent was interrupted" divider the chat already draws. A chat forked before any message shows the line at the top.</p>
+    <gx-choice value="Yes, build the Forked from line like this" recommended>Yes, build it like this</gx-choice>
+    <gx-choice value="Change the Forked from line">Change it<small>Say how in the note.</small></gx-choice>
+  </gx-question>
+
+  <!-- ============ 6. Minimap arrows ============ -->
+  <h2>6. Previous and next prompt buttons on the minimap</h2>
+  <p class="item-note">The minimap down the chat's right side (one dash per prompt you sent) stays hidden until the pointer is over it, a rule you set earlier. The arrows step one prompt up or down.</p>
+
+  <gx-wide><div class="gx-options" style="--gx-option-min:440px">
+    <section data-question="PLACEHOLDER-8" data-choice="Arrows show with the minimap">
+      <span class="gx-ribbon">Recommended</span>
+      <h3>A. Arrows show with the minimap</h3>
+      <p class="how">Arrows <b>above and below the dashes</b>, appearing with them when the pointer is over the right edge.</p>
+      <div class="gx-frame"><div class="chat wide withmap">
+        <div class="col">
+          <div class="mini-bubble">Add retries to uploads</div>
+          <div class="mini-prose">Done. Retries back off 1s, 2s, 4s and stop on 4xx errors.</div>
+          <div class="mini-bubble">Now cap the delay at 30s</div>
+          <div class="mini-prose">Capped. The fifth retry waits 30 seconds at most.</div>
+          <div class="mini-bubble">Add a test for the cap</div>
+        </div>
+        <div class="map">
+          <span class="arrow hover"><i class="i i-up"></i></span>
+          <div class="dashes">
+            <div class="dash"><i style="width:10px"></i></div>
+            <div class="dash"><i style="width:10px"></i></div>
+            <div class="dash"><i style="width:10px"></i></div>
+            <div class="dash near"><i style="width:13px"></i></div>
+            <div class="dash in"><i style="width:21px"></i></div>
+            <div class="dash in"><i style="width:13px"></i></div>
+            <div class="dash"><i style="width:10px"></i></div>
+            <div class="dash"><i style="width:10px"></i></div>
+          </div>
+          <span class="arrow"><i class="i i-down"></i></span>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-8" data-choice="Arrows always shown">
+      <h3>B. Arrows always shown</h3>
+      <p class="how">The dashes stay hidden, but the <b>two arrows are always there</b>, faint, so you find them without hovering.</p>
+      <div class="gx-frame"><div class="chat wide withmap">
+        <div class="col">
+          <div class="mini-bubble">Add retries to uploads</div>
+          <div class="mini-prose">Done. Retries back off 1s, 2s, 4s and stop on 4xx errors.</div>
+          <div class="mini-bubble">Now cap the delay at 30s</div>
+          <div class="mini-prose">Capped. The fifth retry waits 30 seconds at most.</div>
+          <div class="mini-bubble">Add a test for the cap</div>
+        </div>
+        <div class="map hidden">
+          <span class="arrow"><i class="i i-up"></i></span>
+          <div class="dashes">
+            <div class="dash"><i style="width:10px"></i></div>
+            <div class="dash"><i style="width:10px"></i></div>
+            <div class="dash"><i style="width:10px"></i></div>
+            <div class="dash"><i style="width:10px"></i></div>
+            <div class="dash in"><i style="width:10px"></i></div>
+            <div class="dash in"><i style="width:10px"></i></div>
+            <div class="dash"><i style="width:10px"></i></div>
+            <div class="dash"><i style="width:10px"></i></div>
+          </div>
+          <span class="arrow"><i class="i i-down"></i></span>
+        </div>
+      </div></div>
+    </section>
+  </div></gx-wide>
+  <gx-question tag="PLACEHOLDER-8" title="Minimap prompt arrows: when are they visible?">
+    <p>A is recommended: it keeps your rule that the minimap stays out of sight until you reach for it. B is easier to discover but always adds two marks beside the chat.</p>
+    <gx-choice value="Arrows show with the minimap" recommended>A. Arrows show with the minimap</gx-choice>
+    <gx-choice value="Arrows always shown">B. Arrows always shown</gx-choice>
+  </gx-question>
+
+  <gx-question tag="PLACEHOLDER-9" title="Minimap prompt arrows: which keys step to the previous and next prompt?">
+    <p>Either way the keys can be changed in Settings &gt; Hotkeys. Ctrl+Shift+Up and Down are recommended: nothing in the chat uses them today, they are the same on every computer, and they work while you type in the chat box. Cmd+Shift+Up and Down would select text in the chat box, so there they would only work outside it.</p>
+    <gx-choice value="Ctrl+Shift+Up / Down" recommended>Ctrl+Shift+Up and Ctrl+Shift+Down<small>The same on every computer.</small></gx-choice>
+    <gx-choice value="Cmd+Shift+Up / Down">Cmd+Shift+Up and Cmd+Shift+Down<small>Ctrl+Shift on Windows and Linux; not while typing in the chat box.</small></gx-choice>
+    <gx-choice value="No keys by default">No keys by default<small>Set your own in Settings &gt; Hotkeys.</small></gx-choice>
+  </gx-question>
+
+  <!-- ============ 7. Force stop ============ -->
+  <h2>7. Force stop an agent that ignores Stop</h2>
+  <p class="item-note">You pressed Stop 15 seconds ago and the agent is still working. Today the only way out is closing the chat or putting it to sleep. Force stop ends the agent; your next message starts it again in the same chat.</p>
+
+  <gx-wide><div class="gx-options" style="--gx-option-min:356px">
+    <section data-question="PLACEHOLDER-10" data-choice="Card above the chat box">
+      <span class="gx-ribbon">Recommended</span>
+      <h3>A. Card above the chat box</h3>
+      <p class="how">A warning card in the same place as the chat's other <b>"can't send" cards</b>, with Keep waiting and Force stop.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="qline"><i class="i i-spark"></i><span>Working · 7 tool calls</span></div>
+        <div class="stack">
+          <div class="card">
+            <div class="card-h"><i class="i i-warn" style="color:var(--c-warn)"></i>
+              <div class="card-t"><span class="card-title">Agent not responding</span></div>
+            </div>
+            <div class="card-b" style="font-size:13px;line-height:19px">Stop was sent 15 seconds ago. Force stop ends the agent; your next message starts it again.</div>
+            <div class="card-f"><span class="btn">Keep waiting</span><span class="btn strong">Force stop</span></div>
+          </div>
+          <div class="working"><i class="i i-spark"></i><span>Stopping · 15s</span></div>
+          <div class="composer">
+            <div class="strip"><span class="chip"><i class="i i-desk"></i>uploader</span><span class="chip"><i class="i i-branch"></i>feature/upload-retry</span></div>
+            <div class="ph">Tab to Queue, @ files, / commands</div>
+            <div class="cbar"><span class="model"><i class="i i-claude"></i>Opus 5.5 <small>High</small></span><span class="sp"></span><span class="send stop"><i></i></span></div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-10" data-choice="In the Stopping line">
+      <h3>B. In the Stopping line</h3>
+      <p class="how">No card: the <b>Stopping line</b> over the box says "Not responding" and gets a small Force stop button.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="qline"><i class="i i-spark"></i><span>Working · 7 tool calls</span></div>
+        <div class="stack">
+          <div class="working"><i class="i i-warn" style="color:var(--c-warn)"></i><span>Not responding to Stop · 15s</span><span class="sp"></span><span class="fsbtn">Force stop</span></div>
+          <div class="composer">
+            <div class="strip"><span class="chip"><i class="i i-desk"></i>uploader</span><span class="chip"><i class="i i-branch"></i>feature/upload-retry</span></div>
+            <div class="ph">Tab to Queue, @ files, / commands</div>
+            <div class="cbar"><span class="model"><i class="i i-claude"></i>Opus 5.5 <small>High</small></span><span class="sp"></span><span class="send stop"><i></i></span></div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <section data-question="PLACEHOLDER-10" data-choice="Stop button becomes Force stop">
+      <h3>C. Stop button becomes Force stop</h3>
+      <p class="how">The <b>Stop button itself</b> widens into a Force stop button. Nothing new above the box.</p>
+      <div class="gx-frame"><div class="chat">
+        <div class="qline"><i class="i i-spark"></i><span>Working · 7 tool calls</span></div>
+        <div class="stack">
+          <div class="working"><i class="i i-spark"></i><span>Stopping · 15s</span></div>
+          <div class="composer">
+            <div class="strip"><span class="chip"><i class="i i-desk"></i>uploader</span><span class="chip"><i class="i i-branch"></i>feature/upload-retry</span></div>
+            <div class="ph">Tab to Queue, @ files, / commands</div>
+            <div class="cbar"><span class="model"><i class="i i-claude"></i>Opus 5.5 <small>High</small></span><span class="sp"></span><span class="fsbtn">Force stop</span></div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+  </div></gx-wide>
+  <gx-question tag="PLACEHOLDER-10" title="Force stop for an agent that ignores Stop: which look?">
+    <p>A is recommended: Force stop ends the agent's processes, so it deserves a sentence saying what happens and a Keep waiting way out. B and C are smaller but give no room to explain.</p>
+    <gx-choice value="Card above the chat box" recommended>A. Card above the chat box</gx-choice>
+    <gx-choice value="In the Stopping line">B. In the Stopping line</gx-choice>
+    <gx-choice value="Stop button becomes Force stop">C. Stop button becomes Force stop</gx-choice>
+  </gx-question>
+
+  <gx-question tag="PLACEHOLDER-11" title="Force stop for an agent that ignores Stop: how long after Stop does it appear?">
+    <p>10 seconds is recommended: an agent that heard Stop almost always stops within a few seconds, so 10 seconds rarely shows it by mistake and does not leave you waiting long.</p>
+    <gx-choice value="10 seconds" recommended>10 seconds</gx-choice>
+    <gx-choice value="20 seconds">20 seconds</gx-choice>
+    <gx-choice value="30 seconds">30 seconds</gx-choice>
+  </gx-question>
+</gx-questions>
+</body>
+</html>
