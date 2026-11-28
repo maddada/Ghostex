@@ -46,6 +46,11 @@ impl GhostexGpuiApp {
                 view.update(cx, |view, cx| view.toggle_maximized(window, cx));
                 true
             }
+            // The minimap's arrows (native_chat/minimap.rs).
+            "previousChatPrompt" => {
+                view.update(cx, |view, cx| view.step_prompt_from_hotkey(true, cx))
+            }
+            "nextChatPrompt" => view.update(cx, |view, cx| view.step_prompt_from_hotkey(false, cx)),
             "toggleChatFilesLinks" => {
                 view.update(cx, |view, cx| {
                     view.invoke(serde_json::json!({"type":"filesLinks"}), cx)

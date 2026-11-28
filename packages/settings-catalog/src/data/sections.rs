@@ -92,6 +92,8 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("toggleChatSummaryMode"),
                 J::Str("toggleChatComposerMaximized"),
                 J::Str("toggleChatFilesLinks"),
+                J::Str("previousChatPrompt"),
+                J::Str("nextChatPrompt"),
                 J::Str("newChatPickProject"),
                 J::Str("newChatPickComputer"),
                 J::Str("newChatPickWhere"),

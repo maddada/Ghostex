@@ -988,6 +988,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("toggleChatSummaryMode", J::Str("ctrl+alt+s")),
             ("toggleChatComposerMaximized", J::Str("ctrl+alt+m")),
             ("toggleChatFilesLinks", J::Str("ctrl+alt+l")),
+            ("previousChatPrompt", J::Str("")),
+            ("nextChatPrompt", J::Str("")),
             ("newChatPickProject", J::Str("alt+o")),
             ("newChatPickComputer", J::Str("alt+m")),
             ("newChatPickWhere", J::Str("alt+w")),
