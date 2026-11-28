@@ -840,11 +840,13 @@ impl Conversation {
                 outcome,
             } => {
                 // The recall ran in a task of its own: its notes go on only if the read-out
-                // settings saved now still allow them (memory.rs, `recalled_still_allowed`).
+                // settings saved now still allow the memory they were read from (memory.rs,
+                // `recalled_still_allowed`).
                 let mut outcome = outcome;
                 let mut recalled = None;
                 if name == "recall_last_conversation" && outcome.ok {
-                    match memory::recalled_still_allowed(&self.state.paths, &outcome.output) {
+                    let remembered = self.memory.take_recalled(&outcome.output);
+                    match memory::recalled_still_allowed(&self.state.paths, remembered) {
                         Ok(remembered) => recalled = Some(remembered),
                         Err(refused) => outcome = super::tools::failure(refused),
                     }

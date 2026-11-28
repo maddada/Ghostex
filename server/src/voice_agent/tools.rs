@@ -350,6 +350,9 @@ pub(super) struct ToolMemory {
     /// The OMP row selection `get_pending_prompt` read out per session and nobody has answered yet
     /// (`answer_prompt` binds its pick to it).
     omp_reads: std::sync::Mutex<std::collections::HashMap<String, OmpReadOut>>,
+    /// The memory each `recall_last_conversation` result was made from, by that result, until the
+    /// conversation hands it on (memory.rs, `recalled_still_allowed`).
+    recalled: std::sync::Mutex<std::collections::HashMap<String, super::memory::Memory>>,
 }
 
 impl ToolMemory {
@@ -388,6 +391,18 @@ impl ToolMemory {
                 .ok()
                 .and_then(|token| token.clone()),
         )
+    }
+
+    /// Keeps `remembered`, the memory the recall result `output` was made from.
+    fn note_recalled(&self, output: &Value, remembered: super::memory::Memory) {
+        if let Ok(mut recalled) = self.recalled.lock() {
+            recalled.insert(output.to_string(), remembered);
+        }
+    }
+
+    /// The memory the recall result `output` was made from, once.
+    pub(super) fn take_recalled(&self, output: &Value) -> Option<super::memory::Memory> {
+        self.recalled.lock().ok()?.remove(&output.to_string())
     }
 
     fn key(name: &str) -> String {
@@ -563,7 +578,12 @@ async fn run_tool(
         },
         // The conversation applies the change when it sees this result (`Conversation::tool_done`).
         "widen_call" => Ok(json!({"ok": true, "widened": true})),
-        "recall_last_conversation" => super::memory::recall(&state.paths),
+        "recall_last_conversation" => {
+            super::memory::recall(&state.paths).map(|(output, remembered)| {
+                memory.note_recalled(&output, remembered);
+                output
+            })
+        }
         other => Err(format!("There is no tool called {other}.")),
     };
     match result {

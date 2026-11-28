@@ -363,8 +363,8 @@ pub(super) fn withheld_message() -> String {
 }
 
 /// The `recall_last_conversation` tool ("pick up where we left off"): the same notes Continue
-/// hands over.
-pub(super) fn recall(paths: &GxserverPaths) -> Result<Value, String> {
+/// hands over, with the memory they come from (`recalled_still_allowed` checks it again).
+pub(super) fn recall(paths: &GxserverPaths) -> Result<(Value, Memory), String> {
     let memory = read(paths).ok_or_else(|| {
         "Nothing is remembered from a previous voice conversation, so there is nothing to pick up."
             .to_string()
@@ -372,28 +372,26 @@ pub(super) fn recall(paths: &GxserverPaths) -> Result<Value, String> {
     if !notes_allowed(paths, &memory) {
         return Err(format!("{WITHHELD_NOTES} Tell the user so."));
     }
-    Ok(json!({
+    let output = json!({
         "ok": true,
         "ended": ago(memory.ended_at),
         "notes": memory.summary,
         "reminder": "Say in one short sentence where things stood. Sessions may have changed since then, so check with your tools before saying what a session is doing now.",
-    }))
+    });
+    Ok((output, memory))
 }
 
-/// The memory whose notes a `recall_last_conversation` result `output` carries, if they may still
-/// go to the provider: the tool runs in a task of its own, so the read-out settings (or the
-/// memory) can change before the conversation hands its result on. Checked again there on the
-/// same notes; any other notes are never put in their place.
+/// `remembered`, the memory a `recall_last_conversation` result was made from, if its notes may
+/// still go to the provider: the tool runs in a task of its own, so the read-out settings can
+/// change before the conversation hands its result on. Checked again there against what was
+/// kept from the provider while those notes were made, never against a memory read later.
 pub(super) fn recalled_still_allowed(
     paths: &GxserverPaths,
-    output: &Value,
+    remembered: Option<Memory>,
 ) -> Result<Memory, String> {
-    let notes = output.get("notes").and_then(Value::as_str);
-    let memory = read(paths)
-        .filter(|memory| notes == Some(memory.summary.as_str()))
-        .ok_or_else(|| {
-            "The notes from the previous voice conversation changed while they were read. Call recall_last_conversation again.".to_string()
-        })?;
+    let memory = remembered.ok_or_else(|| {
+        "The notes from the previous voice conversation could not be matched to this result. Call recall_last_conversation again.".to_string()
+    })?;
     if !notes_allowed(paths, &memory) {
         return Err(format!("{WITHHELD_NOTES} Tell the user so."));
     }
