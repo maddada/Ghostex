@@ -39,6 +39,8 @@ pub(super) struct FailedUpload {
     pub(super) upload: Upload,
     /// Why the last try failed (the tile's tooltip).
     pub(super) error: String,
+    /// The chat box picture a marked-up copy takes the place of (picture_markup.rs).
+    pub(super) replacing: Option<String>,
 }
 
 /// The error card's words when a message's picture failed to upload twice: Send uploads it again.
@@ -222,7 +224,7 @@ impl NativeChatView {
             .map(Upload::Picture)
             .chain(external_paths.into_iter().map(Upload::File));
         for upload in uploads {
-            self.start_upload(upload, cx);
+            self.start_upload(upload, None, cx);
         }
     }
 
@@ -232,7 +234,15 @@ impl NativeChatView {
     ///
     /// CDXC:Clipboard 2026-11-15 DECISION (issue #618, Q3274 A): a failed picture never leaves the chat box; Ghostex retries once by itself, then shows it failed ("Couldn't upload. Press Send to try again."); pressing Send again retries the upload (no "tap to retry"). A message a send took it with ends as a refused send does: its words back in the chat box with the error card saying why.
     /// SEE-ALSO: apps/mobile/app/src/chat/rust/host.ts (`attachOne`, `retryFailedPictures`).
-    fn start_upload(&mut self, upload: Upload, cx: &mut Context<Self>) {
+    ///
+    /// `replacing` names the chat box picture this one takes the place of once it lands (a
+    /// marked-up copy, picture_markup.rs); without it the picture goes in at the caret.
+    pub(super) fn start_upload(
+        &mut self,
+        upload: Upload,
+        replacing: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let paste = self.paste_tiles.started();
         cx.notify();
         // The core's own count (the collapse gate, the phone's spinner) follows in its own turn,
@@ -258,7 +268,7 @@ impl NativeChatView {
                 (attached, upload) = attempt(upload).await;
             }
             let _ = chat.update(cx, |chat, cx| {
-                chat.finish_composer_attach(attached, upload, paste, started, cx)
+                chat.finish_composer_attach(attached, upload, replacing, paste, started, cx)
             });
         })
         .detach();
@@ -268,7 +278,7 @@ impl NativeChatView {
     /// along as it takes any upload still on its way (Q3274 A).
     pub(super) fn retry_failed_uploads(&mut self, cx: &mut Context<Self>) {
         for failed in std::mem::take(&mut self.failed_uploads) {
-            self.start_upload(failed.upload, cx);
+            self.start_upload(failed.upload, failed.replacing, cx);
         }
     }
 
@@ -282,6 +292,7 @@ impl NativeChatView {
         &mut self,
         attached: Attached,
         upload: Upload,
+        replacing: Option<String>,
         paste: u64,
         started: web_time::Instant,
         cx: &mut Context<Self>,
@@ -298,7 +309,11 @@ impl NativeChatView {
         for (path, picture) in pictures {
             self.seed_chat_image(&path, picture, cx);
         }
-        if !paths.is_empty() && !sent {
+        let replaced = match (&replacing, paths.as_slice()) {
+            (Some(old), [new]) if !sent => self.replace_composer_picture(old, new, cx),
+            _ => false,
+        };
+        if !paths.is_empty() && !sent && !replaced {
             let selection = self
                 .input
                 .as_ref()
@@ -335,6 +350,7 @@ impl NativeChatView {
                 key: paste,
                 upload,
                 error: reason.clone(),
+                replacing: replacing.clone(),
             });
             picture_failed_message(&reason)
         });
@@ -347,6 +363,40 @@ impl NativeChatView {
             cx,
         );
         cx.notify();
+    }
+
+    /// Puts `new` in the place of the chat box's reference to `old`, where it sits in the text. A
+    /// pasted picture keeps its label (`Image #2`); a mentioned file's label names that file, so the
+    /// new picture gets a label of its own. False when `old` has left the chat box meanwhile, so
+    /// the picture goes in at the caret as a new one.
+    fn replace_composer_picture(&mut self, old: &str, new: &str, cx: &mut Context<Self>) -> bool {
+        let references = ghostex_gx_chat_core::composer::queries::composer_references(&self.draft);
+        let Ok(references) = serde_json::to_value(references) else {
+            return false;
+        };
+        let Some(reference) = super::composer_references::parse(&self.draft, &references)
+            .into_iter()
+            .find(|reference| reference.kind == "image" && reference.path == old)
+        else {
+            return false;
+        };
+        let before = &self.draft[..reference.range.start];
+        let after = &self.draft[reference.range.end..];
+        let pasted = reference
+            .label
+            .strip_prefix("Image #")
+            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+        let replacement = if pasted {
+            format!("[{}]({new})", reference.label)
+        } else {
+            ghostex_gx_chat_core::composer::references::native_path_reference(
+                new,
+                &format!("{before}{after}"),
+            )
+        };
+        let next = format!("{before}{replacement}{after}");
+        self.replace_draft(&next, false, false, cx);
+        true
     }
 
     /// A send from the chat box while a paste's clipboard is still being read: kept, with nothing

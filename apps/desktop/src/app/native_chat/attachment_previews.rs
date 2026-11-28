@@ -253,6 +253,8 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let s = p.scale;
         let remove = remove_button_look(p);
+        // Mark up is for the chat box's own pictures, not a question answer's.
+        let markup = answer_key.is_none() && !disabled && self.picture_markup_available();
         let attachments: Vec<_> = references
             .iter()
             .filter(|reference| reference.kind == "image")
@@ -294,6 +296,7 @@ impl NativeChatView {
             // that copy for as long as the app ran.
             let source = self.chat_image_tile(&images[index], p, cx);
             let open = images.clone();
+            let marked = images[index].clone();
             row = row.child(
                 div()
                     .relative()
@@ -395,7 +398,48 @@ impl NativeChatView {
                                     this.remove_composer_attachment(removed.clone(), cx)
                                 }
                             })),
-                    ),
+                    )
+                    /*
+                    CDXC:GhostexCapture 2026-11-28 DECISION:
+                    User (Q5361): a Mark up button on the chat box's picture tiles opens the picture in the Capture editor (picture_markup.rs). It is the remove button's circle in the opposite corner, shown on hover the same way.
+                    */
+                    .when(markup, |tile| {
+                        tile.child(
+                            div()
+                                .id(("chat-attachment-markup", index))
+                                .role(gpui::Role::Button)
+                                .aria_label("Mark up image")
+                                .invisible()
+                                .group_hover(TILE_GROUP, |style| style.visible())
+                                .block_mouse_except_scroll()
+                                .absolute()
+                                .top(px(-5.0 * s))
+                                .left(px(-5.0 * s))
+                                .chat_cursor_pointer()
+                                .size(px(16.0 * s))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(p.input_border)
+                                .bg(remove.fill)
+                                .hover(move |style| style.visible().bg(remove.hover))
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new("Mark up")
+                                        .build(window, cx)
+                                })
+                                .child(
+                                    gpui::svg()
+                                        .path("titlebar/pencil.svg")
+                                        .size(px(9.0 * s))
+                                        .text_color(remove.glyph),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.mark_up_picture(&marked, cx)
+                                })),
+                        )
+                    }),
             );
         }
         if pending > 0 {

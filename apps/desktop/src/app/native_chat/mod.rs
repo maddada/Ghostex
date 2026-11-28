@@ -133,6 +133,7 @@ mod keyboard;
 pub(crate) mod links_pill;
 mod markdown_links;
 pub(crate) mod minimized_pages;
+mod picture_markup;
 mod pills_strip;
 mod saved_draft_pill;
 pub(crate) mod session_card;
