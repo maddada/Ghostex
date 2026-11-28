@@ -68,6 +68,8 @@ impl NativeChatView {
 
     /// One web result: the globe tile, the title and the site. A click opens it onto its snippet
     /// and link; the link opens the page (Shift for the system browser, as any chat link).
+    ///
+    /// CDXC:SessionChat 2026-11-29 DECISION: Claude Code's web search gives each result only a title and a link, no description; the user picked "Expand to show the link" (Q143): such a row still opens, onto its link alone. The phone matches (`WebResultRow` in `SearchResults.tsx`).
     fn web_result_row(
         &mut self,
         key: &str,

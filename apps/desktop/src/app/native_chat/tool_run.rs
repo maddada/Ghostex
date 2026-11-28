@@ -1112,6 +1112,8 @@ impl NativeChatView {
     /// An open tool row's detail: the command or arguments and the result, each a labelled block,
     /// on the rail that hangs from the row's glyph tile. The tool-call card opens its rows onto
     /// the same detail (`tool_card.rs`).
+    ///
+    /// CDXC:SessionChat 2026-11-29 DECISION: An opened web or file search shows its results as rows under a "Results" label row that carries the call's Copy button, which the approved drawing did not have; the user picked "Keep it" (Q144). The phone matches (`SearchResults.tsx`).
     pub(super) fn tool_detail_body(
         &mut self,
         key: &str,
