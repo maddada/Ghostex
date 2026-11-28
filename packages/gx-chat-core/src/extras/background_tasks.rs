@@ -42,64 +42,82 @@ fn agent_display_name(agent: Option<&str>) -> &'static str {
     }
 }
 
-/// Whether Ghostex can stop background work for `activity` / `agent`, and the plain reason when
-/// it cannot. Prefers the server's explicit `stoppable` / `stopUnsupportedReason` fields when
-/// present so platform constraints (e.g. Windows) and new agents stay owned by gxserver.
+/// Whether Ghostex can stop the background work `background` describes, and the plain reason when
+/// it cannot. `None` when gxserver did not say (no `stoppable`): then nothing about stopping it is
+/// shown.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// Review of GitHub #824. Without the field the chat used to go by the agent's name, so a chat newer than its gxserver (a phone, or another computer's Ghostex, on a server from before "Stop background work") showed the row and a press answered with that server's "requires projectId, sessionId and taskId". gxserver owns the answer: the platform (Windows), the agent, and whether anything running can be stopped at all (watches cannot, server/src/session_details/background.rs).
 pub fn stop_support(
     background: Option<&serde_json::Map<String, Value>>,
     agent: Option<&str>,
-) -> (bool, Option<String>) {
-    if let Some(background) = background {
-        if let Some(stoppable) = background.get("stoppable").and_then(Value::as_bool) {
-            if stoppable {
-                return (true, None);
-            }
-            let reason = background
-                .get("stopUnsupportedReason")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|reason| !reason.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    format!(
-                        "{} doesn't support stopping background work.",
-                        agent_display_name(agent)
-                    )
-                });
-            return (false, Some(reason));
-        }
+) -> Option<(bool, Option<String>)> {
+    let background = background?;
+    if background.get("stoppable")?.as_bool()? {
+        return Some((true, None));
     }
-    match agent.map(str::trim) {
-        Some("claude" | "openclaude" | "opencode") => (true, None),
-        _ => (
-            false,
-            Some(format!(
+    let reason = background
+        .get("stopUnsupportedReason")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            format!(
                 "{} doesn't support stopping background work.",
                 agent_display_name(agent)
-            )),
-        ),
-    }
+            )
+        });
+    Some((false, Some(reason)))
 }
 
-/// Stop support for the current chat session.
-pub fn stop_support_for_state(state: &ChatState) -> (bool, Option<String>) {
-    let background = state
+/// The background work gxserver described for this chat: the activity's (Claude's footer), or
+/// without one the Session details read's, where OpenCode's commands come from.
+pub fn background_for_state(state: &ChatState) -> Option<&serde_json::Map<String, Value>> {
+    state
         .session
         .terminal_activity
         .as_ref()
         .and_then(|activity| activity.get("background"))
-        .and_then(Value::as_object);
-    stop_support(background, state.session.agent.as_deref())
+        .and_then(Value::as_object)
+        .or_else(|| {
+            state
+                .extras
+                .session_details
+                .data
+                .as_ref()
+                .and_then(|data| data.get("background"))
+                .and_then(Value::as_object)
+        })
+}
+
+/// Stop support for the current chat session.
+pub fn stop_support_for_state(state: &ChatState) -> Option<(bool, Option<String>)> {
+    stop_support(background_for_state(state), state.session.agent.as_deref())
+}
+
+/// Whether `background` still holds work a stop could end: a command, or work the agent counts
+/// but did not name. Watches are never stopped from the chat.
+pub fn has_stoppable_work(background: &serde_json::Map<String, Value>) -> bool {
+    let tasks = background
+        .get("tasks")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let count = background.get("count").and_then(Value::as_u64).unwrap_or(0);
+    count > tasks.len() as u64 || tasks.iter().any(|task| task["kind"] != "monitor")
 }
 
 /// The "Stop background work" menu row model shared by the Background pill menu and the Session
-/// details Background tasks card.
+/// details Background tasks card, or `null` when gxserver did not say whether it can be stopped.
 pub fn stop_row(
     background: Option<&serde_json::Map<String, Value>>,
     agent: Option<&str>,
     stopping: bool,
 ) -> Value {
-    let (stoppable, unsupported_reason) = stop_support(background, agent);
+    let Some((stoppable, unsupported_reason)) = stop_support(background, agent) else {
+        return Value::Null;
+    };
     json!({
         "label": if stopping {
             "Stopping background work\u{2026}"
@@ -116,7 +134,8 @@ pub fn stop_row(
 }
 
 /// `{ info, rows: [{ id, prefix, title, command, latestActivity, elapsed }], more, grouped, title,
-/// meta, count, stop }` for the strip, `info` being what each row's (i) says and `grouped` whether
+/// meta, count, stop }` for the strip, `info` being what each row's (i) says, `stop` the Stop
+/// background work row or `null` (an older gxserver), and `grouped` whether
 /// two or more tasks fold under one "Background tasks" row (`title`, with `meta` its muted count),
 /// or `None` when the activity carries no `background` (another kind, or a gxserver that predates
 /// the field, whose strip keeps the footer's own label).

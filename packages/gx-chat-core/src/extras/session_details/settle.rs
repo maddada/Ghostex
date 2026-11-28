@@ -316,15 +316,17 @@ pub fn settle_stop_all_timeout(state: &mut ChatState) {
 
 /// Background commands asked to stop leave the list once they are no longer running.
 pub fn prune_stopping(state: &mut ChatState) {
-    let has_background = state
+    // Watches stay on the list after a stop: it ends once nothing it could end is left.
+    let has_stoppable = state
         .session
         .terminal_activity
         .as_ref()
         .and_then(|activity| activity.get("background"))
-        .is_some_and(Value::is_object);
+        .and_then(Value::as_object)
+        .is_some_and(crate::extras::background_tasks::has_stoppable_work);
     if state.extras.session_details.stopping_all
         && state.extras.session_details.stop_all_request.is_none()
-        && !has_background
+        && !has_stoppable
     {
         end_stopping_all(state);
     }

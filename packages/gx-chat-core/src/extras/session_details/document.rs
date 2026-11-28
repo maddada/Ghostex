@@ -707,6 +707,9 @@ fn background(
                 .as_str()
                 .and_then(|at| parse_iso_millis(at, utc_offset_minutes));
             let monitor = task["kind"] == "monitor";
+            // A watch has no stop button: Ghostex cannot tell which process is its own
+            // (CDXC:SessionDetails 2026-11-29 in server/src/session_details/background.rs).
+            let stoppable = !id.is_empty() && !monitor && (claude || task["stoppable"] == true);
             json!({
                 "id": id,
                 "text": task["title"].as_str().unwrap_or_default(),
@@ -717,9 +720,9 @@ fn background(
                     .map(str::trim)
                     .filter(|line| !line.is_empty()),
                 "elapsed": started.map(|started| format_activity_elapsed(((now_ms - started) / 1_000.0).max(0.0))),
-                "stopping": details.stopping.iter().any(|known| known == id) || details.stopping_all,
-                "stop": (!id.is_empty() && (claude || task["stoppable"] == true))
-                    .then(|| json!({"type": "sessionDetailsStop", "id": id})),
+                "stopping": stoppable
+                    && (details.stopping.iter().any(|known| known == id) || details.stopping_all),
+                "stop": stoppable.then(|| json!({"type": "sessionDetailsStop", "id": id})),
             })
         })
         .collect();
@@ -758,14 +761,8 @@ fn background(
         return None;
     }
     let stop = (!running.is_empty()).then(|| {
-        let background = state
-            .session
-            .terminal_activity
-            .as_ref()
-            .and_then(|activity| activity.get("background"))
-            .and_then(Value::as_object);
         crate::extras::background_tasks::stop_row(
-            background,
+            crate::extras::background_tasks::background_for_state(state),
             state.session.agent.as_deref(),
             details.stopping_all,
         )

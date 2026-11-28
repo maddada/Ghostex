@@ -92,8 +92,12 @@ pub fn handle(
             }]
         }
         ActionKind::StopBackgroundWork => {
-            let (stoppable, reason) =
-                crate::extras::background_tasks::stop_support_for_state(state);
+            // No answer from gxserver about stopping: the row is not shown, so nothing asked this.
+            let Some((stoppable, reason)) =
+                crate::extras::background_tasks::stop_support_for_state(state)
+            else {
+                return Vec::new();
+            };
             if !stoppable {
                 return vec![Effect::Toast {
                     level: "info".to_string(),
