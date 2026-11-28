@@ -622,11 +622,11 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "issues status | linear-key [--project-id id] [--clear]",
-            "Issues Workflow (formerly work-mode, which still works as an alias): say what is set up (it is on for every project once a Linear key applies, its workspace is signed in to Jira, or gh is signed in), or save the Linear API key from stdin",
+            "Issues Workflow (formerly work-mode, which still works as an alias): say what is set up (it is on for every project once a Linear key applies, its workspace is signed in to Jira, or gh is signed in), or save the Linear API key from stdin (only you, from a terminal outside Ghostex; agents are refused)",
         ),
         format_help_command(
             "issues jira --site acme.atlassian.net --email you@acme.com [--workspace name|id] | jira --clear [--workspace name|id]",
-            "Sign a workspace in to Jira Cloud: the API token is read from stdin and checked with Jira before it is saved; --clear signs out",
+            "Sign a workspace in to Jira Cloud: the API token is read from stdin and checked with Jira before it is saved; --clear signs out (only you, from a terminal outside Ghostex; agents are refused)",
         ),
         format_help_command(
             "issues create-ticket --title t [--description d] [--team-id id] [--linear-project-id id] [--no-assign] [--start] | start <SPX-1245|#218|PR link> [--source linear|github|jira] [--pr 412] [--agent id] [--model m] [--effort e] [--cloud [--provider claude-code] [--prompt-file path]]",

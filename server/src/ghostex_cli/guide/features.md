@@ -7979,9 +7979,11 @@ owners pick Linear or GitHub for the whole team). Jira works with Jira Cloud
 (`<name>.atlassian.net`): in Settings > Workspaces, the **Jira** row takes the
 site, your Atlassian email and an API token (make one at id.atlassian.com >
 Security > API tokens) and checks them with Jira before saving; from a
-terminal, `ghostex issues jira --site acme.atlassian.net --email you@acme.com`
-reads the token from standard input, and `--clear` signs out. The token is
-kept only on this computer and sent only to that site. With Jira, a branch
+terminal outside Ghostex, `ghostex issues jira --site acme.atlassian.net --email you@acme.com`
+asks for the token without showing it (or reads it from standard input), and
+`--clear` signs out. The token is kept only on this computer and sent only to
+that site, and only you can set or remove it: agents, and commands run in a
+Ghostex session or terminal pane, are refused. With Jira, a branch
 named like `acm-12-fix-login` links issue ACM-12 (any project key the sign-in
 can see), the Issues view lists your open issues, `ghostex link-session
 <session> --jira ACM-12` links one by hand, and Create ticket opens Jira's own
@@ -8035,9 +8037,11 @@ project in Settings > Projects: pick it in the **Project** dropdown, then set
 **Issues Workflow > Linear API key** (the line under it says
 whether the project uses its own key, its workspace's or the shared one, and
 Remove goes back to the workspace's). Or run `ghostex issues linear-key`
-and paste it (that sets the Personal workspace's key, which a workspace without
+in a terminal outside Ghostex and paste it (it is not shown; that sets the
+Personal workspace's key, which a workspace without
 its own uses; `--project-id <id>` sets one for a single project, `--clear`
-removes it). GitHub status comes from `gh`, so sign in
+removes it). Only you can set or remove a Linear key: agents, and commands run
+in a Ghostex session or terminal pane, are refused. GitHub status comes from `gh`, so sign in
 with `gh auth login`. `ghostex issues status` says what is set up.
 `ghostex work-mode …`, the old name, still works for every one of these commands.
 
