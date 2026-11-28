@@ -350,9 +350,10 @@ pub(super) struct ToolMemory {
     /// The OMP row selection `get_pending_prompt` read out per session and nobody has answered yet
     /// (`answer_prompt` binds its pick to it).
     omp_reads: std::sync::Mutex<std::collections::HashMap<String, OmpReadOut>>,
-    /// The memory each `recall_last_conversation` result was made from, by that result, until the
-    /// conversation hands it on (memory.rs, `recalled_still_allowed`).
-    recalled: std::sync::Mutex<std::collections::HashMap<String, super::memory::Memory>>,
+    /// The memories each `recall_last_conversation` result was made from, by that result, until
+    /// the conversation hands it on (memory.rs, `recalled_still_allowed`). Two recalls can give
+    /// the same result from memories that kept different kinds from the provider.
+    recalled: std::sync::Mutex<std::collections::HashMap<String, Vec<super::memory::Memory>>>,
 }
 
 impl ToolMemory {
@@ -396,13 +397,30 @@ impl ToolMemory {
     /// Keeps `remembered`, the memory the recall result `output` was made from.
     fn note_recalled(&self, output: &Value, remembered: super::memory::Memory) {
         if let Ok(mut recalled) = self.recalled.lock() {
-            recalled.insert(output.to_string(), remembered);
+            recalled
+                .entry(output.to_string())
+                .or_default()
+                .push(remembered);
         }
     }
 
-    /// The memory the recall result `output` was made from, once.
+    /// The memory the recall result `output` was made from, once. When results equal to it came
+    /// from memories that kept different kinds from the provider, which one a result came from
+    /// cannot be told: none is given, and every such result is refused.
     pub(super) fn take_recalled(&self, output: &Value) -> Option<super::memory::Memory> {
-        self.recalled.lock().ok()?.remove(&output.to_string())
+        let mut recalled = self.recalled.lock().ok()?;
+        let key = output.to_string();
+        let made = recalled.get_mut(&key)?;
+        let first = made.first()?.read_out_omitted;
+        if made.iter().any(|memory| memory.read_out_omitted != first) {
+            recalled.remove(&key);
+            return None;
+        }
+        let memory = made.pop();
+        if made.is_empty() {
+            recalled.remove(&key);
+        }
+        memory
     }
 
     fn key(name: &str) -> String {
