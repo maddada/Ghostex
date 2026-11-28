@@ -8,6 +8,10 @@
 //!
 //! CDXC:VoiceMode 2026-11-28 WHY: with every setting at its default the instructions gain nothing (`instructions` is empty), so a computer with no saved setting, and an older phone that never sends one, get exactly what calls got before these settings.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -118,6 +122,24 @@ impl ReadOut {
         Self::from_settings(&super::keys::read_settings(paths))
     }
 
+    /// The settings, read to decide what of an approval goes to the provider (the session rows,
+    /// `get_pending_prompt` and `answer_prompt`). Each read that lets diffs, or commands, through
+    /// is counted (`Shown`), so a call can tell whether such content was built for the provider
+    /// while it ran, even when the settings changed before that content was recorded.
+    pub(super) fn for_provider(paths: &GxserverPaths) -> Self {
+        let read = Self::read(paths);
+        let omitted = read.omitted();
+        let mut shown = shown_counts();
+        let counts = shown.entry(paths.root_dir.clone()).or_default();
+        if !omitted.diffs {
+            counts[0] += 1;
+        }
+        if !omitted.commands {
+            counts[1] += 1;
+        }
+        read
+    }
+
     pub(super) fn from_settings(settings: &Value) -> Self {
         Self {
             levels: KINDS.map(|kind| {
@@ -213,12 +235,49 @@ pub(super) struct Omitted {
 }
 
 impl Omitted {
+    /// `self`, less each kind that some call let through to the provider since `since`
+    /// (`ReadOut::for_provider`). Every call of this gxserver counts, so two calls at once each
+    /// count the other's too: a call is never taken for having kept back what went out while it
+    /// ran.
+    pub(super) fn unless_shown_since(self, paths: &GxserverPaths, since: Shown) -> Self {
+        let now = Shown::now(paths);
+        Self {
+            diffs: self.diffs && now.0[0] == since.0[0],
+            commands: self.commands && now.0[1] == since.0[1],
+        }
+    }
+
     /// What was kept from the provider for both stretches of a call.
     pub(super) fn and(self, other: Self) -> Self {
         Self {
             diffs: self.diffs && other.diffs,
             commands: self.commands && other.commands,
         }
+    }
+}
+
+/// How many reads of `ReadOut::for_provider` let diffs, and commands, through, by gxserver home
+/// (one per computer; each test's own home keeps its counts apart).
+fn shown_counts() -> std::sync::MutexGuard<'static, HashMap<PathBuf, [u64; 2]>> {
+    static SHOWN: LazyLock<Mutex<HashMap<PathBuf, [u64; 2]>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    SHOWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The counts of `ReadOut::for_provider` for one gxserver home at one moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Shown([u64; 2]);
+
+impl Shown {
+    pub(super) fn now(paths: &GxserverPaths) -> Self {
+        Self(
+            shown_counts()
+                .get(&paths.root_dir)
+                .copied()
+                .unwrap_or_default(),
+        )
     }
 }
 

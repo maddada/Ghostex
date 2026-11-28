@@ -10,7 +10,7 @@
 //! CDXC:VoiceMode 2026-10-20 WHY:
 //! The summary is made from gxserver's own captions after the call, not by the voice model before hang-up: it works the same after Hang up, the idle hang-up, a dropped provider connection or a restart (the pending file waits on disk), costs a fraction of a cent instead of voice-rate audio tokens, and xAI documents no silent text reply.
 //! CDXC:VoiceMode 2026-11-26 SEE-ALSO: the card is no longer offered at the start of a call; that DECISION, which supersedes the card part above, is on `offered_at_start`.
-//! CDXC:VoiceMode 2026-11-28 WHY: notes can carry an approval's diff or command a call heard while it was summarized. So each call records which of the two were kept from the provider for all of it (`readOutOmitted`, read_out.rs `Omitted`), and Continue, recall and the next summary use earlier notes only while every kind kept from the provider now was kept from it when they were made (`ReadOut::allows_notes`); otherwise the agent says they are not used. Notes from before these settings count as made with nothing kept back.
+//! CDXC:VoiceMode 2026-11-28 WHY: notes can carry an approval's diff or command a call heard while it was summarized. So each call records which of the two were kept from the provider for all of it (`readOutOmitted`, read_out.rs `Omitted`): a kind counts as kept back only while it was omitted when the call started, whenever a line was recorded, and at every read that built approval content for the provider during the call (`ReadOut::for_provider`, which also catches content built just before the setting changed). Continue, recall and the next summary use earlier notes only while every kind kept from the provider now was kept from it when they were made (`ReadOut::allows_notes`); otherwise the agent says they are not used. Notes from before these settings count as made with nothing kept back.
 
 use std::fs;
 use std::io::Write as _;
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::provider::Provider;
-use super::read_out::{Omitted, ReadOut};
+use super::read_out::{Omitted, ReadOut, Shown};
 use super::{keys, registry};
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
@@ -129,10 +129,15 @@ pub(super) struct CallLog {
     chars: usize,
     /// Where the read-out settings are read each time a line is recorded.
     paths: Option<GxserverPaths>,
+    /// The counts of `ReadOut::for_provider` when the call started.
+    shown_at_start: Shown,
 }
 
 impl CallLog {
     pub(super) fn new(paths: &GxserverPaths, conversation_id: &str, provider: Provider) -> Self {
+        // Counted first: content built for the provider between the two reads counts against
+        // this call.
+        let shown_at_start = Shown::now(paths);
         Self {
             path: Some(pending_dir(paths).join(format!("{conversation_id}.json"))),
             pending: Pending {
@@ -143,6 +148,7 @@ impl CallLog {
             },
             chars: 0,
             paths: Some(paths.clone()),
+            shown_at_start,
         }
     }
 
@@ -220,6 +226,12 @@ impl CallLog {
         let Some(path) = &self.path else { return };
         if self.pending.user_turns == 0 {
             return;
+        }
+        if let Some(paths) = &self.paths {
+            self.pending.read_out_omitted = self
+                .pending
+                .read_out_omitted
+                .unless_shown_since(paths, self.shown_at_start);
         }
         self.pending.updated_at = Some(chrono::Utc::now());
         if let Ok(bytes) = serde_json::to_vec(&self.pending) {

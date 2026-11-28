@@ -1301,7 +1301,7 @@ fn hidden_choice(
 async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value) -> Value {
     // The open questions in its chat (question forms and pages) ride every answer.
     let forms = question_forms::listing(state, session).await;
-    let settings = read_out::ReadOut::read(&state.paths);
+    let settings = read_out::ReadOut::for_provider(&state.paths);
     let mut result = match pending_prompt(chat) {
         PendingPrompt::None if !forms.is_empty() => json!({
             "ok": true,
@@ -1599,7 +1599,7 @@ async fn answer_prompt(
                 approval.as_ref(),
                 &options,
                 card_options,
-                read_out::ReadOut::read(&state.paths),
+                read_out::ReadOut::for_provider(&state.paths),
             );
             let title = match &hidden {
                 Some(hidden) => hidden.title.clone(),

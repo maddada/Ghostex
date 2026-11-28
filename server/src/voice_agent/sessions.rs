@@ -497,8 +497,12 @@ pub(super) async fn list_everywhere_async(state: &Arc<AppState>) -> Result<Sessi
     let local_state = state.clone();
     let (local, elsewhere) = tokio::join!(
         tokio::task::spawn_blocking(move || {
-            list_sessions(&local_state)
-                .map(|sessions| (sessions, super::read_out::ReadOut::read(&local_state.paths)))
+            list_sessions(&local_state).map(|sessions| {
+                (
+                    sessions,
+                    super::read_out::ReadOut::for_provider(&local_state.paths),
+                )
+            })
         }),
         computers::other_computers(state),
     );
