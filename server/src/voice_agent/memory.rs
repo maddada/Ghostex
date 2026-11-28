@@ -464,16 +464,17 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
             return;
         }
     };
-    let (previous, read_out_omitted) = carried_notes(
-        pending.continued,
-        pending.read_out_omitted,
-        read(&state.paths),
-        ReadOut::read(&state.paths),
-    );
-    let messages = summary_messages(&pending, previous.as_deref());
     let mut attempt = 0;
     let outcome = loop {
-        let request_messages = messages.clone();
+        // Built again for each attempt: settings changed while a retry waited decide what the
+        // next attempt may send.
+        let (previous, read_out_omitted) = carried_notes(
+            pending.continued,
+            pending.read_out_omitted,
+            read(&state.paths),
+            ReadOut::read(&state.paths),
+        );
+        let request_messages = summary_messages(&pending, previous.as_deref());
         let request_key = key.clone();
         let result = tokio::task::spawn_blocking(move || {
             request_summary(provider, &request_key, request_messages)
@@ -481,7 +482,7 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
         .await
         .unwrap_or_else(|error| Err(Failure::Fail(error.to_string())));
         match result {
-            Ok(summary) => break Ok(summary),
+            Ok(summary) => break Ok((summary, read_out_omitted)),
             Err(Failure::Retry(_)) if attempt < RETRY_DELAYS.len() => {
                 tokio::time::sleep(RETRY_DELAYS[attempt]).await;
                 attempt += 1;
@@ -494,7 +495,7 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
         return;
     }
     match outcome {
-        Ok((gist, summary)) => {
+        Ok(((gist, summary), read_out_omitted)) => {
             let memory = Memory {
                 summary,
                 gist,
