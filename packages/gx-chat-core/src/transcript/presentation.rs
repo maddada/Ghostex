@@ -162,10 +162,13 @@ pub fn session_supports_rewind(
     false
 }
 
-/// CDXC:SessionFork 2026-11-12 WHY:
-/// Fork from here on a prompt or a reply (#362) needs the agent's saved conversation cut at that message and resumed under a new id. Only Claude Code's can be (server/src/agents/fork_claude_at.rs): Codex, Pi and Grok fork only a whole conversation, and the copies Empryo and Copilot forks make are not mapped to chat messages yet, so their menus keep only the whole-session Fork.
+/// CDXC:SessionFork 2026-11-28 WHY:
+/// Fork from here on a prompt or a reply (#362 / Q5402) now works for every agent: Claude Code
+/// cuts its saved JSONL at that message (server/src/agents/fork_claude_at.rs), and every other
+/// agent starts a fresh session of the same agent seeded with the handover export up to that
+/// message (server/src/agents/fork_handover.rs).
 pub fn agent_supports_fork_from_message(agent: Option<&str>) -> bool {
-    agent == Some("claude")
+    agent.is_some_and(|agent| !agent.trim().is_empty())
 }
 
 /// The message's own wire keys, which the projection spreads before it adds its own.

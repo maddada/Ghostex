@@ -146,6 +146,7 @@ mod coordinator_resolve;
 mod coordinator_runtime;
 mod empty_session_cleanup_runtime;
 mod foreground;
+mod fork_bring_back_http;
 mod http_dispatch;
 pub mod http_endpoints;
 pub mod http_infra;

@@ -397,6 +397,10 @@ pub(crate) mod message {
         json!({ "type": "forkSession", "sessionId": session_id })
     }
 
+    pub(crate) fn bring_back_fork(session_id: &str) -> Value {
+        json!({ "type": "bringBackFork", "sessionId": session_id })
+    }
+
     pub(crate) fn full_reload_session(session_id: &str) -> Value {
         json!({ "type": "fullReloadSession", "sessionId": session_id })
     }

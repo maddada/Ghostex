@@ -193,6 +193,31 @@ pub(crate) fn dispatch_agent_http_blocking(
                     );
                 }
             }
+            // Handover-seeded forks ("Fork from here" on non-Claude agents, Q5402) stage their
+            // handover link in `firstUserInputDraft`. Claim and schedule it for terminal-mode
+            // sessions the same way `/api/startSessionProvider` does; chat-mode sessions claim it
+            // via `/api/claimSessionChatLaunchDraft` before it is typed.
+            if endpoint_path == "/api/forkSession" {
+                if let (Some(session), Some(provider)) = (
+                    result.pointer("/fork/session"),
+                    result.pointer("/fork/provider"),
+                ) {
+                    if let (Some(project_id), Some(session_id)) = (
+                        read_session_text(session, "projectId"),
+                        read_session_text(session, "sessionId"),
+                    ) {
+                        if let Some(target) = claim_first_user_input_draft(
+                            &repository,
+                            "/api/startSessionProvider",
+                            provider,
+                            &project_id,
+                            &session_id,
+                        ) {
+                            schedule_first_user_input_draft(state.clone(), target);
+                        }
+                    }
+                }
+            }
             if endpoint_path == "/api/startSideChat" {
                 after_side_chat_start(state, &params, &result);
             }

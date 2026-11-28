@@ -132,6 +132,8 @@ pub struct ForkBranchesState {
     pub request_id: Option<u64>,
     /// The daemon's own order (newest activity first). An empty answer is never adopted.
     pub branches: Vec<ForkBranch>,
+    /// The id of a `/api/bringBackFork` call in flight, if any.
+    pub bring_back_request_id: Option<u64>,
 }
 
 /// The context meter and the row editor.

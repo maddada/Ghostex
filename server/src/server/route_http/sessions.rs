@@ -1121,6 +1121,15 @@ pub(super) async fn route_sessions_http(
             &body_json,
             |_, db, params, server_id| list_session_fork_branches(db, server_id, params),
         ),
+        "/api/bringBackFork" => {
+            crate::server::fork_bring_back_http::handle_bring_back_fork_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/generateSessionTitle" => {
             handle_generate_session_title_http(&state, endpoint.path, request_id, &body_json).await
         }
