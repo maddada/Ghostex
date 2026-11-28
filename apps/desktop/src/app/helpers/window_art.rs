@@ -9,9 +9,12 @@
 //!
 //! CDXC:Theming 2026-11-21 WHY:
 //! No artwork ships inside the app (CDXC:Theming 2026-11-21 DECISION on `ARTWORKS` in packages/settings-catalog/src/data/themes.rs). gxserver downloads and keeps it (server/src/theme/art.rs); the desktop reads the file gxserver names, the web build gets its bytes in the answer. It is decoded (and blurred, when `windowArtBlur` asks) once, off the main thread, and only the artwork in use is kept: switching artwork frees the previous bitmap. Until it is here the window shows the theme's own colour, solid, and the artwork fades in when it arrives (at once with Reduce Motion); when it can't be downloaded (offline) the window stays solid and the next change of artwork or appearance tries again. Dark mode paints `windowArt`, light mode `windowArtLight`.
+//!
+//! CDXC:Theming 2026-11-28 DECISION:
+//! User: "When I change a wallpaper and blur and other settings like that, the art goes away and then fades in after a while. Please make it instant and not take time to load, unless we're loading the image from remote the first time, then that's ok I guess." Each change of artwork, blur, style, Black and white, theme colour or appearance used to fetch the file from gxserver again, decode it again, show the solid colour meanwhile and then fade the new artwork in over 450 ms. Now the last few finished artworks are kept (`ART_KEEP`), with the decoded picture of the artwork in use (`ART_SOURCE`) and the files of recent artworks (`ART_FILES`), so a change only redraws what it has to, off the main thread, while the artwork on screen stays until the new one is ready and swaps in at once. Only an artwork that appears where the window was solid (the first download, startup, art turned on) fades in.
 //! SEE-ALSO: app/helpers/window_glass.rs (`refresh_window_glass`, `window_glass_background_appearance`), packages/settings-catalog/src/data/themes.rs (the artworks and the themes' Art backgrounds), apps/gpui-web/src/app/helpers/web.rs.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,12 +24,20 @@ use gpui::{
 };
 
 use super::window_art_style::{
-    ArtChoice, ArtKey, ArtStyle, ArtTone, art_choice, art_surface_percents, load_artwork_rgba,
-    stylise_artwork,
+    ArtChoice, ArtKey, ArtStyle, ArtTone, art_choice, art_surface_percents, blur_artwork,
+    decode_artwork_rgba, stylise_artwork,
 };
 
-/// How long a newly arrived artwork takes to fade in.
+/// How long an artwork that appears over the solid window takes to fade in.
 const ART_FADE_IN: Duration = Duration::from_millis(450);
+
+/// How many finished artworks are kept (about 19 MB each for a 2560 by 1440 artwork), so going back
+/// to a blur, style or artwork just shown is instant.
+const ART_KEEP: usize = 3;
+
+/// How many artwork files are kept in memory (100 to 400 KB each), so going back to an artwork asks
+/// gxserver for nothing.
+const ART_FILES_KEEP: usize = 6;
 
 /// A small JPEG of the active artwork (toned and blurred as the main window draws it), for the
 /// floating Live page window to soften further (`visual_page_modal/glass.rs`).
@@ -51,29 +62,61 @@ static WINDOW_ART_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ART_SIDEBAR_PERCENT: AtomicU8 = AtomicU8::new(88);
 static ART_WORK_AREA_PERCENT: AtomicU8 = AtomicU8::new(88);
 
-/// The decoded artwork in use (by id and blur), the one being fetched and decoded, and the last
-/// one that could not be had (not tried again until another is asked for).
+/// A finished artwork: decoded, blurred and drawn in its style for one `ArtKey`.
 struct ReadyArt {
     key: ArtKey,
     image: Arc<RenderImage>,
     /// The same artwork blurred, grained and at half size, for glass surfaces over it
-    /// (`window_art_frosted`).
-    frosted: Arc<RenderImage>,
+    /// (`window_art_frosted`); only ASCII and Dither use it, so a Picture has none.
+    frosted: Option<Arc<RenderImage>>,
     #[cfg(not(ghostex_web))]
     preview: ArtPreview,
 }
 
+/// The finished artworks kept (least recently drawn first), the one on screen, the ones being made
+/// (one at a time per artwork, so dragging the blur slider makes only the latest value next; a
+/// slow download of one artwork never holds up another) and the last one that could not be had
+/// (not tried again until another is asked for).
 struct Decoded {
-    ready: Option<ReadyArt>,
-    pending: Option<ArtKey>,
+    ready: Vec<ReadyArt>,
+    shown: Option<ArtKey>,
+    pending: Vec<ArtKey>,
     failed: Option<ArtKey>,
 }
 
 static DECODED: Mutex<Decoded> = Mutex::new(Decoded {
-    ready: None,
-    pending: None,
+    ready: Vec::new(),
+    shown: None,
+    pending: Vec::new(),
     failed: None,
 });
+
+/// An artwork's file: its id, Your image's picture, and for Your image the appearance (an artwork's
+/// file is the same in both).
+type SourceKey = (&'static str, u64, bool);
+
+fn source_key(choice: ArtChoice) -> SourceKey {
+    art_source_key(choice.key())
+}
+
+fn art_source_key((id, picture, _, _, light): ArtKey) -> SourceKey {
+    (
+        id,
+        picture,
+        id == ghostex_settings_catalog::YOUR_IMAGE_ART_ID && light,
+    )
+}
+
+/// The artwork in use decoded and unblurred, so a change of blur, style or colour skips fetching
+/// and decoding it.
+static ART_SOURCE: Mutex<Option<(SourceKey, Arc<image::RgbaImage>)>> = Mutex::new(None);
+
+/// Recent artwork files, least recently used first.
+static ART_FILES: Mutex<Vec<(SourceKey, Arc<Vec<u8>>)>> = Mutex::new(Vec::new());
+
+/// The fade of an artwork appearing over the solid window: its number while it runs, else 0.
+static ART_FADE: AtomicU64 = AtomicU64::new(0);
+static ART_FADE_COUNT: AtomicU64 = AtomicU64::new(0);
 
 /// Reads the art settings. Call after the appearance is known (`CHROME_LIGHT_APPEARANCE`).
 /// Returns whether art turned on or off.
@@ -87,9 +130,13 @@ pub(crate) fn refresh_window_art(object: &serde_json::Map<String, serde_json::Va
         && *art != choice
     {
         *art = choice;
-        // A change of artwork or appearance tries an artwork that could not be had again.
+        // A change of artwork or appearance tries an artwork that could not be had again; with no
+        // artwork the window is solid, so the next one to appear fades in.
         if let Ok(mut decoded) = DECODED.lock() {
             decoded.failed = None;
+            if choice.is_none() {
+                decoded.shown = None;
+            }
         }
     }
     let active = choice.is_some();
@@ -168,43 +215,49 @@ fn encode_art_preview(rgba: &image::RgbaImage) -> ArtPreview {
     Some((out, (width, height)))
 }
 
-/// Decodes `bytes` into the BGRA bitmap GPUI draws, blurred by `blur` points first and drawn
-/// in its style (`stylise_artwork`). An artwork is WebP; Your image is any picture format
-/// gxserver accepted (server/src/theme/art.rs), scaled down when huge (`load_artwork_rgba`).
+/// Draws the decoded artwork `source` into the BGRA bitmap GPUI draws, blurred by `blur` points
+/// first and drawn in its style (`stylise_artwork`), with its frosted copy (and on the desktop its
+/// preview). An artwork is WebP; Your image is any picture format gxserver accepted
+/// (server/src/theme/art.rs), scaled down when huge (`decode_artwork_rgba`).
 #[cfg(not(ghostex_web))]
-type DecodedArtwork = (Arc<RenderImage>, Arc<RenderImage>, ArtPreview);
+type DecodedArtwork = (Arc<RenderImage>, Option<Arc<RenderImage>>, ArtPreview);
 
 #[cfg(ghostex_web)]
-type DecodedArtwork = (Arc<RenderImage>, Arc<RenderImage>);
+type DecodedArtwork = (Arc<RenderImage>, Option<Arc<RenderImage>>);
 
 fn decode_artwork(
-    bytes: &[u8],
+    source: &image::RgbaImage,
     blur: u8,
-    yours: bool,
     tone: ArtTone,
     light: bool,
 ) -> Option<DecodedArtwork> {
-    let mut rgba = load_artwork_rgba(bytes, blur, yours)?;
+    let mut rgba = blur_artwork(source, blur);
     stylise_artwork(&mut rgba, tone, light);
     // The preview (a JPEG, which has no transparency) and the frosted copy start from the artwork
-    // laid on the work area colour.
-    let mut flat = rgba.clone();
-    let base = [
-        (tone.base >> 16) as u8,
-        (tone.base >> 8) as u8,
-        tone.base as u8,
-    ];
-    for pixel in flat.pixels_mut() {
-        let a = f32::from(pixel.0[3]) / 255.0;
-        for channel in 0..3 {
-            let under = f32::from(base[channel]);
-            pixel.0[channel] = (under + (f32::from(pixel.0[channel]) - under) * a).round() as u8;
+    // laid on the work area colour. Only ASCII and Dither draw the frosted copy
+    // (`window_art_frosted`), and only the desktop has the preview.
+    let frost = tone.style != ArtStyle::Picture;
+    let flat = (frost || cfg!(not(ghostex_web))).then(|| {
+        let mut flat = rgba.clone();
+        let base = [
+            (tone.base >> 16) as u8,
+            (tone.base >> 8) as u8,
+            tone.base as u8,
+        ];
+        for pixel in flat.pixels_mut() {
+            let a = f32::from(pixel.0[3]) / 255.0;
+            for channel in 0..3 {
+                let under = f32::from(base[channel]);
+                pixel.0[channel] =
+                    (under + (f32::from(pixel.0[channel]) - under) * a).round() as u8;
+            }
+            pixel.0[3] = 255;
         }
-        pixel.0[3] = 255;
-    }
+        flat
+    });
     #[cfg(not(ghostex_web))]
-    let preview = encode_art_preview(&flat);
-    let frosted = frost_artwork(&flat);
+    let preview = flat.as_ref().and_then(encode_art_preview);
+    let frosted = flat.as_ref().filter(|_| frost).map(frost_artwork);
     drop(flat);
     // GPUI RenderImage expects BGRA.
     for pixel in rgba.pixels_mut() {
@@ -263,9 +316,9 @@ pub(crate) fn window_art_frosted() -> Option<FrostedArt> {
     }
     let choice = (*WINDOW_ART.lock().ok()?)?;
     let decoded = DECODED.lock().ok()?;
-    let ready = decoded.ready.as_ref()?;
-    (ready.key == choice.key()).then(|| FrostedArt {
-        image: ready.frosted.clone(),
+    let ready = on_screen(&decoded, choice.key())?;
+    Some(FrostedArt {
+        image: ready.frosted.clone()?,
         dim: f32::from(choice.dim) / 100.0,
     })
 }
@@ -349,51 +402,138 @@ pub(crate) fn window_art_style_preview(
     super::window_art_style::art_style_preview(object, light, fetch_artwork, cx)
 }
 
-/// The decoded artwork for `choice`, or `None` while it is being fetched and decoded (that starts
-/// here the first time it is asked for, and every window redraws when it is ready) or when it
-/// could not be had.
+/// The finished artwork for `key`, else (unless `key` could not be had) the one on screen, which
+/// stays there while `key` is being made.
+fn on_screen(decoded: &Decoded, key: ArtKey) -> Option<&ReadyArt> {
+    let find = |key: ArtKey| decoded.ready.iter().find(|ready| ready.key == key);
+    find(key).or_else(|| {
+        if decoded.failed == Some(key) {
+            None
+        } else {
+            decoded.shown.and_then(find)
+        }
+    })
+}
+
+/// The artwork to draw for `choice`: its finished artwork when kept; else the artwork already on
+/// screen while this one is made (that starts here, one at a time, and every window redraws when it
+/// is ready), or `None` while the window is solid or when it could not be had.
 fn artwork_image(choice: ArtChoice, cx: &mut App) -> Option<Arc<RenderImage>> {
     let key = choice.key();
     let mut decoded = DECODED.lock().ok()?;
-    if let Some(ready) = &decoded.ready
-        && ready.key == key
-    {
-        return Some(ready.image.clone());
+    if let Some(at) = decoded.ready.iter().position(|ready| ready.key == key) {
+        if at + 1 != decoded.ready.len() {
+            let ready = decoded.ready.remove(at);
+            decoded.ready.push(ready);
+        }
+        decoded.shown = Some(key);
+        return decoded.ready.last().map(|ready| ready.image.clone());
     }
-    if decoded.pending == Some(key) || decoded.failed == Some(key) {
+    if decoded.failed == Some(key) {
         return None;
     }
-    decoded.pending = Some(key);
-    decoded.failed = None;
+    let file = art_source_key(key);
+    let start = !decoded
+        .pending
+        .iter()
+        .any(|pending| art_source_key(*pending) == file);
+    if start {
+        decoded.pending.push(key);
+        decoded.failed = None;
+    }
+    let showing = on_screen(&decoded, key).map(|ready| ready.image.clone());
     drop(decoded);
+    if start {
+        make_artwork(choice, cx);
+    }
+    showing
+}
+
+/// The artwork file for `choice`: kept in memory, else from gxserver (`fetch_artwork`).
+async fn artwork_file(choice: ArtChoice) -> Option<Arc<Vec<u8>>> {
+    let key = source_key(choice);
+    if let Ok(mut files) = ART_FILES.lock()
+        && let Some(at) = files.iter().position(|(kept, _)| *kept == key)
+    {
+        let file = files.remove(at);
+        let bytes = file.1.clone();
+        files.push(file);
+        return Some(bytes);
+    }
+    let bytes = Arc::new(fetch_artwork(choice.id, choice.light).await?);
+    if let Ok(mut files) = ART_FILES.lock() {
+        files.retain(|(kept, _)| *kept != key);
+        files.push((key, bytes.clone()));
+        let over = files.len().saturating_sub(ART_FILES_KEEP);
+        files.drain(..over);
+    }
+    Some(bytes)
+}
+
+/// Makes the artwork `choice` asks for off the main thread: decodes its file (unless it is the
+/// artwork in use, already decoded), then blurs and draws it in its style.
+fn make_artwork(choice: ArtChoice, cx: &mut App) {
+    let key = choice.key();
+    let file_key = source_key(choice);
+    let yours = choice.id == ghostex_settings_catalog::YOUR_IMAGE_ART_ID;
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx| {
-        let yours = choice.id == ghostex_settings_catalog::YOUR_IMAGE_ART_ID;
-        let result = match fetch_artwork(choice.id, choice.light).await {
-            Some(bytes) => {
+        let kept = ART_SOURCE.lock().ok().and_then(|source| {
+            source
+                .as_ref()
+                .filter(|(kept, _)| *kept == file_key)
+                .map(|(_, source)| source.clone())
+        });
+        let source = match kept {
+            Some(source) => Some(source),
+            None => match artwork_file(choice).await {
+                Some(bytes) => {
+                    let source = background
+                        .spawn(async move { decode_artwork_rgba(&bytes, yours).map(Arc::new) })
+                        .await;
+                    if let (Some(source), Ok(mut kept)) = (&source, ART_SOURCE.lock()) {
+                        *kept = Some((file_key, source.clone()));
+                    }
+                    source
+                }
+                None => None,
+            },
+        };
+        let result = match source {
+            Some(source) => {
                 background
                     .spawn(async move {
-                        decode_artwork(&bytes, choice.blur, yours, choice.tone, choice.light)
+                        decode_artwork(&source, choice.blur, choice.tone, choice.light)
                     })
                     .await
             }
             None => None,
         };
-        let _ = cx.update(|cx| {
-            let previous = {
-                let Ok(mut decoded) = DECODED.lock() else {
-                    return;
-                };
-                if decoded.pending != Some(key) {
-                    // Another artwork was asked for meanwhile; its own fetch will land.
-                    return;
-                }
-                decoded.pending = None;
-                let Some(result) = result else {
-                    // Offline or refused: the window stays solid in the theme's colour.
-                    decoded.failed = Some(key);
-                    return;
-                };
+        let _ = cx.update(|cx| keep_artwork(key, result, cx));
+    })
+    .detach();
+}
+
+/// Keeps the artwork made for `key` (or notes that it could not be had), drops the least recently
+/// drawn one past [`ART_KEEP`], fades it in when it appears where the window was solid, and redraws
+/// every window, which also starts the artwork asked for meanwhile.
+fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
+    let current = WINDOW_ART
+        .lock()
+        .ok()
+        .and_then(|art| art.map(|art| art.key()));
+    let (evicted, fade) = {
+        let Ok(mut decoded) = DECODED.lock() else {
+            return;
+        };
+        decoded.pending.retain(|pending| *pending != key);
+        match result {
+            None => {
+                // Offline or refused: the window stays solid in the theme's colour.
+                decoded.failed = Some(key);
+                (Vec::new(), false)
+            }
+            Some(result) => {
                 #[cfg(not(ghostex_web))]
                 let entry = ReadyArt {
                     key,
@@ -407,17 +547,42 @@ fn artwork_image(choice: ArtChoice, cx: &mut App) -> Option<Arc<RenderImage>> {
                     image: result.0,
                     frosted: result.1,
                 };
-                decoded.ready.replace(entry)
-            };
-            if let Some(previous) = previous {
-                cx.drop_image(previous.image, None);
-                cx.drop_image(previous.frosted, None);
+                let fade = decoded.shown.is_none() && current == Some(key);
+                decoded.ready.retain(|ready| ready.key != key);
+                decoded.ready.push(entry);
+                let mut evicted = Vec::new();
+                while decoded.ready.len() > ART_KEEP {
+                    let shown = decoded.shown;
+                    let Some(at) = decoded.ready.iter().position(|ready| {
+                        Some(ready.key) != shown && Some(ready.key) != current && ready.key != key
+                    }) else {
+                        break;
+                    };
+                    evicted.push(decoded.ready.remove(at));
+                }
+                (evicted, fade)
             }
-            cx.refresh_windows();
-        });
-    })
-    .detach();
-    None
+        }
+    };
+    for old in evicted {
+        cx.drop_image(old.image, None);
+        if let Some(frosted) = old.frosted {
+            cx.drop_image(frosted, None);
+        }
+    }
+    if fade && !crate::app::helpers::gpui_macos_reduce_motion_enabled() {
+        let number = ART_FADE_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+        ART_FADE.store(number, Ordering::Relaxed);
+        let timer = cx
+            .background_executor()
+            .timer(ART_FADE_IN + Duration::from_millis(250));
+        cx.spawn(async move |_| {
+            timer.await;
+            let _ = ART_FADE.compare_exchange(number, 0, Ordering::Relaxed, Ordering::Relaxed);
+        })
+        .detach();
+    }
+    cx.refresh_windows();
 }
 
 /// The active artwork's JPEG preview, aspect size, dimming and appearance, for the floating Live
@@ -430,12 +595,8 @@ pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
     }
     let choice = (*WINDOW_ART.lock().ok()?)?;
     let _ = artwork_image(choice, cx)?;
-    let key = choice.key();
     let decoded = DECODED.lock().ok()?;
-    let ready = decoded.ready.as_ref()?;
-    if ready.key != key {
-        return None;
-    }
+    let ready = on_screen(&decoded, choice.key())?;
     let (jpeg, (width, height)) = ready.preview.as_ref()?;
     Some(WindowArtSnapshot {
         jpeg: jpeg.clone(),
@@ -446,7 +607,8 @@ pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
 }
 
 /// The window's bottom layer while an artwork shows: the theme's own colour, the artwork covering
-/// the window (centred, cropped to fill) fading in the first time it is drawn, and the dimming over
+/// the window (centred, cropped to fill; fading in when it appears where the window was solid,
+/// `keep_artwork`), and the dimming over
 /// it (black in dark mode and white in light mode for a Picture, the theme's own colour for ASCII
 /// and Dither, so only the characters or dots fade). Put it first in a window's root (`relative`),
 /// under everything else.
@@ -464,7 +626,7 @@ pub(crate) fn window_art_backdrop(cx: &mut App) -> Option<AnyElement> {
         ArtStyle::Picture => gpui::black(),
         ArtStyle::Ascii | ArtStyle::Dither => base,
     };
-    let still = crate::app::helpers::gpui_macos_reduce_motion_enabled();
+    let fade = ART_FADE.load(Ordering::Relaxed);
     let dim = f32::from(choice.dim) / 100.0;
     let picture = image.map(|image| {
         let picture = div()
@@ -488,23 +650,14 @@ pub(crate) fn window_art_backdrop(cx: &mut App) -> Option<AnyElement> {
                     .size_full()
                     .bg(wash.opacity(dim)),
             );
-        if still {
+        if fade == 0 {
             picture.into_any_element()
         } else {
-            // Keyed by the artwork, so it fades in once when it arrives, not on every redraw.
+            // Keyed by the fade, not the artwork, so a change made while it runs neither restarts
+            // it nor fades the next artwork in.
             picture
                 .with_animation(
-                    gpui::ElementId::Name(
-                        format!(
-                            "window-art-{}-{}-{}-{}-{:?}",
-                            choice.id,
-                            choice.picture,
-                            choice.blur,
-                            choice.tone.monochrome,
-                            choice.tone.style
-                        )
-                        .into(),
-                    ),
+                    gpui::ElementId::Name(format!("window-art-fade-{fade}").into()),
                     Animation::new(ART_FADE_IN),
                     |picture, delta| picture.opacity(delta),
                 )
