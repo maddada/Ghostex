@@ -91,10 +91,27 @@ impl NativeChatView {
         .collect::<Vec<_>>()
         .join(" · ");
         let mut body = Vec::new();
+        let path = text(card, "path");
+        if !path.is_empty() {
+            body.push(
+                div()
+                    .font_family(crate::app::native_chat::fonts::CHAT_MONO)
+                    .text_size(px(12.0 * s))
+                    .line_height(px(17.0 * s))
+                    .text_color(p.card_muted)
+                    .child(super::approval_text::render_inline(
+                        &card["pathDisplay"],
+                        &path,
+                        p,
+                    ))
+                    .into_any_element(),
+            );
+        }
         let code = text(card, "code");
         if !code.is_empty() {
             let open_key = format!("relay-code:{key}");
             let expanded = self.expanded.contains(&open_key);
+            let code_display = &card["codeDisplay"];
             let preview = text(card, "codePreview");
             let more = text(card, "codeMore");
             let shown = if expanded || preview.is_empty() {
@@ -103,36 +120,27 @@ impl NativeChatView {
                 preview
             };
             let shell = text(card, "codeLabel") == "Command";
-            let mut column = div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0 * s))
-                .child(super::tone_card::command_box(shown, shell, p));
-            if !more.is_empty() {
+            let mut column = div().flex().flex_col().gap(px(4.0 * s)).child(
+                super::approval_text::command_box_display(code_display, &shown, shell, expanded, p),
+            );
+            if !more.is_empty() || super::approval_text::has_short(code_display) {
                 let toggle_key = open_key.clone();
                 column = column.child(
-                    div()
-                        .id(gpui::SharedString::from(format!(
-                            "relay-code-toggle:{place}:{key}"
-                        )))
-                        .role(gpui::Role::Button)
-                        .text_size(px(12.0 * s))
-                        .text_color(p.muted)
-                        .chat_cursor_pointer()
-                        .hover(|style| style.text_color(p.foreground))
-                        .aria_label(if expanded {
-                            "Show less of the command".to_string()
-                        } else {
-                            format!("Show all of the command, {more}")
-                        })
-                        .child(if expanded { "Show less" } else { "Show all" })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if !this.expanded.remove(&toggle_key) {
-                                this.expanded.insert(toggle_key.clone());
-                            }
-                            cx.notify();
-                        })),
+                    super::approval_text::expand_toggle(
+                        gpui::SharedString::from(format!("relay-code-toggle:{place}:{key}")),
+                        expanded,
+                        super::approval_text::omitted_chars(code_display),
+                        "Show all",
+                        "Show less",
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if !this.expanded.remove(&toggle_key) {
+                            this.expanded.insert(toggle_key.clone());
+                        }
+                        cx.notify();
+                    })),
                 );
             }
             body.push(column.into_any_element());
@@ -143,7 +151,11 @@ impl NativeChatView {
                 div()
                     .text_size(px(12.5 * s))
                     .text_color(gpui::rgb(0xf5a524))
-                    .child(reason)
+                    .child(super::approval_text::render_inline(
+                        &card["reasonDisplay"],
+                        &reason,
+                        p,
+                    ))
                     .into_any_element(),
             );
         }
@@ -201,7 +213,7 @@ impl NativeChatView {
                 p,
             )];
         }
-        self.tone_card(
+        self.tone_card_with_displays(
             ToneCardParts {
                 look: super::tone_card::ToneLook {
                     icon: "titlebar/shield-check.svg".to_string(),
@@ -215,6 +227,8 @@ impl NativeChatView {
                 footer_note: None,
                 footer_end,
             },
+            Some(&card["titleDisplay"]),
+            None,
             None,
             None,
             p,
@@ -373,9 +387,11 @@ impl NativeChatView {
                 .text_color(p.card_muted)
                 .when(!sentence.is_empty(), |body| body.child(sentence.clone()))
                 .when(!code.is_empty(), |body| {
-                    body.child(super::tone_card::command_box(
-                        code,
+                    body.child(super::approval_text::command_box_display(
+                        &card["codeDisplay"],
+                        &code,
                         text(card, "codeLabel") == "Command",
+                        true,
                         p,
                     ))
                 })

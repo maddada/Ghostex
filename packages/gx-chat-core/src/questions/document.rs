@@ -33,7 +33,7 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
 
     into.prompt = match state.session.prompt.as_ref() {
-        Some(value) => Tri::Value(value.clone()),
+        Some(value) => Tri::Value(decorate_prompt(value, prompt.as_ref())),
         None => Tri::Null,
     };
     into.terminal_notice = match (state.session.terminal_notice.as_ref(), notice.as_ref()) {
@@ -115,6 +115,31 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
                 .to_string(),
             _ => String::new(),
         },
+        approval_display: match prompt.as_ref() {
+            Some(InteractivePrompt::Approval {
+                tool,
+                summary,
+                reason,
+                ..
+            }) => {
+                let detail = notice_tone::approval_detail(
+                    tool,
+                    state.transcript_view.working_directory.as_deref(),
+                );
+                let reason = reason.as_deref().map(str::trim).unwrap_or_default();
+                Some(crate::questions::approval_text::ApprovalCardDisplay {
+                    command: summary
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| crate::questions::approval_text::inspect(s, true)),
+                    detail: (!detail.is_empty())
+                        .then(|| crate::questions::approval_text::inspect(&detail, false)),
+                    reason: (!reason.is_empty())
+                        .then(|| crate::questions::approval_text::inspect(reason, false)),
+                })
+            }
+            _ => None,
+        },
     };
 
     // `questionForms` is assembled beside this family (`document::assemble`), from a kept copy
@@ -135,6 +160,36 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         gates::working(state),
         &state.session.retired_async_question_ids,
     );
+}
+
+/// Decorates `prompt` for display without altering its original fields (so `Copy` and
+/// approve/deny RPCs keep the exact original text). Connector approval prompts (`connectorcard:*`)
+/// carry tool arguments in `questions[].question`, so each question gets a `questionDisplay`
+/// projection with hidden/control/escape markers and start/end shortening.
+fn decorate_prompt(raw: &Value, parsed: Option<&InteractivePrompt>) -> Value {
+    let is_connector_approval = parsed
+        .and_then(InteractivePrompt::tool_use_id)
+        .is_some_and(|id| id.starts_with("connectorcard:"));
+    if !is_connector_approval {
+        return raw.clone();
+    }
+    let mut decorated = raw.clone();
+    if let Some(questions) = decorated
+        .get_mut("questions")
+        .and_then(Value::as_array_mut)
+    {
+        for question in questions {
+            let text = question
+                .get("question")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !text.is_empty() {
+                question["questionDisplay"] =
+                    crate::questions::approval_text::inspect_value(text, true);
+            }
+        }
+    }
+    decorated
 }
 
 /// What an approval card asks, by the kind of tool waiting: a file write is an edit, not a command.
@@ -236,8 +291,28 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
     }
     if commands.is_empty() {
         object.remove("collapsedDetail");
+        object.remove("collapsedDetailDisplay");
     } else {
-        object.insert("collapsedDetail".to_string(), json!(commands.join("\n")));
+        let joined = commands.join("\n");
+        let display = crate::questions::approval_text::inspect(&joined, true);
+        object.insert("collapsedDetail".to_string(), json!(display.preview_text));
+        object.insert("collapsedDetailDisplay".to_string(), json!(display));
+    }
+    let is_approval_notice = crate::extras::dock_approvals::approval_kind(notice).is_some()
+        || notice_tone::notice_tone(notice) == "approval";
+    if is_approval_notice {
+        if !notice.title.is_empty() {
+            let title_display = crate::questions::approval_text::inspect(&notice.title, false);
+            if title_display.has_hidden {
+                object.insert("titleDisplay".to_string(), json!(title_display));
+            }
+        }
+        if let Some(detail) = notice.detail.as_deref().filter(|d| !d.is_empty()) {
+            let detail_display = crate::questions::approval_text::inspect(detail, false);
+            if detail_display.has_hidden {
+                object.insert("detailDisplay".to_string(), json!(detail_display));
+            }
+        }
     }
     match crate::questions::terminal_picker::passthrough_presentation(notice) {
         Some(passthrough) => {
@@ -270,6 +345,12 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
                 "presentation".to_string(),
                 terminal_dialog_presentation(dialog),
             );
+            if is_approval_notice && !dialog.body.is_empty() {
+                decorated.insert(
+                    "bodyDisplay".to_string(),
+                    crate::questions::approval_text::inspect_value(&dialog.body, true),
+                );
+            }
             object.insert("dialog".to_string(), Value::Object(decorated));
         }
         None => {

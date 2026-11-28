@@ -240,16 +240,23 @@ fn open_row(state: &ChatState) -> Option<Value> {
         }
     }
     // Text in the command that reads like another approval's heading (a script can print one):
-    // the row shows all of it, with a caution, so nothing hides behind "Show N more lines".
+    // the row shows all of it, with a caution, so nothing hides behind shortening.
     let second_heading = command
         .lines()
         .skip(1)
         .any(|line| codex_approval_heading(line.trim()));
-    let (preview, more) = if second_heading {
-        (command.clone(), 0)
-    } else {
-        block_preview(&command)
-    };
+    let command_display = (!command.is_empty())
+        .then(|| crate::questions::approval_text::inspect(&command, !second_heading));
+    let path = crate::extras::relayed_approvals::approval_path(&card);
+    let path_display =
+        (!path.is_empty()).then(|| crate::questions::approval_text::inspect(&path, false));
+    let preview = command_display
+        .as_ref()
+        .map(|display| display.preview_text.clone())
+        .unwrap_or_default();
+    let more = command_display
+        .as_ref()
+        .map_or(0, |display| display.omitted_chars);
     // Lines gxserver itself left out of a long command ("12 more lines in the terminal").
     let cut = card["notice"]
         .get("permissionRequest")
@@ -267,23 +274,44 @@ fn open_row(state: &ChatState) -> Option<Value> {
     } else {
         ""
     };
+    let note_text = format!("{caution}{}", text(&reason, "text").trim())
+        .trim()
+        .to_string();
+    let note_display = (!note_text.is_empty())
+        .then(|| crate::questions::approval_text::inspect(&note_text, false));
     let note = json!({
-        "text": format!("{caution}{}", text(&reason, "text").trim()).trim(),
+        "text": note_text,
+        "display": note_display.as_ref().filter(|d| d.has_hidden),
         "tone": match (second_heading, text(&reason, "tone")) {
             (true, _) | (false, "") => "warning",
             (false, tone) => tone,
         },
     });
-    // The panel a click on the row opens: the command, why it asks, where from, then the full words
-    // of an answer whose button says less ("Yes, proceed" as Yes).
+    let row_title = if title.is_empty() {
+        "Needs your approval".to_string()
+    } else {
+        title
+    };
+    let title_display = crate::questions::approval_text::inspect(&row_title, false);
+    // The panel a click on the row opens: the path, the command (with hidden/control markers
+    // visible), why it asks, where from, then the full words of an answer whose button says less.
     let mut parts: Vec<String> = Vec::new();
-    if !command.is_empty() {
-        parts.push(format!("```\n{command}\n```"));
+    if let Some(path_display) = &path_display {
+        parts.push(format!("`{}`", path_display.full_text));
+    }
+    if let Some(command_display) = &command_display {
+        parts.push(format!("```\n{}\n```", command_display.full_text));
     }
     if !cut.is_empty() {
         parts.push(format!("_{cut}_"));
     }
-    parts.extend([text(&note, "text").to_string(), source.trim().to_string()]);
+    parts.extend([
+        note_display
+            .as_ref()
+            .map(|d| d.full_text.clone())
+            .unwrap_or_default(),
+        crate::questions::approval_text::plain_visible(source.trim()),
+    ]);
     parts.extend(buttons.iter().filter_map(|button| {
         let tooltip = text(button, "tooltip");
         (!tooltip.is_empty()).then(|| format!("**{}**: {tooltip}", text(button, "label")))
@@ -302,14 +330,19 @@ fn open_row(state: &ChatState) -> Option<Value> {
         "key": key,
         "kind": "approval",
         "status": "needs",
-        "title": if title.is_empty() { "Needs your approval".to_string() } else { title },
-        // Drawn as a block of its own (`commandLines`), never cut without saying so: the first
-        // lines, then "Show N more lines" (`commandMore`), and gxserver's own cut (`commandCut`).
+        "title": row_title,
+        "titleDisplay": title_display.has_hidden.then_some(title_display),
+        // Drawn as a block of its own (`commandLines`), never cut without saying so: start +
+        // `… N characters hidden …` + end (`commandDisplay`), with hidden/bidi/control/escape
+        // markers visible; `command` keeps the exact original text for Copy.
         "command": command,
         "commandLines": true,
+        "commandDisplay": command_display,
         "commandPreview": preview,
         "commandMore": more,
         "commandCut": cut,
+        "path": (!path.is_empty()).then_some(path),
+        "pathDisplay": path_display,
         "note": if text(&note, "text").is_empty() { Value::Null } else { note },
         "body": body,
         "detail": [],
@@ -366,7 +399,11 @@ pub fn rows(state: &ChatState) -> Vec<Value> {
                 .as_ref()
                 .and_then(Value::as_array)
                 .and_then(|answers| answers.last())
-                .map(|answer| command_line(text(answer, "question")))
+                .map(|answer| {
+                    crate::questions::approval_text::plain_visible(&command_line(text(
+                        answer, "question",
+                    )))
+                })
                 .unwrap_or_default();
             let mut line = line.clone();
             line["command"] = json!(question);
@@ -379,7 +416,11 @@ pub fn rows(state: &ChatState) -> Vec<Value> {
 /// The open approval's command, one line, for its settled row.
 pub fn open_command(state: &ChatState) -> String {
     open_card(state)
-        .map(|card| command_line(&crate::extras::relayed_approvals::body(&card).3))
+        .map(|card| {
+            crate::questions::approval_text::plain_visible(&command_line(
+                &crate::extras::relayed_approvals::body(&card).3,
+            ))
+        })
         .unwrap_or_default()
 }
 

@@ -2157,13 +2157,21 @@ impl NativeChatView {
                 )
                 .child(answered_by)
         });
-        let question = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(6.0 * s))
-            .child(div().flex_1().min_w_0().child(self.ask_title_weighted(
+        let title_child = if super::approval_text::has_spans(&row["titleDisplay"]) {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(PROSE_SIZE * s))
+                .line_height(px(PROSE_LINE_HEIGHT * s))
+                .text_color(title_color)
+                .when(!wrap, |row| row.truncate())
+                .child(super::approval_text::render_inline(
+                    &row["titleDisplay"],
+                    &title,
+                    p,
+                ))
+        } else {
+            div().flex_1().min_w_0().child(self.ask_title_weighted(
                 &key,
                 &title,
                 &row["titleRuns"],
@@ -2174,7 +2182,15 @@ impl NativeChatView {
                 PROSE_LINE_HEIGHT,
                 p,
                 cx,
-            )))
+            ))
+        };
+        let question = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(6.0 * s))
+            .child(title_child)
             .children(answered_by_chip)
             .children(sources_chip)
             .into_any_element();
@@ -2258,12 +2274,13 @@ impl NativeChatView {
                 .child(preview.to_string())
         });
         // An approval's answers go under its command, so what they approve is read first.
-        let after_command =
-            if row["commandLines"] == true && !text(row, "command").trim().is_empty() {
-                under.take()
-            } else {
-                None
-            };
+        let after_command = if row["commandLines"] == true
+            && (!text(row, "command").trim().is_empty() || !text(row, "path").trim().is_empty())
+        {
+            under.take()
+        } else {
+            None
+        };
         // Why the agent flagged an approval ("Dangerous rm operation …"), on the row itself:
         // amber for a warning, quiet for a note (gx-chat-core extras/dock_approvals.rs).
         let note = text(&row["note"], "text");
@@ -2279,7 +2296,11 @@ impl NativeChatView {
                 } else {
                     p.card_muted
                 })
-                .child(note.to_string())
+                .child(super::approval_text::render_inline(
+                    &row["note"]["display"],
+                    &note,
+                    p,
+                ))
         });
         // Why an approval's answer did not land, under its title.
         let error = text(row, "error");
@@ -2493,20 +2514,23 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let command = text(row, "command");
-        if command.trim().is_empty() {
+        let path = text(row, "path");
+        let has_command = !command.trim().is_empty();
+        let has_path = !path.trim().is_empty();
+        if !has_command && !has_path {
             return None;
         }
         let s = p.scale;
-        let more = row["commandMore"].as_u64().unwrap_or(0);
+        let display = &row["commandDisplay"];
+        let has_display = super::approval_text::has_spans(display);
+        let more = if has_display {
+            super::approval_text::omitted_chars(display)
+        } else {
+            row["commandMore"].as_u64().unwrap_or(0)
+        };
         let fold_key = format!("dock-command:{key}");
         let open = more > 0 && self.expanded.contains(&fold_key);
-        let shown = if more == 0 || open {
-            command.clone()
-        } else {
-            text(row, "commandPreview")
-        };
         let cut = text(row, "commandCut");
-        let copied = command.clone();
         // A Collab message's words are drawn in the chat's own type and copied as a message.
         let plain = row["commandPlain"] == true;
         let copy_label = if plain {
@@ -2514,40 +2538,65 @@ impl NativeChatView {
         } else {
             "Copy command"
         };
-        let block = div()
-            .id(gpui::SharedString::from(format!("dock-row-command:{key}")))
-            .role(gpui::Role::Button)
-            .aria_label(copy_label)
-            .chat_cursor_pointer()
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .px(px(8.0 * s))
-            .py(px(4.0 * s))
-            .rounded(px(6.0 * s))
-            .bg(p.foreground.opacity(0.05))
-            .hover(|style| style.bg(p.foreground.opacity(0.09)))
-            .when(!plain, |block| block.font_family(super::fonts::CHAT_MONO))
-            .text_size(px(PROSE_SIZE * if plain { 1.0 } else { 0.9 } * s))
-            .text_color(p.strengthened(p.prose))
-            .children(shown.lines().map(|line| {
-                div()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .child(if line.is_empty() {
-                        " ".to_string()
-                    } else {
-                        line.to_string()
-                    })
-            }))
-            // Cut whole lines say so with "…" (a line cut short already ends with one).
-            .when(
-                more > 0 && !open && !shown.trim_end().ends_with('\u{2026}'),
-                |block| block.child(div().text_color(p.card_muted).child("\u{2026}")),
-            )
-            .tooltip(move |window, cx| {
+        let path_el = has_path.then(|| {
+            div()
+                .id(gpui::SharedString::from(format!("dock-row-path:{key}")))
+                .min_w_0()
+                .font_family(super::fonts::CHAT_MONO)
+                .text_size(px(PROSE_SIZE * 0.88 * s))
+                .text_color(p.card_muted)
+                .child(super::approval_text::render_inline(
+                    &row["pathDisplay"],
+                    &path,
+                    p,
+                ))
+        });
+        let block = has_command.then(|| {
+            let copied = command.clone();
+            let base = div()
+                .id(gpui::SharedString::from(format!("dock-row-command:{key}")))
+                .role(gpui::Role::Button)
+                .aria_label(copy_label)
+                .chat_cursor_pointer()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .px(px(8.0 * s))
+                .py(px(4.0 * s))
+                .rounded(px(6.0 * s))
+                .bg(p.foreground.opacity(0.05))
+                .hover(|style| style.bg(p.foreground.opacity(0.09)))
+                .when(!plain, |block| block.font_family(super::fonts::CHAT_MONO))
+                .text_size(px(PROSE_SIZE * if plain { 1.0 } else { 0.9 } * s))
+                .text_color(p.strengthened(p.prose));
+            let base = if has_display {
+                base.child(super::approval_text::render_spans(
+                    display, &command, open, p,
+                ))
+            } else {
+                let shown = if more == 0 || open {
+                    command.clone()
+                } else {
+                    text(row, "commandPreview")
+                };
+                let ellipsis = more > 0 && !open && !shown.trim_end().ends_with('\u{2026}');
+                base.children(shown.lines().map(|line| {
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(if line.is_empty() {
+                            " ".to_string()
+                        } else {
+                            line.to_string()
+                        })
+                }))
+                .when(ellipsis, |block| {
+                    block.child(div().text_color(p.card_muted).child("\u{2026}"))
+                })
+            };
+            base.tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(copy_label).build(window, cx)
             })
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -2556,25 +2605,34 @@ impl NativeChatView {
                     gpui::ClipboardItem::new_string(copied.clone()),
                     cx,
                 );
-            }));
-        let toggle = (more > 0).then(|| {
+            }))
+        });
+        let toggle = (has_command && more > 0).then(|| {
             let fold_key = fold_key.clone();
+            let label = if open {
+                if has_display {
+                    "Show less".to_string()
+                } else {
+                    "Show fewer".to_string()
+                }
+            } else if has_display {
+                "Show full command".to_string()
+            } else if more == 1 {
+                "Show 1 more line".to_string()
+            } else {
+                format!("Show {more} more lines")
+            };
             div()
                 .id(gpui::SharedString::from(format!(
                     "dock-row-command-more:{key}"
                 )))
                 .role(gpui::Role::Button)
+                .aria_label(label.clone())
                 .chat_cursor_pointer()
                 .text_size(px(PROSE_SIZE * 0.9 * s))
                 .text_color(p.card_muted)
                 .hover(|style| style.text_color(p.foreground))
-                .child(if open {
-                    "Show fewer".to_string()
-                } else if more == 1 {
-                    "Show 1 more line".to_string()
-                } else {
-                    format!("Show {more} more lines")
-                })
+                .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if !this.expanded.remove(&fold_key) {
@@ -2593,7 +2651,8 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .gap(px(3.0 * s))
-                .child(block)
+                .children(path_el)
+                .children(block)
                 .children(toggle)
                 .when(!cut.is_empty(), |column| {
                     column.child(

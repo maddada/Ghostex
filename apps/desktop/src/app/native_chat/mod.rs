@@ -15,6 +15,7 @@ mod answer_anchor;
 mod answer_attachments;
 mod api_error_card;
 mod approval;
+mod approval_text;
 mod ask_card;
 mod async_questions;
 mod attachment_previews;

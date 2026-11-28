@@ -38,7 +38,6 @@ pub struct RelayedApprovalsState {
 const ONLY_YOU: &str = "Only you can answer this";
 /// The report text a waiting thread's report starts with (server/src/coordinators/brief.rs).
 const WAITING_REPORT: &str = "Ghostex thread report: waiting for an answer.";
-const CODE_PREVIEW_LINES: usize = 4;
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -204,6 +203,16 @@ pub(crate) fn choices(card: &Value) -> Vec<Choice> {
         ];
     }
     Vec::new()
+}
+
+/// The file path a permission prompt names (`permissionRequest.subject` when it is a path), empty
+/// for commands or non-file approvals.
+pub(crate) fn approval_path(card: &Value) -> String {
+    card.get("notice")
+        .and_then(|notice| notice.get("permissionRequest"))
+        .and_then(|request| crate::questions::permission_card::presentation(request, ""))
+        .and_then(|details| details.get("path").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// What the card shows above its buttons: `(header, title, source, code, code label, reason)`.
@@ -440,7 +449,40 @@ pub fn project(state: &ChatState) -> Value {
             shown["status"] = json!(status);
             shown["answer"] = json!(answer);
             let (header, title, source, code, code_label, reason) = body(card);
-            let folded = crate::questions::permission_card::fold_code(&code, CODE_PREVIEW_LINES);
+            let path = approval_path(card);
+            let code_display =
+                (!code.is_empty()).then(|| crate::questions::approval_text::inspect(&code, true));
+            let path_display =
+                (!path.is_empty()).then(|| crate::questions::approval_text::inspect(&path, false));
+            let title_display = crate::questions::approval_text::inspect(&title, false);
+            let reason_text = text(&reason, "text");
+            let reason_display = (!reason_text.is_empty())
+                .then(|| crate::questions::approval_text::inspect(reason_text, false));
+            let code_preview = code_display.as_ref().and_then(|display| {
+                if display.short.is_some() {
+                    Some(display.preview_text.clone())
+                } else if display.has_hidden {
+                    Some(display.full_text.clone())
+                } else {
+                    None
+                }
+            });
+            let code_more = code_display
+                .as_ref()
+                .filter(|display| display.omitted_chars > 0)
+                .map(|display| {
+                    format!(
+                        "{} hidden",
+                        ghostex_gx_protocol::plural(
+                            display.omitted_chars as u64,
+                            "character",
+                            "characters",
+                        )
+                    )
+                });
+            let code_more_rows = code_display
+                .as_ref()
+                .map_or(0, |display| display.omitted_chars);
             let busy = local.calls.values().any(|(pending, _)| pending == key);
             let (settled_tone, settled_lead, settled_text) = if status == "open" {
                 ("", String::new(), String::new())
@@ -458,16 +500,19 @@ pub fn project(state: &ChatState) -> Value {
                 "open": status == "open",
                 "header": header,
                 "title": title,
+                "titleDisplay": title_display.has_hidden.then_some(title_display),
                 "source": source,
+                "path": (!path.is_empty()).then_some(path),
+                "pathDisplay": path_display,
                 "code": code,
-                "codePreview": folded.as_ref().map(|(preview, _)| preview.clone()),
-                "codeMore": folded.map(|(_, more)| more),
-                // The wrapped rows `codePreview` holds back, as a count (the board's command block).
-                "codeMoreRows": crate::questions::permission_card::fold_code_rows(&code, CODE_PREVIEW_LINES)
-                    .map_or(0, |(_, rows)| rows),
+                "codeDisplay": code_display,
+                "codePreview": code_preview,
+                "codeMore": code_more,
+                "codeMoreRows": code_more_rows,
                 "report": report_look(&status),
                 "codeLabel": code_label,
                 "reason": reason,
+                "reasonDisplay": reason_display.filter(|d| d.has_hidden),
                 // When Claude Code blocks it by itself (server/src/session_chat_claude_permission.rs).
                 "autoBlockAt": card["notice"]["autoBlockAt"].clone(),
                 "choices": choices(card)

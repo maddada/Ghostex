@@ -3,9 +3,9 @@
 //! (`packages/gx-chat-core/src/questions/permission_card.rs`, which holds the DECISION); the
 //! phone's `PermissionDetails.tsx` draws the same parts.
 
+use super::approval_text;
 use super::tone_card::tone_look;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
-use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -14,8 +14,8 @@ use gpui::{
 use serde_json::Value;
 
 impl NativeChatView {
-    /// The card's details, above its choices. A folded card cuts the code to the core's preview;
-    /// "N more lines" opens the card like its header does.
+    /// The card's details, above its choices. A folded card cuts the code to the core's start +
+    /// gap + end preview (`codeDisplay`); "Show full command" / "Show less" toggles the full text.
     pub(super) fn permission_details(
         &self,
         approval: &Value,
@@ -26,26 +26,30 @@ impl NativeChatView {
     ) -> Vec<AnyElement> {
         let s = p.scale;
         let mut parts = Vec::new();
-        let mono = |content: String| {
-            div()
-                .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                .text_size(px(12.0 * s))
-                .line_height(px(17.0 * s))
-                .child(content)
-        };
         let path = text(approval, "path");
         if !path.is_empty() {
             parts.push(
-                mono(path)
+                div()
                     .id("permission-path")
+                    .font_family(crate::app::native_chat::fonts::CHAT_MONO)
+                    .text_size(px(12.0 * s))
+                    .line_height(px(17.0 * s))
                     .text_color(p.card_muted)
+                    .child(approval_text::render_inline(
+                        &approval["pathDisplay"],
+                        &path,
+                        p,
+                    ))
                     .into_any_element(),
             );
         }
         let code = text(approval, "code");
         if !code.is_empty() {
-            let preview = text(approval, "codePreview");
-            let folded = collapsed && !preview.is_empty();
+            let code_display = &approval["codeDisplay"];
+            let shortened = approval_text::has_short(code_display);
+            let code_key = format!("permission-code:{card_key}");
+            let code_open = self.expanded.contains(&code_key);
+            let show_full = !shortened || code_open || (!collapsed && !shortened);
             let mut well = div()
                 .id("permission-code")
                 .flex()
@@ -56,27 +60,41 @@ impl NativeChatView {
                 .py(px(10.0 * s))
                 .bg(p.border.opacity(0.3))
                 .text_color(p.foreground)
-                .child(mono(if folded { preview } else { code }));
-            if !folded {
-                well = well.max_h(px(240.0 * s)).overflow_y_scroll();
-            }
-            if folded {
-                let key = card_key.to_string();
-                well = well.child(
+                .child(
                     div()
-                        .id("permission-code-more")
-                        .role(gpui::Role::Button)
-                        .aria_label("Show the whole command")
+                        .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                         .text_size(px(12.0 * s))
                         .line_height(px(17.0 * s))
-                        .text_color(p.muted)
-                        .chat_cursor_pointer()
-                        .hover(|style| style.text_color(p.foreground))
-                        .child(format!("+ {}", text(approval, "codeMore")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.expanded.insert(key.clone());
-                            cx.notify();
-                        })),
+                        .child(approval_text::render_spans(
+                            code_display,
+                            &code,
+                            show_full,
+                            p,
+                        )),
+                );
+            if show_full {
+                well = well.max_h(px(240.0 * s)).overflow_y_scroll();
+            }
+            if shortened {
+                let toggle_key = code_key.clone();
+                let card_open_key = card_key.to_string();
+                well = well.child(
+                    approval_text::expand_toggle(
+                        "permission-code-more",
+                        code_open,
+                        approval_text::omitted_chars(code_display),
+                        "Show full command",
+                        "Show less",
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if !this.expanded.remove(&toggle_key) {
+                            this.expanded.insert(toggle_key.clone());
+                            this.expanded.insert(card_open_key.clone());
+                        }
+                        cx.notify();
+                    })),
                 );
             } else if !text(approval, "codeCut").is_empty() {
                 well = well.child(
@@ -94,6 +112,7 @@ impl NativeChatView {
             let look = tone_look(if warning { "warning" } else { "info" }, p);
             let hue = look.hue.unwrap_or(p.muted);
             let label = text(reason, "label");
+            let reason_text = text(reason, "text");
             parts.push(
                 div()
                     .id("permission-reason")
@@ -133,7 +152,11 @@ impl NativeChatView {
                                         .child(label),
                                 )
                             })
-                            .child(text(reason, "text")),
+                            .child(approval_text::render_inline(
+                                &reason["display"],
+                                &reason_text,
+                                p,
+                            )),
                     )
                     .into_any_element(),
             );

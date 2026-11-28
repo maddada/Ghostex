@@ -2040,10 +2040,10 @@ impl NativeChatView {
             let code = text(relayed, "code");
             let code = code.trim_end().trim_start_matches('\n');
             if !code.trim().is_empty() {
-                // Its first rows, folded by wrapped rows in the chat core (`codeMoreRows`).
                 let more = relayed["codeMoreRows"].as_u64().unwrap_or(0);
                 dock["command"] = json!(code);
                 dock["commandLines"] = json!(true);
+                dock["commandDisplay"] = relayed["codeDisplay"].clone();
                 dock["commandPreview"] = json!(if more > 0 {
                     text(relayed, "codePreview")
                 } else {
@@ -2051,11 +2051,20 @@ impl NativeChatView {
                 });
                 dock["commandMore"] = json!(more);
             }
+            if !text(relayed, "path").trim().is_empty() {
+                dock["path"] = relayed["path"].clone();
+                dock["pathDisplay"] = relayed["pathDisplay"].clone();
+                dock["commandLines"] = json!(true);
+            }
             if relayed["reason"]["text"]
                 .as_str()
                 .is_some_and(|note| !note.trim().is_empty())
             {
-                dock["note"] = relayed["reason"].clone();
+                let mut note = relayed["reason"].clone();
+                if relayed["reasonDisplay"].is_object() {
+                    note["display"] = relayed["reasonDisplay"].clone();
+                }
+                dock["note"] = note;
             }
         }
         (dock, relayed)

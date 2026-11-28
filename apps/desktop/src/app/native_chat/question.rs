@@ -140,20 +140,64 @@ impl NativeChatView {
                     .flex_col()
                     .min_h_0()
                     .min_w_0()
-                    .child(
-                        div()
+                    .child({
+                        let question_text = text(question, "question");
+                        let question_display = &question["questionDisplay"];
+                        let has_display = super::approval_text::has_spans(question_display);
+                        let shortened = super::approval_text::has_short(question_display);
+                        let open_key = format!(
+                            "question-approval:{}:{index}",
+                            prompt_hash(&collapse_key, index)
+                        );
+                        let expanded = self.expanded.contains(&open_key);
+                        let mut block = div()
                             .id("question-text")
                             .track_scroll(&question_scroll)
                             .overflow_y_scroll()
                             .min_h_0()
                             .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0 * s))
                             // Clear of the thumb, which sits over the text's right edge.
                             .pr(px(10.0 * s))
                             .text_size(px(15.0 * s))
                             .line_height(px(22.0 * s))
                             .text_color(p.foreground)
-                            .child(text(question, "question")),
-                    )
+                            .child(if has_display {
+                                super::approval_text::render_spans(
+                                    question_display,
+                                    &question_text,
+                                    expanded,
+                                    p,
+                                )
+                            } else {
+                                question_text.into_any_element()
+                            });
+                        if shortened {
+                            let toggle_key = open_key.clone();
+                            block = block.child(
+                                super::approval_text::expand_toggle(
+                                    "question-approval-toggle",
+                                    expanded,
+                                    super::approval_text::omitted_chars(question_display),
+                                    "Show all",
+                                    "Show less",
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if !this.expanded.remove(&toggle_key) {
+                                            this.expanded.insert(toggle_key.clone());
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
+                            );
+                        }
+                        block
+                    })
                     .child(app_vertical_scrollbar(&question_scroll).id("question-text-scrollbar")),
             )
             .when(multiple, |body| {
