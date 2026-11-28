@@ -400,6 +400,14 @@ pub(crate) mod helpers {
 pub(crate) mod window {
     pub(crate) use crate::native_modal_kit;
     pub(crate) use crate::round_close_button;
+
+    /// The Agents Hub's key interceptor asks the app's text-field menu (app/window/text_field_menu.rs)
+    /// whether a key is the menu's. The demo draws no such menu, so no key is.
+    pub(crate) mod text_field_menu {
+        pub(crate) fn takes_keystroke(_keystroke: &gpui::Keystroke) -> bool {
+            false
+        }
+    }
 }
 
 /// The sidebar items Settings reads (app/native_sidebar): the Ask Ghostex AI flower icon
@@ -410,6 +418,9 @@ pub(crate) mod native_sidebar {
 
     pub(crate) mod status {
         use gpui::{Hsla, ParentElement as _, SharedString, Styled as _, div, px};
+
+        /// app/native_sidebar/status.rs `WORKING_COLOR`: the theme's Warning while it is unset.
+        pub(crate) const WORKING_COLOR: u32 = 0xc68a06;
 
         /// Stand-in for app/native_sidebar/status.rs `corner_dot`: the same 4pt dot, 3pt in from
         /// the top-right corner, with a 1pt ring of what it sits on; the preview has no hover.

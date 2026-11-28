@@ -207,6 +207,30 @@ impl GhostexPaths {
         self.state_dir.join("heavy-views-default-migrated")
     }
 
+    /// Written once the saved Experience level step (`mark_existing_advanced_once` in the desktop
+    /// app) has run, so someone already on Advanced keeps seeing the Power User Flags.
+    pub fn experience_level_marker_file(&self) -> PathBuf {
+        self.state_dir.join("experience-level-advanced-migrated")
+    }
+
+    /// Written once the Cloud Boxes default step (`keep_cloud_boxes_once` in the desktop app) has
+    /// run, so someone who already set up a Cloud Box or provider keeps Cloud Boxes on.
+    pub fn cloud_boxes_default_marker_file(&self) -> PathBuf {
+        self.state_dir.join("cloud-boxes-default-migrated")
+    }
+
+    /// Written once the Session Tags default step (`keep_session_tags_once` in the desktop app) has
+    /// run, so someone who already uses tags keeps Session Tags on.
+    pub fn session_tags_default_marker_file(&self) -> PathBuf {
+        self.state_dir.join("session-tags-default-migrated")
+    }
+
+    /// Written once the Delayed Send and Close After Done step (`turn_off_delayed_actions_once` in
+    /// the desktop app) has run, so both are turned off for existing users exactly once.
+    pub fn delayed_actions_default_marker_file(&self) -> PathBuf {
+        self.state_dir.join("delayed-actions-default-migrated")
+    }
+
     pub fn gxserver_config_dir(&self) -> PathBuf {
         self.config_dir.join("gxserver")
     }

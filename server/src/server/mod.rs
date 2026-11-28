@@ -124,6 +124,8 @@ mod autopilot_answers;
 mod autopilot_checkup;
 mod autopilot_http;
 mod autopilot_judge;
+/// An in-process call of a gxserver endpoint as gxserver itself (no_project/move_chat.rs uses it).
+pub(crate) use autopilot_judge::internal_rpc;
 mod autopilot_runtime;
 mod autopilot_supervisor_menu;
 pub mod background_tasks;
@@ -168,6 +170,7 @@ mod security_http;
 mod session_auto_sleep_sweep;
 mod session_clear_http;
 mod session_links_sync;
+mod session_native_release_sweep;
 mod session_remove;
 mod session_self_heal_runtime;
 mod session_stall_runtime;
@@ -214,7 +217,9 @@ pub(crate) use commit_message_generation::*;
 pub(crate) use coordinator_report_retry::request_report_retry;
 pub(crate) use coordinator_runtime::queue_session_chat_prompt;
 pub(crate) use coordinator_runtime::republish_session_chat;
-pub(crate) use coordinator_runtime::{prepare_coordinator_create_params, start_orchestrator_role};
+pub(crate) use coordinator_runtime::{
+    prepare_coordinator_create_params, send_to_coordinator, start_orchestrator_role,
+};
 pub use foreground::*;
 use http_dispatch::*;
 pub(crate) use http_endpoints::*;

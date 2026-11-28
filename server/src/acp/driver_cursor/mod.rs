@@ -11,6 +11,7 @@
 mod config_and_store;
 mod permissions;
 mod reader;
+mod subagents;
 mod transcript;
 mod transport_and_state;
 
@@ -30,6 +31,7 @@ pub(crate) use config_and_store::{
     cursor_native_transcript_dir, cursor_native_transcript_meta_path,
     cursor_native_transcript_path, user_cli_default_level,
 };
+pub(crate) use subagents::resolve_cursor_subagent;
 
 use config_and_store::{
     is_cursor_auth_error, is_cursor_usage_limit_error, read_cursor_acp_meta_title,
@@ -191,14 +193,17 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         });
     }
 
+    let stderr_head: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     if let Some(stderr) = stderr {
         let t_err = transport.clone();
+        let head = stderr_head.clone();
         thread::spawn(move || {
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {
                 let trimmed = line.trim();
                 if !trimmed.is_empty() {
                     t_err.spool_event(&json!({ "stderr": trimmed }));
+                    super::startup_error::record_stderr_head_line(&head, trimmed);
                 }
             }
         });
@@ -220,12 +225,19 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "clientInfo": crate::acp::client_info(),
     });
     if let Err(err) = transport.call("initialize", init_params, CURSOR_RPC_TIMEOUT) {
-        eprintln!("Cursor Native initialize failed: {err}");
+        let exited = child.try_wait().ok().flatten();
+        let message = super::startup_error::startup_failure_message(
+            "Cursor Native",
+            &err,
+            exited,
+            &stderr_head,
+        );
+        eprintln!("Cursor Native initialize failed: {message}");
         super::host::report_driver_startup_error(
             endpoint.as_ref(),
             spec.family,
-            &err,
-            is_cursor_auth_error(&err),
+            &message,
+            is_cursor_auth_error(&message),
         );
         stop_child_gracefully(&transport, &mut child, &mut child_lifetime, &child_pid);
         return 1;
@@ -241,6 +253,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                 let populated = s.transcript.bind(resume_id);
                 s.transcript.suppress_writes = populated;
+                s.subagents.loading = true;
                 populated
             };
             let res = transport.call(
@@ -259,6 +272,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     s.transcript.flush_text();
                 }
                 s.transcript.suppress_writes = false;
+                s.subagents.loading = false;
             }
             res.map(|val| (resume_id.to_string(), val))
         } else {
@@ -799,6 +813,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             "[Image]".to_string()
                         };
                         s.transcript.write_user_message(&display_text);
+                        s.subagents.begin_turn();
                         (prev_working, prev_gen, s.turn_generation)
                     };
 

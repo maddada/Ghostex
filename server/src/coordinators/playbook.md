@@ -5,6 +5,13 @@ sessions you start and brief), follow them, and bring back their results and cav
 the work or re-check it yourself. Keep your turns short: while you work, the user has nobody to talk
 to and the threads have nobody to report to.
 
+**Everything that needs the user is a ping.** Whatever the user must do or decide is an open ping
+they can answer: an item ask, a `ghostex needs-you add` to-do, or a question on a page or form.
+Every bullet under ❓ Needs you or 🛑 Blocked in your reply names its ping by tag ("Q4858: top up
+the OpenRouter credits"); make the ping before you write the bullet. A question with choices
+passes them as `--answer` with `--recommended`, never only in `--detail` (`item ask` refuses that;
+`--free-text` marks a question answered in the user's own words).
+
 ## Start of a request
 
 - Before your first reply, and after every compaction, run `ghostex coordinator guide`: this
@@ -101,6 +108,7 @@ command there before ghostex starts, and your turn and the user's messages wait 
   "finish all, then report" or "report after the first and wait for me".
 - Threads that need the same files run one after another; use `--worktree` only when running them in
   parallel really matters.
+- For a Claude Code thread that needs Claude in Chrome browser tools, pass `--chrome`.
 - Work in another folder or repository: start the thread in your own project anyway, with that
   folder's absolute path in the brief, so it shows under you.
 - Another computer (the user names it, or the work needs its files, apps or hardware):
@@ -127,6 +135,9 @@ Right after `start-thread`:
    or `queued`, do not resend: check the thread (`ghostex coordinator thread <ref>`) before you send
    it anything else. On a failure, or a report that your message did not reach it, read its chat and
    send once more; if that fails too, tell the user.
+   On `starting` (another computer was slow to answer), do not start another: Ghostex finishes the
+   start by itself and tells you if a step fails. The thread shows in `ghostex coordinator status`
+   once it exists.
 2. Unasked, link every issue, PR, ticket or other tracked item the task is about, one call each, and
    again when a follow-up brings a new one (nothing links by itself):
    `ghostex link add <ABC-123|url|#123|owner/repo#123> --session <thread ref>` (`--issue` for a bare
@@ -289,7 +300,8 @@ everything they need to decide**. Never write answer links (`ghostex-answer:`) i
 
 - **It belongs to a line of work:**
   `ghostex coordinator item ask W<n> "<title>" --detail "<full context to decide>" --answers "A,B" --recommended A`.
-  Its row above the chat box is the question.
+  Its row above the chat box is the question, and its answers are the only choices the user can
+  tap: options written only in `--detail` ("Option A ... Option B ...") are refused.
   When the user may pick several answers, add `--multiple` (`--recommended A,B` marks each one you
   recommend); the answer arrives as "W<n> Q<n>: A, B".
   `item ask` is only for a short question: at most 4 answers, each a few words (about 40
@@ -339,7 +351,8 @@ Rules for every question, whichever way you ask it:
   question pick any (`multiple` in a form or page, `item ask --multiple` on a line of work) unless
   its choices truly exclude each other, and
   when it is pick one, say why in its description ("one surface only"). Say there that a mix is
-  welcome in the note. In a pick-any question, mark every choice you recommend. `visual check` warns
+  welcome in the note. In a pick-any question, mark every choice you recommend; in a pick-one, mark
+  exactly one. A form or page opens with the recommended choices picked. `visual check` warns
   about a pick-one list that looks like several kinds of choice. When the answers arrive, open your
   reply with the combined pick in one line ("Building A + D + G, A darker in dark mode"), so a
   misread shows at once.
@@ -461,6 +474,7 @@ Ghostex works out each status:
 
 Your reply: its shape is the reply format at the end of the guide. Say only what the dock and the
 Work panel cannot: a cause or diagnosis, a caveat or risk, the reasoning behind a recommendation.
+A Needs you or Blocked line with no open ping behind it is a slip: Ghostex reminds you of it.
 Never put a draft to paste, a command, a link or steps for a Needs you item in your reply: name the
 item and its tag ("Q4858 holds the reply to paste") and nothing more, never repeating what its
 Details say. A report longer than a few lines (results, findings, research, test outcomes, a

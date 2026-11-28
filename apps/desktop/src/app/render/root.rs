@@ -212,8 +212,6 @@ impl Render for GhostexGpuiApp {
         self.note_screen_for_crash_report();
         // The Focus Sidebar hotkey's entry ends at once when its sidebar is no longer drawn.
         self.check_native_sidebar_keyboard_entry(cx);
-        // Meet the rail, once, for someone who had Ghostex before the rail (app/sidebar_rail/intro.rs).
-        self.maybe_open_sidebar_rail_intro(cx);
         // Native mode announcement, once after updating on desktop (app/native_mode_intro.rs).
         self.maybe_open_native_mode_intro(cx);
         crate::app::workspace_windows::sync_workspace_window_title(window, &self.project_name, cx);
@@ -1126,11 +1124,6 @@ impl Render for GhostexGpuiApp {
                     );
                 }),
             )
-            .on_action(cx.listener(
-                |this, action: &OpenBrowserPaneInExternalBrowser, _window, cx| {
-                    this.open_browser_pane_in_external_browser(BrowserPaneId(action.pane_id), cx);
-                },
-            ))
             .on_action(
                 cx.listener(|this, action: &SetVoiceAgentCallMode, _window, cx| {
                     this.set_voice_agent_call_mode(action.push_to_talk, cx);
@@ -1269,13 +1262,31 @@ impl Render for GhostexGpuiApp {
             .on_action(cx.listener(|this, _: &ResetBrowserZoom, window, cx| {
                 this.reset_browser_zoom_from_toolbar(this.browser_tabs.focused_pane, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleBrowserDevTools, window, cx| {
-                this.toggle_browser_devtools_from_toolbar(
-                    this.browser_tabs.focused_pane,
-                    window,
-                    cx,
-                );
+            .on_action(
+                cx.listener(|this, action: &ToggleBrowserDevTools, window, cx| {
+                    this.toggle_browser_devtools_from_toolbar(
+                        BrowserPaneId(action.pane_id),
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .on_action(cx.listener(|this, action: &OpenBrowserPaneHistory, window, cx| {
+                this.show_browser_history_popup(BrowserPaneId(action.pane_id), window, cx);
             }))
+            .on_action(
+                cx.listener(|this, action: &ShowBrowserPageSizeMenu, window, cx| {
+                    // No trigger bounds: the ⋯ button's prepaint opens it under itself
+                    // (render_browser_pane_actions_button).
+                    this.set_gpui_titlebar_popup_open(
+                        GpuiTitlebarPopupKind::BrowserDeviceView(BrowserPaneId(action.pane_id)),
+                        true,
+                        None,
+                        window,
+                        cx,
+                    );
+                }),
+            )
             .on_action(
                 cx.listener(|this, action: &SelectClaudeWebAccount, _window, cx| {
                     this.select_claude_web_account(&action.account_id, cx);

@@ -59,6 +59,9 @@ pub(crate) enum SendFailureNext {
     Fix,
     /// The agent is gone with no conversation to resume: only a new conversation can take it.
     StartFresh,
+    /// The agent never started a conversation (it failed at startup): Retry starts it again and
+    /// sends the message, which is all Start fresh would do (GitHub #782).
+    StartAgain,
 }
 
 /// The record behind the card, the dot and the notification.
@@ -80,6 +83,7 @@ pub(crate) fn send_failed_notice(failure: &SendFailure) -> SessionChatTerminalNo
         SendFailureNext::RetryOrFix => "Retry, or Fix it to restart the agent and send it.",
         SendFailureNext::Fix => "Fix it restarts the agent and sends it.",
         SendFailureNext::StartFresh => "Start fresh starts the agent over and sends it.",
+        SendFailureNext::StartAgain => "Retry starts the agent again and sends it.",
     };
     let terminal = SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view");
     let actions = match failure.next {
@@ -94,6 +98,9 @@ pub(crate) fn send_failed_notice(failure: &SendFailure) -> SessionChatTerminalNo
                 SessionChatTerminalNoticeAction::start_fresh_send(),
                 terminal,
             ]
+        }
+        SendFailureNext::StartAgain => {
+            vec![SessionChatTerminalNoticeAction::retry_send(), terminal]
         }
     };
     let mut notice = SessionChatTerminalNotice::new(
@@ -205,8 +212,13 @@ fn looks_like_secret(word: &str) -> bool {
     if PREFIXES.iter().any(|prefix| trimmed.starts_with(prefix)) || trimmed.starts_with("eyJ") {
         return true;
     }
+    // CDXC:Security 2026-11-28 WHY (Fable's review of the #789 fix): `ANTHROPIC_API_KEY=sk-ant-…` on a failed start's stderr line passed every check here: the word starts with the name, `names_a_secret` wants the bare name with its `=` still on it (which `split_once` has taken off), and the `=` fails the long-run test. A value under a name that says key, token, secret or password is hidden, and so is a value that is itself shaped like a key.
     if let Some((name, value)) = trimmed.split_once('=') {
-        if names_a_secret(name) && !value.is_empty() {
+        let name = name.to_ascii_lowercase();
+        let secret_name = ["key", "token", "secret", "password", "passwd", "credential"]
+            .iter()
+            .any(|part| name.contains(part));
+        if !value.is_empty() && (secret_name || looks_like_secret(value)) {
             return true;
         }
     }
@@ -498,6 +510,8 @@ async fn record_failed_row(state: &AppState, row: FailedRow) {
     .await;
     let next = if running {
         SendFailureNext::RetryOrFix
+    } else if never_had_a_conversation(&session) {
+        SendFailureNext::StartAgain
     } else if crate::session_chat_queue_runtime::can_start_on_its_conversation(state, &session)
         .await
     {
@@ -528,6 +542,17 @@ async fn record_failed_row(state: &AppState, row: FailedRow) {
     }
     notify_once(state, &row.project_id, &row.session_id, &session, &failure);
     publish(state, &row.project_id, &row.session_id);
+}
+
+/// Whether the session's agent never named a conversation (no id and no transcript path), as when
+/// it failed at startup: starting it again is all a new conversation would do.
+fn never_had_a_conversation(session: &Value) -> bool {
+    ["agentSessionId", "agentSessionPath"].iter().all(|key| {
+        session
+            .pointer(&format!("/runtimeSettings/{key}"))
+            .and_then(Value::as_str)
+            .is_none_or(|value| value.trim().is_empty())
+    })
 }
 
 fn store_failure(state: &AppState, project_id: &str, session_id: &str, failure: &SendFailure) {
@@ -974,7 +999,8 @@ pub(crate) async fn answer_card_action(
     if action == ACTION_START_FRESH {
         forget_conversation(state, &project_id, &session_id);
     }
-    if action != ACTION_RETRY {
+    // Retry on a message whose agent never started is that start again (GitHub #782).
+    if action != ACTION_RETRY || failure.next == SendFailureNext::StartAgain {
         if let Err(reason) =
             crate::session_chat_queue_runtime::cycle_session(state, &project_id, &session_id).await
         {

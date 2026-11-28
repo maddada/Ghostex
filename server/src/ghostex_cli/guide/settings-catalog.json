@@ -5,7 +5,7 @@
     {
       "key": "experiencePreset",
       "title": "Experience",
-      "subtitle": "How many buttons and details Ghostex shows. Chill: a simple chat box and a calm chat. Regular: pick the model, the mode and the effort as you chat. Advanced: for people who use terminals more. Pick one to try it in the preview first; nothing changes until Apply. Each area below follows it; change one and it says Custom.",
+      "subtitle": "How many buttons and details Ghostex shows. Chill: a simple chat box and a calm chat. Regular: pick the model, the mode and the effort as you chat. Advanced: for people who use terminals more, and it shows the Power User Flags at the bottom of Settings pages. Pick one to try it in the preview first; nothing changes until Apply. Each area below follows it; change one and it says Custom.",
       "tab": "experience",
       "tabTitle": "Experience",
       "section": "experience",
@@ -150,7 +150,7 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -166,7 +166,7 @@
       "min": 50,
       "max": 100,
       "step": 5,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -201,7 +201,7 @@
           "value": "left"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -224,20 +224,7 @@
           "value": "band"
         }
       ],
-      "advanced": true,
-      "agentWritable": true
-    },
-    {
-      "key": "chatStatusInTranscript",
-      "title": "Status line in the chat",
-      "subtitle": "Show what the agent is doing as the last line of the chat instead of above the chat box.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "boolean",
-      "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -250,7 +237,7 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -273,7 +260,7 @@
           "value": "compact"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -299,7 +286,6 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": true,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -312,7 +298,6 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": true,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -325,7 +310,6 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": false,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -338,7 +322,7 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -351,7 +335,6 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": false,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -364,7 +347,6 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": true,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -377,20 +359,18 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": true,
-      "advanced": true,
       "agentWritable": true
     },
     {
       "key": "chatComposerContextRing",
-      "title": "Context ring in the chat box",
-      "subtitle": "Show how full the agent's context is as a ring in the chat box. Off, it stays in ••• › More › Context window.",
+      "title": "Context ring in the phone's chat box",
+      "subtitle": "Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": true,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -403,7 +383,6 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": true,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -416,7 +395,7 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -429,19 +408,20 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
-      "key": "chatCatchMeUp",
-      "title": "Catch Me Up button",
-      "subtitle": "Show a Catch Me Up button at the top right of the chat box while it is empty. It has your Title Generation Agent (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested.",
+      "key": "chatTabQueues",
+      "title": "Tab to queue",
+      "subtitle": "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
       "sectionTitle": "Chat",
       "type": "boolean",
-      "default": false,
+      "default": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -477,7 +457,7 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -490,7 +470,20 @@
       "sectionTitle": "Chat",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatCopyOnSelect",
+      "title": "Copy on select",
+      "subtitle": "Selecting text in a chat message copies it to the clipboard, as Copy on select does in the terminal. The chat box is not affected.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -539,6 +532,7 @@
           "value": "chat"
         }
       ],
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -787,7 +781,7 @@
     {
       "key": "sidebarLayout",
       "title": "Sidebar layout",
-      "subtitle": "Rail adds a narrow column of icons at the window's left edge for Search, Main Hub, Agents Hub, All Automations, Hermes, Claude and Grok Bot, with everything else under its ⋯ menu, where you pin, unpin and drag icons into your own order, Toggle sidebar at its top and the account usage switch at its foot. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.",
+      "subtitle": "Rail adds a narrow column of icons at the window's left edge for Search, Ghostex AI, Agents Hub, All Automations, Hermes, Claude and Grok Bot, with everything else under its ⋯ menu, where you pin, unpin and drag icons into your own order, Toggle sidebar at its top and the account usage switch at its foot. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.",
       "tab": "sidebar",
       "tabTitle": "Sidebar & Sessions",
       "section": "sidebar",
@@ -828,6 +822,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -900,7 +895,7 @@
           "value": "perView"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -913,7 +908,6 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": true,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -926,7 +920,6 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -939,7 +932,6 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -952,7 +944,6 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -965,7 +956,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -978,7 +969,6 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -991,7 +981,6 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -1004,7 +993,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1020,7 +1009,7 @@
       "min": 0,
       "max": 2000,
       "step": 100,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1045,7 +1034,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1058,7 +1047,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1071,6 +1060,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1083,6 +1073,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1105,7 +1096,7 @@
           "value": "recent"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1130,7 +1121,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1143,7 +1134,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1204,7 +1195,7 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1256,14 +1247,14 @@
     {
       "key": "sidebarSpaceFollowActiveSession",
       "title": "Switch Space when opening a session from another Space",
-      "subtitle": "Switch the selected Space to the one that owns a session you open from outside it, such as through Back/Forward or Search by Prompt. Shown while Spaces is on.",
+      "subtitle": "Switch the selected Space to the one that owns a session you open from outside it, such as through Back/Forward or the Sessions search. Shown while Spaces is on.",
       "tab": "sidebar",
       "tabTitle": "Sidebar & Sessions",
       "section": "spaces",
       "sectionTitle": "Spaces",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1317,7 +1308,7 @@
           "id": "close"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -1371,7 +1362,7 @@
           "id": "close"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -1418,6 +1409,7 @@
       "sectionTitle": "Session Cards",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1454,7 +1446,7 @@
       "sectionTitle": "Session Cards",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1467,7 +1459,7 @@
       "sectionTitle": "Session Cards",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1703,7 +1695,7 @@
       "sectionTitle": "Sleeping Sessions",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1716,7 +1708,7 @@
       "sectionTitle": "Sleeping Sessions",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1729,7 +1721,7 @@
       "sectionTitle": "Sleeping Sessions",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1767,7 +1759,7 @@
           "value": "openGhosttySettingsDocs"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -1794,7 +1786,7 @@
           "value": "custom"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1810,7 +1802,7 @@
       "min": 50,
       "max": 100,
       "step": 5,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1823,7 +1815,7 @@
       "sectionTitle": "Terminal",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1838,7 +1830,7 @@
       "default": 0,
       "min": 0,
       "max": 64,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1853,7 +1845,7 @@
       "default": 0,
       "min": 0,
       "max": 64,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1892,7 +1884,7 @@
       "sectionTitle": "Terminal",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1905,7 +1897,7 @@
       "sectionTitle": "Terminal",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1918,6 +1910,7 @@
       "sectionTitle": "Terminal",
       "type": "boolean",
       "default": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1930,7 +1923,7 @@
       "sectionTitle": "Terminal",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1943,7 +1936,7 @@
       "sectionTitle": "Terminal",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1978,7 +1971,7 @@
           "value": "300"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2001,7 +1994,7 @@
           "value": "inherit"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2048,7 +2041,7 @@
       "sectionTitle": "Behavior",
       "type": "number",
       "default": 15,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2075,7 +2068,7 @@
           "value": "clipboard"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2102,7 +2095,7 @@
           "value": "false"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2115,7 +2108,7 @@
       "sectionTitle": "Behavior",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2128,7 +2121,7 @@
       "sectionTitle": "Behavior",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2141,7 +2134,7 @@
       "sectionTitle": "Behavior",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2154,7 +2147,7 @@
       "sectionTitle": "Behavior",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2177,7 +2170,7 @@
           "value": "never"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2190,7 +2183,7 @@
       "sectionTitle": "Scrolling",
       "type": "number",
       "default": 1,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2203,7 +2196,7 @@
       "sectionTitle": "Scrolling",
       "type": "number",
       "default": 1,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2216,7 +2209,7 @@
       "sectionTitle": "Scrolling",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2475,7 +2468,7 @@
       "sectionTitle": "Sounds",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2487,7 +2480,6 @@
       "section": "sounds",
       "sectionTitle": "Sounds",
       "type": "ui",
-      "advanced": true,
       "agentWritable": false
     },
     {
@@ -2634,7 +2626,7 @@
           "value": "flawless-victory"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2647,7 +2639,7 @@
       "sectionTitle": "Sounds",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2916,6 +2908,7 @@
       "sectionTitle": "File opening",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2972,6 +2965,7 @@
       "sectionTitle": "File opening",
       "type": "boolean",
       "default": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3008,7 +3002,7 @@
       "sectionTitle": "Editor",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3021,7 +3015,7 @@
       "sectionTitle": "Editor",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3034,7 +3028,7 @@
       "sectionTitle": "Editor",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3069,7 +3063,7 @@
           "value": "24678-24680"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -3176,7 +3170,7 @@
       "sectionTitle": "Pages",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3223,7 +3217,7 @@
           "value": "300"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3408,7 +3402,7 @@
           "value": "300"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3455,7 +3449,7 @@
           "value": "300"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3502,7 +3496,7 @@
           "value": "300"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3515,7 +3509,7 @@
       "sectionTitle": "Auto Sleep",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3530,13 +3524,13 @@
       "default": 10,
       "min": 0,
       "max": 60,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
       "key": "autoSleepAgentIdleMinutes",
-      "title": "Agents sleep after",
-      "subtitle": "Choose when eligible agent terminals sleep, or turn Auto Sleep off.",
+      "title": "Terminal-based agents sleep after",
+      "subtitle": "Choose when idle Terminal-based agent chats sleep, or turn Auto Sleep off. Native chats don't use this: Ghostex stops their idle agents by itself and starts them again when you send a message.",
       "tab": "system",
       "tabTitle": "Power & Sleep",
       "section": "autoSleep",
@@ -3581,28 +3575,28 @@
     },
     {
       "key": "autoSleepRequireAgentResumeCommand",
-      "title": "Only sleep agents that can be resumed",
-      "subtitle": "Only auto-sleep agent sessions Ghostex can wake with a resume command.",
+      "title": "Only sleep Terminal-based agents that can be resumed",
+      "subtitle": "Only auto-sleep Terminal-based agent chats Ghostex can wake with a resume command.",
       "tab": "system",
       "tabTitle": "Power & Sleep",
       "section": "autoSleep",
       "sectionTitle": "Auto Sleep",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
       "key": "autoSleepFavoriteAgentSessions",
-      "title": "Sleep favourite sessions too",
-      "subtitle": "Allow favorite agent sessions to auto-sleep.",
+      "title": "Sleep favourite Terminal-based chats too",
+      "subtitle": "Allow favorite Terminal-based agent chats to auto-sleep.",
       "tab": "system",
       "tabTitle": "Power & Sleep",
       "section": "autoSleep",
       "sectionTitle": "Auto Sleep",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3615,7 +3609,7 @@
       "sectionTitle": "Power",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3654,7 +3648,7 @@
       "sectionTitle": "Power",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3667,7 +3661,7 @@
       "sectionTitle": "Power",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3702,7 +3696,7 @@
       "sectionTitle": "Power",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3715,7 +3709,7 @@
       "sectionTitle": "Power",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3814,7 +3808,7 @@
           "value": "90"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3827,7 +3821,7 @@
       "sectionTitle": "Power",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -3840,7 +3834,7 @@
       "sectionTitle": "Power",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -4876,6 +4870,7 @@
       "sectionTitle": "Themes",
       "type": "number",
       "default": 17,
+      "powerUserFlag": true,
       "agentWritable": true,
       "availability": "Only on macOS."
     },
@@ -9325,6 +9320,7 @@
       "sectionTitle": "Text & Fonts",
       "type": "boolean",
       "default": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -9370,6 +9366,7 @@
       "min": 0,
       "max": 100,
       "step": 10,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -9384,6 +9381,7 @@
       "sectionTitle": "Text & Fonts",
       "type": "boolean",
       "default": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -9495,6 +9493,7 @@
       "default": 275,
       "min": 150,
       "max": 520,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -9511,6 +9510,7 @@
       "default": 200,
       "min": 40,
       "max": 600,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -9597,6 +9597,7 @@
       "sectionTitle": "Window & Layout",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": true,
       "availability": "Only on macOS."
     },
@@ -9677,8 +9678,8 @@
     },
     {
       "key": "sidebarCollapseAnimationDurationMs",
-      "title": "Animations (fold speed, set with Animations)",
-      "subtitle": "Set how quickly sidebar sections, groups, and projects expand or collapse, and how quickly the floating sidebar and Agents Panel slide in from the window edge. Set to 0 for no animation.",
+      "title": "Fold speed",
+      "subtitle": "How many milliseconds sidebar sections, groups and projects take to fold open and closed, and the floating sidebar and Agents Panel to slide in. 0 turns it off. Animations sets it too.",
       "tab": "windowLayout",
       "tabTitle": "Window & Layout",
       "group": "appearance",
@@ -9690,6 +9691,7 @@
       "min": 0,
       "max": 1000,
       "step": 100,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -9704,6 +9706,7 @@
       "sectionTitle": "Window & Layout",
       "type": "boolean",
       "default": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -9742,6 +9745,7 @@
       "sectionTitle": "Window & Layout",
       "type": "number",
       "default": 6,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -9934,6 +9938,7 @@
       "sectionTitle": "Debug controls",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -10003,6 +10008,7 @@
           "value": "gxserver.hooklessActivity"
         }
       ],
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -10187,7 +10193,6 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "string",
       "default": "",
-      "advanced": true,
       "agentWritable": false
     },
     {
@@ -10212,18 +10217,6 @@
       "agentWritable": false
     },
     {
-      "key": "sidebarRailIntro",
-      "title": "sidebarRailIntro",
-      "subtitle": "App-managed state saved with the settings; not a user preference.",
-      "tab": "about",
-      "tabTitle": "About",
-      "section": "internalState",
-      "sectionTitle": "Internal state (not user settings)",
-      "type": "string",
-      "default": "",
-      "agentWritable": false
-    },
-    {
       "key": "nativeModeIntro",
       "title": "nativeModeIntro",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -10245,6 +10238,18 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [],
+      "agentWritable": false
+    },
+    {
+      "key": "experienceLevel",
+      "title": "experienceLevel",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "string",
+      "default": "",
       "agentWritable": false
     },
     {
@@ -10560,7 +10565,7 @@
     {
       "key": "accounts",
       "title": "Accounts, usage stats and automatic continuation",
-      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Cursor, Antigravity and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.",
+      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts",
@@ -10571,7 +10576,7 @@
     {
       "key": "accountTitlebarUsage",
       "title": "Account usage in the sidebar",
-      "subtitle": "Show or hide usage stats for saved Claude, Codex, Cursor, Antigravity and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there.",
+      "subtitle": "Show or hide usage stats for saved Claude, Codex, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts",
@@ -10613,6 +10618,7 @@
       "sectionTitle": "Configuration",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -10637,6 +10643,7 @@
       "sectionTitle": "Configuration",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -10649,6 +10656,7 @@
       "sectionTitle": "Configuration",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -10661,6 +10669,7 @@
       "sectionTitle": "Configuration",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -11084,6 +11093,7 @@
       "sectionTitle": "Agents",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -11106,6 +11116,7 @@
           "value": "followUp"
         }
       ],
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -11212,10 +11223,6 @@
           "value": "pi"
         },
         {
-          "label": "Antigravity",
-          "value": "antigravity"
-        },
-        {
           "label": "Empryo",
           "value": "empryo"
         },
@@ -11235,6 +11242,7 @@
       "section": "config",
       "sectionTitle": "Defaults",
       "type": "ui",
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -11258,30 +11266,6 @@
       "sectionTitle": "Defaults",
       "type": "boolean",
       "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "agentGhostexNote",
-      "title": "Tell agents about Ghostex",
-      "subtitle": "Agent sessions Ghostex starts get a short note that they run in Ghostex: it can show Live pages, Ghostex forms and visuals in the chat, run other agents and coordinators, explain or change its own settings, and `ghostex agent-guide` explains the rest. Agents use it only when you ask for one of those things. It also asks them to link the files, PRs and issues they mention and to keep the images they show you in Ghostex's image folder. Applies to sessions started or resumed after you change it.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "config",
-      "sectionTitle": "Defaults",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionDetailsClaudeTaskTools",
-      "title": "Claude task list",
-      "subtitle": "Turn on Claude's task list tools, so Claude can keep a checklist that the Session details panel shows. Recent Claude models only get them when Ghostex asks. Applies to Claude sessions started or woken after you change it. Shown while the Session details panel extension is on.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "config",
-      "sectionTitle": "Defaults",
-      "type": "boolean",
-      "default": true,
       "agentWritable": true
     },
     {
@@ -11350,10 +11334,6 @@
         {
           "label": "Pi Agent",
           "value": "pi"
-        },
-        {
-          "label": "Antigravity",
-          "value": "antigravity"
         },
         {
           "label": "Empryo",
@@ -11484,21 +11464,9 @@
       "agentWritable": false
     },
     {
-      "key": "agentHooksAutoInstall",
-      "title": "Install the hook when I turn on an agent",
-      "subtitle": "Install an agent's session resume hook as soon as you turn it on, without asking.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentHooks",
-      "sectionTitle": "Session resume hooks",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
       "key": "chiefShowOnAllSpaces",
-      "title": "Show Main Hub on all Spaces",
-      "subtitle": "Show Main Hub and your home folder's sessions at the top of every Space. Off, they stay at the top of the Space you moved them to.",
+      "title": "Show Ghostex AI on all Spaces",
+      "subtitle": "Show Ghostex AI at the top of every Space. Off, it stays at the top of the Space you moved it to.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "homeFolder",
@@ -11510,7 +11478,7 @@
     {
       "key": "chiefConfirmNewChat",
       "title": "Ask before New Chat",
-      "subtitle": "Ask before New Chat or Change Agent starts a new chat with Ghostex AI. Your earlier chats stay in Main Hub either way.",
+      "subtitle": "Ask before New Chat or Change Agent starts a new chat with Ghostex AI. Your earlier chats stay under Ghostex AI either way.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "homeFolder",
@@ -11581,7 +11549,7 @@
       "sectionTitle": "Agent configs",
       "type": "boolean",
       "default": true,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -11594,7 +11562,46 @@
       "sectionTitle": "Agent configs",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "agentGhostexNote",
+      "title": "Tell agents about Ghostex",
+      "subtitle": "Agent sessions Ghostex starts get a short note that they run in Ghostex: it can show Live pages, Ghostex forms and visuals in the chat, run other agents and coordinators, explain or change its own settings, and `ghostex agent-guide` explains the rest. Agents use it only when you ask for one of those things. It also asks them to link the files, PRs and issues they mention and to keep the images they show you in Ghostex's image folder. Applies to sessions started or resumed after you change it.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentsAdvanced",
+      "sectionTitle": "Agent configs",
+      "type": "boolean",
+      "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sessionDetailsClaudeTaskTools",
+      "title": "Claude task list",
+      "subtitle": "Turn on Claude's task list tools, so Claude can keep a checklist that the Session details panel shows. Recent Claude models only get them when Ghostex asks. Applies to Claude sessions started or woken after you change it.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentsAdvanced",
+      "sectionTitle": "Agent configs",
+      "type": "boolean",
+      "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "agentHooksAutoInstall",
+      "title": "Install the hook when I turn on an agent",
+      "subtitle": "Install an agent's session resume hook as soon as you turn it on, without asking.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentsAdvanced",
+      "sectionTitle": "Agent configs",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -12397,6 +12404,18 @@
       "agentWritable": true
     },
     {
+      "key": "canvasViewTabHidden",
+      "title": "Hide Canvas view",
+      "subtitle": "Hide the built-in drawing board. Its drawings stay in each project's .ghostex/drawings folder.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "viewOrder",
+      "sectionTitle": "Views",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "storybookViewTabHidden",
       "title": "Hide Storybook view",
       "subtitle": "Hide the built-in component workshop. When enabled, it appears only in projects with Storybook.",
@@ -12435,7 +12454,7 @@
     {
       "key": "helpTitlebarButtonHidden",
       "title": "Hide Help button",
-      "subtitle": "Stop offering the Ask Ghostex AI page, so it is missing from the sidebar's menu and the view picker.",
+      "subtitle": "Stop offering the Ask Ghostex AI page, so it is missing from the sidebar's menu (Classic sidebar) and the view picker.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -12671,7 +12690,7 @@
     {
       "key": "gbots",
       "title": "GBots",
-      "subtitle": "Your own team of bots under Ghostex AI in Main Hub, each with its own instructions and memory, running on your Claude Code or Codex.",
+      "subtitle": "Your own team of bots under Ghostex AI, each with its own instructions and memory, running on your Claude Code or Codex.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -12726,7 +12745,7 @@
     {
       "key": "help",
       "title": "Ghostex Help",
-      "subtitle": "The Ask Ghostex AI row in the sidebar's menu, with sample questions that start a Ghostex Help chat: an agent explains the app or changes settings for you.",
+      "subtitle": "Ask Ghostex Help in Commands and, with the Classic sidebar, the Ask Ghostex AI row in the sidebar's menu, with sample questions that start a Ghostex Help chat: an agent explains the app or changes settings for you.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -12870,7 +12889,7 @@
     {
       "key": "gbotsEnabled",
       "title": "GBots",
-      "subtitle": "Turn GBots on or off: your own team of bots under Ghostex AI in Main Hub, running on your Claude Code or Codex. Off by default.",
+      "subtitle": "Turn GBots on or off: your own team of bots under Ghostex AI, running on your Claude Code or Codex. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -12918,13 +12937,13 @@
     {
       "key": "cloudBoxesEnabled",
       "title": "Cloud Boxes",
-      "subtitle": "Turn Cloud Boxes on or off everywhere: the Cloud Boxes page in Settings, the Cloud Box choice in a new chat's setup bar, Run in a Box in a project header's chat menu, and the cloud and agentbox commands. On by default; your boxes and box settings are kept while it is off.",
+      "subtitle": "Turn Cloud Boxes on or off everywhere: the Cloud Boxes page in Settings, the Cloud Box choice in a new chat's setup bar, Run in a Box in a project header's chat menu, and the cloud and agentbox commands. Off by default; your boxes and box settings are kept while it is off.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
       "sectionTitle": "Built-in",
       "type": "boolean",
-      "default": true,
+      "default": false,
       "agentWritable": true
     },
     {
@@ -12952,18 +12971,6 @@
       "agentWritable": true
     },
     {
-      "key": "sessionDetailsPanelHidden",
-      "title": "Turn off the Session details panel",
-      "subtitle": "Turn off the Session details panel (beta): the context ring at the top right of the window, the panel beside Claude chats, and the Claude task list row on Settings > Agents. On by default.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Built-in",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
       "key": "sessionNotesHidden",
       "title": "Turn off Session notes",
       "subtitle": "Turn off Session notes: Note in a session's menus and hover buttons, the note dot on its card, the Session: Note hotkey and the ghostex session-note command, here and in the phone app. Off by default; notes you wrote are kept and come back when you turn it on.",
@@ -12976,9 +12983,57 @@
       "agentWritable": true
     },
     {
+      "key": "sessionTagsEnabled",
+      "title": "Session Tags",
+      "subtitle": "Turn Session Tags on or off: Tag As in a session's menus and hover buttons, a tag's icon on its card, Show only sessions tagged in the sidebar's menu, the All tags filter in Quick Access and the Session Tags section of Settings > Sidebar & Sessions, here and in the phone app. Off by default; Favorites keep working, and tags you set are kept.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "delayedSendEnabled",
+      "title": "Delayed Send",
+      "subtitle": "Turn Delayed Send on or off: Delayed Send in a session's menus and the chat's More actions, its hotkey and the ghostex delayed-send command, here and in the phone app. Off by default; a message already scheduled still goes out, and you can still postpone or cancel it.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "closeAfterDoneEnabled",
+      "title": "Close After Done",
+      "subtitle": "Turn Close After Done on or off: Close After Done in a session's menus and hover buttons, the Delayed Send dialog's switch, its hotkey and the ghostex close-after-done command, here and in the phone app. Off by default; a session already set to close still closes, and you can still turn that off.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "chatStatusLineEnabled",
       "title": "Chat Status Line",
       "subtitle": "Turn the Chat Status Line on or off: the line under the chat box with the details you pin to it, such as your plan limits, context or account. Off by default; the details you pinned are kept while it is off.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "chatCatchMeUp",
+      "title": "Catch Me Up",
+      "subtitle": "Turn Catch Me Up on or off: a button at the top right of the chat box while it is empty, on the computer and on the phone. It has your Title Generation Agent (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -13960,8 +14015,9 @@
       "tab": "remote",
       "tabTitle": "Remote",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Power User Flags",
       "type": "ui",
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -13971,8 +14027,9 @@
       "tab": "remote",
       "tabTitle": "Remote",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Power User Flags",
       "type": "ui",
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -13982,8 +14039,9 @@
       "tab": "remote",
       "tabTitle": "Remote",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Power User Flags",
       "type": "ui",
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -13993,8 +14051,9 @@
       "tab": "remote",
       "tabTitle": "Remote",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Power User Flags",
       "type": "ui",
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -14004,8 +14063,9 @@
       "tab": "remote",
       "tabTitle": "Remote",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Power User Flags",
       "type": "ui",
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -14015,8 +14075,9 @@
       "tab": "remote",
       "tabTitle": "Remote",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Power User Flags",
       "type": "ui",
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -14026,8 +14087,9 @@
       "tab": "remote",
       "tabTitle": "Remote",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Power User Flags",
       "type": "ui",
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -14681,9 +14743,9 @@
       "agentWritable": false
     },
     {
-      "key": "executorEnabled",
-      "title": "Executor",
-      "subtitle": "Turn on Executor for a workspace; Ghostex downloads it the first time and runs it on this computer.",
+      "key": "executorCli",
+      "title": "Executor CLI",
+      "subtitle": "The Executor CLI installed on this computer and its one sign-in, which every workspace's agents share: install it, sign in to executor.sh or a self-hosted Executor, or sign out.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "executor",
@@ -14694,7 +14756,7 @@
     {
       "key": "executorApps",
       "title": "Executor apps",
-      "subtitle": "Add apps from Executor's catalog or any remote MCP server, sign them in and remove them.",
+      "subtitle": "The apps the Executor CLI's sign-in reaches; add apps and their accounts in Executor itself.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "executor",
@@ -14703,9 +14765,9 @@
       "agentWritable": false
     },
     {
-      "key": "executorCallbackUrl",
-      "title": "Sign-in callback address",
-      "subtitle": "The address to give an app's developer console when it needs your own sign-in app (OAuth client).",
+      "key": "executorOldApps",
+      "title": "Apps on the old Executor",
+      "subtitle": "The apps Ghostex's own Executor had, listed until you remove their data or 30 days pass; add them again in Executor.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "executor",
@@ -15185,7 +15247,7 @@
     {
       "key": "voiceAgentMemory",
       "title": "Last conversation",
-      "subtitle": "A short summary of your last voice conversation, kept on this computer until the next conversation replaces it. Press Continue in the voice panel, or say \"pick up where we left off\", to carry on from it. Forget deletes it.",
+      "subtitle": "A short summary of your last voice conversation, kept on this computer until the next conversation replaces it. Say \"pick up where we left off\" in a call to carry on from it. Forget deletes it.",
       "tab": "voiceAgent",
       "tabTitle": "Voice Agent",
       "section": "memory",
@@ -15203,6 +15265,7 @@
       "sectionTitle": "Projects",
       "type": "boolean",
       "default": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -15215,6 +15278,7 @@
       "sectionTitle": "Navigation",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
       "agentWritable": true
     }
   ],
@@ -15395,7 +15459,7 @@
     {
       "id": "createAgentSession",
       "title": "New Session",
-      "description": "Start a new chat draft in the active project (or Main Hub).",
+      "description": "Start a new chat draft in the active project (or No project).",
       "defaultKey": "cmd+n",
       "retiredDefaultKeys": [
         "cmd+t",
@@ -15814,8 +15878,8 @@
     },
     {
       "id": "openFindPrompts",
-      "title": "Find Prompts",
-      "description": "Search every prompt you have sent to an agent, then resume or fork it.",
+      "title": "Search Chats",
+      "description": "Open Sessions search, which finds chats by their title or by what was said in them.",
       "defaultKey": "cmd+shift+f",
       "retiredDefaultKeys": [
         "alt+f"
@@ -15826,7 +15890,7 @@
     {
       "id": "searchProjectFiles",
       "title": "Search in Files",
-      "description": "While the Files view has focus, search the text of every file in the project, like VS Code's Search. Elsewhere the same keys open Find Prompts.",
+      "description": "While the Files view has focus, search the text of every file in the project, like VS Code's Search. Elsewhere the same keys open Search Chats.",
       "defaultKey": "cmd+shift+f",
       "noTerminalBinding": true
     },

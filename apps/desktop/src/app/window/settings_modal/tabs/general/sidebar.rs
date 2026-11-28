@@ -117,7 +117,7 @@ fn sidebar_section(
     // Rail or Classic (CDXC:Sidebar 2026-11-20 on SIDEBAR_LAYOUT_OPTIONS).
     if g.visible(s, "sidebarLayout") {
         let spec = RowSpec::new("Sidebar layout")
-            .description("Rail adds a narrow column of icons at the window's left edge for Search, Main Hub, Agents Hub, All Automations, Hermes, Claude and Grok Bot, with everything else under its ⋯ menu, where you pin, unpin and drag icons into your own order, Toggle sidebar at its top and the account usage switch at its foot. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.")
+            .description("Rail adds a narrow column of icons at the window's left edge for Search, Ghostex AI, Agents Hub, All Automations, Hermes, Claude and Grok Bot, with everything else under its ⋯ menu, where you pin, unpin and drag icons into your own order, Toggle sidebar at its top and the account usage switch at its foot. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.")
             .modified(g.values.is_modified("sidebarLayout"));
         rows.extend(page.segmented(
             g,
@@ -237,9 +237,12 @@ fn sidebar_section(
             false,
         ),
     ];
+    // CDXC:Settings 2026-11-27: Untracked lines is a Power User Flag, so its chip shows in the
+    // page's Power User Flags and the other six stay here (`GeneralCx::chip_visible`).
     if CARD_DETAILS.iter().any(|(key, _, _)| g.visible(s, key)) {
         let chips: Vec<Chip> = CARD_DETAILS
             .iter()
+            .filter(|(key, _, _)| g.chip_visible(s, key))
             .map(|(key, label, inverted)| Chip {
                 id: key,
                 label,
@@ -263,7 +266,7 @@ fn sidebar_section(
         });
         rows.push(chips_field(
             &g.p,
-            "sidebarCardDetails",
+            g.pass_id("sidebarCardDetails", "sidebarCardDetailsFlags"),
             spec,
             Some(reset),
             chips,
@@ -519,7 +522,7 @@ fn spaces_section(
             s,
             "sidebarSpaceFollowActiveSession",
             "Switch Space when opening a session from another Space",
-            "Switch the selected Space to the one that owns a session you open from outside it, such as through Back/Forward, Search by Prompt, a notification, or Previous Sessions.",
+            "Switch the selected Space to the one that owns a session you open from outside it, such as through Back/Forward, a notification, or the Sessions search.",
             true,
             cx,
         ));

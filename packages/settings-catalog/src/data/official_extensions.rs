@@ -89,6 +89,16 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKey", J::Str("storybookViewTabHidden")),
         ("title", J::Str("Storybook")),
     ]),
+    // CDXC:Canvas 2026-11-27: the built-in Canvas view (apps/desktop/src/app/canvas/), which
+    // replaced the Community Canvas extension and keeps its id.
+    J::Obj(&[
+        ("description", J::Str("Sketch and diagram on a board. Drawings are kept in the project, out of git unless you include them.")),
+        ("category", J::Str("code-and-files")),
+        ("id", J::Str("canvas")),
+        ("placement", J::Str("view")),
+        ("settingsKey", J::Str("canvasViewTabHidden")),
+        ("title", J::Str("Canvas")),
+    ]),
     J::Obj(&[
         ("description", J::Str("Explore, edit, and search your project in a familiar, full-featured workspace without ever leaving Ghostex.")),
         ("category", J::Str("code-and-files")),
@@ -147,7 +157,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // CDXC:Chief 2026-11-24 DECISION: Main Hub is always on (cannot be turned off), so GBots no longer has `requiresExtension: chief`.
     J::Obj(&[
         ("appWide", J::Bool(true)),
-        ("description", J::Str("Your own team of bots under Ghostex AI in Main Hub, each with its own instructions and memory, running on your Claude Code or Codex.")),
+        ("description", J::Str("Your own team of bots under Ghostex AI, each with its own instructions and memory, running on your Claude Code or Codex.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("gbots")),
         ("placement", J::Str("feature")),
@@ -191,7 +201,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     ]),
     J::Obj(&[
         ("appWide", J::Bool(true)),
-        ("description", J::Str("The Ask Ghostex AI row in the sidebar's menu, with sample questions that start a Ghostex Help chat: an agent explains the app or changes settings for you.")),
+        ("description", J::Str("Ask Ghostex Help in Commands and, with the Classic sidebar, the Ask Ghostex AI row in the sidebar's menu, with sample questions that start a Ghostex Help chat: an agent explains the app or changes settings for you.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("help")),
         ("placement", J::Str("titlebar-button")),
@@ -249,6 +259,8 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // CDXC:Spaces 2026-11-10 DECISION: Spaces is no longer a built-in extension; its switch is a normal setting on Settings > Sidebar & Sessions > Spaces (spaces.rs).
     // CDXC:CloudBoxes 2026-11-02 DECISION:
     // User (D11 "on everywhere"): Cloud Boxes is on by default on every desktop platform, Windows included, because boxes run Linux. This supersedes the 2026-10-06 AgentBox decision ("keep it off by default and only show it on linux/macos"); the switch stays, so it can still be turned off. The settings file stores every default, so the saved `cloudBoxesHidden: true` would have kept it off: the switch moved to a new key, `cloudBoxesEnabled` (default on, `settingsKeyEnables`), and the old key is no longer read. The agentbox part (Settings > Cloud Boxes > Advanced) still needs macOS or Linux and says so on Windows. Saved boxes, provider logins and `agentboxDefaultLocation` are kept while it is off.
+    // CDXC:CloudBoxes 2026-11-27 DECISION:
+    // User: "cloud boxes should be a staff picks extension to show that item in the sidebar of settings", and (Q5275) "Off for new users (keep it on for anyone who already set up a Cloud Box or provider)". This supersedes D11's "on everywhere" default: `cloudBoxesEnabled` is off by default (data/defaults.rs, the one place), the card is in Extensions > Staff picks (Work on code), and Settings > Cloud Boxes is in the Settings rail only while it is on (`settingsPages`). apps/desktop/src/shared_settings/cloud_boxes_default.rs keeps it on, once, for anyone who already connected a provider, made a box or used agentbox.
     J::Obj(&[
         ("description", J::Str("Run agent sessions on a Cloud Box: a Linux machine on your Instabox or Boat account, started from a new chat, with more providers through agentbox.")),
         ("category", J::Str("features")),
@@ -308,19 +320,8 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingKeys", J::Arr(&[J::Str("readAloudVoice"), J::Str("readAloudRate"), J::Str("readAloudUnavailable")])),
         ("hotkeys", J::Arr(&[J::Str("readAloudLastReply"), J::Str("readAloudStop")])),
     ]),
-    // CDXC:SessionDetails 2026-10-25 DECISION:
-    // User: "please make the Session detail panel extension enabled by default". This supersedes Q18's "so i enable it and test it but others dont get it": the panel stays a whole-feature entry like Read aloud with its own key (`sessionDetailsPanelHidden`, now default false), still marked beta in its description as Q18 asked, and on for everyone who has not turned it off. Off hides the header's context ring, the panel and the Claude task list row, and gives Claude sessions no task-list variable. Not behind Enable Experimental Features.
-    // SEE-ALSO: server/src/session_details/ (the data and the gate), packages/gx-chat-core/src/extras/session_details/, apps/desktop/src/app/native_chat/session_details/.
-    J::Obj(&[
-        ("description", J::Str("Beta. A panel beside each Claude chat, opened from the context ring at the top right of the window: where the session runs, how full its context is with Claude's own breakdown, its connectors, skills and memory files, its changes, background commands and task list.")),
-        ("category", J::Str("features")),
-        ("id", J::Str("sessionDetailsPanel")),
-        ("placement", J::Str("feature")),
-        ("settingsKey", J::Str("sessionDetailsPanelHidden")),
-        ("appWide", J::Bool(true)),
-        ("title", J::Str("Session details panel")),
-        ("settingKeys", J::Arr(&[J::Str("sessionDetailsClaudeTaskTools")])),
-    ]),
+    // CDXC:SessionDetails 2026-11-27 DECISION:
+    // User: "this isn't an extension really.. this is a ui element that can be hidden from the top bar", "so we can't disable session details panel and it's no longer shown in extensions, but it can be removed from the top if someone wants". The Session details panel is no longer a built-in extension and cannot be turned off; `sessionDetailsPanelHidden` is retired, and read once only as the default of the header's Session Details pin (render/workarea_header/header_pins.rs), so someone who had it off finds the button in the header's ⋯ menu instead of the header. Supersedes the 2026-10-25 Session details panel extension entry.
     // CDXC:SessionNotes 2026-10-30 DECISION:
     // User: "please make session notes a built in extension in the extensions page so i can toggle it on and off and if it's off then hide it from the sessions context menu and from the more actions menu in the chat composer and everywhere (should be disabled by default)". A whole-feature entry with a new key (`sessionNotesHidden`, default on = hidden), so it starts off for new and existing users. Off removes the Note row of a session's menu and its hover button, the note dot and the note line in the card's tooltip, the Session note row of the chat's and the terminal bar's More actions, the note dialog, the Session Note hotkey and its Quick Access row, and `ghostex session-note`; the phone follows through `builtInFeaturesOff`. Saved notes are kept and come back when it is turned on.
     // SEE-ALSO: packages/gx-core/src/sidebar_view/inputs.rs (`session_notes_enabled`), apps/desktop/src/app/session_notes.rs, apps/gpui-web/src/app/session_notes.rs, apps/mobile/app/src/sessions/sessionNotesSwitch.ts.
@@ -334,6 +335,45 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Session notes")),
         ("hotkeys", J::Arr(&[J::Str("sessionNote")])),
     ]),
+    // CDXC:SessionTags 2026-11-27 DECISION:
+    // User: "please make tagging sessions in general an advanced feature. show it in staff picks extensions disabled by default. also dont show it here by default" ("here" being the sidebar ☰ menu's Show only sessions tagged section). A whole-feature entry, off by default under a key that enables (`sessionTagsEnabled`, data/defaults.rs, the one place), listed in Staff picks. Off hides tagging everywhere: the ☰ menu's Show only sessions tagged section, Tag As in a session's menus and hover strip, Tag Selected As and Tag Sessions, the tag prompt when parking or snoozing, a tag's icon on a card and its tooltip, Quick Access's All tags filter, the Session Tags section of Settings > Sidebar & Sessions, and the phone's (through `builtInFeaturesOff`). Favorite is a tag value, and favouriting stays: while this is off a session's menu has Add to Favorites / Remove from Favorites in Tag As's place, and a favourite keeps its star. Tags already on sessions and the custom tag list are kept. apps/desktop/src/shared_settings/session_tags_default.rs keeps it on, once, for someone who already uses tags.
+    // SEE-ALSO: packages/gx-core/src/sidebar_view/inputs.rs (`session_tags_enabled`), packages/gx-core/src/sidebar_menu/session.rs (the Favorite row), apps/mobile/app/src/sessions/sessionTagsSwitch.ts.
+    J::Obj(&[
+        ("description", J::Str("Tag your sessions (In Progress, Testing, Blocked, Done and your own tags), see each tag's icon on its card, and show only the sessions with a tag from the sidebar's menu. Favorites work while this is off; tags you set are kept.")),
+        ("category", J::Str("features")),
+        ("id", J::Str("sessionTags")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("sessionTagsEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Session Tags")),
+        ("settingKeys", J::Arr(&[J::Str("sidebarSessionTagListItems"), J::Str("showTagMenuWhenParking")])),
+    ]),
+    // CDXC:DelayedSend 2026-11-28 DECISION:
+    // User: "make delayed actions (delayed send and close after done) both staff pick extensions disabled by default for new users pls. disable it even for existing users. when disabled no settings about it and not shown in any menus". Two whole-feature entries, off by default under keys that enable (`delayedSendEnabled`, `closeAfterDoneEnabled`, data/defaults.rs, the one place), listed in Staff picks (Talk to your agents). apps/desktop/src/shared_settings/delayed_actions_default.rs turns both off once for existing users too (marker `delayed-actions-default-migrated`), so someone who turns one back on keeps it. Off hides every offer of it: the session menu rows and hover button, the chat's and the terminal bar's More actions rows, the Delayed Send dialog's Close After Done switch, the hotkey and its Settings > Hotkeys and Quick Access rows, the hover strip's Settings option, the new-chat tip, the CLI help lines, and the phone's (through `builtInFeaturesOff`). gxserver refuses a new delayed send or a new Close After Done while it is off (server/src/delayed_actions_feature.rs), with this entry's title in the message. What is already scheduled or armed still runs, and its countdown and its Cancel stay on the card, so nothing the user asked for is lost or left without a way to stop it.
+    // SEE-ALSO: packages/gx-core/src/sidebar_view/inputs.rs (`delayed_send_enabled`, `close_after_done_enabled`), apps/desktop/src/app/delayed_actions.rs, apps/mobile/app/src/sessions/delayedActionsSwitch.ts.
+    J::Obj(&[
+        ("description", J::Str("Write a message now and have it sent later: after a delay, at a time, or when an agent finishes. Messages already scheduled still go out while this is off.")),
+        ("category", J::Str("features")),
+        ("id", J::Str("delayedSend")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("delayedSendEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Delayed Send")),
+        ("hotkeys", J::Arr(&[J::Str("delayedSend")])),
+    ]),
+    J::Obj(&[
+        ("description", J::Str("Close a session on its own a few minutes after its agent finishes, so finished work clears itself out of the sidebar. A session already set to close still closes while this is off.")),
+        ("category", J::Str("features")),
+        ("id", J::Str("closeAfterDone")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("closeAfterDoneEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Close After Done")),
+        ("hotkeys", J::Arr(&[J::Str("closeAfterDone")])),
+    ]),
     // CDXC:SessionChat 2026-11-22 DECISION:
     // User, of the row of pills under the chat box (the status line, which old users saw as three empty grey placeholder pills): "i dont wanna see this anymore". It becomes opt-in: a built-in extension, Chat Status Line, off by default under a key that enables (`chatStatusLineEnabled`), so a settings file from before it, which has no such key, reads off and existing users lose the line too. Off, no line and no room for one under the chat box, in the desktop and Ghostex in a browser; on, the line shows the details pinned to it as before. The pinned details are kept either way.
     // SEE-ALSO: apps/desktop/src/app/gx_chat/boot.rs (`ChatSettings::status_line`, the desktop's and the browser's switch), packages/gx-chat-core/src/menus/context/document.rs (`statusLineOff`), apps/desktop/src/app/native_chat/context_meter.rs (the line).
@@ -346,6 +386,19 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Chat Status Line")),
+    ]),
+    // CDXC:CatchMeUp 2026-11-27 DECISION:
+    // User, of the Catch Me Up button's row on Settings > Chat: "move it to extensions", and to people who already turned it on (Q5228): "Keep it on". Catch Me Up is a built-in extension card (Built-in tab and Staff picks) whose switch is the same `chatCatchMeUp` key the Chat row wrote, so nothing is migrated and anyone who had it on keeps it on; the row leaves Settings > Chat. Off by default, as since it shipped (data/defaults.rs). gxserver still tells the phone through the chat read's `catchUp`, so the phone follows the same switch.
+    // SEE-ALSO: server/src/session_chat_catch_up.rs (the summary and `catchUp`), packages/gx-chat-core/src/composer/catch_up.rs (the button).
+    J::Obj(&[
+        ("description", J::Str("A button at the top right of the empty chat box that sums up where the session stands: what needs you, what is done, in progress or untested.")),
+        ("category", J::Str("features")),
+        ("id", J::Str("catchMeUp")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("chatCatchMeUp")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Catch Me Up")),
     ]),
     // CDXC:GhostexApps 2026-11-25 DECISION:
     // User: "this whole thing needs to be an extension called Ghostex Apps, disabled by default. put beta tag on its card in settings under extensions." Agents build HTML apps (dashboards, trackers, presentations) with `ghostex app show`, which open like Live pages and can be installed as their own small app. A whole-feature entry with a key that enables (`ghostexAppsEnabled`, default false), so a settings file from before it reads off. Off, nothing of it shows anywhere: no menu rows, no Settings page, no agent instructions, no CLI help beyond a one-line hint, and gxserver refuses its routes. Installed apps and their data are kept while it is off.
@@ -425,6 +478,8 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("Connectors")),
         ("settingsPages", J::Arr(&[J::Str("connectors")])),
+        // CDXC:Extensions 2026-11-27 DECISION: User, adding Connectors to Staff picks (Q5223): "it's working great, let's add it to staff picks just put beta pill on it".
+        ("badge", J::Str("Beta")),
     ]),
     J::Obj(&[
         ("description", J::Str("Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links.")),

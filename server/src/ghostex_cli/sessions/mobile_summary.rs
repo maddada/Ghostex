@@ -288,6 +288,13 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                         if crate::chief::presents_as_home(project) {
                             project_map.insert("isHome".to_string(), json!(true));
                         }
+                        // The No project project (server/src/no_project/project.rs): additive, so an
+                        // older phone lists it as a plain project named "No project".
+                        if project.get("isNoProject").and_then(Value::as_bool) == Some(true)
+                            || crate::no_project::is_no_project_project(project)
+                        {
+                            project_map.insert("isNoProject".to_string(), json!(true));
+                        }
                         // A GBot's project: its look while GBots are on, and always the mark that keeps it out of the projects list (server/src/gbots/presentation.rs).
                         insert_present(&mut project_map, "gbotsBot", project.get("gbotsBot"));
                         insert_present(
@@ -903,6 +910,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "chiefEarlier", &[s("chiefEarlier")]);
     // The same trap for the Native <-> Terminal-based switch flag (cli_session.rs).
     insert_js(&mut map, "switchingHostMode", &[s("switchingHostMode")]);
+    // The same trap for the Native chat flag (cli_session.rs).
+    insert_js(&mut map, "nonCliMode", &[s("nonCliMode")]);
     // The same trap for a GBot chat's bot and opener (server/src/gbots/presentation.rs).
     insert_js(&mut map, "gbotsChat", &[s("gbotsChat")]);
     insert_js(
@@ -930,6 +939,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     // on other computers, which the phone's Unified list nests under it (cli_session.rs), each named
     // by the `globalRef` its own computer gives it, so that computer's summary carries it too.
     insert_js(&mut map, "globalRef", &[s("globalRef")]);
+    // A moved session's old refs, which the CLI's selector still matches (no_project/moved_refs.rs).
+    insert_js(&mut map, "previousGlobalRefs", &[s("previousGlobalRefs")]);
     insert_js(
         &mut map,
         "coordinatorRemoteThreads",

@@ -357,9 +357,21 @@ pub struct RowWorktree {
     pub name: String,
     /// Its branch; empty when the daemon has none.
     pub branch: String,
+    /// The repos in it when it holds several (a session folder), each on `branch`.
+    pub repos: Vec<String>,
 }
 
 impl RowWorktree {
+    /// The row's branch line: the label, then the repos of a session folder
+    /// (`add-order-refunds · api, web`).
+    pub fn line(&self) -> String {
+        if self.repos.is_empty() {
+            self.label().to_string()
+        } else {
+            format!("{} · {}", self.label(), self.repos.join(", "))
+        }
+    }
+
     /// What the row draws: the branch, else the folder's name.
     pub fn label(&self) -> &str {
         if self.branch.is_empty() {
@@ -389,6 +401,9 @@ pub struct ProjectContextView {
     pub discovered_icon_data_url: Option<String>,
     pub diff_stats: ProjectDiffStats,
     pub worktree: Option<WorktreeView>,
+    /// The names of the repos the project's folder covers when it covers several (a folder of
+    /// repos, a `.code-workspace`, a repo with submodules); empty for a single repo.
+    pub repos: Vec<String>,
     /// The project's git origin, when the daemon has probed one. Absent and an explicit `null`
     /// read the same here, because the one reader (the project menu's Copy Remote URL) tests it
     /// for truthiness.
@@ -423,6 +438,8 @@ pub struct ProjectContextView {
     pub work_tracker_github: bool,
     /// The home project: its header is Main Hub's row (`SidebarView::home_headers`).
     pub is_home: bool,
+    /// The No project project (server/src/no_project/): every chat without a project.
+    pub is_no_project: bool,
     /// The GBot whose folder this project is: the group is drawn as that bot's row in Main Hub's
     /// GBots section (`SidebarView::gbots`), never as a project.
     pub gbot: Option<ghostex_gx_protocol::presentation::PresentationGbotsBot>,
@@ -917,6 +934,10 @@ pub struct SessionRow {
     pub session_kind: Option<String>,
     /// The sidebar's own lifecycle vocabulary: `running`, `sleeping`, `error`, `done`.
     pub lifecycle_state: String,
+    /// A Native chat (gxserver's `nonCliMode`). Ghostex stops its idle agent by itself
+    /// (server/src/session_native_release.rs), so its row offers no Sleep or Wake, bulk sleeps
+    /// pass it by, and it never looks asleep even while `lifecycle_state` says `sleeping`.
+    pub is_native_chat: bool,
     /// Pinned by the user, or this is a computer's Chief of Staff, which is always pinned
     /// (`is_chief`).
     pub is_pinned: bool,

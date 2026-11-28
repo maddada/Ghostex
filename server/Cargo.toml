@@ -8,7 +8,7 @@ build = "build.rs"
 anyhow = "1"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 axum = { version = "0.8", features = ["ws"] }
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 crossterm = "0.29"
@@ -36,21 +36,20 @@ ghostex-gx-chat-core = { path = "../packages/gx-chat-core" }
 # `ghostex visual check` draws a chat ```visual block with the same layout crate the chat
 # clients use, and paints it to a PNG with resvg (the renderer the desktop's diagrams use).
 ghostex-gx-visual = { path = "../packages/gx-visual" }
-resvg = { version = "0.46.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 # CDXC:WorkMode 2026-10-28 WHY:
 # A command ticket source's SVG icon is parsed with the XML reader resvg already compiles in and
 # rebuilt from an allowlist (work_mode/command/icon.rs). Keep it at usvg's version.
 roxmltree = "0.21.2"
 # PNG encoding for the check's picture (tiny-skia's `png-format`, on by default).
-tiny-skia = "0.11"
+tiny-skia = "0.12"
 ghostex-agent-sync = { path = "../packages/agent-sync" }
 # The live subscription to a Work workspace's team Convex project (crate::team_sync). rustls, not the
 # default vendored OpenSSL, so it reuses the TLS stack the server already ships.
 convex = { version = "0.10.4", default-features = false, features = ["rustls-tls-webpki-roots"] }
-# The voice agent's provider sockets (xAI Grok Voice, OpenAI Realtime, xAI speech-to-text): the same
-# tokio-tungstenite build axum's WebSocket support compiles in (0.29; convex pins 0.28) and convex's
-# rustls stack, so no new socket or TLS code ships. `tungstenite` below is that same 0.29 build.
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+# The voice agent's provider sockets use the same WebSocket stack as the Ghostex client crates.
+# Axum 0.8.9 and Convex 0.10.4 still bring their own versions (0.29 and 0.28).
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 libc = "0.2"
 markdown = "1"
 md-5 = "0.11"
@@ -61,7 +60,7 @@ rand = "0.10"
 ring = "0.17"
 # CDXC:Security 2026-11-16 WHY: `ghostex computer-code` asks Touch ID, Windows Hello or the system (polkit) password before it approves a device with y, when Settings > Security > "Require Touch ID or your password to approve" is on: the same presence prompt the app uses (packages/owner-keys). Only its `confirm_presence` is called here; the key store code comes with it.
 ghostex-owner-keys = { path = "../packages/owner-keys" }
-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 ureq = { version = "3.5", features = ["json"] }
 # CDXC:Sharing 2026-11-24 DECISION:
 # User chose OpenTunnel as the default built-in tunnel provider, embedded as the Rust library crate
@@ -70,7 +69,7 @@ opentunnel = "0.6.2"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # `fallible_uint`: rusqlite 0.38 moved the u64 column reads and writes (session counts, the scan cache) behind it.
-# CDXC:Deps 2026-11-21 DECISION: SQLite is compiled in (`bundled`) on every platform, macOS included. This replaces the CDXC:Release 2026-10-23 decision to link macOS's own /usr/lib/libsqlite3.dylib, which saved about 1.2 MB of DMG. rusqlite 0.41 and later (the fix for RUSTSEC-2026-0459, a SQLite page-cache bug) call `sqlite3_set_clientdata`, which needs SQLite 3.44, newer than any SQLite macOS ships (3.39 on macOS 13, 3.43.2 on macOS 15, checked in the 24A335 dyld shared cache). The user chose a compiled-in SQLite over staying on the vulnerable rusqlite 0.40. User 2026-11-22 (Q4463): ship the SQLite fix but keep macOS 14, so the macOS minimum does not change with it; a compiled-in SQLite needs no newer macOS.
+# CDXC:Deps 2026-11-27 DECISION: SQLite is compiled in (`bundled`) on every platform, macOS included. This replaces the CDXC:Release 2026-10-23 decision to link macOS's own /usr/lib/libsqlite3.dylib, which saved about 1.2 MB of DMG. rusqlite 0.41 and later (the fix for RUSTSEC-2026-0459, a SQLite page-cache bug) call `sqlite3_set_clientdata`, which needs SQLite 3.44, newer than any SQLite macOS ships (3.39 on macOS 13, 3.43.2 on macOS 15, checked in the 24A335 dyld shared cache). The user chose a compiled-in SQLite over staying on the vulnerable rusqlite 0.40. User: "forget about macos 13 and 14 we dont support those. 15 minimum is fine with me". This replaces Q4463. Ghostex requires macOS 15.0.
 # SEE-ALSO: apps/desktop/Cargo.toml, packages/find/Cargo.toml, packages/project-docs/Cargo.toml, packages/client-storage-native/Cargo.toml.
 rusqlite = { version = "0.43", features = ["fallible_uint", "hooks", "bundled"] }
 # Codex compresses week-old rollouts to `.jsonl.zst` (crate::codex_rollout_archive); decode only, pure Rust.
@@ -85,6 +84,8 @@ tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-threa
 toml_edit = "0.25"
 tower = "0.5"
 unicode-width = "0.2"
+# Chat search folds accents and case the way its index does (chat_search/query.rs).
+unicode-normalization = "0.1"
 url = "2"
 vt100 = "0.18"
 uuid = { version = "1", features = ["v4"] }
@@ -92,7 +93,7 @@ zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
 # CDXC:Automations 2026-11-08 WHY:
 # A daily, weekly or cron automation runs at its wall time in the schedule's own zone (`local` or an IANA name the desktop writes), so gxserver reads the system tz database through jiff to resolve the zone and its DST gaps and folds (automations/schedule_zone.rs). chrono alone knows only UTC and this computer's zone.
-jiff = "0.2.38"
+jiff = "1.0.3"
 
 [target.'cfg(windows)'.dependencies]
 ghostex-editor-client = { path = "../packages/editor-client" }

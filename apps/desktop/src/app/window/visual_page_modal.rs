@@ -102,8 +102,8 @@ pub(crate) enum VisualPageModalCommand {
     },
     /// Closes the window and opens the page in the reader's browser.
     OpenInBrowser { url: String },
-    /// Downloads the page's exported file in the reader's browser and keeps the window open
-    /// (server/src/visual_pages/exported.rs).
+    /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
+    /// (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), and keeps the window open.
     ExportPage { url: String },
     /// A link the page opened (a new window or `target=_blank`), for the app to route by the
     /// machine the page came from.
@@ -144,6 +144,9 @@ pub(crate) struct GpuiVisualPageModalWindow {
     source_session: Option<TerminalSessionId>,
     /// gxserver says a question on the page has no answer yet (`source.rs`).
     questions_left: bool,
+    /// Whether gxserver last said the page was answered (`answered`, from 2026-11-26 on), so a
+    /// hidden page answered on another device closes (`source.rs` `note_answered`).
+    page_answered: Option<bool>,
     /// How many of the page's questions are answered, and how many it asks (`source.rs`).
     question_counts: Option<(u64, u64)>,
     /// The window is put aside (`set_hidden`).
@@ -280,6 +283,7 @@ impl GpuiVisualPageModalWindow {
             key,
             source_session,
             questions_left: false,
+            page_answered: None,
             question_counts: None,
             hidden: false,
             keep_open: keep_open(),
@@ -812,8 +816,9 @@ impl GpuiVisualPageModalWindow {
                 (this.host)(VisualPageModalCommand::Hide, cx)
             }),
         );
-        // The Keep open pin sits beyond the ⋯ menu (CDXC:SessionChat 2026-11-26 DECISION on
-        // `keep_open`): filled and in the page's ink while it is on, as the mockup's pin is.
+        // CDXC:SessionChat 2026-11-26 DECISION:
+        // User: "in live page swap pin with 3 dots button pls". The Keep open pin sits beside Hide and the ⋯ button beyond it: ⋯, pin, Hide, × in the right corner, and the mirror of that in the left corner (×, Hide, pin, ⋯). Supersedes the pin beyond the ⋯ button, as it was first built for #778.
+        // The pin is filled and in the page's ink while it is on, as the mockup's pin is.
         let (pin_icon, pin_label, pin_glass) = if self.keep_open {
             (
                 ICON_PIN_ON,
@@ -832,8 +837,9 @@ impl GpuiVisualPageModalWindow {
                 this.toggle_keep_open(cx);
             }),
         );
-        // The ⋯ menu (Export page, Import answers, Open in browser) sits beside Hide and Close
-        // (CDXC:SessionChat 2026-11-13 DECISION in more_menu.rs); its button's bounds place the menu.
+        // The ⋯ menu (Export page, Import answers, Open in browser) is one button among these
+        // controls (CDXC:SessionChat 2026-11-13 DECISION in more_menu.rs), beyond the pin; its
+        // button's bounds place the menu.
         let more_bounds = self.more_button.clone();
         let more = control_button("visual-page-more", ICON_MORE, "More", glass)
             .relative()
@@ -856,8 +862,8 @@ impl GpuiVisualPageModalWindow {
                         .gap(px(6.0))
                         .child(close)
                         .child(hide)
-                        .child(more)
-                        .child(pin),
+                        .child(pin)
+                        .child(more),
                 ),
                 None,
             )
@@ -867,8 +873,8 @@ impl GpuiVisualPageModalWindow {
                 Some(
                     h_flex()
                         .gap(px(6.0))
-                        .child(pin)
                         .child(more)
+                        .child(pin)
                         .child(hide)
                         .child(close),
                 ),

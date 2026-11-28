@@ -10,7 +10,7 @@ use std::{
 const GHOSTTYKIT_HEADER: &str =
     "../../.dependencies/ghostty/macos/GhosttyKit.xcframework/macos-arm64_x86_64/Headers/ghostty.h";
 const GHOSTTYKIT_ARCHIVE: &str = "../../.dependencies/ghostty/macos/GhosttyKit.xcframework/macos-arm64_x86_64/ghostty-internal.a";
-const GPUI_MACOS_DEPLOYMENT_TARGET_FLAG: &str = "-mmacosx-version-min=13.0";
+const GPUI_MACOS_DEPLOYMENT_TARGET_FLAG: &str = "-mmacosx-version-min=15.0";
 const LIBGHOSTTY_VT_BUILD_SCRIPT: &str = "scripts/build-libghostty-vt.sh";
 const WINDOWS_APP_ICON_SOURCE: &str = "resources/AppIcon.appiconset/icon_512x512.png";
 const WINDOWS_APP_ICON_SIZES: [u32; 5] = [16, 32, 64, 128, 256];
@@ -565,10 +565,7 @@ fn ghostty_app_version(ghostty_dir: &Path) -> String {
 }
 
 fn gpui_macos_objc_build() -> cc::Build {
-    /*
-    CDXC:GhostexCapture 2026-09-30 WHY:
-    GPUI Objective-C shims must compile against Ghostex's supported macOS 13.0 deployment target, matching the native Xcode project and GPUI package metadata. Do not inherit the current host OS as the minimum target: newer SDKs mark the WindowServer capture API Ghostex Capture uses (`CGWindowListCreateImage` in GpuiGhostexCapture.m) unavailable for future deployment targets.
-    */
+    // Match the bundle's LSMinimumSystemVersion even when building on a newer host.
     let mut build = cc::Build::new();
     build
         .flag("-fobjc-arc")
@@ -1237,6 +1234,7 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=QuartzCore");
     println!("cargo:rustc-link-lib=framework=CoreText");
     println!("cargo:rustc-link-lib=framework=CoreGraphics");
+    println!("cargo:rustc-link-lib=framework=ScreenCaptureKit");
     println!("cargo:rustc-link-lib=framework=CoreFoundation");
     println!("cargo:rustc-link-lib=framework=Security");
     println!("cargo:rustc-link-lib=framework=ApplicationServices");

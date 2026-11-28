@@ -55,7 +55,7 @@ path = "src/bin/native_docs_demo.rs"
 
 [dependencies]
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23"
 chrono = "0.4.45"
 # CDXC:CefRuntime 2026-10-25 WHY: keep the cef-rs gitlink at 154.3.0+154.0.32 or newer (every CEF 156 build qualifies: its 8078 branch carries the fix as e048aa005). Earlier CEF 154 builds (chromiumembedded/cef#4285, fixed by 4f8a5688b) CHECK-crash in TabStripModel::IsTabSelected whenever Chromium opens a new tab its own way, a DevTools Target.createTarget or the "+" button in a Chromium-drawn tab strip, and the whole app quits (GitHub #302).
 cef = { path = "../../.dependencies/cef-rs/cef", default-features = false }
@@ -78,7 +78,7 @@ ghostex-docs = { path = "../../packages/project-docs" }
 zorite-editor = { path = "../../.dependencies/zorite/zorite-editor" }
 ratex-gpui = { path = "../../.dependencies/zorite/ratex-gpui" }
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
-resvg = { version = "0.46.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 similar = "3"
 gpui = { git = "https://github.com/zed-industries/zed" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
@@ -102,7 +102,7 @@ backtrace = { version = "0.3", optional = true }
 log = "0.4"
 portable-pty = "0.9"
 # CDXC:RemotePairing 2026-09-15: the native Remote Setup dialog draws the Android install QR code itself (src/app/window/remote_setup_modal.rs); no image or svg render features, the modules are painted as gpui squares.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 percent-encoding = "2"
 raw-window-handle = "0.6"
 regex = "1"
@@ -145,8 +145,8 @@ instant = "0.1"
 rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-mp3"] }
 # CDXC:VoiceMode 2026-10-20 WHY: the voice conversation and Dictate on Windows and Linux (app/voice_agent/audio_cpal.rs) capture and play through the same cpal 0.18 rodio sits on, and cancel the agent's echo with Sonora, a pure-Rust port of WebRTC's audio processing (AEC3, noise suppression; BSD-3-Clause, about 0.5 MB, plain cargo build on every target). The system cancellers were rejected: Windows' communications mode depends on the driver, PipeWire's echo-cancel module needs the user to load it, and the C++ WebRTC builds need meson or a prebuilt download. Sonora is young, so it is pinned exactly; bump it on purpose and re-run the voice audio lab (docs/2026-10-20/voice-mode/windows-linux-phase1.md).
 cpal = "0.18"
-sonora = "=0.2.0"
-sonora-common-audio = "=0.2.0"
+sonora = "=0.3.0"
+sonora-common-audio = "=0.3.0"
 
 # CDXC:Memory 2026-11-10 WHY: the app's Rust heap on macOS (src/heap_counter.rs). CEF installs
 # PartitionAlloc as the process malloc, where the running app held 1.2 to 1.9 GB against about
@@ -161,7 +161,7 @@ mimalloc = { version = "0.1", default-features = false }
 plist = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", features = ["xinput", "shape"] }
+x11rb = { version = "0.14", features = ["xinput", "shape"] }
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 
 # CDXC:CefRuntime 2026-07-04: the Windows CEF adapter (src/cef/windows.rs)
@@ -173,7 +173,7 @@ ghostex-editor-client = { path = "../../packages/editor-client" }
 liblzma = { version = "0.4", default-features = false, features = ["static", "parallel"] }
 # The same zip version Velopack reads its Setup.exe package with (ghostex_windows_installer_pack.rs stores that package uncompressed).
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
-sysinfo = "0.39"
+sysinfo = "0.40"
 velopack = { version = "1.2.0", features = ["public-utils"] }
 # CDXC:Onboarding 2026-10-01 WHY: WebView2 for the first-run intro video only (window/onboarding/intro_web_view.rs; macOS uses its own WKWebView shim). The version the GhostexEditor helper already ships (apps/editor/desktop); without default features it pulls no GTK or X11 crates.
 wry = { version = "0.57", default-features = false }

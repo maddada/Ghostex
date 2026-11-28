@@ -14,7 +14,10 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, di
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-/// How often a sign-in in the browser is asked about while it runs.
+/// How often a sign-in in the browser is asked about while it runs. gxserver answers these from
+/// its last reading for Antigravity, whose status read asks Google (`agy models`): it runs agy
+/// only once the login exits, on Check again, and from its own watcher, which backs off to every
+/// 30 s (server/src/agent_sign_in.rs `reading`).
 const SIGN_IN_POLL: Duration = Duration::from_secs(2);
 
 /// What the panel knows about the chosen agent's sign-in.
@@ -29,6 +32,9 @@ pub(crate) struct SignInState {
     pub(crate) signing_in: bool,
     pub(crate) url: Option<String>,
     pub(crate) failed: bool,
+    /// The CLI is too old for Ghostex: what to update it to (gxserver's `needsUpdate`, an
+    /// Antigravity CLI older than 1.5.1). Shown instead of a sign-in.
+    pub(crate) needs_update: Option<String>,
     pub(crate) next_poll: Option<Instant>,
 }
 
@@ -115,10 +121,15 @@ impl GpuiOnboardingWindow {
                 if state.signed_in == Some(true) {
                     state.failed = false;
                 }
+                state.needs_update = answer
+                    .get("needsUpdate")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
             }
             None => {
                 state.signed_in = None;
                 state.signing_in = false;
+                state.needs_update = None;
             }
         }
         state.next_poll = state.signing_in.then(|| Instant::now() + SIGN_IN_POLL);
@@ -140,6 +151,15 @@ impl GpuiOnboardingWindow {
     #[allow(dead_code)]
     pub(crate) fn preview_start_sign_in(&mut self, cx: &mut Context<Self>) {
         self.start_sign_in(cx);
+    }
+
+    /// Check again: gxserver reads the CLI now instead of answering from its last reading.
+    fn check_sign_in_again(&mut self, cx: &mut Context<Self>) {
+        let agent_id = self.sign_in.agent_id.clone();
+        if !agent_id.is_empty() {
+            self.ask_sign_in(agent_id, "check", cx);
+            cx.notify();
+        }
     }
 
     fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
@@ -173,7 +193,25 @@ impl GpuiOnboardingWindow {
                 format!("Checking that {name} is signed in…"),
                 Vec::new(),
             ),
-            Some((_, name)) if state.signing_in => {
+            // CDXC:AgentProviders 2026-11-27: an Antigravity CLI older than 1.5.1 gets the update
+            // instruction a Native chat shows, not a sign-in that would end on the same refusal.
+            Some(_) if state.needs_update.is_some() => (
+                icon(s, "x", 18.0, 1.6, hex(0xffc46b)).into_any_element(),
+                state.needs_update.clone().unwrap_or_default(),
+                vec![
+                    self.control(
+                        s,
+                        ghost(s, "sign-in-recheck", "Check again", 14.5, false),
+                        "sign-in-recheck",
+                        interact::Ring::new(0.0, 0.0),
+                        interact::Keys::EnterSpace,
+                        cx,
+                        |this, _, cx| this.check_sign_in_again(cx),
+                    )
+                    .into_any_element(),
+                ],
+            ),
+            Some((agent_id, name)) if state.signing_in => {
                 let mut actions = Vec::new();
                 if let Some(url) = state.url.clone() {
                     actions.push(
@@ -187,6 +225,22 @@ impl GpuiOnboardingWindow {
                             move |this, _, cx| {
                                 this.send(OnboardingCommand::OpenExternalUrl(url.clone()), cx)
                             },
+                        )
+                        .into_any_element(),
+                    );
+                }
+                // Antigravity's sign-in is checked every 30 s at most (gxserver), so the user who
+                // finished in the browser can ask now.
+                if agent_id == "antigravity" {
+                    actions.push(
+                        self.control(
+                            s,
+                            ghost(s, "sign-in-recheck", "Check again", 14.5, false),
+                            "sign-in-recheck",
+                            interact::Ring::new(0.0, 0.0),
+                            interact::Keys::EnterSpace,
+                            cx,
+                            |this, _, cx| this.check_sign_in_again(cx),
                         )
                         .into_any_element(),
                     );

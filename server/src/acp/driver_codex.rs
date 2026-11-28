@@ -23,15 +23,41 @@ use super::approval::{
     PermissionDecision,
 };
 use super::host::{
-    append_bounded, exec_interactive_cli, now_iso_rfc3339, now_ms, GxserverEndpoint, HostArgs,
-    PendingPermission, SpoolWriter, TerminationSignalGuard, LIVE_STREAM_MAX_CHARS,
-    POLL_RETRY_DELAY,
+    append_bounded, end_live_segment, exec_interactive_cli, now_iso_rfc3339, now_ms,
+    GxserverEndpoint, HostArgs, PendingPermission, SpoolWriter, TerminationSignalGuard,
+    LIVE_STREAM_MAX_CHARS, POLL_RETRY_DELAY,
 };
 use super::spec::{
     build_acp_server_argv, is_allowed_connector_env_key, transcript_path_for_session, AcpAgentSpec,
 };
 
 const CODEX_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Why Codex did not start, for the failed-start card and the log: what Codex printed on stderr
+/// first (so the log's first line is Codex's own words), then whether it exited or why
+/// `initialize` failed.
+///
+/// CDXC:AgentProviders 2026-11-27 WHY:
+/// GitHub #782: a Codex Native chat that could not start reported only "Codex RPC `initialize`
+/// timed out", because a Codex that exits at once leaves `initialize` waiting out its 30 seconds;
+/// what Codex itself printed (its config error, a missing library, a refused flag) went only to
+/// the host's spool. The card and the `piChatChannel.startupError` log line now carry it.
+fn startup_failure_message(
+    init_error: &str,
+    exited: Option<std::process::ExitStatus>,
+    stderr_head: &str,
+) -> String {
+    let lead = match exited {
+        Some(status) => format!("Codex app-server stopped before it started ({status})"),
+        None => format!("Codex app-server initialize failed: {init_error}"),
+    };
+    let said = stderr_head.trim();
+    if said.is_empty() {
+        lead
+    } else {
+        format!("{said}\n{lead}")
+    }
+}
 
 #[path = "driver_codex_rewind.rs"]
 mod rewind;
@@ -114,7 +140,10 @@ impl CodexTransport {
                     Ok(resp.get("result").cloned().unwrap_or(Value::Null))
                 }
             }
-            Err(_) => {
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(format!(
+                "Codex app-server exited before answering `{method}`."
+            )),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.pending
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
@@ -182,6 +211,8 @@ struct PendingCodexRequest {
     summary: String,
     tool_use_id: Option<String>,
     reason: Option<String>,
+    /// The Codex thread that asked (the lead's or a sub-agent's), from `params.threadId`.
+    thread_id: Option<String>,
 }
 
 impl PendingCodexRequest {
@@ -293,6 +324,57 @@ fn codex_error_info_code(info: Option<&Value>) -> Option<String> {
     }
 }
 
+/// The text of a Codex `TurnError` (`message`, then `additionalDetails` when Codex gave any).
+fn codex_error_text(err: &Value) -> Option<String> {
+    let msg = err
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| !m.is_empty())?;
+    match err
+        .get("additionalDetails")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && !msg.contains(*d))
+    {
+        Some(details) => Some(format!("{msg}\n{details}")),
+        None => Some(msg.to_string()),
+    }
+}
+
+/// Codex's refusal to resume or fork an archived thread ("session <id> is archived", or its
+/// advice to run `codex unarchive`).
+fn codex_thread_is_archived_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("codex unarchive") {
+        return true;
+    }
+    lower.match_indices("session ").any(|(at, word)| {
+        let mut words = lower[at + word.len()..].split_whitespace();
+        words.next().is_some()
+            && words.next() == Some("is")
+            && words
+                .next()
+                .is_some_and(|w| w.trim_end_matches(|c: char| !c.is_alphanumeric()) == "archived")
+    })
+}
+
+/// Takes the pending requests the lead's turn leaves orphaned when it completes: its own and
+/// those with no thread. A sub-agent's request stays: that thread can outlive the lead's turn.
+fn take_own_thread_requests(s: &mut CodexState) -> Vec<PendingCodexRequest> {
+    let own = s.thread_id.clone();
+    let (mine, others): (VecDeque<_>, VecDeque<_>) = s
+        .pending_requests
+        .drain(..)
+        .partition(|req| req.thread_id.is_none() || own.is_none() || req.thread_id == own);
+    s.pending_requests = others;
+    mine.into_iter().collect()
+}
+
+/// How long Codex may keep retrying one turn (`error { willRetry: true }` with no progress in
+/// between) before Ghostex ends the turn with the last retry's error.
+const CODEX_RETRY_BUDGET: Duration = Duration::from_secs(10 * 60);
+
 fn codex_model_is_available(available_models: &Value, requested: &str) -> bool {
     let Some(arr) = available_models.as_array() else {
         return true;
@@ -370,6 +452,10 @@ struct CodexState {
     last_error: Option<(Option<String>, String)>,
     compacting: bool,
     compacting_started_at: Option<String>,
+    /// When Codex began its current run of `error { willRetry: true }` notices (reconnects,
+    /// overloaded or 5xx retries), and the last such message. Cleared by any sign of progress.
+    retry_started_at: Option<Instant>,
+    retry_message: Option<String>,
     approval_level: AcpApprovalLevel,
     use_cli_default: bool,
     read_only: bool,
@@ -431,6 +517,8 @@ impl CodexState {
             last_error: None,
             compacting: false,
             compacting_started_at: None,
+            retry_started_at: None,
+            retry_message: None,
             approval_level,
             use_cli_default,
             read_only,
@@ -463,6 +551,8 @@ impl CodexState {
     }
 
     fn clear_live_turn_output(&mut self) {
+        self.retry_started_at = None;
+        self.retry_message = None;
         self.live_stream_text.clear();
         self.live_stream_started_at = None;
         self.live_thought_text.clear();
@@ -869,14 +959,18 @@ fn spawn_and_init_codex(
     let transport = Arc::new(CodexTransport::new(stdin, &cfg.spool_session_id));
     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = Some(transport.clone());
 
+    // The first lines Codex prints on stderr, kept for a start that fails before `initialize`.
+    let stderr_head: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     if let Some(stderr) = stderr {
         let t_err = transport.clone();
+        let head = stderr_head.clone();
         thread::spawn(move || {
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {
                 let trimmed = line.trim();
                 if !trimmed.is_empty() {
                     t_err.spool_event(&json!({ "stderr": trimmed }));
+                    super::startup_error::record_stderr_head_line(&head, trimmed);
                 }
             }
         });
@@ -895,7 +989,13 @@ fn spawn_and_init_codex(
         "initialize",
         json!({
             "clientInfo": crate::acp::client_info(),
-            "capabilities": { "experimentalApi": true },
+            "capabilities": {
+                "experimentalApi": true,
+                // Nothing reads the whole-turn diff Codex re-sends after every file change; it
+                // only grew the spool. Output deltas stay on: they keep `lastEventAtMs` fresh
+                // through long commands.
+                "optOutNotificationMethods": ["turn/diff/updated"],
+            },
         }),
         CODEX_RPC_TIMEOUT,
     ) {
@@ -905,8 +1005,10 @@ fn spawn_and_init_codex(
         process_gen.fetch_add(1, Ordering::AcqRel);
         *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
         state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+        let exited = child.try_wait().ok().flatten();
         stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
-        return Err(format!("Codex app-server initialize failed: {err}"));
+        let said = super::startup_error::stderr_head_text(&stderr_head);
+        return Err(startup_failure_message(&err, exited, &said));
     }
     let _ = transport.notify("initialized", json!({}));
 
@@ -917,8 +1019,33 @@ fn spawn_and_init_codex(
         .as_array()
         .is_none_or(Vec::is_empty);
     if need_models {
-        if let Ok(list) = transport.call("model/list", json!({}), CODEX_RPC_TIMEOUT) {
-            if let Some(data) = list.get("data").and_then(Value::as_array) {
+        // `model/list` is paged: follow `nextCursor` (bounded) so models past the first page
+        // reach the picker.
+        let mut pages: Vec<Value> = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..10 {
+            let params = match cursor.as_deref() {
+                Some(c) => json!({ "cursor": c }),
+                None => json!({}),
+            };
+            let Ok(page) = transport.call("model/list", params, CODEX_RPC_TIMEOUT) else {
+                break;
+            };
+            if let Some(data) = page.get("data").and_then(Value::as_array) {
+                pages.extend(data.iter().cloned());
+            }
+            cursor = page
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .filter(|c| !c.is_empty())
+                .map(str::to_string);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        if !pages.is_empty() {
+            let data = &pages;
+            {
                 use ghostex_gx_chat_core::menus::catalog::{
                     is_placeholder_model_label, is_placeholder_model_value,
                 };
@@ -1065,6 +1192,9 @@ fn spawn_and_init_codex(
         let mut req_params = Map::new();
         req_params.insert("threadId".to_string(), json!(resume_id));
         req_params.insert("cwd".to_string(), json!(cfg.cwd));
+        // We never read `thread.turns` from this reply (the transcript comes from the rollout
+        // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
+        req_params.insert("excludeTurns".to_string(), json!(true));
         if !keep_cli_default {
             req_params.insert("approvalPolicy".to_string(), init_approval.clone());
             req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
@@ -1077,7 +1207,24 @@ fn spawn_and_init_codex(
         if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
             req_params.insert("developerInstructions".to_string(), json!(instr));
         }
-        match transport.call(method, Value::Object(req_params), CODEX_RPC_TIMEOUT) {
+        let req_params = Value::Object(req_params);
+        let first = match transport.call(method, req_params.clone(), CODEX_RPC_TIMEOUT) {
+            // A thread archived in Codex (`codex archive`, or the Codex app) refuses resume and
+            // fork until it is unarchived; the user asked to continue it, so unarchive and retry
+            // once.
+            Err(err) if codex_thread_is_archived_error(&err) => {
+                match transport.call(
+                    "thread/unarchive",
+                    json!({ "threadId": resume_id }),
+                    CODEX_RPC_TIMEOUT,
+                ) {
+                    Ok(_) => transport.call(method, req_params, CODEX_RPC_TIMEOUT),
+                    Err(_) => Err(err),
+                }
+            }
+            other => other,
+        };
+        match first {
             Ok(res) => Ok(res),
             Err(err) if !fork_session && err.to_ascii_lowercase().contains("no rollout found") => {
                 // Thread has never persisted a turn yet: start a fresh thread under the new profile.
@@ -1842,11 +1989,39 @@ fn spawn_codex_stdout_reader(
 
                     match method {
                         "item/commandExecution/requestApproval" => {
-                            let command = params
-                                .get("command")
+                            // A managed-network ask enforces the user's (or their admin's)
+                            // network allowlist: it asks even at Full access, never auto-accepted.
+                            let network_host = params
+                                .pointer("/networkApprovalContext/host")
                                 .and_then(Value::as_str)
-                                .unwrap_or("shell command")
-                                .to_string();
+                                .map(str::trim)
+                                .filter(|h| !h.is_empty());
+                            let network_ask = params
+                                .get("networkApprovalContext")
+                                .is_some_and(|v| !v.is_null())
+                                || params
+                                    .get("proposedNetworkPolicyAmendments")
+                                    .and_then(Value::as_array)
+                                    .is_some_and(|a| !a.is_empty());
+                            let command = match params.get("command").and_then(Value::as_str) {
+                                Some(c) if !c.trim().is_empty() => c.to_string(),
+                                _ if network_ask => match network_host {
+                                    Some(host) => {
+                                        let protocol = params
+                                            .pointer("/networkApprovalContext/protocol")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("network");
+                                        format!("Network access to {host} ({protocol})")
+                                    }
+                                    None => "Network access".to_string(),
+                                },
+                                _ if params.get("kind").and_then(Value::as_str)
+                                    == Some("writeStdin") =>
+                                {
+                                    "Input to a running command".to_string()
+                                }
+                                _ => "shell command".to_string(),
+                            };
                             let tool_use_id = params
                                 .get("itemId")
                                 .and_then(Value::as_str)
@@ -1862,13 +2037,14 @@ fn spawn_codex_stdout_reader(
                                     "rawInput": { "command": command },
                                 }
                             });
-                            let reason = match evaluate_permission(
-                                level,
-                                &synthetic,
-                                &allow_opts,
-                                &roots,
-                                &cwd,
-                            ) {
+                            let decision = if network_ask {
+                                PermissionDecision::AskUser {
+                                    reason: Some(super::CODEX_NETWORK_ASK_REASON.to_string()),
+                                }
+                            } else {
+                                evaluate_permission(level, &synthetic, &allow_opts, &roots, &cwd)
+                            };
+                            let reason = match decision {
                                 PermissionDecision::AutoApprove { .. } => {
                                     println!(
                                         "\r\n[Codex Native] Auto-approved ({}): Bash ({})",
@@ -1888,6 +2064,10 @@ fn spawn_codex_stdout_reader(
                                 summary: command,
                                 tool_use_id,
                                 reason,
+                                thread_id: params
+                                    .get("threadId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
                             };
                             let was_empty = {
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
@@ -1975,6 +2155,10 @@ fn spawn_codex_stdout_reader(
                                 summary,
                                 tool_use_id,
                                 reason,
+                                thread_id: params
+                                    .get("threadId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
                             };
                             let was_empty = {
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
@@ -2017,6 +2201,10 @@ fn spawn_codex_stdout_reader(
                                 summary,
                                 tool_use_id,
                                 reason: None,
+                                thread_id: params
+                                    .get("threadId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
                             };
                             let was_empty = {
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
@@ -2051,6 +2239,10 @@ fn spawn_codex_stdout_reader(
                                 summary,
                                 tool_use_id,
                                 reason: None,
+                                thread_id: params
+                                    .get("threadId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
                             };
                             let was_empty = {
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
@@ -2093,6 +2285,10 @@ fn spawn_codex_stdout_reader(
                                 summary,
                                 tool_use_id,
                                 reason: None,
+                                thread_id: params
+                                    .get("threadId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
                             };
                             let was_empty = {
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
@@ -2121,6 +2317,44 @@ fn spawn_codex_stdout_reader(
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let params = msg.get("params").unwrap_or(&Value::Null);
+                // Codex settled one of its requests itself (the turn moved on, the item was
+                // cancelled, another client answered): drop its card, for any thread, so a stale
+                // Allow cannot answer a request Codex no longer waits for.
+                if method == "serverRequest/resolved" {
+                    if let Some(request_id) = params.get("requestId") {
+                        let removed = {
+                            let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            let before = s.pending_requests.len();
+                            s.pending_requests.retain(|p| &p.rpc_id != request_id);
+                            s.pending_requests.len() != before
+                        };
+                        if removed {
+                            act_out.sync();
+                        }
+                    }
+                    return;
+                }
+                /*
+                CDXC:AgentProviders 2026-11-28 WHY:
+                GitHub #791: one `codex app-server` runs the lead thread and every sub-agent thread
+                it spawns, and sends each thread's turn, item, delta, token-usage and name
+                notifications on the same stream, told apart only by `threadId`. Read as the lead's,
+                three sub-agents' replies streamed into the parent's live message, spliced mid-word
+                on a long job; a child's `turn/started` also took over the lead's active turn id.
+                The lead keeps only its own thread's notifications. A sub-agent's text reaches the
+                chat through its own rollout (the Subagents card and viewer). Requests that need an
+                answer (a child's approval) were handled above and still surface.
+                */
+                if let Some(event_thread) = params.get("threadId").and_then(Value::as_str) {
+                    let own_thread = st_out
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .thread_id
+                        .clone();
+                    if own_thread.is_some_and(|own| own != event_thread) {
+                        return;
+                    }
+                }
                 match method {
                     "turn/started" => {
                         let tid = params
@@ -2159,12 +2393,7 @@ fn spawn_codex_stdout_reader(
                             .or_else(|| params.get("error"))
                             .filter(|v| !v.is_null())
                             .and_then(|err| {
-                                let msg = err
-                                    .get("message")
-                                    .and_then(Value::as_str)
-                                    .map(str::trim)
-                                    .filter(|m| !m.is_empty())
-                                    .map(str::to_string)?;
+                                let msg = codex_error_text(err)?;
                                 let code = codex_error_info_code(err.get("codexErrorInfo"));
                                 Some((code, msg))
                             });
@@ -2207,7 +2436,7 @@ fn spawn_codex_stdout_reader(
                                     s.active_turn_id = None;
                                     s.file_change_items.clear();
                                     s.clear_live_turn_output();
-                                    (false, s.pending_requests.drain(..).collect())
+                                    (false, take_own_thread_requests(&mut s))
                                 }
                             } else if s.awaiting_turn_start {
                                 (true, Vec::new())
@@ -2231,7 +2460,7 @@ fn spawn_codex_stdout_reader(
                                 s.active_turn_id = None;
                                 s.file_change_items.clear();
                                 s.clear_live_turn_output();
-                                (false, s.pending_requests.drain(..).collect())
+                                (false, take_own_thread_requests(&mut s))
                             }
                         };
                         if stale_turn {
@@ -2263,6 +2492,8 @@ fn spawn_codex_stdout_reader(
                     "item/agentMessage/delta" => {
                         if let Some(delta) = params.get("delta").and_then(Value::as_str) {
                             let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            s.retry_started_at = None;
+                            s.retry_message = None;
                             if s.live_stream_started_at.is_none() {
                                 s.live_stream_started_at = Some(now_iso_rfc3339());
                             }
@@ -2282,11 +2513,28 @@ fn spawn_codex_stdout_reader(
                         }
                     }
                     "item/started" => {
+                        {
+                            let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            s.retry_started_at = None;
+                            s.retry_message = None;
+                        }
                         if let Some(item) = params.get("item") {
                             let itype =
                                 item.get("type").and_then(Value::as_str).unwrap_or_default();
+                            // Each agent message and reasoning item is a row of its own in the
+                            // rollout; the live message and thought start over with it.
+                            if itype == "agentMessage" {
+                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                s.live_stream_text.clear();
+                                s.live_stream_started_at = None;
+                            } else if itype == "reasoning" {
+                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                s.live_thought_text.clear();
+                                s.live_thought_started_at = None;
+                            }
                             if matches!(itype, "commandExecution" | "fileChange" | "mcpToolCall") {
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                end_live_segment!(s);
                                 if itype == "fileChange" {
                                     if let Some(item_id) = item.get("id").and_then(Value::as_str) {
                                         if let Some(changes) = item.get("changes") {
@@ -2339,14 +2587,19 @@ fn spawn_codex_stdout_reader(
                             .get("willRetry")
                             .and_then(Value::as_bool)
                             .unwrap_or(false);
-                        if !will_retry {
+                        if will_retry {
+                            // Codex retries a dropped stream or an overloaded API by itself, with
+                            // no limit. Each notice refreshes `lastEventAtMs`, so no stall check
+                            // ever fires; the poll loop ends the turn after `CODEX_RETRY_BUDGET`.
                             let err_obj = params.get("error").unwrap_or(params);
-                            let msg = err_obj
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|m| !m.is_empty())
-                                .map(str::to_string);
+                            let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            if s.working {
+                                s.retry_started_at.get_or_insert_with(Instant::now);
+                                s.retry_message = codex_error_text(err_obj);
+                            }
+                        } else {
+                            let err_obj = params.get("error").unwrap_or(params);
+                            let msg = codex_error_text(err_obj);
                             let code = codex_error_info_code(err_obj.get("codexErrorInfo"));
                             if let Some(msg) = msg {
                                 eprintln!("[Codex Native] API error: {msg}");
@@ -2393,6 +2646,14 @@ fn spawn_codex_stdout_reader(
                 eprintln!("[Codex Native] Warning: recovered from panic in stdout reader.");
             }
         }
+        // stdout closed (Codex exited) or this process generation was replaced: no reply can
+        // come any more. Dropping the waiters' senders makes every pending `call` return at
+        // once instead of waiting out its full timeout.
+        t_out
+            .pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
     });
 }
 
@@ -2512,6 +2773,18 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             CodexDenyMode::HomeOrGbot
         };
         let prof = desired_codex_profile(mode, initial_approval_level, parsed.read_only);
+        // CDXC:AgentSandbox 2026-11-28 WHY:
+        // 12.5.0 smoke on Linux: a Native Chat Codex in No project (it runs in the home folder)
+        // never started: `codex app-server` (codex-cli 0.172.0) exits at once with "config
+        // defines `[permissions]` profiles but does not set `default_permissions`" when the
+        // profiles above come without one, before any request can name the profile. The same
+        // failure on macOS (checked with 0.172.0); a project folder has no profiles, so it
+        // started. The starting profile is now the launch default too; `thread/start`,
+        // `thread/resume` and each turn still pick the profile they need.
+        if let Some(prof) = prof {
+            argv.push("-c".to_string());
+            argv.push(format!("default_permissions=\"{prof}\""));
+        }
         (mode, prof)
     } else {
         (CodexDenyMode::None, None)
@@ -2704,6 +2977,54 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     break;
                 }
             }
+        }
+        let stalled_retry = {
+            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+            match s.retry_started_at {
+                Some(at) if s.working && at.elapsed() >= CODEX_RETRY_BUDGET => {
+                    let said = s
+                        .retry_message
+                        .take()
+                        .unwrap_or_else(|| "Codex could not reach the model.".to_string());
+                    s.retry_started_at = None;
+                    // Set before the interrupt, so the interrupted `turn/completed` keeps it.
+                    s.last_turn_stop_error = Some("error".to_string());
+                    s.last_error = Some((
+                        None,
+                        format!("Codex kept retrying for 10 minutes and gave up: {said}"),
+                    ));
+                    true
+                }
+                Some(_) if !s.working => {
+                    s.retry_started_at = None;
+                    s.retry_message = None;
+                    false
+                }
+                _ => false,
+            }
+        };
+        if stalled_retry {
+            eprintln!("[Codex Native] Retries ran past the budget; ending the turn.");
+            interrupt_active_codex_turn(&proc_opt, &state);
+            if state.lock().unwrap_or_else(|p| p.into_inner()).working {
+                if let Err(err) = restart_codex_process(
+                    &mut proc_opt,
+                    &spawn_cfg,
+                    &state,
+                    &activity,
+                    &child_pid,
+                    &active_transport,
+                    &process_gen,
+                ) {
+                    eprintln!("[Codex Native] Failed to restart after stalled retries: {err}");
+                }
+            }
+            // A failed turn, not one the user stopped.
+            state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .last_turn_interrupted = false;
+            activity.sync();
         }
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));

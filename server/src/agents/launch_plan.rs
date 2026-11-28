@@ -201,6 +201,20 @@ pub(crate) fn create_agent_session_params_for_project(
     } else {
         None
     };
+    let claude_chrome = crate::acp::claude_chrome::claude_chrome_requested(params)
+        || crate::acp::claude_chrome::is_claude_chrome_session(Some(&runtime_settings));
+    if claude_chrome {
+        let family =
+            resume_agent_family_id(Some(agent_id.clone()), &agent_config, &launch_settings);
+        crate::acp::claude_chrome::check_claude_chrome_family(
+            family.as_deref(),
+            agentbox_provider.is_some(),
+        )?;
+        runtime_settings.insert(
+            crate::acp::claude_chrome::CLAUDE_CHROME_KEY.to_string(),
+            json!(true),
+        );
+    }
     // `coordinator start-thread` marks its thread, for Lean Codex workers (codex_lean.rs); only
     // that param sets the marker, so a copy of a thread is the user's own session. A lead's
     // session gets its own marker from its link, never from a create (lead_links `link`), so a
@@ -323,8 +337,17 @@ pub(crate) fn create_agent_session_params_for_project(
                 .clone()
                 .or_else(|| default_agent_command(&agent_id).map(str::to_string));
             // CDXC:AgentProviders 2026-11-19 WHY: a hub that is down, or refuses the key, is said at the start (security review of the hub work), not as a failed first message the user has to decode. A launch that only follows New sessions start on (the launchers send the rule's hub as the account; phones, automations, Chief, GBots and threads without --account send none) starts on the account Auto would pick and says so; only a hub named on purpose (--account, or a hub other than the rule's) refuses.
+            // CDXC:AgentProviders 2026-11-27: a hub that holds a Google login is treated like one
+            // that can't be reached (Q5230, "Start elsewhere"): a launch that only follows the rule
+            // starts elsewhere and the user is warned once per hub; a hub named on purpose refuses
+            // (`google_login_refusal`).
             let paths = crate::paths::get_gxserver_paths(None);
-            match crate::accounts::hub::launch::check_reachable(&paths, &hub_id) {
+            let google_login = crate::accounts::hub::google_login_refusal_for(&paths, &hub_id);
+            let ready = match &google_login {
+                Some(reason) => Err(DomainStateError::bad_request(reason.clone())),
+                None => crate::accounts::hub::launch::check_reachable(&paths, &hub_id),
+            };
+            match ready {
                 Ok(()) => Some(crate::accounts::hub::launch::apply(
                     &paths,
                     provider,
@@ -341,11 +364,18 @@ pub(crate) fn create_agent_session_params_for_project(
                     if !from_rule {
                         return Err(error);
                     }
+                    let why = if google_login.is_some() {
+                        crate::accounts::hub::warn_google_login_once(db, &paths, &hub_id);
+                        crate::accounts::hub::launch::NotOnHub::GoogleLogin
+                    } else {
+                        crate::accounts::hub::launch::NotOnHub::Unreachable
+                    };
                     crate::accounts::hub::launch::start_elsewhere(
                         &paths,
                         &registry,
                         provider,
                         &hub_id,
+                        why,
                         &mut runtime_settings,
                     );
                     configured_command
@@ -654,14 +684,18 @@ pub(crate) fn create_agent_session_params_for_project(
                             super::with_lean_codex_worker(
                                 family.as_deref(),
                                 Some(&runtime_settings),
-                                &super::with_gbot_computer_use(
+                                &crate::acp::claude_chrome::with_claude_chrome_flag(
                                     family.as_deref(),
                                     Some(&runtime_settings),
-                                    &with_home_secret_folders_denied(
+                                    &super::with_gbot_computer_use(
                                         family.as_deref(),
-                                        launch_cwd.as_deref(),
-                                        is_gbot_chat(Some(&runtime_settings)),
-                                        command,
+                                        Some(&runtime_settings),
+                                        &with_home_secret_folders_denied(
+                                            family.as_deref(),
+                                            launch_cwd.as_deref(),
+                                            is_gbot_chat(Some(&runtime_settings)),
+                                            command,
+                                        ),
                                     ),
                                 ),
                             ),
@@ -905,7 +939,7 @@ pub(crate) fn create_agent_session_params_for_project(
                             .flatten();
                         let acp_profile = crate::acp::spec::AcpLaunchProfile {
                             account_wrapper,
-                            hub_id: crate::accounts::hub::launch::picked_hub(&runtime_settings),
+                            hub_id: crate::accounts::hub::launch::session_hub_id(&runtime_settings),
                             connector_envs: crate::connectors::project_cli_env_for_acp(db, project),
                             append_system_prompt_file,
                             developer_instructions,
@@ -915,6 +949,11 @@ pub(crate) fn create_agent_session_params_for_project(
                                 &runtime_settings,
                             )) == Some(false),
                             lean_worker: super::is_lean_worker(Some(&runtime_settings)),
+                            claude_chrome: fam == "claude" && claude_chrome,
+                            claude_chrome_off: fam == "claude"
+                                && crate::acp::claude_chrome::is_claude_chrome_off(Some(
+                                    &runtime_settings,
+                                )),
                             hermes_profile,
                         };
                         let acp_cmd = crate::acp::spec::build_acp_host_launch_command_with_profile(

@@ -54,6 +54,15 @@ extern "C" fn handle_termination_signal(_signal: libc::c_int) {
     SIGNAL_TERMINATE.store(true, Ordering::SeqCst);
 }
 
+/// Which installed guard the unhandled-termination watchdog belongs to; a dropped guard bumps it.
+#[cfg(unix)]
+static SIGNAL_GUARD_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// How long a termination signal may go unanswered before the host exits on its own. A driver's
+/// signal thread acts within 50 ms and spends at most about a second stopping the agent.
+#[cfg(unix)]
+const UNHANDLED_TERMINATION_EXIT_AFTER: Duration = Duration::from_secs(3);
+
 pub(super) struct TerminationSignalGuard;
 
 impl TerminationSignalGuard {
@@ -66,7 +75,45 @@ impl TerminationSignalGuard {
             libc::signal(libc::SIGHUP, handler as libc::sighandler_t);
             libc::signal(libc::SIGINT, handler as libc::sighandler_t);
         }
+        #[cfg(unix)]
+        Self::watch_for_unhandled_termination();
         Self
+    }
+
+    /// CDXC:AgentProviders 2026-11-27 WHY (GitHub #786 follow-up):
+    /// Every driver installs this handler before it starts the agent, but only starts the thread
+    /// that acts on it once the agent has answered its startup handshake. A host whose agent hung
+    /// there (a stuck `claude` on a busy server, an agent that never answers `initialize`) took
+    /// SIGTERM, SIGHUP and SIGINT as a flag nobody read and kept running; only SIGKILL ended it.
+    /// This watchdog exits the host when a termination request is still unanswered after
+    /// `UNHANDLED_TERMINATION_EXIT_AFTER`. The agent it may have started is stopped by the
+    /// `acp-child-watch` process (and `PR_SET_PDEATHSIG` on Linux) that already covers a host
+    /// that dies hard (child_lifetime.rs).
+    #[cfg(unix)]
+    fn watch_for_unhandled_termination() {
+        let generation = SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = thread::Builder::new()
+            .name("acp-host-termination-watchdog".to_string())
+            .spawn(move || {
+                let mut requested_at: Option<std::time::Instant> = None;
+                loop {
+                    thread::sleep(Duration::from_millis(100));
+                    if SIGNAL_GUARD_GENERATION.load(Ordering::Acquire) != generation {
+                        return;
+                    }
+                    if !termination_requested() {
+                        requested_at = None;
+                        continue;
+                    }
+                    let since = *requested_at.get_or_insert_with(std::time::Instant::now);
+                    if since.elapsed() >= UNHANDLED_TERMINATION_EXIT_AFTER {
+                        eprintln!(
+                            "[Native] Stopping: a termination signal arrived while the agent was still starting."
+                        );
+                        std::process::exit(143);
+                    }
+                }
+            });
     }
 }
 
@@ -74,6 +121,7 @@ impl Drop for TerminationSignalGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
         unsafe {
+            SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel);
             libc::signal(libc::SIGTERM, libc::SIG_DFL);
             libc::signal(libc::SIGHUP, libc::SIG_DFL);
             libc::signal(libc::SIGINT, libc::SIG_DFL);
@@ -191,6 +239,8 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
             "--gbot-api-chat" => profile.gbot_api_chat = true,
             "--gbot-computer-use-off" => profile.gbot_computer_use_off = true,
             "--lean-worker" => profile.lean_worker = true,
+            "--chrome" => profile.claude_chrome = true,
+            "--no-chrome" => profile.claude_chrome_off = true,
             "--hermes-profile" => {
                 i += 1;
                 if let Some(raw) = args
@@ -532,6 +582,9 @@ impl GxserverEndpoint {
     }
 }
 
+/// ACP's JSON-RPC error code for "the agent needs the user to sign in first" (`auth_required`).
+const ACP_AUTH_REQUIRED_CODE: i64 = -32000;
+
 pub(super) fn extract_jsonrpc_error_message(error: &Value, fallback: &str) -> String {
     error
         .pointer("/data/message")
@@ -870,6 +923,27 @@ pub(super) fn append_bounded(buf: &mut String, chunk: &str, max_bytes: usize) {
     }
 }
 
+/// Ends the live segment a Native driver is streaming: its text and thought, and the times they
+/// started, which the chat uses as the segment's id. Takes the driver's state (or its lock guard).
+///
+/// CDXC:NativeChat 2026-11-28 WHY: issue #791, a Claude Code turn 47 minutes in opened as "one
+/// long assistant paragraph" holding all 66 text segments run together, then redrew into the
+/// normal view once the transcript loaded. Every driver appended each text delta of the turn to
+/// one buffer and only cleared it when the turn ended, so the live message was the whole turn, and
+/// a non-empty buffer also outranked the running tool in the live activity. The live message is
+/// the segment being written now: each driver ends it where the agent starts a new message or a
+/// tool call, and the transcript holds everything before it.
+macro_rules! end_live_segment {
+    ($state:expr) => {{
+        let state = &mut *$state;
+        state.live_stream_text.clear();
+        state.live_stream_started_at = None;
+        state.live_thought_text.clear();
+        state.live_thought_started_at = None;
+    }};
+}
+pub(crate) use end_live_segment;
+
 #[derive(Clone, Debug)]
 struct HostPendingPermission {
     perm: PendingPermission,
@@ -951,6 +1025,9 @@ struct HostState {
     pending_permissions: VecDeque<HostPendingPermission>,
     live_stream_text: String,
     live_stream_started_at: Option<String>,
+    /// Every text delta of the turn, for the slash-command reply Hermes and OMP record; the live
+    /// message is only the current segment (`end_live_segment!`).
+    turn_reply_text: String,
     live_thought_text: String,
     live_thought_started_at: Option<String>,
     live_tool_label: Option<String>,
@@ -993,6 +1070,7 @@ impl HostState {
             pending_permissions: VecDeque::new(),
             live_stream_text: String::new(),
             live_stream_started_at: None,
+            turn_reply_text: String::new(),
             live_thought_text: String::new(),
             live_thought_started_at: None,
             live_tool_label: None,
@@ -1009,6 +1087,7 @@ impl HostState {
     fn clear_live_turn_output(&mut self) {
         self.live_stream_text.clear();
         self.live_stream_started_at = None;
+        self.turn_reply_text.clear();
         self.live_thought_text.clear();
         self.live_thought_started_at = None;
         self.live_tool_label = None;
@@ -1185,10 +1264,18 @@ impl AcpTransport {
         match rx.recv_timeout(timeout) {
             Ok(resp) => {
                 if let Some(error) = resp.get("error") {
-                    Err(extract_jsonrpc_error_message(
-                        error,
-                        "Native host request failed",
-                    ))
+                    let message =
+                        extract_jsonrpc_error_message(error, "Native host request failed");
+                    // ACP's `auth_required` error code. agy (and other ACP agents) send it with
+                    // wording the sign-in check does not know, so name it, and the failed-start
+                    // and turn notices offer sign-in instead of a generic failure.
+                    let auth_required =
+                        error.get("code").and_then(Value::as_i64) == Some(ACP_AUTH_REQUIRED_CODE);
+                    if auth_required && !super::startup_error::looks_like_auth_error(&message) {
+                        Err(format!("Authentication required: {message}"))
+                    } else {
+                        Err(message)
+                    }
                 } else {
                     Ok(resp.get("result").cloned().unwrap_or(Value::Null))
                 }
@@ -1549,21 +1636,64 @@ fn parse_permission_request(rpc_id: Value, params: &Value) -> PendingPermission 
         tool_name,
         summary,
         tool_use_id,
-        reason: None,
+        reason: allow_always_security_warning(params),
         is_question,
         options,
         custom_prompt_override: None,
     }
 }
 
+/// Antigravity attaches a security warning to the `allow_always` option of shell and web tool
+/// requests (`_meta["agy.security.warning"]`, `{title, message}`): what always allowing would let
+/// the agent do. The card shows it, so a user who picks Allow always has read it.
+fn allow_always_security_warning(params: &Value) -> Option<String> {
+    const LIMIT: usize = 512;
+    let warning = params
+        .get("options")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|item| item.get("kind").and_then(Value::as_str) == Some("allow_always"))
+        .find_map(|item| item.pointer("/_meta/agy.security.warning"))?;
+    let text = ["message", "title"]
+        .iter()
+        .filter_map(|key| warning.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|t| !t.is_empty())?;
+    // One run of text: line breaks in the agent's words must not stretch the card and push the
+    // command or its buttons out of view.
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() > LIMIT {
+        let cut: String = text.chars().take(LIMIT - 3).collect();
+        Some(format!("{cut}..."))
+    } else {
+        Some(text)
+    }
+}
+
+/// The image types agy embeds, and its per-image size limit. Anything else it refuses, so it
+/// goes to agy as the file's path instead (agy can open the file itself).
+const ANTIGRAVITY_EMBED_IMAGE_MIMES: &[&str] =
+    &["image/png", "image/jpeg", "image/webp", "image/bmp"];
+const ANTIGRAVITY_MAX_EMBED_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+
 fn build_prompt_blocks(
     paths: &crate::paths::GxserverPaths,
+    family: &str,
     text: &str,
     image_paths: &[String],
 ) -> Result<Vec<Value>, String> {
     let mut blocks = Vec::new();
+    let mut path_only: Vec<String> = Vec::new();
     for raw in image_paths {
         let (bytes, mime) = super::read_validated_acp_image(paths, raw)?;
+        if family == "antigravity"
+            && (!ANTIGRAVITY_EMBED_IMAGE_MIMES.contains(&mime)
+                || bytes.len() > ANTIGRAVITY_MAX_EMBED_IMAGE_BYTES)
+        {
+            let (canonical, _) = super::validate_acp_image_path(paths, raw)?;
+            path_only.push(canonical.to_string_lossy().to_string());
+            continue;
+        }
         let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
         blocks.push(json!({
             "type": "image",
@@ -1571,6 +1701,20 @@ fn build_prompt_blocks(
             "mimeType": mime,
         }));
     }
+    let text = if path_only.is_empty() {
+        text.to_string()
+    } else {
+        let mut with_paths = text.trim_end().to_string();
+        if !with_paths.is_empty() {
+            with_paths.push_str("\n\n");
+        }
+        with_paths.push_str("Attached images (open them from these paths):");
+        for path in &path_only {
+            with_paths.push_str("\n- ");
+            with_paths.push_str(path);
+        }
+        with_paths
+    };
     if !text.trim().is_empty() || blocks.is_empty() {
         blocks.push(json!({
             "type": "text",
@@ -1940,6 +2084,39 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let gx_paths = crate::paths::get_gxserver_paths(None);
+    let _host_lock = match super::host_lock::acquire_for_current_session(&gx_paths) {
+        super::host_lock::AcquireResult::NotApplicable => None,
+        super::host_lock::AcquireResult::Acquired(lock) => Some(lock),
+        super::host_lock::AcquireResult::AlreadyHeld {
+            session_ref,
+            owner_pid,
+        } => {
+            if let Some(secret_file) = parsed
+                .channel_secret_file
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let _ = super::channel::read_and_remove_channel_secret_file(Path::new(secret_file));
+            }
+            if let Some(pid) = owner_pid.filter(|p| *p > 0) {
+                eprintln!(
+                    "Ghostex Native Host · {} · Another host (pid {pid}) is already running for {session_ref}; exiting.",
+                    spec.display_name
+                );
+            } else {
+                eprintln!(
+                    "Ghostex Native Host · {} · Another host is already running for {session_ref}; exiting.",
+                    spec.display_name
+                );
+            }
+            return 1;
+        }
+        super::host_lock::AcquireResult::Unavailable { session_ref, error } => {
+            eprintln!("[Native] Warning: could not acquire host lock for {session_ref}: {error}");
+            None
+        }
+    };
     crate::agent_model_catalog::adopt_cached_copy(&gx_paths);
     if spec.family == "claude" {
         return super::driver_claude::run(spec, parsed);
@@ -2077,14 +2254,17 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     // Drain stderr into spool so pipe never blocks.
+    let stderr_head: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     if let Some(stderr) = stderr {
         let t_err = transport.clone();
+        let head = stderr_head.clone();
         thread::spawn(move || {
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {
                 let trimmed = line.trim();
                 if !trimmed.is_empty() {
                     t_err.spool_event(&json!({ "stderr": trimmed }));
+                    super::startup_error::record_stderr_head_line(&head, trimmed);
                 }
             }
         });
@@ -2198,7 +2378,14 @@ pub fn run(args: &[String]) -> i32 {
                                         return;
                                     }
                                     PermissionDecision::AskUser { reason } => {
-                                        perm.reason = reason;
+                                        // Keep the agent's own warning (parsed above) after
+                                        // Ghostex's reason.
+                                        perm.reason = match (reason, perm.reason.take()) {
+                                            (Some(ours), Some(agent)) => {
+                                                Some(format!("{ours}\n{agent}"))
+                                            }
+                                            (ours, agent) => ours.or(agent),
+                                        };
                                     }
                                 }
                             }
@@ -2255,9 +2442,14 @@ pub fn run(args: &[String]) -> i32 {
                                 if was_empty {
                                     act_out.sync();
                                 }
-                            } else if let Some(form) =
+                            } else if let Some(mut form) =
                                 super::elicitation::parse_elicitation_request(&params)
                             {
+                                if st_out.lock().unwrap_or_else(|p| p.into_inner()).family
+                                    == "antigravity"
+                                {
+                                    form.use_field_titles_as_questions();
+                                }
                                 let tool_use_id = format!("elicitation-{}", now_ms());
                                 println!(
                                     "\r\n[Native] Waiting for question answer: {}",
@@ -2376,6 +2568,11 @@ pub fn run(args: &[String]) -> i32 {
                                         text,
                                         LIVE_STREAM_MAX_CHARS,
                                     );
+                                    append_bounded(
+                                        &mut s.turn_reply_text,
+                                        text,
+                                        LIVE_STREAM_MAX_CHARS,
+                                    );
                                     s.live_tool_label = None;
                                     s.live_tool_detail = None;
                                     s.live_tool_started_at = None;
@@ -2405,6 +2602,9 @@ pub fn run(args: &[String]) -> i32 {
                                     .and_then(Value::as_str)
                                     .unwrap_or_default();
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                if kind == "tool_call" {
+                                    end_live_segment!(s);
+                                }
                                 if matches!(status, "completed" | "failed" | "cancelled") {
                                     s.live_tool_label = None;
                                     s.live_tool_detail = None;
@@ -2490,12 +2690,20 @@ pub fn run(args: &[String]) -> i32 {
     let init_result = match transport.call("initialize", init_params, ACP_RPC_TIMEOUT) {
         Ok(res) => res,
         Err(err) => {
-            eprintln!("Native host initialize failed: {err}");
+            let exited = child.try_wait().ok().flatten();
+            let agent_name = super::startup_error::agent_label(spec.family);
+            let message = super::startup_error::startup_failure_message(
+                agent_name,
+                &err,
+                exited,
+                &stderr_head,
+            );
+            eprintln!("Native host initialize failed: {message}");
             report_driver_startup_error(
                 endpoint.as_ref(),
                 spec.family,
-                &err,
-                super::startup_error::looks_like_auth_error(&err),
+                &message,
+                super::startup_error::looks_like_auth_error(&message),
             );
             stop_child_gracefully(&transport, &mut child, &mut child_lifetime, &child_pid);
             return 1;
@@ -3276,7 +3484,7 @@ pub fn run(args: &[String]) -> i32 {
                         ep.ack(id, false, Value::Null, Some("ACP_AGENT_BUSY"));
                         continue;
                     }
-                    let blocks = match build_prompt_blocks(&gx_paths, &text, &images) {
+                    let blocks = match build_prompt_blocks(&gx_paths, spec.family, &text, &images) {
                         Ok(blocks) => blocks,
                         Err(err) => {
                             ep.ack(id, false, Value::Null, Some(&err));
@@ -3424,7 +3632,7 @@ pub fn run(args: &[String]) -> i32 {
                         let (is_current_turn, orphaned_perms, streamed_reply) = {
                             let mut s = st_turn.lock().unwrap_or_else(|p| p.into_inner());
                             if s.turn_generation == turn_gen {
-                                let reply = s.live_stream_text.clone();
+                                let reply = s.turn_reply_text.clone();
                                 s.working = false;
                                 if was_cancelled {
                                     s.last_turn_interrupted = true;

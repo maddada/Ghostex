@@ -22,6 +22,10 @@ pub(crate) fn build_agent_resume_plan(
     if let Some(plan) = crate::agentbox::box_resume_plan(session) {
         return plan;
     }
+    let paths = crate::paths::get_gxserver_paths(None);
+    if let Some(reason) = crate::accounts::hub::session_hub_refusal(&paths, session) {
+        return hub_refused_resume_plan(read_text_value(session, "agentId"), &reason);
+    }
     let input = to_agent_resume_input(project, session, settings);
     // CDXC:Sessions 2026-09-08 WHY:
     // Detected conversations already have an exact transcript and provider home; resolving by title or the current account could open a different conversation.
@@ -121,20 +125,66 @@ pub(crate) fn build_agent_resume_plan(
     Value::Object(plan)
 }
 
+/// The plan of a session On a hub that holds a Google login (`google_login_refusal`): its terminal
+/// only prints why, and it has no command to resume, fall back to or copy.
+///
+/// CDXC:AgentProviders 2026-11-27 WHY: The Fable re-review found resume skipped the hub refusal, so
+/// every existing On the hub session kept running on a hub with a Google login. Every resume
+/// (wake, restore, account switch, queue heal, automations) builds this plan, terminal and Native
+/// alike, so the refusal sits here.
+pub(crate) fn hub_refused_resume_plan(agent_id: Option<String>, reason: &str) -> Value {
+    #[cfg(windows)]
+    let notice = format!(
+        "$Host.UI.WriteLine({})",
+        crate::platform::shell::powershell_single_quote(reason)
+    );
+    #[cfg(not(windows))]
+    let notice = format!("printf '%s\\n' {}", quote_shell_arg(reason));
+    let mut plan = Map::new();
+    insert_optional_string(&mut plan, "agentId", agent_id);
+    plan.insert("hubRefusal".to_string(), Value::String(reason.to_string()));
+    plan.insert(
+        "startupText".to_string(),
+        Value::String(as_atuin_ignored_shell_input(&notice)),
+    );
+    plan.insert(
+        "startupTextDisposition".to_string(),
+        Value::String("queueAfterTerminalReady".to_string()),
+    );
+    Value::Object(plan)
+}
+
+pub(crate) fn get_agent_resume_plan_startup_for_session(
+    project: &Value,
+    session: &Value,
+    settings: &Map<String, Value>,
+) -> (Option<String>, Option<String>) {
+    /*
+    CDXC:ServerApi 2026-06-22-06:53:
+    zmx attach metadata must preserve TypeScript's startup-text precedence: explicit renderer text, then queued fresh-launch text, then the daemon-owned agent resume plan shaped by current agent settings. This keeps missing-provider reattach/wake metadata from dropping restorable agent commands after the Rust cutover.
+    */
+    let plan = build_agent_resume_plan(project, session, settings);
+    let startup_text = plan
+        .get("startupText")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|value| !value.trim().is_empty());
+    let hub_refusal = plan
+        .get("hubRefusal")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    (startup_text, hub_refusal)
+}
+
+#[cfg(test)]
 pub(crate) fn get_agent_startup_text_for_session(
     project: &Value,
     session: &Value,
     settings: &Map<String, Value>,
 ) -> Option<String> {
-    /*
-    CDXC:ServerApi 2026-06-22-06:53:
-    zmx attach metadata must preserve TypeScript's startup-text precedence: explicit renderer text, then queued fresh-launch text, then the daemon-owned agent resume plan shaped by current agent settings. This keeps missing-provider reattach/wake metadata from dropping restorable agent commands after the Rust cutover.
-    */
-    build_agent_resume_plan(project, session, settings)
-        .get("startupText")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .filter(|value| !value.trim().is_empty())
+    get_agent_resume_plan_startup_for_session(project, session, settings).0
 }
 
 /// CDXC:AgentProviders 2026-09-11 DECISION:
@@ -470,6 +520,11 @@ pub(crate) fn to_agent_resume_input(
             session.get("runtimeSettings").and_then(Value::as_object),
             &command,
         );
+        let command = crate::acp::claude_chrome::with_claude_chrome_flag(
+            agent_id.as_deref(),
+            session.get("runtimeSettings").and_then(Value::as_object),
+            &command,
+        );
         super::with_lean_codex_worker(
             agent_id.as_deref(),
             session.get("runtimeSettings").and_then(Value::as_object),
@@ -630,7 +685,7 @@ pub(crate) fn to_agent_resume_input(
             (
                 crate::acp::spec::AcpLaunchProfile {
                     account_wrapper,
-                    hub_id: crate::accounts::hub::launch::picked_hub(&runtime_settings),
+                    hub_id: crate::accounts::hub::launch::session_hub_id(&runtime_settings),
                     connector_envs: crate::connectors::project_cli_env_for_acp_resume(project),
                     append_system_prompt_file,
                     developer_instructions,
@@ -639,6 +694,12 @@ pub(crate) fn to_agent_resume_input(
                     gbot_computer_use_off: super::gbot_computer_use(Some(&runtime_settings))
                         == Some(false),
                     lean_worker: super::is_lean_worker(Some(&runtime_settings)),
+                    claude_chrome: fam == "claude"
+                        && crate::acp::claude_chrome::is_claude_chrome_session(Some(
+                            &runtime_settings,
+                        )),
+                    claude_chrome_off: fam == "claude"
+                        && crate::acp::claude_chrome::is_claude_chrome_off(Some(&runtime_settings)),
                     hermes_profile,
                 },
                 acp_model,
@@ -685,6 +746,8 @@ fn with_codex_moved_cwd(family: Option<&str>, session: &Value, command: String) 
             crate::domain::repository::project::RELOCATED_PROJECT_SESSION_RUNTIME_KEY,
             // `ghostex move-project-folder` (project_folder_move/record.rs, risk 1 of its plan).
             crate::project_folder_move::MOVED_FOLDER_SESSION_RUNTIME_KEY,
+            // A chat moved out of No project into a project (no_project/move_chat.rs).
+            crate::no_project::MOVED_FROM_NO_PROJECT_KEY,
         ]
         .iter()
         .all(|key| {

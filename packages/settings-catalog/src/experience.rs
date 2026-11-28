@@ -1,6 +1,7 @@
 //! Experience: Chill, Regular and Advanced, named sets of existing settings that decide how many
 //! buttons and details each area of Ghostex shows (Settings > Experience). Picking a preset writes
-//! its settings; nothing records the pick. Each area shows the preset its settings match, and says
+//! its settings, and picking one for the whole app also saves it as `experienceLevel` (Advanced
+//! shows the Power User Flags, `crate::power_user_flags`). Each area shows the preset its settings match, and says
 //! Custom when they match none; the Experience row itself selects a preset only while every area
 //! matches it, and says Custom otherwise. The desktop, the web build, `ghostex settings` and the
 //! Help files read these tables; the phone keeps a copy in `src/settings/experience.ts`.
@@ -47,7 +48,7 @@ impl Preset {
         match self {
             Preset::Chill => "A simple chat box and a calm chat. Good for checking in on your agents.",
             Preset::Regular => "Pick the model, mode and effort as you chat, with file attach ready in the chat box.",
-            Preset::Advanced => "Every chat box control and detail on screen, including the context ring and last-active times.",
+            Preset::Advanced => "Every chat box control and detail on screen, including last-active times, and the Power User Flags in Settings.",
         }
     }
 
@@ -129,18 +130,18 @@ impl Area {
 const CHAT_BOX: Area = Area {
     id: "chatBox",
     label: "Chat box",
-    description: "Chill: the field, the model, the effort, •••, attach, the mic and Send. Regular adds the mode and Maximize chat box. Advanced adds the terminal button and the context ring.",
+    description: "Chill: the field, the model, the effort, •••, attach, the mic and Send. Regular adds the mode and Maximize chat box. Advanced adds the terminal button and the context ring (on the phone).",
     words: [
         "Just the field, the model, the effort, •••, attach, the mic and Send. Sessions run in Auto.",
         "Adds the mode picker and Maximize chat box. The terminal stays in •••.",
-        "Adds the terminal button and the context ring.",
+        "Adds the terminal button and the context ring (on the phone).",
     ],
     always: &["Field", "Model", "Effort", "•••", "Attach", "Mic", "Send"],
     controls: &[
         Control { key: COMPOSER_MODE_PICKER_KEY, label: "Mode picker", hint: "Off, sessions run in Auto, or in Full permissions while Agent approvals is set to Full permissions.", shown_when: true },
         Control { key: COMPOSER_MAXIMIZE_KEY, label: "Maximize chat box", hint: "The button that makes the chat box fill the chat.", shown_when: true },
         Control { key: COMPOSER_TERMINAL_BUTTON_KEY, label: "Terminal button", hint: "Off, Terminal View is in the ••• menu.", shown_when: true },
-        Control { key: COMPOSER_CONTEXT_RING_KEY, label: "Context ring", hint: "Off, it stays in ••• › More › Context window.", shown_when: true },
+        Control { key: COMPOSER_CONTEXT_RING_KEY, label: "Context ring", hint: "On the phone. Off, it stays in ••• › More. On the computer the Session Details button at the top shows it.", shown_when: true },
     ],
     presets: [
         &[
@@ -318,7 +319,20 @@ pub fn writes(area: &Area, preset: Preset) -> Vec<(&'static str, Value)> {
         .collect()
 }
 
-/// The settings picking `preset` for the whole of Experience writes: every area's.
+/// The settings picking `preset` for the whole of Experience writes: every area's, and the level
+/// itself (`power_user_flags::LEVEL_KEY`).
+///
+/// CDXC:Settings 2026-11-27 DECISION:
+/// Experience now remembers the level picked for the whole app: Advanced shows every page's Power
+/// User Flags, and picking Chill or Regular hides them again (`crate::power_user_flags` has the
+/// user's words). Picking a level for one area only does not change it.
 pub fn writes_all(preset: Preset) -> Vec<(&'static str, Value)> {
-    AREAS.iter().flat_map(|area| writes(area, preset)).collect()
+    AREAS
+        .iter()
+        .flat_map(|area| writes(area, preset))
+        .chain(std::iter::once((
+            crate::power_user_flags::LEVEL_KEY,
+            Value::String(preset.id().to_string()),
+        )))
+        .collect()
 }

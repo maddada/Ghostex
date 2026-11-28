@@ -17,14 +17,13 @@ use super::actions_menu::{QuickAccessMenuRequest, QuickAccessOpenMenu};
 use super::chrome::{
     QuickAccessMenuFrames, QuickAccessMenuPaint, QuickAccessMenuState, capture_bounds,
     quick_access_filter_trigger, quick_access_footer, quick_access_search_bar,
-    quick_access_select_menu, quick_access_tooltip, segments_as_select, visible_options,
+    quick_access_select_menu, segments_as_select, visible_options,
 };
 use super::editor::{quick_access_prompt_editor, quick_access_tag_composer};
 use super::model::{QuickAccessSnapshot, QuickAccessTabId, QuickAccessToolbar};
 use super::palette::{
-    QUICK_ACCESS_FILTER_HEIGHT, QUICK_ACCESS_GROUP_HEADING_HEIGHT, QUICK_ACCESS_ITEM_FONT_SIZE,
-    QUICK_ACCESS_LIST_PADDING, QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_ROW_PADDING_X,
-    QuickAccessPalette, hsla,
+    QUICK_ACCESS_GROUP_HEADING_HEIGHT, QUICK_ACCESS_ITEM_FONT_SIZE, QUICK_ACCESS_LIST_PADDING,
+    QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_ROW_PADDING_X, QuickAccessPalette, hsla,
 };
 use super::rows::{RowCallbacks, quick_access_row};
 use crate::app::window::native_modal_kit::MODAL_UI_FONT;
@@ -947,52 +946,16 @@ impl GpuiQuickAccessWindow {
                 ..
             } => (segments_as_select(views, view), None, projects, tags, false),
         };
+        let show_tags = !(matches!(snapshot.toolbar, QuickAccessToolbar::Sessions { .. })
+            && tags.options.is_empty());
         let mut tags = tags.clone();
         if tags.label.is_empty() {
             tags.label = "Tags".to_string();
         }
-        let find_prompts_tooltip =
-            match crate::app::hotkeys::gpui_configured_hotkey_label("openFindPrompts") {
-                Some(hotkey) if !hotkey.is_empty() => format!("Search by Prompt ({hotkey})"),
-                _ => "Search by Prompt".to_string(),
-            };
-        let p_copy = *p;
-        let find_prompts_button = h_flex()
-            .id("quick-access-find-prompts")
-            .flex_shrink_0()
-            .h(px(QUICK_ACCESS_FILTER_HEIGHT))
-            .px(px(9.0))
-            .gap(px(5.0))
-            .items_center()
-            .rounded(px(7.0))
-            .border_1()
-            .border_color(hsla(p_copy.hairline))
-            .bg(hsla(p_copy.raised))
-            .text_size(px(12.5))
-            .line_height(px(18.0))
-            .text_color(hsla(p_copy.item))
-            .cursor_pointer()
-            .hover(move |this| this.bg(hsla(p_copy.raised_hover)))
-            .tooltip(move |window, cx| {
-                quick_access_tooltip(find_prompts_tooltip.clone(), window, cx)
-            })
-            .on_click(cx.listener(|this: &mut Self, _, _, cx| {
-                this.post(
-                    json!({ "type": "action", "actionId": "findPrompts", "key": "" }),
-                    cx,
-                );
-            }))
-            .child(
-                gpui::svg()
-                    .path("titlebar/file-search.svg")
-                    .size(px(13.0))
-                    .flex_shrink_0()
-                    .text_color(hsla(p_copy.muted)),
-            )
-            .child("By prompt")
-            .into_any_element();
-        vec![
-            find_prompts_button,
+        // CDXC:Sessions 2026-11-27 DECISION: User chose to remove the "By prompt" button: the
+        // search box finds chats by what was said in them now, and the Search by Prompt window
+        // is retired.
+        let mut filters = vec![
             div()
                 .flex_shrink_0()
                 .on_children_prepainted(capture_bounds(self.view_menu.trigger_bounds.clone(), 0))
@@ -1031,26 +994,32 @@ impl GpuiQuickAccessWindow {
                     cx,
                 ))
                 .into_any_element(),
-            div()
-                .flex_shrink_0()
-                .on_children_prepainted(capture_bounds(self.tag_menu.trigger_bounds.clone(), 0))
-                .child(quick_access_filter_trigger(
-                    p,
-                    &tags,
-                    &self.tag_menu,
-                    "quick-access-tag-filter",
-                    tags_active,
-                    None,
-                    |this: &mut Self, _window, cx| {
-                        this.view_menu.close();
-                        this.project_menu.close();
-                        this.tag_menu.toggle();
-                        cx.notify();
-                    },
-                    cx,
-                ))
-                .into_any_element(),
-        ]
+        ];
+        // Session Tags off: History offers no tag filter (gx-core sends it no options).
+        if show_tags {
+            filters.push(
+                div()
+                    .flex_shrink_0()
+                    .on_children_prepainted(capture_bounds(self.tag_menu.trigger_bounds.clone(), 0))
+                    .child(quick_access_filter_trigger(
+                        p,
+                        &tags,
+                        &self.tag_menu,
+                        "quick-access-tag-filter",
+                        tags_active,
+                        None,
+                        |this: &mut Self, _window, cx| {
+                            this.view_menu.close();
+                            this.project_menu.close();
+                            this.tag_menu.toggle();
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        filters
     }
 
     fn render_list(

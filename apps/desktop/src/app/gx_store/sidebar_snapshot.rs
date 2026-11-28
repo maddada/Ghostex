@@ -546,6 +546,10 @@ fn native_group(
             .project_context
             .as_ref()
             .is_some_and(|project| project.is_home),
+        is_no_project: core
+            .project_context
+            .as_ref()
+            .is_some_and(|project| project.is_no_project),
         is_stale: core.is_stale,
         owner_group_id: ghostex_gx_core::owner_project_group_id(&core.group_id),
         machine_names: core
@@ -649,6 +653,9 @@ fn project_context(group: &GroupView) -> Option<Value> {
         "discoveredIconDataUrl",
         context.discovered_icon_data_url.clone(),
     );
+    if !context.repos.is_empty() {
+        object.insert("repos".to_string(), json!(context.repos));
+    }
     if let Some(worktree) = &context.worktree {
         object.insert(
             "worktree".to_string(),
@@ -1010,7 +1017,8 @@ fn build_session(
                 "groupId": worktree.group_id,
                 "name": worktree.name,
                 "branch": worktree.branch,
-                "label": worktree.label(),
+                // A session folder's line names its repos too (`add-order-refunds · api, web`).
+                "label": worktree.line(),
             }),
         );
     }
@@ -1067,7 +1075,12 @@ fn build_session(
         is_pinned: row.is_pinned,
         is_draft: row.is_draft,
         last_interaction_at: row.last_interaction_at.clone(),
-        lifecycle_state: Some(row.lifecycle_state.clone()),
+        // CDXC:SessionSleep 2026-11-27 DECISION: User: "I really want users to not worry about "sleeping"". A Native chat whose idle agent Ghostex stopped is drawn like any idle chat: no dimming, no sleeping icon or time colour (gx-core `SessionRow::is_native_chat`).
+        lifecycle_state: Some(if row.is_native_chat && row.lifecycle_state == "sleeping" {
+            "running".to_string()
+        } else {
+            row.lifecycle_state.clone()
+        }),
         session_note: row.session_note.clone(),
         favicon_data_url: row.favicon_data_url.clone(),
         has_composer_draft: row.has_composer_draft,

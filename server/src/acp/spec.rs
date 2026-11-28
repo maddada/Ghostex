@@ -269,6 +269,9 @@ pub struct AcpLaunchProfile {
     pub gbot_api_chat: bool,
     pub gbot_computer_use_off: bool,
     pub lean_worker: bool,
+    pub claude_chrome: bool,
+    /// The chat turned Chrome off (`--no-chrome`), whatever its account's default (claude_chrome.rs).
+    pub claude_chrome_off: bool,
     pub hermes_profile: Option<String>,
 }
 
@@ -428,6 +431,11 @@ fn build_acp_host_launch_command_for_platform(
     }
     if profile.lean_worker {
         parts.push("--lean-worker".to_string());
+    }
+    if family == "claude" && profile.claude_chrome {
+        parts.push("--chrome".to_string());
+    } else if family == "claude" && profile.claude_chrome_off {
+        parts.push("--no-chrome".to_string());
     }
     if let Some(hermes_profile) = profile
         .hermes_profile
@@ -1020,7 +1028,14 @@ pub(crate) fn resolve_hub_profile_dir(family: &str, hub_id: &str) -> Option<Path
         "codex" => crate::accounts::model::Provider::Codex,
         _ => return None,
     };
-    let home = crate::accounts::launch::home().ok()?;
+    // The home `apply` wrote the folder under (accounts/hub/launch.rs): a separate profile's own
+    // home, else the user's. With no home at all there is no folder to name, as before.
+    let home = crate::paths::get_gxserver_paths(None)
+        .agent_config_home_dir()
+        .to_path_buf();
+    if !home.is_absolute() {
+        return None;
+    }
     Some(crate::accounts::hub::launch::profile_dir(
         &home,
         provider,
@@ -1134,8 +1149,18 @@ pub(crate) fn build_ghostex_claude_settings_json(
     cwd: Option<&str>,
     effort: Option<&str>,
     skip_dangerous_prompt: bool,
+    native_stream: bool,
 ) -> Option<String> {
     let mut settings = serde_json::Map::new();
+    // In stream-json mode Claude Code omits thinking text unless thinking summaries are asked
+    // for (`showThinkingSummaries`, Claude Code 2.1.3xx), so a Native chat's thinking rows came
+    // back empty. Only the Native stream sets it; a terminal session keeps the user's setting.
+    if native_stream {
+        settings.insert(
+            "showThinkingSummaries".to_string(),
+            serde_json::Value::Bool(true),
+        );
+    }
     let mut env_map = serde_json::Map::new();
     for (k, v) in &profile.connector_envs {
         if is_allowed_connector_env_key(k) {
@@ -1322,9 +1347,13 @@ pub fn build_cli_switch_argv_with_options(
             inner_args.push("--effort".to_string());
             inner_args.push(e.to_string());
         }
-        if let Some(settings_json) =
-            build_ghostex_claude_settings_json(profile, cwd, effort, accept_all && !read_only)
-        {
+        if let Some(settings_json) = build_ghostex_claude_settings_json(
+            profile,
+            cwd,
+            effort,
+            accept_all && !read_only,
+            false,
+        ) {
             inner_args.push("--settings".to_string());
             inner_args.push(settings_json);
         }
@@ -1333,6 +1362,9 @@ pub fn build_cli_switch_argv_with_options(
         {
             inner_args.push("--append-system-prompt-file".to_string());
             inner_args.push(path);
+        }
+        if let Some(flag) = super::claude_chrome::cli_switch_flag(profile) {
+            inner_args.push(flag.to_string());
         }
     } else if spec.family == "codex" {
         if let Some(m) = model {

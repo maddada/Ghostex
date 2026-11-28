@@ -54,15 +54,29 @@ pub const GROK_BOT: &str = "grokBot";
 /// Connectors (Settings > Connectors, the `ghostex connectors` verbs and routes). Experimental, off
 /// by default.
 pub const CONNECTORS: &str = "connectors";
-/// The Session details panel (the panel beside a Claude chat, its context ring in the header, its
-/// Claude task-list row on Settings > Agents). Beta, off by default.
-pub const SESSION_DETAILS: &str = "sessionDetailsPanel";
 /// Session notes (a session's Note menu row and hover button, its card's note dot and tooltip
 /// line, the chat's Session note row, the note dialog, its hotkey, `ghostex session-note`). Off by
 /// default; the phone learns it from `builtInFeaturesOff`. Saved notes are kept while it is off.
 pub const SESSION_NOTES: &str = "sessionNotes";
+/// Session Tags (Tag As, the ☰ menu's tag filters, a tag's icon on a card, Quick Access's All tags,
+/// Settings' Session Tags section); its switch is `sessionTagsEnabled`. Off by default; Favorite
+/// stays while it is off. The phone learns it from `builtInFeaturesOff`.
+pub const SESSION_TAGS: &str = "sessionTags";
+/// Delayed Send (a message sent later: the session menus' Delayed Send, the chat's and terminal
+/// bar's More actions row, its hotkey); its switch is `delayedSendEnabled`. Off by default;
+/// gxserver refuses new delayed sends while it is off, and ones already scheduled still go out.
+/// The phone learns it from `builtInFeaturesOff`.
+pub const DELAYED_SEND: &str = "delayedSend";
+/// Close After Done (a session closes itself after its agent finishes: the session menus' row,
+/// the hover button, its hotkey); its switch is `closeAfterDoneEnabled`. Off by default; gxserver
+/// refuses arming it while it is off, and a session already armed still closes. The phone learns
+/// it from `builtInFeaturesOff`.
+pub const CLOSE_AFTER_DONE: &str = "closeAfterDone";
 /// The Chat Status Line (the line of pinned details under the chat box). Off by default.
 pub const CHAT_STATUS_LINE: &str = "chatStatusLine";
+/// Catch Me Up (the button at the top right of an empty chat box and its summary card); its switch
+/// is `chatCatchMeUp`. Off by default; the phone learns it from the chat read's `catchUp`.
+pub const CATCH_ME_UP: &str = "catchMeUp";
 /// Ghostex Apps (HTML apps an agent builds with `ghostex app show`, opened like a Live page and
 /// installable as their own small app; Settings > Installed apps). Beta, off by default; gxserver
 /// refuses `/api/*GhostexApp*`, `/app/<id>` and `ghostex app` while it is off

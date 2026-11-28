@@ -107,8 +107,12 @@ impl SectionId {
     }
 }
 
-/// Which of a project's section headings are collapsed. Drafts, Working, Parked, and Snoozed start
-/// collapsed; Pinned, Autopilot (when collapsed), and Sessions are persisted.
+/// Which of a project's section headings are collapsed. Drafts, Working, Parked, Snoozed and
+/// Autopilot start collapsed; Pinned, Autopilot (when open) and Sessions are persisted.
+///
+/// CDXC:Chief 2026-11-27 DECISION:
+/// User (Q5289 A): Autopilot's supervisor keeps its own Autopilot section under the Ghostex AI rows,
+/// and "always collapse autopilot section by default".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionCollapse {
     pub browser: bool,
@@ -126,7 +130,7 @@ impl Default for SectionCollapse {
         Self {
             browser: false,
             pinned: false,
-            autopilot: false,
+            autopilot: true,
             drafts: true,
             working: true,
             sessions: false,
@@ -429,6 +433,15 @@ pub struct SidebarSettings {
     pub open_in_enabled: bool,
     /// The Session notes extension is on: rows offer Note and draw their note dot and tooltip line.
     pub session_notes_enabled: bool,
+    /// The Session Tags extension is on: Tag As, the ☰ menu's tag filters, a tag's icon on a card
+    /// and Quick Access's All tags. Favorite stays while it is off (sidebar_menu/session.rs).
+    pub session_tags_enabled: bool,
+    /// The Delayed Send Staff pick is on: menus offer Delayed Send. A delayed send already
+    /// scheduled keeps its countdown and its Postpone By / Disable rows while it is off.
+    pub delayed_send_enabled: bool,
+    /// The Close After Done Staff pick is on: menus and the hover strip offer it. A session
+    /// already armed keeps its countdown and its row, to turn it off, while it is off.
+    pub close_after_done_enabled: bool,
     /// Settings › Sidebar is Unified sidebar (`sidebarView: unified`); the Project sidebar is
     /// the default (unified_sidebar/).
     pub unified_sidebar: bool,
@@ -495,6 +508,9 @@ impl Default for SidebarSettings {
             actions_enabled: false,
             open_in_enabled: true,
             session_notes_enabled: false,
+            session_tags_enabled: false,
+            delayed_send_enabled: false,
+            close_after_done_enabled: false,
             unified_sidebar: false,
             unified_working_section: true,
             unified_session_order: UnifiedSessionOrder::Recent,
@@ -648,11 +664,27 @@ impl SidebarSettings {
                 Some(settings),
                 built_in_extensions::SESSION_NOTES,
             ),
+            session_tags_enabled: built_in_extensions::enabled_in_value(
+                Some(settings),
+                built_in_extensions::SESSION_TAGS,
+            ),
+            delayed_send_enabled: built_in_extensions::enabled_in_value(
+                Some(settings),
+                built_in_extensions::DELAYED_SEND,
+            ),
+            close_after_done_enabled: built_in_extensions::enabled_in_value(
+                Some(settings),
+                built_in_extensions::CLOSE_AFTER_DONE,
+            ),
         }
     }
 
-    /// The tag filters the Sort & Filter menu offers.
+    /// The tag filters the Sort & Filter menu offers: none while Session Tags is off, so a host
+    /// prunes a filter ticked before it was turned off.
     pub(crate) fn enabled_tag_filters(&self, catalog: &TagCatalog) -> Vec<String> {
+        if !self.session_tags_enabled {
+            return Vec::new();
+        }
         super::tags::enabled_visible_tag_filters(&self.tag_list_items, catalog)
     }
 

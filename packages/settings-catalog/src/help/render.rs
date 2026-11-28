@@ -69,6 +69,9 @@ fn render_entry(entry: &CatalogEntry) -> String {
     if entry.advanced {
         flags.push("advanced");
     }
+    if entry.power_user_flag {
+        flags.push("power user flag");
+    }
     if !entry.agent_writable && !matches!(entry.value_type, ValueType::Json | ValueType::Ui) {
         flags.push("not agent-writable");
     }

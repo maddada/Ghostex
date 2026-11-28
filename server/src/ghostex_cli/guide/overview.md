@@ -22,9 +22,9 @@ hotkeys Every shortcut and its default binding
   **Start**, **Open** and **Commit** buttons in one outline (Quick Actions, Open In and Git
   actions, each with an arrow for its menu; Start and Open show only while the
   Actions and Open In extensions are on, and Actions is off by default), the chat's
-  **Work** button and context ring, a **⋯** button, and the command terminal and view
+  **Work** button and **Session Details** button (the context ring), a **⋯** button, and the command terminal and view
   panel toggles. The ⋯ menu holds the header's other controls, grouped under This chat
-  (Share, Popout), Project, Agents (Claude, Grok Bot, Voice Call) and Panels,
+  (Share, Popout, and Work or Session Details once unpinned), Project, Agents (Claude, Grok Bot, Voice Call) and Panels,
   each row saying what it is doing now (On, Live, In a call). Point at a row and click
   its pin to put that control back in the header. Right-click a control in the header
   to unpin it into ⋯ (for Start, Open, Commit and the Voice headset, Unpin from header
@@ -44,11 +44,12 @@ hotkeys Every shortcut and its default binding
 - **Sidebar** (left by default): projects, their sessions, tags and filters
   (every connected computer's projects in one list, a project on several
   computers as one entry, unless Computers is set to A tab each), and the More Options menu under the three-lines button (☰) at
-  the top right (Sort & Filter, Collapse All, Terminal, Coordinator, Browser, Commands, Agents Hub, All Automations,
-  Connect a Phone, Connect a Computer, Keep Awake, then Ask Ghostex AI, Join Discord and Send Bug / Feedback, then the Tools and Ghostex submenus and
-  Settings; Ghostex holds New Window, Check for Updates, Restart Ghostex, Quit
+  the top right (Sort & Filter, Collapse All, then under a New heading Terminal, Coordinator and Browser, then
+  Connect a Phone, Connect a Computer, Keep Awake, then Join Discord and Send Bug / Feedback, then the Tools and Ghostex submenus and
+  Settings; with the rail on, Commands, Agents Hub, All Automations and Ask Ghostex AI are the
+  rail's (pinned or under its ⋯), and with the Classic sidebar the menu lists them too; Ghostex holds New Window, Check for Updates, Restart Ghostex, Quit
   Ghostex, and Quit Ghostex & BG Service, which also stops the background
-  service and every session; Tools holds Search by Prompt, Import
+  service and every session; Tools holds Import
   Sessions, Extensions, Dev servers and Resources). The
   sidebar's top row holds Search, Add project, the Notifications bell and that
   menu button. Under it, the New session button (Cmd+N) starts a one-click chat
@@ -60,8 +61,9 @@ hotkeys Every shortcut and its default binding
   the bottom right when the pointer is at the bottom of the sidebar (point at
   it to peek, click it to pin them). The workspace button (when Workspaces is on) sits on a
   line of its own above the meters, at the left. There are no other buttons
-  down there: Commands and Settings are rows of the More Options menu, with
-  Cmd+Shift+P and Cmd+, as their hotkeys. Search is an icon button that keeps
+  down there: Settings is a row of the More Options menu and Commands is on the
+  rail's ⋯ menu (a row of More Options with the Classic sidebar), with
+  Cmd+, and Cmd+Shift+P as their hotkeys. Search is an icon button that keeps
   its name and shortcut in its tooltip.
 - **Work area**: your sessions, and the views open beside them. The sessions are
   a grid of terminal panes and tabs; each pane can show the raw terminal or the
@@ -91,7 +93,7 @@ hotkeys Every shortcut and its default binding
   add-on pages (Workspaces, Cloud Boxes, Connectors, Actions, Open In, OS
   Integration and Debugging while each is shown), and one search box that finds rows on
   every page. Every page starts with its title and a one-line intro saying what the page is for.
-- **Dialogs** such as Quick Access, Settings, Search by Prompt and Add Project open
+- **Dialogs** such as Quick Access, Settings and Add Project open
   over the middle of the window and stay open when you click somewhere else. Close
   one with Escape or the round × in its top-right corner, which appears while the
   pointer is over the dialog.

@@ -87,12 +87,16 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     } else {
         probed_session
     };
+    let (restart_startup_text, hub_refusal) =
+        if explicit_startup_text.is_none() && queued_launch_startup_text.is_none() {
+            get_provider_restart_startup_for_session(&project, &probed_session, agent_settings)
+        } else {
+            (None, None)
+        };
     let startup_text = explicit_startup_text
         .clone()
         .or(queued_launch_startup_text.clone())
-        .or_else(|| {
-            get_provider_restart_startup_text_for_session(&project, &probed_session, agent_settings)
-        })
+        .or(restart_startup_text)
         .map(|text| crate::accounts::default_login::route_around_signed_out_default(&text));
     let startup_text_disposition =
         decide_startup_text_disposition(&probe.lifecycle_state, startup_text.as_deref());
@@ -123,6 +127,9 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
             "startupTextDisposition".to_string(),
             Value::String(startup_text_disposition),
         );
+        if let Some(reason) = hub_refusal.as_deref() {
+            attach.insert("hubRefusal".to_string(), Value::String(reason.to_string()));
+        }
         attach.insert("zmxName".to_string(), Value::String(zmx_name));
         return Ok(Value::Object(attach));
     }
@@ -179,6 +186,9 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
         "startupTextDisposition".to_string(),
         Value::String(startup_text_disposition),
     );
+    if let Some(reason) = hub_refusal.as_deref() {
+        attach.insert("hubRefusal".to_string(), Value::String(reason.to_string()));
+    }
     attach.insert("zmxName".to_string(), Value::String(zmx_name));
     Ok(Value::Object(attach))
 }
@@ -272,12 +282,23 @@ pub(crate) fn start_session_provider_with_observed_state(
     } else {
         probed_session
     };
+    let explicit_hub_refusal = params
+        .get("hubRefusal")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let (restart_startup_text, restart_hub_refusal) =
+        if explicit_startup_text.is_none() && queued_launch_startup_text.is_none() {
+            get_provider_restart_startup_for_session(&project, &probed_session, agent_settings)
+        } else {
+            (None, None)
+        };
+    let hub_refusal = explicit_hub_refusal.or(restart_hub_refusal);
     let startup_text = explicit_startup_text
         .clone()
         .or(queued_launch_startup_text)
-        .or_else(|| {
-            get_provider_restart_startup_text_for_session(&project, &probed_session, agent_settings)
-        })
+        .or(restart_startup_text)
         .map(|text| crate::accounts::default_login::route_around_signed_out_default(&text));
     let startup_text_disposition =
         decide_startup_text_disposition(&probe.lifecycle_state, startup_text.as_deref());
@@ -503,16 +524,49 @@ pub(crate) fn start_session_provider_with_observed_state(
         crate::agentbox::wake_agentbox_activity_poller();
     }
     crate::session_chat_empryo_tabs::select_empryo_own_tab_after_start(&session, None);
+    let native_without_host = launched_acp.is_none() && crate::acp::session_is_acp(&probed_session);
+    // A client that read the attach metadata first (the desktop's restore, `ghostex attach`) hands
+    // back only its `startupText`, so the refusal behind that text is looked up again: the check
+    // made for the metadata is still kept (accounts/hub/mod.rs `checked_logins`), so this asks the
+    // hub nothing new.
+    let hub_refusal = hub_refusal.or_else(|| {
+        (native_without_host && explicit_startup_text.is_some())
+            .then(|| {
+                crate::accounts::hub::session_hub_refusal(
+                    &crate::paths::get_gxserver_paths(None),
+                    &probed_session,
+                )
+            })
+            .flatten()
+    });
+    if launched_acp.is_some() {
+        crate::acp::startup_error::clear(&lifecycle.project_id, &lifecycle.session_id);
+    } else if native_without_host {
+        if let Some(reason) = hub_refusal.as_deref() {
+            let family = crate::acp::session_acp_family(&probed_session).unwrap_or_default();
+            crate::acp::startup_error::record(
+                &lifecycle.project_id,
+                &lifecycle.session_id,
+                &family,
+                reason,
+                false,
+            );
+        }
+    }
+    let mut output = json!({
+        "exitCode": start.result.exit_code,
+        "provider": "zmx",
+        "providerState": probe_to_value(&provider_state),
+        "session": session,
+        "started": true,
+        "startupTextDisposition": startup_text_disposition,
+        "zmxName": zmx_name,
+    });
+    if let Some(reason) = hub_refusal.as_deref() {
+        output["hubRefusal"] = Value::String(reason.to_string());
+    }
     Ok((
-        json!({
-            "exitCode": start.result.exit_code,
-            "provider": "zmx",
-            "providerState": probe_to_value(&provider_state),
-            "session": session,
-            "started": true,
-            "startupTextDisposition": startup_text_disposition,
-            "zmxName": zmx_name,
-        }),
+        output,
         if start.observed_alive {
             ObservedProviderState::Exists
         } else {
@@ -576,6 +630,14 @@ pub(crate) fn kill_and_cache_session_provider(
     let zmx = require_zmx()?;
     let zmx_name = provider_zmx_session_name(&session)?;
     let mut kill = kill_zmx_session(&zmx_name, &zmx.executable_path);
+    // `zmx kill` cannot reach a daemon that lost its socket and reports success for it, which left
+    // that daemon's agent running behind a closed or sleeping session (GitHub #786 follow-up).
+    #[cfg(unix)]
+    if let Err(message) = stop_orphaned_session_daemons(&zmx_name) {
+        kill.killed = false;
+        kill.error = Some(message.clone());
+        kill.stderr = message;
+    }
     // CDXC:SessionSleep 2026-09-27 WHY:
     // A daemon that already exited makes `kill` fail (wmx: "cannot find the file specified"), and
     // keeping the old lifecycle left a dead session "running" that no Close could retire. Only a
@@ -682,6 +744,176 @@ fn observed_provider_probe(session_name: &str, lifecycle_state: &str) -> Provide
     }
 }
 
+pub(crate) fn session_daemon_process_id(zmx_name: &str) -> Result<Option<i64>, ()> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(super::process_table_macos::zmx_daemon_pid(zmx_name))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        super::session_tree::linux_zmx_daemon_pid(zmx_name)
+    }
+    #[cfg(windows)]
+    {
+        Ok(super::session_tree::windows_wmx_daemon_pid(zmx_name))
+    }
+}
+
+/// How long a daemon process that no longer answers for its name may take to exit before it
+/// counts as alive. zmx unlinks its socket first and then gives the shell up to 500 ms (SIGHUP,
+/// then SIGKILL) before it exits, and `zmx kill` can return before that ends.
+const DYING_DAEMON_EXIT_WAIT: std::time::Duration = std::time::Duration::from_millis(1_500);
+const DYING_DAEMON_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// `session_daemon_process_id`, except that a daemon that is only shutting down does not count.
+///
+/// CDXC:Zmx 2026-11-27 WHY (GitHub #786 review):
+/// Restart, wake-after-sleep and self-heal all `zmx kill` a session and start it again right away.
+/// A zmx daemon removes its socket before it tears down and exits, so for a moment the process is
+/// still in the table while its name is already free; taking that as a live daemon made the start
+/// skip launching and the session stayed dead. A daemon that still has its socket is alive. One
+/// without it is waited for briefly: a dying one exits, while one whose socket was removed under
+/// it (an orphan of a busy server, the #786 duplicate's origin) is still there and counts as alive.
+pub(crate) fn settled_session_daemon_process_id(zmx_name: &str) -> Result<Option<i64>, ()> {
+    let Some(pid) = session_daemon_process_id(zmx_name)? else {
+        return Ok(None);
+    };
+    #[cfg(unix)]
+    if zmx_session_daemon_socket_present(zmx_name) == Some(true) {
+        return Ok(Some(pid));
+    }
+    let deadline = std::time::Instant::now() + DYING_DAEMON_EXIT_WAIT;
+    let mut pid = pid;
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(DYING_DAEMON_POLL);
+        match session_daemon_process_id(zmx_name)? {
+            Some(current) => pid = current,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(pid))
+}
+
+/// How long an orphaned daemon gets to shut down on SIGTERM before it is sent SIGKILL. zmx's own
+/// shutdown gives the shell 500 ms before its SIGKILL, so this leaves room for that.
+#[cfg(unix)]
+const ORPHAN_TERM_GRACE: std::time::Duration = std::time::Duration::from_millis(2_500);
+#[cfg(unix)]
+const ORPHAN_KILL_GRACE: std::time::Duration = std::time::Duration::from_millis(1_500);
+
+/// Waits up to `grace` for daemon `pid` of `zmx_name` to leave the process table. Matching on the
+/// session name as well as the pid means a reused pid never reads as the daemon still running.
+#[cfg(unix)]
+fn wait_for_daemon_exit(zmx_name: &str, pid: i64, grace: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + grace;
+    loop {
+        if !matches!(session_daemon_process_id(zmx_name), Ok(Some(current)) if current == pid) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(DYING_DAEMON_POLL);
+    }
+}
+
+/// Stops the daemons of `zmx_name` that are still running without their socket, by pid, and
+/// returns the pids it stopped. A daemon that has its socket is never touched.
+///
+/// CDXC:Zmx 2026-11-27 WHY (GitHub #786 follow-up):
+/// A daemon whose socket was removed under it (a busy server's `zmx run`/`kill --force` took it for
+/// stale) keeps running its agent but can never be attached, listed or killed by name: `zmx kill
+/// --force` finds no socket and reports success. Self-heal leaves such a daemon alone so it never
+/// starts a duplicate beside it, so the session's own close, sleep and wake must end it, or the
+/// user can neither stop that agent nor get the session back. SIGTERM is zmx's clean shutdown (it
+/// hangs up its shell, then SIGKILLs it); SIGKILL follows only if that does not end it. The caller
+/// starts nothing until this returns: a shutting-down daemon deletes the socket file of its name,
+/// which would orphan a new daemon that had already claimed it.
+#[cfg(unix)]
+pub(crate) fn stop_orphaned_session_daemons(zmx_name: &str) -> Result<Vec<i64>, String> {
+    let mut stopped = Vec::new();
+    // More than one orphan of one name is possible (each one was a restart's start); stop a few.
+    for _ in 0..4 {
+        if zmx_session_daemon_socket_present(zmx_name) == Some(true) {
+            break;
+        }
+        let pid = match settled_session_daemon_process_id(zmx_name) {
+            Ok(Some(pid)) => pid,
+            Ok(None) => break,
+            Err(()) => return Err("Could not read the process list.".to_string()),
+        };
+        if zmx_session_daemon_socket_present(zmx_name) == Some(true) {
+            break;
+        }
+        let Ok(raw_pid) = libc::pid_t::try_from(pid) else {
+            break;
+        };
+        unsafe {
+            libc::kill(raw_pid, libc::SIGTERM);
+        }
+        if !wait_for_daemon_exit(zmx_name, pid, ORPHAN_TERM_GRACE) {
+            unsafe {
+                libc::kill(raw_pid, libc::SIGKILL);
+            }
+            if !wait_for_daemon_exit(zmx_name, pid, ORPHAN_KILL_GRACE) {
+                log_orphaned_daemon(zmx_name, "sessionOrphanDaemonStopFailed", &[pid]);
+                return Err(format!(
+                    "The session's earlier terminal (pid {pid}) is still running and could not be stopped."
+                ));
+            }
+        }
+        stopped.push(pid);
+    }
+    if !stopped.is_empty() {
+        log_orphaned_daemon(zmx_name, "sessionOrphanDaemonStopped", &stopped);
+    }
+    Ok(stopped)
+}
+
+#[cfg(unix)]
+fn log_orphaned_daemon(zmx_name: &str, event: &str, pids: &[i64]) {
+    use crate::logging::{GxserverLogInput, GxserverLogger, LogLevel};
+    static LOGGER: std::sync::OnceLock<GxserverLogger> = std::sync::OnceLock::new();
+    let logger = LOGGER.get_or_init(|| GxserverLogger::new(crate::paths::get_gxserver_paths(None)));
+    let _ = logger.log(GxserverLogInput {
+        level: LogLevel::Warn,
+        event: event.to_string(),
+        server_id: None,
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: None,
+        details: Some(json!({ "providerSessionId": zmx_name, "daemonPids": pids })),
+    });
+}
+
+/// Secondary liveness signal when `zmx list --short` / `wmx exists` did not find a session:
+/// checks the OS process list and the daemon's socket/lock so a busy daemon that dropped off
+/// `zmx list --short` is not mistaken for dead.
+pub(crate) fn session_daemon_alive_fallback(zmx_name: &str) -> Result<Option<&'static str>, ()> {
+    if settled_session_daemon_process_id(zmx_name)?.is_some() {
+        return Ok(Some("process"));
+    }
+    #[cfg(unix)]
+    {
+        if zmx_session_daemon_socket_present(zmx_name) == Some(true)
+            && zmx_socket_accepts_connection(zmx_name)
+        {
+            return Ok(Some("socket"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if wmx_lock_held(zmx_name) {
+            return Ok(Some("lock"));
+        }
+        if zmx_session_daemon_socket_present(zmx_name) == Some(true) {
+            return Ok(Some("endpoint"));
+        }
+    }
+    Ok(None)
+}
+
 fn probe_zmx_session(session_name: &str, zmx_executable_path: &str) -> ProviderProbe {
     let probed_at = now_iso();
     let result = run_zmx_probe_script(
@@ -699,15 +931,24 @@ fn probe_zmx_session(session_name: &str, zmx_executable_path: &str) -> ProviderP
             };
         }
     };
+    let mut fallback_error: Option<String> = None;
     let lifecycle_state = if result.exit_code == 0 {
         "exists"
     } else if result.exit_code == 1 {
-        "missing"
+        match session_daemon_alive_fallback(session_name) {
+            Ok(Some(_)) => "exists",
+            Ok(None) => "missing",
+            Err(()) => {
+                fallback_error = Some("Could not inspect session daemon process list.".to_string());
+                "unknown"
+            }
+        }
     } else {
         "unknown"
     };
     ProviderProbe {
-        error: (lifecycle_state == "unknown").then(|| zmx_probe_exit_error_message(&result)),
+        error: (lifecycle_state == "unknown")
+            .then(|| fallback_error.unwrap_or_else(|| zmx_probe_exit_error_message(&result))),
         lifecycle_state: lifecycle_state.to_string(),
         probed_at,
         zmx_name: session_name.to_string(),

@@ -36,7 +36,10 @@ pub(crate) const WORKTREE_SESSION_DIRTY_WARNING: &str = "This worktree has uncom
 #[derive(Clone)]
 pub(crate) struct WorktreeSessionCreateRequest {
     agent_id: Option<String>,
-    base_branch: Option<String>,
+    pub(crate) base_branch: Option<String>,
+    /// For a project with several repos: the `rel` of each repo the session folder holds
+    /// (`None`: the default pick).
+    pub(crate) repos: Option<Vec<String>>,
     /// The branch to work on instead of a `ghostex/<8hex>` placeholder (chosen_branch.rs).
     pub(crate) branch: Option<String>,
     existing_worktree_path: Option<String>,
@@ -156,13 +159,27 @@ pub(crate) async fn create_worktree_session(
         crate::agents::check_requested_account(&db, &project, &check)?;
     }
     let prepared = prepare_worktree_session_checkout(state, &context, &request).await?;
+    // A session folder (a project with several repos) becomes a worktree project of its own and
+    // the session starts in it (multi_repo.rs `register_worktree_session_folder`).
+    let registered =
+        match super::multi_repo::register_worktree_session_folder(state, &context, &prepared) {
+            Ok(registered) => registered,
+            Err(error) => {
+                rollback_worktree_session_checkout(&context, &prepared).await;
+                return Err(error);
+            }
+        };
+    let mut session_context = context.clone();
+    if let Some(project_id) = registered.as_deref() {
+        session_context.source_project_id = project_id.to_string();
+    }
     // Said back so `start-thread --read-only --computer` can tell this gxserver started it
     // read-only (one from before 2026-11-13 ignores the param).
     let read_only = crate::coordinators::read_only_thread_requested(&request.agent_session_params);
-    match start_worktree_session(state, &context, &request, &prepared).await {
+    match start_worktree_session(state, &session_context, &request, &prepared).await {
         Ok(session_id) => {
             let mut created = json!({
-                "projectId": context.source_project_id,
+                "projectId": session_context.source_project_id,
                 "branch": prepared.branch,
                 "sessionId": session_id,
                 "worktreePath": prepared.path,
@@ -173,6 +190,9 @@ pub(crate) async fn create_worktree_session(
             Ok(created)
         }
         Err(error) => {
+            if let Some(project_id) = registered.as_deref() {
+                super::multi_repo::unregister_worktree_session_folder(state, project_id);
+            }
             if prepared.created {
                 rollback_worktree_session_checkout(&context, &prepared).await;
             }
@@ -275,6 +295,7 @@ pub(crate) fn normalize_worktree_session_create_request(
     for key in [
         "markedHandovers",
         crate::coordinators::READ_ONLY_THREAD_PARAM,
+        crate::acp::claude_chrome::CLAUDE_CHROME_PARAM,
         crate::agents::codex_lean::COORDINATOR_THREAD_KEY,
         // `start-thread --account <n> --user-named` (accounts/launch.rs `requested_account`).
         "accountUserNamed",
@@ -322,6 +343,13 @@ pub(crate) fn normalize_worktree_session_create_request(
     Ok(WorktreeSessionCreateRequest {
         agent_id,
         base_branch,
+        repos: params.get("repos").and_then(Value::as_array).map(|repos| {
+            repos
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        }),
         branch,
         existing_worktree_path,
         first_prompt,
@@ -376,6 +404,19 @@ pub(crate) async fn prepare_worktree_session_checkout(
             created: false,
             path: requested,
         });
+    }
+
+    // CDXC:MultiRepo 2026-11-27: a project with several repos gets a session folder, one
+    // worktree per repo on one branch (multi_repo.rs).
+    let multi_path = context.source_path.clone();
+    if let Some(set) =
+        tokio::task::spawn_blocking(move || crate::multi_repo::multi_repo_set(&multi_path))
+            .await
+            .ok()
+            .flatten()
+    {
+        return super::multi_repo::prepare_multi_repo_session_checkout(context, request, &set)
+            .await;
     }
 
     if let Some(branch) = request.branch.as_deref() {
@@ -604,6 +645,12 @@ pub(crate) async fn rollback_worktree_session_checkout(
     context: &ProjectWorktreeOperationContext,
     prepared: &PreparedWorktreeCheckout,
 ) {
+    if prepared.created {
+        if let Some(root) = super::multi_repo::session_folder_root(&prepared.path) {
+            super::multi_repo::discard_session_folder(root).await;
+            return;
+        }
+    }
     let mut remove_params = Map::new();
     remove_params.insert(
         "worktreePath".to_string(),

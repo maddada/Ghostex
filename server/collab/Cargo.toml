@@ -18,7 +18,7 @@ path = "src/main.rs"
 [dependencies]
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 futures-util = "0.3"
 ghostex-gx-protocol = { path = "../../packages/gx-protocol" }
@@ -29,7 +29,7 @@ serde_json = "1"
 sha2 = "0.11"
 subtle = "2"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 ureq = { version = "3.5", features = ["json"] }
 uuid = { version = "1", features = ["v4"] }
 

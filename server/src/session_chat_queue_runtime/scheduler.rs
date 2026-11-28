@@ -573,9 +573,16 @@ impl SessionChatQueueRuntime {
                 Assessment::Hold {
                     prompt_id, reason, ..
                 } => Some(Some((prompt_id.as_str(), reason.clone()))),
-                Assessment::HoldAndWake(prompt_id) => {
-                    Some(Some((prompt_id.as_str(), WaitReason::Asleep)))
-                }
+                Assessment::HoldAndWake(prompt_id) => Some(Some((
+                    prompt_id.as_str(),
+                    asleep_wait_reason(
+                        repository
+                            .get_session(&project_id, &session_id)
+                            .ok()
+                            .flatten()
+                            .as_ref(),
+                    ),
+                ))),
                 Assessment::Skip | Assessment::Fail { .. } | Assessment::DropStale { .. } => {
                     Some(None)
                 }
@@ -787,7 +794,9 @@ impl SessionChatQueueRuntime {
                     if self.composer_holds.wake_check_due(key, id, now) {
                         (self.waker)(project_id, session_id, id);
                     }
-                    head.map_or(Assessment::Skip, |head| hold(head, WaitReason::Asleep))
+                    head.map_or(Assessment::Skip, |head| {
+                        hold(head, asleep_wait_reason(Some(&session)))
+                    })
                 }
                 NotRunningHead::HoldAndWake(id) => Assessment::HoldAndWake(id.to_string()),
                 NotRunningHead::Wait => head.map_or(Assessment::Skip, |head| {
@@ -923,6 +932,14 @@ impl SessionChatQueueRuntime {
                 || self.transcript_lifecycle_is_working(key, &session)
             {
                 WaitReason::Working
+            } else if let Some(failed) = crate::acp::startup_error::get(project_id, session_id) {
+                // GitHub #782: a Native host that reported why it could not start is not
+                // "starting": the row says so until the wake above restarts it or fails the row.
+                if failed.is_auth {
+                    WaitReason::MissingLogin
+                } else {
+                    WaitReason::StartFailed
+                }
             } else {
                 WaitReason::Starting
             };
@@ -2103,20 +2120,10 @@ mod tests {
 
     #[test]
     fn a_message_sent_during_an_omp_tool_approval_waits_for_the_answer() {
-        // The open approval is a permission card with rows: a send meets the chat's "Answer it in
-        // chat before sending" refusal, as during Claude Code's (`is_answerable`, send.rs).
-        for screen in [
-            include_str!("../session_chat_tests/fixtures/omp-tool-approval-pi.txt"),
-            include_str!("../session_chat_tests/fixtures/omp-tool-approval-box.txt"),
-        ] {
-            let notice = crate::session_chat_notice::classify_session_chat_terminal_notice(
-                Some("omp"),
-                screen,
-            )
-            .expect("the open approval is a notice");
-            assert!(notice.is_answerable());
-        }
-        // With a message typed into it in OMP's terminal it is the card that passes keys through.
+        // An open approval that shows its request is a permission card with rows, so a send meets
+        // the chat's "Answer it in chat before sending" refusal (`is_answerable`, send.rs; checked in
+        // session_chat_tests/omp_tool_approval.rs). With a message typed into it in OMP's terminal it
+        // is the card that passes keys through.
         for screen in [
             include_str!("../session_chat_tests/fixtures/omp-tool-approval-draft-pi.txt"),
             include_str!("../session_chat_tests/fixtures/omp-tool-approval-draft-box.txt"),
@@ -2178,5 +2185,17 @@ mod tests {
             .remove("sessionChatPrompt");
         assert!(!question_card_left_standing(&bare, &input_box));
         assert!(!crate::session_approval::session_awaits_answer(&bare));
+    }
+}
+
+/// How a message held for a sleeping session says why it waits. A Native chat's agent was stopped
+/// by Ghostex while idle, and the message is what starts it again, so it reads as starting.
+///
+/// CDXC:SessionSleep 2026-11-27 DECISION: User, of a Native chat whose idle agent Ghostex stopped: "wake on send", and "I really want users to not worry about "sleeping"". Its held message shows the normal starting state, never "Asleep".
+fn asleep_wait_reason(session: Option<&Value>) -> WaitReason {
+    if session.is_some_and(crate::acp::session_is_non_cli) {
+        WaitReason::Starting
+    } else {
+        WaitReason::Asleep
     }
 }

@@ -593,8 +593,9 @@ pub struct ThreadScreenWait {
     notice_resets_at: Option<String>,
     /// True when the usage-limit notice says it continues automatically at reset.
     notice_auto_recover: bool,
-    /// The notice itself, as a chat frame carries it, for a permission prompt or a folder-trust
-    /// question: the card its coordinator's chat relays (relay.rs).
+    /// The notice itself, as a chat frame carries it, for a permission prompt (OMP's approval that
+    /// the chat leaves to the terminal included) or a folder-trust question: the card its
+    /// coordinator's chat relays (relay.rs).
     notice: Option<Value>,
 }
 
@@ -607,7 +608,8 @@ fn notice_wait_kind(notice: &SessionChatTerminalNotice) -> ThreadWaitKind {
         SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN if notice.blocks_input() => ThreadWaitKind::SignIn,
         SESSION_CHAT_NOTICE_USAGE_LIMIT => ThreadWaitKind::UsageLimit,
         SESSION_CHAT_NOTICE_AGENT_EXITED => ThreadWaitKind::AgentExited,
-        _ if notice.permission_request.is_some()
+        _ if notice.is_permission_request()
+            || notice.permission_request.is_some()
             || notice
                 .approval_command
                 .as_deref()
@@ -777,17 +779,19 @@ impl ThreadScreenWait {
                 from_notice: true,
                 blocking,
                 user_approval,
-                asks: notice.kind == SESSION_CHAT_NOTICE_PERMISSION_PROMPT,
-                approval: notice.kind == SESSION_CHAT_NOTICE_PERMISSION_PROMPT,
+                // OMP's approval that the chat leaves to the terminal is a screen approval like a
+                // permission prompt (`is_screen_approval`, CDXC:SessionChat 2026-11-25 in
+                // session_chat_omp_blocking.rs); its relayed card carries the notice, whose card
+                // points to the terminal and offers no answers.
+                asks: notice.is_screen_approval(),
+                approval: notice.is_screen_approval(),
                 agent_gone: notice.kind == SESSION_CHAT_NOTICE_AGENT_EXITED,
                 at_limit: at_limit(notice),
                 short_summary: notice_short_summary(notice, kind),
                 notice_resets_at: notice_resets_at(notice),
                 notice_auto_recover: notice_auto_recover(notice),
-                notice: matches!(
-                    notice.kind.as_str(),
-                    SESSION_CHAT_NOTICE_PERMISSION_PROMPT | SESSION_CHAT_NOTICE_TRUST_PROMPT
-                )
+                notice: (notice.kind == SESSION_CHAT_NOTICE_TRUST_PROMPT
+                    || notice.is_screen_approval())
                 .then(|| notice.to_value()),
             });
         }
@@ -849,6 +853,50 @@ fn screen_fix(notice: &SessionChatTerminalNotice, thread_ref: &str) -> Option<St
             return Some(
                 "Wait for its quota to reset, or switch models in that thread.".to_string(),
             );
+        }
+        // CDXC:Coordinators 2026-11-27 WHY:
+        // The user's coordinator relayed "It moves to another automatic account by itself" for
+        // five threads while no other account could take them (#4 and #5 were signed out on this
+        // computer), and nobody told the user to sign in. When recovery is waiting with no
+        // account to move to (`accountWait` with a provider and no mode, limit_wait.rs), the
+        // report says why in the card's own words and, when a sign-in or turning an account on
+        // would fix it, that only the user can do that.
+        if let Some(wait) = notice
+            .account_wait
+            .as_ref()
+            .and_then(Value::as_object)
+            .filter(|wait| {
+                wait.get("provider")
+                    .and_then(Value::as_str)
+                    .is_some_and(|provider| !provider.is_empty())
+                    && wait.get("mode").is_none_or(Value::is_null)
+            })
+        {
+            let offset = chrono::Local::now().offset().local_minus_utc() / 60;
+            let words = ghostex_gx_chat_core::questions::account_wait::wait_words(
+                wait,
+                false,
+                chrono::Utc::now().timestamp_millis() as f64,
+                offset,
+            );
+            let user_fix = wait
+                .get("blocked")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|entry| matches!(entry["why"].as_str(), Some("signIn" | "off")));
+            // CDXC:AgentProviders 2026-11-27 DECISION (Q5297): one Needs you line from the
+            // coordinator says why, and nothing is sent to the stopped threads. Ghostex keeps that
+            // line itself (server/src/accounts/usage_warning.rs), so the coordinator only points at it.
+            let ask = if user_fix {
+                " Ghostex already put one line in the user's Needs you saying which account to sign in to or turn on (Settings > Accounts): only they can, and the thread stays stopped until then or the reset. Mention it once in your reply; don't add another Needs you item and don't message the stopped threads."
+            } else {
+                " Don't message the stopped threads: they carry on by themselves."
+            };
+            return Some(format!(
+                "Ghostex can't move it to another account right now. {}{ask} {switch}.",
+                words.detail.trim()
+            ));
         }
         return Some(format!("It moves to another automatic account by itself or continues when the limit resets. {switch}."));
     }
@@ -915,9 +963,19 @@ pub fn screen_waits_on_approval(session: &Value) -> bool {
 }
 
 /// The permission prompt or folder-trust question a thread's screen last showed, as a chat frame
-/// carries it.
+/// carries it. With no screen wait recorded, OMP's terminal card for a bash hook card answered in
+/// the terminal that no screen reading has shown yet (CDXC:SessionChat 2026-11-26 in
+/// session_chat_notice/classify.rs).
 pub fn screen_wait_notice(session: &Value) -> Option<Value> {
-    recorded_screen_wait(session).and_then(|wait| wait.notice)
+    match recorded_screen_wait(session) {
+        Some(wait) => wait.notice,
+        None => crate::session_chat_notice::with_omp_hook_terminal_notice(
+            crate::session_chat_composer::session_chat_composer_agent_id(session).as_deref(),
+            session_chat_prompt_setting(session).as_deref(),
+            None,
+        )
+        .map(|notice| notice.to_value()),
+    }
 }
 
 /// True when the thread waits on something its screen shows; the supervisor's transcript check

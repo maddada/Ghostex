@@ -64,6 +64,93 @@ pub(crate) fn clear(project_id: &str, session_id: &str) {
     }
 }
 
+/// The first non-empty line of a startup error as the `piChatChannel.startupError` log line
+/// carries it: the home folder shown as `~`, words that look like a credential hidden, and cut to
+/// a sentence or two (`displayable_reason`).
+///
+/// CDXC:AgentProviders 2026-11-27 WHY:
+/// GitHub #782: a Codex Native chat on Linux stayed at "Waiting to send" and the log said only
+/// `piChatChannel.startupError family=codex isAuth=false`, so nobody could tell from a report why
+/// Codex would not start. The log now carries what the agent said first, without its secrets or
+/// the user's home folder.
+pub(crate) fn first_line_for_log(message: &str) -> String {
+    let line = message
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let home = crate::resume_lookup::home_dir();
+    let home = home.to_string_lossy();
+    let line = if home.len() > 1 {
+        line.replace(home.as_ref(), "~")
+    } else {
+        line.to_string()
+    };
+    crate::session_chat_send_failure::displayable_reason(&line)
+}
+
+/// The failed message's reason for a Native agent that could not start: its name and the first
+/// line of its error.
+pub(crate) fn failed_start_reason(err: &AcpStartupError) -> String {
+    let label = agent_label(&err.family);
+    let first = first_line_for_log(&err.message);
+    let first = first.trim_end_matches('.');
+    if first.is_empty() {
+        format!("{label} couldn't start, so the message was not sent.")
+    } else {
+        format!("{label} couldn't start, so the message was not sent: {first}.")
+    }
+}
+
+/// How many of an agent's first stderr lines a failed start quotes.
+pub(crate) const STARTUP_STDERR_LINES: usize = 20;
+
+/// Keeps one of the first lines an agent printed on stderr, for a start that fails.
+///
+/// CDXC:Security 2026-11-28 WHY (Fable's review of the #789 fix):
+/// These lines leave the agent's own spool: the failed-start card shows them, and `ghostex coordinator start-thread --computer` prints them on the computer that asked. So each is kept the way a failed send's reason is shown (session_chat_send_failure.rs `displayable_reason`): terminal codes gone, a word shaped like a key or following a secret's name hidden, cut to a sentence or two. The spool keeps the raw text.
+pub(crate) fn record_stderr_head_line(head: &Mutex<Vec<String>>, line: &str) {
+    let mut head = head.lock().unwrap_or_else(|p| p.into_inner());
+    if head.len() < STARTUP_STDERR_LINES {
+        head.push(crate::session_chat_send_failure::displayable_reason(line));
+    }
+}
+
+pub(crate) fn stderr_head_text(stderr_head: &Mutex<Vec<String>>) -> String {
+    stderr_head
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+/// Why a Native agent did not start, for the failed-start card and log: what the agent printed
+/// on stderr first (so the first line is its own words), then whether it exited or why
+/// `initialize` failed.
+///
+/// CDXC:AgentProviders 2026-11-28 WHY:
+/// GitHub #789: a thread whose worktree folder was gone failed with "Claude Code couldn't start"
+/// while the real error (`bwrap: Can't find source path`) sat only in the host's spool. GitHub
+/// #782 had done this for Codex (driver_codex.rs); every Native driver now reports it.
+pub(crate) fn startup_failure_message(
+    agent_name: &str,
+    init_error: &str,
+    exited: Option<std::process::ExitStatus>,
+    stderr_head: &Mutex<Vec<String>>,
+) -> String {
+    let lead = match exited {
+        Some(status) => format!("{agent_name} stopped before it started ({status})"),
+        None => format!("{agent_name} initialize failed: {init_error}"),
+    };
+    let said = stderr_head_text(stderr_head);
+    if said.is_empty() {
+        lead
+    } else {
+        format!("{said}\n{lead}")
+    }
+}
+
 pub(crate) fn looks_like_auth_error(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     lower.contains("authentication required")
@@ -84,50 +171,155 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
 
 /// The first agy release that offers every model to every ACP client (`agy acp`).
 const ANTIGRAVITY_OPEN_MODELS: [u64; 3] = [1, 5, 1];
-/// What the refusal of an older agy says; `startup_error_notice` shows it as the card's text.
-const ANTIGRAVITY_TOO_OLD_TAIL: &str =
-    "Update it in Settings > Updates, or switch this chat to Terminal.";
+/// What the refusal of an older agy in a Native chat ends with; `startup_error_notice` shows it as
+/// the card's text, with Switch to Terminal and Try again.
+const ANTIGRAVITY_TOO_OLD_TAIL: &str = "Or switch this chat to Terminal.";
 
 /// Why a Native Antigravity chat won't run on the agy that answered `initialize`, or `None`.
 ///
 /// CDXC:AgentProviders 2026-11-26 DECISION:
 /// User, on the Antigravity compliance page (Q5149, "Refuse Native"): agy 1.5.0 and older offer
 /// Claude and GPT over ACP only to allowlisted editors, and Ghostex never poses as one, so a
-/// Native chat refuses those versions and asks for 1.5.1 or newer; Terminal chats run agy's own
-/// screen and still work. A version Ghostex can't read is let through.
+/// Native chat refuses those versions before `session/new` and asks for 1.5.1 or newer; Terminal
+/// chats run agy's own screen and still work.
+/// CDXC:AgentProviders 2026-11-27 DECISION:
+/// User (Q5211, "Refuse"), reversing Q5149's let-through: an unknown or unreadable agy version
+/// gets the "update Antigravity to 1.5.1 or newer" message and does not start, in Native chats
+/// and at sign-in. No `agentInfo`, a version that isn't a string, and one with no
+/// `major.minor` in it are all refused.
+/// CDXC:AgentProviders 2026-11-27: the card says to update Antigravity to 1.5.1 or newer and try
+/// again, in the same words as setup's sign-in check (`antigravity_update_needed`).
 pub(crate) fn antigravity_too_old(initialize: &serde_json::Value) -> Option<String> {
     let version = initialize
         .pointer("/agentInfo/version")
-        .and_then(serde_json::Value::as_str)?
-        .trim();
-    let parsed = parse_agy_version(version)?;
-    (parsed < ANTIGRAVITY_OPEN_MODELS).then(|| {
+        .and_then(serde_json::Value::as_str);
+    antigravity_update_needed(version)
+        .map(|message| format!("{message} {ANTIGRAVITY_TOO_OLD_TAIL}"))
+}
+
+/// The update instruction for an agy older than 1.5.1 or whose version can't be read, or `None`
+/// for 1.5.1 and newer. `text` is anything that names the version: ACP's `agentInfo.version`
+/// (`1.5.0`, `v1.5.0`, `agy_acp_server_1.5.0`) or what `agy --version` prints (`agy 1.5.0`,
+/// `Antigravity 1.5.0`); `None` when there was nothing to read.
+pub(crate) fn antigravity_update_needed(text: Option<&str>) -> Option<String> {
+    let Some(version) = text.and_then(AgyVersion::read) else {
+        return Some(
+            "Ghostex couldn't read which Antigravity CLI version this computer has, and it needs 1.5.1 or newer. Update Antigravity to 1.5.1 or newer (Settings > Updates), then try again.".to_string(),
+        );
+    };
+    version.too_old().then(|| {
         format!(
-            "This computer has Antigravity CLI {}.{}.{}, and Native chats need 1.5.1 or newer. {ANTIGRAVITY_TOO_OLD_TAIL}",
-            parsed[0], parsed[1], parsed[2]
+            "This computer has Antigravity CLI {}, and Ghostex needs 1.5.1 or newer. Update Antigravity to 1.5.1 or newer (Settings > Updates), then try again.",
+            version.shown
         )
     })
 }
 
-/// `1.5.0`, `v1.5.0` or `agy_acp_server_1.5.0`.
-fn parse_agy_version(version: &str) -> Option<[u64; 3]> {
-    let digits = version
-        .strip_prefix("agy_acp_server_")
-        .or_else(|| version.strip_prefix('v'))
-        .unwrap_or(version);
-    let mut parts = digits.splitn(3, '.');
-    let mut number = |last: bool| -> Option<u64> {
-        let part = parts.next()?;
-        let part = if last {
-            &part[..part
-                .find(|c: char| !c.is_ascii_digit())
-                .unwrap_or(part.len())]
-        } else {
-            part
+/// An agy version as read from a text.
+#[derive(Debug, PartialEq, Eq)]
+struct AgyVersion {
+    /// `major.minor.patch`, the patch 0 when the text names only `major.minor`.
+    numbers: [u64; 3],
+    /// A pre-release (`1.5.1-rc1`), which comes before the release of the same numbers.
+    prerelease: bool,
+    /// The version as the text wrote it, for the card.
+    shown: String,
+}
+
+impl AgyVersion {
+    /// The oldest `digits.digits[.digits]` anywhere in `text`, wherever it stands: `1.5.0`,
+    /// `v1.5.0`, `V1.5.0`, `agy 1.5.0`, `agy-1.5.0`, `agy_acp_server_v1.5.0` and `1.5` all read.
+    ///
+    /// CDXC:AgentProviders 2026-11-27: the Fable review found the gate let `agy 1.5.0`, `V1.5.0`,
+    /// `agy-1.5.0` and `1.5` through, because the parser only knew three prefixes and three
+    /// parts. Reading the first version anywhere closes that, and the sign-in check uses the same
+    /// reader on `agy --version`. The re-review found the first number pair let
+    /// `macos-15.1 agy 1.5.0` and `2026.11 agy 1.5.0` through, and only a `-` marked a
+    /// pre-release, so `1.5.1rc1`, `1.5.1_beta` and `1.5.1~rc1` read as the release: every
+    /// version in the text is read and the oldest one counts, and a letter, `_` or `~` right after
+    /// the numbers marks a pre-release too.
+    fn read(text: &str) -> Option<Self> {
+        let bytes = text.as_bytes();
+        let digits_from = |at: usize| -> usize {
+            bytes[at..]
+                .iter()
+                .position(|b| !b.is_ascii_digit())
+                .map_or(bytes.len(), |n| at + n)
         };
-        part.parse().ok()
-    };
-    Some([number(false)?, number(false)?, number(true)?])
+        let mut oldest: Option<Self> = None;
+        let mut at = 0;
+        while at < bytes.len() {
+            if !bytes[at].is_ascii_digit() || (at > 0 && bytes[at - 1].is_ascii_digit()) {
+                at += 1;
+                continue;
+            }
+            let major_end = digits_from(at);
+            let minor_end = (bytes.get(major_end) == Some(&b'.')
+                && bytes.get(major_end + 1).is_some_and(u8::is_ascii_digit))
+            .then(|| digits_from(major_end + 1));
+            let Some(minor_end) = minor_end else {
+                at = major_end;
+                continue;
+            };
+            let patch_end = (bytes.get(minor_end) == Some(&b'.')
+                && bytes.get(minor_end + 1).is_some_and(u8::is_ascii_digit))
+            .then(|| digits_from(minor_end + 1));
+            let end = patch_end.unwrap_or(minor_end);
+            let number = |from: usize, to: usize| text[from..to].parse::<u64>().ok();
+            let numbers = [
+                number(at, major_end),
+                number(major_end + 1, minor_end),
+                match patch_end {
+                    Some(patch_end) => number(minor_end + 1, patch_end),
+                    None => Some(0),
+                },
+            ];
+            // A number too long to hold is no version Ghostex can compare: unreadable.
+            let [Some(major), Some(minor), Some(patch)] = numbers else {
+                return None;
+            };
+            // `-rc1`, `_beta` and `~rc1` name a pre-release, as does a letter right after the
+            // numbers (`1.5.1rc1`).
+            let suffix_from = match bytes.get(end) {
+                Some(b'-' | b'_' | b'~')
+                    if bytes.get(end + 1).is_some_and(u8::is_ascii_alphanumeric) =>
+                {
+                    Some(end + 1)
+                }
+                Some(b) if b.is_ascii_alphabetic() => Some(end),
+                _ => None,
+            };
+            let shown_end = match suffix_from {
+                Some(from) => text[from..]
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+                    .map_or(text.len(), |n| from + n),
+                None => end,
+            };
+            let version = Self {
+                numbers: [major, minor, patch],
+                prerelease: suffix_from.is_some(),
+                shown: text[at..shown_end].to_string(),
+            };
+            if oldest
+                .as_ref()
+                .is_none_or(|oldest| version.order() < oldest.order())
+            {
+                oldest = Some(version);
+            }
+            at = shown_end.max(end);
+        }
+        oldest
+    }
+
+    /// A pre-release comes before the release of the same numbers.
+    fn order(&self) -> ([u64; 3], bool) {
+        (self.numbers, !self.prerelease)
+    }
+
+    fn too_old(&self) -> bool {
+        self.numbers < ANTIGRAVITY_OPEN_MODELS
+            || (self.numbers == ANTIGRAVITY_OPEN_MODELS && self.prerelease)
+    }
 }
 
 pub(crate) fn agent_label(family: &str) -> &'static str {
@@ -197,5 +389,113 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
             SessionChatTerminalNoticeAction::switch_to_terminal("Open Terminal"),
         ])
         .with_input_blocking(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(text: &str) -> bool {
+        antigravity_update_needed(Some(text)).is_some()
+    }
+
+    #[test]
+    fn agy_older_than_1_5_1_is_refused_however_the_version_is_written() {
+        for text in [
+            "1.5.0",
+            "v1.5.0",
+            "V1.5.0",
+            "agy 1.5.0",
+            "Antigravity 1.5.0",
+            "agy-1.5.0",
+            "agy_acp_server_1.5.0",
+            "agy_acp_server_v1.5.0",
+            "1.5",
+            "1.4",
+            "1.5.beta",
+            "1.5.0-rc1",
+            "1.5.1-rc1",
+            "0.9.9",
+            "agy version 1.4.12 (darwin-arm64)",
+            "macos-15.1 agy 1.5.0",
+            "2026.11 agy 1.5.0",
+            "agy 1.5.0 (macos 15.1)",
+            "agy 2.0.0, acp server 1.5.0",
+            "1.5.1rc1",
+            "1.5.1_beta",
+            "1.5.1~rc1",
+            "agy 1.5.1beta2",
+        ] {
+            assert!(refused(text), "{text} should be refused");
+        }
+    }
+
+    #[test]
+    fn agy_1_5_1_and_newer_is_allowed() {
+        for text in [
+            "1.5.1",
+            "v1.5.1",
+            "agy 1.5.1",
+            "agy_acp_server_1.5.2",
+            "1.5.10",
+            "1.6",
+            "2.0.0",
+            "1.5.2-rc1",
+            "1.5.1+build.7",
+            "agy 1.5.13\n",
+            "macos-15.1 agy 1.5.1",
+            "2026.11 agy 1.5.2",
+            "agy 1.5.1 (go1.22.3, darwin-arm64)",
+            "1.5.2rc1",
+            "1.5.2_beta",
+        ] {
+            assert!(!refused(text), "{text} should be allowed");
+        }
+    }
+
+    #[test]
+    fn the_card_names_the_version_as_written() {
+        let message = antigravity_update_needed(Some("agy 1.5.0-rc1 (darwin)")).unwrap();
+        assert!(message.contains("Antigravity CLI 1.5.0-rc1,"), "{message}");
+        let message = antigravity_update_needed(Some("1.4")).unwrap();
+        assert!(message.contains("Antigravity CLI 1.4,"), "{message}");
+        let message = antigravity_update_needed(Some("macos-15.1 agy 1.5.0")).unwrap();
+        assert!(message.contains("Antigravity CLI 1.5.0,"), "{message}");
+        let message = antigravity_update_needed(Some("agy 1.5.1~rc1")).unwrap();
+        assert!(message.contains("Antigravity CLI 1.5.1~rc1,"), "{message}");
+    }
+
+    #[test]
+    fn an_unreadable_version_is_refused() {
+        for text in ["", "agy", "dev", "1", "v2", "build 7"] {
+            assert_eq!(AgyVersion::read(text), None, "{text}");
+            assert!(refused(text), "{text} should be refused");
+        }
+        assert!(antigravity_update_needed(None).is_some());
+    }
+
+    #[test]
+    fn the_native_gate_refuses_an_initialize_without_a_readable_version() {
+        use serde_json::json;
+        for initialize in [
+            json!({}),
+            json!({ "agentInfo": { "name": "agy" } }),
+            json!({ "agentInfo": { "version": 151 } }),
+            json!({ "agentInfo": { "version": "dev" } }),
+            json!({ "agentInfo": { "version": "agy 1.5.0" } }),
+        ] {
+            let refusal = antigravity_too_old(&initialize);
+            assert!(
+                refusal
+                    .as_deref()
+                    .is_some_and(|text| text.ends_with(ANTIGRAVITY_TOO_OLD_TAIL)),
+                "{initialize}"
+            );
+        }
+        assert_eq!(
+            antigravity_too_old(&json!({ "agentInfo": { "version": "1.5.1" } })),
+            None
+        );
     }
 }

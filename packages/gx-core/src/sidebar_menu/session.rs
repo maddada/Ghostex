@@ -69,6 +69,9 @@ pub struct SessionMenuInput<'a> {
 pub struct SessionGroupMoves {
     pub project_list_id: String,
     pub groups: Vec<SessionGroupTarget>,
+    /// For a chat in No project: the projects Move to project can take it to (this computer's
+    /// own projects, without Ghostex's), as `(project id, name)`. Empty for every other row.
+    pub projects: Vec<(String, String)>,
 }
 
 /// One of the project's user-made groups.
@@ -306,7 +309,12 @@ fn action_rows(
                 layout_submenu("snooze", snooze_presets)
             }
         }),
-        close_after_done: caps.can_close_after_done.then(|| {
+        // Close After Done off (Staff picks): no row and no hover button, except on a session
+        // already armed, so it can still be turned off (CDXC:DelayedSend 2026-11-28 in the catalog).
+        close_after_done: (caps.can_close_after_done
+            && (settings.close_after_done_enabled
+                || row.close_after_done.as_ref().is_some_and(|timer| timer.armed)))
+        .then(|| {
             layout_row(
                 "closeAfterDone",
                 false,
@@ -319,6 +327,10 @@ fn action_rows(
 
 /// The Tag As options, or the one placeholder that stands in for them on a publish.
 fn tag_items(input: &SessionMenuInput<'_>, include_menu: bool) -> Vec<MenuItem> {
+    // Session Tags off: no Tag As, no hover Tag button, no tag prompt when parking or snoozing.
+    if !input.settings.session_tags_enabled {
+        return Vec::new();
+    }
     let row = input.row;
     let id = row.sidebar_session_id.as_str();
     let tag = row.effective_tag.as_deref();
@@ -365,6 +377,33 @@ fn tag_items(input: &SessionMenuInput<'_>, include_menu: bool) -> Vec<MenuItem> 
         ));
     }
     items
+}
+
+/// Add to Favorites / Remove from Favorites, in Tag As's place while Session Tags is off.
+///
+/// CDXC:SessionTags 2026-11-27 DECISION:
+/// The coordinator, relaying the user: "Favorites keep working ... don't remove favouriting itself".
+/// Favorite is a tag value (`sessionTag: favorite`) and Tag As was the only way to set it, so this
+/// row sets and clears that same value; a favourite keeps its star on its card.
+fn favorite_rows(id: &str, row: &SessionRow, caps: SessionCapabilities) -> Vec<MenuItem> {
+    if !caps.can_tag_session {
+        return Vec::new();
+    }
+    let favorite = row.effective_tag.as_deref() == Some(crate::sidebar_view::tags::FAVORITE_TAG);
+    let (label, icon, tag) = if favorite {
+        ("Remove from Favorites", "star-filled", None)
+    } else {
+        (
+            "Add to Favorites",
+            "star",
+            Some(crate::sidebar_view::tags::FAVORITE_TAG),
+        )
+    };
+    vec![MenuItem::row(
+        label,
+        icon,
+        MenuCommand::command(message::set_session_tag(id, tag)),
+    )]
 }
 
 /// A Tag As row turned into "set this tag, then park". A row without a `command` (a separator) and
@@ -430,6 +469,41 @@ fn set_session_tag_value(message: &serde_json::Value) -> Option<Option<String>> 
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
     )
+}
+
+/// Move to project, on a chat in No project: a page of this computer's projects.
+///
+/// CDXC:Projects 2026-11-27 DECISION:
+/// User (Q5262 B, Q5284 A): a chat in No project moves to an existing project from its menu, at
+/// once with no confirm. gxserver's `/api/moveSessionToProject` (server/src/no_project/move_chat.rs)
+/// resumes a Claude or Codex chat in the project's folder and starts any other agent there from a
+/// handover of the chat; the desktop then opens the moved chat (native_sidebar/move_to_project.rs).
+/// Terminals are not offered: a shell has no conversation to carry.
+fn move_to_project_item(
+    id: &str,
+    row: &SessionRow,
+    moves: Option<&SessionGroupMoves>,
+    stale: bool,
+) -> Option<MenuItem> {
+    let moves = moves.filter(|moves| !stale && !moves.projects.is_empty())?;
+    // Rows draw agents and terminals alike as "terminal" (rows.rs `session_kind`); a chat is the
+    // one with an agent.
+    let is_chat = row.is_native_chat || row.agent_icon.is_some();
+    if !is_chat {
+        return None;
+    }
+    let children = moves
+        .projects
+        .iter()
+        .map(|(project_id, name)| {
+            MenuItem::row(
+                name,
+                "folder",
+                MenuCommand::command(message::move_session_to_project(id, project_id)),
+            )
+        })
+        .collect();
+    Some(layout_submenu("moveToProject", children).with_page())
 }
 
 /// Move to New Group, or the Move to Group page once the project has a group to move to or
@@ -718,7 +792,12 @@ fn claude_cloud_rows(id: &str, row: &SessionRow, group: &MenuGroup<'_>) -> Vec<M
 
 /// The Postpone By presets, Edit Delayed Send and Disable Delayed Send, while a delayed send is
 /// armed.
-fn postpone_rows(id: &str, row: &SessionRow, caps: &SessionCapabilities) -> Vec<MenuItem> {
+fn postpone_rows(
+    id: &str,
+    row: &SessionRow,
+    caps: &SessionCapabilities,
+    delayed_send_on: bool,
+) -> Vec<MenuItem> {
     let armed = row
         .delayed_send
         .as_ref()
@@ -737,11 +816,15 @@ fn postpone_rows(id: &str, row: &SessionRow, caps: &SessionCapabilities) -> Vec<
         })
         .collect();
     children.push(MenuItem::separator());
-    children.push(MenuItem::row(
-        "Edit Delayed Send",
-        "pencil",
-        MenuCommand::session_action(id, "delayedSend"),
-    ));
+    // While Delayed Send is off a scheduled one can be postponed or disabled, not edited: editing
+    // schedules it again, which gxserver refuses then.
+    if delayed_send_on {
+        children.push(MenuItem::row(
+            "Edit Delayed Send",
+            "pencil",
+            MenuCommand::session_action(id, "delayedSend"),
+        ));
+    }
     children.push(MenuItem::row(
         "Disable Delayed Send",
         "x",
@@ -945,6 +1028,7 @@ impl Places<'_, '_> {
             "coordinator" => coordinator_rows(row, group.is_stale, input.has_inactive_threads),
             "markThreadDone" => thread_rows(row, group.is_stale),
             "copy" => vec![super::copy::copy_submenu(id, row, group)],
+            "tagAs" if !input.settings.session_tags_enabled => favorite_rows(id, row, *caps),
             "tagAs" => self.action(HoverAction::Tag),
             "sleep" => self.action(HoverAction::Sleep),
             "fork" if caps.can_fork_session && !in_box => vec![layout_row(
@@ -958,11 +1042,13 @@ impl Places<'_, '_> {
                 MenuCommand::command(message::full_reload_session(id)),
             )],
             "switchAccount" => switch_account_rows(id, row, group, caps, in_box),
-            "delayedSend" if caps.can_delayed_send => vec![layout_row(
-                "delayedSend",
-                false,
-                MenuCommand::session_action(id, "delayedSend"),
-            )],
+            "delayedSend" if caps.can_delayed_send && input.settings.delayed_send_enabled => {
+                vec![layout_row(
+                    "delayedSend",
+                    false,
+                    MenuCommand::session_action(id, "delayedSend"),
+                )]
+            }
             "note" => self.action(HoverAction::Note),
             "closeAfterDone"
                 if !self.in_strip(HoverAction::CloseAfterDone)
@@ -981,7 +1067,10 @@ impl Places<'_, '_> {
                 .into_iter()
                 .collect(),
             "makeCoordinator" => make_coordinator_rows(id, row, group, caps, in_box),
-            "postponeBy" => postpone_rows(id, row, caps),
+            "postponeBy" => postpone_rows(id, row, caps, input.settings.delayed_send_enabled),
+            "moveToProject" => move_to_project_item(id, row, input.group_moves, group.is_stale)
+                .into_iter()
+                .collect(),
             "moveToGroup" if group.can_create_session_group => {
                 vec![move_to_group_item(id, input.group_moves, group.is_stale)]
             }

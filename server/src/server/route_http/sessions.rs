@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::{
     agents::{apply_created_session_identity, create_agent_session_params_for_project},
     domain::{read_optional_project_id, read_project_id, read_session_id, DomainStateError},
-    presentation::{list_previous_sessions, list_session_fork_branches},
+    presentation::{list_previous_sessions_with_chat_matches, list_session_fork_branches},
     session_lifecycle,
 };
 
@@ -38,6 +38,8 @@ pub(super) async fn route_sessions_http(
                     caller.is_user_device(),
                     true,
                 )?;
+                // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
+                crate::no_project::place_create_alias(&state, db, repository, &mut params)?;
                 // A session whose folder is missing never starts (the provider refuses it, and it does
                 // not expand `~`), so a new session's own `cwd` is stored as the folder it checked on
                 // this computer; a restore keeps its source's.
@@ -53,11 +55,10 @@ pub(super) async fn route_sessions_http(
                         crate::domain::normalize_existing_directory_path(Some(cwd), "cwd")?;
                     params.insert("cwd".to_string(), Value::String(folder));
                 }
+                let target = repository.resolve_create_session_project(&params)?;
+                crate::no_project::place_home_cwd(&target, &mut params);
                 let params = &params;
-                crate::gbots::refuse_bot_project_create(
-                    &repository.resolve_create_session_project(params)?,
-                    params,
-                )?;
+                crate::gbots::refuse_bot_project_create(&target, params)?;
                 let created_session = repository.create_session(params, false)?;
                 let session = apply_created_session_identity(repository, &created_session, params)?;
                 let project_id = value_text(&session, "projectId")?;
@@ -86,6 +87,8 @@ pub(super) async fn route_sessions_http(
                     false,
                 )?;
                 crate::gbots::add_create_project_path(&state, db, repository, &mut placed)?;
+                // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
+                crate::no_project::place_create_alias(&state, db, repository, &mut placed)?;
                 // Who the first request is from: the user's message `agents send --as-user`
                 // starts it with, labelled, or an agent's, signed (session_chat_send/sender_mark.rs).
                 let as_user_log =
@@ -126,6 +129,8 @@ pub(super) async fn route_sessions_http(
                     state.accounts.refresh(&state.paths.home_dir, false);
                 }
                 let mut params = coordinator_runtime::prepare_coordinator_create_params(params)?;
+                // A chat in No project starts in the home folder (no_project/project.rs).
+                crate::no_project::place_home_cwd(&project, &mut params);
                 // A new coordinator starts on the model and effort its agent's last coordinator
                 // was switched to (CDXC:Coordinators 2026-11-18 in agent_model_pins.rs).
                 let family = crate::agents::requested_agent_family_id(db, &project, &params);
@@ -270,6 +275,16 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "sessions": repository.resource_session_owners(&names)? }))
             },
         ),
+        // Move to project: a chat leaves No project for one of the user's projects.
+        "/api/moveSessionToProject" => {
+            crate::no_project::handle_move_session_to_project(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/listSessions" => handle_domain_http(
             &state,
             endpoint.path,
@@ -675,6 +690,17 @@ pub(super) async fn route_sessions_http(
                 },
             )
         }
+        // `ghostex sessions search`: every chat's messages (chat_search/).
+        crate::chat_search::SEARCH_ENDPOINT => {
+            let search_state = state.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                move |_, db, params, _| Ok(crate::chat_search::search(&search_state, db, params)),
+            )
+        }
         // `ghostex message show` and `list`: the user's numbered messages (chat_message_numbers.rs).
         crate::chat_message_numbers::CHAT_MESSAGES_ENDPOINT => {
             crate::chat_message_numbers::handle_chat_messages_http(
@@ -1057,7 +1083,17 @@ pub(super) async fn route_sessions_http(
                                 .and_then(Value::as_bool)
                                 == Some(true),
                         );
-                        list_previous_sessions(db, server_id, params)
+                        let chat_matches = crate::chat_search::matches_for_sessions_list(
+                            &worker_state,
+                            db,
+                            params,
+                        );
+                        list_previous_sessions_with_chat_matches(
+                            db,
+                            server_id,
+                            params,
+                            &chat_matches,
+                        )
                     },
                 )
             })

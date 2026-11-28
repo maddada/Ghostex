@@ -378,6 +378,14 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             })
         }
         "/api/attachSessionMetadata" | "/api/wakeSession" => {
+            // A wake asks for a working session. A daemon that lost its socket reads as alive to
+            // the probe but can never be attached, so the wake stops it first and then finds the
+            // session missing and starts it fresh (GitHub #786 follow-up). Self-heal's own wake
+            // never gets here with one: it backs off while such a daemon runs.
+            #[cfg(unix)]
+            if endpoint_path == "/api/wakeSession" {
+                stop_orphaned_daemon_before_wake(repository, params)?;
+            }
             let mut attach =
                 match create_attach_session_metadata(repository, params, context, agent_settings) {
                     Ok(attach) => attach,
@@ -415,6 +423,9 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 let mut provider_params = params.clone();
                 if let Some(startup_text) = attach.get("startupText").and_then(Value::as_str) {
                     provider_params.insert("startupText".to_string(), json!(startup_text));
+                }
+                if let Some(hub_refusal) = attach.get("hubRefusal").and_then(Value::as_str) {
+                    provider_params.insert("hubRefusal".to_string(), json!(hub_refusal));
                 }
                 /*
                 CDXC:Zmx 2026-09-01:
@@ -576,14 +587,20 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                     params.get("sleepTrigger").and_then(Value::as_str),
                 )
             {
-                if crate::session_keep_awake::is_held_awake(
-                    &lifecycle.project_id,
-                    &lifecycle.session_id,
-                ) || crate::session_chat_queue::session_has_pending_session_chat_queue(
-                    repository.connection(),
-                    &lifecycle.project_id,
-                    &lifecycle.session_id,
-                ) {
+                let native_idle = crate::session_keep_awake::sleep_trigger_is_native_idle(
+                    params.get("sleepTrigger").and_then(Value::as_str),
+                );
+                if (!native_idle
+                    && crate::session_keep_awake::is_held_awake(
+                        &lifecycle.project_id,
+                        &lifecycle.session_id,
+                    ))
+                    || crate::session_chat_queue::session_has_pending_session_chat_queue(
+                        repository.connection(),
+                        &lifecycle.project_id,
+                        &lifecycle.session_id,
+                    )
+                {
                     let session = require_session(repository, &lifecycle)?;
                     return Ok(ZmxEndpointOutput {
                         created_workspace_terminal: None,
@@ -742,6 +759,28 @@ pub fn dispatch_zmx_lifecycle_endpoint(
         result,
         presentation_session,
     })
+}
+
+/// Stops a woken session's daemon that runs without its socket (`stop_orphaned_session_daemons`).
+/// A request it cannot read is left to the wake's own checks to refuse.
+#[cfg(unix)]
+fn stop_orphaned_daemon_before_wake(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) -> ZmxEndpointResult<()> {
+    let Ok(lifecycle) = read_lifecycle_params(params) else {
+        return Ok(());
+    };
+    let Ok(Some(session)) = repository.get_session(&lifecycle.project_id, &lifecycle.session_id)
+    else {
+        return Ok(());
+    };
+    let Ok(zmx_name) = provider_zmx_session_name(&session) else {
+        return Ok(());
+    };
+    stop_orphaned_session_daemons(&zmx_name)
+        .map(|_| ())
+        .map_err(ZmxEndpointError::DependencyUnavailable)
 }
 
 /// Screen-state read for one session, by repository identity.

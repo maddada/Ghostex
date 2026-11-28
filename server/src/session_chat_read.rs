@@ -663,12 +663,9 @@ pub(crate) async fn handle_read_session_chat_http(
     // The chat's view pick rides every read, so each device opens the chat in the view picked last
     // on any of them (session_chat_view.rs).
     crate::session_chat_view::insert_into(&mut result, &state.paths, &project_id, &session_id);
-    result.insert(
-        "sessionDetails".to_string(),
-        json!(crate::session_details::session_details_enabled(
-            &state.paths
-        )),
-    );
+    // The Session details panel is always on since 2026-11-27 (no longer an extension); the key
+    // stays because older phones and chat cores read it.
+    result.insert("sessionDetails".to_string(), json!(true));
     // The Send when you pick an answer switch rides every read too, so the phone follows the computer's value.
     result.insert(
         "sendOnPick".to_string(),
@@ -758,12 +755,11 @@ pub(crate) async fn handle_read_session_chat_http(
             // Agent work Reduced and Quiet are retired (Q2773, Q2774): Default, so a phone that
             // still draws them goes back to Default.
             agent_work: Some("default".to_string()),
-            status_in_transcript: Some(
-                settings
-                    .get("chatStatusInTranscript")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            ),
+            // CDXC:SessionChat 2026-11-27 DECISION: user, of Status line in the chat: "remove this
+            // setting please i dont like it". The setting is gone and everyone keeps its default:
+            // the working line stays above the chat box. Sent as false so a phone that still has
+            // the field draws it there too.
+            status_in_transcript: Some(false),
             spacing: look_option("chatMessageSpacing"),
         }),
     );
@@ -1003,10 +999,16 @@ pub(crate) async fn handle_read_session_chat_http(
         get watchdog notices here, which is why the merge happens on the read
         path too and not only in the follower's reader.
         */
-        if let Some(notice) = crate::session_chat_notice::resolve_session_chat_terminal_notice(
-            &project_id,
-            &session_id,
-            detection.notice,
+        // OMP's terminal card for a bash hook card answered in the terminal that no screen reading
+        // has shown yet (CDXC:SessionChat 2026-11-26 in session_chat_notice/classify.rs).
+        if let Some(notice) = crate::session_chat_notice::with_omp_hook_terminal_notice(
+            terminal_agent.as_deref(),
+            stored_prompt.as_deref(),
+            crate::session_chat_notice::resolve_session_chat_terminal_notice(
+                &project_id,
+                &session_id,
+                detection.notice,
+            ),
         ) {
             /*
             CDXC:AgentScreenDetection 2026-10-06 WHY:

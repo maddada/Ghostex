@@ -37,6 +37,8 @@ pub(crate) struct ProjectContextInput {
     pub(crate) icon_data_url: Option<String>,
     pub(crate) discovered_icon_data_url: Option<String>,
     pub(crate) worktree: Option<WorktreeView>,
+    /// The names of the repos the folder covers when it covers several.
+    pub(crate) repos: Vec<String>,
     pub(crate) diff_stats: super::inputs::ProjectDiffStats,
     /// How many worktree projects name this project as their parent.
     pub(crate) worktree_count: usize,
@@ -60,8 +62,11 @@ pub(crate) struct ProjectContextInput {
     /// Ask Ghostex AI's project (`PresentationProject::is_help_home`): its chats are listed in
     /// Main Hub (`chief.rs` `lift_into_home`) and its own group is never drawn empty.
     pub(crate) is_help_home: bool,
+    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, with
+    /// its New Chat row, and its menu offers only New Chat and Hide (Q5282 A).
+    pub(crate) is_no_project: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
-    /// its sessions are listed under Autopilot in Main Hub while Main Hub is on, and its own
+    /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
     /// project group is never drawn.
     pub(crate) is_autopilot: bool,
     /// The GBot this project is the folder of (`PresentationProject::gbots_bot`), drawn as the
@@ -289,6 +294,7 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         discovered_icon_data_url: project.discovered_icon_data_url.clone(),
         diff_stats: project.diff_stats,
         worktree: project.worktree.clone(),
+        repos: project.repos.clone(),
         git_remote_origin_url: project.git_remote_origin_url.clone(),
         git_work_tree: project.git_work_tree,
         bot_profile: project.bot_profile.clone(),
@@ -301,6 +307,7 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         work_github: project.work_github,
         work_tracker_github: project.work_tracker_github,
         is_home: project.is_home,
+        is_no_project: project.is_no_project,
         gbot: project.gbot.clone(),
         folder_problem: project.folder_problem.clone(),
     }

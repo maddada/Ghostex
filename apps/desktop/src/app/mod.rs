@@ -28,6 +28,7 @@ pub(crate) mod screenshot_mode;
 pub(crate) mod shell_hotkeys;
 pub(crate) mod switch_requests;
 pub(crate) mod window;
+pub(crate) mod window_activation;
 
 pub(crate) mod add_project_modal_lifecycle;
 pub(crate) mod add_session_link_modal_lifecycle;
@@ -43,6 +44,7 @@ pub(crate) mod browser_page_notifications;
 pub(crate) mod browser_pane;
 pub(crate) mod browser_parked_runtime;
 pub(crate) mod browser_site_requests;
+pub(crate) mod canvas;
 pub(crate) mod cef_deferred_startup;
 pub(crate) mod chrome_input_focus;
 pub(crate) mod claude_cloud_chat_page;
@@ -59,6 +61,8 @@ pub(crate) mod create_linear_ticket_modal_lifecycle;
 pub(crate) mod create_worktree_modal_lifecycle;
 pub(crate) mod custom_link_modal_lifecycle;
 pub(crate) mod custom_links;
+/// Whether the Delayed Send and Close After Done Staff picks are on (CDXC:DelayedSend 2026-11-28).
+pub(crate) mod delayed_actions;
 pub(crate) mod delayed_send;
 pub(crate) mod delayed_send_modal_lifecycle;
 pub(crate) mod delayed_send_sessions;

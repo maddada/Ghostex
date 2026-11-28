@@ -382,6 +382,12 @@ pub async fn run_gxserver_foreground(
         zmx_title_observers: Arc::new(Mutex::new(HashMap::new())),
     });
     crate::audit::install_notifier(state.clone());
+    // Canvas boards become drawings before the Community Canvas extension is removed
+    // (extensions/canvas_migration.rs). Off the startup path: it may read many boards.
+    {
+        let state = state.clone();
+        std::thread::spawn(move || crate::extensions::canvas_migration::run(&state));
+    }
     /*
     CDXC:Build 2026-06-24-20:22:
     The JSON RPC catch-all needs the raw Request so server can preserve the
@@ -544,10 +550,14 @@ pub async fn run_gxserver_foreground(
     crate::collab_shim::migrate_at_start(&paths);
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
+    crate::accounts::usage_warning::start(state.clone());
     crate::accounts::claude_swap_switch::start(state.clone());
-    crate::accounts::usage_only::retire_gemini_accounts(&state);
+    crate::accounts::usage_only::retire_usage_accounts(&state);
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
+    session_native_release_sweep::start_session_native_release_sweep(state.clone());
     crate::chief::start_chief_sweep(state.clone());
+    // The No project project and the one-time move of Main Hub's chats into it.
+    crate::no_project::start_no_project_pass(state.clone());
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
     sidebar_spaces_switch::start_sidebar_spaces_switch_watch(state.clone());
     shared_settings_watch::start_shared_settings_watch(state.clone());
@@ -563,6 +573,8 @@ pub async fn run_gxserver_foreground(
     crate::acp::pending_switch::start_pending_switch_runtime(state.clone());
     // The Mode menu's "Restart in Bypass when idle" switches that were on when gxserver stopped.
     crate::session_chat_mode_restart::resume_waiting_restarts(&state);
+    // The Mode menu's "Claude in Chrome" switches that were waiting when gxserver stopped.
+    crate::session_chat_chrome_switch::resume_waiting_restarts(&state);
     coordinator_runtime::start_coordinator_runtime(state.clone());
     lead_runtime::start_lead_runtime(state.clone());
     session_stall_runtime::start_session_stall_runtime(state.clone());
@@ -686,6 +698,7 @@ pub async fn run_gxserver_foreground(
         crate::session_chat_async_questions::spawn_async_question_status_task(&state);
     crate::session_chat_mention_paths::install(&state.paths, &state.metadata.server_id);
     crate::chat_message_numbers::install(&state);
+    crate::chat_search::start_with_gxserver(&state);
     let session_chat_open_questions_task =
         crate::session_chat_open_questions::spawn_open_questions_task(&state);
     let freebuff_activity_task = crate::freebuff_activity::spawn_freebuff_activity_task(&state);

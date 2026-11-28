@@ -26,15 +26,33 @@ pub(super) fn list_project_directory(
         ghostex_docs::directory::invalidate();
     }
     let mut entries = Vec::new();
-    if requested.is_empty() {
+    let drawings = context.roots.drawings.as_deref();
+    if let (Some(drawings), true) = (
+        drawings,
+        requested == ghostex_docs::project::GHOSTEX_FOLDER_NAME,
+    ) {
+        // No project's `.ghostex` holds only its drawings folder (`~/.ghostex/drawings`).
+        entries.push(drawings_folder_entry(
+            ghostex_docs::project::DRAWINGS_FOLDER_NAME,
+            ghostex_docs::project::DRAWINGS_RELATIVE_PATH,
+            drawings,
+            1,
+        ));
+    } else if requested.is_empty() {
         append_children(
             &mut entries,
             &context.roots.project,
             &context.roots.project,
             "",
             "",
+            "",
             0,
         )?;
+        if let Some(drawings) = drawings {
+            let ghostex = ghostex_docs::project::GHOSTEX_FOLDER_NAME;
+            entries.retain(|entry| entry["path"] != ghostex);
+            entries.insert(0, drawings_folder_entry(ghostex, ghostex, drawings, 0));
+        }
         if let Some(mount) = &context.roots.extra {
             match &mount.location {
                 Ok(root) => entries.push(json!({
@@ -54,6 +72,7 @@ pub(super) fn list_project_directory(
             &mut entries,
             path.root,
             &directory,
+            &path.inner,
             &path.outer,
             &display_prefix,
             depth,
@@ -71,12 +90,27 @@ pub(super) fn list_project_directory(
     Ok(response)
 }
 
+/// A folder row No project shows for its drawings (`.ghostex` and `.ghostex/drawings`), dated
+/// by the drawings folder.
+fn drawings_folder_entry(name: &str, path: &str, drawings: &Path, depth: usize) -> Value {
+    json!({
+        "depth": depth,
+        "displayPath": path,
+        "kind": "directory",
+        "modifiedAt": fs::metadata(drawings).ok().as_ref().and_then(modified_at),
+        "name": name,
+        "path": path,
+        "size": Value::Null,
+    })
+}
+
 /// Appends `directory`'s children, folders first, as entries addressed `outer_prefix/name` and
 /// named `display_prefix/name`. A symlink that leads outside `root` is left out.
 fn append_children(
     entries: &mut Vec<Value>,
     root: &Path,
     directory: &Path,
+    parent: &str,
     outer_prefix: &str,
     display_prefix: &str,
     depth: usize,
@@ -108,9 +142,7 @@ fn append_children(
             continue;
         };
         let is_directory = metadata.is_dir();
-        if (is_directory && ghostex_docs::project::is_skipped_directory(&name))
-            || ghostex_docs::project::is_skipped_file(&name)
-        {
+        if ghostex_docs::project::is_hidden_entry(root, parent, &name, is_directory) {
             continue;
         }
         if child.file_type().is_ok_and(|kind| kind.is_symlink())
@@ -154,6 +186,10 @@ pub(super) fn search_project(
         SEARCH_MAX_MATCHES
     };
     let mut roots = vec![(context.roots.project.clone(), String::new(), String::new())];
+    if let Some(drawings) = &context.roots.drawings {
+        let prefix = ghostex_docs::project::DRAWINGS_RELATIVE_PATH.to_string();
+        roots.push((drawings.clone(), prefix.clone(), prefix));
+    }
     if let Some(mount) = &context.roots.extra {
         if let Ok(location) = &mount.location {
             roots.push((

@@ -60,14 +60,15 @@ pub struct RemoteProjectWorkspace<'a> {
 pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
     let group = input.group;
     let group_id = group.group_id;
+    // Native chats are not slept or woken from a menu (CDXC:SessionSleep 2026-11-27 in capabilities.rs).
     let sleeping = input
         .sessions
         .iter()
-        .any(|session| session.row.lifecycle_state == "sleeping");
+        .any(|session| !session.row.is_native_chat && session.row.lifecycle_state == "sleeping");
     let running = input
         .sessions
         .iter()
-        .any(|session| session.row.lifecycle_state == "running");
+        .any(|session| !session.row.is_native_chat && session.row.lifecycle_state == "running");
     let Some(project) = group.project else {
         let wake = sleeping && !running;
         let mut menu = vec![MenuItem {
@@ -115,6 +116,22 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
         return menu;
     };
 
+    if project.is_no_project {
+        // CDXC:Projects 2026-11-27 DECISION:
+        // User (Q5282 A): No project's menu has New Chat and Hide only. It is a Ghostex-made
+        // project with an empty folder, so the folder, rename, Space and close rows have nothing
+        // to act on; it can still be hidden like any project.
+        let mut menu: Vec<MenuItem> = input.header.new_chat.iter().cloned().collect();
+        if !menu.is_empty() {
+            menu.push(MenuItem::separator());
+        }
+        menu.push(entry_row(
+            "hide",
+            input.hidden_group,
+            MenuCommand::project_membership(group_id, "hide", None),
+        ));
+        return menu;
+    }
     if project.worktree.is_some() {
         // A worktree's own short menu (unchanged by Q4313): the header buttons, then its rows.
         let mut menu = input.header.in_order();
@@ -172,6 +189,7 @@ impl ProjectPlaces<'_, '_> {
         self.input.sessions.iter().any(|session| {
             let row = &session.row;
             row.session_kind.as_deref() == Some("terminal")
+                && !row.is_native_chat
                 && row.lifecycle_state == "running"
                 && row.activity != "working"
                 && row.activity != "attention"

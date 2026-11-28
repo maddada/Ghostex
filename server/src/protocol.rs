@@ -455,6 +455,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/createWorkspaceTerminal"
         | "/api/createAgentSession"
         | "/api/relocateProject"
+        // Move to project takes a chat out of No project (no_project/move_chat.rs): project and session ids and the target project's id.
+        | "/api/moveSessionToProject"
         | "/api/forkSession"
         // Side chats are forks (above) and read and send like chat; they carry project and session ids and the question text.
         | "/api/startSideChat"
@@ -698,6 +700,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/refreshAgentModelLineup"
         // CDXC:SessionChat 2026-11-14 WHY: remote-allowed like reloadSessionAgent: the Mode menu's "Restart in Bypass when idle" restarts the agent on the machine that runs it; it carries only ids, the mode and on or off (session_chat_mode_restart.rs).
         | "/api/restartSessionInMode"
+        // CDXC:SessionChat 2026-11-28 WHY: remote-allowed like restartSessionInMode: the Mode menu's "Claude in Chrome" switch restarts Claude on the machine that runs it; it carries only ids and on or off (session_chat_chrome_switch.rs).
+        | "/api/setSessionClaudeChrome"
         | "/api/readSessionChatSkills"
         | "/api/readSessionChatFiles"
         | "/api/sendSessionChatMessage"
@@ -1032,6 +1036,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The user's numbered messages, read by the `ghostex message` an agent runs on this
         // computer (chat_message_numbers.rs).
         crate::chat_message_numbers::CHAT_MESSAGES_ENDPOINT => full_local(path),
+        // Search of every chat's messages, read by `ghostex sessions search` on this computer
+        // (chat_search/); snippets carry chat words, so other computers do not reach it yet.
+        crate::chat_search::SEARCH_ENDPOINT => full_local(path),
         // One question by its tag, read by the `ghostex question show` an agent runs on this
         // computer (chat_item_quotes/).
         crate::chat_item_quotes::CHAT_QUESTIONS_ENDPOINT => full_local(path),
@@ -1071,7 +1078,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/skipDictationPolish" => remote_allowed(path),
         /*
         CDXC:Connectors 2026-10-15 WHY:
-        A workspace's Composio sign-in and Executor keys are secrets on this computer, and their browser sign-ins come back to this computer's listeners, so only this computer's clients may read or change connectors.
+        A workspace's Composio sign-in and the computer's Executor CLI sign-in are secrets on this computer, and their browser sign-ins come back to this computer's listeners, so only this computer's clients may read or change connectors.
         */
         "/api/readConnectors"
         | "/api/signInComposio"
@@ -1080,15 +1087,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/connectComposioApp"
         | "/api/listComposioTools"
         | "/api/callComposioTool"
-        | "/api/enableExecutor"
-        | "/api/disableExecutor"
-        | "/api/searchExecutorCatalog"
-        | "/api/addExecutorApp"
-        | "/api/addExecutorMcpServer"
-        | "/api/removeExecutorApp"
-        | "/api/connectExecutorApp"
-        | "/api/listExecutorTools"
-        | "/api/callExecutorTool"
+        | "/api/installExecutorCli"
+        | "/api/signInExecutorCli"
+        | "/api/cancelExecutorCliSignIn"
+        | "/api/signOutExecutorCli"
+        | "/api/removeOldExecutor"
         | "/api/listConnectorAgentTools"
         | "/api/callConnectorAgentTool"
         | "/api/cancelConnectorAgentToolCall"

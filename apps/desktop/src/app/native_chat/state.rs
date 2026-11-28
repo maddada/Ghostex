@@ -111,6 +111,7 @@ fn action_marks_draft_changed(action_type: &str) -> bool {
         action_type,
         "selectOption"
             | "restartInMode"
+            | "setClaudeChrome"
             | "modelMenuPick"
             | "modelMenuTrait"
             | "accounts"
@@ -209,9 +210,6 @@ pub(crate) struct NativeChatView {
     pub(super) title_room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// What the working card measured at its last paint (`working_card.rs`).
     pub(super) working_card: super::working_card::WorkingCardCells,
-    /// The transcript list holds the status row after its last row (Status line in the chat,
-    /// status_tail.rs).
-    pub(super) status_tail: bool,
     /// The running tool calls' shimmer and spinner, drawn over the rows (row_motion.rs).
     pub(super) row_motion: super::row_motion::RowMotion,
     /// The repeating indicators the pane draws over the chat (indicator_overlay.rs).
@@ -220,7 +218,7 @@ pub(crate) struct NativeChatView {
     pub(super) final_ids:
         std::cell::RefCell<Option<(std::sync::Weak<Value>, std::collections::HashSet<String>)>>,
     /// How many rows the transcript list holds after the transcript's own for messages just
-    /// sent that the core has not drawn yet (send_watch.rs), before the status row.
+    /// sent that the core has not drawn yet (send_watch.rs).
     pub(super) sent_rows_listed: usize,
     /// The chat box's pill strip (pills_strip.rs).
     pub(super) pills_strip: super::pills_strip::PillsStripCells,
@@ -309,6 +307,10 @@ pub(crate) struct NativeChatView {
     /// Where the composer's More actions, Attach and Send buttons were last painted, which their
     /// menus line up with.
     pub(super) composer_button_bounds: super::toolbar::ComposerButtonBounds,
+    /// The one-time "two more ways to send" popup over Send is open (send_tip.rs).
+    pub(super) send_tip_open: bool,
+    /// Send's popup: Send, Queue, Interrupt & Send, Compact & Send (send_popup.rs).
+    pub(super) send_popup: super::send_popup::SendPopupState,
     /// A model pop-up asked for before this view had its first snapshot: the trigger and its window.
     pub(super) pending_model_menu: Option<(gpui::Bounds<gpui::Pixels>, gpui::AnyWindowHandle)>,
     pub(crate) window_subscription: Option<Subscription>,
@@ -368,6 +370,9 @@ pub(crate) struct NativeChatView {
     pub(super) history_release_following: bool,
     /// Whether the last render drew the "Scroll to bottom" pill (scroll_bottom.rs).
     pub(super) scroll_bottom_drawn: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The height rows replaced since the list's last layout took out below the reader, which the
+    /// list itself does not count until it lays them out (scroll_bottom.rs `SplicedHeight`).
+    pub(super) spliced_height: super::scroll_bottom::SplicedHeight,
     input_needs_sync: bool,
     pub(super) input_placeholder: String,
     input_undoable: bool,
@@ -402,6 +407,11 @@ pub(crate) struct NativeChatView {
     pub(super) boost_preview: Option<String>,
     /// Where the Boost menu's list is scrolled; its section chips scroll it (boosts.rs).
     pub(super) boost_scroll: gpui::ScrollHandle,
+    /// The Boost menu's filter field, made in the menu's own window, and what it holds (boosts.rs).
+    pub(super) boost_filter: Option<Entity<InputState>>,
+    pub(super) boost_filter_subscription: Option<Subscription>,
+    pub(super) boost_filter_window: Option<gpui::WindowId>,
+    pub(super) boost_filter_query: String,
     /// Where the strip's Boost pill was painted, which its menu lines up with (boosts.rs).
     pub(super) boost_pill_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Top edge of any bar or card stacked above the chat box (`composer.rs`), so floating
@@ -523,6 +533,8 @@ pub(crate) struct NativeChatView {
     pub(super) worktree_tray_where_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) worktree_tray_detail_bounds:
         std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// The repos part, in a project that spans several repos.
+    pub(super) worktree_tray_repos_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) worktree_tray_agent_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(crate) draft_revision: u64,
     pub(crate) draft_id: String,
@@ -744,13 +756,13 @@ impl NativeChatView {
             draft_machine_chip_bounds: Default::default(),
             worktree_tray_where_bounds: Default::default(),
             worktree_tray_detail_bounds: Default::default(),
+            worktree_tray_repos_bounds: Default::default(),
             worktree_tray_agent_bounds: Default::default(),
             menu_toggle: Default::default(),
             pill_bounds: Default::default(),
             stat_room: Default::default(),
             title_room: Default::default(),
             working_card: Default::default(),
-            status_tail: false,
             row_motion: Default::default(),
             indicator_overlay: Default::default(),
             final_ids: Default::default(),
@@ -798,6 +810,8 @@ impl NativeChatView {
             menu_outside_pane: false,
             menu_side: None,
             composer_button_bounds: Default::default(),
+            send_tip_open: false,
+            send_popup: Default::default(),
             pending_model_menu: None,
             window_subscription: None,
             _app_modal_subscription: cx
@@ -827,6 +841,7 @@ impl NativeChatView {
             transcript_scrolled_at: None,
             history_release_following: false,
             scroll_bottom_drawn: Default::default(),
+            spliced_height: Default::default(),
             input_needs_sync: false,
             input_placeholder: String::new(),
             input_undoable: false,
@@ -854,6 +869,10 @@ impl NativeChatView {
             note_subscription: None,
             boost_preview: None,
             boost_scroll: gpui::ScrollHandle::new(),
+            boost_filter: None,
+            boost_filter_subscription: None,
+            boost_filter_window: None,
+            boost_filter_query: String::new(),
             boost_pill_bounds: Default::default(),
             composer_above_top: Default::default(),
             form_inputs: Default::default(),
@@ -965,9 +984,12 @@ impl NativeChatView {
             });
             self.input = Some(input);
         }
-        let placeholder = self.snapshot["composerPlaceholder"]
-            .as_str()
-            .unwrap_or_default();
+        let placeholder = ghostex_gx_chat_core::composer::policy::desktop_composer_placeholder(
+            self.snapshot["composerPlaceholder"]
+                .as_str()
+                .unwrap_or_default(),
+            super::keyboard::tab_queues(),
+        );
         if self.input_placeholder != placeholder {
             self.input_placeholder = placeholder.to_owned();
             self.input.as_ref().unwrap().update(cx, |input, cx| {
@@ -1234,6 +1256,12 @@ impl NativeChatView {
     pub(crate) fn invoke(&mut self, action: Value, cx: &mut Context<Self>) {
         // A pick in the dock ask panel's ⋯ menu closes the panel as it goes (dock_ask_modal.rs).
         let action = self.unwrap_dock_ask_command(action, cx);
+        // Picked in an account card's dropdown (notice.rs `notice_action_menu_rows`): the app's own
+        // Settings, never the chat core.
+        if action.get("type").and_then(Value::as_str) == Some("openAccountsSettings") {
+            self.open_accounts_settings(action["reconnectAccountId"].as_str(), cx);
+            return;
+        }
         if action
             .get("type")
             .and_then(Value::as_str)

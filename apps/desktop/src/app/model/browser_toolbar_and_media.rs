@@ -15,9 +15,8 @@ pub(crate) enum BrowserToolbarAction {
     FeedbackTool,
     ResetZoom,
     ResetMediaPermissions,
-    HistoryMenu,
     ProfileMenu,
-    DevTools,
+    OpenExternally,
 }
 
 #[derive(Clone, Debug, Default)]

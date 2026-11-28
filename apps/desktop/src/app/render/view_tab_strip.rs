@@ -197,7 +197,10 @@ impl GhostexGpuiApp {
                 strip.children(self.render_storybook_controls(cx))
             })
             .when(
-                !matches!(active_mode, TitlebarMode::Source | TitlebarMode::SideChat),
+                !matches!(
+                    active_mode,
+                    TitlebarMode::Source | TitlebarMode::SideChat | TitlebarMode::Browser
+                ),
                 |strip| strip.child(self.render_view_tab_strip_pop_out_button(active_mode, cx)),
             )
             .child(self.render_view_tab_strip_expand_button(cx))
@@ -222,7 +225,14 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let pinned = slot.pinned;
         let is_active = mode == active_mode;
-        let label = mode.tab_label();
+        // CDXC:Canvas 2026-11-27 (Q5279 B, app/canvas/menu.rs): the Canvas tab shows the open
+        // drawing's name with a chevron, and a click on it while it is showing opens the switcher.
+        let canvas = mode.is_canvas();
+        let label = if canvas {
+            self.canvas_tab_label()
+        } else {
+            mode.tab_label()
+        };
         let slug = mode.element_slug();
         let sleeping =
             mode.is_project_editor_mode() && !self.project_editor_shell.is_mode_awake(mode);
@@ -266,6 +276,10 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    if canvas && this.active_mode == mode {
+                        this.show_canvas_switcher(window, cx);
+                        return;
+                    }
                     this.open_view_tab(mode, window, cx);
                 }),
             )
@@ -310,6 +324,9 @@ impl GhostexGpuiApp {
                     titlebar_icon_color()
                 },
             ))
+            .when(canvas, |this| {
+                this.child(crate::app::canvas::menu::canvas_tab_anchor())
+            })
             .when(!pinned, |this| {
                 this.child(
                     div()
@@ -320,6 +337,13 @@ impl GhostexGpuiApp {
                         .text_ellipsis()
                         .child(label),
                 )
+                .when(canvas && is_active, |this| {
+                    this.child(div().flex_none().opacity(0.7).child(titlebar_svg_icon(
+                        "titlebar/chevron-down.svg",
+                        11.0,
+                        titlebar_active_text_color(),
+                    )))
+                })
                 .child(self.render_view_tab_close_button(mode, is_active, cx))
             })
             .into_any_element()
@@ -465,7 +489,11 @@ impl GhostexGpuiApp {
 
     fn render_storybook_controls(&self, cx: &mut gpui::Context<Self>) -> Vec<AnyElement> {
         [
-            ("annotate", BROWSER_ICON_POINTER, "Annotate with Agentation"),
+            (
+                "annotate",
+                BROWSER_ICON_ANNOTATE,
+                "Annotate with Agentation",
+            ),
             ("rebuild", BROWSER_ICON_RELOAD, "Rebuild Storybook"),
         ]
         .into_iter()
@@ -644,7 +672,8 @@ impl GhostexGpuiApp {
     }
 
     /// The strip's pop-out control: Open Externally for a page view, Open in New Window or Bring
-    /// Back to Panel for Kanban.
+    /// Back to Panel for Kanban. The Browser's is in its toolbar instead (CDXC:Browser 2026-11-27
+    /// DECISION in titlebar/icon_button_and_browser_toolbar.rs).
     fn render_view_tab_strip_pop_out_button(
         &self,
         active_mode: TitlebarMode,

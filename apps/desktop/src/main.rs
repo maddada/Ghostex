@@ -337,8 +337,8 @@ fn main() {
     // Before anything reads or writes terminal settings, so the first config Ghostex
     // terminals load is the copied one.
     shared_settings::ghostty_config_migration::migrate_terminal_config_from_ghostty_once();
-    // The rail is the default; an existing settings file is switched to it and gets the one-time
-    // Meet the rail pop-up (shared_settings/sidebar_rail_default.rs).
+    // The rail is the default; an existing settings file is switched to it
+    // (shared_settings/sidebar_rail_default.rs).
     shared_settings::sidebar_rail_default::migrate_sidebar_rail_default_once();
     // Queue the one-time Native mode announcement modal for existing installs after updating.
     shared_settings::native_mode_intro::migrate_native_mode_intro_once();
@@ -363,6 +363,19 @@ fn main() {
     // VS Code, Beads and Automate are opt-in for new installs; existing users keep them
     // (shared_settings/heavy_views_default.rs). Before the first settings read too.
     shared_settings::heavy_views_default::keep_old_heavy_views_once();
+    // Someone already on Advanced in every Experience area gets the saved Advanced level once, so
+    // the Power User Flags keep showing (shared_settings/experience_level.rs). Before the first
+    // settings read too.
+    shared_settings::experience_level::mark_existing_advanced_once();
+    // Cloud Boxes is off for new installs; whoever already set up a box or provider keeps it on
+    // (shared_settings/cloud_boxes_default.rs). Before the first settings read too.
+    shared_settings::cloud_boxes_default::keep_cloud_boxes_once();
+    // Delayed Send and Close After Done are off for everyone, once; whoever turns one back on
+    // keeps it (shared_settings/delayed_actions_default.rs). Before the first settings read too.
+    shared_settings::delayed_actions_default::turn_off_delayed_actions_once();
+    // Session Tags is off by default; whoever already uses tags keeps it on
+    // (shared_settings/session_tags_default.rs). Before the first settings read too.
+    shared_settings::session_tags_default::keep_session_tags_once();
     // The CLIProxyAPI hub key files join a saved secret-folder list once (shared_settings/hub_secret_folders.rs).
     shared_settings::hub_secret_folders::add_hub_secret_folders_once();
     // Enable Experimental Features becomes one switch each, once (shared_settings/experimental_switches.rs).
@@ -400,6 +413,8 @@ fn main() {
         gpui_component::init(cx);
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);
+        // Every text field's right-click menu is Ghostex's own (window/text_field_menu.rs).
+        crate::app::window::text_field_menu::install(cx);
         crate::app::native_docs::grammars::register();
         // CDXC:Clipboard 2026-11-14 WHY: the terminal's copy and paste keys work in every text
         // field as they do in the terminal: the CUA keys (Ctrl+Insert / Shift+Insert) on Windows

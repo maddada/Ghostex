@@ -350,6 +350,8 @@ impl SidebarViewModel {
                 || state.inputs.settings.debugging_mode != inputs.settings.debugging_mode
                 || state.inputs.settings.session_notes_enabled
                     != inputs.settings.session_notes_enabled
+                || state.inputs.settings.session_tags_enabled
+                    != inputs.settings.session_tags_enabled
         });
         let meta_dirty = previous.as_ref().is_none_or(|previous| {
             !changes.projects_changed.is_empty()
@@ -383,6 +385,7 @@ impl SidebarViewModel {
             debugging_mode: effective.settings.debugging_mode,
             always_show_state_tooltip: !machine.is_local(),
             session_notes: effective.settings.session_notes_enabled,
+            session_tags: effective.settings.session_tags_enabled,
             side_chat_needs: &side_chat_needs,
         };
 
@@ -816,6 +819,9 @@ impl SidebarViewModel {
             merged_project_rows = outcome.rows;
         }
 
+        // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
+        super::chief::name_home_chief_rows(&mut plans, effective);
+
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
         let thread_tallies = tally_threads(
@@ -949,7 +955,8 @@ impl SidebarViewModel {
             &state.focus,
             &row_context,
         );
-        state.view.machines_with_home = super::chief::machines_with_home(store, &state.view.chiefs);
+        state.view.machines_with_home =
+            super::chief::machines_with_home(store, effective, &state.view.chiefs);
         state.view.project_copies = project_copies;
         state.view.merged_project_rows = merged_project_rows;
         // A project leaves Active projects once its 8 hours are up, with no store change.
@@ -1300,6 +1307,7 @@ pub(super) fn project_context(
         icon_data_url: overlay.and_then(|overlay| overlay.icon_data_url.clone()),
         discovered_icon_data_url: project.discovered_icon_data_url.clone(),
         worktree,
+        repos: project.repos.iter().map(|repo| repo.name.clone()).collect(),
         diff_stats: inputs
             .host
             .project_diff_stats
@@ -1334,6 +1342,7 @@ pub(super) fn project_context(
         work_tracker_github: project.work_tracker.as_deref() == Some("github"),
         is_home: project.is_home,
         is_help_home: project.is_help_home,
+        is_no_project: project.is_no_project,
         is_autopilot: project.autopilot_supervisor_project,
         gbot: project.gbots_bot.clone(),
         folder_problem: super::folder_problem::FolderProblemView::new(

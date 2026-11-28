@@ -133,6 +133,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("changesViewTabHidden", J::Bool(false)),
     ("terminalViewTabHidden", J::Bool(false)),
     ("storybookViewTabHidden", J::Bool(false)),
+    ("canvasViewTabHidden", J::Bool(false)),
     ("linearViewTabHidden", J::Bool(false)),
     ("jiraViewTabHidden", J::Bool(false)),
     ("githubViewTabHidden", J::Bool(false)),
@@ -163,7 +164,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Extensions 2026-10-01 DECISION: Actions is off by default (built_in_extensions.rs).
     ("actionsHidden", J::Bool(true)),
     // CDXC:CloudBoxes 2026-11-02 DECISION: Cloud Boxes is on by default everywhere (D11, official_extensions.rs); `cloudBoxesEnabled` replaces `cloudBoxesHidden`, whose saved `true` default would have kept it off.
-    ("cloudBoxesEnabled", J::Bool(true)),
+    // CDXC:CloudBoxes 2026-11-27 DECISION: User: "cloud boxes should be a staff picks extension to show that item in the sidebar of settings", and for new users (Q5275): "Off for new users (keep it on for anyone who already set up a Cloud Box or provider)". This is the one place the default lives; apps/desktop/src/shared_settings/cloud_boxes_default.rs keeps it on, once, for someone who already set up a box or provider.
+    ("cloudBoxesEnabled", J::Bool(false)),
     // Cloud Boxes (packages/gx-protocol/src/cloud_box/settings.rs `setting_keys`): 0 = no monthly cap.
     ("cloudBoxesMonthlyCapUsd", J::Num(0.0)),
     ("cloudBoxesIdleStopMinutes", J::Num(15.0)),
@@ -173,10 +175,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("workspacesHidden", J::Bool(true)),
     // CDXC:VoiceMode 2026-10-21 DECISION: Read aloud is off by default (official_extensions.rs).
     ("readAloudHidden", J::Bool(true)),
-    // CDXC:SessionDetails 2026-10-25 DECISION: the Session details panel is a beta built-in extension, on by default (official_extensions.rs).
-    ("sessionDetailsPanelHidden", J::Bool(false)),
+    // CDXC:SessionDetails 2026-11-27 DECISION: User: "we can't disable session details panel and it's no longer shown in extensions". `sessionDetailsPanelHidden` is retired (official_extensions.rs); a saved `true` only starts the header's Session Details button unpinned.
     // CDXC:SessionNotes 2026-10-30 DECISION: Session notes is off by default (official_extensions.rs).
     ("sessionNotesHidden", J::Bool(true)),
+    // CDXC:SessionTags 2026-11-27 DECISION: Session Tags is off by default (official_extensions.rs); this is the one place its default lives.
+    ("sessionTagsEnabled", J::Bool(false)),
+    // CDXC:DelayedSend 2026-11-28 DECISION: Delayed Send and Close After Done are Staff pick extensions, off by default (official_extensions.rs); this is the one place their defaults live.
+    ("delayedSendEnabled", J::Bool(false)),
+    ("closeAfterDoneEnabled", J::Bool(false)),
     // CDXC:SessionChat 2026-11-22 DECISION: the Chat Status Line is off by default, for existing users too (official_extensions.rs).
     ("chatStatusLineEnabled", J::Bool(false)),
     // CDXC:GhostexApps 2026-11-25 DECISION: Ghostex Apps is off by default, a Beta built-in extension (official_extensions.rs).
@@ -635,8 +641,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("settings"),
         ]),
     ),
-    // "pending" while an existing user's one-time "Meet the rail" intro has not been answered; set by `switch_existing_settings_to_rail`, "done" once it has opened. No Settings row.
-    ("sidebarRailIntro", J::Str("")),
     // One-time desktop first-launch modal announcing Native mode (`""` | `"pending"` | `"done"`).
     ("nativeModeIntro", J::Str("")),
     ("unifiedWorkingSection", J::Bool(true)),
@@ -704,10 +708,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatComposerMaximize", J::Bool(true)),
     ("chatQuietViewCalm", J::Bool(false)),
     ("chatVariedWorkingWords", J::Bool(false)),
+    // CDXC:Settings 2026-11-27: the Experience level last picked for the whole app; Advanced shows
+    // the Power User Flags (power_user_flags.rs). Empty until a level is picked.
+    ("experienceLevel", J::Str("")),
     // CDXC:SessionChat 2026-10-16 DECISION: User, on a tester's request to draw the agent's thinking grey and its output white as terminals do: "Sure please do it as a toggle (disabled by default) so we can check how it looks." Off keeps the unified look; on, thinking takes the theme's muted text colour and replies its full foreground, in the desktop, web and phone chats.
     ("sessionChatMutedThinking", J::Bool(true)),
     ("sessionChatKeepComposerExpanded", J::Bool(false)),
     ("sessionChatConfirmEscapeInterrupt", J::Bool(true)),
+    ("chatTabQueues", J::Bool(true)),
     // CDXC:CatchMeUp 2026-10-11 DECISION: User: "disable this feature by default. add a toggle to enable it under chat". The composer's Catch me up button shows only while this is on.
     ("chatCatchMeUp", J::Bool(false)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
@@ -746,6 +754,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default" and "make it an advanced setting". Picking an answer sends a one-question card only while this is on.
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
+    ("chatCopyOnSelect", J::Bool(false)),
     ("chatPageOpenTarget", J::Str("popup")),
     // CDXC:SessionChat 2026-11-26 SEE-ALSO: the Live page window's Keep open pin, remembered for
     // every page window after it and synced to all the user's computers; the user decision is on
@@ -756,7 +765,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: the chat look settings (Message layout, Your messages, Status line in the chat) are opt-in; Agent work and Tool call cards are retired (`migrate_retired_chat_looks` in lib.rs), all Default; the user decisions are in packages/gx-chat-core/src/transcript/chat_look.rs.
     ("chatMessageLayout", J::Str("default")),
     ("chatUserMessageStyle", J::Str("default")),
-    ("chatStatusInTranscript", J::Bool(false)),
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: Chat box matches transcript width is opt-in, off; the user decision is on the chat box in apps/desktop/src/app/native_chat/composer.rs.
     ("chatComposerMatchesTranscriptWidth", J::Bool(false)),
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: Message spacing's user decision is in packages/gx-chat-core/src/transcript/chat_look.rs.

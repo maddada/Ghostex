@@ -222,8 +222,8 @@
       "id": "find-session-by-prompt-text",
       "first": 6,
       "icon": "file-search",
-      "title": "Find sessions by prompt",
-      "body": "The sidebar's menu > Tools > Search by Prompt searches every prompt you sent. Pick one to resume that session."
+      "title": "Find a chat by what was said",
+      "body": "Type words from a chat in Quick Access > Sessions to find it, even when its title doesn't say them."
     },
     {
       "id": "star-prompts-you-want-again",
@@ -266,7 +266,7 @@
       "id": "catch-me-up",
       "icon": "history",
       "title": "Catch up on a session",
-      "body": "Turn on Settings > Chat > Catch me up button, then click it in an empty chat box for a summary."
+      "body": "Turn on Catch Me Up in Settings > Extensions, then click it in an empty chat box for a summary."
     },
     {
       "id": "read-replies-aloud",
@@ -314,7 +314,8 @@
       "id": "delayed-send",
       "icon": "clock-check",
       "title": "Send a message later",
-      "body": "Type a message, then right-click the session > More > Delayed Send to send it later."
+      "body": "Type a message, then right-click the session > More > Delayed Send to send it later.",
+      "requires": "delayedSend"
     },
     {
       "id": "session-notes",

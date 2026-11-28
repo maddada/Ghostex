@@ -17,14 +17,14 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
-/// Chief's name on its row and in its menus: "Chief of Staff" (server/src/chief/mod.rs
-/// `CHIEF_TITLE`, CDXC:Chief 2026-11-08 there).
-/// Its row and menu name (CDXC:Chief 2026-11-21 in server/src/chief/mod.rs); [`CHIEF_NAME`] in a
-/// sentence.
-pub(crate) const CHIEF_LABEL: &str = "Ask Ghostex AI";
+/// The chat's own name on its row, header and Earlier Chats: "Ghostex AI" (server/src/chief/mod.rs
+/// `CHIEF_TITLE`, CDXC:Chief 2026-11-28 there; "Ask Ghostex AI" before). Action labels that invite
+/// the user to ask keep "Ask Ghostex AI".
+pub(crate) const CHIEF_LABEL: &str = "Ghostex AI";
 pub(crate) const CHIEF_NAME: &str = "Ghostex AI";
-/// The home project's name on its header and card: "Main Hub". The one place the desktop spells it.
-pub(crate) const HOME_LABEL: &str = "Main Hub";
+/// The home project's name on its header and card: "Ghostex AI" (Main Hub until 2026-11-27, renamed
+/// by the user's Q5286 note). The one place the desktop spells it.
+pub(crate) const HOME_LABEL: &str = "Ghostex AI";
 /// The Ghostex flower in one colour (Q1735): the app icon's silhouette, filled.
 ///
 /// CDXC:Chief 2026-11-21 DECISION:
@@ -179,8 +179,8 @@ pub(crate) const MAIN_HUB_TOOLTIP_WIDTH: f32 = 264.0;
 /// What the Main Hub card says under its title.
 pub(crate) fn main_hub_tooltip_lines() -> [&'static str; 2] {
     [
-        "The home for chats that don't belong to a project: quick questions, terminals and agents started in your home folder.",
-        "Ghostex AI, pinned at the top, is the agent that sees and steers every Ghostex agent on this computer, and talks to Ghostex AI on your other computers.",
+        "The agent that sees and steers every Ghostex agent on this computer, and talks to Ghostex AI on your other computers. Each computer has its own row.",
+        "Autopilot and GBots live here too. Chats, terminals and coordinators started without a project are under No project.",
     ]
 }
 
@@ -241,7 +241,7 @@ pub(crate) fn main_hub_tooltip_content(scale: f32, foreground: Hsla, secondary: 
                 .text_size(px(10.5 * scale))
                 .text_color(secondary)
                 .child(hint("Click", "fold"))
-                .child(hint("Right-click", "Main Hub settings")),
+                .child(hint("Right-click", "Ghostex AI settings")),
         )
 }
 

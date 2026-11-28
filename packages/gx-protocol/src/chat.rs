@@ -285,6 +285,25 @@ pub struct UnavailableMode {
     pub restart: Option<ModeRestart>,
 }
 
+/// The Mode menu's "Claude in Chrome" switch of a Claude Code chat
+/// (server/src/session_chat_chrome_switch.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeChromeSwitch {
+    /// False where the chat has no switch (not Claude Code, or a box that can't reach Chrome).
+    #[serde(default)]
+    pub offered: bool,
+    /// Whether the chat runs with Chrome, or will once the waiting restart happens.
+    #[serde(default)]
+    pub on: bool,
+    /// A restart that brings `on` waits for Claude to be idle.
+    #[serde(default)]
+    pub pending: bool,
+    /// Why the last restart did not happen, in the user's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+}
+
 /// The "restart in this mode when idle" switch beside an [`UnavailableMode`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -457,6 +476,9 @@ pub struct ChatSideState {
     /// them on. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable_modes: Option<Vec<UnavailableMode>>,
+    /// The Mode menu's "Claude in Chrome" switch. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_chrome: Option<ClaudeChromeSwitch>,
     /// True while this session runs through a Non-CLI host (e.g. ACP), so the chat box's Mode
     /// button offers the four approval levels instead of the agent CLI's Shift+Tab modes.
     /// Absent means unchanged.
@@ -643,7 +665,7 @@ pub struct ChatForkInfo {
 }
 
 /// The chat look settings as the stored option ids (`chatMessageLayout`, `chatUserMessageStyle`,
-/// `chatAgentWorkStyle`, `chatStatusInTranscript`, `chatMessageSpacing`), which the chat read and
+/// `chatAgentWorkStyle`, `chatMessageSpacing`), which the chat read and
 /// the desktop host's chat settings carry. A field left out keeps what the chat core has; the core
 /// reads an unknown id as Default (`gx-chat-core`'s `transcript/chat_look.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -655,6 +677,8 @@ pub struct ChatLookSettings {
     pub user_style: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_work: Option<String>,
+    /// Status line in the chat, whose setting (`chatStatusInTranscript`) is gone since 2026-11-27:
+    /// always sent as false, kept for the phones that still read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_in_transcript: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

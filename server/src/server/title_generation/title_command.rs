@@ -49,6 +49,7 @@ pub(crate) async fn generate_first_prompt_session_title(
         read_runtime_text(session, "firstPromptTitleGenerationAgent").as_deref(),
     );
     let command = read_title_generation_command(session, &agent)?;
+    let (agent, command) = without_agy_title_command(agent, command);
     // The job names its own account; see `one_shot_command` in accounts/launch.rs.
     let command = crate::accounts::launch::one_shot_command(state, &agent, &command, Some(session));
     // See CDXC:SessionTitles 2026-10-17 on `title_generation_shell_command`.
@@ -96,26 +97,52 @@ pub(crate) async fn generate_first_prompt_session_title(
 }
 
 /// CDXC:SessionTitles 2026-09-11 WHY:
-/// Pi and Antigravity CLI generate titles through their non-interactive print modes (`pi -p`, `agy -p`), verified against the real binaries; before that a machine with only those CLIs fell back to the Codex default, which was not installed (GitHub issue #125).
-/// Pi gets `--no-tools --no-context-files --no-session` so a title prompt never runs tools, loads AGENTS.md, or leaves a session behind; Antigravity gets `--disable-slash-commands` so a prompt starting with `/` is not expanded.
+/// Pi generates titles through its non-interactive print mode (`pi -p`), verified against the real binary; before that a machine with only that CLI fell back to the Codex default, which was not installed (GitHub issue #125).
+/// Pi gets `--no-tools --no-context-files --no-session` so a title prompt never runs tools, loads AGENTS.md, or leaves a session behind.
+/// CDXC:AgentProviders 2026-11-27 DECISION: User (Q5212, "Remove it"): Antigravity is no longer a
+/// Title Generation Agent (titles and Catch me up). `agy -p` is a model call on the user's account
+/// outside ACP; a saved Antigravity pick reads as the default.
 /// CDXC:SessionTitles 2026-10-07 WHY:
 /// Empryo generates titles through `empryo --headless` (verified against 3.9.1-beta: a one-line title in about ten seconds, read from stdin); `--no-genome` and `--marionette-mode none` skip the repo map and the prompt pre-pass, `--max-steps 1` keeps it from running tools, and it saves no session without `--save-session`. Without it the Rename dialog offered Empryo, remembered it, and every Generate Name failed with "Choose a configured agent that supports name generation" (seen live 2026-10-07). It passes no `--effort`: the title runs on the user's default model, and Empryo rejects an effort that model lacks.
 /// SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/agents/model.rs `title_generation_preview`, which must preview the same commands.
 pub(crate) fn normalize_title_generation_agent(value: Option<&str>) -> String {
     match value {
-        Some(
-            "codex" | "cursor" | "claude" | "grok" | "pi" | "antigravity" | "empryo" | "custom",
-        ) => value.unwrap().to_string(),
+        Some(agent) if is_title_generation_agent(agent) => agent.to_string(),
         _ => "claude".to_string(),
     }
 }
 
+/// The agents that can generate a title (no Antigravity since 2026-11-27, Q5212).
+pub(crate) fn is_title_generation_agent(agent: &str) -> bool {
+    matches!(
+        agent,
+        "codex" | "cursor" | "claude" | "grok" | "pi" | "empryo" | "custom"
+    )
+}
+
+/// The title agent and command to run: Claude's when `command` runs agy (Q5229, "Refuse it":
+/// CDXC:AgentProviders 2026-11-27 in packages/gx-core/src/sidebar_actions/generate_title.rs).
+pub(crate) fn without_agy_title_command(agent: String, command: String) -> (String, String) {
+    if ghostex_gx_core::title_command_runs_agy(&command) {
+        ("claude".to_string(), "claude".to_string())
+    } else {
+        (agent, command)
+    }
+}
+
+/// CDXC:AgentProviders 2026-11-27 WHY: A session saved before Antigravity left the Title
+/// Generation Agents holds `antigravity` plus `agy`; the agent read as `claude` but the saved
+/// `agy` still ran with Claude's flags, outside ACP. The saved command is the binary of the saved
+/// agent, so it is used only when that agent is the one the job runs.
 pub(crate) fn read_title_generation_command(
     session: &Value,
     agent: &str,
 ) -> Result<String, String> {
-    if let Some(command) = read_runtime_text(session, "firstPromptTitleGenerationCommand") {
-        return Ok(command);
+    let saved_agent = read_runtime_text(session, "firstPromptTitleGenerationAgent");
+    if saved_agent.as_deref() == Some(agent) {
+        if let Some(command) = read_runtime_text(session, "firstPromptTitleGenerationCommand") {
+            return Ok(command);
+        }
     }
     match agent {
         "codex" => Ok("codex".to_string()),
@@ -123,7 +150,6 @@ pub(crate) fn read_title_generation_command(
         "claude" => Ok("claude".to_string()),
         "grok" => Ok("grok".to_string()),
         "pi" => Ok("pi".to_string()),
-        "antigravity" => Ok("agy".to_string()),
         "empryo" => Ok("empryo".to_string()),
         "custom" => Err("Custom title generation command is not configured.".to_string()),
         _ => Ok("claude".to_string()),
@@ -149,8 +175,8 @@ fn title_generation_shell_command(
     .ok_or_else(|| format!("Unsupported title generation agent: {agent}"))
 }
 
-/// The command for an agent that takes its prompt as an argument (Cursor, Grok, Pi and
-/// Antigravity), with `quoted_prompt` already quoted for the shell that runs it.
+/// The command for an agent that takes its prompt as an argument (Cursor, Grok and Pi), with
+/// `quoted_prompt` already quoted for the shell that runs it.
 pub(crate) fn argument_title_generation_command(
     agent: &str,
     command: &str,
@@ -166,9 +192,6 @@ pub(crate) fn argument_title_generation_command(
         ),
         "pi" => format!(
             "{command} -p --no-session --no-tools --no-context-files --thinking low {quoted_prompt}"
-        ),
-        "antigravity" => format!(
-            "{command} -p {quoted_prompt} --output-format text --effort low --disable-slash-commands"
         ),
         _ => return None,
     })
@@ -358,7 +381,9 @@ pub(crate) fn internal_prompt_generation_environment(
         "GHOSTEX_INTERNAL_TITLE_GENERATION".to_string(),
         "1".to_string(),
     );
-    // CDXC:AgentProviders 2026-11-02 WHY: See `AGY_BACKGROUND_AUTO_UPDATE_OFF` (issue #397): these jobs run `agy -p` out of sight.
+    // CDXC:AgentProviders 2026-11-02 WHY: See `AGY_BACKGROUND_AUTO_UPDATE_OFF` (issue #397): these
+    // jobs ran `agy -p` out of sight. Antigravity is no Title Generation Agent since 2026-11-27
+    // (Q5212); the switch stays so a custom command that runs agy still doesn't update it.
     let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
     environment.insert(key.to_string(), value.to_string());
     environment.into_iter().collect()
@@ -379,5 +404,156 @@ mod agy_update_tests {
             "AGY_CLI_DISABLE_AUTO_UPDATE".to_string(),
             "true".to_string()
         )));
+    }
+}
+
+#[cfg(test)]
+mod saved_command_tests {
+    use super::{normalize_title_generation_agent, read_title_generation_command};
+    use crate::server::title_generation::manual_title_generator;
+    use serde_json::{json, Map, Value};
+
+    fn session(agent: &str, command: &str) -> Value {
+        json!({"runtimeSettings": {
+            "firstPromptTitleGenerationAgent": agent,
+            "firstPromptTitleGenerationCommand": command,
+        }})
+    }
+
+    fn job_command(session: &Value) -> Result<String, String> {
+        let agent = normalize_title_generation_agent(
+            session["runtimeSettings"]["firstPromptTitleGenerationAgent"].as_str(),
+        );
+        read_title_generation_command(session, &agent)
+    }
+
+    #[test]
+    fn saved_antigravity_agy_command_never_runs_for_titles() {
+        assert_eq!(
+            job_command(&session("antigravity", "agy")).unwrap(),
+            "claude"
+        );
+        assert_eq!(
+            job_command(&session("antigravity", "/opt/bin/agy --profile x")).unwrap(),
+            "claude"
+        );
+    }
+
+    #[test]
+    fn saved_command_of_the_saved_agent_is_kept() {
+        assert_eq!(
+            job_command(&session("claude", "claude-wrapper --profile work")).unwrap(),
+            "claude-wrapper --profile work"
+        );
+        assert_eq!(
+            job_command(&session("custom", "my-titler")).unwrap(),
+            "my-titler"
+        );
+        assert_eq!(job_command(&json!({})).unwrap(), "claude");
+    }
+
+    fn params(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn generate_name_drops_an_antigravity_request() {
+        assert_eq!(
+            manual_title_generator(&params(json!({"agentId": "antigravity", "command": "agy"}))),
+            (None, None)
+        );
+        assert_eq!(
+            manual_title_generator(&params(json!({"command": "agy"}))),
+            (None, None)
+        );
+        assert_eq!(
+            manual_title_generator(&params(json!({"agentId": "codex", "command": "codex"}))),
+            (Some("codex".to_string()), Some("codex".to_string()))
+        );
+    }
+}
+
+#[cfg(test)]
+mod summary_agent_tests {
+    use crate::session_chat_catch_up::summary_agent;
+    use serde_json::json;
+
+    #[test]
+    fn a_custom_command_that_runs_agy_titles_with_claude() {
+        for typed in [
+            "agy -p",
+            "/usr/local/bin/agy -p --model x",
+            "sh -c 'agy -p'",
+        ] {
+            let settings = json!({
+                "sessionTitleGenerationAgent": "custom",
+                "customSessionTitleGenerationCommand": typed,
+            });
+            let (agent, command) = summary_agent(&settings, &json!({})).unwrap();
+            assert_eq!(
+                (agent.as_str(), command.as_str()),
+                ("claude", "claude"),
+                "{typed}"
+            );
+        }
+        let (agent, command) =
+            super::without_agy_title_command("custom".to_string(), "agy -p".to_string());
+        assert_eq!((agent.as_str(), command.as_str()), ("claude", "claude"));
+    }
+
+    #[test]
+    fn custom_setting_runs_the_typed_command() {
+        let settings = json!({
+            "sessionTitleGenerationAgent": "custom",
+            "customSessionTitleGenerationCommand": "my-titler --short",
+        });
+        let (agent, command) = summary_agent(&settings, &json!({})).unwrap();
+        assert_eq!(
+            (agent.as_str(), command.as_str()),
+            ("custom", "my-titler --short")
+        );
+    }
+
+    #[test]
+    fn saved_antigravity_session_titles_with_claude() {
+        let session = json!({"runtimeSettings": {
+            "firstPromptTitleGenerationAgent": "antigravity",
+            "firstPromptTitleGenerationCommand": "agy",
+        }});
+        let (agent, command) = summary_agent(&json!({}), &session).unwrap();
+        assert_eq!((agent.as_str(), command.as_str()), ("claude", "claude"));
+    }
+}
+
+#[cfg(test)]
+mod agy_title_command_tests {
+    use ghostex_gx_core::title_command_runs_agy;
+
+    /// Q5229: a title command that runs agy anywhere in it is refused (the same table as
+    /// packages/gx-core/src/sidebar_actions/generate_title.rs).
+    #[test]
+    fn a_title_command_that_runs_agy_is_found() {
+        for command in [
+            "agy",
+            "agy -p --model x",
+            "/opt/homebrew/bin/agy -p",
+            "C:\\Users\\sam\\AppData\\Local\\agy\\bin\\agy.exe -p",
+            "& 'C:\\agy\\bin\\agy.cmd' -p",
+            "FOO=1 agy -p",
+            "env AGY_X=1 agy",
+            "sh -c 'agy -p'",
+            "cat | AGY -p",
+        ] {
+            assert!(title_command_runs_agy(command), "{command}");
+        }
+        for command in [
+            "claude -p",
+            "my-titler --short",
+            "agyle",
+            "python3 titles.py",
+            "",
+        ] {
+            assert!(!title_command_runs_agy(command), "{command}");
+        }
     }
 }

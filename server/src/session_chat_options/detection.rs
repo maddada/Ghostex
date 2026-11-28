@@ -435,20 +435,41 @@ fn acp_terminal_notice(
         .and_then(|rt| rt.get(crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY))
         .and_then(Value::as_str)
         .and_then(|saved| crate::acp::ignored_flags::still_ignored(&family, saved))?;
+    // CDXC:AgentProviders 2026-11-28 DECISION:
+    // Antigravity bills a conversation run by a custom agent (`--agent <name>`) at about 4 times
+    // the usual quota (google-antigravity/antigravity-cli#1890, closed as intended). When Native
+    // skipped `--agent` from an Antigravity command, the card does not offer Terminal, which would
+    // run it at that cost, and points to AGENTS.md, GEMINI.md or a skill instead. Other flags and
+    // agents keep the Switch to Terminal card. SEE-ALSO: the Command field's warning dot in
+    // apps/desktop/src/app/window/settings_modal/tabs/agents/panel.rs.
+    let antigravity_agent_flag = crate::acp::canonical_native_family(&family)
+        == Some("antigravity")
+        && ignored
+            .split_whitespace()
+            .any(|token| token == "--agent" || token.starts_with("--agent="));
+    let (detail, mut actions) = if antigravity_agent_flag {
+        (
+            "Antigravity bills custom agents (--agent) at about 4x the usual quota, so Native mode left it out. Put your instructions in AGENTS.md, GEMINI.md or a skill instead.",
+            Vec::new(),
+        )
+    } else {
+        (
+            "Native mode skipped extra flags or environment settings from this agent's command. Switch to Terminal if you need them.",
+            vec![SessionChatTerminalNoticeAction::switch_to_terminal(
+                "Switch to Terminal",
+            )],
+        )
+    };
+    actions.push(crate::acp::ignored_flags::never_show_action());
     let mut notice = SessionChatTerminalNotice::new(
         "nonCliIgnoredCommand",
         SessionChatTerminalNoticeSeverity::Info,
         SessionChatTerminalNoticeSource::Watchdog,
         "Custom flags ignored",
     )
-    .with_detail(
-        "Native mode skipped extra flags or environment settings from this agent's command. Switch to Terminal if you need them.",
-    )
+    .with_detail(detail)
     .with_details(Some(ignored))
-    .with_actions(vec![
-        SessionChatTerminalNoticeAction::switch_to_terminal("Switch to Terminal"),
-        crate::acp::ignored_flags::never_show_action(),
-    ])
+    .with_actions(actions)
     .with_input_blocking(false);
     if let Some(created_at) = session
         .and_then(|s| s.get("createdAt"))
@@ -903,7 +924,20 @@ pub fn detect_session_chat_terminal_state(
                 repository, project_id, session_id, notice,
             );
         }
-        let (fleet, fleet_observed) = if family == "omp" {
+        /*
+        CDXC:SessionStatus 2026-11-28 WHY:
+        GitHub #791: Native Claude and Codex chats never read their sub-agent roster here. This
+        branch answered "observed, no fleet" for them, which also kept the daemon's fleet pass from
+        filling the gap while a chat was open (it skips a session observed within the cache TTL),
+        so a running Claude background agent left `agentFleet` null on every read and Codex's
+        roster came and went. Their roster lives in the agent's own transcripts and spawn graph,
+        the same as in a terminal, so they read it the way OMP does; with no screen, Claude keeps
+        only working children (no footer row to keep an idle one). Hermes keeps its delegate_task
+        children in its own `state.db` under the Native session's id, read the same way, so a Native
+        Hermes chat shows the Subagents pill a Terminal one does.
+        */
+        let reads_transcript_fleet = matches!(family, "omp" | "claude" | "codex" | "hermes");
+        let (fleet, fleet_observed) = if reads_transcript_fleet {
             match session_row.as_ref().and_then(|session| {
                 crate::session_chat_fleet_status::read_fleet(session, None).ok()
             }) {
@@ -1050,7 +1084,7 @@ pub fn detect_session_chat_terminal_state(
                 detection.fleet = Some(fleet);
                 detection.fleet_observed = true;
             }
-        } else if family == "omp" {
+        } else if reads_transcript_fleet {
             detection.fleet = fleet;
             detection.fleet_observed = fleet_observed;
         }

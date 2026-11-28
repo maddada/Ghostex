@@ -50,5 +50,6 @@ pub(crate) mod store;
 pub(crate) mod switch_progress;
 pub(crate) mod usage_only;
 mod usage_screen;
+pub(crate) mod usage_warning;
 pub(crate) mod wake_account;
 pub(crate) mod workspace_pool;

@@ -82,6 +82,13 @@ fn fork_session_with(
         .into());
     }
     crate::agentbox::refuse_for_agentbox_session(&source_session, "Fork")?;
+    // A fork runs On the source's hub (CDXC:AgentProviders 2026-11-27 in accounts/hub/mod.rs).
+    if let Some(reason) = crate::accounts::hub::session_hub_refusal(
+        &crate::paths::get_gxserver_paths(None),
+        &source_session,
+    ) {
+        return Err(DomainStateError::bad_request(reason).into());
+    }
     if side_chat_question.is_some() && crate::side_chats::parent_of(&source_session).is_some() {
         return Err(DomainStateError::bad_request(
             "A side chat can't start another side chat. Start it from the main session.",
@@ -290,6 +297,10 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
         gbot_computer_use_off: plan.get("acpGbotComputerUseOff").and_then(Value::as_bool)
             == Some(true),
         lean_worker: plan.get("acpLeanWorker").and_then(Value::as_bool) == Some(true),
+        claude_chrome: fam == "claude"
+            && plan.get("acpClaudeChrome").and_then(Value::as_bool) == Some(true),
+        claude_chrome_off: fam == "claude"
+            && plan.get("acpClaudeChromeOff").and_then(Value::as_bool) == Some(true),
         hermes_profile: None,
     }
 }
@@ -494,7 +505,7 @@ pub(crate) fn build_agent_fork_plan(
         );
         crate::acp::spec::AcpLaunchProfile {
             account_wrapper,
-            hub_id: source_runtime.and_then(crate::accounts::hub::launch::picked_hub),
+            hub_id: source_runtime.and_then(crate::accounts::hub::launch::session_hub_id),
             connector_envs: crate::connectors::project_cli_env_for_acp_resume(project),
             append_system_prompt_file,
             developer_instructions,
@@ -502,6 +513,10 @@ pub(crate) fn build_agent_fork_plan(
             gbot_api_chat: is_gbot_api_chat(source_runtime),
             gbot_computer_use_off: super::gbot_computer_use(source_runtime) == Some(false),
             lean_worker: super::is_lean_worker(source_runtime),
+            claude_chrome: fam == "claude"
+                && crate::acp::claude_chrome::is_claude_chrome_session(source_runtime),
+            claude_chrome_off: fam == "claude"
+                && crate::acp::claude_chrome::is_claude_chrome_off(source_runtime),
             hermes_profile: None,
         }
     };
@@ -678,6 +693,12 @@ pub(crate) fn build_agent_fork_plan(
         if profile.lean_worker {
             plan.insert("acpLeanWorker".to_string(), json!(true));
         }
+        if profile.claude_chrome {
+            plan.insert("acpClaudeChrome".to_string(), json!(true));
+        }
+        if profile.claude_chrome_off {
+            plan.insert("acpClaudeChromeOff".to_string(), json!(true));
+        }
     }
     if let Some(command) = primary_command {
         plan.insert(
@@ -835,6 +856,7 @@ pub(crate) fn create_agent_fork_session_params(
             "accountColor",
             crate::accounts::hub::launch::RUNTIME_KEY,
             "markedHandovers",
+            crate::acp::claude_chrome::CLAUDE_CHROME_KEY,
         ] {
             if let Some(value) = source_runtime.get(key).filter(|v| !v.is_null()) {
                 runtime.insert(key.to_string(), value.clone());

@@ -209,7 +209,6 @@ Run results:
 Safety:
   Inspect exact automation and run ids before destructive operations.
   Use --remove-worktree true only when the exact archived run worktree should be removed.
-  Project automations are separate from the per-session delayed-send and close-after-done controls.
 "#
     )
 }
@@ -641,6 +640,7 @@ Usage:
   gx visual export <file.html|page id|page URL> [--out file.html] [--json]
   gx visual guide <visuals|forms|pages|example|all>
   gx visual boosts [list|show <id>|set <id> <prompt|->|reset <id>|on|off] [--json]
+  gx visual boosts triage-sources [get|set <app> [<app> ...]|mark-read <app> <unix-seconds>] [--json]
 
 Guide:
   `gx visual guide pages` (or visuals, forms) prints the whole guide to that
@@ -652,11 +652,12 @@ Guide:
 Boosts:
   A Boost is a pill the user adds to a chat message (Live page, Chart it,
   Side by side, Map it, Ask me in a form; Computer use, Browser use, Show
-  screenshots, Second opinion; Triage requests, Plan with workers, Try it in
+  screenshots, Second opinion; Triage, Plan with workers, Try it in
   a worktree, Save to Docs, Steps for me, Tell me when done; or their own).
   Ghostex adds its prompt under that message in a <ghostex-system> block; do
   what it asks in your answer, after reading the guide it names.
   `gx visual boosts` lists them and edits or resets their prompts.
+  `gx visual boosts triage-sources` remembers this computer's Triage sources.
 
 Names:
   Ghostex visuals (gx visuals): charts, stats and tables, a ```visual block.
@@ -694,7 +695,9 @@ Questions:
   Optional: \"detail\" on a question, \"multiple\": true for several picks,
   \"placeholder\" for a text box, \"submit\" to rename the button, and
   \"withdraw\": [\"Q40\"] (see check below). The chat adds \"Other / none of
-  these\", the note boxes and Send itself. Write the block to a file and run
+  these\", the note boxes and Send itself. A recommended choice opens picked,
+  so mark exactly one in a pick-one question; \"preselect\": false keeps a
+  question blank. Write the block to a file and run
   `ghostex visual check <file>` before sending it; send it only when check
   lists your questions with no error and nothing to write the standard way.
 

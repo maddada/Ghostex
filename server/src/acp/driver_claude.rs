@@ -25,9 +25,9 @@ use super::approval::{
     PermissionDecision,
 };
 use super::host::{
-    append_bounded, exec_interactive_cli, now_iso_rfc3339, now_ms, GxserverEndpoint, HostArgs,
-    PendingPermission, SpoolWriter, TerminationSignalGuard, LIVE_STREAM_MAX_CHARS,
-    POLL_RETRY_DELAY,
+    append_bounded, end_live_segment, exec_interactive_cli, now_iso_rfc3339, now_ms,
+    GxserverEndpoint, HostArgs, PendingPermission, SpoolWriter, TerminationSignalGuard,
+    LIVE_STREAM_MAX_CHARS, POLL_RETRY_DELAY,
 };
 use super::spec::{
     build_acp_server_argv, build_ghostex_claude_settings_json, transcript_path_for_session,
@@ -35,6 +35,10 @@ use super::spec::{
 };
 
 const CLAUDE_CTRL_TIMEOUT: Duration = Duration::from_secs(30);
+/// `initialize` waits longer than other control requests: on a loaded computer Claude Code can
+/// take about a minute to boot (plugins, MCP servers, hooks) before it answers. A Claude that
+/// exits answers at once (the reader drops pending requests), so this only stretches a slow boot.
+const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[path = "driver_claude_rewind.rs"]
 mod rewind;
@@ -106,7 +110,10 @@ impl ClaudeTransport {
                     Ok(inner.get("response").cloned().unwrap_or(Value::Null))
                 }
             }
-            Err(_) => {
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err("Claude exited before answering the control request.".to_string())
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.pending
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
@@ -338,6 +345,15 @@ impl ClaudeState {
         } else {
             explicit_approval_level.unwrap_or(AcpApprovalLevel::Ask)
         };
+        // Until the first `result` reports the real window, a `[1m]` model starts at 1M.
+        let initial_window = if initial_model
+            .as_deref()
+            .is_some_and(|m| m.trim().to_ascii_lowercase().ends_with("[1m]"))
+        {
+            1_000_000
+        } else {
+            200_000
+        };
         Self {
             native_session_id: None,
             working: false,
@@ -370,7 +386,7 @@ impl ClaudeState {
             live_tool_detail: None,
             live_tool_started_at: None,
             usage_used_tokens: None,
-            usage_window_size: Some(200_000),
+            usage_window_size: Some(initial_window),
             last_event_at_ms: now_ms(),
             child_pid: 0,
             child_exited: false,
@@ -627,6 +643,66 @@ fn extract_claude_message_text(msg: &Value) -> String {
     }
 }
 
+/// What a Claude `result`'s `terminal_reason` means when the turn ended without finishing, or
+/// `None` for a normal end (`completed`, the abort reasons, or a reason this build does not know).
+fn claude_terminal_reason_error(reason: &str) -> Option<&'static str> {
+    const CONTEXT_FULL: &str = "Claude stopped: the conversation no longer fits the model's context window. Run /compact or start a new chat.";
+    Some(match reason {
+        "api_error" => "Claude gave up after repeated API errors.",
+        "malformed_tool_use_exhausted" => "Claude gave up after repeated malformed tool calls.",
+        "budget_exhausted" => "Claude stopped: the turn's token budget ran out.",
+        "structured_output_retry_exhausted" => {
+            "Claude could not produce the requested structured output."
+        }
+        "tool_deferred_unavailable" => {
+            "Claude could not resume a deferred tool call: the tool is no longer available."
+        }
+        "turn_setup_failed" => "Claude could not start the turn.",
+        "blocking_limit" | "prompt_too_long" => CONTEXT_FULL,
+        "rapid_refill_breaker" => {
+            "Claude stopped: the context filled up again too quickly after compacting."
+        }
+        "image_error" => "Claude stopped: an image in the conversation could not be processed.",
+        "model_error" => "Claude stopped: the model returned an error.",
+        _ => return None,
+    })
+}
+
+/// The context window of the model the conversation runs on, from a `result`'s `modelUsage`.
+///
+/// `modelUsage` has one entry per model the process used in the turn, including small side calls
+/// (a Haiku title or a web-fetch summary), in the order the process first used them. The entry
+/// for the session's model wins (matched without the `[1m]` suffix); with no match, the largest
+/// window, since side models never have a bigger one than the main model.
+fn claude_main_context_window(
+    model_usage: &serde_json::Map<String, Value>,
+    current_model: Option<&str>,
+) -> Option<u64> {
+    let window = |entry: &Value| {
+        entry
+            .get("contextWindow")
+            .and_then(Value::as_u64)
+            .filter(|cw| *cw > 0)
+    };
+    let bare = |model: &str| {
+        model
+            .trim()
+            .trim_end_matches("[1m]")
+            .trim_end_matches("[1M]")
+            .to_ascii_lowercase()
+    };
+    if let Some(current) = current_model.map(bare).filter(|m| !m.is_empty()) {
+        if let Some(cw) = model_usage
+            .iter()
+            .find(|(model, _)| bare(model) == current)
+            .and_then(|(_, entry)| window(entry))
+        {
+            return Some(cw);
+        }
+    }
+    model_usage.values().filter_map(window).max()
+}
+
 fn is_claude_auth_error(error_code: Option<&str>, text: &str) -> bool {
     if error_code.is_some_and(|c| c.eq_ignore_ascii_case("authentication_failed")) {
         return true;
@@ -637,6 +713,13 @@ fn is_claude_auth_error(error_code: Option<&str>, text: &str) -> bool {
         || lower.contains("oauth token revoked")
         || lower.contains("please run /login")
         || (lower.contains("401") && lower.contains("authentication_error"))
+}
+
+/// Claude Code's words for a sign-in the server revoked ("OAuth token revoked", or the API's own
+/// "OAuth token has been revoked"). The API answers it with a 403, like a refusal of access.
+fn claude_text_says_token_revoked(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("token revoked") || lower.contains("token has been revoked")
 }
 
 fn claude_tool_kind(tool_name: &str) -> &'static str {
@@ -946,7 +1029,7 @@ fn spawn_and_init_claude(
     // Synthesize Ghostex's own `--settings` JSON strictly from server-generated fields (never
     // from untrusted command strings, never containing hooks, command helpers, or allow rules).
     if let Some(settings_json) =
-        build_ghostex_claude_settings_json(&parsed.profile, Some(cwd), effort, false)
+        build_ghostex_claude_settings_json(&parsed.profile, Some(cwd), effort, false, true)
     {
         argv.push("--settings".to_string());
         argv.push(settings_json);
@@ -974,10 +1057,25 @@ fn spawn_and_init_claude(
         argv.push("--effort".to_string());
         argv.push(effort.to_string());
     }
+    if super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog) {
+        argv.push("--chrome".to_string());
+    }
     // Last: `--mcp-config` and `--allowedTools` each take several values.
     argv.extend(crate::connectors::native_connector_tool_args("claude"));
 
-    let mut child = super::child_lifetime::end_with_host(&mut Command::new(&prog))
+    let mut command = Command::new(&prog);
+    // A resumed session's first request otherwise goes out before its MCP servers connect, and
+    // Claude Code tells the agent they disconnected. A value the user or the command set wins.
+    let resuming = resume_session_id.is_some_and(|id| !id.trim().is_empty());
+    if resuming
+        && std::env::var_os("MCP_CONNECTION_NONBLOCKING").is_none()
+        && !acp_envs
+            .iter()
+            .any(|(key, _)| key == "MCP_CONNECTION_NONBLOCKING")
+    {
+        command.env("MCP_CONNECTION_NONBLOCKING", "0");
+    }
+    let mut child = super::child_lifetime::end_with_host(&mut command)
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
         .env_remove("CLAUDECODE")
         .envs(acp_envs)
@@ -1009,14 +1107,17 @@ fn spawn_and_init_claude(
     let transport = Arc::new(ClaudeTransport::new(stdin, spool_session_id));
     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = Some(transport.clone());
 
+    let stderr_head: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     if let Some(stderr) = stderr {
         let t_err = transport.clone();
+        let head = stderr_head.clone();
         thread::spawn(move || {
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {
                 let trimmed = line.trim();
                 if !trimmed.is_empty() {
                     t_err.spool_event(&json!({ "stderr": trimmed }));
+                    super::startup_error::record_stderr_head_line(&head, trimmed);
                 }
             }
         });
@@ -1065,6 +1166,27 @@ fn spawn_and_init_claude(
                     }
 
                     let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();
+                    /*
+                    CDXC:AgentProviders 2026-11-28 WHY:
+                    GitHub #791: a sub-agent's frames come on the lead's stream with
+                    `parent_tool_use_id` set to the Agent call that started it (recorded with Claude
+                    Code 2.1.332: whole `assistant` and `user` rows interleaved with the lead's own
+                    turn, for foreground and background agents alike). Read as the lead's, they
+                    swapped the chat's model for the sub-agent's, moved the context meter to the
+                    sub-agent's context, and a sub-agent's API error failed the lead's turn; a build
+                    that also forwards sub-agent `stream_event`s would stream its text into the
+                    lead's live message. Only the lead's own frames feed the live state; the
+                    sub-agent's text reaches the chat through its own transcript (the Subagents card
+                    and viewer). Its permission requests are `control_request`s and still surface.
+                    */
+                    if matches!(msg_type, "stream_event" | "assistant")
+                        && msg
+                            .get("parent_tool_use_id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| !id.is_empty())
+                    {
+                        return;
+                    }
                     match msg_type {
                         "control_response" => {
                             if let Some(req_id) =
@@ -1178,6 +1300,19 @@ fn spawn_and_init_claude(
                                 if was_empty {
                                     act_out.sync();
                                 }
+                            } else if subtype == "elicitation" {
+                                // An MCP server asked for input Native chat cannot show yet.
+                                // Cancel it (the server goes on without the answer) instead of
+                                // failing the request, which Claude Code reports as an error in
+                                // the tool call.
+                                let _ = t_out.write_json(&json!({
+                                    "type": "control_response",
+                                    "response": {
+                                        "subtype": "success",
+                                        "request_id": req_id,
+                                        "response": { "action": "cancel" },
+                                    }
+                                }));
                             } else {
                                 let _ = t_out.write_json(&json!({
                                     "type": "control_response",
@@ -1221,6 +1356,26 @@ fn spawn_and_init_claude(
                                     }
                                 }
                             } else if subtype == Some("status") {
+                                // Claude reports its permission mode on `system/status` too
+                                // (a mode it switched by itself, such as leaving plan mode).
+                                // Without this, `native_mode` goes stale and
+                                // `apply_claude_approval_level` can skip a needed
+                                // `set_permission_mode`, leaving Claude in a looser mode than
+                                // the chat's approval level. No `mode_sync_lock` here: the sync
+                                // holds it while it waits for this reader to deliver the
+                                // `set_permission_mode` reply, and Claude may report the new
+                                // mode on a status line first.
+                                if let Some(pm) = msg
+                                    .get("permissionMode")
+                                    .and_then(Value::as_str)
+                                    .filter(|m| !m.is_empty())
+                                {
+                                    let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                    s.native_mode = pm.to_string();
+                                    if !s.explicit_approval_level {
+                                        s.approval_level = claude_native_mode_to_approval_level(pm);
+                                    }
+                                }
                                 let status = msg.get("status").and_then(Value::as_str);
                                 if status == Some("requesting") {
                                     // When a mid-turn `user` message arrives just as a reply finishes
@@ -1314,6 +1469,7 @@ fn spawn_and_init_claude(
                                         if let Some(name) = cb.get("name").and_then(Value::as_str) {
                                             let mut s =
                                                 st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                            end_live_segment!(s);
                                             s.live_tool_label = Some(name.to_string());
                                             s.live_tool_started_at = Some(now_iso_rfc3339());
                                         }
@@ -1323,6 +1479,9 @@ fn spawn_and_init_claude(
                                     let started = {
                                         let mut s =
                                             st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                        // Each API response is a message of its own in the
+                                        // transcript; the live message starts over with it.
+                                        end_live_segment!(s);
                                         let flipped = if !s.working && !s.last_turn_interrupted {
                                             s.working = true;
                                             true
@@ -1436,20 +1595,28 @@ fn spawn_and_init_claude(
                             ) = {
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                                 rewind::forget_rewind_resume_point(&mut s);
-                                if let Some(model_usage) =
-                                    msg.get("modelUsage").and_then(Value::as_object)
+                                if let Some(cw) = msg
+                                    .get("modelUsage")
+                                    .and_then(Value::as_object)
+                                    .and_then(|usage| {
+                                        claude_main_context_window(
+                                            usage,
+                                            s.current_model.as_deref(),
+                                        )
+                                    })
                                 {
-                                    if let Some((_, first)) = model_usage.iter().next() {
-                                        if let Some(cw) =
-                                            first.get("contextWindow").and_then(Value::as_u64)
-                                        {
-                                            if cw > 0 {
-                                                s.usage_window_size = Some(cw);
-                                            }
-                                        }
-                                    }
+                                    s.usage_window_size = Some(cw);
                                 }
-                                let result_interrupted = msg
+                                let terminal_reason =
+                                    msg.get("terminal_reason").and_then(Value::as_str);
+                                let api_error_status =
+                                    msg.get("api_error_status").and_then(Value::as_u64);
+                                // `aborted_streaming` / `aborted_tools` mean the turn was stopped,
+                                // even under a `success` envelope with `is_error: false`.
+                                let result_interrupted = matches!(
+                                    terminal_reason,
+                                    Some("aborted_streaming" | "aborted_tools")
+                                ) || msg
                                     .get("subtype")
                                     .and_then(Value::as_str)
                                     .is_some_and(|sub| {
@@ -1467,8 +1634,34 @@ fn spawn_and_init_claude(
                                     .map(str::trim)
                                     .filter(|c| !c.is_empty())
                                     .map(str::to_string);
-                                let auth_error_text = s.turn_saw_auth_error.take().or_else(|| {
-                                    (result_is_error
+                                let saw_auth_error = s.turn_saw_auth_error.take();
+                                // Claude Code labels a 403 `authentication_failed` too, but signing
+                                // in again cannot grant access the account lacks: show Claude's
+                                // own text as an API error instead of restarting and asking the
+                                // user to sign in. A revoked sign-in is the one 403 that signing
+                                // in again does fix, so it keeps the sign-in path.
+                                let permission_denied = api_error_status == Some(403)
+                                    && !claude_text_says_token_revoked(&result_text)
+                                    && !saw_auth_error
+                                        .as_deref()
+                                        .is_some_and(claude_text_says_token_revoked);
+                                let denied_text = permission_denied.then(|| {
+                                    if !result_text.is_empty() {
+                                        result_text.clone()
+                                    } else {
+                                        saw_auth_error.clone().unwrap_or_else(|| {
+                                            "Claude's API refused this request (403).".to_string()
+                                        })
+                                    }
+                                });
+                                let auth_error_text = if permission_denied {
+                                    None
+                                } else {
+                                    saw_auth_error
+                                }
+                                .or_else(|| {
+                                    (!permission_denied
+                                        && result_is_error
                                         && is_claude_auth_error(
                                             result_error_code.as_deref(),
                                             &result_text,
@@ -1482,18 +1675,37 @@ fn spawn_and_init_claude(
                                         }
                                     })
                                 });
-                                let api_error = s.turn_saw_api_error.take().or_else(|| {
-                                    (result_is_error && auth_error_text.is_none()).then(|| {
-                                        (
-                                            result_error_code,
-                                            if result_text.is_empty() {
-                                                "Claude API call failed.".to_string()
-                                            } else {
-                                                result_text
-                                            },
-                                        )
+                                let api_error = s
+                                    .turn_saw_api_error
+                                    .take()
+                                    .or_else(|| {
+                                        denied_text
+                                            .map(|text| (Some("api_error_403".to_string()), text))
                                     })
-                                });
+                                    .or_else(|| {
+                                        (result_is_error && auth_error_text.is_none()).then(|| {
+                                            (
+                                                result_error_code,
+                                                if result_text.is_empty() {
+                                                    "Claude API call failed.".to_string()
+                                                } else {
+                                                    result_text.clone()
+                                                },
+                                            )
+                                        })
+                                    })
+                                    .or_else(|| {
+                                        // Claude can end a turn it could not finish under a
+                                        // `success` envelope with `is_error: false`; its
+                                        // `terminal_reason` says so.
+                                        if auth_error_text.is_some() || result_interrupted {
+                                            return None;
+                                        }
+                                        let reason = terminal_reason?;
+                                        claude_terminal_reason_error(reason).map(|text| {
+                                            (Some(reason.to_string()), text.to_string())
+                                        })
+                                    });
                                 if !s.working {
                                     (true, Vec::new(), false)
                                 } else if let Some(auth_err) = auth_error_text {
@@ -1578,13 +1790,21 @@ fn spawn_and_init_claude(
                     eprintln!("[Claude Native] Warning: recovered from panic in stdout reader.");
                 }
             }
+            // stdout closed (Claude exited) or this process generation was replaced: no
+            // control response can come any more, so every waiting request returns at once
+            // instead of waiting out its timeout.
+            t_out
+                .pending
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
         });
     }
 
     // 1. Initialize Claude control protocol.
     let mut resolved_default_to_apply: Option<String> = None;
     let init_permission_mode: Option<String> = match transport
-        .control_request(json!({ "subtype": "initialize" }), CLAUDE_CTRL_TIMEOUT)
+        .control_request(json!({ "subtype": "initialize" }), CLAUDE_INIT_TIMEOUT)
     {
         Ok(init_resp) => {
             use ghostex_gx_chat_core::menus::catalog::{
@@ -1716,8 +1936,14 @@ fn spawn_and_init_claude(
             process_gen.fetch_add(1, Ordering::AcqRel);
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
             state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+            let exited = child.try_wait().ok().flatten();
             stop_claude_gracefully(&transport, &mut child, &mut lifetime, child_pid);
-            return Err(format!("Claude Native initialize failed: {err}"));
+            return Err(super::startup_error::startup_failure_message(
+                "Claude Native",
+                &err,
+                exited,
+                &stderr_head,
+            ));
         }
     };
     if let Some(chosen_model) = resolved_default_to_apply {
@@ -2470,10 +2696,21 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             .current_model = Some(model);
                     }
                     if !effort.is_empty() {
+                        // Claude Code 2.1.284+ keeps Ultracode as a switch beside the effort
+                        // level (Ultracode runs at xhigh). In Ghostex it is the level after Max,
+                        // so every live change sets both: picking High after Ultracode must turn
+                        // the switch off, or the session keeps running dynamic workflows at about
+                        // 3.5 times the cost (GitHub #694, same as the launch path in
+                        // agents/claude_launch_ultracode.rs).
+                        let flag_settings = if effort.eq_ignore_ascii_case("ultracode") {
+                            json!({ "effortLevel": "xhigh", "ultracode": true })
+                        } else {
+                            json!({ "effortLevel": effort, "ultracode": false })
+                        };
                         if let Err(err) = proc.transport.control_request(
                             json!({
                                 "subtype": "apply_flag_settings",
-                                "settings": { "effortLevel": effort },
+                                "settings": flag_settings,
                             }),
                             CLAUDE_CTRL_TIMEOUT,
                         ) {

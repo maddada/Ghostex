@@ -128,7 +128,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "accounts [--all] [--refresh] [--json]",
-            "List every Claude and Codex account with its state, usage and reset times, available limit resets (read-only: resets are the user's to use), the default, and the sessions on it, then the Gemini (Antigravity), Cursor and Copilot usage",
+            "List every Claude and Codex account with its state, usage and reset times, available limit resets (read-only: resets are the user's to use), the default, and the sessions on it, then the Cursor and Copilot usage",
         ),
         format_help_command(
             "accounts status [--refresh] [--json]",
@@ -254,12 +254,12 @@ pub fn usage() -> String {
             "Autopilot keeps sessions going while you are away (carries on, interrupts a hung command, reloads, switches account at a limit) and logs every decision; Settings > Autopilot has every choice",
         ),
         format_help_command(
-            "create-session [title] [--input text] [--start] [--project-id id] [--group-id id] [--cwd path]",
-            "Create a terminal session (ghostex projects lists the project ids); --start materializes the live terminal immediately; --group-id (with --start) puts it in one of the project's session groups (ghostex session-groups lists them); --cwd starts it in another folder while it stays in the project",
+            "create-session [title] [--input text] [--start] [--project-id id | --no-project] [--group-id id] [--cwd path]",
+            "Create a terminal session (ghostex projects lists the project ids; --no-project puts it in No project, in your home folder); --start materializes the live terminal immediately; --group-id (with --start) puts it in one of the project's session groups (ghostex session-groups lists them); --cwd starts it in another folder while it stays in the project",
         ),
         format_help_command(
-            "create-agent <agentId> --project-id id [--group-id id] [--model m] [--effort e] [--first-input-draft text] [--run-on location] [--account number|email] [--defer-start] [--replace-empty-sessions] [--allow-hidden]",
-            "Create and start a configured agent session (ghostex projects lists the project ids); --group-id puts it in one of the project's session groups; an agent turned off in Settings > Agents is refused unless --allow-hidden is passed (ghostex agents types lists the visible ones); --model/--effort (Claude, Codex, Antigravity, Copilot, Grok Build, Hermes Agent; Pi and OMP take provider/model and a thinking level; Cursor CLI takes --model only) apply to this session only; Empryo takes provider/model and starts on it without changing Empryo's default; --first-input-draft stages text in its input without sending; --run-on local|docker|hetzner|vercel|daytona|e2b|digitalocean|docker:<host> runs Claude, Codex, OpenCode or Pi in an agentbox box; --account starts a Claude or Codex session on that saved account (one that needs signing in is refused)",
+            "create-agent <agentId> (--project-id id | --no-project) [--group-id id] [--model m] [--effort e] [--first-input-draft text] [--run-on location] [--account number|email] [--defer-start] [--replace-empty-sessions] [--allow-hidden]",
+            "Create and start a configured agent session (ghostex projects lists the project ids); --no-project starts a chat without a project (listed in No project, working in your home folder); --group-id puts it in one of the project's session groups; an agent turned off in Settings > Agents is refused unless --allow-hidden is passed (ghostex agents types lists the visible ones); --model/--effort (Claude, Codex, Antigravity, Copilot, Grok Build, Hermes Agent; Pi and OMP take provider/model and a thinking level; Cursor CLI takes --model only) apply to this session only; Empryo takes provider/model and starts on it without changing Empryo's default; --first-input-draft stages text in its input without sending; --run-on local|docker|hetzner|vercel|daytona|e2b|digitalocean|docker:<host> runs Claude, Codex, OpenCode or Pi in an agentbox box; --account starts a Claude or Codex session on that saved account (one that needs signing in is refused)",
         ),
         format_help_command(
             "board guide",
@@ -460,7 +460,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "shown-command open <id> [--version v] [--workspace-id id] [--json]",
-            "Open a new Main Hub terminal with a command Ghostex shows typed in but not run, so you only press Enter (ghostex shown-command help lists the ids: linuxUpdate, ghAuthLogin, sshServer and more)",
+            "Open a new No project terminal with a command Ghostex shows typed in but not run, so you only press Enter (ghostex shown-command help lists the ids: linuxUpdate, ghAuthLogin, sshServer and more)",
         ),
     ]
     .join("\n");
@@ -547,6 +547,7 @@ pub fn usage() -> String {
         format_help_command("resolve-agent-prompt-launch --key <key> [--action resume|fork] [--fork-agent id] --json", "Resolve whether opening a prompt focuses a live session or runs a command"),
         format_help_command("read-session-chat <selector> [--subagent name-or-id] [--limit n] [--before-offset n] [--history-mode turns|detail] [--preserve-newest] [--wait-ms n --fingerprint f] --json", "Read a session or subagent transcript; --wait-ms long-polls the main chat; without --before-offset, --history-mode turns starts at the newest turn"),
         format_help_command("read-session-chat <selector> --all|--grep <text> [--role user,assistant] [--context n] [--before n] [--after n] [--since date] [--until date] [--last n] [--history-mode detail] [--format text|json]", "Read a whole thread in one call: --all walks it to the first turn, --grep searches it (a|b for either word), --context keeps rows around each match, --since/--until/--last trim it, --format text prints a readable conversation; read-session-chat --help has examples. <selector> can be a title, session id, global ref, zmx name, agent session id, or Copy Details' Session ID or Routing ID"),
+        format_help_command("move-session-to-project <selector> --to <project> --json", "Move a chat from No project into one of your projects (id, name or folder): Claude and Codex resume there with their history under a new ref, other agents start a new chat there that points at the old conversation"),
         format_help_command("switch-draft-agent <selector> --agent-id <id> --json", "Switch an unprompted draft session to another project agent"),
         format_help_command("send-session-chat-key <selector> --key <key> --json", "Queue Enter or a shifted option key behind this session's pending chat writes"),
         format_help_command("select-session-chat-model <selector> [--model <model> --effort <effort>] [--scope session|default] [--mode <mode>] [--fast-mode on|off] [--permissions ask-for-approval|approve-for-me|full-access|read-only] [--defer] --json", "Change chat model, effort or mode; --permissions changes a Codex session's permission mode; --scope session applies it to this session without changing the agent's default (Claude, Codex 0.157 or newer, OpenCode); --defer queues the choice until the agent is ready"),
@@ -582,6 +583,13 @@ pub fn usage() -> String {
     let show_connectors = super::connectors::connectors_enabled();
     let show_apps = crate::ghostex_cli::built_in_extensions::built_in_extension_enabled(
         ghostex_settings_catalog::built_in_extensions::GHOSTEX_APPS,
+    );
+    // CDXC:DelayedSend 2026-11-28: the two Staff picks' commands are listed only while each is on.
+    let show_delayed_send = crate::ghostex_cli::built_in_extensions::built_in_extension_enabled(
+        ghostex_settings_catalog::built_in_extensions::DELAYED_SEND,
+    );
+    let show_close_after_done = crate::ghostex_cli::built_in_extensions::built_in_extension_enabled(
+        ghostex_settings_catalog::built_in_extensions::CLOSE_AFTER_DONE,
     );
     let ui_commands = [
         format_help_command(
@@ -649,8 +657,8 @@ pub fn usage() -> String {
             "What a workspace does when an agent's connector call would send, post, change or delete something: ask on a card in the session (the default), allow it, or never run it, for every call or one tool",
         ),
         format_help_command(
-            "connectors executor [status] | enable | disable | catalog [words] | add <app> | add-mcp <name> <url> | connect <app> | remove <app> | tools [app] | call <app> <tool> [--args <json>]  (each takes --workspace name|id)",
-            "A workspace's Executor: turn it on (Ghostex downloads Executor the first time), add apps from its catalog or by MCP server address, sign them in, list their tools and run one that only reads",
+            "connectors executor [status] | install | sign-in [--host <url>] [--no-open] | sign-out | remove-old",
+            "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, and remove what the old built-in Executor left. Add apps and their accounts in Executor itself",
         ),
         format_help_command(
             "team join <invite link> [--name n] [--slack-user U… --slack-code gxl_…] | status | invite | identity [--slack-user U… --slack-code gxl_…] [--linear-user id] | threads <ticket> | ping | leave | deploy [--team-name n] [--project slug] [--convex-team slug] [--dev]  (each takes --workspace name|id)",
@@ -766,7 +774,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "chief --help",
-            "Ghostex AI, the Ghostex-wide coordinator pinned at the top of Main Hub: its status, its playbook, a new chat, its agent, and messaging another computer's Ghostex AI",
+            "Ghostex AI, the Ghostex-wide coordinator one row per computer under Ghostex AI in the sidebar: its status, its playbook, a new chat, its agent, and messaging another computer's Ghostex AI",
         ),
         format_help_command(
             "coordinator --help",
@@ -814,6 +822,8 @@ pub fn usage() -> String {
     .into_iter()
     .filter(|line| show_connectors || !line.starts_with("  connectors "))
     .filter(|line| show_apps || !line.starts_with("  app "))
+    .filter(|line| show_delayed_send || !line.starts_with("  delayed-send "))
+    .filter(|line| show_close_after_done || !line.starts_with("  close-after-done "))
     .collect::<Vec<_>>()
     .join("\n");
 
@@ -852,10 +862,13 @@ pub fn usage() -> String {
     .join("\n");
 
     let evidence_commands = [
-        format_help_command("screenshot [output.png]", "Capture the Ghostex window"),
+        format_help_command(
+            "screenshot [output.png] [--activate]",
+            "Capture the screen; --activate brings Ghostex to the front first",
+        ),
         format_help_command(
             "debug show-modal <name> | --list",
-            "Open a one-time pop-up (rail-intro) on this computer's Ghostex window for checks and screenshots; its once-only marker and your settings stay as they are",
+            "Open a one-time pop-up (native-mode-intro) on this computer's Ghostex window for checks and screenshots; its once-only marker and your settings stay as they are",
         ),
         format_help_command(
             "logs [--file name] [--lines n] [--grep text] [--json]",

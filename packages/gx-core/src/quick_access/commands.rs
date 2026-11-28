@@ -90,11 +90,6 @@ const SIDEBAR_MESSAGE_COMMANDS: &[(&str, &str, &str)] = &[
         "All Automations",
     ),
     (
-        "searchByText",
-        "Search by Text Find Prompts previous sessions history gx f",
-        "Find Prompts",
-    ),
-    (
         "extensions",
         "Extensions store installed add-ons official built-in features components VS Code code-server CEF gxserver Beads bd runtimes",
         "Extension Store",
@@ -120,9 +115,6 @@ fn sidebar_message(command_id: &str) -> Value {
     match command_id {
         "quickBrowserTab" => json!({ "type": "openBrowserChat" }),
         "automations" => json!({ "type": "openAutomationsPage" }),
-        "searchByText" => {
-            json!({ "actionId": "openFindPrompts", "type": "runGhostexHotkeyAction" })
-        }
         "extensions" => json!({ "actionId": "openExtensions", "type": "runGhostexHotkeyAction" }),
         "openCurrentProjectInFinder" => json!({ "type": "openCurrentProjectInFinder" }),
         "setupGhostex" => json!({ "type": "openWorkspaceWelcome" }),
@@ -276,6 +268,10 @@ fn hidden_workarea_command_ids(data: &QuickAccessData) -> BTreeSet<&'static str>
     }
     if flag(settings, "terminalViewTabHidden") || !view_scope_visible(data, "terminal") {
         hidden.insert("switchTerminalView");
+    }
+    if data.focused_session_is_native_chat {
+        hidden.insert("sleepFocusedSession");
+        hidden.insert("wakeFocusedSession");
     }
     hidden
 }
@@ -486,6 +482,12 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
     let pane_actions = PANE_ACTION_COMMAND_IDS
         .iter()
         .filter(|id| !hidden.contains(*id))
+        // Delayed Send while its Staff pick is off (CDXC:DelayedSend 2026-11-28 in the catalog).
+        .filter(|id| {
+            built_in_extensions::hotkey_shown_with(id, |key| {
+                data.settings().get(key).and_then(Value::as_bool)
+            })
+        })
         .filter_map(|id| {
             hotkey_definitions()
                 .iter()
@@ -664,7 +666,6 @@ fn app_modal_icon(modal: &str) -> &'static str {
 /// `SidebarMessageCommandIcon`.
 fn sidebar_message_icon(command_id: &str) -> &'static str {
     match command_id {
-        "searchByText" => "search",
         "quickBrowserTab" => "browser",
         "automations" => "settings-automation",
         "extensions" => "puzzle",

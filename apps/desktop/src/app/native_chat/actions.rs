@@ -10,7 +10,6 @@ pub(crate) struct NativeChatAction {
 
 /// Toggle keys in `menu_toggle.rs` for the menus this file opens.
 pub(super) const MORE_ACTIONS_TRIGGER: &str = "chat-more-actions";
-const SEND_ACTIONS_TRIGGER: &str = "chat-send-actions";
 const SWITCH_ACCOUNT_TRIGGER: &str = "chat-notice-switch-account";
 
 /// A row of the chat box ⋯ under the one session menu's name and icon for its place (gx-core
@@ -68,43 +67,6 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
 }
 
 impl NativeChatView {
-    /// Send's own right-click menu.
-    ///
-    /// CDXC:SessionChat 2026-09-18 WHY:
-    /// It is the chat's own popup, not the app shell's native menu, because
-    /// React drew it as one more `ghostex-session-chat-popup`
-    /// (`session-chat-composer.tsx`).
-    pub(crate) fn show_send_actions(
-        &mut self,
-        position: gpui::Point<gpui::Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.chat_menu_toggled_shut(SEND_ACTIONS_TRIGGER, cx) {
-            return;
-        }
-        let enabled = self.composer_ready && !self.draft.trim().is_empty();
-        let can_queue = enabled && self.snapshot["queue"]["capabilities"]["canQueue"] == true;
-        let rows = vec![
-            json!({
-                "label":"Interrupt & Send","iconPath":"titlebar/arrow-up.svg",
-                "detail":super::keyboard::chat_chord_label("ctrl+enter"),
-                "disabled":!enabled || self.snapshot["working"] != true,
-                "command":{"type":"submit","mode":"interrupt"},
-            }),
-            json!({
-                "label":"Compact & Send","iconPath":"titlebar/arrows-diagonal-minimize.svg",
-                "detail":super::keyboard::chat_chord_label("alt+enter"),
-                "disabled":!can_queue,
-                "command":{"type":"submit","mode":"compact"},
-            }),
-        ];
-        self.menu_side = Some(super::option_menu::MenuSide::Right);
-        let trigger =
-            super::toolbar::button_trigger(self.composer_button_bounds.send.get(), position);
-        self.show_chat_menu(rows, trigger, 240.0, window, cx);
-    }
-
     /// The View row: one choice of Summary, Normal and Detailed (gx-chat-core
     /// transcript/view_level.rs has the user's words); picking one turns the others off. Summary
     /// shows only where this chat has it (`composer_control_available("summary")`), and is the
@@ -349,6 +311,8 @@ impl NativeChatView {
         match place {
             // The chat core's own session actions, with their hotkeys: the core offers each only
             // where this chat's agent can do it (Fork only for agents gxserver can fork).
+            // Delayed Send while its Staff pick is off (CDXC:DelayedSend 2026-11-28 in the catalog).
+            "delayedSend" if !crate::app::delayed_actions::delayed_send_on() => Vec::new(),
             "rename" | "sleep" | "fork" | "fullReload" | "delayedSend" => {
                 let id = if place == "delayedSend" {
                     "delayedActions"
@@ -596,13 +560,13 @@ impl NativeChatView {
     /// Context window and the option settings, when they overflow the chat box.
     fn folded_option_rows(&self) -> Vec<Value> {
         let mut rows = Vec::new();
-        let ring_off_row = self.snapshot["composerRow"]["hideContextRing"] == true;
-        if self.snapshot["composerOverflow"]["optionsOverflowed"] != true && !ring_off_row {
-            return rows;
-        }
         // CDXC:SessionDetails 2026-11-12 DECISION: where the chat has the Session details panel, its first
         // tab's Context card and its second tab carry this (Q2763, option A); the row stays for a chat
         // without one.
+        // CDXC:SessionDetails 2026-11-27 DECISION: User: "we have this twice btw, we have it in the
+        // chat box also, which i think we need to remove the circle from the chat box for desktop".
+        // The computer's chat box draws no context ring (`chatComposerContextRing` is the phone's
+        // now), so for a chat without the panel this row is always where the Context window is.
         if self.snapshot["contextMeter"].is_object() && !self.session_details_available() {
             rows.push(json!({"label":"Context window","iconPath":"titlebar/circle-half.svg","detail":self.snapshot["contextMeter"]["percentage"],"openOnHover":false,"children":self.context_menu_rows()}));
         }
@@ -658,6 +622,24 @@ impl NativeChatView {
         }
     }
 
+    /// Settings > Accounts, on `account`'s sign-in when named (a notice's Sign in, the account
+    /// cards' dropdown, the Accounts & limits panel's Reconnect).
+    pub(crate) fn open_accounts_settings(&mut self, account: Option<&str>, cx: &mut Context<Self>) {
+        let mut open = json!({"type":"open","modal":"settings","initialTab":"accounts"});
+        if let Some(account) = account.filter(|account| !account.is_empty()) {
+            open["initialAccountsReconnect"] = json!(account);
+        }
+        // CDXC:AgentProviders 2026-11-13 DECISION: Q2779 B: a session on another computer shows
+        // that computer's accounts, so its Reconnect opens Settings › Accounts already on that
+        // machine (the page's machine picker), where the sign-in runs there and its page opens
+        // here. Before, it opened this computer's accounts, and the same account id matched
+        // this computer's working login.
+        if self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID {
+            open["initialMachineId"] = json!(self.config.machine_id);
+        }
+        cx.emit(super::state::NativeChatEvent::Host(open));
+    }
+
     pub(crate) fn handle_action(
         &mut self,
         action: &NativeChatAction,
@@ -678,19 +660,7 @@ impl NativeChatView {
                 cx,
             );
         } else if action.command["type"] == "openAccountsSettings" {
-            let mut open = json!({"type":"open","modal":"settings","initialTab":"accounts"});
-            if let Some(account) = action.command["reconnectAccountId"].as_str() {
-                open["initialAccountsReconnect"] = json!(account);
-            }
-            // CDXC:AgentProviders 2026-11-13 DECISION: Q2779 B: a session on another computer shows
-            // that computer's accounts, so its Reconnect opens Settings › Accounts already on that
-            // machine (the page's machine picker), where the sign-in runs there and its page opens
-            // here. Before, it opened this computer's accounts, and the same account id matched
-            // this computer's working login.
-            if self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID {
-                open["initialMachineId"] = json!(self.config.machine_id);
-            }
-            cx.emit(super::state::NativeChatEvent::Host(open));
+            self.open_accounts_settings(action.command["reconnectAccountId"].as_str(), cx);
         } else if action.command["type"]
             == ghostex_gx_chat_core::extras::autopilot::OPEN_SETTINGS_COMMAND
         {
@@ -739,6 +709,9 @@ impl NativeChatView {
             self.invoke(json!({"type": "saveAsBoost", "text": text}), cx);
             #[cfg(not(ghostex_web))]
             self.open_boost_settings(Some("newBoost".to_string()), Some(text), cx);
+        } else if action.command["type"] == super::boosts::COMPOSER_EDIT_COMMAND {
+            // Cut, Copy, Paste or Select All in the chat box's right-click menu (boosts.rs).
+            self.composer_edit_command(&action.command, window, cx);
         } else if action.command["type"] == ghostex_gx_chat_core::extras::boosts::PILL_COMMAND {
             // Expand, Edit Boost or Remove on a chat box Boost pill's right-click menu (boosts.rs).
             self.boost_pill_command(&action.command, cx);
