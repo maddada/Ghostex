@@ -39,8 +39,8 @@ const NAVIGATE_HINT: &str = "↑/↓ Navigate";
 const SCAN_LINES: usize = 40;
 /// Only agy's status line (and a custom statusline) may follow the hint.
 const TAIL_LINES: usize = 3;
-const DETAIL_MAX_CHARS: usize = 400;
-/// How far above the question the request is looked for.
+const DETAIL_MAX_CHARS: usize = 1_600;
+/// The most lines of the request the card carries; a longer one keeps its first and last lines.
 const REQUEST_MAX_LINES: usize = 12;
 
 fn is_rule(line: &str) -> bool {
@@ -79,7 +79,6 @@ pub fn detect_antigravity_permission_picker(text: &str) -> Option<SessionChatTer
     // question; a file panel shows the path and its diff there.
     let start = (0..first_row - 1)
         .rev()
-        .take(REQUEST_MAX_LINES)
         .find(|&index| window[index].trim() == REQUEST_LEAD || is_rule(&window[index]))
         .map_or(first_row - 1, |index| index + 1);
     let mut rows: Vec<SessionChatTerminalPickerRow> = Vec::new();
@@ -106,22 +105,19 @@ pub fn detect_antigravity_permission_picker(text: &str) -> Option<SessionChatTer
         return None;
     }
     let selected_index = rows.iter().position(|row| row.selected)?;
-    let request = window[start..first_row - 1]
-        .iter()
-        .map(|line| line.trim())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut detail = format!("{heading} {request}").trim().to_string();
-    if detail.chars().count() > DETAIL_MAX_CHARS {
-        detail = format!(
-            "{}…",
-            detail
-                .chars()
-                .take(DETAIL_MAX_CHARS)
-                .collect::<String>()
-                .trim_end()
-        );
-    }
+    // A request longer than the card carries keeps its first and its last lines
+    // (session_chat_approval_cut.rs): the end of a command is part of what is asked.
+    let request = crate::session_chat_approval_cut::head_and_tail_lines(
+        window[start..first_row - 1]
+            .iter()
+            .map(|line| line.trim().to_string())
+            .collect(),
+        REQUEST_MAX_LINES,
+    )
+    .join(" ");
+    let detail = format!("{heading} {request}").trim().to_string();
+    let detail =
+        crate::session_chat_approval_cut::head_and_tail_chars(&detail, DETAIL_MAX_CHARS, " ");
     Some(SessionChatTerminalPicker {
         kind: SessionChatTerminalPickerKind::AntigravityPermission,
         detail: Some(detail),

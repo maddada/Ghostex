@@ -277,8 +277,9 @@ fn prompt_derivation_matches_canonical_shapes() {
         serde_json::to_value(&approval).expect("serialize"),
         json!({"kind": "approval", "tool": "Bash", "summary": "rm -rf /tmp/x"})
     );
-    // Non-string direct field falls back to the JSON body, capped at 200.
-    let long = "x".repeat(300);
+    // Non-string direct field falls back to the JSON body; one too long to carry whole keeps
+    // its start and its end around the count of what is left out.
+    let long = "x".repeat(5000);
     let capped = derive_session_chat_prompt(
         Some("Write"),
         Some(&json!({"file_path": 42, "content": long})),
@@ -287,8 +288,9 @@ fn prompt_derivation_matches_canonical_shapes() {
     .expect("capped approval");
     if let SessionChatInteractivePrompt::Approval { summary, .. } = &capped {
         let summary = summary.as_deref().expect("summary present");
-        assert_eq!(summary.chars().count(), 201);
-        assert!(summary.ends_with('\u{2026}'));
+        assert!(summary.starts_with("{\"file_path\":42,\"content\":\"xxx"));
+        assert!(summary.ends_with("xxx\"}"));
+        assert!(summary.contains("\n\u{2026} 1029 characters not shown \u{2026}\n"));
     } else {
         panic!("expected approval");
     }

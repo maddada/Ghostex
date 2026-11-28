@@ -40,7 +40,7 @@ const SELECT_HINT: &str = "enter to select";
 const SCAN_LINES: usize = 80;
 /// The hint is the panel's last row; only its bottom border and the composer below may follow.
 const TAIL_LINES: usize = 8;
-const DETAIL_MAX_CHARS: usize = 400;
+const DETAIL_MAX_CHARS: usize = 1_600;
 const REQUEST_MAX_LINES: usize = 12;
 const KEY_ENTER: &str = "\r";
 
@@ -130,28 +130,25 @@ pub fn detect_copilot_permission_picker(text: &str) -> Option<SessionChatTermina
     let request_start = (top + 1..first_row - 1)
         .find(|&index| is_rule(&window[index]))
         .map_or(first_row - 1, |index| index + 1);
-    let request = window[request_start..first_row - 1]
-        .iter()
-        .map(|line| inner(line))
-        .filter(|line| !line.is_empty() && !line.chars().all(|ch| "╭╮╰╯─".contains(ch)))
-        .take(REQUEST_MAX_LINES)
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut detail = [title.unwrap_or_default(), request, heading]
+    // A request longer than the card carries keeps its first and its last lines
+    // (session_chat_approval_cut.rs): the end of a command is part of what is asked.
+    let request = crate::session_chat_approval_cut::head_and_tail_lines(
+        window[request_start..first_row - 1]
+            .iter()
+            .map(|line| inner(line))
+            .filter(|line| !line.is_empty() && !line.chars().all(|ch| "╭╮╰╯─".contains(ch)))
+            .map(str::to_string)
+            .collect(),
+        REQUEST_MAX_LINES,
+    )
+    .join(" ");
+    let detail = [title.unwrap_or_default(), request, heading]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-    if detail.chars().count() > DETAIL_MAX_CHARS {
-        detail = format!(
-            "{}…",
-            detail
-                .chars()
-                .take(DETAIL_MAX_CHARS)
-                .collect::<String>()
-                .trim_end()
-        );
-    }
+    let detail =
+        crate::session_chat_approval_cut::head_and_tail_chars(&detail, DETAIL_MAX_CHARS, " ");
     Some(SessionChatTerminalPicker {
         kind: SessionChatTerminalPickerKind::CopilotPermission,
         detail: Some(detail),

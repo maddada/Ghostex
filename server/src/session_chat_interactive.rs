@@ -117,7 +117,10 @@ pub struct SessionChatQuestionSelection {
     pub other: Option<String>,
 }
 
-const APPROVAL_SUMMARY_MAX_CHARS: usize = 200;
+/// The most of an approval's command (or tool input) its card carries. Far above an ordinary
+/// command, so a cut is rare; a longer one keeps its start and its end
+/// (server/src/session_chat_approval_cut.rs). It was 200, start only, until 2026-11-29.
+const APPROVAL_SUMMARY_MAX_CHARS: usize = 4_000;
 
 /// Upstream `normalizeHookEventName`: camelCase → snake_case, dashes/spaces →
 /// underscores, lowercased.
@@ -188,18 +191,12 @@ pub fn is_antigravity_ask_question_tool(tool_name: &str) -> bool {
 }
 
 fn truncate_approval_summary(value: &str) -> String {
-    if value.chars().count() > APPROVAL_SUMMARY_MAX_CHARS {
-        let mut truncated: String = value.chars().take(APPROVAL_SUMMARY_MAX_CHARS).collect();
-        truncated.push('\u{2026}');
-        truncated
-    } else {
-        value.to_string()
-    }
+    crate::session_chat_approval_cut::head_and_tail_chars(value, APPROVAL_SUMMARY_MAX_CHARS, "\n")
 }
 
 /// Upstream `summarizeApprovalInput`: prefer the first present command/file_path/
 /// path/url/pattern field when it is a non-empty string, else the JSON body;
-/// both capped at 200 chars.
+/// both whole up to [`APPROVAL_SUMMARY_MAX_CHARS`], start and end beyond it.
 pub fn summarize_approval_input(tool_input: Option<&Value>) -> String {
     if let Some(object) = tool_input.and_then(Value::as_object) {
         let direct = ["command", "file_path", "path", "url", "pattern"]
