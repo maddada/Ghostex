@@ -24,7 +24,8 @@ use serde_json::{json, Value};
 
 use crate::session_chat_options::{normalize_spaces, strip_ansi_sgr};
 
-/// Content lines carried to the card; a long Write's file stays in the terminal.
+/// Content lines carried to the card: a longer command or file keeps its first and last lines,
+/// and the rest stays in the terminal.
 const MAX_CONTENT_LINES: usize = 80;
 
 /// One Claude Code permission prompt, in Claude's own words.
@@ -39,7 +40,7 @@ pub struct ClaudePermissionRequest {
     pub subject: Option<String>,
     /// The command, diff or input between the panel's dashed rules, as drawn.
     pub content: Option<String>,
-    /// Content lines left out past `MAX_CONTENT_LINES`.
+    /// Content lines left out of the middle, past `MAX_CONTENT_LINES`.
     pub content_hidden_lines: usize,
     /// A label over the note ("About the Claude Docs — Guide Tool:"): the note informs rather than warns.
     pub note_label: Option<String>,
@@ -157,10 +158,9 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
             .collect::<Vec<_>>(),
     );
     let content_hidden_lines = content.len().saturating_sub(MAX_CONTENT_LINES);
-    let content = content
-        .into_iter()
-        .take(MAX_CONTENT_LINES)
-        .collect::<Vec<_>>()
+    // A longer command keeps its first and its last lines around a line that counts the rest
+    // (session_chat_approval_cut.rs): its end is part of what is asked.
+    let content = crate::session_chat_approval_cut::head_and_tail_lines(content, MAX_CONTENT_LINES)
         .join("\n");
     let mut note_label = None;
     let mut note_text: Vec<&str> = Vec::new();
