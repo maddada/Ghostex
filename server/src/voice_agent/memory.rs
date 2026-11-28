@@ -538,27 +538,6 @@ where
     }
 }
 
-/// [`attempts`] for a pending call given as its file's JSON, with a stand-in `request` whose
-/// `Err` is a failure worth retrying (the tests drive the real loop without a provider).
-#[cfg(test)]
-pub(super) async fn attempts_for_test<R>(
-    paths: &GxserverPaths,
-    pending: Value,
-    request: R,
-) -> Result<((String, String), Omitted), String>
-where
-    R: Fn(Value) -> Result<(String, String), String> + Clone + Send + 'static,
-{
-    let pending: Pending = serde_json::from_value(pending).map_err(|error| error.to_string())?;
-    attempts(paths, &pending, move |messages| {
-        request(messages).map_err(Failure::Retry)
-    })
-    .await
-    .map_err(|failure| match failure {
-        Failure::Retry(message) | Failure::Fail(message) => message,
-    })
-}
-
 /// The earlier notes a call's summary carries forward, and what was kept from the provider for
 /// the notes it makes: the call's own record `call`, and the earlier notes' record too when they
 /// are carried. Notes go only to a call that `continued` them and only while `read_out` allows
