@@ -464,32 +464,10 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
             return;
         }
     };
-    let mut attempt = 0;
-    let outcome = loop {
-        // Built again for each attempt: settings changed while a retry waited decide what the
-        // next attempt may send.
-        let (previous, read_out_omitted) = carried_notes(
-            pending.continued,
-            pending.read_out_omitted,
-            read(&state.paths),
-            ReadOut::read(&state.paths),
-        );
-        let request_messages = summary_messages(&pending, previous.as_deref());
-        let request_key = key.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            request_summary(provider, &request_key, request_messages)
-        })
-        .await
-        .unwrap_or_else(|error| Err(Failure::Fail(error.to_string())));
-        match result {
-            Ok(summary) => break Ok((summary, read_out_omitted)),
-            Err(Failure::Retry(_)) if attempt < RETRY_DELAYS.len() => {
-                tokio::time::sleep(RETRY_DELAYS[attempt]).await;
-                attempt += 1;
-            }
-            Err(failure) => break Err(failure),
-        }
-    };
+    let outcome = attempts(&state.paths, &pending, move |messages| {
+        request_summary(provider, &key, messages)
+    })
+    .await;
     if FORGET_GENERATION.load(Ordering::SeqCst) != generation {
         let _ = fs::remove_file(&path);
         return;
@@ -522,6 +500,63 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
             let _ = fs::remove_file(&path);
         }
     }
+}
+
+/// Asks `request` for the summary of `pending`, again after each failure worth retrying. Each
+/// attempt builds its request from what the read-out settings allow at that moment, so settings
+/// changed while a retry waited decide what the next attempt sends. Answers the summary and what
+/// its notes keep back.
+async fn attempts<R>(
+    paths: &GxserverPaths,
+    pending: &Pending,
+    request: R,
+) -> Result<((String, String), Omitted), Failure>
+where
+    R: Fn(Value) -> Result<(String, String), Failure> + Clone + Send + 'static,
+{
+    let mut attempt = 0;
+    loop {
+        let (previous, read_out_omitted) = carried_notes(
+            pending.continued,
+            pending.read_out_omitted,
+            read(paths),
+            ReadOut::read(paths),
+        );
+        let messages = summary_messages(pending, previous.as_deref());
+        let request = request.clone();
+        let result = tokio::task::spawn_blocking(move || request(messages))
+            .await
+            .unwrap_or_else(|error| Err(Failure::Fail(error.to_string())));
+        match result {
+            Ok(summary) => return Ok((summary, read_out_omitted)),
+            Err(Failure::Retry(_)) if attempt < RETRY_DELAYS.len() => {
+                tokio::time::sleep(RETRY_DELAYS[attempt]).await;
+                attempt += 1;
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+}
+
+/// [`attempts`] for a pending call given as its file's JSON, with a stand-in `request` whose
+/// `Err` is a failure worth retrying (the tests drive the real loop without a provider).
+#[cfg(test)]
+pub(super) async fn attempts_for_test<R>(
+    paths: &GxserverPaths,
+    pending: Value,
+    request: R,
+) -> Result<((String, String), Omitted), String>
+where
+    R: Fn(Value) -> Result<(String, String), String> + Clone + Send + 'static,
+{
+    let pending: Pending = serde_json::from_value(pending).map_err(|error| error.to_string())?;
+    attempts(paths, &pending, move |messages| {
+        request(messages).map_err(Failure::Retry)
+    })
+    .await
+    .map_err(|failure| match failure {
+        Failure::Retry(message) | Failure::Fail(message) => message,
+    })
 }
 
 /// The earlier notes a call's summary carries forward, and what was kept from the provider for
