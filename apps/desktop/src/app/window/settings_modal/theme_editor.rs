@@ -36,7 +36,6 @@ use super::tabs::theme::colours::{
     preview_scheme_dark, strength_from_settings, strength_gaps, strength_patch, swatch_paint,
 };
 use super::tabs::theme::gallery::poster as live_poster;
-use super::tabs::theme::presets::{theme_preset_matches, theme_presets};
 use super::tabs::theme::prompt_gallery::{
     GalleryTheme, applied_theme, artwork_thumbnail_bytes, gallery_themes, preview_bytes,
 };
@@ -459,20 +458,9 @@ impl GpuiThemeEditorWindow {
             return;
         };
         let values = self.store.read(cx).values();
-        let mut changes = theme.changes.clone();
-        let partner = theme.kind == "preset" && (!theme.dark || !self.picked_light);
-        if partner {
-            changes.extend(theme.partner_changes.clone());
-        }
-        if let Some(background) = &theme.default_background {
-            changes.extend(theme.background_patch(background, partner));
-        }
-        if theme.kind == "preset" {
-            if theme.dark {
-                self.picked_dark = true;
-            } else {
-                self.picked_light = true;
-            }
+        let mut changes = theme.apply_changes();
+        if !theme.dark {
+            self.picked_light = true;
         } else if !preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark) {
             changes.insert("sidebarTheme".into(), json!("dark-2"));
         }
@@ -1265,15 +1253,8 @@ impl GpuiThemeEditorWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let themes: Vec<GalleryTheme> = gallery_themes();
-        let presets = theme_presets();
-        let active_id: Option<String> = applied_theme(&themes, values)
-            .map(|(t, _, _)| t.id.clone())
-            .or_else(|| {
-                presets
-                    .iter()
-                    .find(|preset| theme_preset_matches(values, preset))
-                    .map(|preset| preset.id.clone())
-            });
+        let active_id: Option<String> =
+            applied_theme(&themes, values).map(|(t, _, _)| t.id.clone());
         let active_name = active_id
             .as_deref()
             .and_then(|id| themes.iter().find(|t| t.id == id))

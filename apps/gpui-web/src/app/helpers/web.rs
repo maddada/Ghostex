@@ -274,8 +274,9 @@ pub(crate) fn gpui_launch_open_target(
 /// resolve to, so a theme can be checked in a browser. A page with no settings keeps the defaults.
 pub(crate) fn apply_settings_theme_colours() {
     use crate::app::consts::{
-        GPUI_TITLEBAR_BACKGROUND_RGB, GPUI_TITLEBAR_GRADIENT_LEFT_RGB,
-        GPUI_TITLEBAR_GRADIENT_RIGHT_RGB, GPUI_WORKSPACE_BACKGROUND_RGB,
+        GPUI_TITLEBAR_BACKGROUND_RGB, GPUI_TITLEBAR_FOREGROUND_RGB,
+        GPUI_TITLEBAR_GRADIENT_LEFT_RGB, GPUI_TITLEBAR_GRADIENT_RIGHT_RGB,
+        GPUI_WORKSPACE_BACKGROUND_RGB,
     };
     use crate::app::helpers::*;
     use std::sync::atomic::Ordering;
@@ -286,6 +287,20 @@ pub(crate) fn apply_settings_theme_colours() {
     apply_theme_roles(object);
     let chrome = resolved_custom_sidebar_titlebar_background_for_variant(object, light);
     GPUI_TITLEBAR_BACKGROUND_RGB.store(u64::from(chrome), Ordering::Relaxed);
+    /*
+    CDXC:Theming 2026-11-28 DECISION:
+    User, of the light themes in the browser build: the title bar and its text looked washed out,
+    a white haze over them. The page never set the title bar's ink, so it kept the dark-mode white
+    on a light chrome. It takes the desktop's rule (`refresh_gpui_visual_settings`): #262626 in
+    light mode, the saved foreground (white by default) in dark mode.
+    */
+    let foreground = if light {
+        0x262626
+    } else {
+        gpui_settings_hex_rgb(object.get("customSidebarTitlebarForegroundColor"))
+            .unwrap_or(0xffffff)
+    };
+    GPUI_TITLEBAR_FOREGROUND_RGB.store(u64::from(foreground), Ordering::Relaxed);
     crate::GPUI_MENU_BACKGROUND_RGB.store(
         sidebar_titlebar_menu_background_for_chrome(chrome),
         Ordering::Relaxed,

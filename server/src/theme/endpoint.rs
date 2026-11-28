@@ -69,6 +69,7 @@ fn read_settings(state: &AppState) -> Result<Map<String, Value>, DomainStateErro
     ghostex_settings_catalog::migrate_experimental_features_switch(&mut object);
     ghostex_settings_catalog::migrate_retired_chat_looks(&mut object);
     ghostex_settings_catalog::migrate_marked_handovers(&mut object);
+    ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
     Ok(object)
 }
 

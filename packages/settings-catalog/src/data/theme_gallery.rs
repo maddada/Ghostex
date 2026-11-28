@@ -7,9 +7,13 @@ use crate::json::J;
 ///
 /// Per theme: `id` (its picture, apps/desktop/assets/modals/settings/theme-gallery/<id>.webp);
 /// `name`; `label` (the one word under its tile, when the name's first word would not say it);
-/// `art` (an art theme, whose `windowArt` artwork is apps/desktop/assets/themes/art/<id>.webp); `prompt` (what Copy prompt copies); `changes` (each `key: value` exactly as
-/// `ghostex theme set` takes it; `dark.<colour>` is a theme colour). The themes are dark mode
-/// only.
+/// `art` (an art theme, whose artwork is the one its `windowArt`, or `windowArtLight` for a light
+/// theme, names in `ARTWORKS`); `mode` (`light` for a light theme, dark otherwise); `prompt` (what
+/// Copy prompt copies); `changes` (each `key: value` exactly as `ghostex theme set` takes it;
+/// `dark.<colour>` and `light.<colour>` are theme colours).
+///
+/// CDXC:Theming 2026-11-28 DECISION:
+/// User, on the themes review page: Polar Night "seems just like default theme" (it had Default's own colours and artwork), Glasshouse "way too crowded wallpaper man do another one that fits pls, keep the theme greenish tho", Red Earth "tone down the color pls", and "I want a few agent generated light themes please". Polar Night is cold graphite with ice-white text and an aurora green accent over its own artwork (pack ice under a faint aurora, `polar-floe`), painted like the other art themes (Colourfulness Full); Default keeps the artwork Polar Night had. Glasshouse has a calm new artwork (a few fronds against fogged glass) and keeps its greens. Red Earth's artwork is the same dunes at half the saturation, and its colours are dusty clay instead of ember red. Four light art themes follow the dark ones: Morning Tide, Sage Hill, Lilac Hour and Rice Paper, each with its own generated artwork (Codex image generation, like the others), the clean light fills and text, grey text, accent and status colours at 4.5:1 or more over their window colour with the artwork showing through.
 ///
 /// CDXC:Theming 2026-11-21 DECISION:
 /// User: "non of the themes should change the fonts at all pls. keep fonts as they are", and of the other looks next to their own (Inkstone, their Windows look and since then the default dark look): "adjust the others so the colors lean the same way this does". No look names a font (a font key here would change the user's fonts), and every look follows Inkstone's way: a muted colour at depth 92 to 96 with no extra contrast, paper-white text, grey text, a muted accent, borders 8% and dividers 6%, near-neutral cards, controls, menus and chat box in the look's own hue, selection 9% and hover 5%, muted success, warning and danger, Inkstone's glass tints (82 in the sidebar, 88 in the work area) and a slow, dim Live background (speed 0.3 to 0.5, brightness 25 to 35). Each keeps its own hue, accent, Live style and terminal palette, so it stays the look it was named for. Supersedes the 2026-11-18 neon accents, tinted borders, -4 contrast and the fonts named as installed on Windows.
@@ -18,7 +22,7 @@ use crate::json::J;
 /// User (through the coordinator, after picking six dark art themes from the concept page): "They are the main themes: first in the theme gallery and in `ghostex theme`", and "Ghostex's current default look shows as Default, first". The row is Default (`theme_gallery` in themes.rs, the shipped defaults of every key a look sets, so it always matches the catalog), then the six art looks (`art: true`, each its artwork behind an opaque window through `windowArt`, its palette from the concept page as the theme colours, Colourfulness Full with the page's background as the colour, the way a preset paints its own), then the agent-made looks. The background settings a look names (artwork, glass, Live) are set apart as its backgrounds by `theme_gallery` in themes.rs, so a background can be switched after the look (CDXC:Theming 2026-11-21 DECISION there).
 ///
 /// CDXC:Theming 2026-11-25 DECISION:
-/// User: "fix the color scheme for all the themes and make them look good ... clean and minimal" ("Clean pass, keep identity"). The looks no longer set borders, dividers, card, control, menu and chat box fills, hover or the selected row (`fill_roles` in themes.rs gives them the clean Default's), so their fills are solid instead of see-through; each keeps its window colour, text, grey text, accent, status colours, Live style and terminal palette (and Polar Night its blue selected row). Supersedes the borders, fills, selection and hover of the 2026-11-21 Inkstone rule above.
+/// User: "fix the color scheme for all the themes and make them look good ... clean and minimal" ("Clean pass, keep identity"). The looks no longer set borders, dividers, card, control, menu and chat box fills, hover or the selected row (`fill_roles` in themes.rs gives them the clean Default's), so their fills are solid instead of see-through; each keeps its window colour, text, grey text, accent, status colours, Live style and terminal palette (and Polar Night its own selected row). Supersedes the borders, fills, selection and hover of the 2026-11-21 Inkstone rule above.
 ///
 /// CDXC:Theming 2026-11-18 WHY:
 /// Each theme sets the custom colour's depth (`customSidebarTitlebarBackgroundDarknessPercent`)
@@ -68,37 +72,37 @@ pub const THEME_GALLERY: J = J::Arr(&[
         ("art", J::Bool(true)),
         (
             "prompt",
-            J::Str("Theme Ghostex in deep ink navy with a polar mountain artwork, cool white text and crisp ice-blue accents."),
+            J::Str("Give Ghostex the Polar Night art theme: a frozen sea of pack ice under a faint aurora, in cold graphite and ice white with an aurora green accent, painted behind a solid window."),
         ),
         (
             "changes",
             J::Obj(&[
                 ("darkThemePreset", J::Str("custom")),
-                ("customSidebarTitlebarBackgroundTintColor", J::Str("#404e78")),
-                ("themeSidebarContrast", J::Str("0")),
-                ("themeWorkAreaContrast", J::Str("0")),
-                ("customSidebarTitlebarBackgroundDarknessPercent", J::Str("96")),
-                ("windowArt", J::Str("polar-night")),
+                ("customSidebarTitlebarBackgroundTintColor", J::Str("#151b1f")),
+                ("themeSidebarContrast", J::Str("-24")),
+                ("themeWorkAreaContrast", J::Str("-24")),
+                ("customSidebarTitlebarBackgroundDarknessPercent", J::Str("85")),
+                ("windowArt", J::Str("polar-floe")),
                 ("windowArtDim", J::Str("45")),
                 ("windowArtBlur", J::Str("0")),
                 ("windowGlassLiveStyleDark", J::Str("aurora")),
                 ("windowGlassLiveSpeed", J::Str("1")),
                 ("windowGlassLiveBrightness", J::Str("80")),
-                ("windowGlassSidebarOpacityDark", J::Str("82")),
-                ("windowGlassWorkAreaTintDark", J::Str("88")),
+                ("windowGlassSidebarOpacityDark", J::Str("86")),
+                ("windowGlassWorkAreaTintDark", J::Str("76")),
                 ("showActivePaneOutline", J::Str("false")),
-                ("workspaceActivePaneBorderColor", J::Str("#7cb8f7")),
+                ("workspaceActivePaneBorderColor", J::Str("#86d9b4")),
                 ("workspacePaneGap", J::Str("6")),
                 ("sessionChatTextStrengthPercent", J::Str("0")),
                 ("terminalGhosttyTheme", J::Str("Ghostex Nord")),
-                ("dark.accent", J::Str("#7cb8f7")),
-                ("dark.focusRing", J::Str("#7cb8f7")),
-                ("dark.text", J::Str("#e6e4de")),
-                ("dark.mutedText", J::Str("#8c95a3")),
-                ("dark.selection", J::Str("#7cb8f724")),
-                ("dark.success", J::Str("#a3c48e")),
-                ("dark.warning", J::Str("#dcbd7a")),
-                ("dark.danger", J::Str("#d9827c")),
+                ("dark.accent", J::Str("#86d9b4")),
+                ("dark.focusRing", J::Str("#86d9b4")),
+                ("dark.text", J::Str("#e8eef0")),
+                ("dark.mutedText", J::Str("#9aa8ad")),
+                ("dark.selection", J::Str("#86d9b424")),
+                ("dark.success", J::Str("#9cc4a4")),
+                ("dark.warning", J::Str("#d8c07a")),
+                ("dark.danger", J::Str("#d98a86")),
             ]),
         ),
     ]),
@@ -109,7 +113,7 @@ pub const THEME_GALLERY: J = J::Arr(&[
         ("art", J::Bool(true)),
         (
             "prompt",
-            J::Str("Give Ghostex the Glasshouse art theme: a secret garden after dark, with warm points of light, painted behind a solid window."),
+            J::Str("Give Ghostex the Glasshouse art theme: a few fern fronds against fogged greenhouse glass, in calm deep greens, painted behind a solid window."),
         ),
         (
             "changes",
@@ -146,13 +150,13 @@ pub const THEME_GALLERY: J = J::Arr(&[
         ("art", J::Bool(true)),
         (
             "prompt",
-            J::Str("Give Ghostex the Red Earth art theme: sculpted dunes with the warmth of late embers, painted behind a solid window."),
+            J::Str("Give Ghostex the Red Earth art theme: sculpted dunes in soft clay and dusty rose under a low sun, painted behind a solid window."),
         ),
         (
             "changes",
             J::Obj(&[
                 ("darkThemePreset", J::Str("custom")),
-                ("customSidebarTitlebarBackgroundTintColor", J::Str("#21171b")),
+                ("customSidebarTitlebarBackgroundTintColor", J::Str("#1e1a1b")),
                 ("themeSidebarContrast", J::Str("-24")),
                 ("themeWorkAreaContrast", J::Str("-24")),
                 ("customSidebarTitlebarBackgroundDarknessPercent", J::Str("85")),
@@ -162,17 +166,17 @@ pub const THEME_GALLERY: J = J::Arr(&[
                 ("windowGlassSidebarOpacityDark", J::Str("86")),
                 ("windowGlassWorkAreaTintDark", J::Str("76")),
                 ("showActivePaneOutline", J::Str("false")),
-                ("workspaceActivePaneBorderColor", J::Str("#e2a68d")),
+                ("workspaceActivePaneBorderColor", J::Str("#cfa596")),
                 ("workspacePaneGap", J::Str("6")),
                 ("sessionChatTextStrengthPercent", J::Str("0")),
                 ("terminalGhosttyTheme", J::Str("SeedFlip Ember")),
-                ("dark.accent", J::Str("#e2a68d")),
-                ("dark.focusRing", J::Str("#e2a68d")),
-                ("dark.text", J::Str("#f0e4da")),
-                ("dark.mutedText", J::Str("#b4a19b")),
+                ("dark.accent", J::Str("#cfa596")),
+                ("dark.focusRing", J::Str("#cfa596")),
+                ("dark.text", J::Str("#ece5df")),
+                ("dark.mutedText", J::Str("#ada39f")),
                 ("dark.success", J::Str("#9cbf8c")),
-                ("dark.warning", J::Str("#d9b46a")),
-                ("dark.danger", J::Str("#e06c75")),
+                ("dark.warning", J::Str("#d4b47a")),
+                ("dark.danger", J::Str("#d47f82")),
             ]),
         ),
     ]),
@@ -284,6 +288,162 @@ pub const THEME_GALLERY: J = J::Arr(&[
                 ("dark.success", J::Str("#9cbf8c")),
                 ("dark.warning", J::Str("#d9b46a")),
                 ("dark.danger", J::Str("#e06c75")),
+            ]),
+        ),
+    ]),
+    J::Obj(&[
+        ("id", J::Str("morning-tide")),
+        ("name", J::Str("Morning Tide")),
+        ("label", J::Str("Tide")),
+        ("mode", J::Str("light")),
+        ("art", J::Bool(true)),
+        (
+            "prompt",
+            J::Str("Give Ghostex the Morning Tide light theme: a quiet coastline in early mist, pale sea glass blue and warm sand, with deep sea blue accents, painted behind a solid window."),
+        ),
+        (
+            "changes",
+            J::Obj(&[
+                ("sidebarTheme", J::Str("plain-light")),
+                ("lightThemePreset", J::Str("custom")),
+                ("customSidebarTitlebarLightBackgroundTintColor", J::Str("#eaf0f2")),
+                ("themeSidebarContrast", J::Str("-24")),
+                ("themeWorkAreaContrast", J::Str("-24")),
+                ("customSidebarTitlebarLightBackgroundLightnessPercent", J::Str("84")),
+                ("windowArtLight", J::Str("morning-tide")),
+                ("windowArtDim", J::Str("12")),
+                ("windowArtBlur", J::Str("0")),
+                ("windowGlassSidebarOpacityLight", J::Str("80")),
+                ("windowGlassWorkAreaTintLight", J::Str("68")),
+                ("showActivePaneOutline", J::Str("false")),
+                ("workspaceActivePaneBorderColor", J::Str("#245d79")),
+                ("workspacePaneGap", J::Str("6")),
+                ("sessionChatTextStrengthPercent", J::Str("0")),
+                ("terminalGhosttyLightTheme", J::Str("Ghostex Tokyo Night Day")),
+                ("light.accent", J::Str("#245d79")),
+                ("light.focusRing", J::Str("#245d79")),
+                ("light.text", J::Str("#1d2a31")),
+                ("light.mutedText", J::Str("#4a5961")),
+                ("light.success", J::Str("#276a3f")),
+                ("light.warning", J::Str("#7a5209")),
+                ("light.danger", J::Str("#a1302d")),
+            ]),
+        ),
+    ]),
+    J::Obj(&[
+        ("id", J::Str("sage-hill")),
+        ("name", J::Str("Sage Hill")),
+        ("label", J::Str("Sage")),
+        ("mode", J::Str("light")),
+        ("art", J::Bool(true)),
+        (
+            "prompt",
+            J::Str("Give Ghostex the Sage Hill light theme: soft rolling meadows under a high sky, pale sage and cream, with moss green accents, painted behind a solid window."),
+        ),
+        (
+            "changes",
+            J::Obj(&[
+                ("sidebarTheme", J::Str("plain-light")),
+                ("lightThemePreset", J::Str("custom")),
+                ("customSidebarTitlebarLightBackgroundTintColor", J::Str("#edf0e6")),
+                ("themeSidebarContrast", J::Str("-24")),
+                ("themeWorkAreaContrast", J::Str("-24")),
+                ("customSidebarTitlebarLightBackgroundLightnessPercent", J::Str("84")),
+                ("windowArtLight", J::Str("sage-hill")),
+                ("windowArtDim", J::Str("12")),
+                ("windowArtBlur", J::Str("0")),
+                ("windowGlassSidebarOpacityLight", J::Str("80")),
+                ("windowGlassWorkAreaTintLight", J::Str("68")),
+                ("showActivePaneOutline", J::Str("false")),
+                ("workspaceActivePaneBorderColor", J::Str("#3b6428")),
+                ("workspacePaneGap", J::Str("6")),
+                ("sessionChatTextStrengthPercent", J::Str("0")),
+                ("terminalGhosttyLightTheme", J::Str("Ghostex Everforest Light")),
+                ("light.accent", J::Str("#3b6428")),
+                ("light.focusRing", J::Str("#3b6428")),
+                ("light.text", J::Str("#222a1f")),
+                ("light.mutedText", J::Str("#4f5a49")),
+                ("light.success", J::Str("#276a3f")),
+                ("light.warning", J::Str("#7a5209")),
+                ("light.danger", J::Str("#a1302d")),
+            ]),
+        ),
+    ]),
+    J::Obj(&[
+        ("id", J::Str("lilac-hour")),
+        ("name", J::Str("Lilac Hour")),
+        ("label", J::Str("Lilac")),
+        ("mode", J::Str("light")),
+        ("art", J::Bool(true)),
+        (
+            "prompt",
+            J::Str("Give Ghostex the Lilac Hour light theme: misty hills over a still lake at first light, pale lilac with a peach haze, with violet accents, painted behind a solid window."),
+        ),
+        (
+            "changes",
+            J::Obj(&[
+                ("sidebarTheme", J::Str("plain-light")),
+                ("lightThemePreset", J::Str("custom")),
+                ("customSidebarTitlebarLightBackgroundTintColor", J::Str("#f1edf4")),
+                ("themeSidebarContrast", J::Str("-24")),
+                ("themeWorkAreaContrast", J::Str("-24")),
+                ("customSidebarTitlebarLightBackgroundLightnessPercent", J::Str("84")),
+                ("windowArtLight", J::Str("lilac-hour")),
+                ("windowArtDim", J::Str("12")),
+                ("windowArtBlur", J::Str("0")),
+                ("windowGlassSidebarOpacityLight", J::Str("80")),
+                ("windowGlassWorkAreaTintLight", J::Str("68")),
+                ("showActivePaneOutline", J::Str("false")),
+                ("workspaceActivePaneBorderColor", J::Str("#66448f")),
+                ("workspacePaneGap", J::Str("6")),
+                ("sessionChatTextStrengthPercent", J::Str("0")),
+                ("terminalGhosttyLightTheme", J::Str("Ghostex Catppuccin Latte")),
+                ("light.accent", J::Str("#66448f")),
+                ("light.focusRing", J::Str("#66448f")),
+                ("light.text", J::Str("#2a2331")),
+                ("light.mutedText", J::Str("#5a5165")),
+                ("light.success", J::Str("#276a3f")),
+                ("light.warning", J::Str("#7a5209")),
+                ("light.danger", J::Str("#a1302d")),
+            ]),
+        ),
+    ]),
+    J::Obj(&[
+        ("id", J::Str("rice-paper")),
+        ("name", J::Str("Rice Paper")),
+        ("label", J::Str("Paper")),
+        ("mode", J::Str("light")),
+        ("art", J::Bool(true)),
+        (
+            "prompt",
+            J::Str("Give Ghostex the Rice Paper light theme: a sparse ink wash landscape on warm rice paper with a pine branch and a small red sun, with cinnabar accents, painted behind a solid window."),
+        ),
+        (
+            "changes",
+            J::Obj(&[
+                ("sidebarTheme", J::Str("plain-light")),
+                ("lightThemePreset", J::Str("custom")),
+                ("customSidebarTitlebarLightBackgroundTintColor", J::Str("#f4efe6")),
+                ("themeSidebarContrast", J::Str("-24")),
+                ("themeWorkAreaContrast", J::Str("-24")),
+                ("customSidebarTitlebarLightBackgroundLightnessPercent", J::Str("84")),
+                ("windowArtLight", J::Str("rice-paper")),
+                ("windowArtDim", J::Str("12")),
+                ("windowArtBlur", J::Str("0")),
+                ("windowGlassSidebarOpacityLight", J::Str("80")),
+                ("windowGlassWorkAreaTintLight", J::Str("68")),
+                ("showActivePaneOutline", J::Str("false")),
+                ("workspaceActivePaneBorderColor", J::Str("#9e3f2c")),
+                ("workspacePaneGap", J::Str("6")),
+                ("sessionChatTextStrengthPercent", J::Str("0")),
+                ("terminalGhosttyLightTheme", J::Str("Ghostex Kanagawa Lotus")),
+                ("light.accent", J::Str("#9e3f2c")),
+                ("light.focusRing", J::Str("#9e3f2c")),
+                ("light.text", J::Str("#2b2620")),
+                ("light.mutedText", J::Str("#625a50")),
+                ("light.success", J::Str("#276a3f")),
+                ("light.warning", J::Str("#7a5209")),
+                ("light.danger", J::Str("#a1302d")),
             ]),
         ),
     ]),
@@ -482,7 +642,6 @@ pub const THEME_GALLERY: J = J::Arr(&[
 #[cfg(test)]
 mod tests {
     use super::THEME_GALLERY;
-    use crate::data::theme_presets::THEME_PRESETS;
 
     /// The font settings of Settings > Text & Fonts (and the terminal's font size): a theme never
     /// sets one (CDXC:Theming 2026-11-21 above).
@@ -497,18 +656,13 @@ mod tests {
     ];
 
     #[test]
-    fn no_look_or_preset_changes_a_font() {
+    fn no_look_changes_a_font() {
         for look in THEME_GALLERY.as_array() {
             let id = look.get("id").and_then(|id| id.as_str()).unwrap();
             let changes = look.get("changes").unwrap().entries();
             for (key, _) in changes {
                 assert!(!FONT_KEYS.contains(key), "{id} sets {key}");
                 assert!(!key.to_lowercase().contains("font"), "{id} sets {key}");
-            }
-        }
-        for preset in THEME_PRESETS.as_array() {
-            for (key, _) in preset.entries() {
-                assert!(!key.to_lowercase().contains("font"), "a preset names {key}");
             }
         }
     }
