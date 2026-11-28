@@ -384,34 +384,8 @@ pub fn terminal_tool_retired(tool: &ChatMessage, transcript: &[crate::state::Cha
                 continue;
             };
             has_call = true;
-            let Some(input) = input.as_object() else {
-                continue;
-            };
-            if let Some(description) = input.get("description").and_then(Value::as_str) {
-                if painted_matches(&label, description) {
-                    return true;
-                }
-            }
-            let saved_command = input
-                .get("command")
-                .or_else(|| input.get("cmd"))
-                .and_then(Value::as_str);
-            if let (Some(command), Some(saved)) = (command.as_deref(), saved_command) {
-                if painted_matches(command, saved) {
-                    return true;
-                }
-            }
-            let argument = input
-                .get("file_path")
-                .or_else(|| input.get("path"))
-                .or_else(|| input.get("pattern"))
-                .and_then(Value::as_str);
-            if let Some(argument) = argument {
-                if painted_matches(&label, &format!("{name}({argument})"))
-                    || painted_matches(&label, &format!("{name} {argument}"))
-                {
-                    return true;
-                }
+            if painted_tool_is_call(&label, command.as_deref(), name, input) {
+                return true;
             }
         }
         // Only the newest batch can describe the pending tool. Older identical commands may be
@@ -428,6 +402,133 @@ pub fn terminal_tool_retired(tool: &ChatMessage, transcript: &[crate::state::Cha
         }
     }
     false
+}
+
+/// Whether the painted tool row (`label`, and the `$ ` line of its block when it has one) is the
+/// recorded call `name(input)`: by its description, its command, or the file or pattern it names.
+fn painted_tool_is_call(label: &str, command: Option<&str>, name: &str, input: &Value) -> bool {
+    let Some(input) = input.as_object() else {
+        return false;
+    };
+    if let Some(description) = input.get("description").and_then(Value::as_str) {
+        if painted_matches(label, description) {
+            return true;
+        }
+    }
+    let saved_command = input
+        .get("command")
+        .or_else(|| input.get("cmd"))
+        .and_then(Value::as_str);
+    if let (Some(command), Some(saved)) = (command, saved_command) {
+        if painted_matches(command, saved) {
+            return true;
+        }
+    }
+    let argument = input
+        .get("file_path")
+        .or_else(|| input.get("path"))
+        .or_else(|| input.get("pattern"))
+        .and_then(Value::as_str);
+    if let Some(argument) = argument {
+        if painted_matches(label, &format!("{name}({argument})"))
+            || painted_matches(label, &format!("{name} {argument}"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// How many of the painted output's last lines a running command's open row shows: the box they
+/// sit in holds that many without a scroll bar, so the newest line is always in view.
+pub const LIVE_COMMAND_OUTPUT_LINES: usize = 10;
+
+/// What the agent's terminal shows so far of a running command call (`name(input)`, recorded at
+/// `called_at`), read from the newest painted tool row when that row is the call: the output's last
+/// [`LIVE_COMMAND_OUTPUT_LINES`] lines without the agent's own chrome around them (`Running…`,
+/// the clock, `… +12 lines`, the run-in-background hint). `Some("")` while it has printed nothing.
+///
+/// CDXC:SessionChat 2026-11-28 DECISION: User, picking Q5377 "Closed until you click" (Q128 on chat-features-swarm/pages/conversation-wave2-arch.html): a command the agent runs keeps its row as it was, with a chevron; opening the row while the command runs shows its output live, as a `!` command's Shell card does. The output is what the agent paints on its terminal (Claude keeps the last few lines of a running command on screen), so the row shows those; the whole output arrives with the call's result.
+/// CDXC:SessionChat 2026-11-28 WHY: the output comes from the screen gxserver reads (`claude-tool` activity), so only a Terminal-based Claude session has it; a Native session (Claude in stream-json mode) is sent no output until the command finishes, and its opened row shows the command alone.
+/// SEE-ALSO: apps/desktop/src/app/native_chat/tool_run.rs, apps/mobile/app/src/chat/native/transcript/ToolRows.tsx.
+pub fn live_command_output(
+    state: &ChatState,
+    name: &str,
+    input: &Value,
+    called_at: Option<i64>,
+) -> Option<String> {
+    let sample = state.pending.terminal_tool_sample.as_ref()?;
+    // A sample from before the call was made is an earlier run's.
+    if let (Some(painted), Some(called)) = (sample.timestamp, called_at) {
+        if painted + LIVE_SAMPLE_SLACK_MS < called {
+            return None;
+        }
+    }
+    let label = joined_text(sample, " ");
+    let detail = terminal_tool_detail(sample);
+    let command = input
+        .get("command")
+        .or_else(|| input.get("cmd"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let painted_command = detail
+        .split('\n')
+        .map(|line| line.trim_matches(crate::session::text::is_js_space))
+        .find(|line| line.starts_with("$ "))
+        .map(|line| line[2..].to_string());
+    let is_call = painted_tool_is_call(&label, painted_command.as_deref(), name, input)
+        || (!command.is_empty()
+            && (painted_matches(&label, &format!("{name}({command})"))
+                || painted_matches(&label, command)));
+    is_call.then(|| painted_output_lines(&detail))
+}
+
+/// How far before the call's own row a painted sample may be stamped and still be its run: the
+/// probe's clock and the agent's disagree a little.
+const LIVE_SAMPLE_SLACK_MS: i64 = 5_000;
+
+/// The painted block's output lines, without the rows the agent paints around a running command.
+fn painted_output_lines(detail: &str) -> String {
+    let lines: Vec<&str> = detail
+        .split('\n')
+        .map(|line| line.trim_end())
+        .filter(|line| !is_running_chrome(line.trim()))
+        .collect();
+    let start = lines.len().saturating_sub(LIVE_COMMAND_OUTPUT_LINES);
+    lines[start..].join("\n").trim_matches('\n').to_string()
+}
+
+/// A row Claude paints under a running command that is not its output: `Running…` (with its
+/// clock), the bare clock `(1m 5s)`, `… +12 lines (ctrl+o to expand)`, the background hint.
+fn is_running_chrome(line: &str) -> bool {
+    if line.is_empty() {
+        return false;
+    }
+    let lower = line.to_lowercase();
+    if lower.starts_with("running\u{2026}") || lower.starts_with("running...") {
+        return true;
+    }
+    if lower.contains("ctrl+b to run in background") || lower.contains("ctrl+o to expand") {
+        return true;
+    }
+    if let Some(rest) = line.strip_prefix('\u{2026}') {
+        let rest = rest.trim_start();
+        if rest.starts_with('+') && rest.contains("line") {
+            return true;
+        }
+    }
+    // `(18s)`, `(1m 5s)`, `(2h 3m 4s)`: the clock alone.
+    line.strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .is_some_and(|clock| {
+            !clock.is_empty()
+                && clock.split_whitespace().all(|part| {
+                    let digits = part.trim_end_matches(|c: char| matches!(c, 'h' | 'm' | 's'));
+                    !digits.is_empty()
+                        && digits.len() < part.len()
+                        && digits.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
 }
 
 /// `sessionChatTerminalStreamRetired`: true once the transcript makes the stream redundant.
@@ -489,6 +590,9 @@ pub fn apply_terminal_activity(
     activity: Option<&Value>,
     context: &ChatContext,
 ) {
+    if let Some(activity) = activity {
+        state.pending.terminal_tool_sample = terminal_tool_message(activity, context);
+    }
     // A running `!` command is drawn as its Shell card (`composition.rs`), not in the working strip.
     let shell = activity.filter(|activity| kind(activity) == SHELL_COMMAND_KIND);
     state.pending.terminal_shell = shell.cloned();

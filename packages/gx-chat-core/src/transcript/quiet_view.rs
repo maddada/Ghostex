@@ -572,6 +572,9 @@ pub struct QuietTurnTail {
     /// Its answered questions stay in view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub questions: bool,
+    /// Its plan cards stay in view (`plan_card.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plans: bool,
     /// The places in its `sentMessages` of the messages that were not sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<usize>,
@@ -909,8 +912,9 @@ fn asks_or_pages(row: &Value) -> bool {
 
 /// Whether a row is something the user reads, which never folds: his own messages and answers, the
 /// agent's words, pages, forms and questions, pictures, a call waiting on his approval or a relayed
-/// approval under it, errors and notices, and a message that was not sent. A kind this does not
-/// know stays in view.
+/// approval under it, errors and notices, a message that was not sent and a plan Claude proposed
+/// (its plan card, `plan_card.rs`, which a finished turn keeps after its line too). A kind this
+/// does not know stays in view.
 ///
 /// CDXC:SessionChat 2026-11-11 WHY: a message from another agent folds whatever else it holds, whether it starts a turn or lands in one: a thread's report that linked a picture (the chat draws a link to a local picture as one) was kept in view as if it were the user's, under the line that already counted it. It stays in view only for what waits on the user: a relayed approval under it, a call waiting on an approval, a question, a form or a page.
 fn reads(row: &Value, inputs: &Inputs) -> bool {
@@ -925,6 +929,7 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
     }
     if waits
         || has(row, "images")
+        || has(row, "plans")
         || asks_in_words(row)
         || ["apiError", "systemCard", "suppressed", "sideQuestion"]
             .iter()
@@ -1046,6 +1051,7 @@ impl Counts {
         turn: usize,
         artifacts: &[crate::document::ProjectedMessage],
         questions: &[Value],
+        plans: &[Value],
         sent: &[Value],
         reply: Option<&crate::document::ProjectedMessage>,
         inputs: &Inputs,
@@ -1071,10 +1077,15 @@ impl Counts {
             turn,
             artifacts: kept,
             questions: !questions.is_empty(),
+            plans: !plans.is_empty(),
             sends: failed_sends(sent).collect(),
             reply: reply.is_some(),
         };
-        (!tail.artifacts.is_empty() || tail.questions || !tail.sends.is_empty() || tail.reply)
+        (!tail.artifacts.is_empty()
+            || tail.questions
+            || tail.plans
+            || !tail.sends.is_empty()
+            || tail.reply)
             .then_some(tail)
     }
 }
@@ -1104,6 +1115,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
             tally,
             artifacts,
             questions,
+            plans,
             sent_messages,
             final_message,
             ..
@@ -1113,6 +1125,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                 0,
                 artifacts,
                 questions,
+                plans,
                 sent_messages,
                 final_message.as_ref(),
                 inputs,
@@ -1136,6 +1149,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                         at,
                         &turn.artifacts,
                         &turn.questions,
+                        &turn.plans,
                         &turn.sent_messages,
                         turn.final_message.as_ref(),
                         inputs,

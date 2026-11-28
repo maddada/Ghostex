@@ -177,6 +177,7 @@ impl NativeChatView {
                 cards_as_rows
                     || (tools[*index]["exchange"] != true
                         && tools[*index]["sentMessage"] != true
+                        && tools[*index]["plan"] != true
                         && !self.has_workflow_card(&tools[*index]))
             })
             .collect();
@@ -713,6 +714,7 @@ impl NativeChatView {
                 cards_as_rows
                     || (tools[*index]["exchange"] != true
                         && tools[*index]["sentMessage"] != true
+                        && tools[*index]["plan"] != true
                         && !self.has_workflow_card(&tools[*index]))
             })
             .collect();
@@ -1054,6 +1056,17 @@ impl NativeChatView {
                     .text_color(color),
             );
         }
+        // A command still running opens onto its live output (gx-chat-core
+        // `session::terminal::live_command_output`, where the user's decision is), so its row says
+        // it opens.
+        if status == "running" && tool["glyph"] == "terminal" && has_detail {
+            trigger = trigger.child(
+                super::disclosure_motion::turned_chevron(self.fold_turn(&key, expanded, cx), true)
+                    .size(px(12.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.muted),
+            );
+        }
         let mut row = div().flex().flex_col().min_w_0().w_full().gap(px(4.0 * s));
         row = row.child(if subagent.is_empty() {
             trigger.into_any_element()
@@ -1126,6 +1139,9 @@ impl NativeChatView {
         let detail = self.row_detail(key, "tool", message_id, index as u64);
         let input = text(&detail, "input");
         let mut output = text(&detail, "output");
+        // While the command runs, what its terminal shows so far, newest line last.
+        let live_output = text(&detail, "liveOutput");
+        let shows_live = output.is_empty() && !live_output.is_empty();
         // Tool call lines show a long output's first lines and a button for the rest, instead of a
         // box that scrolls inside the chat (Q1962 in gx-chat-core `transcript/tool_card.rs`).
         let show_all_key = format!("show-all:{key}");
@@ -1205,6 +1221,19 @@ impl NativeChatView {
                         .into_any_element(),
                 );
             }
+        }
+        if shows_live {
+            // At most a box of lines (gx-chat-core `LIVE_COMMAND_OUTPUT_LINES`), so it never
+            // scrolls and the newest line is always in view.
+            detail.push(self.tool_body(
+                format!("live-output:{key}"),
+                Some("Output"),
+                live_output,
+                false,
+                copy.take(),
+                true,
+                p,
+            ));
         }
         if !detail.is_empty() {
             let body = disclosure_body(
