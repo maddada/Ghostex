@@ -7729,9 +7729,12 @@ a row for every finished session; one that did not alert is already marked read.
 
 To hear and see alerts only when you are needed, set Alert me for under Settings >
 Notifications to Needs you only (`attentionAlertsFor`, `all` by default). The
-agent finished sound and the system notification then come only when an agent
+sound and the system notification then come only when an agent
 asks you something, waits for your permission or approval, shows a connector
-card, or ends its message with a 🛑 Blocked or ❓ Needs you section. The Notifications
+card, or ends its message with a 🛑 Blocked or ❓ Needs you section. You can also
+set a separate sound for when an agent needs you under Settings > Notifications >
+Agent needs you sound (`needsYouSound`, `same` by default to match Agent finished
+sound). The Notifications
 bell and the sidebar dots still show every finished session. The phone app has
 its own Alert me for under Settings > Notifications, with the same choices, for
 its attention sound and its Finished notifications. `ghostex sessions
@@ -7743,7 +7746,7 @@ needs you, until you look at it: turn on Finished-work border under Settings >
 Notifications (off by default) and pick its colour from the swatch beside the
 switch (`showFinishedWorkBorder`, `finishedWorkBorderColor`).
 
-Related settings: `completionSound`, `actionCompletionSound`, `copySound`,
+Related settings: `completionSound`, `needsYouSound`, `actionCompletionSound`, `copySound`,
 `showMacOSAttentionNotifications`, `attentionAlertsFor`, `resetExpirySystemNotifications`,
 `showFinishedWorkBorder`, `finishedWorkBorderColor`,
 `showNotificationOnTerminalBell` (Settings > Notifications),
@@ -9739,7 +9742,9 @@ terminalViewWidthMode match-chat`.
 - "Run an agent on a schedule": see Automations; open the Automate view or
   drive `ghostex automation-save`.
 - "Play a sound and notify me when an agent finishes": `completionSound`
-  (any value except `off`), `showMacOSAttentionNotifications true`, the
+  (any value except `off`), `needsYouSound` (optional separate sound when an
+  agent needs you; `same` by default to match `completionSound`),
+  `showMacOSAttentionNotifications true`, the
   menu bar badges (always on; remove the item from the menu bar itself), and the
   sidebar bell (kept visible with `notificationsTitlebarButtonHidden false`)
   lists every finished turn with what the agent said.

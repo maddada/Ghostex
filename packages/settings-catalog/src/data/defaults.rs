@@ -303,6 +303,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         J::Bool(false),
     ),
     ("completionSound", J::Str("two-tone-1")),
+    ("needsYouSound", J::Str("same")),
     // CDXC:Clipboard 2026-09-15 DECISION:
     // User: play the copy sound everywhere in the app when copying, but "make it disabled by default for now". This supersedes the earlier enabled default; this switch is the only gate the copy sound has.
     ("copySound", J::Bool(false)),
