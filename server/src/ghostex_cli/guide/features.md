@@ -9194,8 +9194,8 @@ Settings > Themes shows this in the Themes group, under Appearance. The themes r
 **Default**, Ghostex's own look (it puts the shipped colours, glass and Animated background back),
 then the seven **Art** themes, Ghostex's main themes: Moonwater (a quiet mountain night in ink and
 silver), Polar (Polar Night, a frozen sea of pack ice under a faint aurora, in cold graphite with
-ice-white text and an aurora green accent), Glasshouse (a few fronds against the fogged glass of a
-greenhouse at night), Red Earth (sculpted dunes in soft clay and dusty rose), Deep
+ice-white text and an aurora green accent), Glasshouse (a Victorian conservatory in evening mist,
+in near-black evergreen with a muted sage accent), Red Earth (sculpted dunes in soft clay and dusty rose), Deep
 Current (luminous ocean currents), Night Garden (wildflowers in a plum dusk) and Nocturne Canyon
 (a desert under a hazy moon). An art theme paints its artwork behind the sidebar and the work
 area and keeps the window solid, so your desktop never shows through; its colours, text, grey
