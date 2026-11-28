@@ -332,7 +332,7 @@ pub struct TurnLifecycle {
 /// | Key | Absent means |
 /// | --- | --- |
 /// | `prompt`, `terminalNotice`, `terminalActivity`, `agentFleet`, `agentTasks`, `agentGone` | CLEARED |
-/// | `selectedOptions`, `draft`, `appCommands`, `returnedPrompt`, `coordinatorThreads`, `sideChats`, `agentMessageDeliveries`, `secretRequests`, `needsYou` | UNCHANGED |
+/// | `selectedOptions`, `draft`, `appCommands`, `returnedPrompt`, `coordinatorThreads`, `sideChats`, `agentMessageDeliveries`, `secretRequests`, `needsYou`, `branchChange` | UNCHANGED |
 /// | `queue` | the daemon has no queue support (present even when empty otherwise) |
 /// | `screenProbed` | not probed yet (sticky once true) |
 /// | `agentSessionId` | snapshot or replaced: cleared; state: unchanged |
@@ -414,6 +414,12 @@ pub struct ChatSideState {
     /// every frame since 2026-11-16. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_you: Option<Value>,
+    /// The branch this chat last ran on when its folder is on another one now (`{ lastBranch,
+    /// currentBranch }`, or `{}` for none, server/src/session_branch_change.rs); the Branch changed
+    /// card above its composer. gxserver writes it on every frame since 2026-11-28. Absent means
+    /// unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_change: Option<Value>,
     /// This session's own work items while the Work items extension is on (`{ enabled, work?,
     /// topic? }`, server/src/coordinators/session_work.rs): the Work panel, its dock rows and the
     /// header's Work button for an ordinary session. `{ enabled: false }` for a coordinator, its

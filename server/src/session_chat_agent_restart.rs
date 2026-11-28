@@ -65,6 +65,15 @@ pub(crate) async fn restart(
         Some(crate::coordinators::DISMISS_STOPPED_THREADS) => {
             return crate::coordinators::answer_stopped_threads(state, params, false).await
         }
+        Some(crate::session_chat_force_stop::ACTION_FORCE_STOP) => {
+            return crate::session_chat_force_stop::answer(state, params).await
+        }
+        Some(crate::session_branch_change::ACTION_SWITCH_BACK) => {
+            return crate::session_branch_change::answer_switch_back(state, params).await
+        }
+        Some(crate::session_branch_change::ACTION_DISMISS) => {
+            return crate::session_branch_change::answer_dismiss(state, params).await
+        }
         Some(crate::accounts::usage_warning::ACTION_DISMISS) => {
             return crate::accounts::usage_warning::answer_dismiss(state, params).await
         }

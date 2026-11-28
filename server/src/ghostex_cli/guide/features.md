@@ -3102,7 +3102,11 @@ Escape interrupts the agent. While the agent is working, the first Escape shows
 within 2 seconds interrupts; Settings > Chat > Interrupt with: One Escape
 makes the first Escape interrupt (`sessionChatConfirmEscapeInterrupt`; Two Escapes
 by default). After an interrupt, a red "Agent was interrupted" notice shows
-in the same place for 2 seconds. If a Claude message is cancelled before it is
+in the same place for 2 seconds. If the agent is still working 10 seconds after
+Stop, an "Agent not responding" card shows above the chat box with Keep waiting
+and Force stop. Force stop ends the agent and everything it started, the way the
+sidebar's Sleep does, without closing the chat; your next message starts it again
+on the same conversation. If a Claude message is cancelled before it is
 accepted, its text returns to the chat composer for editing. Rewind to here
 also returns the selected text when the message was never accepted, keeping
 anything already in the composer (`ghostex interrupt-session-chat <session>`).
@@ -7901,7 +7905,12 @@ folder stays put and the line under the bar offers New worktree from that
 branch instead. If the folder has uncommitted changes it asks first: Switch and
 take them (git carries them along, or says why it can't), New worktree from that
 branch, or Cancel. Idle sessions of the project simply find the new branch on
-their next turn. With a worktree picked, sending the first message
+their next turn. When you open a chat whose folder is now on another branch than
+the one its last turn ended on (something else switched it), a "Branch changed"
+card above the chat box names both, with Switch back to check the old branch out
+again (refused while another session of the project is working or the folder has
+uncommitted changes) and a close button; closed, it stays away until the folder
+moves to yet another branch. With a worktree picked, sending the first message
 creates it (Add Worktree's folder and setup command) and starts the chat there;
 the sidebar shows the chat under its project, with the worktree's branch on its row. The
 branch is named for you from the message: `spx-123-fix-copy-link` when it names
