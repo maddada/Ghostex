@@ -460,6 +460,9 @@ pub enum SessionChatOptionAgent {
     Zcode,
     /// DeepSeek Harness's terminal app (dsh-tui): its status line names the model and level.
     Dsh,
+    /// Command Code: its model and effort come from its transcript and config, its permission mode
+    /// from the line above `? for shortcuts`.
+    CommandCode,
 }
 
 pub fn session_chat_option_agent(agent: Option<&str>) -> Option<SessionChatOptionAgent> {
@@ -476,6 +479,7 @@ pub fn session_chat_option_agent(agent: Option<&str>) -> Option<SessionChatOptio
         "pi" => Some(SessionChatOptionAgent::Pi),
         "zcode" | "zcode-cli" => Some(SessionChatOptionAgent::Zcode),
         "dsh" | "dsh-tui" => Some(SessionChatOptionAgent::Dsh),
+        "command-code" | "commandcode" => Some(SessionChatOptionAgent::CommandCode),
         _ => None,
     }
 }

@@ -100,6 +100,23 @@ pub fn detect_session_chat_selection(
                 }
                 continue;
             }
+            SessionChatOptionAgent::CommandCode => {
+                if let Some(mode) = match_commandcode_mode_line(scanned) {
+                    found.mode = Some(mode);
+                    topmost_match = Some(index);
+                    break;
+                }
+                // `? for shortcuts` with no mode line above it is the default mode.
+                if is_commandcode_shortcuts_line(scanned) {
+                    let above = index
+                        .checked_sub(1)
+                        .and_then(|above| match_commandcode_mode_line(&scanned_lines[above]));
+                    topmost_match = Some(index.saturating_sub(usize::from(above.is_some())));
+                    found.mode = Some(above.unwrap_or_else(commandcode_default_mode));
+                    break;
+                }
+                continue;
+            }
             SessionChatOptionAgent::Hermes => {
                 if let Some(selection) = match_hermes_statusline(scanned) {
                     found = selection;
@@ -191,6 +208,9 @@ pub fn detect_session_chat_selection(
                 SessionChatOptionAgent::Pi => unreachable!("Pi is parsed as a complete statusline"),
                 SessionChatOptionAgent::Dsh => {
                     unreachable!("DeepSeek Harness is parsed as a complete statusline")
+                }
+                SessionChatOptionAgent::CommandCode => {
+                    unreachable!("Command Code is parsed as a complete statusline")
                 }
                 // ZCode has no segment grammar: it is an option agent only so
                 // the notice classifier accepts it (see the enum's CDXC).

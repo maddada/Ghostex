@@ -44,6 +44,10 @@ pub fn picker_agent(provider: ModelPickerProvider) -> PickerAgent {
             name: "DeepSeek Harness",
             icon: "dsh",
         },
+        ModelPickerProvider::CommandCode => PickerAgent {
+            name: "Command Code",
+            icon: "command-code",
+        },
         ModelPickerProvider::Codex => PickerAgent {
             name: "Codex",
             icon: "codex",

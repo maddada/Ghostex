@@ -10,6 +10,7 @@ fn agent_name(agent: SessionChatOptionAgent) -> &'static str {
     match agent {
         SessionChatOptionAgent::Claude => "claude",
         SessionChatOptionAgent::Antigravity => "antigravity",
+        SessionChatOptionAgent::CommandCode => "command-code",
         _ => "codex",
     }
 }

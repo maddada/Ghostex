@@ -814,7 +814,8 @@ fn infer_agent_id_from_process_executable(
             "claude" => "claude",
             "codebuddy" => "codebuddy",
             "codex" => "codex",
-            "commandcode" => "command-code",
+            // Command Code 1.88 renames its node process to `command-code` (process.title).
+            "commandcode" | "command-code" => "command-code",
             "copilot" => "copilot",
             "cursor-agent" => "cursor",
             "mastracode" => "mastra",
@@ -895,6 +896,12 @@ fn extract_agent_process_session_id(
     }
     if agent_id == "freebuff" {
         return read_agent_process_flag_value(agent_id, args, "--continue");
+    }
+    if agent_id == "command-code" {
+        return ["--resume", "-r", "--session"]
+            .into_iter()
+            .find_map(|flag| read_agent_process_flag_value(agent_id, args, flag))
+            .filter(|id| crate::session_chat_commandcode::is_safe_commandcode_session_id(id));
     }
     if agent_id == "dsh" {
         return read_agent_process_flag_value(agent_id, args, "--resume")

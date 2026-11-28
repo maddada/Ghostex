@@ -927,6 +927,38 @@ fn antigravity_footer_extra(segment: &str) -> bool {
     counter || (segment.starts_with('/') && !segment.contains(' '))
 }
 
+/// CDXC:AgentScreenDetection 2026-11-28 WHY:
+/// Command Code 1.88 draws its permission mode on the line above `? for shortcuts` (`» accept edits on [shift+tab]`, `plan mode [shift+tab]`, `» permission bypass on [shift+tab]`, `» don't-ask on`) and draws no line in its default mode; Shift+Tab cycles default → accept edits → plan → bypass → default. Don't-ask is set only at launch, so it is read but never offered.
+pub(super) fn match_commandcode_mode_line(line: &str) -> Option<SessionChatDetectedChoice> {
+    let text = line.trim().trim_start_matches('\u{bb}').trim();
+    let text = text.strip_suffix("[shift+tab]").unwrap_or(text).trim();
+    let (value, label) = match text {
+        "accept edits on" => ("accept-edits", "Accept edits"),
+        "plan mode" | "plan mode on" => ("plan", "Plan"),
+        "permission bypass on" => ("bypass", "Bypass"),
+        "don't-ask on" => ("dont-ask", "Don't ask"),
+        _ => return None,
+    };
+    Some(SessionChatDetectedChoice {
+        value: value.to_string(),
+        label: label.to_string(),
+        source: SessionChatOptionEvidence::Terminal,
+    })
+}
+
+/// Command Code's `? for shortcuts` footer line, under the permission mode's line when there is one.
+pub(super) fn is_commandcode_shortcuts_line(line: &str) -> bool {
+    line.trim_start().starts_with("? for shortcuts")
+}
+
+pub(super) fn commandcode_default_mode() -> SessionChatDetectedChoice {
+    SessionChatDetectedChoice {
+        value: "default".to_string(),
+        label: "Default".to_string(),
+        source: SessionChatOptionEvidence::Terminal,
+    }
+}
+
 pub(super) fn match_antigravity_statusline(line: &str) -> Option<SessionChatDetectedSelection> {
     let mut segments = line_segments(line);
     while segments.len() > 1

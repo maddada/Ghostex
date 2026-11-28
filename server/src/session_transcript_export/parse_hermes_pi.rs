@@ -25,6 +25,14 @@ pub(super) fn parse_dsh_record(builder: &mut TranscriptBuilder, line: &str) {
     }
 }
 
+/// Command Code session entries (`session_chat_decode_commandcode.rs`); one entry can hold the
+/// thinking and the reply of a step.
+pub(super) fn parse_commandcode_record(builder: &mut TranscriptBuilder, line: &str) {
+    for message in crate::session_chat::decode_commandcode_transcript_entry(line, "command-code") {
+        parse_normalized_record(builder, message);
+    }
+}
+
 /// Copilot's `events.jsonl`, read through the chat's own decoder.
 pub(super) fn parse_copilot_record(builder: &mut TranscriptBuilder, line: &str) {
     if let Some(message) = crate::session_chat::decode_copilot_transcript_line(line, "copilot") {

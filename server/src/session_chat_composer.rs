@@ -347,6 +347,11 @@ fn composer_signature(agent: &str) -> Option<ComposerSignature> {
         "copilot" => ComposerSignature::RuleSandwich {
             markers: &['\u{276f}'],
         },
+        // `❯ Ask your question...` between two full-width rules, `» permission …` and
+        // `? for shortcuts` below. Measured 2026-11-28, Command Code 1.88.0.
+        "command-code" => ComposerSignature::RuleSandwich {
+            markers: &['\u{276f}'],
+        },
         // `>` between two full-width rules, statusline below (`? for
         // shortcuts` idle, `esc to cancel` while working). Measured
         // 2026-09-02, Antigravity CLI 1.1.24; the active-items list under

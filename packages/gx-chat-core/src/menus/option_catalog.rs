@@ -329,6 +329,11 @@ enum CatalogOptions {
         agent: Box<CatalogAgent>,
         catalog: Box<AgentModelCatalog>,
     },
+    /// Command Code: the lineup from its cached catalog, which gxserver sends with the session.
+    CommandCode {
+        agent: Box<CatalogAgent>,
+        catalog: Box<AgentModelCatalog>,
+    },
     /// Read-only mirrors: the same list whatever the model is.
     Fixed(Vec<OptionDescriptor>),
 }
@@ -433,6 +438,15 @@ impl SessionOptionCatalog {
                     vec![reasoning_effort_picker(catalog, &efforts)]
                 }
             }
+            CatalogOptions::CommandCode { agent, catalog } => {
+                let efforts = agent.efforts_for_model(model_value);
+                let mut descriptors = Vec::new();
+                if !efforts.is_empty() {
+                    descriptors.push(reasoning_effort_picker(catalog, &efforts));
+                }
+                descriptors.push(commandcode_mode());
+                sort_descriptors(descriptors)
+            }
             CatalogOptions::Fixed(descriptors) => descriptors.clone(),
         }
     }
@@ -481,7 +495,9 @@ impl SessionOptionCatalog {
     pub fn agent_keeps_effort(&self) -> bool {
         matches!(
             self.options,
-            CatalogOptions::Claude { .. } | CatalogOptions::PiFamily { .. }
+            CatalogOptions::Claude { .. }
+                | CatalogOptions::PiFamily { .. }
+                | CatalogOptions::CommandCode { .. }
         )
     }
 }
@@ -1026,6 +1042,61 @@ fn antigravity_mode() -> OptionDescriptor {
     descriptor
 }
 
+/// Shift+Tab cycles Command Code 1.88's permission mode default → accept edits → plan → bypass, and
+/// gxserver reads the mode back from the line over `? for shortcuts`
+/// (`match_commandcode_mode_line` in server/src/session_chat_options/agent_matchers.rs), pressing
+/// Shift+Tab until the chosen one shows. Don't-ask is set only when Command Code starts, so it is not
+/// offered.
+fn commandcode_mode() -> OptionDescriptor {
+    let mut descriptor = OptionDescriptor::new(
+        "mode",
+        "Mode",
+        OptionCategory::Mode,
+        OptionDispatch::CyclicKeySteps {
+            key: "shift-tab".to_string(),
+        },
+    );
+    descriptor.choices = Some(
+        [
+            ("default", "Default"),
+            ("accept-edits", "Accept edits"),
+            ("plan", "Plan"),
+            ("bypass", "Bypass"),
+        ]
+        .into_iter()
+        .map(|(value, label)| OptionChoice {
+            value: value.to_string(),
+            label: label.to_string(),
+            ..OptionChoice::default()
+        })
+        .collect(),
+    );
+    descriptor.description = Some("Select Command Code's permission mode.".to_string());
+    descriptor
+}
+
+fn build_commandcode_catalog(
+    catalog: &AgentModelCatalog,
+    agent: &CatalogAgent,
+) -> SessionOptionCatalog {
+    let mut model = OptionDescriptor::new(
+        "model",
+        "Model",
+        OptionCategory::Model,
+        OptionDispatch::ModelPicker,
+    );
+    model.choices = Some(model_choices(agent));
+    model.choice_groups = model_choice_groups(agent);
+    SessionOptionCatalog {
+        model,
+        model_icon: "command-code".to_string(),
+        options: CatalogOptions::CommandCode {
+            agent: Box::new(agent.clone()),
+            catalog: Box::new(catalog.effort_labels_only()),
+        },
+    }
+}
+
 fn build_antigravity_catalog(
     catalog: &AgentModelCatalog,
     agent: &CatalogAgent,
@@ -1258,6 +1329,25 @@ pub fn session_option_catalog(
         }
         // CDXC:AgentProviders 2026-10-28 DECISION:
         // User: DeepSeek Harness's chat should "expose the models there". Its rows are the catalog's `provider/model` routes (the API-key route, then the account route) with DeepSeek's off, low, high and max levels; a pick types dsh-tui's `/model <provider>/<id>` and `/effort <level>` (server/src/session_chat_dsh_picker.rs). dsh-tui keeps its level across a model switch, like Pi, so the menu has Pi's shape.
+        // CDXC:AgentProviders 2026-11-28 DECISION:
+        // User: Command Code's chat shows the model it runs now and switches it ("Tampilkan aktif + bisa ganti"), with the efforts that model offers, and its permission modes. Its rows are the models of Command Code's cached catalog; a pick types `/model <id>` and `/effort <level>` (server/src/session_chat_commandcode_picker.rs), and the mode is Shift+Tab. Until gxserver has read the catalog, the pills hand the change to the terminal.
+        "command-code" | "commandcode" => {
+            return Some(match catalog.agents.get("command-code") {
+                Some(agent) => build_commandcode_catalog(catalog, agent),
+                None => SessionOptionCatalog {
+                    options: CatalogOptions::Fixed(vec![
+                        handoff(
+                            "effort",
+                            "Reasoning effort",
+                            OptionCategory::ThoughtLevel,
+                            None,
+                        ),
+                        commandcode_mode(),
+                    ]),
+                    ..cli_lineup_handoff_catalog("command-code")
+                },
+            });
+        }
         "dsh" | "dsh-tui" => {
             return Some(match catalog.agents.get("dsh") {
                 Some(agent) => build_pi_family_catalog(catalog, agent, "dsh"),

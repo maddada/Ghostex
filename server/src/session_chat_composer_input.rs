@@ -291,6 +291,10 @@ pub(super) fn freebuff_input_region(lines: &[String]) -> Option<Range<usize>> {
 #[path = "session_chat_dsh_composer.rs"]
 pub(super) mod dsh_composer;
 
+/// Command Code draws its placeholder in plain grey (the caret inverts its first letter), not
+/// faint, so the style cannot tell it from a draft. Measured 2026-11-28, Command Code 1.88.0.
+const COMMANDCODE_PLACEHOLDERS: &[&str] = &["Ask your question..."];
+
 const FREEBUFF_PLACEHOLDERS: &[&str] = &[
     "enter a coding task or / for commands",
     "enter a coding task",
@@ -935,6 +939,7 @@ pub fn session_chat_composer_input(agent: &str, screen: &str) -> Option<SessionC
     }
     let region = match agent {
         "claude" | "openclaude" => claude_input_region(&plain)?,
+        "command-code" => rule_input_region(&plain, &['\u{276f}'])?,
         "antigravity" => antigravity_input_region(&plain)?,
         "cursor" => cursor_input_region(&plain)?,
         "hermes-agent" => hermes_input_region(&plain)?,
@@ -998,7 +1003,8 @@ pub fn session_chat_composer_input(agent: &str, screen: &str) -> Option<SessionC
                 || (agent == "cursor" && index == 0 && style.inverse && body.len() > 1)
         })
         && !text.to_lowercase().contains("[paste"))
-        || (agent == "antigravity" && is_antigravity_mode_hint(&text, &body));
+        || (agent == "antigravity" && is_antigravity_mode_hint(&text, &body))
+        || (agent == "command-code" && COMMANDCODE_PLACEHOLDERS.contains(&text.as_str()));
     let mut input = SessionChatComposerInput {
         text,
         rows: region.len(),

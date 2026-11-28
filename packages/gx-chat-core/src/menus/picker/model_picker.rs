@@ -20,6 +20,8 @@ pub enum ModelPickerProvider {
     Omp,
     Empryo,
     Dsh,
+    #[serde(rename = "command-code")]
+    CommandCode,
 }
 
 impl ModelPickerProvider {
@@ -37,6 +39,7 @@ impl ModelPickerProvider {
             Self::Omp => "omp",
             Self::Empryo => "empryo",
             Self::Dsh => "dsh",
+            Self::CommandCode => "command-code",
         }
     }
 
@@ -54,6 +57,7 @@ impl ModelPickerProvider {
             "omp" => Some(Self::Omp),
             "empryo" => Some(Self::Empryo),
             "dsh" => Some(Self::Dsh),
+            "command-code" => Some(Self::CommandCode),
             _ => None,
         }
     }
@@ -159,6 +163,7 @@ pub fn model_picker_provider(icon: Option<&str>) -> Option<ModelPickerProvider> 
         "omp" => Some(ModelPickerProvider::Omp),
         "empryo" => Some(ModelPickerProvider::Empryo),
         "dsh" => Some(ModelPickerProvider::Dsh),
+        "command-code" => Some(ModelPickerProvider::CommandCode),
         _ => None,
     }
 }

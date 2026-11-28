@@ -51,6 +51,8 @@ export const SESSION_CHAT_SUPPORTED_AGENTS = new Set([
   'freebuff',
   'dsh',
   'dsh-tui',
+  'command-code',
+  'commandcode',
 ]);
 
 export type SessionChatTranscriptAgent =
@@ -66,7 +68,8 @@ export type SessionChatTranscriptAgent =
   | 'pi'
   | 'zcode'
   | 'freebuff'
-  | 'dsh';
+  | 'dsh'
+  | 'command-code';
 
 export function resolveSessionChatTranscriptAgent(
   agentId: string | null | undefined,
@@ -108,6 +111,8 @@ export function resolveSessionChatTranscriptAgent(
       normalized === 'deepseek harness'
     )
       return 'dsh';
+    if (normalized === 'command-code' || normalized === 'commandcode' || normalized === 'command code')
+      return 'command-code';
   }
   return null;
 }

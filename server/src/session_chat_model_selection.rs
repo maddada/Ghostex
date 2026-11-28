@@ -89,6 +89,8 @@ pub(crate) fn read_options(
             "codex" => matches!(mode, "plan" | "default"),
             "claude" => matches!(mode, "bypass" | "auto" | "manual" | "accept-edits" | "plan"),
             "antigravity" => matches!(mode, "default" | "accept-edits" | "auto" | "plan"),
+            // Don't-ask is set only when Command Code starts, so Shift+Tab never reaches it.
+            "command-code" => matches!(mode, "default" | "accept-edits" | "plan" | "bypass"),
             _ => false,
         });
     let valid_permissions = options.permissions.as_deref().is_none_or(|value| {
@@ -275,6 +277,7 @@ pub(crate) fn validate_selection(
             | "omp"
             | "empryo"
             | "dsh"
+            | "command-code"
     ) || !token(model)
         || (!effort.is_empty() && !token(effort))
     {

@@ -1875,6 +1875,7 @@ pub(crate) async fn select_session_chat_model(
                 | "omp"
                 | "empryo"
                 | "dsh"
+                | "command-code"
         )
     ) {
         return Err(DomainStateError {

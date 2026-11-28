@@ -1147,7 +1147,8 @@ pub(super) fn notice_rules(agent: SessionChatOptionAgent) -> &'static [NoticeRul
         // Grok, Hermes, Omp, Pi and Empryo have no phrase-catalog rules here. Hermes
         // and Pi have source-derived focused-component detectors after this
         // catalog; the other agents rely on measured composer readiness.
-        SessionChatOptionAgent::Copilot
+        SessionChatOptionAgent::CommandCode
+        | SessionChatOptionAgent::Copilot
         | SessionChatOptionAgent::Dsh
         | SessionChatOptionAgent::Empryo
         | SessionChatOptionAgent::Grok
