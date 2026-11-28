@@ -1,8 +1,9 @@
 //! The Workspaces page: every workspace with its name, color, kind (Work or Personal), Linear API
-//! key, Claude account and browser sign-ins, plus New workspace and Delete. It reads
+//! key, Jira sign-in, Claude account and browser sign-ins, plus New workspace and Delete. It reads
 //! `/api/readWorkspaces`, `/api/readWorkModeStatus` (which keys exist, never their values) and
 //! `/api/agentAccounts` (the Claude accounts), and writes through `/api/createWorkspace`,
-//! `/api/updateWorkspace`, `/api/deleteWorkspace` and `/api/setLinearApiKey`.
+//! `/api/updateWorkspace`, `/api/deleteWorkspace`, `/api/setLinearApiKey` and
+//! `/api/setJiraSignIn` (`workspaces/jira.rs`).
 //!
 //! CDXC:Workspaces 2026-10-09 DECISION:
 //! User (mockup 09): one Settings page for the workspaces, each with a field per key and a status
@@ -17,6 +18,7 @@ mod claude_accounts;
 mod drafts;
 mod flow_steps;
 mod instructions;
+mod jira;
 mod slack_flow;
 mod team;
 mod tracker;
@@ -69,6 +71,10 @@ pub(crate) struct WorkspacesTab {
     error: Option<String>,
     /// `linearKeys` from `/api/readWorkModeStatus`: which keys exist.
     linear_keys: Option<Value>,
+    /// `jira` from `/api/readWorkModeStatus`: each workspace's Jira site, email and account.
+    jira: Option<Value>,
+    /// Workspaces whose Jira sign-in is being checked and saved.
+    saving_jira: HashSet<String>,
     /// The saved Claude accounts with their detected `claude.ai` connectors.
     claude_accounts: Vec<claude_accounts::ClaudeAccountInfo>,
     /// Whether `/api/agentAccounts` is being refreshed.
@@ -118,6 +124,8 @@ impl WorkspacesTab {
             workspaces: None,
             error: None,
             linear_keys: None,
+            jira: None,
+            saving_jira: HashSet::new(),
             claude_accounts: Vec::new(),
             reloading_accounts: false,
             instructions: HashMap::new(),
@@ -181,6 +189,7 @@ impl WorkspacesTab {
                 let _ = this.update(cx, |page, cx| {
                     if let Ok(result) = result {
                         page.linear_keys = result.get("linearKeys").cloned();
+                        page.jira = result.get("jira").cloned();
                         cx.notify();
                     }
                 });
@@ -514,6 +523,9 @@ impl WorkspacesTab {
 
         // Linear API key.
         rows.push(self.linear_key_row(p, &workspace_id, is_default, window, cx));
+
+        // Jira sign-in: site, email and API token.
+        rows.push(self.jira_row(p, &workspace_id, window, cx));
 
         // Workspace computer (shown when remote computers are saved or this workspace lives on
         // another computer). Instructions, Claude accounts and connectors live only on that one

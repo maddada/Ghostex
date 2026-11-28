@@ -148,6 +148,34 @@ impl GhostexGpuiApp {
         projects
     }
 
+    /// Jira's Create issue page for the project New ticket is for, or for the page's only Jira
+    /// site when it is filtered to no project; gxserver publishes it only for a signed-in Jira
+    /// workspace (`workJiraCreateUrl`).
+    pub(crate) fn work_view_jira_create_url(&self, project_id: Option<&str>) -> Option<String> {
+        let mut urls = self
+            .native_sidebar
+            .snapshot
+            .iter()
+            .flat_map(|snapshot| snapshot.groups.iter())
+            .filter(|group| {
+                group
+                    .work_mode_project_id()
+                    .is_some_and(|id| project_id.is_none_or(|wanted| id == wanted))
+            })
+            .filter_map(|group| {
+                group
+                    .project_context
+                    .as_ref()?
+                    .get("workJiraCreateUrl")?
+                    .as_str()
+                    .filter(|url| url.starts_with("https://"))
+                    .map(str::to_string)
+            });
+        let first = urls.next()?;
+        // Unfiltered, the native dialog's project picker handles a mix of trackers.
+        (project_id.is_some() || urls.all(|url| url == first)).then_some(first)
+    }
+
     pub(crate) fn render_work_view_surface(&mut self, cx: &mut gpui::Context<Self>) -> AnyElement {
         let slot_key = ProjectWorkareaCefSurfaceSlotKey::Work;
         if let Some(surface) = self.project_workarea_runtime_cef_surface_for_render(slot_key) {

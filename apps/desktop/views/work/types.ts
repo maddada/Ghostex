@@ -7,8 +7,8 @@
 /** A source's ticket, or a pull request (the code host's). */
 export type WorkItemKind = 'ticket' | 'pullRequest';
 
-/** Linear tickets & projects, or GitHub issues & projects. */
-export type WorkTracker = 'linear' | 'github';
+/** Linear tickets & projects, GitHub issues & projects, or Jira issues. */
+export type WorkTracker = 'linear' | 'github' | 'jira';
 
 export type WorkStatusGroup =
   | 'backlog'
@@ -99,6 +99,8 @@ export interface WorkList {
   projects: WorkProject[];
   viewer: { githubLogin?: string | null };
   linearConfigured: boolean;
+  /** False when a Jira workspace has no Jira sign-in; missing from an older gxserver. */
+  jiraConfigured?: boolean;
   /** The workspace's primary tracker (server/src/work_mode/tracker.rs): whose tickets the list shows. */
   tracker?: WorkTracker;
   /** Whether `gh` may read GitHub Projects, the command that lets it, and whether its notice was closed. */
@@ -372,6 +374,8 @@ export interface CurrentSession {
     pullRequest?: { number: number; url?: string | null } | null;
     linearIssues: string[];
     githubIssues: number[];
+    /** Jira issue keys; the desktop does not send them yet, so a Jira ticket is always offered. */
+    jiraIssues?: string[];
   };
 }
 

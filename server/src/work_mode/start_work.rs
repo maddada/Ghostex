@@ -25,11 +25,13 @@ use crate::worktree_sessions::{read_worktree_session_marker, slugify_branch_titl
 
 use super::*;
 
-/// The ticket a request names: exactly one Linear issue, one GitHub issue or one GitHub PR.
+/// The ticket a request names: exactly one Linear issue, one GitHub issue, one Jira issue or one
+/// GitHub PR.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum WorkTicket {
     Linear(String),
     Github(u64),
+    Jira(String),
     /// A PR number (as text) or URL, as `gh pr view` takes it.
     PullRequest(String),
 }
@@ -46,6 +48,7 @@ impl WorkTicket {
                 WorkSourceId::Github => Self::Github(ticket.id.parse().map_err(|_| {
                     DomainStateError::bad_request("ticketId must be a GitHub issue number.")
                 })?),
+                WorkSourceId::Jira => Self::Jira(ticket.id),
             },
             WorkItemRef::PullRequest(selector) => Self::PullRequest(selector),
         })
@@ -61,6 +64,9 @@ impl WorkTicket {
             Self::Github(number) => {
                 request.insert("githubIssues".to_string(), json!([number]));
             }
+            Self::Jira(key) => {
+                request.insert("jiraIssues".to_string(), json!([key]));
+            }
             Self::PullRequest(selector) => {
                 request.insert("pullRequest".to_string(), json!(selector));
             }
@@ -73,6 +79,7 @@ impl WorkTicket {
         match self {
             Self::Linear(identifier) => Some(TicketRef::new(WorkSourceId::Linear, identifier)),
             Self::Github(number) => Some(TicketRef::new(WorkSourceId::Github, number.to_string())),
+            Self::Jira(key) => Some(TicketRef::new(WorkSourceId::Jira, key)),
             Self::PullRequest(_) => None,
         }
     }
@@ -113,8 +120,15 @@ pub(crate) fn with_ticket_source(params: &Map<String, Value>) -> Map<String, Val
         || ticket_id
             .as_str()
             .is_some_and(|text| text.trim().trim_start_matches('#').parse::<u64>().is_ok());
+    // In a project whose tracker is Jira, `ACM-12` is a Jira issue.
+    let jira_project = params
+        .get("projectId")
+        .and_then(Value::as_str)
+        .is_some_and(|project_id| cached_project_work_tracker(project_id) == WorkSourceId::Jira);
     let source = if number {
         WorkSourceId::Github
+    } else if jira_project {
+        WorkSourceId::Jira
     } else {
         WorkSourceId::Linear
     };

@@ -217,6 +217,8 @@ pub(crate) fn read_work_item(
             WorkItemRef::Ticket(ticket) => match ticket.source {
                 WorkSourceId::Linear => Some(ticket.id.clone()),
                 WorkSourceId::Github => repo.map(|repo| format!("{repo}#{}", ticket.id)),
+                // A team's Slack flow knows Linear and GitHub tickets only.
+                WorkSourceId::Jira => None,
             },
             WorkItemRef::PullRequest(selector) => pull_request_url_parts(selector)
                 .map(|(repo, number)| format!("{}#{number}", repo.to_ascii_lowercase()))

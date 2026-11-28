@@ -147,6 +147,13 @@ fn plan_cloud_ticket(
             format!("#{number}"),
             github_issue_branch(&project_path, *number)?,
         ),
+        WorkTicket::Jira(key) => (
+            key.clone(),
+            key.clone(),
+            work_source(WorkSourceId::Jira)
+                .branch_for(&scope, key)
+                .map_err(DomainStateError::bad_request)?,
+        ),
         WorkTicket::PullRequest(_) => {
             let number = detail
                 .get("number")

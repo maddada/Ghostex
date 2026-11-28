@@ -153,6 +153,17 @@ fn read_work_tracker(
         github_projects = github_projects_status_json();
     }
     github_projects["noticeDismissed"] = json!(work_notice_dismissed(db, "githubProjectsScope"));
+    // The trackers this workspace may pick: a team's Slack flow knows Linear and GitHub only.
+    let trackers: Vec<&str> = WorkSourceId::BUILT_IN
+        .into_iter()
+        .filter(|source| !(team && *source == WorkSourceId::Jira))
+        .map(WorkSourceId::as_wire)
+        .collect();
+    // Create ticket opens Jira's own page (CDXC:WorkMode 2026-11-28 in work_mode/jira.rs).
+    let jira_create_url = (tracker == WorkSourceId::Jira)
+        .then(|| crate::work_mode::jira_credential(&state.paths, Some(&workspace_id)))
+        .flatten()
+        .map(|credential| crate::work_mode::jira_create_url(&credential.site));
     Ok(json!({
         "workspaceId": workspace_id,
         "projectId": project_id,
@@ -162,10 +173,12 @@ fn read_work_tracker(
         "team": team,
         "canEdit": can_edit,
         "githubProjects": github_projects,
+        "trackers": trackers,
+        "jiraCreateUrl": jira_create_url,
     }))
 }
 
-/// `{ workspaceId, tracker: "linear" | "github" }`. A team workspace saves it in the team's flow
+/// `{ workspaceId, tracker: "linear" | "github" | "jira" }`. A team workspace saves it in the team's flow
 /// settings (owners only; Convex refuses everyone else), and every workspace keeps it in this
 /// computer's workspaces document too, so it still applies after leaving the team.
 fn set_work_tracker(
@@ -179,9 +192,14 @@ fn set_work_tracker(
     let workspace_id = find_workspace_id(&current, &reference)
         .ok_or_else(|| DomainStateError::bad_request(crate::workspaces::NO_SUCH_WORKSPACE))?;
     let tracker = WorkSourceId::from_wire(params.get("tracker")).ok_or_else(|| {
-        DomainStateError::bad_request("tracker must be \"linear\" or \"github\".")
+        DomainStateError::bad_request("tracker must be \"linear\", \"github\" or \"jira\".")
     })?;
     if crate::team_sync::workspace_has_team(&state.paths, &workspace_id) {
+        if tracker == WorkSourceId::Jira {
+            return Err(DomainStateError::bad_request(
+                "A team's tracker is Linear or GitHub. Jira works in workspaces without a team.",
+            ));
+        }
         let mut team_params = crate::work_mode::workspace_params(&workspace_id);
         team_params.insert("tracker".to_string(), json!(tracker.as_wire()));
         crate::team_sync::set_team_flow(&state.paths, &team_params)

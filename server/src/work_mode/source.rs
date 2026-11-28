@@ -1,11 +1,11 @@
-//! Where a workspace's tickets come from. Each source (Linear, GitHub issues) answers the same questions: what its tickets are called (keys, labels, link kinds),
+//! Where a workspace's tickets come from. Each source (Linear, GitHub issues, Jira) answers the same questions: what its tickets are called (keys, labels, link kinds),
 //! which tickets a branch, a PR or a typed reference names, which tickets the Work list shows,
 //! what its caches know about one ticket, its details with comments, and how to create one. PRs,
 //! checks and the Clean up offer are not a source's business: they belong to the code host
 //! (GitHub) whatever the tracker is.
 //!
 //! CDXC:WorkMode 2026-10-27 SEE-ALSO:
-//! `source_linear.rs` and `source_github.rs` (the sources); `PresentationSessionWork.tickets` and `PresentationSessionLink.state_group` in packages/gx-protocol/src/presentation.rs; the Work page's `WorkItem.source` in apps/desktop/views/work/types.ts.
+//! `source_linear.rs`, `source_github.rs` and `source_jira.rs` (the sources); `PresentationSessionWork.tickets` and `PresentationSessionLink.state_group` in packages/gx-protocol/src/presentation.rs; the Work page's `WorkItem.source` in apps/desktop/views/work/types.ts.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -21,6 +21,8 @@ pub(crate) enum WorkSourceId {
     Linear,
     /// GitHub issues and GitHub Projects.
     Github,
+    /// Jira Cloud issues.
+    Jira,
 }
 
 impl WorkSourceId {
@@ -30,12 +32,13 @@ impl WorkSourceId {
     /// PR to, and only then the tickets the PR's branch or description names, each source's in
     /// this order. So a PR whose branch names a Linear ticket and a GitHub issue folds into the
     /// Linear one when both have a row.
-    pub(crate) const BUILT_IN: [Self; 2] = [Self::Linear, Self::Github];
+    pub(crate) const BUILT_IN: [Self; 3] = [Self::Linear, Self::Github, Self::Jira];
 
     pub(crate) fn as_wire(self) -> &'static str {
         match self {
             Self::Linear => "linear",
             Self::Github => "github",
+            Self::Jira => "jira",
         }
     }
 
@@ -49,6 +52,7 @@ impl WorkSourceId {
         match text.trim() {
             "linear" => Some(Self::Linear),
             "github" => Some(Self::Github),
+            "jira" => Some(Self::Jira),
             _ => None,
         }
     }
@@ -114,7 +118,7 @@ impl TicketRef {
     pub(crate) fn from_params(params: &Map<String, Value>) -> Option<Result<Self, String>> {
         let id = params.get("ticketId").filter(|value| !value.is_null())?;
         let Some(source) = WorkSourceId::from_wire(params.get("source")) else {
-            return Some(Err("source must be linear or github.".to_string()));
+            return Some(Err("source must be linear, github or jira.".to_string()));
         };
         let text = id
             .as_u64()
@@ -322,6 +326,7 @@ pub(crate) fn work_source(id: WorkSourceId) -> &'static dyn WorkSource {
     match id {
         WorkSourceId::Linear => &LinearSource,
         WorkSourceId::Github => &GithubSource,
+        WorkSourceId::Jira => &JiraSource,
     }
 }
 

@@ -15,9 +15,10 @@ use serde_json::{json, Map, Value};
 
 use crate::session_git_status::effective_session_git_cwd;
 use crate::work_mode::{
-    cached_linear_issue_read, cached_work_github_issue, cached_work_github_issue_url,
-    cached_work_pull_request, cached_work_repo, manual_work_links, project_linear_key,
-    work_targets, LinearIssueRead, ManualPullRequest, WorkSourceId,
+    cached_jira_issue, cached_linear_issue_read, cached_work_github_issue,
+    cached_work_github_issue_url, cached_work_pull_request, cached_work_repo, jira_browse_url,
+    manual_work_links, project_jira, project_linear_key, work_targets, LinearIssueRead,
+    ManualPullRequest, ProjectJira, WorkSourceId,
 };
 
 use super::{
@@ -116,6 +117,10 @@ pub(crate) fn session_link_entries(project: &Value, session: &Value) -> Vec<Sess
     for identifier in targets.ids_of(WorkSourceId::Linear) {
         let link = SessionLinkRef::Linear { identifier };
         push(live(link, manual.linear_issues.is_some()), &mut entries);
+    }
+    for key in targets.ids_of(WorkSourceId::Jira) {
+        let link = SessionLinkRef::Jira { key };
+        push(live(link, manual.jira_issues.is_some()), &mut entries);
     }
     for item in stored.items {
         push(
@@ -241,6 +246,7 @@ fn entry_value(
     cwd: Option<&str>,
     repo: Option<&str>,
     linear_key: Option<u64>,
+    jira: Option<&ProjectJira>,
     read: &Map<String, Value>,
 ) -> Value {
     let link = &entry.link;
@@ -319,6 +325,25 @@ fn entry_value(
                 .or_else(|| linear_issue_url(identifier));
             insert_text(&mut output, "url", url.as_deref());
         }
+        SessionLinkRef::Jira { key } => {
+            output.insert("identifier".to_string(), json!(key));
+            match jira.and_then(|found| cached_jira_issue(found.fingerprint, key)) {
+                Some(Some(issue)) => {
+                    insert_text(&mut output, "state", issue.status_category.as_deref());
+                    insert_text(&mut output, "stateName", issue.status_name.as_deref());
+                    insert_text(&mut output, "title", issue.summary.as_deref());
+                    finished = issue.status_category.as_deref() == Some("done");
+                }
+                Some(None) => {
+                    output.insert("state".to_string(), json!("notFound"));
+                    output.insert("stateName".to_string(), json!("Not found"));
+                    finished = true;
+                }
+                None => {}
+            }
+            let url = jira.map(|found| jira_browse_url(&found.site, key));
+            insert_text(&mut output, "url", url.as_deref());
+        }
     }
     if finished {
         output.insert("finished".to_string(), json!(true));
@@ -340,6 +365,7 @@ fn entry_value(
                     SessionLinkRef::Github { .. } => {
                         crate::session_git_status::gh_cli_is_available()
                     }
+                    SessionLinkRef::Jira { .. } => jira.is_some(),
                 };
                 if readable {
                     output.insert("loading".to_string(), json!(true));
@@ -417,9 +443,10 @@ fn other_entry_value(
     cwd: Option<&str>,
     repo: Option<&str>,
     linear_key: Option<u64>,
+    jira: Option<&ProjectJira>,
     read: &Map<String, Value>,
 ) -> Value {
-    let mut output = match entry_value(entry, cwd, repo, linear_key, read) {
+    let mut output = match entry_value(entry, cwd, repo, linear_key, jira, read) {
         Value::Object(output) => output,
         _ => Map::new(),
     };
@@ -465,6 +492,7 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
     let cwd = effective_session_git_cwd(session, Some(project));
     let repo = cwd.as_deref().and_then(cached_work_repo);
     let linear_key = project_linear_key(project_id);
+    let jira = project_jira(project_id);
     let mut items: Vec<(usize, Value)> = entries
         .iter()
         .enumerate()
@@ -476,6 +504,7 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
                     cwd.as_deref(),
                     repo.as_deref(),
                     linear_key,
+                    jira.as_ref(),
                     &stored.read,
                 ),
             )
@@ -525,6 +554,7 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
                 cwd.as_deref(),
                 repo.as_deref(),
                 linear_key,
+                jira.as_ref(),
                 &stored.read,
             )
         })
@@ -558,6 +588,7 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
                 cwd.as_deref(),
                 repo.as_deref(),
                 linear_key,
+                jira.as_ref(),
                 &stored.read,
             )
         })

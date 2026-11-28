@@ -134,11 +134,20 @@ pub(crate) fn project_presentation_project(project: &Value) -> Value {
     // A GBot's project: its look and place under Chief of Staff (server/src/gbots/presentation.rs).
     crate::gbots::insert_gbots_project_presentation(project, &mut output);
     if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
+        let tracker = crate::work_mode::cached_project_work_tracker(project_id);
         insert_issues_workflow_fields(
             &mut output,
             crate::work_mode::issues_workflow_parts(project),
-            crate::work_mode::cached_project_work_tracker(project_id),
+            tracker,
         );
+        if tracker == crate::work_mode::WorkSourceId::Jira {
+            if let Some(found) = crate::work_mode::project_jira(project_id) {
+                output.insert(
+                    "workJiraCreateUrl".to_string(),
+                    json!(crate::work_mode::jira_create_url(&found.site)),
+                );
+            }
+        }
     }
     // The supervisor's "Autopilot" project: every sidebar hides it once (CDXC:Autopilot 2026-11-18 in server/src/autopilot/supervisor.rs).
     if crate::autopilot::is_supervisor_project(project) {
@@ -158,9 +167,13 @@ pub(crate) fn project_presentation_project(project: &Value) -> Value {
 
 /// `workMode`, `workLinear`, `workGithubOff` and `workTracker` on a project row
 /// (`PresentationProject` in packages/gx-protocol/src/presentation.rs): Issues Workflow is on once
-/// a Linear key applies or `gh` is signed in (CDXC:WorkMode 2026-10-24 in
-/// server/src/work_mode/project.rs). `workGithubOff` is sent only when false would mislead: a
-/// daemon too old to send it had no such rule, so its absence means GitHub's parts are on.
+/// a Linear key applies, the workspace is signed in to Jira or `gh` is signed in (CDXC:WorkMode
+/// 2026-10-24 in server/src/work_mode/project.rs). `workGithubOff` is sent only when false would
+/// mislead: a daemon too old to send it had no such rule, so its absence means GitHub's parts are
+/// on.
+///
+/// CDXC:WorkMode 2026-11-28 WHY:
+/// With Jira as the tracker, `workLinear` and `workLinearCreate` are left out: clients that know only Linear and GitHub read a `workTracker` they don't know as Linear's (the phone drops it, an older desktop treats anything but `github` as Linear), so they would offer Linear's Create and Link to in a Jira workspace. Without them they offer neither, and newer clients read `workTracker: "jira"` and `workJiraCreateUrl`.
 pub(crate) fn insert_issues_workflow_fields(
     output: &mut Map<String, Value>,
     parts: crate::work_mode::IssuesWorkflowParts,
@@ -170,7 +183,7 @@ pub(crate) fn insert_issues_workflow_fields(
         return;
     }
     output.insert("workMode".to_string(), Value::Bool(true));
-    if parts.linear {
+    if parts.linear && tracker != crate::work_mode::WorkSourceId::Jira {
         output.insert("workLinear".to_string(), Value::Bool(true));
         if parts.linear_create {
             output.insert("workLinearCreate".to_string(), Value::Bool(true));

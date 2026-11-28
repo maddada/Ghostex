@@ -19,6 +19,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::{json, Map, Value};
 
+use super::{jira_workspace_id, JiraCredential, JIRA_CREDENTIALS_KEY};
 use crate::paths::GxserverPaths;
 
 const CREDENTIALS_FILE_NAME: &str = "work-mode-credentials.json";
@@ -83,6 +84,7 @@ fn misshapen_container(file: &Map<String, Value>) -> Option<String> {
         "projectLinearApiKeys",
         "workspaceLinearApiKeys",
         TEAM_CONNECTIONS_KEY,
+        JIRA_CREDENTIALS_KEY,
     ];
     maps.into_iter()
         .find(|key| file.get(*key).is_some_and(|value| !value.is_object()))
@@ -201,6 +203,15 @@ impl WorkCredentials {
 
     fn file(&self) -> &Map<String, Value> {
         self.file.get_or_init(|| read_credentials(&self.paths))
+    }
+
+    /// A workspace's Jira sign-in (`None` = the default workspace). Each workspace has its own:
+    /// one workspace's token is never used for another's projects.
+    pub(crate) fn jira_credential(&self, workspace_id: Option<&str>) -> Option<JiraCredential> {
+        self.file()
+            .get(JIRA_CREDENTIALS_KEY)?
+            .get(jira_workspace_id(workspace_id))
+            .and_then(JiraCredential::from_entry)
     }
 
     /// Whether the project has a Linear key of its own or its workspace's, which the shared key

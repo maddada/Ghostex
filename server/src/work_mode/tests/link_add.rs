@@ -58,7 +58,7 @@ fn a_linear_ticket_links_its_identifier() {
 fn a_ticket_of_a_missing_or_unknown_source_is_refused() {
     assert_eq!(
         add("Unknown", json!({ "ticketId": "ACM-1" })).unwrap_err(),
-        "source must be linear or github."
+        "source must be linear, github or jira."
     );
     assert_eq!(
         add(
@@ -66,7 +66,7 @@ fn a_ticket_of_a_missing_or_unknown_source_is_refused() {
             json!({ "source": " fixture ", "ticketId": " acm-1" })
         )
         .unwrap_err(),
-        "source must be linear or github."
+        "source must be linear, github or jira."
     );
 }
 

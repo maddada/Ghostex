@@ -471,7 +471,7 @@ fn refuse_other_trackers(params: &Map<String, Value>) -> Result<(), DomainStateE
             Ok(())
         }
         Some(_) => Err(DomainStateError::bad_request(
-            "tracker must be \"linear\" or \"github\".",
+            "tracker must be \"linear\", \"github\" or \"jira\".",
         )),
     }
 }

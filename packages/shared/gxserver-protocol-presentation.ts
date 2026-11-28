@@ -181,7 +181,7 @@ export interface GxserverPresentationProject {
   gbotsProject?: true;
   /** The project is Autopilot's own "Autopilot" project (its supervisor's folder, server/src/autopilot/supervisor.rs); each sidebar hides it once, as if the user had hidden it. Present only when true. */
   autopilotSupervisorProject?: true;
-  /** Issues Workflow (formerly Work mode) is on for this project: a Linear key applies or `gh` is signed in (server/src/work_mode/project.rs); present only when true. */
+  /** Issues Workflow (formerly Work mode) is on for this project: a Linear key applies, its workspace is signed in to Jira, or `gh` is signed in (server/src/work_mode/project.rs); present only when true. */
   workMode?: true;
   /** Issues Workflow is on and a Linear key applies to this project; present only when true. */
   workLinear?: true;
@@ -190,7 +190,9 @@ export interface GxserverPresentationProject {
   /** Issues Workflow is on but `gh` is not signed in, so its GitHub parts are hidden; present only when true. */
   workGithubOff?: true;
   /** The primary tracker of the project's workspace (server/src/work_mode/tracker.rs); present only with work mode on. */
-  workTracker?: 'linear' | 'github';
+  workTracker?: 'linear' | 'github' | 'jira';
+  /** Jira's own Create issue page, which Create ticket opens when the tracker is Jira (server/src/work_mode/jira.rs); absent otherwise and from an older daemon. */
+  workJiraCreateUrl?: string;
   /** The workspace this project belongs to (server/src/workspaces/); absent = the default workspace. */
   workspaceId?: string;
   /** The project shows in every workspace (the Ghostex config folder's project, home of the Help chats); present only when true. */

@@ -14459,7 +14459,7 @@
     {
       "key": "workspaceTracker",
       "title": "Primary tracker",
-      "subtitle": "Linear tickets & projects, or GitHub issues & projects: what Create ticket, the Issues view, Link to and Slack use. Shows the command that lets Ghostex read GitHub Projects when it can't yet.",
+      "subtitle": "Linear, GitHub or Jira: what Create ticket, the Issues view, Link to and Slack use (a team picks Linear or GitHub). Shows the command that lets Ghostex read GitHub Projects when it can't yet.",
       "tab": "workspaces",
       "tabTitle": "Workspaces",
       "section": "workspaces",
@@ -14471,6 +14471,17 @@
       "key": "workspaceLinearApiKey",
       "title": "Linear API key",
       "subtitle": "The Linear key this workspace's projects use, unless a project sets its own.",
+      "tab": "workspaces",
+      "tabTitle": "Workspaces",
+      "section": "workspaces",
+      "sectionTitle": "Workspaces",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "workspaceJira",
+      "title": "Jira",
+      "subtitle": "Sign in to Jira Cloud with your site (like acme.atlassian.net), email and an API token, so this workspace's projects show their Jira issues.",
       "tab": "workspaces",
       "tabTitle": "Workspaces",
       "section": "workspaces",

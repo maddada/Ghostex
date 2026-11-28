@@ -92,6 +92,16 @@ export function sourceText(source: string | undefined, label = '') {
         tone: 'c-open',
         cardClass: 'github-issue-card',
       };
+    case 'jira':
+      return {
+        app: 'Jira',
+        open: 'Open in Jira',
+        kind: 'Jira issue',
+        card: 'Jira issue',
+        group: 'Jira issues',
+        tone: '',
+        cardClass: 'ticket-card',
+      };
     default:
       return {
         app: source ?? 'Tracker',
