@@ -50,6 +50,7 @@ mod ghostex_app;
 mod grokbot_cli;
 pub mod guide;
 mod help_ask;
+mod hidden_input;
 mod hookless_activity;
 pub mod launchers;
 mod mcp_stdio;

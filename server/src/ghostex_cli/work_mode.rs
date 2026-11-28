@@ -480,20 +480,21 @@ fn read_secret_line() -> CliResult<String> {
     )
 }
 
-/// One line from stdin, trimmed, for a value that must not sit in the shell's history (a Linear
-/// key). `prompt` asks for it when stdin is a terminal; `what`
+/// One line from stdin, trimmed, for a value that must not sit in the shell's history or on the
+/// screen (a Linear key, a Jira API token). `prompt` asks for it when stdin is a terminal; `what`
 /// names it in a read error; `missing` is the error for a blank line.
 fn read_stdin_line(prompt: &str, what: &str, missing: String) -> CliResult<String> {
     let stdin = std::io::stdin();
-    if stdin.is_terminal() {
+    // At a terminal the value is typed or pasted unseen (hidden_input.rs).
+    let hidden = stdin.is_terminal().then(|| {
         eprint!("{prompt}");
         let _ = std::io::stderr().flush();
-    }
+        super::hidden_input::EchoOff::start()
+    });
     let mut line = String::new();
-    stdin
-        .lock()
-        .read_line(&mut line)
-        .map_err(|error| CliError::Other(format!("Could not read {what}: {error}")))?;
+    let read = stdin.lock().read_line(&mut line);
+    drop(hidden);
+    read.map_err(|error| CliError::Other(format!("Could not read {what}: {error}")))?;
     let value = line.trim().to_string();
     if value.is_empty() {
         return Err(CliError::Other(missing));
