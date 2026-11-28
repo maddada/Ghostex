@@ -389,7 +389,10 @@ fn parse_esc_sequence(chars: &[char], start: usize) -> (usize, String) {
         // OSC: ESC ] <printable ASCII>* (BEL | ESC \ | U+009C)
         ']' => {
             if let Some((body_and_term_len, payload, term)) = scan_osc_body(chars, start + 2) {
-                return (2 + body_and_term_len, marker(&format!("ESC]{payload} {term}")));
+                return (
+                    2 + body_and_term_len,
+                    marker(&format!("ESC]{payload} {term}")),
+                );
             }
             (2, marker("ESC] OSC"))
         }
@@ -628,7 +631,11 @@ fn special_char_marker(ch: char) -> Option<String> {
         0x1160 => Some("HJF"),
         0x17B4 => Some("KVAQ"),
         0x17B5 => Some("KVAA"),
+        0x180B => Some("FVS1"),
+        0x180C => Some("FVS2"),
+        0x180D => Some("FVS3"),
         0x180E => Some("MVS"),
+        0x180F => Some("FVS4"),
         0x200B => Some("ZWSP"),
         0x200C => Some("ZWNJ"),
         0x200D => Some("ZWJ"),
@@ -646,6 +653,8 @@ fn special_char_marker(ch: char) -> Option<String> {
         0x3164 => Some("HF"),
         0xFEFF => Some("BOM"),
         0xFFA0 => Some("HWHF"),
+        // Unassigned code points that fonts draw as nothing (Default_Ignorable_Code_Point).
+        0x2065 | 0xFFF0..=0xFFF8 => Some("INVISIBLE"),
         0xFFF9 => Some("IAA"),
         0xFFFA => Some("IAS"),
         0xFFFB => Some("IAT"),
@@ -694,6 +703,12 @@ fn special_char_marker(ch: char) -> Option<String> {
             return Some(codepoint_marker(ch, &format!("TAG '{ascii}'")));
         }
         return Some(codepoint_marker(ch, "TAG"));
+    }
+
+    // The rest of U+E0000..=U+E0FFF: unassigned, and drawn as nothing by fonts
+    // (Default_Ignorable_Code_Point), so 3,600 more invisible values that could carry data.
+    if (0xE0000..=0xE0FFF).contains(&cp) {
+        return Some(codepoint_marker(ch, "INVISIBLE"));
     }
 
     None

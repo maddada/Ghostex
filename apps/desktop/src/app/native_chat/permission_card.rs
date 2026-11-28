@@ -96,7 +96,10 @@ impl NativeChatView {
                         cx.notify();
                     })),
                 );
-            } else if !text(approval, "codeCut").is_empty() {
+            }
+            // gxserver's own cut ("12 more lines in the terminal") stays under the code whether or
+            // not the card shortened what it was given: the end shown is not the command's end.
+            if !text(approval, "codeCut").is_empty() {
                 well = well.child(
                     div()
                         .text_size(px(12.0 * s))
