@@ -8,10 +8,10 @@
 //! The picture backdrop Glass already has (Behind the glass > Picture) is drawn by each platform's window backend behind a see-through window, so it needs window glass, never reaches the web build, and lets the desktop show through wherever a surface is clear. Art is painted by GPUI itself as the window's bottom layer instead: one decoded bitmap per artwork, drawn as a single image quad and a dimming quad each frame, the same on macOS, Windows, Linux and in the browser.
 //!
 //! CDXC:Theming 2026-11-21 WHY:
-//! No artwork ships inside the app (CDXC:Theming 2026-11-21 DECISION on `ARTWORKS` in packages/settings-catalog/src/data/themes.rs). gxserver downloads and keeps it (server/src/theme/art.rs); the desktop reads the file gxserver names, the web build gets its bytes in the answer. It is decoded (and blurred, when `windowArtBlur` asks) once, off the main thread, and only the artwork in use is kept: switching artwork frees the previous bitmap. Until it is here the window shows the theme's own colour, solid, and the artwork fades in when it arrives (at once with Reduce Motion); when it can't be downloaded (offline) the window stays solid and the next change of artwork or appearance tries again. Dark mode paints `windowArt`, light mode `windowArtLight`.
+//! No artwork ships inside the app (CDXC:Theming 2026-11-21 DECISION on `ARTWORKS` in packages/settings-catalog/src/data/themes.rs). gxserver downloads and keeps it (server/src/theme/art.rs); the desktop reads the file gxserver names, the web build gets its bytes in the answer. It is decoded (and blurred, when `windowArtBlur` asks) off the main thread; a few recent ones are kept (CDXC:Theming 2026-11-28 DECISION below), and all of them are freed once no artwork shows. Until the first one is here the window shows the theme's own colour, solid, and the artwork fades in when it arrives (at once with Reduce Motion); when it can't be downloaded (offline) the window stays solid and the next change of artwork or appearance tries again. Dark mode paints `windowArt`, light mode `windowArtLight`.
 //!
 //! CDXC:Theming 2026-11-28 DECISION:
-//! User: "When I change a wallpaper and blur and other settings like that, the art goes away and then fades in after a while. Please make it instant and not take time to load, unless we're loading the image from remote the first time, then that's ok I guess." Each change of artwork, blur, style, Black and white, theme colour or appearance used to fetch the file from gxserver again, decode it again, show the solid colour meanwhile and then fade the new artwork in over 450 ms. Now the last few finished artworks are kept (`ART_KEEP`), with the decoded picture of the artwork in use (`ART_SOURCE`) and the files of recent artworks (`ART_FILES`), so a change only redraws what it has to, off the main thread, while the artwork on screen stays until the new one is ready and swaps in at once. Only an artwork that appears where the window was solid (the first download, startup, art turned on) fades in.
+//! User: "When I change a wallpaper and blur and other settings like that, the art goes away and then fades in after a while. Please make it instant and not take time to load, unless we're loading the image from remote the first time, then that's ok I guess." Each change of artwork, blur, style, Black and white, theme colour or appearance used to fetch the file from gxserver again, decode it again, show the solid colour meanwhile and then fade the new artwork in over 450 ms. Now the last few finished artworks are kept (`ART_KEEP`), with the decoded picture of the artwork in use (`ART_SOURCE`) and the files of recent artworks (`ART_FILES`), so a change only redraws what it has to, off the main thread, while the artwork on screen stays until the new one is ready and swaps in at once. Only an artwork that appears where the window was solid (the first download, startup, art turned on) fades in. To keep each change short, a blurred Picture is made at half size (`HALF_SIZE_BLUR`) and the Live page window's preview is made only when that window asks (`window_art_snapshot`).
 //! SEE-ALSO: app/helpers/window_glass.rs (`refresh_window_glass`, `window_glass_background_appearance`), packages/settings-catalog/src/data/themes.rs (the artworks and the themes' Art backgrounds), apps/gpui-web/src/app/helpers/web.rs.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -50,10 +50,25 @@ pub(crate) struct WindowArtSnapshot {
 }
 
 #[cfg(not(ghostex_web))]
-type ArtPreview = Option<(Vec<u8>, (u32, u32))>;
+const ART_PREVIEW_MAX_WIDTH: u32 = 640;
+
+/// The Live page window's preview (`window_art_snapshot`), made only when that window asks: the
+/// last one made (its artwork, JPEG and the artwork's size) and the artwork one is being made for.
+#[cfg(not(ghostex_web))]
+struct ArtPreview {
+    made: Option<(ArtKey, Vec<u8>, (u32, u32))>,
+    making: Option<ArtKey>,
+}
 
 #[cfg(not(ghostex_web))]
-const ART_PREVIEW_MAX_WIDTH: u32 = 640;
+static ART_PREVIEW: Mutex<ArtPreview> = Mutex::new(ArtPreview {
+    made: None,
+    making: None,
+});
+
+/// From this blur (points) on, a Picture is blurred and kept at half size: the blur leaves nothing
+/// a full-size bitmap would show, and it takes a quarter of the time and the memory.
+const HALF_SIZE_BLUR: u8 = 8;
 
 static WINDOW_ART: Mutex<Option<ArtChoice>> = Mutex::new(None);
 /// An artwork is chosen for the appearance the app shows.
@@ -69,8 +84,6 @@ struct ReadyArt {
     /// The same artwork blurred, grained and at half size, for glass surfaces over it
     /// (`window_art_frosted`); only ASCII and Dither use it, so a Picture has none.
     frosted: Option<Arc<RenderImage>>,
-    #[cfg(not(ghostex_web))]
-    preview: ArtPreview,
 }
 
 /// The finished artworks kept (least recently drawn first), the one on screen, the ones being made
@@ -187,42 +200,46 @@ pub(crate) fn window_art_redraw_key() -> u64 {
     hasher.finish()
 }
 
-/// Resizes a toned RGBA artwork to at most [`ART_PREVIEW_MAX_WIDTH`] pixels wide and encodes it as
-/// a JPEG for the floating Live page window (`window_art_snapshot`).
+/// The finished artwork `image` (BGRA) laid on the work area colour `base` (0xRRGGBB), at most
+/// [`ART_PREVIEW_MAX_WIDTH`] pixels wide, as a JPEG for the floating Live page window
+/// (`window_art_snapshot`), with the artwork's size.
 #[cfg(not(ghostex_web))]
-fn encode_art_preview(rgba: &image::RgbaImage) -> ArtPreview {
-    let (width, height) = (rgba.width(), rgba.height());
+fn encode_art_preview(image: &RenderImage, base: u32) -> Option<(Vec<u8>, (u32, u32))> {
+    let size = image.size(0);
+    let (width, height) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
     if width == 0 || height == 0 {
         return None;
     }
+    let bgra = image.as_bytes(0)?;
+    let base = [(base >> 16) as u8, (base >> 8) as u8, base as u8].map(f32::from);
+    let mut flat = image::RgbImage::new(width, height);
+    for (pixel, bgra) in flat.pixels_mut().zip(bgra.chunks_exact(4)) {
+        let a = f32::from(bgra[3]) / 255.0;
+        for (channel, under) in base.iter().enumerate() {
+            pixel.0[channel] = (under + (f32::from(bgra[2 - channel]) - under) * a).round() as u8;
+        }
+    }
     let out_width = width.min(ART_PREVIEW_MAX_WIDTH);
     let out_height = ((height as f32 * out_width as f32 / width as f32).round() as u32).max(1);
-    let small = if out_width == width && out_height == height {
-        rgba.clone()
-    } else {
-        image::imageops::resize(
-            rgba,
+    if out_width != width || out_height != height {
+        flat = image::imageops::resize(
+            &flat,
             out_width,
             out_height,
             image::imageops::FilterType::Triangle,
-        )
-    };
-    let rgb = image::DynamicImage::ImageRgba8(small).to_rgb8();
+        );
+    }
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
-        .encode_image(&rgb)
+        .encode_image(&flat)
         .ok()?;
     Some((out, (width, height)))
 }
 
 /// Draws the decoded artwork `source` into the BGRA bitmap GPUI draws, blurred by `blur` points
-/// first and drawn in its style (`stylise_artwork`), with its frosted copy (and on the desktop its
-/// preview). An artwork is WebP; Your image is any picture format gxserver accepted
-/// (server/src/theme/art.rs), scaled down when huge (`decode_artwork_rgba`).
-#[cfg(not(ghostex_web))]
-type DecodedArtwork = (Arc<RenderImage>, Option<Arc<RenderImage>>, ArtPreview);
-
-#[cfg(ghostex_web)]
+/// first (a Picture blurred by [`HALF_SIZE_BLUR`] or more at half size) and drawn in its style
+/// (`stylise_artwork`), with its frosted copy. An artwork is WebP; Your image is any picture format
+/// gxserver accepted (server/src/theme/art.rs), scaled down when huge (`decode_artwork_rgba`).
 type DecodedArtwork = (Arc<RenderImage>, Option<Arc<RenderImage>>);
 
 fn decode_artwork(
@@ -231,13 +248,22 @@ fn decode_artwork(
     tone: ArtTone,
     light: bool,
 ) -> Option<DecodedArtwork> {
-    let mut rgba = blur_artwork(source, blur);
-    stylise_artwork(&mut rgba, tone, light);
-    // The preview (a JPEG, which has no transparency) and the frosted copy start from the artwork
-    // laid on the work area colour. Only ASCII and Dither draw the frosted copy
-    // (`window_art_frosted`), and only the desktop has the preview.
     let frost = tone.style != ArtStyle::Picture;
-    let flat = (frost || cfg!(not(ghostex_web))).then(|| {
+    let mut rgba = if !frost && blur >= HALF_SIZE_BLUR {
+        let half = image::imageops::resize(
+            source,
+            (source.width() / 2).max(1),
+            (source.height() / 2).max(1),
+            image::imageops::FilterType::Triangle,
+        );
+        image::imageops::fast_blur(&half, f32::from(blur) * 0.75)
+    } else {
+        blur_artwork(source, blur)
+    };
+    stylise_artwork(&mut rgba, tone, light);
+    // The frosted copy starts from the artwork laid on the work area colour. Only ASCII and Dither
+    // draw it (`window_art_frosted`).
+    let frosted = frost.then(|| {
         let mut flat = rgba.clone();
         let base = [
             (tone.base >> 16) as u8,
@@ -253,25 +279,14 @@ fn decode_artwork(
             }
             pixel.0[3] = 255;
         }
-        flat
+        frost_artwork(&flat)
     });
-    #[cfg(not(ghostex_web))]
-    let preview = flat.as_ref().and_then(encode_art_preview);
-    let frosted = flat.as_ref().filter(|_| frost).map(frost_artwork);
-    drop(flat);
     // GPUI RenderImage expects BGRA.
     for pixel in rgba.pixels_mut() {
         pixel.0.swap(0, 2);
     }
     let image = Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]));
-    #[cfg(not(ghostex_web))]
-    {
-        Some((image, frosted, preview))
-    }
-    #[cfg(ghostex_web)]
-    {
-        Some((image, frosted))
-    }
+    Some((image, frosted))
 }
 
 /// The frosted copy's blur (in pixels of the half-size copy, so about 15 points on screen for a
@@ -533,19 +548,11 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
                 decoded.failed = Some(key);
                 (Vec::new(), false)
             }
-            Some(result) => {
-                #[cfg(not(ghostex_web))]
+            Some((image, frosted)) => {
                 let entry = ReadyArt {
                     key,
-                    image: result.0,
-                    frosted: result.1,
-                    preview: result.2,
-                };
-                #[cfg(ghostex_web)]
-                let entry = ReadyArt {
-                    key,
-                    image: result.0,
-                    frosted: result.1,
+                    image,
+                    frosted,
                 };
                 let fade = decoded.shown.is_none() && current == Some(key);
                 decoded.ready.retain(|ready| ready.key != key);
@@ -586,8 +593,10 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
 }
 
 /// The active artwork's JPEG preview, aspect size, dimming and appearance, for the floating Live
-/// page window (`visual_page_modal/glass.rs`). Starts fetching the artwork if it is not decoded
-/// yet, and returns `None` when no artwork is active or while it is still loading.
+/// page window (`visual_page_modal/glass.rs`, which asks every second while it is open). Starts
+/// making the artwork if it is not made yet, and returns `None` when no artwork is active or while
+/// the window is solid. The preview is made from the artwork on screen when first asked (at once
+/// the first time, off the main thread after a change, showing the previous one meanwhile).
 #[cfg(not(ghostex_web))]
 pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
     if !window_art_active() {
@@ -595,15 +604,64 @@ pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
     }
     let choice = (*WINDOW_ART.lock().ok()?)?;
     let _ = artwork_image(choice, cx)?;
-    let decoded = DECODED.lock().ok()?;
-    let ready = on_screen(&decoded, choice.key())?;
-    let (jpeg, (width, height)) = ready.preview.as_ref()?;
+    let (key, image) = {
+        let decoded = DECODED.lock().ok()?;
+        let ready = on_screen(&decoded, choice.key())?;
+        (ready.key, ready.image.clone())
+    };
+    let base = key.3.base;
+    let mut previews = ART_PREVIEW.lock().ok()?;
+    let current = previews.made.as_ref().is_some_and(|made| made.0 == key);
+    if !current && previews.making.is_none() {
+        if previews.made.is_none() {
+            let (jpeg, size) = encode_art_preview(&image, base)?;
+            previews.made = Some((key, jpeg, size));
+        } else {
+            previews.making = Some(key);
+            let job = cx
+                .background_executor()
+                .spawn(async move { encode_art_preview(&image, base) });
+            cx.spawn(async move |_| {
+                let made = job.await;
+                if let Ok(mut previews) = ART_PREVIEW.lock() {
+                    previews.making = None;
+                    if let Some((jpeg, size)) = made {
+                        previews.made = Some((key, jpeg, size));
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+    let (_, jpeg, (width, height)) = previews.made.as_ref()?;
     Some(WindowArtSnapshot {
         jpeg: jpeg.clone(),
         size: gpui::size(gpui::px(*width as f32), gpui::px(*height as f32)),
         dim: f32::from(choice.dim) / 100.0,
         light: choice.light,
     })
+}
+
+/// Frees the kept artworks, the decoded picture and the Live page preview once no artwork shows
+/// (the files stay, so turning art back on asks gxserver for nothing).
+fn forget_artworks(cx: &mut App) {
+    let ready = match DECODED.lock() {
+        Ok(mut decoded) if !decoded.ready.is_empty() => std::mem::take(&mut decoded.ready),
+        _ => return,
+    };
+    for old in ready {
+        cx.drop_image(old.image, None);
+        if let Some(frosted) = old.frosted {
+            cx.drop_image(frosted, None);
+        }
+    }
+    if let Ok(mut source) = ART_SOURCE.lock() {
+        *source = None;
+    }
+    #[cfg(not(ghostex_web))]
+    if let Ok(mut previews) = ART_PREVIEW.lock() {
+        previews.made = None;
+    }
 }
 
 /// The window's bottom layer while an artwork shows: the theme's own colour, the artwork covering
@@ -614,6 +672,7 @@ pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
 /// under everything else.
 pub(crate) fn window_art_backdrop(cx: &mut App) -> Option<AnyElement> {
     if !window_art_active() {
+        forget_artworks(cx);
         return None;
     }
     let choice = (*WINDOW_ART.lock().ok()?)?;
