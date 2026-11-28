@@ -292,6 +292,20 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &["cmd+n", "cmd+t"],
         action: J::Obj(&[("id", J::Str("createSession")), ("kind", J::Str("createSession"))]),
     },
+    // CDXC:Hotkeys 2026-11-28 DECISION:
+    // User (Q5426): Reopen the most recently closed session with one key, using the existing
+    // Previous Sessions restore path. Cmd+Shift+T stays on New Terminal; no default key is set
+    // because no other chord is clearly free and natural across platforms.
+    HotkeyDefinition {
+        id: "reopenClosedSession",
+        title: "Reopen Closed Session",
+        description: "Reopen the most recently closed session.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("reopenClosedSession")), ("kind", J::Str("reopenClosedSession"))]),
+    },
     // CDXC:CommandPalette 2026-06-13-10:26:
     // Cmd+Shift+P is the default command-palette shortcut for the macOS app. It
     // must live in the shared hotkey model so terminal-focused AppKit dispatch
@@ -1012,6 +1026,49 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         alternate_default_keys: &[],
         retired_default_keys: &[],
         action: J::Obj(&[("focusedPaneAction", J::Str("generateSessionTitle")), ("id", J::Str("generateSessionTitle")), ("kind", J::Str("focusedPaneAction"))]),
+    },
+    // CDXC:Hotkeys 2026-11-28 DECISION:
+    // User (Q5432): Shortcuts for Pin / Unpin, Snooze, Park and Copy Link on the focused session,
+    // running the existing session menu commands. Unassigned by default per user note.
+    HotkeyDefinition {
+        id: "pinFocusedSession",
+        title: "Session: Pin / Unpin",
+        description: "Pin or unpin the focused session in the sidebar.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("focusedPaneAction", J::Str("pinFocusedSession")), ("id", J::Str("pinFocusedSession")), ("kind", J::Str("focusedPaneAction"))]),
+    },
+    HotkeyDefinition {
+        id: "snoozeFocusedSession",
+        title: "Session: Snooze",
+        description: "Snooze or unsnooze the focused session.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("focusedPaneAction", J::Str("snoozeFocusedSession")), ("id", J::Str("snoozeFocusedSession")), ("kind", J::Str("focusedPaneAction"))]),
+    },
+    HotkeyDefinition {
+        id: "parkFocusedSession",
+        title: "Session: Park",
+        description: "Park or unpark the focused session.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("focusedPaneAction", J::Str("parkFocusedSession")), ("id", J::Str("parkFocusedSession")), ("kind", J::Str("focusedPaneAction"))]),
+    },
+    HotkeyDefinition {
+        id: "copyFocusedSessionLink",
+        title: "Session: Copy Link",
+        description: "Copy the link to the focused session.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("focusedPaneAction", J::Str("copyFocusedSessionLink")), ("id", J::Str("copyFocusedSessionLink")), ("kind", J::Str("focusedPaneAction"))]),
     },
     // CDXC:Navigation 2026-09-19 DECISION:
     // User: Back/Forward take Cmd+[ and Cmd+] so they match Chrome, and Previous/Next Group give

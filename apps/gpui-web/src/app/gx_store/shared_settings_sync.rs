@@ -3,9 +3,98 @@
 //! handed to what the desktop refreshes after its own settings poll
 //! (sidebar_dispatch/runtime_settings_and_host_messages.rs): the theme colours, the fonts, the HUD
 //! and every window. The chats pick the change up on their host's own settings pass (gx_chat/world.rs).
+use std::collections::HashSet;
+
+use gpui::Action as _;
 use serde_json::{Map, Value, json};
 
 use crate::GhostexGpuiApp;
+use crate::app::hotkeys::{
+    RunConfiguredGhostexHotkey, gpui_keystroke_from_shared_hotkey, gpui_normal_hotkey_context,
+    gpui_normal_hotkey_key_in, gpui_runtime_key_binding, gpui_runtime_keystroke_parses,
+    gpui_terminal_hotkey_key_in,
+};
+
+/// Configured hotkey action ids the browser build binds and dispatches through
+/// `RunConfiguredGhostexHotkey`. Binding only the web-supported actions avoids stealing browser
+/// shortcuts for desktop-only commands.
+const WEB_CONFIGURED_HOTKEY_ACTION_IDS: &[&str] = &[
+    "reopenClosedSession",
+    "pinFocusedSession",
+    "snoozeFocusedSession",
+    "parkFocusedSession",
+    "copyFocusedSessionLink",
+];
+
+pub(crate) fn web_bind_configured_hotkeys(cx: &mut gpui::App) {
+    let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
+    let mut bindings = Vec::new();
+    let mut push = |action_id: &str, key: &str, context: &str| {
+        let Some(keystroke) = gpui_keystroke_from_shared_hotkey(key) else {
+            return;
+        };
+        if !gpui_runtime_keystroke_parses(&keystroke, cx) {
+            return;
+        }
+        bindings.push(gpui_runtime_key_binding(
+            keystroke.as_str(),
+            RunConfiguredGhostexHotkey {
+                action_id: action_id.to_string(),
+            },
+            Some(context),
+            cx,
+        ));
+    };
+    for &action_id in WEB_CONFIGURED_HOTKEY_ACTION_IDS {
+        if let Some(key) = gpui_normal_hotkey_key_in(&snapshot, action_id) {
+            push(action_id, &key, gpui_normal_hotkey_context(action_id));
+        }
+        if let Some(key) = gpui_terminal_hotkey_key_in(&snapshot, action_id) {
+            push(action_id, &key, crate::terminal_element::TERMINAL_KEY_CONTEXT);
+        }
+    }
+    if !bindings.is_empty() {
+        cx.bind_keys(bindings);
+    }
+}
+
+fn web_unbind_configured_hotkeys(
+    snapshot: &crate::shared_settings::SharedSidebarSettingsSnapshot,
+    cx: &mut gpui::App,
+) {
+    let action_name = RunConfiguredGhostexHotkey {
+        action_id: String::new(),
+    }
+    .name();
+    let mut keystrokes = HashSet::new();
+    for &action_id in WEB_CONFIGURED_HOTKEY_ACTION_IDS {
+        if let Some(key) = gpui_normal_hotkey_key_in(snapshot, action_id)
+            && let Some(keystroke) = gpui_keystroke_from_shared_hotkey(&key)
+        {
+            keystrokes.insert(keystroke);
+        }
+        if let Some(key) = gpui_terminal_hotkey_key_in(snapshot, action_id)
+            && let Some(keystroke) = gpui_keystroke_from_shared_hotkey(&key)
+        {
+            keystrokes.insert(keystroke);
+        }
+    }
+    let unbinds: Vec<_> = keystrokes
+        .into_iter()
+        .filter(|keystroke| gpui_runtime_keystroke_parses(keystroke, cx))
+        .map(|keystroke| {
+            gpui_runtime_key_binding(
+                keystroke.as_str(),
+                gpui::Unbind(action_name.into()),
+                None,
+                cx,
+            )
+        })
+        .collect();
+    if !unbinds.is_empty() {
+        cx.bind_keys(unbinds);
+    }
+}
 
 const READ_SHARED_SETTINGS_PATH: &str = "/api/readSharedSettings";
 /// A failed read waits this long before its second try, twice as long before each later one, and
@@ -67,16 +156,23 @@ impl GhostexGpuiApp {
                 }
             };
             let _ = app.update(cx, |app, cx| {
+                let previous = crate::shared_settings::shared_sidebar_settings_snapshot();
                 if crate::shared_settings::install_saved(read, settings) {
-                    app.web_shared_settings_changed(cx);
+                    app.web_shared_settings_changed(&previous, cx);
                 }
             });
         })
         .detach();
     }
 
-    fn web_shared_settings_changed(&mut self, cx: &mut gpui::Context<Self>) {
+    fn web_shared_settings_changed(
+        &mut self,
+        previous: &crate::shared_settings::SharedSidebarSettingsSnapshot,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        web_unbind_configured_hotkeys(previous, cx);
+        web_bind_configured_hotkeys(cx);
         crate::app::helpers::apply_settings_theme_colours();
         crate::app::helpers::apply_gpui_component_theme(cx);
         cx.global_mut::<gpui_component::Theme>().mono_font_family = "JetBrains Mono".into();

@@ -97,6 +97,7 @@ impl GhostexGpuiApp {
         history_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.gx_store_forget_closed_session_history_id(&history_id);
         let remote_sources = self.connected_gpui_remote_previous_session_sources();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {

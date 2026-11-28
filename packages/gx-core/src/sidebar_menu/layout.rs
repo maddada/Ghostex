@@ -178,7 +178,10 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("postponeBy", "Postpone By", "clock"),
     keyed(danger(row("close", "Close", "x")), "closeFocusedSession"),
     // A spot's own.
-    toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
+    keyed(
+        toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
+        "pinFocusedSession",
+    ),
     keyed(row("popout", "Popout", "external-link"), "popOutPane"),
     keyed(
         row("voiceCall", "Voice Call", "headset"),
@@ -194,8 +197,14 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("stopReading", "Stop Reading", "player-stop"),
     row("searchConversation", "Search Conversation", "search"),
     keyed(row("promptEditor", "Prompt Editor", "edit"), "promptEditor"),
-    toggle("snooze", "Snooze", "alarm", "Unsnooze", "alarm"),
-    toggle("park", "Park", "archive", "Unpark", "archive"),
+    keyed(
+        toggle("snooze", "Snooze", "alarm", "Unsnooze", "alarm"),
+        "snoozeFocusedSession",
+    ),
+    keyed(
+        toggle("park", "Park", "archive", "Unpark", "archive"),
+        "parkFocusedSession",
+    ),
     row("box", "Box", "world"),
     row("cleanUpWorktree", "Clean Up Worktree", "archive"),
     row("keepWorktree", "Keep Worktree", "x"),

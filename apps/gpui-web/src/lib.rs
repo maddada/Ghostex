@@ -188,6 +188,7 @@ pub fn run() -> Result<(), JsValue> {
                 Some(terminal_element::TERMINAL_KEY_CONTEXT),
             ),
         ]);
+        app::gx_store::web_bind_configured_hotkeys(cx);
 
         let emoji_font = Cow::Borrowed(include_bytes!("../fonts/NotoEmoji-Regular.ttf").as_slice());
         let mono_font =

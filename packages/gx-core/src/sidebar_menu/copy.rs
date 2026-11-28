@@ -34,6 +34,21 @@ pub(crate) fn copy_id_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<Men
         })
 }
 
+/// The Copy submenu's Copy Link row (`https://ghostex.dev/open/session#<Global Ref>`), or `None`
+/// while the machine's daemon id is not known yet.
+pub(crate) fn copy_link_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<MenuItem> {
+    session_link_text(row, &group.details())
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| {
+            MenuItem::row(
+                "Copy Link",
+                "link",
+                MenuCommand::command(message::copy_text(&text)),
+            )
+            .with_hotkey("copyFocusedSessionLink")
+        })
+}
+
 /// The Copy submenu of one row. Copy ID leads (when the daemon id is known) and Copy Details is always there; the other rows only when the session
 /// has something for them (a branch from the git probe or work mode, the work-mode links).
 ///
@@ -52,6 +67,9 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
             &session_details_text(row, &group.details()),
         )),
     ));
+    if let Some(link) = copy_link_row(row, group) {
+        children.push(link);
+    }
     let mut copy_row = |label: &str, icon: &str, text: Option<String>| {
         if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
             children.push(MenuItem::row(
@@ -61,11 +79,6 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
             ));
         }
     };
-    copy_row(
-        "Copy Link",
-        "link",
-        session_link_text(row, &group.details()),
-    );
     copy_row("Copy Branch", "git-branch", row.menu_facts.branch.clone());
     let work = row.work.as_ref();
     let linear_issues = work

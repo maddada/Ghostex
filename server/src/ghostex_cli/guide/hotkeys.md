@@ -33,6 +33,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Stop Reading | unassigned |  | unassigned |  | Stop Read aloud, whichever reply it is reading. | `readAloudStop` |
 | New Session | `cmd+n` |  | `cmd+n` | `cmd+shift+d` | Start a new chat draft in the active project (or No project). | `createAgentSession` |
 | New Terminal | `cmd+shift+t` |  | `cmd+shift+t` |  | Create a terminal session. | `createSession` |
+| Reopen Closed Session | unassigned |  | unassigned |  | Reopen the most recently closed session. | `reopenClosedSession` |
 | Open Quick Access: Commands | `cmd+shift+p` |  | `cmd+shift+p` |  | Open Ghostex Quick Access on Commands. | `openCommandPalette` |
 | Open Quick Access: Recent Sessions | `cmd+p` |  | `cmd+p` | `cmd+alt+shift+p` | Open Ghostex Quick Access on Recent Sessions. | `openSessionSearchPalette` |
 | Open Quick Access: Recent Projects | `cmd+alt+shift+o` |  | `cmd+alt+shift+o` |  | Open Ghostex Quick Access on Recent Projects. | `openProjectSearchPalette` |
@@ -95,6 +96,10 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Session: Close | `cmd+shift+backspace` |  | `cmd+shift+backspace` |  | Close the focused pane or session. | `closeFocusedSession` |
 | Session: Popout | `ctrl+shift+o` | `cmd+alt+o` | `ctrl+shift+o` | `cmd+alt+o` | Open the focused pane's session in a popup, or bring it back. | `popOutPane` |
 | Session: Generate Title | unassigned |  | unassigned |  | Name the focused session from its recent prompts. | `generateSessionTitle` |
+| Session: Pin / Unpin | unassigned |  | unassigned |  | Pin or unpin the focused session in the sidebar. | `pinFocusedSession` |
+| Session: Snooze | unassigned |  | unassigned |  | Snooze or unsnooze the focused session. | `snoozeFocusedSession` |
+| Session: Park | unassigned |  | unassigned |  | Park or unpark the focused session. | `parkFocusedSession` |
+| Session: Copy Link | unassigned |  | unassigned |  | Copy the link to the focused session. | `copyFocusedSessionLink` |
 | Previous Group | unassigned |  | unassigned |  | Focus the previous group. | `focusPreviousGroup` |
 | Next Group | unassigned |  | unassigned |  | Focus the next group. | `focusNextGroup` |
 | Back | `cmd+[` | `cmd+alt+shift+[` | `cmd+[` | `cmd+alt+shift+[` | Go back to the previously active session or project. | `navigateHistoryBack` |

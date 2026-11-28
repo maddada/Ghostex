@@ -10316,6 +10316,7 @@
         "toggleDictation": "ctrl+alt+space",
         "createAgentSession": "cmd+n",
         "createSession": "cmd+shift+t",
+        "reopenClosedSession": "",
         "openCommandPalette": "cmd+shift+p",
         "openSessionSearchPalette": "cmd+p",
         "openProjectSearchPalette": "cmd+alt+shift+o",
@@ -10378,6 +10379,10 @@
         "closeFocusedSession": "cmd+shift+backspace",
         "popOutPane": "ctrl+shift+o",
         "generateSessionTitle": "",
+        "pinFocusedSession": "",
+        "snoozeFocusedSession": "",
+        "parkFocusedSession": "",
+        "copyFocusedSessionLink": "",
         "focusPreviousGroup": "",
         "focusNextGroup": "",
         "navigateHistoryBack": "cmd+[",
@@ -15480,6 +15485,13 @@
       "terminalDefaultKey": "cmd+shift+t"
     },
     {
+      "id": "reopenClosedSession",
+      "title": "Reopen Closed Session",
+      "description": "Reopen the most recently closed session.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
       "id": "openCommandPalette",
       "title": "Open Quick Access: Commands",
       "description": "Open Ghostex Quick Access on Commands.",
@@ -15991,6 +16003,34 @@
       "id": "generateSessionTitle",
       "title": "Session: Generate Title",
       "description": "Name the focused session from its recent prompts.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
+      "id": "pinFocusedSession",
+      "title": "Session: Pin / Unpin",
+      "description": "Pin or unpin the focused session in the sidebar.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
+      "id": "snoozeFocusedSession",
+      "title": "Session: Snooze",
+      "description": "Snooze or unsnooze the focused session.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
+      "id": "parkFocusedSession",
+      "title": "Session: Park",
+      "description": "Park or unpark the focused session.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
+      "id": "copyFocusedSessionLink",
+      "title": "Session: Copy Link",
+      "description": "Copy the link to the focused session.",
       "defaultKey": "",
       "terminalDefaultKey": ""
     },
