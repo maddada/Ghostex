@@ -16,10 +16,31 @@ use crate::state::{ChatContext, ChatState, SearchSeek, SearchState};
 /// Pages of older history one search step may ask for before it gives up (one page per settle).
 const SEEK_PAGES: u32 = 10;
 
+/// `searchOpen`, optionally seeding a query (when a session search result opens a chat straight to
+/// its matching message). Re-opening with the same query still restarts the cursor and seek so the
+/// chat jumps back to the match.
+pub fn open_with_query(search: &mut SearchState, query: Option<&str>) {
+    search.open = true;
+    match query {
+        Some(next) => {
+            if next == search.query {
+                search.active_index = 0;
+                search.active_key = None;
+                search.revision += 1;
+                search.seek = (!js_blank(next)).then(SearchSeek::default);
+            } else {
+                set_query(search, next);
+            }
+        }
+        None => {
+            search.revision += 1;
+        }
+    }
+}
+
 /// `searchOpen`.
 pub fn open(search: &mut SearchState) {
-    search.open = true;
-    search.revision += 1;
+    open_with_query(search, None);
 }
 
 /// `searchClose`.
@@ -84,7 +105,17 @@ pub fn advance_seek(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
         state.extras.search.seek = None;
         return Vec::new();
     }
-    if state.messages.loading_earlier || state.messages.load_earlier_request.is_some() {
+    // Wait for the initial transcript load as well as any page read in flight: a Find started when
+    // opening a session from search arrives before the first page lands, when `has_more` is still
+    // false, so clearing `seek` here would give up before older history can be paged in.
+    if !state.core.controller_started
+        || matches!(
+            state.session.server_status,
+            ghostex_gx_protocol::ChatStatus::Loading | ghostex_gx_protocol::ChatStatus::Starting
+        )
+        || state.messages.loading_earlier
+        || state.messages.load_earlier_request.is_some()
+    {
         return Vec::new();
     }
     let search = &mut state.extras.search;
