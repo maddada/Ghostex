@@ -363,7 +363,8 @@ const REST_HIDDEN: &str = " (rest hidden by your read-out setting)";
 /// is read the way Ghostex already reads these rows: an approving row starts with Yes, Allow or
 /// Approve (the Autopilot's `approving_row`, server/src/server/autopilot_answers.rs) or is OMP's
 /// "Always Approve" (session_chat_omp_blocking.rs); it is remembered when it says "don't ask",
-/// "always" or "remember" (`approving_row` again) and lasts the session when it says "this
+/// "always" or "remember" (`approving_row` again) or switches to auto mode (Claude's "Yes, and
+/// switch to auto mode", session_chat_resume_prompt.rs), and lasts the session when it says "this
 /// session" or "this conversation" (Claude's "allow all edits during this session", Antigravity's
 /// "always allow in this conversation"); a denying row starts with No, Deny or Reject (the
 /// Autopilot's denying row). Any other row ("Never allow: …", an unknown picker) becomes its
@@ -382,7 +383,9 @@ pub(super) fn hidden_row(label: &str, number: usize) -> HiddenRow {
         ("Deny", &["no", "deny", "reject"])
     } else if approves && contains_any(&["this session", "this conversation"]) {
         ("Allow for this session", &["allow for this session"])
-    } else if approves && contains_any(&["don't ask", "dont ask", "always", "remember"]) {
+    } else if approves
+        && contains_any(&["don't ask", "dont ask", "always", "remember", "auto mode"])
+    {
         (
             "Allow and don't ask again",
             &["always approve", "always allow"],
