@@ -11,6 +11,7 @@
 //! - `skills.rs`: where each listed skill's SKILL.md is (home, project or plugin), or that it is built in.
 //! - `memory.rs`: the Environment section's RAM row, the session's process tree.
 //! - `environment.rs`, `changes.rs`, `connectors.rs`, `background.rs`: the panel's other sections.
+//! - `background_stop.rs`: ending a background command's processes, never Ghostex's own.
 //! - `running_work.rs`: whether a session still has a background command running, for Native idle release.
 //! - `agents.rs`: the read for every other agent; `picker_skills.rs` (their Skills), `codex.rs` and
 //!   `opencode.rs` (those agents' own sections).
@@ -22,6 +23,7 @@
 mod agents;
 mod async_cache;
 mod background;
+mod background_stop;
 mod changes;
 mod codex;
 mod connectors;

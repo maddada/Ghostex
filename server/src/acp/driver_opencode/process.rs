@@ -549,12 +549,14 @@ pub(super) fn stop_session_shells(http: &OpenCodeHttp, session_id: &str, directo
     let _ = stop_session_shells_counted(http, session_id, directory, None);
 }
 
+/// Stops the session's running shells (one with `only_shell_id`) and says how many stopped and how
+/// many OpenCode would not stop.
 pub(super) fn stop_session_shells_counted(
     http: &OpenCodeHttp,
     session_id: &str,
     directory: &str,
     only_shell_id: Option<&str>,
-) -> Result<usize, String> {
+) -> Result<(usize, usize), String> {
     let mut shell_ids = Vec::new();
     if let Ok(messages) = http.fetch_messages(session_id) {
         for m in messages {
@@ -605,6 +607,7 @@ pub(super) fn stop_session_shells_counted(
     // Every shell is asked, also after one refuses (it may have ended by itself since the list was
     // read); the call fails only when none stopped.
     let mut stopped = 0;
+    let mut refused = 0;
     let mut first_error = None;
     for sh in &shell_ids {
         match http.request_in(
@@ -616,13 +619,14 @@ pub(super) fn stop_session_shells_counted(
         ) {
             Ok(_) => stopped += 1,
             Err(error) => {
+                refused += 1;
                 first_error.get_or_insert(error);
             }
         }
     }
     match first_error {
         Some(error) if stopped == 0 => Err(error),
-        _ => Ok(stopped),
+        _ => Ok((stopped, refused)),
     }
 }
 

@@ -82,6 +82,16 @@ pub(crate) use platform::{
 #[cfg(windows)]
 pub(crate) use platform::wmx_daemon_pid as windows_wmx_daemon_pid;
 
+/// Every process at or below `root`, the root included, read from the kernel in one pass (macOS
+/// short records, Linux `/proc`): the one process list a caller that ends processes works from.
+#[cfg(unix)]
+pub(crate) fn process_tree_rows_below(root: i64) -> Vec<ProcessRow> {
+    #[cfg(target_os = "macos")]
+    return crate::zmx::process_table_macos::process_tree_rows(&[root]);
+    #[cfg(not(target_os = "macos"))]
+    return platform::process_tree_rows(&[root]);
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;

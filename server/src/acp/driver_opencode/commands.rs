@@ -90,13 +90,17 @@ pub(super) fn dispatch_command(
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             match stop_session_shells_counted(&proc.http, &sid, cwd, task_id) {
-                Ok(stopped_count) => {
+                Ok((stopped_count, still_running)) => {
                     reconcile_session(&proc.http, state, activity, true);
                     activity.sync();
                     ep.ack(
                         id,
                         true,
-                        json!({ "stopped": true, "stoppedCount": stopped_count }),
+                        json!({
+                            "stopped": true,
+                            "stoppedCount": stopped_count,
+                            "stillRunningCount": still_running,
+                        }),
                         None,
                     );
                 }

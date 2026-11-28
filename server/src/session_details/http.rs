@@ -492,7 +492,8 @@ fn read_claude_sections(
 }
 
 /// `/api/stopSessionBackgroundTask`: ends one background command (`taskId`), or all background
-/// work (`all: true`), of a Claude or OpenCode session. Agents with no safe external stop
+/// work (`all: true`), of a Claude or OpenCode session. It answers once the commands are gone or
+/// could not be ended, with `stoppedCount` and `stillRunningCount`. Agents with no safe external stop
 /// mechanism (Codex, Grok, Pi, OMP, Antigravity, Cursor, Hermes, Empryo, Gemini, Copilot, etc.)
 /// do nothing and return an `unsupported` error explaining why.
 pub(crate) async fn handle_stop_session_background_task_http(
@@ -552,23 +553,27 @@ pub(crate) async fn handle_stop_session_background_task_http(
             }
             let folder =
                 crate::session_git_status::effective_session_git_cwd(&session, project.as_ref());
-            let stopped_count = tokio::task::spawn_blocking(move || {
+            let (stopped_count, still_running) = tokio::task::spawn_blocking(move || {
                 if stop_all {
                     super::opencode::stop_all_opencode_shells(&session, folder.as_deref())
                 } else {
                     super::opencode::stop_opencode_shell(&session, folder.as_deref(), &task_id)
-                        .map(|()| 1)
+                        .map(|()| (1, 0))
                 }
             })
             .await
             .map_err(|error| failure("internalError", error.to_string()))?
             .map_err(|message| failure("failed", message))?;
-            return Ok(json!({"stopped": true, "stoppedCount": stopped_count}));
+            return Ok(json!({
+                "stopped": true,
+                "stoppedCount": stopped_count,
+                "stillRunningCount": still_running,
+            }));
         }
         let home = state.paths.home_dir.clone();
         let pid_project_id = project_id.clone();
         let pid_session_id = session_id.clone();
-        let stopped_count = tokio::task::spawn_blocking(move || {
+        let outcome = tokio::task::spawn_blocking(move || {
             let agent_pid = super::background::agent_pid_for_session(
                 &home,
                 &pid_project_id,
@@ -576,25 +581,45 @@ pub(crate) async fn handle_stop_session_background_task_http(
                 &session,
             )
             .ok_or_else(|| "The session's agent isn't running.".to_string())?;
-            if stop_all {
-                let listed: std::collections::HashSet<String> =
-                    crate::session_chat_claude_fleet::read_claude_background_tasks(
-                        &session,
-                        u64::MAX,
-                    )
+            // Stop all ends what the chat lists as background work, never the command Claude is
+            // running in the turn right now (CDXC:SessionDetails 2026-11-29 in background_stop.rs).
+            let wanted: std::collections::HashSet<String> = if stop_all {
+                crate::session_chat_claude_fleet::read_claude_background_tasks(&session, u64::MAX)
                     .unwrap_or_default()
                     .into_iter()
                     .map(|task| task.id)
-                    .collect();
-                super::background::stop_all_background_tasks_for_pid(agent_pid, &listed)
+                    .collect()
             } else {
-                super::background::stop_background_task_for_pid(agent_pid, &task_id).map(|()| 1)
-            }
+                std::iter::once(task_id).collect()
+            };
+            super::background_stop::stop_background_tasks(agent_pid, &wanted)
         })
         .await
         .map_err(|error| failure("internalError", error.to_string()))?
         .map_err(|message| failure("failed", message))?;
-        Ok(json!({"stopped": true, "stoppedCount": stopped_count}))
+        let Some(outcome) = outcome else {
+            return Err(failure(
+                "failed",
+                if stop_all {
+                    "No running background commands were found."
+                } else {
+                    "That command has already ended."
+                },
+            ));
+        };
+        // One command that is still there is a failed stop for every client, also the ones that
+        // read no counts (the phones that only know the per-command stop).
+        if !stop_all && !outcome.still_running.is_empty() {
+            return Err(failure(
+                "failed",
+                "That command is still running. Try stopping it again.",
+            ));
+        }
+        Ok(json!({
+            "stopped": !outcome.stopped.is_empty(),
+            "stoppedCount": outcome.stopped.len(),
+            "stillRunningCount": outcome.still_running.len(),
+        }))
     }
     .await;
     match outcome {

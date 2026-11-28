@@ -309,11 +309,12 @@ pub(super) fn stop_opencode_shell(
     Ok(())
 }
 
-/// Ends all running OpenCode background shells of session `session`, returning how many stopped.
+/// Ends all running OpenCode background shells of session `session`, returning how many stopped
+/// and how many OpenCode would not stop.
 pub(super) fn stop_all_opencode_shells(
     session: &Value,
     folder: Option<&str>,
-) -> Result<usize, String> {
+) -> Result<(usize, usize), String> {
     let id = read_runtime_text(session, "agentSessionId")
         .filter(|id| safe_id(id))
         .ok_or_else(|| "This OpenCode session has no conversation yet.".to_string())?;
@@ -353,11 +354,13 @@ pub(super) fn stop_all_opencode_shells(
     // Every shell is asked, also after one refuses (it may have ended by itself since the list was
     // read); the call fails only when none stopped.
     let mut stopped = 0;
+    let mut refused = 0;
     let mut first_error = None;
     for shell in &ids {
         match client.request_in("DELETE", &format!("/api/shell/{shell}"), &directory) {
             Ok(_) => stopped += 1,
             Err(error) => {
+                refused += 1;
                 first_error.get_or_insert(error.message);
             }
         }
@@ -365,6 +368,6 @@ pub(super) fn stop_all_opencode_shells(
     crate::session_chat_opencode::invalidate(&id);
     match first_error {
         Some(error) if stopped == 0 => Err(error),
-        _ => Ok(stopped),
+        _ => Ok((stopped, refused)),
     }
 }
