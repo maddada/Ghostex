@@ -265,8 +265,9 @@ impl NativeChatView {
             .collect()
     }
 
-    /// Whether `position` is over a Boost pill in the chat box.
-    pub(super) fn boost_pill_at(&self, position: gpui::Point<Pixels>, cx: &gpui::App) -> bool {
+    /// Whether `position` is over a chat box pill with a right-click menu of its own: a Boost pill
+    /// or a quote pill (quote_pill_drag.rs).
+    pub(super) fn own_menu_pill_at(&self, position: gpui::Point<Pixels>, cx: &gpui::App) -> bool {
         let Some(range) = self
             .input
             .as_ref()
@@ -274,9 +275,9 @@ impl NativeChatView {
         else {
             return false;
         };
-        self.composer_references
-            .iter()
-            .any(|reference| reference.range == range && reference.kind == "boost")
+        self.composer_references.iter().any(|reference| {
+            reference.range == range && matches!(reference.kind.as_str(), "boost" | "quote")
+        })
     }
 
     /// A pick in a Boost pill's right-click menu. The pill must still sit at the range the menu
@@ -1225,9 +1226,9 @@ impl NativeChatView {
     /// Open the chat box's drawn right-click menu at the pointer (`composer_context_menu`).
     fn show_composer_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = window.mouse_position();
-        // A right click on a Boost pill opens the pill's own menu (Expand, Edit Boost, Remove;
-        // reference_menu.rs) instead.
-        if self.boost_pill_at(at, cx) {
+        // A right click on a Boost or quote pill opens the pill's own menu (reference_menu.rs)
+        // instead.
+        if self.own_menu_pill_at(at, cx) {
             return;
         }
         let has_selection = self

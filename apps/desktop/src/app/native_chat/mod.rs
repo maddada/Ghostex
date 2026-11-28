@@ -89,6 +89,7 @@ mod questions_list;
 pub(crate) mod queue;
 mod quiet_view;
 mod quiet_work;
+mod quote_pill_drag;
 mod read_pictures;
 mod reference_menu;
 mod relayed_approval;

@@ -856,12 +856,19 @@ impl NativeChatView {
                         // (CDXC:Secrets 2026-11-19 in secret_request.rs); seen before the field's
                         // own press focuses it.
                         .capture_any_mouse_down(cx.listener(
-                            |this, event: &gpui::MouseDownEvent, _, _| {
+                            |this, event: &gpui::MouseDownEvent, window, cx| {
                                 if event.button == gpui::MouseButton::Left {
                                     this.note_composer_press();
+                                    // A quote pill's press is the pill's: a drag moves it, a
+                                    // double click expands it (quote_pill_drag.rs).
+                                    if this.quote_pill_press(event, window, cx) {
+                                        this.expand_composer(true, cx);
+                                        cx.stop_propagation();
+                                    }
                                 }
                             },
                         ))
+                        .children(self.quote_drag_listeners(cx))
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {

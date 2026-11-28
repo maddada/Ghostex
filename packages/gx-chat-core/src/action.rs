@@ -325,6 +325,8 @@ action_kinds! {
     RewindCancel => "rewindCancel",
     RewindSubmit => "rewindSubmit",
     SavePrompt => "savePrompt",
+    // Expand text on a sent message's quote pill (`composer/quote_pills.rs`).
+    ExpandSentQuote => "expandSentQuote",
 
     // Read aloud (`read_aloud/actions.rs`).
     ReadAloudMessage => "readAloudMessage",

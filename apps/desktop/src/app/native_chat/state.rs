@@ -382,6 +382,8 @@ pub(crate) struct NativeChatView {
     pub(super) composer_reference_draft: Option<String>,
     pub(super) composer_reference_click: u64,
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
+    /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
+    pub(super) quote_drag: Option<super::quote_pill_drag::QuoteDrag>,
     /// Path of the image pill under the pointer.
     pub(super) composer_image_hover: Option<String>,
     /// Image the caret last sat against, so a caret move repaints the thumbnails only when it matters.
@@ -850,6 +852,7 @@ impl NativeChatView {
             composer_reference_draft: None,
             composer_reference_click: 0,
             composer_reference_task: None,
+            quote_drag: None,
             composer_image_hover: None,
             composer_caret_image: None,
             async_answer_input: None,

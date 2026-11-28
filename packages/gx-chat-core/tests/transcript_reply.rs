@@ -22,7 +22,13 @@ fn reply_comes_before_add_to_chat_when_text_is_selected() {
     let reply = serde_json::to_value(&rows[1]).unwrap();
     assert_eq!(
         reply["command"],
-        json!({"quote": "> the selected words\n\n", "type": "replyToSelection"})
+        json!({
+            "quote": ghostex_gx_chat_core::composer::quote_pills::quote_draft_text(
+                "the selected words",
+                None
+            ),
+            "type": "replyToSelection"
+        })
     );
     assert_eq!(reply["disabled"], false);
 }
@@ -56,7 +62,11 @@ fn a_reply_goes_under_the_quote_at_the_end_of_the_draft() {
 
 #[test]
 fn an_empty_reply_adds_what_add_to_chat_adds() {
-    let quote = transcript_quote("words");
+    let quote = serde_json::to_value(&transcript_menu_rows(None, "words", false)[1]).unwrap()
+        ["command"]["quote"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let add_to_chat = serde_json::to_value(&transcript_menu_rows(None, "words", false)[2]).unwrap()
         ["command"]["text"]
         .as_str()

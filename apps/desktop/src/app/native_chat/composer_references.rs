@@ -155,6 +155,13 @@ pub(super) fn replacements(
                             &reference.path,
                             &serde_json::Value::Null,
                         )
+                    } else if reference.kind == "quote" {
+                        // The quoted words (gx-chat-core `quote_pills.rs`).
+                        ghostex_gx_chat_core::composer::quote_pills::Quote::from_href(
+                            &reference.path,
+                        )
+                        .map(|quote| quote.tooltip())
+                        .unwrap_or_default()
                     } else if reference.kind == "boost" {
                         // Its prompt, and how to edit it (boosts.rs).
                         super::boosts::pill_tooltip(&reference.path)
