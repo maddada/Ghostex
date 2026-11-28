@@ -845,7 +845,7 @@ impl Conversation {
                 let mut outcome = outcome;
                 let mut recalled = None;
                 if name == "recall_last_conversation" && outcome.ok {
-                    let remembered = self.memory.take_recalled(&outcome.output);
+                    let remembered = self.memory.take_recalled(&call_id);
                     match memory::recalled_still_allowed(&self.state.paths, remembered) {
                         Ok(remembered) => recalled = Some(remembered),
                         Err(refused) => outcome = super::tools::failure(refused),
@@ -1950,8 +1950,8 @@ impl Conversation {
         let tx = self.tx.clone();
         let memory = self.memory.clone();
         tokio::spawn(async move {
-            let outcome =
-                super::approvals::run_in_call(state, memory, name.clone(), args, tx.clone()).await;
+            let run = super::approvals::run_in_call(state, memory, name.clone(), args, tx.clone());
+            let outcome = super::tools::with_call_id(call_id.clone(), run).await;
             let _ = tx.send(Input::ToolDone {
                 call_id,
                 name,

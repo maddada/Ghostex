@@ -267,6 +267,17 @@ pub(super) struct ToolOutcome {
     pub(super) ok: bool,
 }
 
+tokio::task_local! {
+    /// The id of the tool call `run` is working on, set by [`with_call_id`].
+    static CALL_ID: String;
+}
+
+/// Runs `run` as tool call `call_id`, so what the call keeps for its result is bound to that call
+/// (`ToolMemory::take_recalled`), not to what its result says.
+pub(super) async fn with_call_id<F: std::future::Future>(call_id: String, run: F) -> F::Output {
+    CALL_ID.scope(call_id, run).await
+}
+
 /// A short human line for the client's status while the tool runs.
 /// `focus_title` names the session a focused call's tools work on when they name none.
 pub(super) fn label(name: &str, args: &Value, focus_title: Option<&str>) -> String {
@@ -350,10 +361,9 @@ pub(super) struct ToolMemory {
     /// The OMP row selection `get_pending_prompt` read out per session and nobody has answered yet
     /// (`answer_prompt` binds its pick to it).
     omp_reads: std::sync::Mutex<std::collections::HashMap<String, OmpReadOut>>,
-    /// The memories each `recall_last_conversation` result was made from, by that result, until
-    /// the conversation hands it on (memory.rs, `recalled_still_allowed`). Two recalls can give
-    /// the same result from memories that kept different kinds from the provider.
-    recalled: std::sync::Mutex<std::collections::HashMap<String, Vec<super::memory::Memory>>>,
+    /// The memory each `recall_last_conversation` call's result was made from, by the call's id,
+    /// until the conversation hands that call's result on (memory.rs, `recalled_still_allowed`).
+    recalled: std::sync::Mutex<std::collections::HashMap<String, super::memory::Memory>>,
 }
 
 impl ToolMemory {
@@ -394,33 +404,20 @@ impl ToolMemory {
         )
     }
 
-    /// Keeps `remembered`, the memory the recall result `output` was made from.
-    fn note_recalled(&self, output: &Value, remembered: super::memory::Memory) {
+    /// Keeps `remembered`, the memory the running recall call's result was made from, under that
+    /// call's id ([`with_call_id`]); outside a call nothing is kept, so its result is refused.
+    fn note_recalled(&self, remembered: super::memory::Memory) {
+        let Ok(call_id) = CALL_ID.try_with(String::clone) else {
+            return;
+        };
         if let Ok(mut recalled) = self.recalled.lock() {
-            recalled
-                .entry(output.to_string())
-                .or_default()
-                .push(remembered);
+            recalled.insert(call_id, remembered);
         }
     }
 
-    /// The memory the recall result `output` was made from, once. When results equal to it came
-    /// from memories that kept different kinds from the provider, which one a result came from
-    /// cannot be told: none is given, and every such result is refused.
-    pub(super) fn take_recalled(&self, output: &Value) -> Option<super::memory::Memory> {
-        let mut recalled = self.recalled.lock().ok()?;
-        let key = output.to_string();
-        let made = recalled.get_mut(&key)?;
-        let first = made.first()?.read_out_omitted;
-        if made.iter().any(|memory| memory.read_out_omitted != first) {
-            recalled.remove(&key);
-            return None;
-        }
-        let memory = made.pop();
-        if made.is_empty() {
-            recalled.remove(&key);
-        }
-        memory
+    /// The memory the recall call `call_id`'s result was made from, once.
+    pub(super) fn take_recalled(&self, call_id: &str) -> Option<super::memory::Memory> {
+        self.recalled.lock().ok()?.remove(call_id)
     }
 
     fn key(name: &str) -> String {
@@ -598,7 +595,7 @@ async fn run_tool(
         "widen_call" => Ok(json!({"ok": true, "widened": true})),
         "recall_last_conversation" => {
             super::memory::recall(&state.paths).map(|(output, remembered)| {
-                memory.note_recalled(&output, remembered);
+                memory.note_recalled(remembered);
                 output
             })
         }
