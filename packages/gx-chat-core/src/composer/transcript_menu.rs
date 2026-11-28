@@ -146,6 +146,7 @@ pub fn transcript_menu_rows(
     href: Option<&str>,
     selection: &str,
     question_active: bool,
+    quote_pills: bool,
 ) -> Vec<ReferenceMenuRow> {
     // `input.href ? … : []` treats an empty string as no href, the way a falsy value does.
     let references = match href {
@@ -160,14 +161,15 @@ pub fn transcript_menu_rows(
                 TranscriptMenuItemId::Copy => {
                     ordered! { "text": selection, "type": "copyText" }
                 }
-                // Both put the selection in the chat box as a quote pill (`quote_pills.rs`); the
-                // chat links it to the message it came from as it lands there.
+                // Both put the selection in the chat box as a quote pill when gxserver expands
+                // them (`quote_pills.rs`); the chat links it to the message it came from as it
+                // lands there.
                 TranscriptMenuItemId::AddToChat => ordered! {
-                    "text": crate::composer::quote_pills::quote_draft_text(selection, None),
+                    "text": crate::composer::quote_pills::quote_draft_text(selection, None, quote_pills),
                     "type": "appendToDraft",
                 },
                 TranscriptMenuItemId::Reply => ordered! {
-                    "quote": crate::composer::quote_pills::quote_draft_text(selection, None),
+                    "quote": crate::composer::quote_pills::quote_draft_text(selection, None, quote_pills),
                     "type": "replyToSelection",
                 },
                 TranscriptMenuItemId::SaveAsBoost => ordered! {

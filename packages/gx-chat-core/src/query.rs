@@ -41,7 +41,12 @@ pub fn answer_query(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let question_active = request.get("questionActive") == Some(&Value::Bool(true));
-            to_json(&transcript_menu(href, selection, question_active))
+            to_json(&transcript_menu(
+                href,
+                selection,
+                question_active,
+                state.session.quote_pills,
+            ))
         }
         Query::TranscriptReply => {
             let request = first?;

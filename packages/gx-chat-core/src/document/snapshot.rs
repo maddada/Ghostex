@@ -65,6 +65,10 @@ pub struct Document {
     /// True while this session runs in Native (Non-CLI) mode instead of an interactive Terminal CLI.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub non_cli_mode: bool,
+    /// This computer's gxserver turns quote pills into plain quotes for the agent, so Reply and
+    /// Add to Chat may put pills in the chat box (`composer/quote_pills.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quote_pills: bool,
     /// The session's Cloud Box is paused or stopped; sending a message wakes it
     /// (`session/cloud_box.rs`). The composer's placeholder already says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -125,9 +125,17 @@ pub fn is_quote_href(href: &str) -> bool {
 }
 
 /// What Add to Chat and Reply put in the chat box for `selection`: its pill, then a space for the
-/// words that follow it.
-pub fn quote_draft_text(selection: &str, message: Option<String>) -> String {
-    format!("{} ", Quote::new(selection, message).reference())
+/// words that follow it, when this computer's gxserver expands pills (`pills`,
+/// `SessionState::quote_pills`); otherwise the plain quote they put there before pills.
+///
+/// CDXC:SessionChat 2026-11-28 WHY:
+/// The chat core reaches phones over the air and the desktop opens chats on other computers, so a new chat often talks to an older gxserver, which would type the pill's raw link into the agent. gxserver says it expands pills with `quotePills` on its chat frames; until one does, Reply and Add to Chat keep the plain "> " quote.
+pub fn quote_draft_text(selection: &str, message: Option<String>, pills: bool) -> String {
+    if pills {
+        format!("{} ", Quote::new(selection, message).reference())
+    } else {
+        crate::composer::transcript_menu::transcript_quote(selection)
+    }
 }
 
 /// The text the agent receives: every quote pill replaced by its plain quote, with an empty line

@@ -234,6 +234,12 @@ impl SessionChatQueueSnapshot {
         );
         target.insert("claudeChrome".to_string(), json!(self.claude_chrome));
         target.insert("nonCliMode".to_string(), json!(self.non_cli_mode));
+        // This gxserver turns quote pills into plain quotes before the agent gets them
+        // (`quote_pills::expand_quote_pills` in session_chat_queue_runtime/send.rs and
+        // accounts/api_errors.rs), so the chat may put pills in the chat box. An older gxserver
+        // never writes it, and its chats keep plain quotes (CDXC:SessionChat 2026-11-28 WHY on
+        // gx-chat-core `quote_draft_text`).
+        target.insert("quotePills".to_string(), json!(true));
         target.insert(
             "switchToNativeQueued".to_string(),
             json!(self.switch_to_native_queued),

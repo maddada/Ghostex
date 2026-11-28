@@ -220,8 +220,8 @@ impl NativeChatView {
             "label":"Copy message","iconPath":"chat-actions/copy",
             "command":{"type":"copyText","text":markdown},
         })];
-        // Reply quotes the whole answer as a quote pill linked to it, as Reply on selected words
-        // does (CDXC:SessionChat 2026-11-28 in gx-chat-core composer/quote_pills.rs). It is off
+        // Reply quotes the whole answer as a quote pill linked to it (a plain quote when this
+        // computer's gxserver does not expand pills), as Reply on selected words does (CDXC:SessionChat 2026-11-28 in gx-chat-core composer/quote_pills.rs). It is off
         // while a question hides the chat box, as that Reply is.
         let question_active = self.snapshot["questionCard"]["visible"] == true
             && self.snapshot["prompt"]["kind"] == "question";
@@ -233,6 +233,7 @@ impl NativeChatView {
                     "quote":ghostex_gx_chat_core::composer::quote_pills::quote_draft_text(
                         &markdown,
                         Some(id.clone()),
+                        self.snapshot["quotePills"] == true,
                     ),
                 },
             }));
