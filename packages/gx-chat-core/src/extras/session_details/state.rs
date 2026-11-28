@@ -25,7 +25,9 @@ pub struct SessionDetailsState {
     pub stopping: Vec<String>,
     /// In-flight request for "Stop background work" (all running background work).
     pub stop_all_request: Option<u64>,
-    /// Whether "Stop background work" is waiting for the background tasks to leave the list.
+    /// Whether "Stop background work" is waiting: for gxserver's answer, then for the stopped
+    /// commands to leave the list. It always ends: on a refusal, on an answer that names a command
+    /// still running, when the list empties, or when `STOP_BACKGROUND_WORK_TIMEOUT` fires.
     pub stopping_all: bool,
     /// The user's own folds, remembered across restarts: the ids of sections they folded, and
     /// `<id>:open` for a section folded by default ([`FOLDED_BY_DEFAULT`]) that they unfolded. The

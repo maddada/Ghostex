@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::effect::Effect;
 use crate::extras::session_details::state::{collapsed_key, read_collapsed};
-use crate::extras::session_details::SESSION_DETAILS_POLL;
+use crate::extras::session_details::{SESSION_DETAILS_POLL, STOP_BACKGROUND_WORK_TIMEOUT};
 use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
@@ -15,6 +15,12 @@ use crate::wire::{ChatRpcMethod, RpcOutcome};
 const POLL_MS: f64 = 10_000.0;
 /// How soon it reads again while Claude's breakdown is being counted.
 const COUNTING_POLL_MS: f64 = 2_500.0;
+/// How long "Stop background work" waits for gxserver's answer. gxserver answers once the commands
+/// are gone, a few seconds at most, so no answer by then is a lost one.
+pub const STOP_ALL_ANSWER_MS: f64 = 20_000.0;
+/// How long the row keeps saying Stopping after gxserver said every command ended, while the
+/// agent's own note of it has not taken them off the list yet.
+const STOP_ALL_LIST_MS: f64 = 8_000.0;
 /// Safety cap on consecutive progressive `afterRevision` follow-ups before falling back to polling.
 const MAX_PROGRESSIVE_FOLLOWUPS: u8 = 20;
 
@@ -125,21 +131,37 @@ pub fn settle_rpc(
         state.core.request_publish();
         return Some(match outcome {
             RpcOutcome::Ok { result } => {
-                if result.get("stoppedCount").and_then(Value::as_u64) == Some(0) {
-                    state.extras.session_details.stopping_all = false;
+                let count = |name: &str| result.get(name).and_then(Value::as_u64).unwrap_or(0);
+                let still_running = count("stillRunningCount");
+                let mut effects = Vec::new();
+                if still_running > 0 || count("stoppedCount") == 0 {
+                    // Nothing more is coming: the row is pressable again at once.
+                    end_stopping_all(state);
+                } else {
+                    // Every command ended; the row waits, for a short while, for the list to say so.
+                    state.core.timers.arm(
+                        STOP_BACKGROUND_WORK_TIMEOUT,
+                        context.now_ms,
+                        STOP_ALL_LIST_MS,
+                    );
+                }
+                if still_running > 0 {
+                    effects.push(Effect::Toast {
+                        level: "error".to_string(),
+                        message: still_running_message(still_running),
+                    });
                 }
                 if state.extras.session_details.visible
                     && state.extras.session_details.request.is_none()
                     && enabled(state)
                 {
                     state.extras.session_details.progressive_followups = 0;
-                    vec![read(state, false, None, next_request_id())]
-                } else {
-                    Vec::new()
+                    effects.push(read(state, false, None, next_request_id()));
                 }
+                effects
             }
             RpcOutcome::Err { message, .. } => {
-                state.extras.session_details.stopping_all = false;
+                end_stopping_all(state);
                 vec![Effect::Toast {
                     level: "error".to_string(),
                     message: if message.trim().is_empty() {
@@ -262,6 +284,36 @@ pub fn settle_collapsed(state: &mut ChatState, value: Option<&str>) {
     state.core.request_publish();
 }
 
+/// What the chat says when gxserver could not end every background command.
+fn still_running_message(count: u64) -> String {
+    if count == 1 {
+        "1 background command is still running. Try Stop background work again.".to_string()
+    } else {
+        format!("{count} background commands are still running. Try Stop background work again.")
+    }
+}
+
+/// "Stop background work" is over: the row reads Stop background work again.
+fn end_stopping_all(state: &mut ChatState) {
+    state.extras.session_details.stopping_all = false;
+    state.core.timers.cancel(STOP_BACKGROUND_WORK_TIMEOUT);
+}
+
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// Review of GitHub #824: the row said "Stopping background work…" and stayed disabled until the background list emptied, which never came when a command would not end or gxserver's answer was lost. gxserver now answers only once the commands are gone or could not be ended (server/src/session_details/background_stop.rs), so the answer ends the wait when it names one still running, and this timer ends it when no answer comes (`STOP_ALL_ANSWER_MS`) or the stopped commands are slow to leave the list (`STOP_ALL_LIST_MS`).
+pub fn settle_stop_all_timeout(state: &mut ChatState) {
+    if !state.core.timer_fired(STOP_BACKGROUND_WORK_TIMEOUT) {
+        return;
+    }
+    let details = &mut state.extras.session_details;
+    if details.stopping_all {
+        // A late answer to the request is dropped with it.
+        details.stop_all_request = None;
+        details.stopping_all = false;
+        state.core.request_publish();
+    }
+}
+
 /// Background commands asked to stop leave the list once they are no longer running.
 pub fn prune_stopping(state: &mut ChatState) {
     let has_background = state
@@ -274,7 +326,7 @@ pub fn prune_stopping(state: &mut ChatState) {
         && state.extras.session_details.stop_all_request.is_none()
         && !has_background
     {
-        state.extras.session_details.stopping_all = false;
+        end_stopping_all(state);
     }
     if state.extras.session_details.stopping.is_empty() {
         return;

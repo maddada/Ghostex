@@ -14,7 +14,8 @@ use crate::action::{ActionKind, UserAction};
 use crate::effect::{Effect, OpenTarget};
 use crate::extras::session_details::settle;
 use crate::extras::session_details::state::{collapsed_key, toggle_collapsed};
-use crate::state::ChatState;
+use crate::extras::session_details::STOP_BACKGROUND_WORK_TIMEOUT;
+use crate::state::{ChatContext, ChatState};
 use crate::wire::ChatRpcMethod;
 
 fn text<'a>(action: &'a UserAction, name: &str) -> &'a str {
@@ -36,6 +37,7 @@ fn toggle(list: &mut Vec<String>, id: &str) {
 pub fn handle(
     state: &mut ChatState,
     action: &UserAction,
+    context: &ChatContext,
     mut next_request_id: impl FnMut() -> u64,
 ) -> Vec<Effect> {
     match action.kind {
@@ -107,6 +109,11 @@ pub fn handle(
             details.stopping_all = true;
             let request_id = next_request_id();
             details.stop_all_request = Some(request_id);
+            state.core.timers.arm(
+                STOP_BACKGROUND_WORK_TIMEOUT,
+                context.now_ms,
+                settle::STOP_ALL_ANSWER_MS,
+            );
             state.core.request_publish();
             vec![Effect::SendRpc {
                 request_id,
