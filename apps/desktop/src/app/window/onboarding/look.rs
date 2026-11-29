@@ -203,10 +203,18 @@ impl GpuiOnboardingWindow {
         } else {
             self.settings.window_art_light.as_str()
         };
-        if let Some(art_theme) = themes
-            .iter()
-            .find(|theme| theme.kind == "art" && theme.id == art)
-        {
+        // An art theme's artwork is the one its Art background names (Polar Night's is
+        // `polar-floe`; Default keeps `polar-night`).
+        let art_key = if dark { "windowArt" } else { "windowArtLight" };
+        if let Some(art_theme) = themes.iter().find(|theme| {
+            theme.kind == "art"
+                && theme.dark == dark
+                && theme
+                    .background_patch("art")
+                    .get(art_key)
+                    .and_then(Value::as_str)
+                    == Some(art)
+        }) {
             return Some(art_theme.id.clone());
         }
         let custom_tint = if dark {
@@ -283,20 +291,9 @@ impl GpuiOnboardingWindow {
         let Some(theme) = gallery_themes().into_iter().find(|theme| theme.id == id) else {
             return;
         };
-        let mut changes = theme.changes.clone();
-        let partner = theme.kind == "preset" && (!theme.dark || !self.look.picked_light);
-        if partner {
-            changes.extend(theme.partner_changes.clone());
-        }
-        if let Some(background) = &theme.default_background {
-            changes.extend(theme.background_patch(background, partner));
-        }
-        if theme.kind == "preset" {
-            if theme.dark {
-                self.look.picked_dark = true;
-            } else {
-                self.look.picked_light = true;
-            }
+        let mut changes = theme.apply_changes();
+        if !theme.dark {
+            self.look.picked_light = true;
         } else if !self.look_is_dark() {
             changes.insert("sidebarTheme".into(), json!("dark-2"));
         }

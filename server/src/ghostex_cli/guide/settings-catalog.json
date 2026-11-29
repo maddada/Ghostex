@@ -4111,8 +4111,12 @@
           "value": "moonwater"
         },
         {
-          "label": "Polar Night",
+          "label": "Aurora Fjord",
           "value": "polar-night"
+        },
+        {
+          "label": "Polar Night",
+          "value": "polar-floe"
         },
         {
           "label": "Glasshouse",
@@ -4155,83 +4159,23 @@
           "value": "orchid-dusk"
         },
         {
-          "label": "Catppuccin Mocha",
-          "value": "mocha"
+          "label": "Morning Tide",
+          "value": "morning-tide"
         },
         {
-          "label": "Catppuccin Macchiato",
-          "value": "macchiato"
+          "label": "Sage Hill",
+          "value": "sage-hill"
         },
         {
-          "label": "Catppuccin Frappé",
-          "value": "frappe"
+          "label": "Lilac Hour",
+          "value": "lilac-hour"
         },
         {
-          "label": "Catppuccin Latte",
-          "value": "latte"
+          "label": "Rice Paper",
+          "value": "rice-paper"
         },
         {
-          "label": "Dracula",
-          "value": "dracula"
-        },
-        {
-          "label": "Alucard",
-          "value": "alucard"
-        },
-        {
-          "label": "Solarized Dark",
-          "value": "sol-dark"
-        },
-        {
-          "label": "Solarized Light",
-          "value": "sol-light"
-        },
-        {
-          "label": "Tokyo Night",
-          "value": "tn-night"
-        },
-        {
-          "label": "Tokyo Night Storm",
-          "value": "tn-storm"
-        },
-        {
-          "label": "Tokyo Night Moon",
-          "value": "tn-moon"
-        },
-        {
-          "label": "Tokyo Night Day",
-          "value": "tn-day"
-        },
-        {
-          "label": "Nord",
-          "value": "nord"
-        },
-        {
-          "label": "Kanagawa Wave",
-          "value": "kg-wave"
-        },
-        {
-          "label": "Kanagawa Dragon",
-          "value": "kg-dragon"
-        },
-        {
-          "label": "Kanagawa Lotus",
-          "value": "kg-lotus"
-        },
-        {
-          "label": "Everforest Dark",
-          "value": "ef-dark"
-        },
-        {
-          "label": "Everforest Light",
-          "value": "ef-light"
-        },
-        {
-          "label": "Gruvbox Material Dark",
-          "value": "gm-dark"
-        },
-        {
-          "label": "Gruvbox Material Light",
+          "label": "Hillside Farm",
           "value": "gm-light"
         },
         {
@@ -4263,8 +4207,12 @@
           "value": "moonwater"
         },
         {
-          "label": "Polar Night",
+          "label": "Aurora Fjord",
           "value": "polar-night"
+        },
+        {
+          "label": "Polar Night",
+          "value": "polar-floe"
         },
         {
           "label": "Glasshouse",
@@ -4307,83 +4255,23 @@
           "value": "orchid-dusk"
         },
         {
-          "label": "Catppuccin Mocha",
-          "value": "mocha"
+          "label": "Morning Tide",
+          "value": "morning-tide"
         },
         {
-          "label": "Catppuccin Macchiato",
-          "value": "macchiato"
+          "label": "Sage Hill",
+          "value": "sage-hill"
         },
         {
-          "label": "Catppuccin Frappé",
-          "value": "frappe"
+          "label": "Lilac Hour",
+          "value": "lilac-hour"
         },
         {
-          "label": "Catppuccin Latte",
-          "value": "latte"
+          "label": "Rice Paper",
+          "value": "rice-paper"
         },
         {
-          "label": "Dracula",
-          "value": "dracula"
-        },
-        {
-          "label": "Alucard",
-          "value": "alucard"
-        },
-        {
-          "label": "Solarized Dark",
-          "value": "sol-dark"
-        },
-        {
-          "label": "Solarized Light",
-          "value": "sol-light"
-        },
-        {
-          "label": "Tokyo Night",
-          "value": "tn-night"
-        },
-        {
-          "label": "Tokyo Night Storm",
-          "value": "tn-storm"
-        },
-        {
-          "label": "Tokyo Night Moon",
-          "value": "tn-moon"
-        },
-        {
-          "label": "Tokyo Night Day",
-          "value": "tn-day"
-        },
-        {
-          "label": "Nord",
-          "value": "nord"
-        },
-        {
-          "label": "Kanagawa Wave",
-          "value": "kg-wave"
-        },
-        {
-          "label": "Kanagawa Dragon",
-          "value": "kg-dragon"
-        },
-        {
-          "label": "Kanagawa Lotus",
-          "value": "kg-lotus"
-        },
-        {
-          "label": "Everforest Dark",
-          "value": "ef-dark"
-        },
-        {
-          "label": "Everforest Light",
-          "value": "ef-light"
-        },
-        {
-          "label": "Gruvbox Material Dark",
-          "value": "gm-dark"
-        },
-        {
-          "label": "Gruvbox Material Light",
+          "label": "Hillside Farm",
           "value": "gm-light"
         },
         {

@@ -81,6 +81,7 @@ fn hook_message(id: String, role: ChatRole, blocks: Vec<ChatBlock>, timestamp: i
         message_number: None,
         message_ref: None,
         held_notes: None,
+        compaction: None,
     }
 }
 

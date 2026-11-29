@@ -8,7 +8,7 @@
 
 use super::state::NativeChatView;
 use base64::Engine as _;
-use gpui::{Context, Window};
+use gpui::{Context, EntityInputHandler as _, Focusable as _, Window};
 use serde_json::json;
 
 /// What a background save or import hands back: the session machine's paths, the pictures the
@@ -29,6 +29,19 @@ pub(super) enum Upload {
     Picture(gpui::Image),
     /// A dropped or picked file, copied onto the session's machine.
     File(String),
+    /// A text paste too long for the chat box, saved as a text file (long_paste.rs), and
+    /// whether the text looks like it holds a key or token (secret_send_warning.rs).
+    Text { text: String, secret_like: bool },
+}
+
+impl Upload {
+    /// What the error card calls it when it fails.
+    fn noun(&self) -> &'static str {
+        match self {
+            Self::Picture(_) => "picture",
+            Self::File(_) | Self::Text { .. } => "file",
+        }
+    }
 }
 
 /// A picture or file whose upload failed twice: it stays in the chat box until Send uploads it
@@ -43,8 +56,151 @@ pub(super) struct FailedUpload {
     pub(super) replacing: Option<String>,
 }
 
-/// The error card's words when a message's picture failed to upload twice: Send uploads it again.
-fn picture_failed_message(reason: &str) -> String {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingTextHistory {
+    Undo,
+    Redo,
+}
+
+struct RemovedFailedUpload {
+    index: usize,
+    failed: FailedUpload,
+    text_trail: Vec<String>,
+}
+
+struct RestoredFailedUpload {
+    key: u64,
+    text_trail: Vec<String>,
+}
+
+/// Undo and redo stack for failed-upload tiles dropped with their `x` button, interleaved in exact
+/// edit order with the composer `TextareaState`'s text undo history.
+#[derive(Default)]
+pub(super) struct FailedUploadUndo {
+    undo: Vec<RemovedFailedUpload>,
+    redo: Vec<RestoredFailedUpload>,
+    pending_text: Option<PendingTextHistory>,
+    pending_generation: u64,
+}
+
+impl FailedUploadUndo {
+    pub(super) fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.pending_text = None;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.undo.is_empty() && self.redo.is_empty()
+    }
+
+    fn record_removed(&mut self, index: usize, failed: FailedUpload) {
+        self.redo.clear();
+        self.pending_text = None;
+        self.undo.push(RemovedFailedUpload {
+            index,
+            failed,
+            text_trail: Vec::new(),
+        });
+    }
+
+    pub(super) fn note_text_edit(&mut self, after: &str) {
+        self.redo.clear();
+        self.pending_text = None;
+        if let Some(top) = self.undo.last_mut() {
+            top.text_trail.push(after.to_owned());
+        }
+    }
+
+    pub(super) fn note_input_change(&mut self, before: &str, after: &str) {
+        match self.pending_text.take() {
+            Some(PendingTextHistory::Undo) => {
+                if let Some(top) = self.undo.last_mut()
+                    && !top.text_trail.is_empty()
+                {
+                    top.text_trail.pop();
+                    while top.text_trail.last().is_some_and(|text| text != after) {
+                        top.text_trail.pop();
+                    }
+                }
+                if let Some(top) = self.redo.last_mut() {
+                    top.text_trail.push(before.to_owned());
+                }
+            }
+            Some(PendingTextHistory::Redo) => {
+                if let Some(top) = self.redo.last_mut()
+                    && !top.text_trail.is_empty()
+                {
+                    while top.text_trail.last().is_some_and(|text| text != after) {
+                        top.text_trail.pop();
+                    }
+                    if top.text_trail.last().is_some_and(|text| text == after) {
+                        top.text_trail.pop();
+                    }
+                }
+                if let Some(top) = self.undo.last_mut() {
+                    top.text_trail.push(after.to_owned());
+                }
+            }
+            None => self.note_text_edit(after),
+        }
+    }
+
+    fn pop_undo_if_top(&mut self) -> Option<RemovedFailedUpload> {
+        if self
+            .undo
+            .last()
+            .is_some_and(|top| top.text_trail.is_empty())
+        {
+            self.undo.pop()
+        } else {
+            None
+        }
+    }
+
+    fn push_redo(&mut self, key: u64) {
+        self.redo.push(RestoredFailedUpload {
+            key,
+            text_trail: Vec::new(),
+        });
+    }
+
+    fn pop_redo_if_top(&mut self) -> Option<RestoredFailedUpload> {
+        if self
+            .redo
+            .last()
+            .is_some_and(|top| top.text_trail.is_empty())
+        {
+            self.redo.pop()
+        } else {
+            None
+        }
+    }
+
+    fn push_undo_from_redo(&mut self, index: usize, failed: FailedUpload) {
+        self.undo.push(RemovedFailedUpload {
+            index,
+            failed,
+            text_trail: Vec::new(),
+        });
+    }
+
+    fn mark_pending_text(&mut self, direction: PendingTextHistory) -> u64 {
+        self.pending_generation = self.pending_generation.wrapping_add(1);
+        self.pending_text = Some(direction);
+        self.pending_generation
+    }
+
+    fn clear_pending_if(&mut self, generation: u64) {
+        if self.pending_generation == generation {
+            self.pending_text = None;
+        }
+    }
+}
+
+/// The error card's words when a message's picture or file (`noun`) failed to upload twice: Send
+/// uploads it again.
+fn upload_failed_message(noun: &str, reason: &str) -> String {
     let reason = reason.trim().trim_end_matches(['.', ' ']);
     let why = if reason.is_empty() {
         String::new()
@@ -52,7 +208,7 @@ fn picture_failed_message(reason: &str) -> String {
         format!(" ({reason})")
     };
     format!(
-        "The picture couldn't be uploaded{why}. It is still in the chat box: press Send to try again."
+        "The {noun} couldn't be uploaded{why}. It is still in the chat box: press Send to try again."
     )
 }
 
@@ -67,6 +223,27 @@ struct UploadTarget {
 /// One try at saving a picture or copying a file onto the session's machine.
 async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
     let image = match upload {
+        Upload::Text { text, .. } => {
+            let saved = super::long_paste::save_pasted_text(
+                config.remote.clone(),
+                &config.project_id,
+                &config.session_id,
+                text,
+            )
+            .await;
+            return match saved {
+                Ok(path) => Attached {
+                    paths: vec![path],
+                    pictures: Vec::new(),
+                    error: None,
+                },
+                Err(error) => Attached {
+                    paths: Vec::new(),
+                    pictures: Vec::new(),
+                    error: Some(error),
+                },
+            };
+        }
         Upload::File(path) => {
             let external_paths = vec![path.clone()];
             let params = json!({"paths":external_paths,"projectId":config.project_id,"sessionId":config.session_id});
@@ -244,6 +421,15 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         let paste = self.paste_tiles.started();
+        if matches!(
+            upload,
+            Upload::Text {
+                secret_like: true,
+                ..
+            }
+        ) {
+            self.secret_pastes.push((paste, None));
+        }
         cx.notify();
         // The core's own count (the collapse gate, the phone's spinner) follows in its own turn,
         // and a send made before this lands takes it by this id.
@@ -277,15 +463,145 @@ impl NativeChatView {
     /// Send: the pictures and files whose upload failed go up again, and the send takes them
     /// along as it takes any upload still on its way (Q3274 A).
     pub(super) fn retry_failed_uploads(&mut self, cx: &mut Context<Self>) {
+        self.failed_upload_undo.clear();
         for failed in std::mem::take(&mut self.failed_uploads) {
             self.start_upload(failed.upload, failed.replacing, cx);
         }
     }
 
-    /// A failed tile's remove button: it leaves the chat box.
-    pub(super) fn drop_failed_upload(&mut self, key: u64, cx: &mut Context<Self>) {
-        self.failed_uploads.retain(|failed| failed.key != key);
+    /// Break `TextareaState` typing coalescing so text edits before and after a failed-upload tile
+    /// removal stay separate undo steps.
+    fn break_composer_undo_coalescing(
+        input: &gpui::Entity<gpui_component::input::TextareaState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        input.update(cx, |input, cx| {
+            let selected = input.selected_range();
+            let reversed = input.is_selection_reversed();
+            let at = input
+                .value()
+                .get(..selected.start)
+                .map(|prefix| prefix.encode_utf16().count())
+                .unwrap_or(0);
+            input.replace_text_in_range(Some(at..at), "", window, cx);
+            input.set_selected_range_with_direction(selected, reversed, cx);
+        });
+    }
+
+    /// A failed tile's remove button: it leaves the chat box, kept as one undo step so Cmd+Z /
+    /// Ctrl+Z puts it back in the same place.
+    pub(super) fn drop_failed_upload(
+        &mut self,
+        key: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .failed_uploads
+            .iter()
+            .position(|failed| failed.key == key)
+        else {
+            return;
+        };
+        let failed = self.failed_uploads.remove(index);
+        self.failed_upload_undo.record_removed(index, failed);
+        if let Some(input) = self.input.clone() {
+            Self::break_composer_undo_coalescing(&input, window, cx);
+            if !input.read(cx).focus_handle(cx).is_focused(window) {
+                self.focus_requested = true;
+            }
+        }
+        self.notify_composer(cx);
         cx.notify();
+    }
+
+    /// Cmd+Z / Ctrl+Z while the composer has focus: restores a removed failed-upload tile when
+    /// that removal is the latest undoable action, otherwise lets the text field undo normally.
+    pub(super) fn composer_undo(
+        &mut self,
+        _: &gpui_component::input::Undo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(input) = self
+            .input
+            .clone()
+            .filter(|input| input.read(cx).focus_handle(cx).is_focused(window))
+        else {
+            cx.propagate();
+            return;
+        };
+        if let Some(removed) = self.failed_upload_undo.pop_undo_if_top() {
+            cx.stop_propagation();
+            let key = removed.failed.key;
+            let at = removed.index.min(self.failed_uploads.len());
+            self.failed_uploads.insert(at, removed.failed);
+            self.failed_upload_undo.push_redo(key);
+            Self::break_composer_undo_coalescing(&input, window, cx);
+            self.expand_composer(true, cx);
+            self.notify_composer(cx);
+            cx.notify();
+            return;
+        }
+        if !self.failed_upload_undo.is_empty() {
+            let generation = self
+                .failed_upload_undo
+                .mark_pending_text(PendingTextHistory::Undo);
+            let chat = cx.weak_entity();
+            window.defer(cx, move |_, cx| {
+                let _ = chat.update(cx, |chat, _| {
+                    chat.failed_upload_undo.clear_pending_if(generation);
+                });
+            });
+        }
+        cx.propagate();
+    }
+
+    /// Cmd+Shift+Z / Ctrl+Shift+Z / Ctrl+Y while the composer has focus: re-removes a restored
+    /// failed-upload tile when that step is next on the redo timeline, otherwise forwards to the
+    /// text field.
+    pub(super) fn composer_redo(
+        &mut self,
+        _: &gpui_component::input::Redo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(input) = self
+            .input
+            .clone()
+            .filter(|input| input.read(cx).focus_handle(cx).is_focused(window))
+        else {
+            cx.propagate();
+            return;
+        };
+        while let Some(restored) = self.failed_upload_undo.pop_redo_if_top() {
+            if let Some(index) = self
+                .failed_uploads
+                .iter()
+                .position(|failed| failed.key == restored.key)
+            {
+                cx.stop_propagation();
+                let failed = self.failed_uploads.remove(index);
+                self.failed_upload_undo.push_undo_from_redo(index, failed);
+                Self::break_composer_undo_coalescing(&input, window, cx);
+                self.notify_composer(cx);
+                cx.notify();
+                return;
+            }
+        }
+        if !self.failed_upload_undo.is_empty() {
+            let generation = self
+                .failed_upload_undo
+                .mark_pending_text(PendingTextHistory::Redo);
+            let chat = cx.weak_entity();
+            window.defer(cx, move |_, cx| {
+                let _ = chat.update(cx, |chat, _| {
+                    chat.failed_upload_undo.clear_pending_if(generation);
+                });
+            });
+        }
+        cx.propagate();
     }
 
     fn finish_composer_attach(
@@ -309,19 +625,21 @@ impl NativeChatView {
         for (path, picture) in pictures {
             self.seed_chat_image(&path, picture, cx);
         }
+        if let Upload::Text {
+            secret_like: true, ..
+        } = &upload
+        {
+            self.secret_paste_landed(paste, paths.first().filter(|_| !sent).cloned());
+        }
         let replaced = match (&replacing, paths.as_slice()) {
             (Some(old), [new]) if !sent => self.replace_composer_picture(old, new, cx),
             _ => false,
         };
-        if !paths.is_empty() && !sent && !replaced {
-            let selection = self
-                .input
-                .as_ref()
-                .map(|input| input.read(cx).selected_range())
-                .unwrap_or(self.draft.len()..self.draft.len());
-            let clamp = |offset: usize| offset.min(self.draft.len());
-            let start = self.draft[..clamp(selection.start)].encode_utf16().count();
-            let end = self.draft[..clamp(selection.end)].encode_utf16().count();
+        if let (Upload::Text { text, .. }, [path], false) = (&upload, paths.as_slice(), sent) {
+            let selection = self.upload_selection(cx);
+            self.insert_long_paste(path, text.clone(), selection, cx);
+        } else if !paths.is_empty() && !sent && !replaced {
+            let (start, end) = self.upload_selection(cx);
             let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
             let edit = ghostex_gx_chat_core::composer::references::insert_path_references(
                 &self.draft,
@@ -346,13 +664,14 @@ impl NativeChatView {
         // Failed twice: it stays in the chat box, marked failed, and its own words say so; a
         // message that waited for it comes back to the box with the error card (attaching.rs).
         let error = error.map(|reason| {
+            let noun = upload.noun();
             self.failed_uploads.push(FailedUpload {
                 key: paste,
                 upload,
                 error: reason.clone(),
                 replacing: replacing.clone(),
             });
-            picture_failed_message(&reason)
+            upload_failed_message(noun, &reason)
         });
         let error = if sent { error } else { None };
         // The core counts the upload down. The chat box's references are already in; a sent
@@ -397,6 +716,19 @@ impl NativeChatView {
         let next = format!("{before}{replacement}{after}");
         self.replace_draft(&next, false, false, cx);
         true
+    }
+
+    /// The chat box's selection, in UTF-16 offsets into the draft: where an upload's references go.
+    fn upload_selection(&self, cx: &Context<Self>) -> (usize, usize) {
+        let selection = self
+            .input
+            .as_ref()
+            .map(|input| input.read(cx).selected_range())
+            .unwrap_or(self.draft.len()..self.draft.len());
+        let clamp = |offset: usize| offset.min(self.draft.len());
+        let start = self.draft[..clamp(selection.start)].encode_utf16().count();
+        let end = self.draft[..clamp(selection.end)].encode_utf16().count();
+        (start, end)
     }
 
     /// A send from the chat box while a paste's clipboard is still being read: kept, with nothing
@@ -485,7 +817,7 @@ pub(super) fn local_pictures(
 
 #[cfg(test)]
 mod tests {
-    use super::{UPLOAD_FAILED_WORDS, picture_failed_message};
+    use super::{UPLOAD_FAILED_WORDS, upload_failed_message};
 
     #[test]
     fn a_failed_picture_says_send_tries_again_never_tap_to_retry() {
@@ -494,10 +826,14 @@ mod tests {
             "Couldn't upload. Press Send to try again."
         );
         assert_eq!(
-            picture_failed_message("Connection reset."),
+            upload_failed_message("picture", "Connection reset."),
             "The picture couldn't be uploaded (Connection reset). It is still in the chat box: press Send to try again."
         );
-        assert!(!picture_failed_message("").contains("()"));
-        assert!(!picture_failed_message("x").to_lowercase().contains("tap"));
+        assert!(!upload_failed_message("picture", "").contains("()"));
+        assert!(
+            !upload_failed_message("picture", "x")
+                .to_lowercase()
+                .contains("tap")
+        );
     }
 }

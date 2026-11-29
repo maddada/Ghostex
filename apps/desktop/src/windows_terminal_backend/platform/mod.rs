@@ -12,9 +12,11 @@ use super::{
 mod backend;
 mod packaged_install;
 mod settings_mirror;
+mod test_home;
 mod wsl;
 
 pub(super) use backend::*;
 use packaged_install::*;
 pub(super) use settings_mirror::*;
+use test_home::*;
 pub(super) use wsl::*;

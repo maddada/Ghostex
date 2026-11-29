@@ -13,7 +13,7 @@
 //! (system reminders, hook plumbing) stay hidden.
 
 use crate::state::ChatRow;
-use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource};
+use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource, CompactionInfo};
 use serde_json::{json, Map, Value};
 
 use crate::transcript::agent_message::parse_cross_session_message;
@@ -525,6 +525,40 @@ pub fn fold_model_effort_pairs(messages: &[ChatRow]) -> Vec<ChatRow> {
     folded
 }
 
+/// Claude Code writes a `compact_boundary` system row carrying `compactMetadata` token counts
+/// before its `/compact` `<local-command-stdout>` row or its "Compacted while idle…" notice.
+/// Folding the boundary into the immediately following companion row keeps one compaction row
+/// while carrying the token counts onto it.
+pub fn fold_compaction_pairs(messages: &[ChatRow]) -> Vec<ChatRow> {
+    let mut folded: Vec<ChatRow> = Vec::with_capacity(messages.len());
+    for message in messages {
+        let text = js_trim(&joined_text(&message.blocks)).to_string();
+        let is_companion = (message.role == ChatRole::User
+            && harness_injected_turn_label(&text).as_deref() == Some("Local command output")
+            && is_compaction_command_output(&text))
+            || (message.role == ChatRole::System
+                && message.source == ChatSource::Transcript
+                && text.starts_with(IDLE_COMPACTION_PREFIX));
+        let previous_is_bare_compaction = is_companion
+            && folded.last().is_some_and(|previous| {
+                previous.role == ChatRole::System
+                    && previous.source == ChatSource::Transcript
+                    && js_trim(&joined_text(&previous.blocks)) == CONTEXT_COMPACTED_LABEL
+            });
+        if previous_is_bare_compaction {
+            let boundary = folded.pop().expect("checked last");
+            let mut merged = message.clone();
+            if merged.compaction.is_none() && boundary.compaction.is_some() {
+                std::sync::Arc::make_mut(&mut merged).compaction = boundary.compaction.clone();
+            }
+            folded.push(merged);
+        } else {
+            folded.push(message.clone());
+        }
+    }
+    folded
+}
+
 /// `^set effort level to\s+`?([^\s`]+)`?` case-insensitively.
 fn effort_set_by_command_output(text: &str) -> Option<String> {
     const HEAD: &str = "set effort level to";
@@ -719,13 +753,35 @@ fn harness_injected_turn_label(text: &str) -> Option<String> {
 /// expired · turn off with "idleCompaction": false in settings.json").
 const IDLE_COMPACTION_PREFIX: &str = "Compacted while idle";
 
+/// Human-readable token count summary for a compaction row when the agent recorded counts
+/// ("180k to 40k tokens", "from 180k tokens", or "to 40k tokens").
+fn compaction_tokens_detail(compaction: Option<&CompactionInfo>) -> Option<String> {
+    let compaction = compaction?;
+    let before = compaction.tokens_before.filter(|&count| count > 0);
+    let after = compaction.tokens_after.filter(|&count| count > 0);
+    let format =
+        |count: u64| crate::menus::context::usage::format_context_tokens(Some(count as f64));
+    match (before, after) {
+        (Some(before), Some(after)) => {
+            Some(format!("{} to {} tokens", format(before), format(after)))
+        }
+        (Some(before), None) => Some(format!("from {} tokens", format(before))),
+        (None, Some(after)) => Some(format!("to {} tokens", format(after))),
+        (None, None) => None,
+    }
+}
+
 /// Also Claude's idle compaction notice, which gxserver keeps as a system row
-/// (`claude_idle_compaction_notice`).
+/// (`claude_idle_compaction_notice`), and Pi/OMP's `compaction` entries that carry token counts.
 fn is_context_compaction_record(message: &ChatMessage, text: &str) -> bool {
-    message.role == ChatRole::System
-        && message.source == ChatSource::Transcript
-        && (js_trim(text) == CONTEXT_COMPACTED_LABEL
-            || js_trim(text).starts_with(IDLE_COMPACTION_PREFIX))
+    if message.role != ChatRole::System || message.source != ChatSource::Transcript {
+        return false;
+    }
+    let trimmed = js_trim(text);
+    if trimmed == CONTEXT_COMPACTED_LABEL || trimmed.starts_with(IDLE_COMPACTION_PREFIX) {
+        return true;
+    }
+    message.compaction.is_some() && harness_injected_turn_label(trimmed).as_deref() != Some("")
 }
 
 /// Claude's idle compaction: the "Context compacted" row, and under it a neutral line saying why
@@ -735,14 +791,19 @@ fn is_context_compaction_record(message: &ChatMessage, text: &str) -> bool {
 /// Claude's own notice ends "turn off with "idleCompaction": false in settings.json", but Ghostex
 /// has its own switch for it, which it hands to each launch and which wins over settings.json
 /// (server/src/agents/claude_idle_compaction.rs); the note points at that switch instead.
-fn idle_compaction_note(label: &str) -> Value {
+fn idle_compaction_note(label: &str, detail: Option<String>) -> Value {
+    let first = status_row_value(&StatusRow {
+        label: label.to_string(),
+        tone: "ok",
+        detail,
+    });
     json!({
         "kind": "status",
         "subject": "compaction",
         "label": label,
         "text": "",
         "statuses": [
-            { "label": label, "tone": "ok" },
+            first,
             {
                 "label": "Compacted while idle, before the prompt cache expired. Turn off in Settings > Agents > Claude Code.",
                 "tone": "neutral",
@@ -1135,7 +1196,43 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
     }
 
     if kind == "status" && raw_text.starts_with(IDLE_COMPACTION_PREFIX) {
-        return idle_compaction_note(&label);
+        return idle_compaction_note(&label, compaction_tokens_detail(message.compaction.as_ref()));
+    }
+
+    if kind == "status"
+        && status_subject(&label) == "compaction"
+        && label != NOTHING_TO_COMPRESS_LABEL
+    {
+        let detail = compaction_tokens_detail(message.compaction.as_ref());
+        let expandable = message.role == ChatRole::System
+            && message.source == ChatSource::Transcript
+            && message.compaction.is_some()
+            && !raw_text.is_empty()
+            && raw_text != CONTEXT_COMPACTED_LABEL
+            && !raw_text.starts_with(IDLE_COMPACTION_PREFIX);
+        if detail.is_some() || expandable {
+            let row = StatusRow {
+                label: label.clone(),
+                tone: tone.unwrap_or("ok"),
+                detail,
+            };
+            let mut out = Map::new();
+            out.insert("kind".to_string(), "status".into());
+            out.insert("subject".to_string(), "compaction".into());
+            out.insert("label".to_string(), label.into());
+            out.insert(
+                "text".to_string(),
+                if expandable { text } else { String::new() }.into(),
+            );
+            out.insert(
+                "statuses".to_string(),
+                Value::Array(vec![status_row_value(&row)]),
+            );
+            if expandable {
+                out.insert("expandable".to_string(), Value::Bool(true));
+            }
+            return Value::Object(out);
+        }
     }
 
     // Short harness turns read as prose; the body without its markup IS the sentence, so the inline

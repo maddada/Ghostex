@@ -353,7 +353,9 @@ pub(crate) fn get_provider_restart_startup_for_session(
         // never sees, so the hub check every resume makes is made here too: a draft On a hub that
         // gained a Google login since it was created prints why instead of starting on that hub.
         let paths = crate::paths::get_gxserver_paths(None);
-        if let Some(reason) = crate::accounts::hub::session_hub_refusal(&paths, session) {
+        if let Some(reason) =
+            crate::accounts::test_server_home::session_start_refusal(&paths, session)
+        {
             let plan = crate::agents::hub_refused_resume_plan(
                 session
                     .get("agentId")
