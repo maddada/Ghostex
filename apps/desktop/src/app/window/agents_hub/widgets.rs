@@ -178,6 +178,7 @@ pub(crate) fn agent_logo_color(icon: &str, hp: &HubPalette) -> Rgba {
         "hermes-agent" => 0xf3c46b,
         "kimi" => 0x7b6cf6,
         "kiro" => 0xa6e3ff,
+        "muse" => 0x0082fb,
         "omp" => 0xa663ed,
         "openclaude" => 0xf0a68a,
         "opencode" => 0x6d96c0,
@@ -196,7 +197,7 @@ pub(crate) fn agent_logo_color(icon: &str, hp: &HubPalette) -> Rgba {
     rgb(brand)
 }
 
-const AGENT_ICONS: [&str; 26] = [
+const AGENT_ICONS: [&str; 27] = [
     "amp-cli",
     "antigravity-cli",
     "browser",
@@ -216,6 +217,7 @@ const AGENT_ICONS: [&str; 26] = [
     "mastra",
     "kimi",
     "kiro",
+    "muse",
     "omp",
     "openclaude",
     "opencode",

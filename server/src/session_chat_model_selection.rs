@@ -275,6 +275,7 @@ pub(crate) fn validate_selection(
             | "omp"
             | "empryo"
             | "dsh"
+            | "muse"
     ) || !token(model)
         || (!effort.is_empty() && !token(effort))
     {

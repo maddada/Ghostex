@@ -134,8 +134,12 @@ impl SessionChatOptionDetector {
         // CDXC:SessionChat 2026-08-26: same two-door gate the
         // funnel itself uses, restated here so an agent with only a composer
         // signature is not turned away before the cache is even consulted.
+        // CDXC:AgentProviders 2026-11-29 WHY: a Native session reports its model, mode and
+        // activity through its channel (the funnel's first branch), so an agent that only runs
+        // Native, with no terminal screen to read (Muse Code), is let through by its channel.
         if crate::session_chat_options::session_chat_option_agent(agent).is_none()
             && !crate::session_chat_composer::has_session_chat_composer_signature(agent)
+            && crate::acp::channel::channel_state(project_id, session_id).is_none()
         {
             return crate::session_chat_options::SessionChatTerminalDetection::default();
         }

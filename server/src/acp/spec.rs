@@ -151,6 +151,20 @@ const OMP_SPEC: AcpAgentSpec = AcpAgentSpec {
     supports_mid_turn_prompt: true,
 };
 
+const MUSE_SPEC: AcpAgentSpec = AcpAgentSpec {
+    family: "muse",
+    display_name: "Muse Code",
+    // Native Muse Session Protocol (MSP, JSON-RPC 2.0) over stdio (`driver_muse`).
+    acp_argv: &["muse", "serve"],
+    default_cli_bin: "muse",
+    // `muse resume <session id>` reopens a conversation in Muse Code's own terminal UI.
+    cli_resume_flag: "resume",
+    // Skips Muse Code's approval prompts but keeps its sandbox (`--yolo` would drop both).
+    cli_accept_all_flag: Some("--disable-approval"),
+    // MSP joins a message sent mid-turn to the running turn (`ifBusy: "steer"`).
+    supports_mid_turn_prompt: true,
+};
+
 pub fn spec_for_family(family: &str) -> Option<&'static AcpAgentSpec> {
     match family.trim().to_ascii_lowercase().as_str() {
         "antigravity" | "antigravity-cli" | "agy" => Some(&ANTIGRAVITY_SPEC),
@@ -162,6 +176,7 @@ pub fn spec_for_family(family: &str) -> Option<&'static AcpAgentSpec> {
         "cursor" | "cursor-cli" | "cursor-agent" => Some(&CURSOR_SPEC),
         "pi" | "pi-agent" => Some(&PI_SPEC),
         "omp" | "oh-my-pi" => Some(&OMP_SPEC),
+        "muse" | "muse-code" => Some(&MUSE_SPEC),
         _ => None,
     }
 }
@@ -228,6 +243,8 @@ pub fn transcript_path_for_session(family: &str, native_session_id: &str) -> Opt
             Some(native_session_id),
             None,
         ),
+        "muse" => super::driver_muse::mirror::is_safe_session_id(native_session_id)
+            .then(|| super::driver_muse::mirror::mirror_path(native_session_id)),
         _ => None,
     }
 }
@@ -792,6 +809,7 @@ pub(crate) fn extract_safe_model_and_effort_from_command(
             | "cursor"
             | "pi"
             | "omp"
+            | "muse"
     ) {
         return (None, None);
     }
@@ -819,7 +837,7 @@ pub(crate) fn extract_safe_model_and_effort_from_command(
         } else if let Some(v) = tok
             .strip_prefix("--effort=")
             .or_else(|| {
-                (family == "grok")
+                matches!(family, "grok" | "muse")
                     .then(|| tok.strip_prefix("--reasoning-effort="))
                     .flatten()
             })
@@ -838,7 +856,7 @@ pub(crate) fn extract_safe_model_and_effort_from_command(
                 effort = Some(v.trim().to_string());
             }
         } else if tok == "--effort"
-            || (family == "grok" && tok == "--reasoning-effort")
+            || (matches!(family, "grok" | "muse") && tok == "--reasoning-effort")
             || (family == "hermes" && tok == "--reasoning")
             || (matches!(family, "pi" | "omp") && tok == "--thinking")
         {
@@ -872,6 +890,7 @@ pub(crate) fn ignored_owner_command_tokens(
         "cursor" => "cursor-agent",
         "pi" => "pi",
         "omp" => "omp",
+        "muse" => "muse",
         _ => return Vec::new(),
     };
     let Some(raw) = owner_command.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -905,7 +924,7 @@ pub(crate) fn ignored_owner_command_tokens(
             .or_else(|| tok.strip_prefix("-m="))
             .or_else(|| tok.strip_prefix("--effort="))
             .or_else(|| {
-                (family == "grok")
+                matches!(family, "grok" | "muse")
                     .then(|| tok.strip_prefix("--reasoning-effort="))
                     .flatten()
             })
@@ -924,7 +943,7 @@ pub(crate) fn ignored_owner_command_tokens(
                 ignored.push(tok.to_string());
             }
         } else if matches!(tok, "--model" | "-m" | "--effort")
-            || (family == "grok" && tok == "--reasoning-effort")
+            || (matches!(family, "grok" | "muse") && tok == "--reasoning-effort")
             || (family == "hermes" && tok == "--reasoning")
             || (matches!(family, "pi" | "omp") && tok == "--thinking")
         {
@@ -1315,8 +1334,11 @@ fn cli_switch_permission_args(
     family: &str,
     level: super::AcpApprovalLevel,
 ) -> &'static [&'static str] {
-    use super::AcpApprovalLevel::{Auto, AutoEdits};
+    use super::AcpApprovalLevel::{Ask, Auto, AutoEdits};
     match (family, level) {
+        // Muse Code asks before anything its policy does not allow (the Native host's
+        // `promptUnmatched`, driver_muse/mod.rs); Auto keeps its own default.
+        ("muse", Ask | AutoEdits) => &["--approval-mode", "untrusted"],
         ("claude", Auto) => &["--permission-mode", "auto"],
         ("claude", AutoEdits) => &["--permission-mode", "acceptEdits"],
         ("grok", Auto) => &["--permission-mode", "auto"],
@@ -1546,6 +1568,15 @@ pub fn build_cli_switch_argv_with_options(
             inner_args.push("--model".to_string());
             inner_args.push(m.to_string());
         }
+    } else if spec.family == "muse" {
+        if let Some(m) = model {
+            inner_args.push("--model".to_string());
+            inner_args.push(m.to_string());
+        }
+        if let Some(e) = effort {
+            inner_args.push("--reasoning-effort".to_string());
+            inner_args.push(e.to_string());
+        }
     }
 
     let codex_deny = if spec.family == "codex" {
@@ -1566,6 +1597,9 @@ pub fn build_cli_switch_argv_with_options(
         } else if spec.family == "cursor" {
             inner_args.push("--mode".to_string());
             inner_args.push("plan".to_string());
+        } else if spec.family == "muse" {
+            inner_args.push("--approval-mode".to_string());
+            inner_args.push("untrusted".to_string());
         }
     } else if accept_all {
         if let Some(flag) = spec.cli_accept_all_flag {

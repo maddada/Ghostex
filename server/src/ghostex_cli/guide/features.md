@@ -4481,6 +4481,12 @@ again, or switch to Terminal-based.
 A Native Codex chat's `/` list offers only `/compact`, `/btw` and `/mention`; the other
 Codex commands need Terminal-based mode.
 Native Claude Code sessions honor Claude Code's own "Enabled by default" Claude in Chrome setting (`claudeInChromeDefaultEnabled: true` in that account's `.claude.json`) by launching and resuming with `--chrome` when your installed `claude` CLI accepts it. The Mode menu's Claude in Chrome switch changes it for one chat.
+Muse Code (Meta's coding agent, the `muse` command) runs Native too: its chat shows replies,
+reasoning and tool calls as they arrive, its approvals and questions open as cards in the chat,
+and its model and reasoning effort are picked in the chat. Ask and Auto-edits let Muse Code ask
+about anything its own rules don't allow, Auto lets it decide when to ask, and Full permissions
+allows everything; a write to a protected file always asks. Muse Code is hidden in the agent list
+until you turn it on in Settings > Agents, and installs with its official installer.
 For a Native session, **Switch to Terminal-based** lives in the chat's
 More actions (`•••`) menu instead of the composer toolbar; choosing it asks
 first and explains that switching is not instant and interrupts any active turn
