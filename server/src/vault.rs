@@ -155,6 +155,7 @@ fn master_key(paths: &GxserverPaths) -> Result<MasterKey, String> {
         return Err(message);
     }
     let file = key_file(paths);
+    sweep_stale_key_temps_once(&file);
     let loaded = if file.is_file() {
         read_key_file(&file).map(|bytes| MasterKey {
             bytes,
@@ -370,14 +371,13 @@ fn read_key_file(file: &Path) -> Result<[u8; 32], String> {
 /// linked into place, which fails when the file is already there (another thread or process made
 /// it first), so nobody ever reads a half-written key and an existing key is never replaced. A
 /// drive without hard links (FAT32 or exFAT, some VM shared folders) gets the key written straight
-/// into a new file instead, which still never replaces one. Temporary files a crash left behind are
-/// swept first.
+/// into a new file instead, which still never replaces one; that happens only when the temporary
+/// file was written and the link itself failed, so a full disk is reported, not retried there.
 fn create_key_file(file: &Path) -> Result<[u8; 32], String> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("Couldn't create the vault folder: {error}"))?;
     }
-    sweep_stale_key_temps(file);
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     let hex = hex_encode(&bytes);
@@ -386,13 +386,21 @@ fn create_key_file(file: &Path) -> Result<[u8; 32], String> {
         std::process::id(),
         rand::random::<u64>()
     ));
-    let linked = write_new_key_file(&temp, &hex).and_then(|()| std::fs::hard_link(&temp, file));
-    let _ = std::fs::remove_file(&temp);
-    let created = match linked {
-        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
-            write_new_key_file(file, &hex)
+    let created = match write_new_key_file(&temp, &hex) {
+        Ok(()) => {
+            let linked = std::fs::hard_link(&temp, file);
+            let _ = std::fs::remove_file(&temp);
+            match linked {
+                Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                    write_new_key_file(file, &hex)
+                }
+                result => result,
+            }
         }
-        result => result,
+        Err(error) => {
+            let _ = std::fs::remove_file(&temp);
+            Err(error)
+        }
     };
     match created {
         Ok(()) => Ok(bytes),
@@ -402,7 +410,9 @@ fn create_key_file(file: &Path) -> Result<[u8; 32], String> {
     }
 }
 
-/// Writes `hex` into a new 0600 file at `path` and syncs it; fails when `path` exists.
+/// Writes `hex` into a new 0600 file at `path` and syncs it; fails when `path` exists. A file whose
+/// key couldn't be written (a full disk) is deleted again, so no empty or partial key is left to
+/// read as damaged; one whose key was written but not synced is kept, since it holds the whole key.
 fn write_new_key_file(path: &Path, hex: &str) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -413,19 +423,53 @@ fn write_new_key_file(path: &Path, hex: &str) -> std::io::Result<()> {
     }
     let mut handle = options.open(path)?;
     crate::platform::owner_only::restrict_file(path);
-    handle.write_all(hex.as_bytes())?;
+    if let Err(error) = handle.write_all(hex.as_bytes()) {
+        drop(handle);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
     handle.sync_all()
 }
 
-/// Deletes `vault.key.<pid>.<random>.tmp` files older than ten minutes: a crash between writing
-/// and linking leaves one, and a younger one may be another process's key in the making.
+/// Runs [`sweep_stale_key_temps`] once per key file and process, on the first load of the key.
+fn sweep_stale_key_temps_once(file: &Path) {
+    static SWEPT: Mutex<std::collections::BTreeSet<PathBuf>> =
+        Mutex::new(std::collections::BTreeSet::new());
+    let first = SWEPT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(file.to_path_buf());
+    if first {
+        sweep_stale_key_temps(file);
+    }
+}
+
+/// Deletes `vault.key.<pid>.<16 hex digits>.tmp` files older than ten minutes: a crash between
+/// writing and linking leaves one (possibly a second link to the live key), and a younger one may
+/// be another process's key in the making. Other names (`vault.key.tmp` among them) are left
+/// alone.
 fn sweep_stale_key_temps(file: &Path) {
     const STALE: Duration = Duration::from_secs(600);
     let (Some(parent), Some(name)) = (file.parent(), file.file_name().and_then(|n| n.to_str()))
     else {
         return;
     };
-    let prefix = format!("{name}.");
+    let is_key_temp = |entry_name: &str| {
+        let Some(middle) = entry_name
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix('.'))
+            .and_then(|rest| rest.strip_suffix(".tmp"))
+        else {
+            return false;
+        };
+        let Some((pid, random)) = middle.split_once('.') else {
+            return false;
+        };
+        !pid.is_empty()
+            && pid.bytes().all(|byte| byte.is_ascii_digit())
+            && random.len() == 16
+            && random.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
     };
@@ -434,7 +478,7 @@ fn sweep_stale_key_temps(file: &Path) {
         let Some(entry_name) = entry_name.to_str() else {
             continue;
         };
-        if !(entry_name.starts_with(&prefix) && entry_name.ends_with(".tmp")) {
+        if !is_key_temp(entry_name) {
             continue;
         }
         let stale = entry
