@@ -19,6 +19,9 @@ use std::{cell::Cell, rc::Rc};
 pub(super) const PROJECT_HEADER_CHEVRON_GUTTER: f32 = 18.0;
 /// How far the header box reaches left of where its parent places a row: the chevron slot minus the old 3px side margin, so the icon and name stay where they were.
 pub(super) const PROJECT_HEADER_CHEVRON_INSET: f32 = PROJECT_HEADER_CHEVRON_GUTTER - 3.0;
+/// The repo count's flex shrink against the name's 1: flex shrinks in proportion to it, so the
+/// count is clipped to nothing before the name loses a letter.
+const REPO_COUNT_SHRINK: f32 = 1000.0;
 
 impl GhostexGpuiApp {
     /// CDXC:Projects 2026-09-17 DECISION:
@@ -175,10 +178,17 @@ impl GhostexGpuiApp {
                         .truncate()
                         .child(home_title.clone().unwrap_or_else(|| group.title.clone())),
                 )
+                // CDXC:MultiRepo 2026-11-29 WHY:
+                // The repo count gives way before the name does. With a fixed width it squeezed the name of Ghostex (a repo with 11 submodules, "12 repos") down to "…" on a computer whose header also drew three computer icons and its git stats.
                 .when(repo_count > 0 && home.is_none(), |title| {
                     title.child(
                         div()
-                            .flex_shrink_0()
+                            .min_w_0()
+                            .truncate()
+                            .map(|mut count| {
+                                count.style().flex_shrink = Some(REPO_COUNT_SHRINK);
+                                count
+                            })
                             .text_size(px(11.5 * scale))
                             .text_color(appearance.muted)
                             .child(format!("{repo_count} repos")),
