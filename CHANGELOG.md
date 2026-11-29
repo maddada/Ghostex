@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### 🩹 Fixes and polish
+
+- **Fixed: GBot Settings and the theme editor were see-through over an art theme.** They now get the same frosted glass as Settings, so the window behind no longer shows through their text (seen on Linux).
+- **Fixed: the phone hid the real WSL error.** When a Windows computer uses WSL and `wsl.exe` fails over SSH, the phone now shows the error `wsl.exe` gave under the WSL setup hint (#720).
+- **Fixed: Native Codex chats on Windows failed to start with Connectors enabled.** Native Codex now starts Codex directly instead of going through Ghostex's PowerShell wrapper, with or without a saved account (#825).
+- **Fixed: a coordinator's "Sign in to another account" warning to-do kept coming back every few minutes.** Ghostex now raises it once per step (70%, 85%, 95%), keeps the same open to-do updated in place instead of dropping and re-adding it, and remembers Done, Dismiss, an answer or Not now until the next step or reset (#794).
+- **Fixed: sessions with no saved account stayed stopped after a usage-limit reset even with Autopilot on.** Ghostex now reads the reset time from the agent's own limit message (both relative durations and clock times with a timezone), schedules one carry-on right after the reset when Autopilot is on and no saved account can take over (unless the session's account policy is set to Do nothing), and tells the coordinator its threads resumed (#812). Sessions on Wait for reset also use that reset time, while sessions with Autopilot off on Switch accounts stay stopped until you continue them.
+- **Fixed: a late Allow or Deny from the voice agent could hit the next approval.** The voice agent now remembers the approval, terminal dialog or question card it read out to you, waits for your reply before answering it once, and sends that identity with the answer so a late Allow or Deny is refused when a different one is showing by then, and the voice agent tells you it changed and reads the new one (#806).
+- **Fixed: a thread's in-between turns woke its coordinator with nothing new.** Turns that carry no result (nothing finished, asked or blocked) are now held instead of waking the coordinator, and delivered with the thread's next real report or when it closes or stays idle (#809).
+- **Fixed: busy coordinators never idle-compacted.** A coordinator over Compact chats above now compacts when idle between reports (while Compact idle chats is on), queueing incoming thread reports and notes while it compacts and delivering them in order once compaction finishes and it is idle (#810).
+
 ## 12.5.0 - 2026-11-28
 
 **Ghostex 12.5.0 is out.** macOS 15 is now the minimum, the built-in browser moves to Chromium 158 with its security fixes, projects can span several repos, chats without a project get their own home in No project, Canvas is built in, Quick Access finds chats by what was said in them, one Triage Boost covers issues, pull requests and messages, coordinators warn before their accounts run out, and the voice agent knows your sessions from the start.

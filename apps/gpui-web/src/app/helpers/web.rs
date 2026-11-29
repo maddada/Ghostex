@@ -35,6 +35,11 @@ pub(crate) fn gpui_remote_install_unique_id() -> String {
     gpui_random_uuid_string().unwrap_or_default()
 }
 
+/// The desktop's busy-computer failure (`helpers/remote/websocket_presentation.rs`), which the
+/// shared `gx_store/create/agent.rs` matches; the page makes no remote requests, so it never occurs.
+pub(crate) const GPUI_REMOTE_GXSERVER_BUSY: &str =
+    "Remote gxserver request failed: the remote computer was busy.";
+
 pub(crate) fn gpui_remote_gxserver_rpc_result(
     _target: &GpuiRemoteGxserverRequestTarget,
     _endpoint: &str,
