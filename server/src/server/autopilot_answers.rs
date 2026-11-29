@@ -764,6 +764,22 @@ pub(super) fn decide_prompt(
                 if waited < question_wait {
                     return wait();
                 }
+                // CDXC:Autopilot 2026-11-29 WHY: Antigravity's question is answered with digits typed into its panel, and its permission panel reads the same digits ("1" is "Yes, run command"), so while one is on screen the question is left for the user (the security review of #866; gxserver refuses such an answer too, answer_http.rs).
+                if is_antigravity(session)
+                    && notice
+                        .as_ref()
+                        .is_some_and(|notice| notice.kind == "permissionPrompt")
+                {
+                    return decision(
+                        "question",
+                        "It asked a question while Antigravity also asks for permission on its screen."
+                            .to_string(),
+                        PromptAct::Leave {
+                            note: "Antigravity's question and its approval both wait for you."
+                                .to_string(),
+                        },
+                    );
+                }
                 let picks: Vec<Option<usize>> = questions.iter().map(recommended_index).collect();
                 let asked = questions
                     .iter()
@@ -914,10 +930,7 @@ pub(super) fn decide_prompt(
     // A prompt only on screen: a permission dialog or folder trust.
     if let Some(notice) = notice {
         let trust = notice.kind == "trustPrompt";
-        let antigravity =
-            crate::session_chat_options::session_chat_option_agent(
-                crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
-            ) == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity);
+        let antigravity = is_antigravity(session);
         let read_command = notice
             .approval_command
             .clone()
@@ -1060,6 +1073,13 @@ pub(super) fn decide_prompt(
         );
     }
     None
+}
+
+/// Whether `session` runs Antigravity.
+fn is_antigravity(session: &Value) -> bool {
+    crate::session_chat_options::session_chat_option_agent(
+        crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
+    ) == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity)
 }
 
 /// The fingerprint of the prompt Autopilot just decided, to mark it done.
