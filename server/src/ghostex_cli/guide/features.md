@@ -833,7 +833,8 @@ sending a message on, sending to a parked session takes it out of Parked; turn
 off the Moving section for a list where working sessions stay put. Pinned sessions come
 first, in the order you give them (drag a pinned card above or below another
 pinned card of the same list or project group; the Project sidebar's Pinned
-keeps the same order; see Pinned order below), and above them a Drafts section holds every session nobody has sent a
+keeps the same order; on the phone, long-press a pinned session and use More ›
+Move to Top, Move Up, Move Down or Move to Bottom; see Pinned order below), and above them a Drafts section holds every session nobody has sent a
 message to yet (the pencil), newest first, until its first message is sent;
 it opens on its own whenever a new session lands in it.
 A coordinator's threads sit folded under its card (see Threads in the Unified
