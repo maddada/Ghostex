@@ -251,6 +251,12 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                     profile.hermes_profile = Some(raw.to_string());
                 }
             }
+            "--add-dir" => {
+                i += 1;
+                if let Some(folder) = args.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    profile.claude_add_dirs.push(folder.to_string());
+                }
+            }
             "--channel-secret-file" => {
                 i += 1;
                 channel_secret_file = args.get(i).cloned();

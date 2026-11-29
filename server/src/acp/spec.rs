@@ -279,6 +279,8 @@ pub struct AcpLaunchProfile {
     /// The chat turned Chrome off (`--no-chrome`), whatever its account's default (claude_chrome.rs).
     pub claude_chrome_off: bool,
     pub hermes_profile: Option<String>,
+    /// The folders `--add-dir` names in the owner's Claude command, as typed (claude_add_dirs.rs).
+    pub claude_add_dirs: Vec<String>,
 }
 
 /// Build the `ghostex acp-host` launch command with Ghostex's server-generated structured profile.
@@ -451,6 +453,12 @@ fn build_acp_host_launch_command_for_platform(
     {
         parts.push("--hermes-profile".to_string());
         parts.push(quote_acp_launch_arg(hermes_profile, windows));
+    }
+    if family == "claude" {
+        for folder in &profile.claude_add_dirs {
+            parts.push("--add-dir".to_string());
+            parts.push(quote_acp_launch_arg(folder, windows));
+        }
     }
     parts.join(" ")
 }
@@ -956,6 +964,12 @@ pub(crate) fn ignored_owner_command_tokens(
             full_access_flag_width(family, tok, base_tokens.get(i + 1).map(String::as_str))
         {
             // Honored as Full permissions (`owner_command_requests_full_access`), not ignored.
+            i += width - 1;
+        } else if let (true, width @ 1..) = (
+            family == "claude",
+            super::claude_add_dirs::flag_width(&base_tokens, i),
+        ) {
+            // Honored as the chat's extra folders (claude_add_dirs.rs), not ignored.
             i += width - 1;
         } else {
             ignored.push(tok.to_string());

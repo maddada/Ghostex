@@ -4498,6 +4498,15 @@ approvals, the agent's Permission mode, and a bypass flag in the agent's command
 Terminal-based mode. 12.0 saved Ask on every Native chat by itself; the first start of
 12.1.1 drops that saved Ask so those chats follow settings again (an Ask picked in the
 Mode menu from 12.1.1 on is kept).
+A Native Claude Code chat asks before anything Claude Code itself flags, whatever its
+mode. Below Full permissions that includes reading a file outside the project folder (a
+file you attached in the chat is read without asking). To let Claude read another folder
+freely, add `--add-dir <folder>` to the agent's command in Settings > Agents: a Native
+chat passes it on, as Terminal-based mode does. In Full permissions Claude runs
+everything except what its own safety check stops: a removal it calls dangerous (such as
+`rm -rf ~` or `rm -rf .`) is refused and Claude is told to go on without it, and a
+command that one of your Claude ask rules matches is asked. Autopilot answers these
+cards like any other.
 
 Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
 agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a

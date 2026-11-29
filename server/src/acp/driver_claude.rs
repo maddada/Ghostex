@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -21,8 +21,11 @@ use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
 use super::approval::{
-    canonicalize_writable_roots, evaluate_permission, AcpApprovalLevel, AcpPermissionOption,
-    PermissionDecision,
+    canonicalize_writable_roots, classify_tool_call, evaluate_permission, AcpApprovalLevel,
+    AcpPermissionOption, PermissionDecision, ToolCategory,
+};
+use super::claude_flagged::{
+    decide as decide_claude_ask, read_stays_inside, ClaudeAsk, ClaudeAskDecision,
 };
 use super::host::{
     append_bounded, end_live_segment, exec_interactive_cli, now_iso_rfc3339, now_ms,
@@ -1026,6 +1029,21 @@ fn spawn_and_init_claude(
         argv.push("--permission-mode".to_string());
         argv.push("default".to_string());
     }
+    // The extra folders of the owner's own command (claude_add_dirs.rs), one flag each so the
+    // next flag ends its list.
+    let home = crate::resume_lookup::home_dir();
+    let (add_dirs, skipped_add_dirs) = super::claude_add_dirs::resolve(
+        &parsed.profile.claude_add_dirs,
+        Path::new(cwd),
+        home.is_absolute().then_some(home.as_path()),
+    );
+    for folder in &skipped_add_dirs {
+        println!("\r\n[Claude Native] Skipped --add-dir {folder}: not a folder on this computer.");
+    }
+    for folder in add_dirs {
+        argv.push("--add-dir".to_string());
+        argv.push(folder.to_string_lossy().into_owned());
+    }
     // Synthesize Ghostex's own `--settings` JSON strictly from server-generated fields (never
     // from untrusted command strings, never containing hooks, command helpers, or allow rules).
     if let Some(settings_json) =
@@ -1230,9 +1248,15 @@ fn spawn_and_init_claude(
 
                                 let mut reason = None;
                                 if !is_question && !is_plan_exit {
-                                    let (level, roots, cwd) = {
+                                    let (level, roots, cwd, native_bypass) = {
                                         let s = st_out.lock().unwrap_or_else(|p| p.into_inner());
-                                        (s.approval_level, s.writable_roots.clone(), s.cwd.clone())
+                                        (
+                                            s.approval_level,
+                                            s.writable_roots.clone(),
+                                            s.cwd.clone(),
+                                            claude_native_mode_to_approval_level(&s.native_mode)
+                                                == AcpApprovalLevel::FullAccess,
+                                        )
                                     };
                                     let synthetic =
                                         synthetic_acp_params_for_claude(&tool_name, &input);
@@ -1248,10 +1272,36 @@ fn spawn_and_init_claude(
                                             kind: "reject_once".to_string(),
                                         },
                                     ];
-                                    match evaluate_permission(
-                                        level, &synthetic, &opts, &roots, &cwd,
+                                    let level_approves = matches!(
+                                        evaluate_permission(level, &synthetic, &opts, &roots, &cwd,),
+                                        PermissionDecision::AutoApprove { .. }
+                                    );
+                                    // What Claude itself flagged is asked or refused whatever
+                                    // the level approves (claude_flagged.rs).
+                                    let is_read =
+                                        classify_tool_call(&synthetic) == ToolCategory::ReadOnly;
+                                    let ask = ClaudeAsk::from_request(req);
+                                    // A file the user attached in Ghostex is read without
+                                    // a card. Looked up per request: the folders appear with
+                                    // the first attachment.
+                                    let ghostex_file = is_read
+                                        && read_stays_inside(
+                                            &input,
+                                            &cwd,
+                                            &super::allowed_acp_image_dirs(
+                                                &crate::paths::get_gxserver_paths(None),
+                                            ),
+                                        );
+                                    match decide_claude_ask(
+                                        level,
+                                        native_bypass,
+                                        ask.flag(&tool_name),
+                                        &ask,
+                                        is_read,
+                                        ghostex_file,
+                                        level_approves,
                                     ) {
-                                        PermissionDecision::AutoApprove { .. } => {
+                                        ClaudeAskDecision::Approve => {
                                             println!(
                                                 "\r\n[Claude Native] Auto-approved ({}): {} ({})",
                                                 level.label(),
@@ -1266,8 +1316,24 @@ fn spawn_and_init_claude(
                                             );
                                             return;
                                         }
-                                        PermissionDecision::AskUser { reason: r } => {
-                                            reason = r;
+                                        ClaudeAskDecision::Refuse { message } => {
+                                            println!(
+                                                "\r\n[Claude Native] Refused ({}), stopped by Claude's safety check: {} ({})",
+                                                level.label(),
+                                                tool_name,
+                                                summary
+                                            );
+                                            let _ = std::io::stdout().flush();
+                                            let _ = t_out.control_respond_deny(
+                                                &req_id,
+                                                &message,
+                                                false,
+                                                tool_use_id.as_deref(),
+                                            );
+                                            return;
+                                        }
+                                        ClaudeAskDecision::Ask { note } => {
+                                            reason = note;
                                         }
                                     }
                                 }
