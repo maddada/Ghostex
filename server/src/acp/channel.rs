@@ -1198,6 +1198,11 @@ pub(crate) async fn switch_to_cli(
                 code: "notFound",
                 message: "The session no longer exists.".to_string(),
             })?;
+        // A chat that lives in Antigravity's private profile stays Native, asleep or running:
+        // the interactive agy cannot open it (acp/antigravity_profile.rs `terminal_refusal`).
+        if let Some(reason) = super::antigravity_profile::terminal_refusal(&session) {
+            return Ok(Some(reason.to_string()));
+        }
         Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
             &paths, &session,
         ))

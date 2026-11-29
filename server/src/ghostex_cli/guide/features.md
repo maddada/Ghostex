@@ -2696,17 +2696,26 @@ Native Antigravity chat shows **Verify your Google account**: press **Verify
 account** to open Google's page in your browser, finish there, then come back
 and press **I've verified, continue**, which sends "Continue" for you. Nothing
 is sent until you press it.
-**Private profile** (Settings > Agents > Antigravity, off by default, Linux
-computers only for now) runs Native Antigravity in a profile of its own: its own
-Google sign-in, and only your skills and AGENTS.md. Google keys in your
-environment (such as GEMINI_API_KEY) and your own Antigravity agents, plugins,
-hooks and MCP servers are left out, so a chat runs on the account the profile
-shows and never on a custom agent. Turn the switch on, then press **Sign in**
-on the **Profile account** row under it and finish in the browser; **Sign out**
-is on the same row. It applies to chats started after you change it, and a chat
-keeps the profile it was started in. A profile chat cannot switch to Terminal
-view. Only you can change the switch; agents cannot. Setting:
-`antigravityPrivateProfile`. Commands:
+**Private profile** (Settings > Agents > Antigravity, shown while Session mode
+is Native, off by default, Linux computers only for now) starts new Native
+Antigravity chats in a profile of its own: its own Google sign-in, and only your
+skills and AGENTS.md (the same files as your own Antigravity's, so a skill saved
+in a profile chat is saved for both). Google and Antigravity variables from your environment
+(such as GEMINI_API_KEY) and your own Antigravity agents, plugins, hooks and MCP
+servers are left out. Turn the switch on, then press **Sign in** on the
+**Profile account** row under it and finish in the browser; the row says
+whether the profile is signed in, not which account. **Sign out** on the same
+row signs only the profile out; if you signed it in with the Google account your
+own Antigravity uses, signing that one out elsewhere signs the profile out too.
+It is a starting point for new Native chats, not a lock: Terminal-based
+Antigravity chats and chats started before you turned it on keep using your own
+Antigravity, and a chat keeps the profile it was started in. Commands the agent
+runs see your config folders through links, and a new config folder they create
+stays in the profile. A profile chat cannot switch to Terminal view. The profile
+needs this computer's keyring, so it is refused over SSH, in a container or WSL,
+or when no keyring is running. The switch is only in the desktop app's Settings:
+you turn it on yourself, and agents, the `ghostex` CLI and the phone cannot
+change it. Setting: `antigravityPrivateProfile`. Commands:
 `ghostex send-session-chat-message`,
 `ghostex answer-session-chat-prompt`,
 `ghostex select-session-chat-model <session> --mode default|accept-edits|auto|plan --defer`.

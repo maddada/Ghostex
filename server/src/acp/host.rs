@@ -2191,8 +2191,16 @@ pub fn run(args: &[String]) -> i32 {
         let wanted =
             super::antigravity_profile::used_for(&home, parsed.resume_session_id.as_deref());
         if wanted {
-            if let Err(error) = super::antigravity_profile::prepare(&home) {
-                let msg = error.to_string();
+            // Refused, never started outside the profile instead: without a keyring agy would
+            // keep the profile's sign-in in a file nobody has placed (`keyring_problem`).
+            let problem = super::antigravity_profile::keyring_problem()
+                .map(str::to_string)
+                .or_else(|| {
+                    super::antigravity_profile::prepare(&home)
+                        .err()
+                        .map(|error| error.to_string())
+                });
+            if let Some(msg) = problem {
                 eprintln!("{msg}");
                 report_driver_startup_error(endpoint.as_ref(), spec.family, &msg, false);
                 return 1;

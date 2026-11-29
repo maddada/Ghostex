@@ -6,7 +6,7 @@
 //! SEE-ALSO: packages/settings-catalog/src/pages/agents.rs (`antigravityPrivateProfile`, the row's words for Settings search and the Help files).
 
 use super::super::super::fields::{
-    PageAction, RowSpec, action_buttons_field, setting_row, toggle_field,
+    PageAction, RowSpec, action_buttons_field, setting_row, settings_note_row, toggle_field,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
@@ -22,7 +22,7 @@ const SIGN_IN_AGENT: &str = "antigravity-profile";
 /// How often the row asks again while a sign-in is open in the browser.
 const WATCH_EVERY: Duration = Duration::from_secs(3);
 
-const DESCRIPTION: &str = "Native Antigravity runs in a profile of its own: its own Google sign-in, and only your skills and AGENTS.md. Google keys in your environment and your own Antigravity agents, plugins, hooks and MCP servers are left out. Applies to chats started after you change it.";
+const DESCRIPTION: &str = "Native Antigravity chats start in a profile of its own: its own Google sign-in, and only your skills and AGENTS.md. Google and Antigravity variables from your environment and your own Antigravity agents, plugins, hooks and MCP servers are left out. Terminal-based chats and chats started before keep using your own Antigravity. Commands the agent runs see your config folders through links; a new one they create stays in the profile.";
 
 /// What the Profile account row knows.
 #[derive(Clone, Debug, Default)]
@@ -42,12 +42,7 @@ impl AgentsTab {
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let on = self
-            .store
-            .read(cx)
-            .value(PRIVATE_PROFILE)
-            .as_bool()
-            .unwrap_or(false);
+        let on = self.antigravity_profile_on(cx);
         let mut rows = vec![toggle_field(
             self,
             p,
@@ -67,7 +62,12 @@ impl AgentsTab {
             self.ask_antigravity_profile("status", cx);
         }
         let account = &self.antigravity_profile;
-        let status = account.status.as_ref();
+        // An answer made while gxserver still read the switch as off says nothing yet: the row
+        // keeps checking until the saved switch has reached it (`ask_antigravity_profile`).
+        let status = account
+            .status
+            .as_ref()
+            .filter(|status| status.get("off").and_then(Value::as_bool) != Some(true));
         let flag = |key: &str| {
             status
                 .and_then(|status| status.get(key))
@@ -76,11 +76,19 @@ impl AgentsTab {
         let needs_update = status
             .and_then(|status| status.get("needsUpdate"))
             .and_then(Value::as_str);
+        // Why the profile cannot be used on this computer now (gxserver's sentence: no keyring
+        // for agy to keep the sign-in in). Nothing can be signed in then.
+        let unavailable = status
+            .and_then(|status| status.get("unavailable"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let signing_in = flag("signingIn") == Some(true);
         let signed_in = flag("signedIn");
         // Rows draw no text under their name (CDXC:Settings 2026-09-09), so the state is the short
         // muted word after the row's name and the full sentence is behind the info icon.
-        let (short, state) = if let Some(error) = account.error.as_deref() {
+        let (short, state) = if let Some(reason) = unavailable.as_deref() {
+            ("Not available here", reason.to_string())
+        } else if let Some(error) = account.error.as_deref() {
             ("Didn't work", error.to_string())
         } else if let Some(update) = needs_update {
             ("Needs an update", update.to_string())
@@ -111,23 +119,24 @@ impl AgentsTab {
         let spec = RowSpec::new("Profile account")
             .readout(short)
             .description(format!(
-                "{state} This is the Google account Native Antigravity uses in its private profile, separate from the one your own Antigravity is signed in with."
+                "{state} The profile has a Google sign-in of its own. Ghostex shows whether it is signed in, not which account. Sign out here signs only the profile out."
             ))
             .dependent();
         let call = |operation: &'static str| -> PageAction<Self> {
             Rc::new(move |page: &mut Self, _window, cx| page.ask_antigravity_profile(operation, cx))
         };
-        let actions: Vec<(&'static str, PageAction<Self>)> = if needs_update.is_some() {
-            vec![("Check again", call("check"))]
-        } else if signing_in {
-            vec![("Cancel", call("cancel"))]
-        } else if signed_in == Some(true) {
-            vec![("Sign out", call("signOut"))]
-        } else if status.is_some() {
-            vec![("Sign in", call("start"))]
-        } else {
-            Vec::new()
-        };
+        let actions: Vec<(&'static str, PageAction<Self>)> =
+            if unavailable.is_some() || needs_update.is_some() {
+                vec![("Check again", call("check"))]
+            } else if signing_in {
+                vec![("Cancel", call("cancel"))]
+            } else if signed_in == Some(true) {
+                vec![("Sign out", call("signOut"))]
+            } else if status.is_some() {
+                vec![("Sign in", call("start"))]
+            } else {
+                Vec::new()
+            };
         rows.push(if actions.is_empty() {
             setting_row(
                 p,
@@ -140,7 +149,20 @@ impl AgentsTab {
         } else {
             action_buttons_field(p, "antigravityProfileAccount", spec, actions, cx)
         });
+        // The reason in plain sight, not only behind the row's info icon: chats in the profile
+        // are refused until it is fixed or the switch is turned off.
+        if let Some(reason) = unavailable {
+            rows.push(settings_note_row(p, reason));
+        }
         rows
+    }
+
+    fn antigravity_profile_on(&self, cx: &gpui::App) -> bool {
+        self.store
+            .read(cx)
+            .value(PRIVATE_PROFILE)
+            .as_bool()
+            .unwrap_or(false)
     }
 
     /// Asks gxserver about the profile's sign-in (`status`, `check`), or to start, cancel or end
@@ -171,12 +193,17 @@ impl AgentsTab {
                         Err(_) => account.status = Some(Value::Null),
                     }
                     cx.notify();
-                    account
-                        .status
-                        .as_ref()
-                        .and_then(|status| status.get("signingIn"))
-                        .and_then(Value::as_bool)
-                        == Some(true)
+                    // Asked again while a sign-in is open in the browser, and while gxserver
+                    // still answers that the switch is off although it is on here.
+                    let status = account.status.clone();
+                    let says = |key: &str| {
+                        status
+                            .as_ref()
+                            .and_then(|status| status.get(key))
+                            .and_then(Value::as_bool)
+                            == Some(true)
+                    };
+                    says("signingIn") || (says("off") && page.antigravity_profile_on(cx))
                 }) else {
                     return;
                 };

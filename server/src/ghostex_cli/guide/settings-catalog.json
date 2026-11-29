@@ -11231,7 +11231,7 @@
     {
       "key": "antigravityPrivateProfile",
       "title": "Private profile",
-      "subtitle": "Native Antigravity runs in a profile of its own: its own Google sign-in, and only your skills and AGENTS.md. Google keys in your environment and your own Antigravity agents, plugins, hooks and MCP servers are left out. Sign the profile in under the switch. Applies to chats started after you change it. Linux computers only for now.",
+      "subtitle": "Native Antigravity chats start in a profile of its own: its own Google sign-in, and only your skills and AGENTS.md. Google and Antigravity variables from your environment and your own Antigravity agents, plugins, hooks and MCP servers are left out. Terminal-based chats and chats started before keep using your own Antigravity. Commands the agent runs see your config folders through links; a new one they create stays in the profile. Sign the profile in under the switch. Only you can change it, in the desktop app's Settings. Needs this computer's keyring. Linux computers only for now.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
