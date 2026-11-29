@@ -42,6 +42,10 @@ pub struct SessionState {
     pub claude_chrome: ghostex_gx_protocol::ClaudeChromeSwitch,
     /// True while this session runs through a Non-CLI (ACP) host. Absent means unchanged.
     pub non_cli_mode: bool,
+    /// True when this computer's gxserver turns quote pills into plain quotes for the agent
+    /// (`composer/quote_pills.rs`); only then does the chat put pills in the chat box. False until
+    /// a frame says so, which an older gxserver never does.
+    pub quote_pills: bool,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     pub switch_to_native_queued: bool,
     /// What that queued switch waits on, as gxserver words it (`"reply"`, `"background"`,
@@ -138,6 +142,9 @@ pub struct SessionState {
     pub secret_requests: Option<Value>,
     /// The session's Needs you to-dos (`extras::needs_you`); unchanged on omission.
     pub needs_you: Option<Value>,
+    /// The branch this chat last ran on and the folder's now, while they differ
+    /// (`extras::composer_cards`); unchanged on omission.
+    pub branch_change: Option<Value>,
     /// The session's own work items (`extras::work_source`); unchanged on omission. Stamped, so
     /// the kept parts built from it check it in one compare.
     pub session_work: crate::state::Stamped<Option<Value>>,
@@ -226,6 +233,7 @@ impl Default for SessionState {
             unavailable_modes: Vec::new(),
             claude_chrome: Default::default(),
             non_cli_mode: false,
+            quote_pills: false,
             switch_to_native_queued: false,
             switch_to_native_wait: None,
             native_mode_switch_capable: false,
@@ -265,6 +273,7 @@ impl Default for SessionState {
             side_chat_of: None,
             secret_requests: None,
             needs_you: None,
+            branch_change: None,
             session_work: Default::default(),
             relayed_answers: None,
             autopilot: None,

@@ -101,6 +101,7 @@ gpui::actions!(
     [
         TerminalContextMenuCopy,
         TerminalContextMenuPaste,
+        TerminalContextMenuAddToChat,
         TerminalCopyHotkey,
         TerminalSelectAllHotkey
     ]
@@ -371,6 +372,8 @@ pub enum TerminalViewEvent {
     Exited(TerminalExit),
     OpenUrlRequested(String),
     PasteRequested,
+    /// The context menu's Add to Chat, with the selected text.
+    AddToChatRequested(String),
     ControlVRequested,
     PathsDropped(Vec<PathBuf>),
     AttachPathsRequested,
@@ -378,7 +381,9 @@ pub enum TerminalViewEvent {
     EscapePressed,
     FirstPromptTitleGenerationCancelRequested,
     PromptEditorShortcutRequested,
-    FocusChanged { focused: bool },
+    FocusChanged {
+        focused: bool,
+    },
     KeyRouteDiagnostic(TerminalKeyRouteDiagnostic),
 }
 
@@ -3841,6 +3846,16 @@ impl TerminalElement {
             window,
         );
         on_view_action(TypeId::of::<TerminalContextMenuPaste>(), paste, window);
+        let add_to_chat: fn(&mut TerminalView, &mut Context<TerminalView>) = |view, cx| {
+            if let Some(text) = view.selection_text().filter(|text| !text.trim().is_empty()) {
+                cx.emit(TerminalViewEvent::AddToChatRequested(text));
+            }
+        };
+        on_view_action(
+            TypeId::of::<TerminalContextMenuAddToChat>(),
+            add_to_chat,
+            window,
+        );
         // The Copy hotkey copies a selection; without one the key goes on to the program, like
         // Ghostty's `performable` copy binding.
         {

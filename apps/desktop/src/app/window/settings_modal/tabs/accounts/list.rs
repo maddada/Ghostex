@@ -65,7 +65,7 @@ impl AccountsTab {
                 ))
                 .into_any_element(),
         ];
-        for (index, provider) in super::data::PROVIDERS.into_iter().enumerate() {
+        for (index, provider) in self.sign_in_providers(cx).iter().copied().enumerate() {
             if index > 0 {
                 children.push(divider());
             }
@@ -119,7 +119,9 @@ impl AccountsTab {
             if accounts.is_empty() {
                 continue;
             }
-            children.push(divider());
+            if children.len() > 1 {
+                children.push(divider());
+            }
             children.push(self.render_list_header(p, provider));
             for account in &accounts {
                 children.push(self.render_list_account(p, account, pane, hide, cx));

@@ -97,6 +97,11 @@ pub fn list_session_fork_branches(
         }
         insert_optional_string(
             &mut branch,
+            "forkedFromSessionId",
+            families.parent_of(member_id).map(str::to_string),
+        );
+        insert_optional_string(
+            &mut branch,
             "agentSessionId",
             read_runtime_text(session, "agentSessionId"),
         );
@@ -141,7 +146,66 @@ pub fn list_session_fork_branches(
         "branches".to_string(),
         Value::Array(branches.into_iter().map(|(_, _, value)| value).collect()),
     );
+    if let Some(forked_from) = forked_from(&repository, &project_of, &project_id, &session_id)? {
+        output.insert("forkedFrom".to_string(), forked_from);
+    }
     Ok(Value::Object(output))
+}
+
+/// The chat this session was forked from and when, for the chat's "Forked from" line
+/// (gx-chat-core `transcript/forked_from.rs`), or nothing for a session that is no fork, a side
+/// chat (its panel already sits in the chat it came from) or a fork whose source is gone.
+///
+/// CDXC:SessionFork 2026-11-28 WHY:
+/// The fork's registry row is made the moment it is forked, before its agent writes anything,
+/// and every agent's fork keeps the copied rows' own times (Claude's `--fork-session` and the
+/// cut copy of `fork_claude_at.rs`, Codex's stitched ancestors). So the row's `createdAt` is the
+/// seam between what came with the fork and what was said after it, and the chat places the line
+/// there by time. Additive: an older chat ignores the field and an older gxserver has none.
+fn forked_from(
+    repository: &DomainRepository<'_>,
+    project_of: &dyn Fn(&str) -> Option<String>,
+    project_id: &str,
+    session_id: &str,
+) -> Result<Option<Value>, DomainStateError> {
+    let Some(session) = repository.get_session(project_id, session_id)? else {
+        return Ok(None);
+    };
+    if read_runtime_text(&session, crate::side_chats::PARENT_KEY).is_some() {
+        return Ok(None);
+    }
+    let Some(parent_id) = read_runtime_text(&session, "forkedFromSessionId").or_else(|| {
+        session
+            .get("launchSettings")
+            .and_then(|settings| settings.get("forkedFromSessionId"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    }) else {
+        return Ok(None);
+    };
+    let Some(forked_at_ms) = string_field(&session, "createdAt").and_then(|at| parse_iso_ms(&at))
+    else {
+        return Ok(None);
+    };
+    let parent_project_id = project_of(&parent_id).unwrap_or_else(|| project_id.to_string());
+    let Some(parent) = repository.get_session(&parent_project_id, &parent_id)? else {
+        return Ok(None);
+    };
+    let mut entry = Map::new();
+    entry.insert("projectId".to_string(), value_field(&parent, "projectId"));
+    entry.insert("sessionId".to_string(), Value::String(parent_id));
+    entry.insert(
+        "title".to_string(),
+        Value::String(fork_branch_title(&parent)),
+    );
+    entry.insert(
+        "lifecycleState".to_string(),
+        Value::String(shown_lifecycle_state(&parent)),
+    );
+    entry.insert("forkedAtMs".to_string(), Value::Number(forked_at_ms.into()));
+    Ok(Some(Value::Object(entry)))
 }
 
 fn fork_branch_title(session: &Value) -> String {

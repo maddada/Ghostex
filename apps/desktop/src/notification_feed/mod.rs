@@ -694,6 +694,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.notification_feed_state = state.clone();
+        self.apply_app_icon_badge();
         self.deliver_reset_expiry_banners(&state, cx);
         if notifications_open && let Some(handle) = self.titlebar_popup_window {
             let state = self.notification_feed_for_panel(state);
@@ -706,6 +707,21 @@ impl GhostexGpuiApp {
             }
         }
         cx.notify();
+    }
+
+    /// Mirrors the bell's unread count to the OS app icon badge (macOS Dock, Windows taskbar
+    /// overlay, Linux Unity LauncherEntry), from the lead window only (Q5427).
+    pub(crate) fn apply_app_icon_badge(&self) {
+        if !self.is_lead_window() {
+            return;
+        }
+        let open = self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Notifications);
+        let badge_count = if open {
+            0
+        } else {
+            self.notification_feed_state.unseen_count
+        };
+        crate::app_icon_badge::set_unread_count(badge_count);
     }
 
     /// The feed as the panel draws it: each row carries its computer's icon, the one its sidebar

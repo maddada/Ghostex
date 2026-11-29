@@ -425,6 +425,18 @@
       "agentWritable": true
     },
     {
+      "key": "chatEnterSends",
+      "title": "Send with",
+      "subtitle": "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "newChatTips",
       "title": "Tips on new chats",
       "subtitle": "Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off.",
@@ -2227,7 +2239,7 @@
     {
       "key": "completionSound",
       "title": "Agent finished sound",
-      "subtitle": "The sound when an agent finishes a task or needs you, or Off.",
+      "subtitle": "The sound when an agent finishes a task, or Off.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -2235,6 +2247,160 @@
       "type": "enum",
       "default": "two-tone-1",
       "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "Ping",
+          "value": "ping"
+        },
+        {
+          "label": "Ping Double",
+          "value": "pingdouble"
+        },
+        {
+          "label": "Glass",
+          "value": "glass"
+        },
+        {
+          "label": "Glimmer",
+          "value": "glimmer"
+        },
+        {
+          "label": "Shamisen",
+          "value": "shamisen"
+        },
+        {
+          "label": "Shamisen Reverb",
+          "value": "shamisenreverb"
+        },
+        {
+          "label": "Arcade",
+          "value": "arcade"
+        },
+        {
+          "label": "Arcade Boost",
+          "value": "arcadeboost"
+        },
+        {
+          "label": "Confirmation 001",
+          "value": "confirmation-001"
+        },
+        {
+          "label": "Confirmation 002",
+          "value": "confirmation-002"
+        },
+        {
+          "label": "Confirmation 003",
+          "value": "confirmation-003"
+        },
+        {
+          "label": "Confirmation 004",
+          "value": "confirmation-004"
+        },
+        {
+          "label": "Notification Pop",
+          "value": "notification-pop"
+        },
+        {
+          "label": "Success Chime",
+          "value": "success-chime"
+        },
+        {
+          "label": "High Up",
+          "value": "high-up"
+        },
+        {
+          "label": "High Down",
+          "value": "high-down"
+        },
+        {
+          "label": "Low Three Tone",
+          "value": "low-three-tone"
+        },
+        {
+          "label": "Tone 1",
+          "value": "tone-1"
+        },
+        {
+          "label": "Three Tone 1",
+          "value": "three-tone-1"
+        },
+        {
+          "label": "Three Tone 2",
+          "value": "three-tone-2"
+        },
+        {
+          "label": "Two Tone 1",
+          "value": "two-tone-1"
+        },
+        {
+          "label": "Two Tone 2",
+          "value": "two-tone-2"
+        },
+        {
+          "label": "Power Up 5",
+          "value": "power-up-5"
+        },
+        {
+          "label": "Power Up 6",
+          "value": "power-up-6"
+        },
+        {
+          "label": "Power Up 8",
+          "value": "power-up-8"
+        },
+        {
+          "label": "Coin Collect",
+          "value": "coin-collect"
+        },
+        {
+          "label": "Phaser Up 5",
+          "value": "phaser-up-5"
+        },
+        {
+          "label": "Zap Two Tone",
+          "value": "zap-two-tone"
+        },
+        {
+          "label": "Mission Completed (Male)",
+          "value": "voiceover-pack-male-mission-completed"
+        },
+        {
+          "label": "Mission Completed (Female)",
+          "value": "voiceover-pack-female-mission-completed"
+        },
+        {
+          "label": "You Win (Male)",
+          "value": "voiceover-pack-male-you-win"
+        },
+        {
+          "label": "Congratulations (Female)",
+          "value": "voiceover-pack-female-congratulations"
+        },
+        {
+          "label": "Flawless Victory",
+          "value": "flawless-victory"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "needsYouSound",
+      "title": "Agent needs you sound",
+      "subtitle": "The sound when an agent asks a question, waits for approval, or needs you, or Off. Same as finished plays Agent finished sound.",
+      "tab": "notifications",
+      "tabTitle": "Notifications",
+      "section": "sounds",
+      "sectionTitle": "Sounds",
+      "type": "enum",
+      "default": "same",
+      "options": [
+        {
+          "label": "Same as finished",
+          "value": "same"
+        },
         {
           "label": "Off",
           "value": "off"
@@ -2387,9 +2553,21 @@
       "agentWritable": true
     },
     {
+      "key": "showAppIconUnreadBadge",
+      "title": "Unread count on app icon",
+      "subtitle": "Show the unread notification count on the app icon in the Dock or taskbar.",
+      "tab": "notifications",
+      "tabTitle": "Notifications",
+      "section": "sounds",
+      "sectionTitle": "Sounds",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "attentionAlertsFor",
       "title": "Alert me for",
-      "subtitle": "A red dot (an approval, a stuck or blocked session) always alerts. All plays the finished sound and shows the system notification whenever an agent finishes, and for a coordinator only once none of its workers is still working; Needs you only does that only when it asks you something, waits for approval, or ends with Blocked or Needs you. Workers follow the Workers setting instead. The bell keeps a row either way.",
+      "subtitle": "A red dot (an approval, a stuck or blocked session) always alerts. All plays the sound and shows the system notification whenever an agent finishes, and for a coordinator only once none of its workers is still working; Needs you only does that only when it asks you something, waits for approval, or ends with Blocked or Needs you. Workers follow the Workers setting instead. The bell keeps a row either way.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -10193,6 +10371,8 @@
         "toggleChatSummaryMode": "ctrl+alt+s",
         "toggleChatComposerMaximized": "ctrl+alt+m",
         "toggleChatFilesLinks": "ctrl+alt+l",
+        "previousChatPrompt": "",
+        "nextChatPrompt": "",
         "newChatPickProject": "alt+o",
         "newChatPickComputer": "alt+m",
         "newChatPickWhere": "alt+w",
@@ -10204,6 +10384,7 @@
         "toggleDictation": "ctrl+alt+space",
         "createAgentSession": "cmd+n",
         "createSession": "cmd+shift+t",
+        "reopenClosedSession": "",
         "openCommandPalette": "cmd+shift+p",
         "openSessionSearchPalette": "cmd+p",
         "openProjectSearchPalette": "cmd+alt+shift+o",
@@ -10266,6 +10447,10 @@
         "closeFocusedSession": "cmd+shift+backspace",
         "popOutPane": "ctrl+shift+o",
         "generateSessionTitle": "",
+        "pinFocusedSession": "",
+        "snoozeFocusedSession": "",
+        "parkFocusedSession": "",
+        "copyFocusedSessionLink": "",
         "focusPreviousGroup": "",
         "focusNextGroup": "",
         "navigateHistoryBack": "cmd+[",
@@ -10448,6 +10633,30 @@
       "section": "actions",
       "sectionTitle": "Actions",
       "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "agentSignIns",
+      "title": "Claude and Codex sign-ins",
+      "subtitle": "Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, switch accounts at a limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working.",
+      "tab": "accounts",
+      "tabTitle": "Accounts",
+      "section": "agentReads",
+      "sectionTitle": "What Ghostex reads",
+      "type": "json",
+      "default": {},
+      "agentWritable": false
+    },
+    {
+      "key": "readChatsOutsideGhostex",
+      "title": "Read chats from outside Ghostex",
+      "subtitle": "Search by Prompt, Import Sessions, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.",
+      "tab": "accounts",
+      "tabTitle": "Accounts",
+      "section": "agentReads",
+      "sectionTitle": "What Ghostex reads",
+      "type": "boolean",
+      "default": true,
       "agentWritable": false
     },
     {
@@ -15402,6 +15611,20 @@
       "noTerminalBinding": true
     },
     {
+      "id": "previousChatPrompt",
+      "title": "Previous Prompt",
+      "description": "Scroll the chat you are in up to the prompt before the one in view, like the arrow above the chat's minimap.",
+      "defaultKey": "",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "nextChatPrompt",
+      "title": "Next Prompt",
+      "description": "Scroll the chat you are in down to the next prompt, like the arrow below the chat's minimap.",
+      "defaultKey": "",
+      "noTerminalBinding": true
+    },
+    {
       "id": "newChatPickProject",
       "title": "New Chat: Project",
       "description": "While a new chat's message box has focus, open the project search in the bar above it. It takes Option+O from the message box on a Mac (no ø there): if your keyboard types a letter with Option+O, pick another key.",
@@ -15502,6 +15725,13 @@
         "cmd+t"
       ],
       "terminalDefaultKey": "cmd+shift+t"
+    },
+    {
+      "id": "reopenClosedSession",
+      "title": "Reopen Closed Session",
+      "description": "Reopen the most recently closed session.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
     },
     {
       "id": "openCommandPalette",
@@ -16015,6 +16245,34 @@
       "id": "generateSessionTitle",
       "title": "Session: Generate Title",
       "description": "Name the focused session from its recent prompts.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
+      "id": "pinFocusedSession",
+      "title": "Session: Pin / Unpin",
+      "description": "Pin or unpin the focused session in the sidebar.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
+      "id": "snoozeFocusedSession",
+      "title": "Session: Snooze",
+      "description": "Snooze or unsnooze the focused session.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
+      "id": "parkFocusedSession",
+      "title": "Session: Park",
+      "description": "Park or unpark the focused session.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
+      "id": "copyFocusedSessionLink",
+      "title": "Session: Copy Link",
+      "description": "Copy the link to the focused session.",
       "defaultKey": "",
       "terminalDefaultKey": ""
     },

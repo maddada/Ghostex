@@ -236,6 +236,14 @@ pub fn insert_path_references(
     edit
 }
 
+/// Whether a reference inserted at UTF-16 offset `start` gets a space before it: the text right
+/// before it is not whitespace.
+pub fn reference_needs_leading_space(current: &str, start: usize) -> bool {
+    let indexed = Utf16Text::new(current);
+    let start_index = indexed.index_of_offset(start);
+    start_index > 0 && !indexed.at(start_index - 1).is_some_and(is_js_whitespace)
+}
+
 /// The space after something a picker put in the chat box, given the text that follows it: one
 /// space, or none when a space is already right there. Answers the space to write and how far
 /// past the written text the caret goes (over the space that was already there).
@@ -257,8 +265,7 @@ pub fn insert_reference(current: &str, reference: &str, start: usize, end: usize
     let indexed = Utf16Text::new(current);
     let start_index = indexed.index_of_offset(start);
     let end_index = indexed.index_of_offset(end);
-    let needs_leading_space =
-        start_index > 0 && !indexed.at(start_index - 1).is_some_and(is_js_whitespace);
+    let needs_leading_space = reference_needs_leading_space(current, start);
     let after = indexed.slice(end_index, indexed.len());
     let (trail, past) = space_after_insert(&after);
     let inserted = format!(
@@ -271,10 +278,9 @@ pub fn insert_reference(current: &str, reference: &str, start: usize, end: usize
     }
 }
 
-/// Drops the reference an attachment thumbnail stands for, the way removing a pasted image did in
-/// `packages/core-ui/chat/session-chat-composer.tsx`: one leading space and one trailing space go
-/// with it so the surrounding sentence keeps its spacing.
-pub fn remove_reference(current: &str, start: usize, end: usize) -> ComposerEdit {
+/// UTF-16 range dropped for a reference at `[start, end)`, including at most one adjacent
+/// horizontal space on each side so the surrounding sentence keeps its spacing.
+pub fn remove_reference_range(current: &str, start: usize, end: usize) -> std::ops::Range<usize> {
     let indexed = Utf16Text::new(current);
     let start_index = indexed.index_of_offset(start);
     let end_index = indexed.index_of_offset(end);
@@ -292,13 +298,24 @@ pub fn remove_reference(current: &str, start: usize, end: usize) -> ComposerEdit
     } else {
         end_index
     };
+    indexed.offset(from)..indexed.offset(to)
+}
+
+/// Drops the reference an attachment thumbnail stands for, the way removing a pasted image did in
+/// `packages/core-ui/chat/session-chat-composer.tsx`: one leading space and one trailing space go
+/// with it so the surrounding sentence keeps its spacing.
+pub fn remove_reference(current: &str, start: usize, end: usize) -> ComposerEdit {
+    let range = remove_reference_range(current, start, end);
+    let indexed = Utf16Text::new(current);
+    let from = indexed.index_of_offset(range.start);
+    let to = indexed.index_of_offset(range.end);
     ComposerEdit {
         text: format!(
             "{}{}",
             indexed.slice(0, from),
             indexed.slice(to, indexed.len())
         ),
-        caret: indexed.offset(from),
+        caret: range.start,
     }
 }
 

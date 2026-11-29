@@ -74,6 +74,7 @@ pub fn decode_freebuff_transcript_line(
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     })
 }
 

@@ -433,6 +433,10 @@ pub fn usage() -> String {
             "acknowledge-session-attention <selector>",
             "Mark a session's shared attention event as seen",
         ),
+        format_help_command(
+            "mark-session-unread <selector>",
+            "Mark a session unread so its unseen indicator shows",
+        ),
         format_help_command("focus-group <groupId>", "Focus a project group"),
     ]
     .join("\n");
@@ -548,6 +552,7 @@ pub fn usage() -> String {
         format_help_command("read-session-chat <selector> [--subagent name-or-id] [--limit n] [--before-offset n] [--history-mode turns|detail] [--preserve-newest] [--wait-ms n --fingerprint f] --json", "Read a session or subagent transcript; --wait-ms long-polls the main chat; without --before-offset, --history-mode turns starts at the newest turn"),
         format_help_command("read-session-chat <selector> --all|--grep <text> [--role user,assistant] [--context n] [--before n] [--after n] [--since date] [--until date] [--last n] [--history-mode detail] [--format text|json]", "Read a whole thread in one call: --all walks it to the first turn, --grep searches it (a|b for either word), --context keeps rows around each match, --since/--until/--last trim it, --format text prints a readable conversation; read-session-chat --help has examples. <selector> can be a title, session id, global ref, zmx name, agent session id, or Copy Details' Session ID or Routing ID"),
         format_help_command("move-session-to-project <selector> --to <project> --json", "Move a chat from No project into one of your projects (id, name or folder): Claude and Codex resume there with their history under a new ref, other agents start a new chat there that points at the old conversation"),
+        format_help_command("bring-back-fork <selector> [--json]", "Send a forked session's new turns back into its parent conversation, waking a stopped parent first"),
         format_help_command("switch-draft-agent <selector> --agent-id <id> --json", "Switch an unprompted draft session to another project agent"),
         format_help_command("send-session-chat-key <selector> --key <key> --json", "Queue Enter or a shifted option key behind this session's pending chat writes"),
         format_help_command("select-session-chat-model <selector> [--model <model> --effort <effort>] [--scope session|default] [--mode <mode>] [--fast-mode on|off] [--permissions ask-for-approval|approve-for-me|full-access|read-only] [--defer] --json", "Change chat model, effort or mode; --permissions changes a Codex session's permission mode; --scope session applies it to this session without changing the agent's default (Claude, Codex 0.157 or newer, OpenCode); --defer queues the choice until the agent is ready"),
@@ -615,6 +620,10 @@ pub fn usage() -> String {
         format_help_command(
             "sleep-session|pin-session <id> [true|false]",
             "Set raw session flags",
+        ),
+        format_help_command(
+            "pin-session <id> true --sidebar-order <n>",
+            "Pin a session at a place among the pinned sessions (lower comes first)",
         ),
         format_help_command(
             "park-session <selector> [true|false] --json",

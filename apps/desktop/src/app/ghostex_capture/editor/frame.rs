@@ -64,6 +64,12 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        self.open_ghostex_capture_editor_on(source, path, Some(number), None, cx);
+        self.open_ghostex_capture_editor_on(
+            source,
+            Some(path),
+            super::EditorTarget::Prompt(Some(number)),
+            None,
+            cx,
+        );
     }
 }

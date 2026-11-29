@@ -5,7 +5,7 @@
 //! lists_bridge.rs).
 //!
 //! CDXC:SettingsSync 2026-11-06 WHY:
-//! Settings-file values reach this computer through the running desktop app's `updateSettingsPatch`, like every settings write (CDXC:Settings 2026-09-09 in ghostex_cli/settings.rs), so the app normalizes and applies them at once; while the app is closed they wait for the next round. Turning a category on (or its first sync) takes this computer's own values in with `seed_hlc`, older than any real edit and without the ones still at their default, so it never overrides what another computer already synced; it only fills in what nobody did.
+//! Settings-file values reach this computer through the running desktop app's `updateSettingsPatch`, like every settings write (CDXC:Settings 2026-09-09 in ghostex_cli/settings.rs), so the app normalizes and applies them at once; while the app is closed they wait for the next round. Turning a category on (or its first sync, or a setting an update added to it) takes this computer's own values in with `seed_hlc`, older than any real edit and without the ones still at their default, so it never overrides what another computer already synced; it only fills in what nobody did.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,6 +110,15 @@ fn log_incoming_instructions(wanted: &[(String, Option<Value>, String)]) {
             None,
         );
     }
+}
+
+/// "No choice" on the Claude and Codex sign-ins (`{}`, the default), which never replaces a saved
+/// choice: a file reset to its defaults or an older copy says it, and as an edit it would turn
+/// reading back on for every computer (CDXC:AgentDataAccess 2026-11-29 in
+/// server/src/agent_data_access.rs).
+fn drops_sign_ins_choice(key: &str, value: &Value) -> bool {
+    setting_of_sync_key(key) == Some(crate::agent_data_access::SIGN_INS_SETTING)
+        && value.as_object().is_some_and(serde_json::Map::is_empty)
 }
 
 impl Engine<'_> {
@@ -244,7 +253,28 @@ impl Engine<'_> {
         Ok(keys.remotes_probed)
     }
 
-    /// Takes what changed in each value category since the last sync into the entries.
+    /// Takes this computer's `value` in as a seed, older than any real edit, unless the entries
+    /// already hold the key: it only fills in what no computer synced.
+    fn seed(&mut self, key: &str, value: &Value) {
+        if self.store.entries.contains_key(key) {
+            return;
+        }
+        self.store.entries.insert(
+            key.to_string(),
+            SyncEntry {
+                key: key.to_string(),
+                value: Some(value.clone()),
+                hlc: seed_hlc(&self.server_id),
+                parent: None,
+                origin: self.server_id.clone(),
+                origin_name: self.name.clone(),
+            },
+        );
+    }
+
+    /// Takes what changed in each value category since the last sync into the entries. "No choice"
+    /// on the sign-ins is never taken as an edit ([`drops_sign_ins_choice`]); the import then
+    /// hands the saved choice back to this computer.
     pub(super) fn export_values(&mut self) -> Result<(), DomainStateError> {
         self.key_playbooks_by_folder()?;
         for prefix in value_categories() {
@@ -260,26 +290,27 @@ impl Engine<'_> {
             match self.store.value_baselines.get(prefix).cloned() {
                 None => {
                     for (key, value) in &current {
-                        if defaults.contains(key) || self.store.entries.contains_key(key) {
-                            continue;
+                        if !defaults.contains(key) {
+                            self.seed(key, value);
                         }
-                        self.store.entries.insert(
-                            key.clone(),
-                            SyncEntry {
-                                key: key.clone(),
-                                value: Some(value.clone()),
-                                hlc: seed_hlc(&self.server_id),
-                                parent: None,
-                                origin: self.server_id.clone(),
-                                origin_name: self.name.clone(),
-                            },
-                        );
                     }
                 }
                 Some(baseline) => {
                     for (key, value) in &current {
-                        if baseline.get(key) != Some(value) {
-                            self.edit(key, Some(value.clone()));
+                        if baseline.contains_key(key) || setting_of_sync_key(key).is_none() {
+                            if baseline.get(key) != Some(value)
+                                && !drops_sign_ins_choice(key, value)
+                            {
+                                self.edit(key, Some(value.clone()));
+                            }
+                            continue;
+                        }
+                        // A setting new to this computer's baseline (an update brought it, or its
+                        // value only now fits a patch) is taken in as a seed, like a first sync,
+                        // so updating never overrides what another computer already chose, such
+                        // as Don't allow on the sign-ins (CDXC:AgentDataAccess 2026-11-29).
+                        if !defaults.contains(key) {
+                            self.seed(key, value);
                         }
                     }
                     // An extension's skill leaves this computer's values when the extension is

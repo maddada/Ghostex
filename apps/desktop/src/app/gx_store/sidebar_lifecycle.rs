@@ -24,7 +24,7 @@ use ghostex_gx_core::{
     SessionKey, apply_close_answer, apply_fork_answer, apply_lifecycle_answer,
     close_as_claude_cloud_sleep, close_optimistic_follow_ups, owns_close_message,
     owns_fork_message, owns_lifecycle_message, plan_close_request, plan_fork_request,
-    plan_lifecycle_request,
+    plan_lifecycle_request, session_is_restorable_on_close,
 };
 use serde_json::Value;
 
@@ -357,6 +357,7 @@ impl GhostexGpuiApp {
         let Some(request) = plan_close_request(&self.gx_store.core, message) else {
             return false;
         };
+        let restorable = session_is_restorable_on_close(&self.gx_store.core, &request.session);
         self.gx_store.sidebar_lifecycle.closes += 1;
         self.gx_store_run_close_follow_ups(close_optimistic_follow_ups(&request), cx);
         let path = request.rpc_path;
@@ -378,6 +379,9 @@ impl GhostexGpuiApp {
                 (answer, _) => answer,
             };
             let _ = this.update(cx, |this, cx| {
+                if answer == CloseAnswer::Accepted && restorable {
+                    this.gx_store_record_closed_session(request.session.clone());
+                }
                 this.gx_store_apply_close_answer(&request, answer, elapsed.as_millis() as u64, cx);
             });
         })

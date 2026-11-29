@@ -91,7 +91,7 @@ pub(super) fn parse_opencode_record(builder: &mut TranscriptBuilder, line: &str)
     }
 }
 
-fn parse_normalized_record(
+pub(super) fn parse_normalized_record(
     builder: &mut TranscriptBuilder,
     message: crate::session_chat::SessionChatMessage,
 ) {

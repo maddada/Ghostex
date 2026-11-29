@@ -48,6 +48,7 @@ pub fn held_while_hidden(key: &str) -> bool {
         key,
         "extras.fleetClock"
             | "extras.activityClock"
+            | "extras.forceStop"
             | "extras.sessionDetails"
             | "extras.wherePill"
             | "menus.contextMeter"

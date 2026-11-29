@@ -3,6 +3,7 @@
 //! Port of `packages/shared/session-chat-controller/queue.ts`.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// How many rows the strip shows before it scrolls.
 ///
@@ -132,6 +133,56 @@ pub fn queue_row_more(text: &str) -> Option<QueueRowMore> {
         },
         full_text,
     })
+}
+
+/// CDXC:SessionChat 2026-11-29 DECISION:
+/// User (Q5373, picked "count chip"): a queued message with pictures shows a small chip in its row,
+/// a picture icon and the count, no thumbnails. And "clicking on anywhere in the queued message
+/// line we should see a pop up like this one [the to-do's detail panel] but it should show the
+/// queued prompt text and the images like we show them in the chat box". These are the chip's words
+/// and the popup's pictures, in the shape the chat box's own tiles read (`{transport: "read",
+/// path, label, alt}`, desktop native_chat/attachment_previews.rs), so a tap opens the viewer the
+/// same way. The desktop's popup is the to-do panel (native_chat/dock_ask_modal.rs), the phone's
+/// the to-do sheet (WorkCards.tsx `DockRow`), both through QueueList.tsx / queue.rs.
+pub fn queue_row_pictures(image_paths: &[String]) -> (Vec<Value>, String) {
+    let images: Vec<Value> = image_paths
+        .iter()
+        .map(|path| {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            // The queue names its copies `<n>-<original name>` (session_chat_queue_attachments.rs).
+            let label = name
+                .split_once('-')
+                .filter(|(index, rest)| {
+                    !rest.is_empty() && index.chars().all(|c| c.is_ascii_digit())
+                })
+                .map(|(_, rest)| rest)
+                .unwrap_or(name);
+            serde_json::json!({
+                "transport": "read",
+                "path": path,
+                "label": label,
+                "alt": "Queued picture",
+            })
+        })
+        .collect();
+    let label = match images.len() {
+        0 => String::new(),
+        1 => "1 picture".to_string(),
+        count => format!("{count} pictures"),
+    };
+    (images, label)
+}
+
+/// The popup's title and the whole message it shows: a message from another agent names its
+/// sender and shows its body without the header line, as its row does.
+pub fn queue_row_detail(text: &str) -> (String, String) {
+    match crate::transcript::agent_message::parse_inter_agent_message(text) {
+        Some(message) => (
+            format!("Queued message from {}", message.agent_name),
+            message.body.trim().to_string(),
+        ),
+        None => ("Queued message".to_string(), text.trim().to_string()),
+    }
 }
 
 fn first_content_line(text: &str) -> String {

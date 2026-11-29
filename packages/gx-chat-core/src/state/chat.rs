@@ -37,6 +37,8 @@ pub struct ChatState {
     pub extras: ExtrasState,
     /// Read aloud (`crate::read_aloud`).
     pub read_aloud: crate::state::ReadAloudState,
+    /// Screen reader announcements (`crate::announcements`).
+    pub announcements: crate::announcements::AnnouncementsState,
 }
 
 /// The few things that belong to the seam rather than to a surface.
@@ -112,6 +114,9 @@ pub struct CoreState {
     /// redraw and the accounts poll wait until it is shown
     /// ([`crate::session::timers::held_while_hidden`]). False until a host says otherwise.
     pub hidden: bool,
+    /// Whether this chat is the focused chat pane ([`crate::Event::Focus`]). `None` until a host
+    /// reports focus explicitly, in which case visibility (`!hidden`) decides focus.
+    pub focused: Option<bool>,
     /// The timer keys that came due during the dispatch running right now, cleared before the next
     /// one. A family reads its own keys out of this rather than being called back.
     pub fired_timers: Vec<String>,

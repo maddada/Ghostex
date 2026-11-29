@@ -117,6 +117,9 @@ pub struct TranscriptViewState {
     pub rewind: Option<RewindRequest>,
     /// Save-prompt status by message id: `saving`, `saved` or `error`.
     pub saved_prompts: BTreeMap<String, String>,
+    /// The quotes (by their words) whose sent pill Expand text turned back into a plain quote
+    /// (`composer/quote_pills.rs`), for as long as the chat is open.
+    pub expanded_quotes: Vec<String>,
     /// The last built item list, so a publish that changed nothing ships nothing.
     ///
     /// Shared with the frame parts and the record of what each renderer was sent, which would
@@ -259,6 +262,9 @@ pub struct ProjectedMessage {
     /// them the model links to a question; a question asking one of the others re-projects.
     pub tag_words: Vec<String>,
     pub linked_tags: Vec<String>,
+    /// For a prompt holding a quote: how many messages the chat had and how many quotes were
+    /// expanded when it was projected (`presentation::project_entry`).
+    pub quote_key: Option<(usize, usize)>,
 }
 
 /// What `NativeChatPresentation.update` decides on.
@@ -320,6 +326,7 @@ impl Default for TranscriptViewState {
             tool_output_requests: Default::default(),
             rewind: None,
             saved_prompts: BTreeMap::new(),
+            expanded_quotes: Vec::new(),
             items: Default::default(),
             worked_line: None,
             final_ids: Vec::new(),

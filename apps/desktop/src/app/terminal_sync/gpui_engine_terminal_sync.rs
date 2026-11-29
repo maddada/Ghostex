@@ -757,13 +757,14 @@ impl GhostexGpuiApp {
             GpuiEngineTerminalEventTarget::Agents(session_id)
                 if self.agents_gpui_engine_terminal_is_zmx_client(session_id)
         );
+        let app = cx.weak_entity();
         let view = cx.new(|cx| {
             let mut view = terminal_element::TerminalView::from_model(
                 model,
                 event_rx,
                 font,
-                Box::new(|position, can_copy, window, cx| {
-                    crate::app::context_menu::GpuiContextMenu::new()
+                Box::new(move |position, can_copy, window, cx| {
+                    let mut menu = crate::app::context_menu::GpuiContextMenu::new()
                         .menu_with_disabled(
                             "Copy",
                             !can_copy,
@@ -772,8 +773,20 @@ impl GhostexGpuiApp {
                         .menu(
                             "Paste",
                             Box::new(terminal_element::TerminalContextMenuPaste),
-                        )
-                        .show(position, window, cx);
+                        );
+                    // Add to Chat shows while text is selected and a chat can take it
+                    // (terminal_add_to_chat.rs).
+                    if can_copy
+                        && app.upgrade().is_some_and(|app| {
+                            app.read(cx).terminal_add_to_chat_target(target).is_some()
+                        })
+                    {
+                        menu = menu.menu(
+                            "Add to Chat",
+                            Box::new(terminal_element::TerminalContextMenuAddToChat),
+                        );
+                    }
+                    menu.show(position, window, cx);
                 }),
                 cx,
             );
@@ -928,6 +941,9 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
+            }
+            TerminalViewEvent::AddToChatRequested(text) => {
+                self.add_terminal_selection_to_chat(target, text, cx);
             }
             TerminalViewEvent::AgentActionRequested(action) => {
                 self.handle_gpui_engine_terminal_agent_action(target, *action, cx);

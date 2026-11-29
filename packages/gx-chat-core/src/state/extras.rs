@@ -101,6 +101,9 @@ pub struct PanelsState {
     /// last refusal of each card by its id. Never the typed value.
     pub secret_request_calls: std::collections::BTreeMap<u64, String>,
     pub secret_request_errors: std::collections::BTreeMap<String, String>,
+    /// The cards above the chat box the core makes itself (`extras::composer_cards`): Agent not
+    /// responding and Branch changed.
+    pub composer_cards: crate::extras::composer_cards::ComposerCardsState,
     /// The grouped background-task row is unfolded to its tasks; folded by default, per chat.
     pub background_tasks_open: bool,
     /// The coordinator board's groups the reader folded or unfolded against their default (Done and
@@ -181,6 +184,7 @@ impl Default for PanelsState {
             side_chat_request: None,
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),
+            composer_cards: Default::default(),
             background_tasks_open: false,
             board_toggled: Default::default(),
             work_snoozed: Default::default(),

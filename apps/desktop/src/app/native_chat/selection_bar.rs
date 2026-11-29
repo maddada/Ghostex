@@ -163,6 +163,7 @@ impl NativeChatView {
             None,
             &selection,
             question_active,
+            self.snapshot["quotePills"] == true,
         );
         let rows: Vec<Value> = serde_json::to_value(rows)
             .ok()

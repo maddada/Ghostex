@@ -799,6 +799,7 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     let mut map = Map::new();
     // CDXC:Drafts 2026-11-02 SEE-ALSO: apps/mobile/app/src/contract/sessionDrafts.ts and draftArrivals.ts need the draft marker and creation clock to put every unsent session into Drafts and to open Drafts when a new one lands there (packages/gx-core/src/sidebar_view/draft_arrivals.rs); the composer-text flag draws the row's draft dot.
     insert_js(&mut map, "createdAt", &[s("createdAt")]);
+    insert_js(&mut map, "forkedFromSessionId", &[s("forkedFromSessionId")]);
     insert_js(&mut map, "isDraft", &[s("isDraft")]);
     insert_js(&mut map, "hasComposerDraft", &[s("hasComposerDraft")]);
     insert_js(&mut map, "activity", &[s("activity")]);
