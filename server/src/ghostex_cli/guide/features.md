@@ -2196,6 +2196,14 @@ or right edge for a round previous or next button; on the phone swipe sideways
 (when not zoomed in) or tap the buttons at the sides. A counter such as 3 / 6
 shows where you are, each picture opens fitted to the window, and Escape (or a
 click beside the picture) closes it.
+To draw on a picture before you send it, hover its thumbnail in the chat box and
+click the pencil in its top-left corner, or click **Mark up** (the pencil) in
+the picture viewer's toolbar or its right-click menu. The picture opens in the
+Ghostex Capture editor (crop, arrows, text, rectangles). **Save** puts the
+marked-up picture in place of the one in the chat box; a picture from the chat
+itself (a sent message or an agent's reply) comes back as a new attachment with
+**Add to chat box**. **Discard** or Escape leaves everything as it was. Mark up
+is on the computer app only, not in a browser or on the phone.
 When the agent opens a picture file (Claude's Read, Codex's view image,
 OpenCode's read, or any agent reading an image), its row in the chat shows a
 small thumbnail of it at the row's right, beside its duration. When the turn folds into "Worked for …" or "Previous

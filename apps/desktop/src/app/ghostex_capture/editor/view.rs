@@ -77,6 +77,8 @@ pub(crate) struct EditorView {
     view: ViewState,
     /// The side handle under the pointer, for its resize cursor.
     hovered_edge: Option<Handle>,
+    /// The commit button's words ("Add to prompt", or the chat box's "Save").
+    commit: &'static str,
 }
 
 /// Zoom and pan over the picture.
@@ -110,6 +112,7 @@ impl EditorView {
         app: WeakEntity<GhostexGpuiApp>,
         source: EditSource,
         reopened: bool,
+        commit: &'static str,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut doc = EditorDoc::new(source.image, source.px_per_pt);
@@ -125,6 +128,7 @@ impl EditorView {
             shown: None,
             text_field: None,
             hovered_edge: None,
+            commit,
             view: ViewState {
                 zoom: 1.0,
                 ..Default::default()
@@ -940,13 +944,16 @@ impl EditorView {
                     .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
             )
             .child(
-                text_button("ghostex-capture-add", "Add to prompt", true)
-                    .tooltip(|window, cx| {
-                        crate::app::ghostex_capture::tooltip::solid_tooltip(
-                            "Add to prompt (Enter)",
-                            window,
-                            cx,
-                        )
+                text_button("ghostex-capture-add", self.commit, true)
+                    .tooltip({
+                        let tip = format!("{} (Enter)", self.commit);
+                        move |window, cx| {
+                            crate::app::ghostex_capture::tooltip::solid_tooltip(
+                                tip.clone(),
+                                window,
+                                cx,
+                            )
+                        }
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.add_to_prompt(cx))),
             );
