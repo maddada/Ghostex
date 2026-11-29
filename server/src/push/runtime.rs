@@ -22,6 +22,7 @@ use super::{
         alert_message, silent_message, AgentStartEvent, AlertEvent, AlertKind, ALERT_TTL_MS,
         SILENT_TTL_MS,
     },
+    sounds::DEFAULT_SOUND,
     store::{token_fingerprint, AlertChoice, PendingReceipt, PushRegistrationStore, PushStoreData},
 };
 
@@ -439,12 +440,12 @@ fn take_due_silent(shared: &Shared) -> Option<SilentJob> {
 
 /// The phone's current token when the job still applies to it, after charging its budget.
 enum Admission {
-    /// The phone's token, its "Show session names" switch, and whether this one plays the sound.
+    /// The phone's token, its "Show session names" switch, and the sound this one plays, if any.
     Send {
         token: String,
         session_names: bool,
         hide_project_names: bool,
-        sound: bool,
+        sound: Option<String>,
     },
     Later(i64),
     Drop,
@@ -468,7 +469,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         let budget = data.budgets.entry(job.machine_id.clone()).or_default();
         // CDXC:Notifications 2026-11-11 DECISION: several notices close together play one sound: for a phone
         // that sent its choices, a notice within 30 s of the last one to it shows without the sound.
-        let sound = delivery == AlertChoice::Sound
+        let plays = delivery == AlertChoice::Sound
             && !(chose_choices && budget.alerted_within(now, BURST_QUIET_MS));
         if first && !budget.session_free(&job.event.session_id, now) {
             return None;
@@ -482,6 +483,12 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
             });
         }
         budget.record_alert(now, first.then_some(job.event.session_id.as_str()));
+        let sound = plays.then(|| {
+            data.sounds
+                .get(&job.machine_id)
+                .map_or(DEFAULT_SOUND, |sounds| sounds.for_kind(job.event.kind))
+                .to_string()
+        });
         Some(Admission::Send {
             token,
             session_names,
@@ -511,7 +518,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         &job.event,
         session_names,
         hide_project_names,
-        sound,
+        sound.as_deref(),
         has_question,
         ttl_secs,
     ) else {
@@ -570,7 +577,7 @@ fn send_silent(shared: &Shared, mut job: SilentJob, next_receipt_due: &mut Optio
             token,
             session_names: false,
             hide_project_names: false,
-            sound: false,
+            sound: None,
         })
     });
     let Admission::Send { token, .. } = admission else {

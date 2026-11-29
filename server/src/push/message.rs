@@ -12,10 +12,9 @@ const MESSAGE_BYTES_MAX: usize = 4096;
 const TEXT_CHARS_MAX: usize = 120;
 
 /// CDXC:Notifications 2026-10-31 WHY:
-/// Field names and values follow Expo's page "Send notifications with the Expo Push Service" (docs.expo.dev/push-notifications/sending-notifications, read 2026-10-31): `contentAvailable` sets iOS `aps.content-available` and replaces the deprecated `_contentAvailable`; `sound` is "default" or left out for no sound; `ttl` is in seconds; `priority` is default, normal or high.
+/// Field names and values follow Expo's page "Send notifications with the Expo Push Service" (docs.expo.dev/push-notifications/sending-notifications, read 2026-10-31): `contentAvailable` sets iOS `aps.content-available` and replaces the deprecated `_contentAvailable`; `sound` is "default", a bundled file name with its extension (push/sounds.rs), or left out for no sound; `ttl` is in seconds; `priority` is default, normal or high.
 /// An alert names the agent and the project and says what happened in a few fixed words; it never carries the prompt, the reply, the feed row's text, the session title or tool details. It carries `contentAvailable` too, so the app may refresh its Live Activity, and plays the notification sound because the Live Activity has none of its own. A start message has no title, body or sound and only lets iOS start the app briefly in the background.
 const CONTENT_AVAILABLE_FIELD: &str = "contentAvailable";
-const ALERT_SOUND: &str = "default";
 const ALERT_PRIORITY: &str = "high";
 const SILENT_PRIORITY: &str = "normal";
 
@@ -184,7 +183,7 @@ pub(crate) fn alert_message(
     event: &AlertEvent,
     session_names: bool,
     hide_project_names: bool,
-    sound: bool,
+    sound: Option<&str>,
     has_question: bool,
     ttl_secs: i64,
 ) -> Option<String> {
@@ -223,9 +222,10 @@ pub(crate) fn alert_message(
         data
     });
     message.insert(CONTENT_AVAILABLE_FIELD.into(), json!(true));
-    // A Silent kind, or a notice right after another one sounded, shows without the sound.
-    if sound {
-        message.insert("sound".into(), json!(ALERT_SOUND));
+    // A Silent kind, or a notice right after another one sounded, shows without the sound; the
+    // sound is the file the phone chose for the kind (push/sounds.rs), else `default`.
+    if let Some(sound) = sound {
+        message.insert("sound".into(), json!(sound));
     }
     // The notices of one session of one computer stack together on iOS (`aps.thread-id`), and
     // replace each other on Android (`tag`), instead of a row each.
