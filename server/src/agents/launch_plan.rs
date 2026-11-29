@@ -1740,10 +1740,12 @@ pub(crate) fn build_session_launch_plan_for_workspace(
     Value::Object(plan)
 }
 
+/// The saved row of `agent_id` (a GBot's, or one of the project's agents), else the launch
+/// settings of the request or the stored session when they name an `agentCommand`.
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// The security review of PR #891 found that an agent's session token could create a session with a custom agent id and `launchSettings: { agentCommand: "true", command: "claude --dangerously-skip-permissions" }`. For an agent id that is not saved, the request's launch settings were returned here whole, as if they were the saved agent's row, and every reader takes a row's `command` before `agentCommand`. The gates read `agentCommand` only (acp/approval.rs `guard_create_session_params`), so the bypass flag, `--add-dir /` or a leading variable went past all of them, the Terminal-based chat ran the command as written, and a Native chat read it as the owner's Full permissions choice. No client sends `launchSettings.command` (the desktop, the web build, the phone from 11.2.1 on and the CLI send `agentCommand`), so it is dropped here, where every route passes: create, a worktree create, coordinator create, start-thread, and resume, fork and an account switch of a session that already stored it. The guards also strip it from a request that does not come from the user's own devices, so it is not stored either.
-/// SEE-ALSO: server/src/acp/approval.rs (`guard_create_session_params`, `guard_update_session_params`, `command_widens_agent_reach`).
+/// Launch settings are not a saved agent's row. A row's `command` is read before `agentCommand` by every reader of this config, while the checks on what a caller may pass read `agentCommand` only (acp/approval.rs `guard_create_session_params`), so a `command` in launch settings is dropped here: a request names its command as `agentCommand`, the one key every gate reads. No client sends `launchSettings.command` (the desktop, the web build, the phone from 11.2.1 on and the CLI send `agentCommand`). Every route passes this function: create, a worktree create, coordinator create and start-thread at launch, and resume, fork and an account switch with the stored settings. The guards also remove the key from a request, so it is not stored.
+/// SEE-ALSO: server/src/acp/approval.rs (`guard_create_session_params`, `guard_update_session_params`, `agent_command_widens_reach`).
 pub(crate) fn resolve_project_agent_config(
     project: &Value,
     agent_id: &str,

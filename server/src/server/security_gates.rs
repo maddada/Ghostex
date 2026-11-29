@@ -131,6 +131,15 @@ const SESSION_INPUT_ROUTES: &[&str] = &[
     "/api/sessionStandingRole",
 ];
 
+/// A custom agent's id and icon, which say which CLI Ghostex reads its command as
+/// (`acp::approval::agent_command_widens_reach`).
+fn agent_hints(agent: &Value) -> [Option<&str>; 2] {
+    [
+        agent.get("agentId").and_then(Value::as_str),
+        agent.get("icon").and_then(Value::as_str),
+    ]
+}
+
 fn requests_mode_change(params: &Map<String, Value>) -> bool {
     params
         .get("options")
@@ -283,7 +292,7 @@ fn accept_all_default_raise_refused(
     params: &Map<String, Value>,
 ) -> bool {
     use crate::acp::approval::{
-        accept_all_mode_change_raises, command_widens_agent_reach,
+        accept_all_mode_change_raises, agent_command_widens_reach,
         global_accept_all_enabled_in_shared_settings, is_accept_all_auto_value,
         is_accept_all_disabled_value, is_accept_all_enabled_value,
     };
@@ -336,7 +345,9 @@ fn accept_all_default_raise_refused(
                             || agent
                                 .get("command")
                                 .and_then(Value::as_str)
-                                .is_some_and(command_widens_agent_reach)
+                                .is_some_and(|cmd| {
+                                    agent_command_widens_reach(cmd, &agent_hints(agent))
+                                })
                     })
                 })
         }
@@ -419,7 +430,9 @@ fn accept_all_default_raise_refused(
                         // Fail closed when an agent entry lacks an identity key and tries to
                         // enable accept-all (or could mask a disabled agent when global is on).
                         if is_elevated_mode(incoming_mode)
-                            || incoming_cmd.is_some_and(command_widens_agent_reach)
+                            || incoming_cmd.is_some_and(|cmd| {
+                                agent_command_widens_reach(cmd, &agent_hints(agent))
+                            })
                             || global_enabled
                         {
                             return true;
@@ -433,7 +446,7 @@ fn accept_all_default_raise_refused(
                     }
                     if let Some(cmd) = incoming_cmd {
                         let unchanged = stored_cmds.get(&key).map(String::as_str) == Some(cmd);
-                        if !unchanged && command_widens_agent_reach(cmd) {
+                        if !unchanged && agent_command_widens_reach(cmd, &agent_hints(agent)) {
                             return true;
                         }
                     }
