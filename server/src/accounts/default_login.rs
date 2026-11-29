@@ -210,6 +210,11 @@ pub(crate) fn signed_out_default_config_dir(slot: &str) -> Option<String> {
 
 /// The slot's session profile when `cswap run <slot>` would start Claude on a default login that names the slot's account but holds no credential, or one cswap reads signed out while the slot's saved copy is newer (restore.rs). Every start, wake, resume and account switch on a slot passes here first, so a slot that reads Needs sign-in gets its login restored from this computer's newer copy before cswap runs (`restore::before_start`).
 fn signed_out_default_profile(home: &Path, slot: &str) -> Option<String> {
+    // Don't allow on Settings › Accounts: no look at the default login (its file, Keychain item or
+    // `claude auth status`); `cswap run` starts as typed (agent_data_access.rs).
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return None;
+    }
     super::restore::before_start(home, slot);
     let slot = ClaudeSlot::read(home, slot).ok()?;
     (slot.names_default_login(home)

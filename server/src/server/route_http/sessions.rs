@@ -1086,15 +1086,21 @@ pub(super) async fn route_sessions_http(
                     worker_request_id,
                     &body_json,
                     |_, db, params, server_id| {
-                        crate::external_sessions::discover_before_listing(
-                            db,
-                            server_id,
-                            &worker_state.paths,
-                            params
-                                .get("refreshExternalSessions")
-                                .and_then(Value::as_bool)
-                                == Some(true),
-                        );
+                        // Read chats from outside Ghostex off: nothing is imported and imported
+                        // conversations are left out (CDXC:AgentDataAccess 2026-11-29).
+                        let outside_chats =
+                            crate::agent_data_access::outside_chats_allowed(&worker_state.paths);
+                        if outside_chats {
+                            crate::external_sessions::discover_before_listing(
+                                db,
+                                server_id,
+                                &worker_state.paths,
+                                params
+                                    .get("refreshExternalSessions")
+                                    .and_then(Value::as_bool)
+                                    == Some(true),
+                            );
+                        }
                         let chat_matches = crate::chat_search::matches_for_sessions_list(
                             &worker_state,
                             db,
@@ -1105,6 +1111,7 @@ pub(super) async fn route_sessions_http(
                             server_id,
                             params,
                             &chat_matches,
+                            outside_chats,
                         )
                     },
                 )

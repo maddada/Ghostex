@@ -13,6 +13,10 @@ const CODE_EDITOR: &[&str] = &["code editor", "editor"];
 /// User (Q2602-Q2611), renaming Settings groups that repeated their page's name: UI Scale (was Interface scale), Session Tags (was Sidebar Tags), Behavior and Scrolling (were Terminal Behavior and Terminal Scrolling), Past recordings (was Dictation history), Log (was Security log), Configuration (was Accounts), Your agentbox boxes (was Your boxes), and Check a 1Password reference moved into the 1Password group. A search for a group's old name still finds its rows: the old names below are search words of those rows.
 const INTERFACE_SCALE: &[&str] = &["interface scale"];
 
+/// The What Ghostex reads rows on Accounts (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
+const SIGN_INS: &[&str] = &["privacy", "tokens", "credentials", "keychain"];
+const OUTSIDE_CHATS: &[&str] = &["privacy", "history", "transcripts", "external sessions"];
+
 /// The extra search words of a row key or hotkey id; empty for most.
 pub fn search_keywords(key: &str) -> &'static [&'static str] {
     match key {
@@ -22,6 +26,8 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerUseVscodeInsidersUserConfig"
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
+        "agentSignIns" => SIGN_INS,
+        "readChatsOutsideGhostex" => OUTSIDE_CHATS,
         // The Size & Zoom page (the Interface page's UI Scale group until 2026-11-18).
         "interfaceScalePercent"
         | "interfaceScaleAreasSeparately"

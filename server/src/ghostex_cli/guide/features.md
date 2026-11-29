@@ -3846,6 +3846,25 @@ start of the pill strip above the chat box (it shortens to Draft, or just its
 icon, when the chat box is narrow). Click (or tap) it to preview the draft, then
 choose Use draft to load it into your input, or Dismiss to keep what you have.
 
+**What Ghostex reads** is the first section of Settings > Accounts (and of
+Accounts on the phone). **Claude and Codex sign-ins** asks whether Ghostex may
+read them: it uses them to show your usage and limits, switch accounts when one
+hits its limit, claim free limit resets, open Claude cloud sessions and use
+ChatGPT for voice (Details lists the files it reads). **Allow** keeps all of
+that. **Don't allow** turns all of that off, along with the account badges on
+sessions and your Codex sign-in on cloud boxes (boxes already running keep the
+copy they have), and hides your Claude and Codex
+accounts (Cursor and Copilot stay); the rest of Ghostex keeps working, and Allow
+on the same row turns them back on. Until you choose, Ghostex reads them as
+before. **Read chats from outside
+Ghostex** (on by default) lets Search by Prompt, Import Sessions (Quick Access >
+Sessions > External), session search and the Last 30 days chart also use the
+chats you had outside Ghostex. Turned off, they use only chats started in
+Ghostex, and chats imported earlier are hidden. Both reach your other computers
+on this version, even with Settings > Sync off, and both keep your choice when you reset all
+settings to defaults. Settings: `agentSignIns`,
+`readChatsOutsideGhostex` (only you can change them, not an agent).
+
 Settings > Accounts saves Claude and Codex logins, and shows the usage of
 Cursor and Copilot accounts. The left side has one **Add account**
 button over each provider's accounts, each with a usage bar (or "Sign in
@@ -9256,7 +9275,8 @@ with `ghostex settings open --tab experience`.
 ## Appearance and app
 
 Reset all settings to defaults (Settings > About) puts every setting and the app
-icon back to their defaults. It asks first, in a "Reset all settings?" dialog
+icon back to their defaults, except the remote machines you added, the usage analytics
+switch and What Ghostex reads (Settings > Accounts). It asks first, in a "Reset all settings?" dialog
 that needs a second click (from 11.6.0; before, one click reset everything with no
 way back). While a Settings confirmation such as this one, Full permissions? or
 Install Hex? is open, the keys you type stay in it instead of going into the
