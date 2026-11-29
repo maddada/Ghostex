@@ -80,6 +80,10 @@ pub(super) struct SupervisorMemory {
     /// Monotonic version of `held_reports` so concurrent delivery tasks never overwrite a newer
     /// persisted snapshot with an older one.
     held_reports_version: u64,
+    /// Finished turn replies saved while a thread's coordinator was compacting so a later turn
+    /// before compaction finishes cannot replace and lose an earlier queued turn's report
+    /// (GitHub #810).
+    compaction_queued_replies: HashMap<SessionKey, Vec<String>>,
     /// Automatic compaction state and queued report order per coordinator (GitHub #810,
     /// server/coordinator_compaction.rs).
     pub(super) compactions: CoordinatorCompactionTracker,
@@ -138,6 +142,8 @@ struct TurnReading {
     started_ms: Option<i64>,
     /// Its newest assistant words in that turn (the last turn's when it ended).
     last_words: Option<String>,
+    /// Timestamp (ms) of the assistant message that produced `last_words`.
+    last_words_ms: Option<i64>,
     /// What started the open turn, in a few words, for a turn with no words of its own yet.
     started_by: Option<String>,
     /// The newest prompt it took is Ghostex's stall nudge: with the turn ended, it answered the
@@ -160,7 +166,7 @@ fn read_turn(gate: &mut SessionChatTranscriptGate, session: &Value) -> TurnReadi
         .as_ref()
         .filter(|_| open)
         .and_then(|lifecycle| lifecycle.timestamp);
-    let last_words = tail
+    let (last_words, last_words_ms) = tail
         .messages
         .iter()
         .rev()
@@ -179,8 +185,9 @@ fn read_turn(gate: &mut SessionChatTranscriptGate, session: &Value) -> TurnReadi
                 .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
-            (!text.is_empty()).then_some(text)
-        });
+            (!text.is_empty()).then_some((text, message.timestamp))
+        })
+        .map_or((None, None), |(text, ts)| (Some(text), ts));
     let started_by = started_ms.and_then(|started| {
         let prompt = tail
             .messages
@@ -226,6 +233,7 @@ fn read_turn(gate: &mut SessionChatTranscriptGate, session: &Value) -> TurnReadi
         open,
         started_ms,
         last_words,
+        last_words_ms,
         started_by,
         answered_stall_nudge,
     }
@@ -560,6 +568,9 @@ fn supervise(
     let held_before = memory.held_reports.len();
     memory
         .held_reports
+        .retain(|key, _| unresolved_keys.contains(key));
+    memory
+        .compaction_queued_replies
         .retain(|key, _| unresolved_keys.contains(key));
     if memory.held_reports.len() != held_before {
         memory.held_reports_version = memory.held_reports_version.saturating_add(1);
@@ -1063,26 +1074,48 @@ fn supervise(
     }
 }
 
+/// Reads a pending `Finished` report's newest reply text using the tick's cached `TurnReading`
+/// when available (avoiding a second transcript read under the supervisor lock), falling back to
+/// `finished_turn_reply` only when `last_words` is absent.
+fn finished_report_reply_text(
+    report: &PendingReport,
+    turns: &HashMap<SessionKey, TurnReading>,
+) -> Option<String> {
+    if !matches!(report.kind, ReportKind::Finished { .. }) {
+        return None;
+    }
+    let reported_ms = report
+        .thread
+        .reported_at
+        .as_deref()
+        .and_then(parse_iso_ms_opt);
+    if let Some(turn) = turns.get(&report.thread.key()) {
+        if let Some(words) = turn.last_words.as_deref() {
+            if matches!(
+                (turn.last_words_ms, reported_ms),
+                (Some(written), Some(reported)) if written <= reported
+            ) {
+                return None;
+            }
+            return Some(words.to_string());
+        }
+    }
+    report.session.as_ref().and_then(|session| {
+        match crate::notification_feed::body::finished_turn_reply(session, reported_ms) {
+            crate::notification_feed::body::FinishedTurnReply::New(text) => Some(text),
+            _ => None,
+        }
+    })
+}
+
 /// Whether a pending report is urgent (Needs you, question, approval, or Blocked) and must bypass
 /// the coordinator compaction queue so the coordinator handles it without waiting.
 fn is_urgent_report(report: &PendingReport, turns: &HashMap<SessionKey, TurnReading>) -> bool {
     match &report.kind {
         ReportKind::Waiting { .. } => true,
-        ReportKind::Finished { cut_off: false } => {
-            if let Some(words) = turns
-                .get(&report.thread.key())
-                .and_then(|turn| turn.last_words.as_deref())
-            {
-                if coordinators::report_needs_user_or_blocked(words) {
-                    return true;
-                }
-            }
-            report
-                .session
-                .as_ref()
-                .and_then(crate::notification_feed::body::last_assistant_message_text)
-                .is_some_and(|text| coordinators::report_needs_user_or_blocked(&text))
-        }
+        ReportKind::Finished { cut_off: false } => finished_report_reply_text(report, turns)
+            .as_deref()
+            .is_some_and(coordinators::report_needs_user_or_blocked),
         _ => false,
     }
 }
@@ -1099,11 +1132,26 @@ fn collect_deliveries(
         let holding = memory.compactions.is_holding(&coordinator);
         // GitHub #810 (CDXC in coordinator_compaction.rs): queue non-urgent thread reports in
         // arrival order while this coordinator is compacting. Urgent reports (Needs you, question,
-        // Blocked) bypass the compaction gate and deliver right away.
+        // Blocked) bypass the compaction gate and deliver right away. Save each queued Finished
+        // turn's reply text so a subsequent turn before compaction ends cannot replace and lose it.
         let reports = if holding {
             let (urgent, queueable): (Vec<_>, Vec<_>) = reports
                 .into_iter()
                 .partition(|report| is_urgent_report(report, &memory.turns));
+            for report in &queueable {
+                if let Some(reply_text) = finished_report_reply_text(report, &memory.turns) {
+                    let trimmed = reply_text.trim();
+                    if !trimmed.is_empty() {
+                        let saved = memory
+                            .compaction_queued_replies
+                            .entry(report.thread.key())
+                            .or_default();
+                        if saved.last().map(String::as_str) != Some(trimmed) {
+                            saved.push(trimmed.to_string());
+                        }
+                    }
+                }
+            }
             memory
                 .compactions
                 .record_queued_threads(&coordinator, queueable.iter().map(|r| r.thread.key()));
@@ -1375,6 +1423,23 @@ fn empryo_thread_state(
     ThreadState::Finished
 }
 
+/// Returns saved compaction-queued turn replies that are older than (and differ from) the
+/// thread's newest reply on release, preserving arrival order without duplicates.
+fn earlier_queued_replies(saved: &[String], current: Option<&str>) -> Vec<String> {
+    let current_trimmed = current.map(str::trim).filter(|text| !text.is_empty());
+    let mut earlier: Vec<String> = Vec::new();
+    for text in saved {
+        let trimmed = text.trim();
+        if trimmed.is_empty() || current_trimmed == Some(trimmed) {
+            continue;
+        }
+        if !earlier.iter().any(|existing| existing == trimmed) {
+            earlier.push(trimmed.to_string());
+        }
+    }
+    earlier
+}
+
 fn push_unattempted(
     item: DeliveryItem,
     notes: &mut Vec<QueuedCoordinatorNote>,
@@ -1539,6 +1604,17 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             }
         }
         let thread_ref = report.sender.global_ref.clone();
+        let saved_queued_replies: Vec<String> = memory
+            .lock()
+            .ok()
+            .and_then(|memory| {
+                memory
+                    .compaction_queued_replies
+                    .get(&report.thread.key())
+                    .cloned()
+            })
+            .unwrap_or_default();
+        let saved_queued_count = saved_queued_replies.len();
         let (body, finished_text) = match &report.kind {
             ReportKind::Finished { cut_off } => {
                 use crate::notification_feed::body::{finished_turn_reply, FinishedTurnReply};
@@ -1560,7 +1636,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 // GitHub #748 (CDXC in notification_feed/body.rs): no turn ended since the last
                 // report, so there is nothing to report; the mark that queued it is cleared, only
                 // while no report was recorded meanwhile, so the next tick does not queue it again.
-                if !*cut_off && matches!(reply, Some(FinishedTurnReply::AlreadyReported)) {
+                if !*cut_off
+                    && saved_queued_replies.is_empty()
+                    && matches!(reply, Some(FinishedTurnReply::AlreadyReported))
+                {
                     let (settle_state, thread) = (state.clone(), report.thread.clone());
                     let _ = tokio::task::spawn_blocking(move || {
                         if let Ok(db) = open_gxserver_database(&settle_state.paths) {
@@ -1597,6 +1676,11 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     Some(FinishedTurnReply::New(text)) => Some(text),
                     _ => None,
                 };
+                let earlier_for_hold =
+                    earlier_queued_replies(&saved_queued_replies, message.as_deref());
+                let has_real_earlier = earlier_for_hold
+                    .iter()
+                    .any(|text| !coordinators::should_hold_finished_report(text, &report.thread));
                 let slow_retry = report
                     .session
                     .as_ref()
@@ -1616,8 +1700,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 .flatten();
                 // GitHub #809 (CDXC in coordinators/held_reports.rs): hold in-between turns that
                 // carry no result so they ride along with the thread's next real report instead of
-                // waking the coordinator.
+                // waking the coordinator. Never hold when an earlier compaction-queued turn carried
+                // a real result.
                 if !*cut_off
+                    && !has_real_earlier
                     && slow_retry.is_none()
                     && heading.is_none()
                     && message.as_deref().is_some_and(|text| {
@@ -1631,10 +1717,24 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         .lock()
                         .map(|mut memory| {
                             let list = memory.held_reports.entry(thread_key.clone()).or_default();
+                            for earlier in &earlier_for_hold {
+                                list.push(coordinators::HeldThreadReport::new(earlier, held_at));
+                            }
                             list.push(coordinators::HeldThreadReport::new(&held_text, held_at));
                             let len = list.len();
                             memory.held_reports_version =
                                 memory.held_reports_version.saturating_add(1);
+                            if saved_queued_count > 0 {
+                                if let Some(saved) =
+                                    memory.compaction_queued_replies.get_mut(&thread_key)
+                                {
+                                    let drain = saved_queued_count.min(saved.len());
+                                    saved.drain(..drain);
+                                    if saved.is_empty() {
+                                        memory.compaction_queued_replies.remove(&thread_key);
+                                    }
+                                }
+                            }
                             (
                                 memory.held_reports.clone(),
                                 memory.held_reports_version,
@@ -1759,6 +1859,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             ),
             ReportKind::HeldIdleFlush => (String::new(), None),
         };
+        let earlier_turns = earlier_queued_replies(&saved_queued_replies, finished_text.as_deref());
         let held_for_thread: Vec<coordinators::HeldThreadReport> = memory
             .lock()
             .ok()
@@ -1769,8 +1870,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             if held_for_thread.is_empty() {
                 continue;
             }
-            coordinators::idle_flush_report_body(&held_for_thread, &thread_ref)
+            coordinators::append_earlier_turns(
+                coordinators::idle_flush_report_body(&held_for_thread, &thread_ref),
+                &earlier_turns,
+            )
         } else {
+            let body = coordinators::append_earlier_turns(body, &earlier_turns);
             coordinators::append_held_reports(body, &held_for_thread)
         };
         let message = agent_message(&report.sender, &body);
@@ -1793,6 +1898,16 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 let mut held_snapshot_to_save = None;
                 if let Ok(mut memory) = memory.lock() {
                     memory.report_send_ids.remove(&report_key);
+                    if saved_queued_count > 0 {
+                        let thread_key = report.thread.key();
+                        if let Some(saved) = memory.compaction_queued_replies.get_mut(&thread_key) {
+                            let drain = saved_queued_count.min(saved.len());
+                            saved.drain(..drain);
+                            if saved.is_empty() {
+                                memory.compaction_queued_replies.remove(&thread_key);
+                            }
+                        }
+                    }
                     if held_count > 0 {
                         let thread_key = report.thread.key();
                         if let Some(list) = memory.held_reports.get_mut(&thread_key) {

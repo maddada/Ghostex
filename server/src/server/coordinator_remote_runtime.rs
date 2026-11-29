@@ -189,6 +189,9 @@ pub(super) struct RemoteSupervisorMemory {
     /// The queue rows already reported as not delivered. In memory only: after a restart a row is
     /// reported under the same send id, which the coordinator's send ledger types once.
     pub(super) undelivered_reported: HashSet<(RemoteThreadKey, String)>,
+    /// Remote finished turns already read while their coordinator was compacting and found to be
+    /// non-urgent, keyed by activity marker so we do not re-fetch their chat on every tick.
+    pub(super) held_by_compaction: HashMap<RemoteThreadKey, Option<i64>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -521,10 +524,18 @@ pub(super) fn tick_at(
                 );
             }
             if let Some(kind) = report {
-                if !matches!(kind, RemoteReport::Waiting)
-                    && super::coordinator_compaction::is_holding_reports(&thread.coordinator_key())
-                {
-                    continue;
+                if super::coordinator_compaction::is_holding_reports(&thread.coordinator_key()) {
+                    match &kind {
+                        RemoteReport::Waiting => {}
+                        RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+                            if guard.held_by_compaction.get(&key) == Some(&marker) {
+                                continue;
+                            }
+                        }
+                        _ => continue,
+                    }
+                } else {
+                    guard.held_by_compaction.remove(&key);
                 }
                 guard.in_flight.insert(key.clone());
                 guard.not_working_since.remove(&key);
@@ -684,8 +695,13 @@ async fn deliver(
     report: PendingRemoteReport,
 ) {
     let key = report.thread.key();
-    if !matches!(report.kind, RemoteReport::Waiting)
-        && super::coordinator_compaction::is_holding_reports(&report.thread.coordinator_key())
+    let holding_now =
+        super::coordinator_compaction::is_holding_reports(&report.thread.coordinator_key());
+    if holding_now
+        && !matches!(
+            report.kind,
+            RemoteReport::Waiting | RemoteReport::Finished | RemoteReport::TurnEnded { .. }
+        )
     {
         if let Ok(mut memory) = memory.lock() {
             memory.in_flight.remove(&key);
@@ -773,6 +789,37 @@ async fn deliver(
             )
         }
         RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+            let Some(reply) = finished_reply(
+                chat.as_ref().and_then(last_assistant_message),
+                report.thread.reported_message_id.as_deref(),
+                report.thread.observed_working,
+            ) else {
+                if let Ok(mut memory) = memory.lock() {
+                    memory.in_flight.remove(&key);
+                }
+                return;
+            };
+            // While the coordinator is compacting, let plain-text Needs you / question / Blocked
+            // reports skip the compaction queue just like local threads; hold non-urgent turns
+            // without marking them checked so they deliver once compaction ends.
+            let urgent = reply
+                .1
+                .as_deref()
+                .is_some_and(crate::coordinators::report_needs_user_or_blocked);
+            if !urgent
+                && super::coordinator_compaction::is_holding_reports(
+                    &report.thread.coordinator_key(),
+                )
+            {
+                if let Ok(mut memory) = memory.lock() {
+                    memory.held_by_compaction.insert(key.clone(), report.marker);
+                    memory.in_flight.remove(&key);
+                }
+                return;
+            }
+            if let Ok(mut memory) = memory.lock() {
+                memory.held_by_compaction.remove(&key);
+            }
             // This activity time is covered now, reported or not: its chat is not read again.
             if let Some(marker) = report.marker {
                 let checked_state = state.clone();
@@ -788,16 +835,6 @@ async fn deliver(
                 })
                 .await;
             }
-            let Some(reply) = finished_reply(
-                chat.as_ref().and_then(last_assistant_message),
-                report.thread.reported_message_id.as_deref(),
-                report.thread.observed_working,
-            ) else {
-                if let Ok(mut memory) = memory.lock() {
-                    memory.in_flight.remove(&key);
-                }
-                return;
-            };
             message_id = reply.0;
             let message = reply.1;
             let mut body = report_body(

@@ -179,6 +179,50 @@ pub fn append_held_reports(mut body: String, held: &[HeldThreadReport]) -> Strin
     body
 }
 
+/// Attaches finished turn replies that were queued while the coordinator was compacting and later
+/// superseded by a newer turn before compaction finished, so no queued turn's result is ever lost
+/// (GitHub #810).
+pub fn append_earlier_turns(mut body: String, earlier: &[String]) -> String {
+    if earlier.is_empty() {
+        return body;
+    }
+    if earlier.len() == 1 {
+        let entry = without_foreign_agent_blocks(&earlier[0]);
+        let trimmed = entry.trim();
+        if !trimmed.is_empty() {
+            body.push_str("\n\nEarlier turn (queued while the coordinator was compacting):\n");
+            body.push_str(trimmed);
+        }
+    } else {
+        body.push_str("\n\nEarlier turns (queued while the coordinator was compacting):\n");
+        for item in earlier {
+            let entry = without_foreign_agent_blocks(item);
+            let single_line = entry
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !single_line.is_empty() {
+                body.push_str("- ");
+                body.push_str(&single_line);
+                body.push('\n');
+            }
+        }
+        while body.ends_with('\n') {
+            body.pop();
+        }
+    }
+    if body.chars().count() > COORDINATOR_REPORT_MAX_CHARS + 2_000 {
+        let capped: String = body
+            .chars()
+            .take(COORDINATOR_REPORT_MAX_CHARS + 2_000)
+            .collect();
+        return format!("{capped}...");
+    }
+    body
+}
+
 /// Report body when a thread with held in-between reports has waited long enough without a
 /// follow-up result that Ghostex flushes them so nothing is lost.
 pub fn idle_flush_report_body(held: &[HeldThreadReport], thread_ref: &str) -> String {
