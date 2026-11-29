@@ -7,7 +7,7 @@
 //! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux and macOS only for now (`supported_here`).
 //!
 //! CDXC:AgentProviders 2026-11-29 WHY:
-//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. `--cli_dir_name` alone does not help: agy's help calls it "Subdirectory under app_data_dir for CLI settings and logs", while the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever it names. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds no plugins, hooks, skills or rules, with `--cli_dir_name ghostex-usage` for its own settings and logs, in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
+//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and agy 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds no plugins, hooks, skills or rules (its own settings and logs land in that home's `.gemini/antigravity-cli`), in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
 //! SEE-ALSO: server/src/accounts/usage_only/retire.rs (the 2026-11-27 rule this replaced), server/src/cli.rs (`antigravity-usage-status-line`), server/src/server/accounts_http.rs (who may switch or refresh).
 
 use std::io::Read;
@@ -51,12 +51,10 @@ const NOT_INSTALLED: &str =
 const SIGNED_OUT: &str =
     "The Antigravity CLI on this computer is signed out. Sign in to Antigravity, then try again.";
 const NO_USAGE: &str = "The Antigravity CLI didn't report its usage. Ghostex tries again later.";
+const STOPPED: &str = "The Antigravity CLI stopped as soon as it started. Ghostex tries again later; Details shows what it said.";
 const NO_FOLDER: &str = "Ghostex couldn't prepare the folder it reads Antigravity usage in.";
 const NOT_ON_WINDOWS: &str =
     "Antigravity usage isn't available on Windows yet. Use it on a Mac or Linux computer.";
-/// agy's folder for this read's own settings and logs (`--cli_dir_name`, "Subdirectory under
-/// app_data_dir for CLI settings and logs"), so it never writes into the user's `antigravity-cli`.
-const CLI_DIR_NAME: &str = "ghostex-usage";
 
 /// Whether this computer reads Antigravity usage at all.
 ///
@@ -277,8 +275,6 @@ fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
     let mut command = CommandBuilder::new(program);
     command.arg("--settings");
     command.arg(&folder.settings);
-    command.arg("--cli_dir_name");
-    command.arg(CLI_DIR_NAME);
     command.cwd(&folder.work);
     command.env("HOME", &folder.home);
     command.env(
@@ -307,9 +303,27 @@ fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
                 .filter(has_quota)
                 .unwrap_or(status));
         }
-        let screen = agy.text().to_lowercase();
+        // Once agy is gone, give its last output a moment to reach the screen, then look once more.
+        let gone = agy.exited();
+        if gone {
+            std::thread::sleep(Duration::from_millis(300));
+            if let Some(status) = read_json(&folder.status).filter(has_quota) {
+                break Ok(status);
+            }
+        }
+        let text = agy.text();
+        let screen = text.to_lowercase();
         if screen.contains("not signed in") || screen.contains("select login method") {
             break Err(Failure::NeedsSignIn(SIGNED_OUT.into()));
+        }
+        if gone {
+            break Err(match first_error_line(&text) {
+                Some(said) => Failure::Stopped {
+                    message: STOPPED.into(),
+                    said,
+                },
+                None => Failure::Unavailable(NO_USAGE.into()),
+            });
         }
         if started.elapsed() > READ_TIMEOUT || agy.out_of_time() {
             break Err(Failure::Unavailable(NO_USAGE.into()));
@@ -322,6 +336,33 @@ fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
     drop(agy);
     let _ = std::fs::remove_file(&folder.status);
     result
+}
+
+/// What agy printed when it stopped: its first line that reads like an error, or else its first
+/// line, at most 300 characters.
+fn first_error_line(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let error = lines.iter().find(|line| {
+        let line = line.to_lowercase();
+        [
+            "error",
+            "not defined",
+            "unknown",
+            "invalid",
+            "failed",
+            "cannot",
+            "can't",
+        ]
+        .iter()
+        .any(|word| line.contains(word))
+    });
+    error
+        .or(lines.first())
+        .map(|line| line.chars().take(300).collect())
 }
 
 fn has_quota(status: &Value) -> bool {
@@ -441,8 +482,11 @@ fn make_repository_root(work: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Removing the Antigravity entry removes the folder its reads used.
+/// Removing the Antigravity entry, or an add that failed, removes the folder its reads used (it
+/// holds a copy of agy's account scope).
 pub(crate) fn forget_folder(paths: &GxserverPaths) {
+    // Never under a read that is using it.
+    let _one = ONE_AGY.lock().unwrap_or_else(|e| e.into_inner());
     let root = folder_root(paths);
     if std::fs::symlink_metadata(&root).is_ok_and(|meta| meta.is_dir()) {
         let _ = std::fs::remove_dir_all(root);

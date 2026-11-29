@@ -320,6 +320,14 @@ impl AccountsTab {
                     .child(message)
                     .into_any_element(),
             );
+            if let Some(said) = job["errorDetail"].as_str().filter(|said| !said.is_empty()) {
+                children.push(super::super::super::fields::notice::raw_details(
+                    p,
+                    format!("usage-{provider}-error"),
+                    said.to_string(),
+                    &self.store,
+                ));
+            }
             let retry_provider = provider.to_string();
             let again = account_id.map(str::to_string);
             children.push(
@@ -850,6 +858,19 @@ impl AccountsTab {
                                     .text_size(px(12.0))
                                     .text_color(hsla(p.muted))
                                     .child(error)
+                            }),
+                    )
+                    .children(
+                        account
+                            .usage_error_detail()
+                            .filter(|_| account.status() != "loginRequired")
+                            .map(|said| {
+                                super::super::super::fields::notice::raw_details(
+                                    p,
+                                    format!("account-{id}-usage-error"),
+                                    said,
+                                    &self.store,
+                                )
                             }),
                     )
                     .into_any_element(),

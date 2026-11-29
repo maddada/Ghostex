@@ -34,13 +34,25 @@ pub(crate) enum Failure {
     NeedsSignIn(String),
     /// Anything time may fix (an outage, a timeout) or the provider's own explanation.
     Unavailable(String),
+    /// A CLI that stopped on its own: a plain `message`, and what the CLI `said` for Details.
+    Stopped { message: String, said: String },
 }
 
 impl Failure {
     pub(crate) fn message(&self) -> String {
         match self {
             Failure::SignInExpired => "Its sign-in stopped working. Sign in again.".to_string(),
-            Failure::NeedsSignIn(message) | Failure::Unavailable(message) => message.clone(),
+            Failure::NeedsSignIn(message)
+            | Failure::Unavailable(message)
+            | Failure::Stopped { message, .. } => message.clone(),
+        }
+    }
+
+    /// The CLI's own words, shown only under Details.
+    pub(crate) fn said(&self) -> Option<String> {
+        match self {
+            Failure::Stopped { said, .. } => Some(said.clone()),
+            _ => None,
         }
     }
 }

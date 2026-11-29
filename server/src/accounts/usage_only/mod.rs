@@ -128,6 +128,8 @@ struct Cached {
     plan: Option<String>,
     details: Vec<Detail>,
     error: Option<String>,
+    /// What the CLI itself said when it stopped, shown only under Details.
+    error_detail: Option<String>,
     /// When `usage` was read (it stays shown, marked stale, after a failed read).
     updated_at: Option<String>,
     fetched_at: Instant,
@@ -154,6 +156,7 @@ fn keep_reading(id: &str, reading: Reading) {
         plan: reading.plan,
         details: reading.details,
         error: None,
+        error_detail: None,
         updated_at: Some(chrono::Utc::now().to_rfc3339()),
         fetched_at: Instant::now(),
     };
@@ -234,6 +237,7 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
                 plan: reading.plan,
                 details: reading.details,
                 error: None,
+                error_detail: None,
                 updated_at: Some(chrono::Utc::now().to_rfc3339()),
                 fetched_at: Instant::now(),
             }
@@ -260,6 +264,7 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
                     .map(|p| p.details.clone())
                     .unwrap_or_default(),
                 error: Some(failure.message()),
+                error_detail: failure.said(),
                 updated_at: previous.and_then(|p| p.updated_at),
                 fetched_at: Instant::now(),
             }
@@ -361,6 +366,7 @@ pub(crate) fn rows(
                 "plan": cached.as_ref().and_then(|c| c.plan.clone()),
                 "details": cached.as_ref().map(|c| c.details.clone()).unwrap_or_default(),
                 "usageError": cached.as_ref().and_then(|c| c.error.clone()),
+                "usageErrorDetail": cached.as_ref().and_then(|c| c.error_detail.clone()),
                 "usageUpdatedAt": cached.as_ref().and_then(|c| c.updated_at.clone()),
                 "usageStale": cached.as_ref().is_some_and(|c| c.status != "ready" && !c.usage.is_empty()),
             })

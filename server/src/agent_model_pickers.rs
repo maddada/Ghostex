@@ -207,6 +207,7 @@ pub(crate) struct Hidden {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     started: Instant,
+    exited: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Hidden {
@@ -256,8 +257,11 @@ impl Hidden {
             }
         });
         let master = pair.master;
+        let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let marks_exit = exited.clone();
         std::thread::spawn(move || {
             let _ = child.wait();
+            marks_exit.store(true, std::sync::atomic::Ordering::Relaxed);
             drop(master);
         });
         Some(Self {
@@ -265,6 +269,7 @@ impl Hidden {
             writer,
             killer,
             started: Instant::now(),
+            exited,
         })
     }
 
@@ -286,6 +291,11 @@ impl Hidden {
     pub(crate) fn press(&self, bytes: &[u8], pause_ms: u64) {
         self.send(bytes);
         std::thread::sleep(Duration::from_millis(pause_ms));
+    }
+
+    /// Whether the CLI has exited (its screen keeps what it printed).
+    pub(crate) fn exited(&self) -> bool {
+        self.exited.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn out_of_time(&self) -> bool {

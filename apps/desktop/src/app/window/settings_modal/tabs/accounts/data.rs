@@ -278,6 +278,15 @@ impl Account {
             .map(str::to_string)
     }
 
+    /// What the CLI itself said when a read stopped, shown only under Details.
+    pub(crate) fn usage_error_detail(&self) -> Option<String> {
+        self.raw
+            .get("usageErrorDetail")
+            .and_then(Value::as_str)
+            .filter(|said| !said.is_empty())
+            .map(str::to_string)
+    }
+
     pub(crate) fn session_count(&self) -> u64 {
         self.raw["sessionCount"].as_u64().unwrap_or(0)
     }

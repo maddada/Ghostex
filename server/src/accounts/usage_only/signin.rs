@@ -136,6 +136,9 @@ pub(crate) fn start(
                 super::antigravity::keep_first_reading(id);
             }
         });
+        if result.is_err() && provider == UsageProvider::Antigravity {
+            super::antigravity::forget_folder(&paths);
+        }
         progress.change(|view| match result {
             Ok(id) => {
                 view["status"] = json!("complete");
@@ -146,6 +149,7 @@ pub(crate) fn start(
             Err(failure) => {
                 view["status"] = json!("failed");
                 view["error"] = json!(failure.message());
+                view["errorDetail"] = json!(failure.said());
             }
         });
     });
