@@ -914,6 +914,10 @@ pub(super) fn decide_prompt(
     // A prompt only on screen: a permission dialog or folder trust.
     if let Some(notice) = notice {
         let trust = notice.kind == "trustPrompt";
+        let antigravity =
+            crate::session_chat_options::session_chat_option_agent(
+                crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
+            ) == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity);
         let read_command = notice
             .approval_command
             .clone()
@@ -971,6 +975,10 @@ pub(super) fn decide_prompt(
                 "Its command can't be read whole off the screen, so it waits for you.".to_string(),
             ),
             // CDXC:Autopilot 2026-11-29 WHY: A permission prompt whose command Autopilot could not read (an Antigravity, Grok or Copilot card that named none) was judged by its title, "Allow this?", which "All but limits" approved as a plain command (the fourth security review). One with no rows to answer is answered in the terminal (an Antigravity panel whose request the screen does not show for sure). Both wait for the user.
+            // CDXC:Autopilot 2026-11-29 DECISION: The user, after the security review of #862, until real Antigravity panels are measured: Autopilot never approves an Antigravity screen panel at all and leaves every one for the user. How agy draws a long, wrapped or multi-line request is unmeasured, so a line it draws at the panel's indent could pass for the panel's own and the card could show a harmless part of what runs.
+            _ if !trust && antigravity => {
+                Verdict::Leave("Autopilot leaves Antigravity's approvals for you.".to_string())
+            }
             _ if !trust && read_command.is_none() => Verdict::Leave(
                 "Autopilot couldn't read what it asks to run, so it waits for you.".to_string(),
             ),

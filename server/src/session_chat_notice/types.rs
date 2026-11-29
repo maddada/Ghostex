@@ -495,6 +495,12 @@ impl SessionChatTerminalNotice {
         !self.choices.is_empty() || self.dialog.is_some()
     }
 
+    /// A permission prompt the chat cannot answer: the screen does not show for sure what it asks
+    /// (an ambiguous Antigravity panel), so its card has no rows and only Terminal view.
+    pub fn is_answered_in_terminal(&self) -> bool {
+        self.kind == SESSION_CHAT_NOTICE_PERMISSION_PROMPT && !self.is_answerable()
+    }
+
     /// True when two detections say the SAME thing. `detectedAt` and the raw
     /// screen tail are ignored on purpose: a re-detect every probe must not
     /// emit a frame (and must not churn the long-poll fingerprint) while the
