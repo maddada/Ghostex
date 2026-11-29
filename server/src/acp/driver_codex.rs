@@ -3167,7 +3167,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "state",
         "switch_to_cli",
         "rewind",
-        "turn_options"
+        "turn_options",
+        "dismiss_notice"
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -3561,6 +3562,16 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .snapshot_json();
+                    ep.ack(id, true, snap, None);
+                }
+                "dismiss_notice" => {
+                    let snap = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        s.notices
+                            .close(params.get("detectedAt").and_then(Value::as_str));
+                        s.snapshot_json()
+                    };
+                    activity.sync();
                     ep.ack(id, true, snap, None);
                 }
                 "turn_options" => {

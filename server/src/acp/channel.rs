@@ -525,6 +525,27 @@ pub(crate) async fn set_model(
     })
 }
 
+/// The person closed one of the Native host's own notices (`agentNote`): the host stops listing
+/// it, so the next one shows (driver_codex_notices.rs). A host that does not know the command (an
+/// earlier Ghostex's, or another agent's) keeps its list, and the card stays closed in that client.
+pub(crate) async fn dismiss_notice(project_id: &str, session_id: &str, detected_at: Option<&str>) {
+    if live(project_id, session_id, "dismiss_notice").is_none() {
+        return;
+    }
+    let mut params = Map::new();
+    if let Some(at) = detected_at {
+        params.insert("detectedAt".to_string(), json!(at));
+    }
+    let _ = request(
+        project_id,
+        session_id,
+        "dismiss_notice",
+        Value::Object(params),
+        Duration::from_secs(10),
+    )
+    .await;
+}
+
 /// Why a live Native Codex chat cannot take Plan mode or Fast mode: its host was started by an
 /// earlier Ghostex, keeps running through an update and does not know `turn_options`. The chat
 /// gets both once it is restarted. `None` for a host that knows it, and for a chat with no live

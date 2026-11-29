@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 const MAX_DENIALS: usize = 5;
 /// A reason longer than this, or of several lines, goes behind the card's Details.
 const MAX_INLINE_REASON: usize = 220;
+/// How many closed notices one host remembers.
+const MAX_CLOSED: usize = 32;
 
 struct McpFailure {
     error: String,
@@ -27,6 +29,8 @@ pub(super) struct CodexNotices {
     denials_at: Option<String>,
     /// Why Codex could not report its sandbox settings, and when (`set_sandbox_unreadable`).
     sandbox_unreadable: Option<(String, String)>,
+    /// The notices the person closed, by the time each was first seen (`close`).
+    closed: Vec<String>,
 }
 
 impl CodexNotices {
@@ -176,8 +180,46 @@ impl CodexNotices {
         self.mcp_failed_at = None;
     }
 
-    /// The notices for the host's state, the one to show first.
+    /// The person closed a notice: the one first seen at `detected_at`, or the one shown now.
+    ///
+    /// CDXC:SessionChat 2026-11-30 WHY:
+    /// Security review of PR #890, finding 4: gxserver draws the first notice of the list, and a chat's own Dismiss was kept in that client only, so a notice that stays for the whole chat ("Chat started read-only") hid the one behind it ("MCP server did not start") for good, also after it was closed. The chat now tells gxserver when one of these cards is closed (`dismissAgentNote`), the host stops listing it, and the next one shows. A host started again lists it once more: nothing here is saved.
+    pub(super) fn close(&mut self, detected_at: Option<&str>) {
+        let shown = self.open_notices();
+        let Some(at) = detected_at.map(str::to_string).or_else(|| {
+            shown
+                .first()
+                .and_then(|notice| notice.get("detectedAt"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        }) else {
+            return;
+        };
+        if !self.closed.contains(&at) {
+            if self.closed.len() == MAX_CLOSED {
+                self.closed.remove(0);
+            }
+            self.closed.push(at);
+        }
+    }
+
+    /// The notices for the host's state, the one to show first, without those the person closed.
     pub(super) fn to_json(&self) -> Value {
+        Value::Array(self.open_notices())
+    }
+
+    fn open_notices(&self) -> Vec<Value> {
+        let mut notices = self.all_notices();
+        notices.retain(|notice| {
+            notice
+                .get("detectedAt")
+                .and_then(Value::as_str)
+                .is_none_or(|at| !self.closed.iter().any(|closed| closed == at))
+        });
+        notices
+    }
+
+    fn all_notices(&self) -> Vec<Value> {
         let mut notices: Vec<Value> = Vec::new();
         if let Some((_, rationale)) = self.denials.last() {
             let count = self.denials.len();
@@ -273,7 +315,7 @@ impl CodexNotices {
                 "detectedAt": self.mcp_failed_at,
             }));
         }
-        Value::Array(notices)
+        notices
     }
 }
 

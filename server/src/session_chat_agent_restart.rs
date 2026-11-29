@@ -53,6 +53,25 @@ pub(crate) async fn restart(
         Some(crate::accounts::quota_wait::ACTION_DISMISS_USAGE_LIMIT) => {
             return crate::accounts::quota_wait::answer_dismiss(state, params).await
         }
+        // One of the Native host's own notices was closed (server/src/acp/driver_codex_notices.rs).
+        Some("dismissAgentNote") => {
+            let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::trim);
+            if let (Some(project_id), Some(session_id)) = (text("projectId"), text("sessionId")) {
+                crate::acp::channel::dismiss_notice(
+                    project_id,
+                    session_id,
+                    text("noticeDetectedAt").filter(|at| !at.is_empty()),
+                )
+                .await;
+                if let Ok(mut cache) = state.session_chat_option_cache.lock() {
+                    cache.remove(&crate::server::session_observer_key(project_id, session_id));
+                }
+                crate::session_chat_options::schedule_session_chat_option_redetect(
+                    state, project_id, session_id, None,
+                );
+            }
+            return Ok(());
+        }
         Some(crate::acp::ignored_flags::ACTION_DISMISS) => {
             return crate::acp::ignored_flags::answer_dismiss(state, params, false).await
         }
