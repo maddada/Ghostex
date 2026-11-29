@@ -165,6 +165,15 @@ pub(crate) fn dispatch(
     }
 }
 
+/// agy's own sign-in (it opens the browser), for Settings > Accounts' Switch account on the
+/// Antigravity entry after agy signed out (accounts/usage_only/antigravity.rs).
+pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
+    if let Some(message) = reading(home, "antigravity", false).needs_update {
+        return Err(message);
+    }
+    start(home, "antigravity").map_err(|error| error.message)
+}
+
 /// What the agent's CLI needs before Ghostex can use it: for an installed Antigravity older than
 /// 1.5.1, or whose version `agy --version` doesn't tell within 5 s (Q5211, "Refuse": see
 /// acp/startup_error.rs), the update instruction a Native chat also shows; `None` otherwise.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 📊 Accounts and usage
+
+- **Antigravity usage is back on Linux.** Add account > Antigravity shows the 5-hour and weekly limits of the Antigravity CLI (agy 1.5.8 or newer) signed in on your computer, for Gemini and for Claude and GPT, in Settings > Accounts, the sidebar meter, its popup and the phone's Usage page. Ghostex reads them about once an hour by starting agy in the background without your MCP servers, plugins or skills, and keeps only the numbers agy shows on its own status line; Refresh reads again at once, at most once a minute. It never signs in to Google or reads a token. The entry's menu has **Switch Google account** (agy signs out and opens its sign-in in your browser), and a signed-out entry has **Sign in**. Ghostex never switches accounts by itself. Not on Mac or Windows yet.
+
 ## 12.6.0 - 2026-11-29
 
 **Ghostex 12.6.0 is out.** Chats pick up again when a usage limit resets, busy coordinators stop getting woken for nothing, voice answers only the approval it read out, Antigravity, Cursor and Hermes chats show their sub-agents, Send gets one popup, and the themes are reworked with four new light ones.

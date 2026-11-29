@@ -176,6 +176,24 @@ pub(super) async fn route_agents_http(
                 Ok(params) => params,
                 Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
             };
+            // Starting or stopping a CLI's own sign-in is the user's, on this computer
+            // (accounts_http.rs `refuse_unless_user_here`); the status reads stay open.
+            let operation = params
+                .get("operation")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if matches!(operation, "start" | "cancel") {
+                let agent = params.get("agentId").and_then(Value::as_str).unwrap_or("");
+                if let Some(error) = accounts_http::refuse_unless_user_here(
+                    &caller,
+                    &format!("agentSignIn.{operation}"),
+                    "Start or stop an agent CLI's sign-in",
+                    "Only the user can start or stop an agent CLI's sign-in, in Ghostex's setup or Settings on the computer it runs on.",
+                    agent.chars().take(64).collect(),
+                ) {
+                    return Ok(domain_error_response(endpoint.path, request_id, error));
+                }
+            }
             let worker_state = state.clone();
             let result = tokio::task::spawn_blocking(move || {
                 crate::agent_sign_in::dispatch(&worker_state, &params)

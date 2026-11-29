@@ -69,6 +69,12 @@ pub(crate) fn dispatch(
         return super::reset_claim::redeem(state, params);
     }
     if operation == "readUsageNow" {
+        // A usage-only account (the Antigravity entry) is read by its own reader.
+        if let super::usage_only::Handled::Answer(answer) =
+            super::usage_only::handle(&state.paths, params)?
+        {
+            return Ok(answer);
+        }
         return super::usage_screen::read_now(state, params);
     }
     if operation == "usageWarningSimulate" {
@@ -802,7 +808,7 @@ pub(crate) fn dispatch(
             params.get("allSessions").and_then(Value::as_bool) == Some(true),
         )?;
     }
-    // The Cursor and Copilot accounts, which only show usage (accounts/usage_only/).
+    // The Antigravity, Cursor and Copilot accounts, which only show usage (accounts/usage_only/).
     // CDXC:Coordinators 2026-11-22 DECISION:
     // User: "coordinators must never burn all the user's usage and get stuck" after every Claude
     // account hit its weekly limit while Antigravity sat at 0% used. `roster` (`ghostex accounts`,
@@ -815,10 +821,15 @@ pub(crate) fn dispatch(
             ("roster", _) if !cached_roster => super::usage_only::Wait::FirstRead,
             _ => super::usage_only::Wait::Never,
         };
+        let user_asked = params
+            .get(super::usage_only::USER_ASKED)
+            .and_then(Value::as_bool)
+            == Some(true);
         value["usageAccounts"] = json!(super::usage_only::rows(
             &state.paths,
             operation == "titlebar",
-            wait
+            wait,
+            user_asked
         ));
         // CLIProxyAPI hubs and the accounts each pools (accounts/hub/), only while its extension is
         // on (the key is left out while it is off): Settings lists them and the New Thread picker

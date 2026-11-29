@@ -35,6 +35,12 @@ const ANTIGRAVITY_SPEC: AcpAgentSpec = AcpAgentSpec {
     supports_mid_turn_prompt: true,
 };
 
+/// The argv Native Antigravity chats run (`agy acp ...`), for Settings > Accounts' Switch account,
+/// which signs out through the same agy (accounts/usage_only/antigravity.rs).
+pub(crate) fn antigravity_acp_argv() -> &'static [&'static str] {
+    ANTIGRAVITY_SPEC.acp_argv
+}
+
 const CLAUDE_SPEC: AcpAgentSpec = AcpAgentSpec {
     family: "claude",
     display_name: "Claude Code",

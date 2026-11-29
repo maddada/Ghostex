@@ -264,7 +264,7 @@ impl AccountsTab {
     }
 
     /// Picking a provider in Add account: Claude and Codex start their sign-in at once (once their
-    /// helper is there), Cursor and Copilot theirs.
+    /// helper is there), Cursor, Antigravity and Copilot theirs.
     pub(crate) fn pick_provider(
         &mut self,
         provider: &'static str,
@@ -339,13 +339,17 @@ impl AccountsTab {
                 .child(trailing)
         };
         let mut body: Vec<AnyElement> = vec![muted(p, "Choose a provider to sign in to.".into())];
-        // Cursor and Copilot sign in through this computer's browser profiles, so another computer
-        // offers only Claude and Codex.
+        // Cursor and Copilot sign in through this computer's browser profiles and Antigravity reads
+        // this computer's agy, so another computer offers only Claude and Codex.
         let machine_name = self.shown_machine_name(cx);
-        let usage_providers: &[&'static str] = if machine_name.is_some() {
-            &[]
+        // Antigravity is offered on Linux only for now (gxserver's `antigravity::supported_here`).
+        let usage_providers: Vec<&'static str> = if machine_name.is_some() {
+            Vec::new()
         } else {
-            &super::data::USAGE_PROVIDERS
+            super::data::USAGE_PROVIDERS
+                .into_iter()
+                .filter(|provider| *provider != "antigravity" || cfg!(target_os = "linux"))
+                .collect()
         };
         for provider in self
             .sign_in_providers(cx)
@@ -469,7 +473,7 @@ impl AccountsTab {
             p,
             match &machine_name {
                 Some(name) => format!("Claude and Codex accounts share their conversations, so a conversation carries on with another account when one hits its limit. The sign-in runs on {name}, and its page opens here."),
-                None => "Claude and Codex accounts share their conversations, so a conversation carries on with another account when one hits its limit. Cursor and Copilot accounts only show their usage.".to_string(),
+                None => "Claude and Codex accounts share their conversations, so a conversation carries on with another account when one hits its limit. Antigravity, Cursor and Copilot accounts only show their usage.".to_string(),
             },
         ));
         v_flex()
