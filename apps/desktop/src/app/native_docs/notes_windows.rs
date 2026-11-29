@@ -264,6 +264,11 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
             app_id: crate::gpui_platform_window_app_id(),
             icon: crate::gpui_platform_window_icon(),
             window_background: gpui::WindowBackgroundAppearance::Blurred,
+            // Without an owner X11 cannot move the composer in place, so it was closed and
+            // opened again on every resize (CDXC:PlatformSupport 2026-11-29 in
+            // native_chat/frosted_overlay_window.rs).
+            #[cfg(target_os = "linux")]
+            x11_parent: main,
             ..Default::default()
         },
         move |window, cx| {
