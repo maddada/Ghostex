@@ -32,6 +32,7 @@ fn message_serialization_matches_shared_ts_shape() {
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
     let serialized = serde_json::to_value(&message).expect("serialize");
     assert_eq!(

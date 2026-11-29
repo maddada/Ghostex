@@ -2678,10 +2678,28 @@ impl NativeChatView {
             .rounded(px(8.0 * s))
             .border_1()
             .border_color(titlebar_popup_menu_border_color())
-            .bg(if frosted {
-                popup_menu_surface()
-            } else {
-                titlebar_popup_menu_background()
+            .map(|panel| {
+                // Inside the window over an art theme the menu shows the blurred artwork under its
+                // colour (helpers/floating_glass.rs).
+                let backdrop = (!frosted)
+                    .then(|| {
+                        crate::app::helpers::floating_glass_backdrop(
+                            gpui::Corners::all(px(8.0 * s)),
+                            titlebar_popup_menu_background(),
+                            light,
+                        )
+                    })
+                    .flatten();
+                panel
+                    .relative()
+                    .bg(if frosted {
+                        popup_menu_surface()
+                    } else if backdrop.is_some() {
+                        gpui::transparent_black()
+                    } else {
+                        titlebar_popup_menu_background()
+                    })
+                    .children(backdrop)
             })
             .text_color(foreground)
             .font_weight(gpui::FontWeight::NORMAL)

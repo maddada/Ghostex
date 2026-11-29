@@ -1,5 +1,5 @@
 //! The themes Settings > Themes shows in its row, for `ghostex theme list` and `apply`: Default,
-//! the art themes, the agent-made looks and the named presets (`theme_gallery` in
+//! the art themes (dark, then light) and the agent-made looks (`theme_gallery` in
 //! packages/settings-catalog/src/data/themes.rs), each with its backgrounds (Art, Live,
 //! Transparent, Solid). Applying one is one `set` of its changes and its background's, so it lands
 //! in the history and `ghostex theme undo` puts back what it replaced.
@@ -106,7 +106,6 @@ pub(crate) fn themes(settings: &Map<String, Value>) -> Vec<Value> {
                 "id": text(look, "id"),
                 "name": text(look, "name"),
                 "kind": text(look, "kind"),
-                "family": look.get("family"),
                 "mode": text(look, "mode"),
                 "art": look.get("art").and_then(Value::as_bool) == Some(true),
                 "prompt": look.get("prompt"),
@@ -127,8 +126,8 @@ fn merge(into: &mut Map<String, Value>, from: Option<&Value>) {
 }
 
 /// The changes applying theme `wanted` (its id or name, any case) with `background` (its default
-/// when `None`) makes, and its name. A dark theme switches an app set to Light to Dark; a preset
-/// brings its other appearance's partner along.
+/// when `None`) makes, and its name. A dark theme switches an app set to Light to Dark; a light
+/// theme's own changes switch it to Light.
 pub(crate) fn changes_for(
     wanted: &str,
     background: Option<&str>,
@@ -154,7 +153,6 @@ pub(crate) fn changes_for(
         })?;
     let mut changes = Map::new();
     merge(&mut changes, look.get("changes"));
-    merge(&mut changes, look.get("partnerChanges"));
     let offered: Vec<&str> = look["backgrounds"]
         .as_array()
         .into_iter()
@@ -177,10 +175,6 @@ pub(crate) fn changes_for(
     };
     if let Some(background) = &background {
         merge(&mut changes, look["backgroundChanges"].get(background));
-        merge(
-            &mut changes,
-            look["partnerBackgroundChanges"].get(background),
-        );
     }
     if text(look, "mode") == "dark"
         && !changes.contains_key("sidebarTheme")
@@ -204,12 +198,12 @@ pub(crate) fn background_changes_for(
     let (_, changes) = changes_for(&applied, Some(background), settings)?;
     let look = looks.iter().find(|look| text(look, "id") == applied);
     let mut only = Map::new();
-    for source in ["backgroundChanges", "partnerBackgroundChanges"] {
-        merge(
-            &mut only,
-            look.and_then(|look| look[source].get(background.to_ascii_lowercase().as_str())),
-        );
-    }
+    merge(
+        &mut only,
+        look.and_then(|look| {
+            look["backgroundChanges"].get(background.to_ascii_lowercase().as_str())
+        }),
+    );
     // The background alone: the theme's colours are on already.
     Ok(changes
         .into_iter()

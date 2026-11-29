@@ -1,5 +1,5 @@
-//! The transcript's right-click menu: reference rows on a pill or link, then Copy, Add to Chat and
-//! Reply.
+//! The transcript's right-click menu: reference rows on a pill or link, then Copy, Reply and Add
+//! to Chat.
 
 use super::message_actions::MESSAGE_MENU_TRIGGER;
 use super::state::NativeChatView;
@@ -48,7 +48,7 @@ impl NativeChatView {
     }
 
     /// The core's transcript menu rows for `selection` (and `href`, the reference it was opened
-    /// on): its reference rows, then Copy, Add to Chat and Reply.
+    /// on): its reference rows, then Copy, Reply and Add to Chat.
     pub(super) fn transcript_menu_rows(&self, href: Option<String>, selection: &str) -> Vec<Value> {
         // The composer hides behind a question card (composer.rs), which is when Add to Chat is disabled.
         let question_active = self.snapshot["questionCard"]["visible"] == true
@@ -106,8 +106,11 @@ impl NativeChatView {
     }
 
     /// A right press inside a prompt or a final reply that no pill, link or control claimed first:
-    /// the message's own ⋯ menu (`rows`) at the pointer. With text selected the transcript menu's
-    /// Copy, Add to Chat and Reply come first, then a separator, then the message's rows.
+    /// with text selected, the transcript menu's selection rows (Copy, Reply, Add to Chat, Save as
+    /// Boost) alone; with none, the message's own ⋯ menu (`rows`) alone, at the pointer.
+    ///
+    /// CDXC:SessionChat 2026-11-28 DECISION:
+    /// User, on the menu that listed the selection rows, a separator, then Copy message, Reply by Annotating and Save to Markdown: "Please let's separate this menu into 2 parts, one that appears when some text is selected and part that appears when [no] text is selected." The selection is the same trimmed text the selection rows copy and quote, so Copy never shows with nothing to copy. Supersedes the 2026-11-19 menu that stacked both parts.
     ///
     /// CDXC:SessionChat 2026-11-19 DECISION:
     /// User: "pls make this menu appear when i right click in the middle of a message of mine; also same idea for ai's messages". The ⋯ button's menu opens from a right press anywhere in the message, on the same toggle key as the button, so the ⋯ stays shown while it is up and a second right press closes it.
@@ -137,10 +140,9 @@ impl NativeChatView {
                 row["command"]["at"] = json!([f32::from(at.x), f32::from(at.y)]);
             }
         }
-        if !menu.is_empty() {
-            menu.push(json!({"separator":true}));
+        if menu.is_empty() {
+            menu = rows;
         }
-        menu.extend(rows);
         cx.stop_propagation();
         if self.chat_menu_toggled_shut(MESSAGE_MENU_TRIGGER, cx) {
             return;

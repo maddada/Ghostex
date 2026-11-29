@@ -112,13 +112,14 @@ pub(crate) fn place_create_alias(
     db: &Connection,
     repository: &DomainRepository<'_>,
     params: &mut Map<String, Value>,
+    creator: Option<(&str, &str)>,
 ) -> Result<(), DomainStateError> {
     let flagged = params.remove("noProject").and_then(|value| value.as_bool()) == Some(true);
     let aliased = params
         .get("projectId")
         .and_then(Value::as_str)
         .is_some_and(|id| id.trim() == NO_PROJECT_ALIAS);
-    if !flagged && !aliased && !is_home_create(repository, params) {
+    if !flagged && !aliased && !is_home_create(db, repository, params, creator) {
         return Ok(());
     }
     let project = ensure_no_project_project(state, db, repository)?;
@@ -139,18 +140,31 @@ pub(crate) fn place_create_alias(
 /// Ghostex AI group holds only Ghostex's own agents (each computer's Ghostex AI, its Autopilot
 /// supervisor, GBots). Ghostex AI's own chat, GBots and shown-command terminals are made by
 /// gxserver itself (chief/session.rs, gbots/session.rs, shown_commands/terminal.rs) and never pass
-/// here, so they stay; a GBot chat a client creates (`gbot`/`gbotHome` runtime settings) and a
-/// create into a session group of the home stay too.
-fn is_home_create(repository: &DomainRepository<'_>, params: &Map<String, Value>) -> bool {
+/// here, so they stay; a GBot chat a client creates (`gbot`/`gbotHome` runtime settings), a
+/// create into a session group of the home and a thread its home coordinator starts
+/// (`creator`, CDXC:Projects 2026-11-29 in home_threads.rs) stay too.
+fn is_home_create(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+    creator: Option<(&str, &str)>,
+) -> bool {
     if params.contains_key("sessionGroupProjectId") {
         return false;
     }
     if crate::agents::is_gbot_chat(params.get("runtimeSettings").and_then(Value::as_object)) {
         return false;
     }
-    repository
-        .resolve_create_session_project(params)
-        .is_ok_and(|project| crate::chief::is_home_project(&project))
+    let Ok(project) = repository.resolve_create_session_project(params) else {
+        return false;
+    };
+    crate::chief::is_home_project(&project)
+        && !project
+            .get("projectId")
+            .and_then(Value::as_str)
+            .is_some_and(|project_id| {
+                super::home_threads::is_thread_of_home_coordinator(db, params, project_id, creator)
+            })
 }
 
 /// A create in No project without a folder of its own starts in the home folder. Set on the create

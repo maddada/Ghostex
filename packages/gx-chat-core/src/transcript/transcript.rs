@@ -9,8 +9,8 @@ use crate::transcript::foreign::{merge_messages_with, order_messages};
 use crate::transcript::image_markers::normalize_image_transcript_messages;
 use crate::transcript::local_command::{fold_shell_commands, normalize_local_command_messages};
 use crate::transcript::noise::{
-    classify_suppressed_turn, drop_hidden_messages, fold_model_effort_pairs, is_command_turn,
-    is_turn_seam, SuppressedTurn,
+    classify_suppressed_turn, drop_hidden_messages, fold_compaction_pairs,
+    fold_model_effort_pairs, is_command_turn, is_turn_seam, SuppressedTurn,
 };
 use crate::transcript::side_question::fold_side_questions;
 use crate::transcript::tool_fold::fold_tool_messages;
@@ -27,7 +27,9 @@ pub fn normalize_chat_transcript(messages: &[ChatRow]) -> Vec<ChatRow> {
         &normalize_local_command_messages(&ordered),
     ));
     let with_images = normalize_image_transcript_messages(&with_commands);
-    fold_model_effort_pairs(&drop_hidden_messages(&with_images))
+    fold_compaction_pairs(&fold_model_effort_pairs(&drop_hidden_messages(
+        &with_images,
+    )))
 }
 
 /// A row that woke the agent after its reply opens a new turn, so it is not transparent: the tool

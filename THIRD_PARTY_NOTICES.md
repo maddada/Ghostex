@@ -256,9 +256,9 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Theme preset terminal palettes
+## Ghostex terminal palettes
 
-The terminal colours of the theme presets in Settings > Interface, from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.
+The Ghostex terminal palettes (Settings > Themes > Terminal colours), from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.
 
 ### Catppuccin (Mocha, Macchiato, Frappé, Latte)
 
