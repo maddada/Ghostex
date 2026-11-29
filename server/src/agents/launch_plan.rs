@@ -1740,6 +1740,12 @@ pub(crate) fn build_session_launch_plan_for_workspace(
     Value::Object(plan)
 }
 
+/// The saved row of `agent_id` (a GBot's, or one of the project's agents), else the launch
+/// settings of the request or the stored session when they name an `agentCommand`.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// Launch settings are not a saved agent's row. A row's `command` is read before `agentCommand` by every reader of this config, while the checks on what a caller may pass read `agentCommand` only (acp/approval.rs `guard_create_session_params`), so a `command` in launch settings is dropped here: a request names its command as `agentCommand`, the one key every gate reads. No client sends `launchSettings.command` (the desktop, the web build, the phone from 11.2.1 on and the CLI send `agentCommand`). Every route passes this function: create, a worktree create, coordinator create and start-thread at launch, and resume, fork and an account switch with the stored settings. The guards also remove the key from a request, so it is not stored.
+/// SEE-ALSO: server/src/acp/approval.rs (`guard_create_session_params`, `guard_update_session_params`, `agent_command_widens_reach`).
 pub(crate) fn resolve_project_agent_config(
     project: &Value,
     agent_id: &str,
@@ -1765,9 +1771,16 @@ pub(crate) fn resolve_project_agent_config(
     {
         return agent.clone();
     }
+    // An agent that is not saved in Settings is described by the request's own launch settings.
+    // Those are not a saved agent's row: the command they may name is `agentCommand`, which every
+    // gate reads, and never `command`.
     launch_settings
         .filter(|settings| read_text_from_map(settings, "agentCommand").is_some())
         .cloned()
+        .map(|mut settings| {
+            settings.remove("command");
+            settings
+        })
         .unwrap_or_default()
 }
 
