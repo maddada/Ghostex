@@ -298,7 +298,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// What the Catppuccin Mocha preset saves (`theme_preset_patch` in the desktop's theme presets).
+    /// A custom colour pair for both appearances, the shape a theme saves (here the colours the
+    /// retired Catppuccin Mocha preset saved).
     fn mocha_preset_settings() -> Value {
         json!({
             "syncAppearance": true,

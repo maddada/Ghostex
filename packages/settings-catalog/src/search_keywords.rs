@@ -107,6 +107,13 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "tracking",
             "do not track",
         ],
+        "needsYouSound" => &[
+            "question sound",
+            "approval sound",
+            "ask sound",
+            "needs input",
+            "permission sound",
+        ],
         _ => &[],
     }
 }

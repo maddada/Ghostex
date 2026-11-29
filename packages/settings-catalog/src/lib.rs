@@ -721,6 +721,151 @@ pub fn migrate_default_theme_accent(
     changed
 }
 
+/// The window colours (`customSidebarTitlebarBackgroundTintColor`) the removed named dark presets
+/// wrote, over every version they shipped in.
+const REMOVED_PRESET_DARK_TINTS: &[&str] = &[
+    "#002934", "#121d20", "#141c21", "#161414", "#171820", "#171a23", "#171b23", "#181921",
+    "#181924", "#181a22", "#181a23", "#191a22", "#1a1a1a", "#1a1a22", "#1a1b22", "#1c1c2c",
+    "#1d1d26", "#202234", "#222538", "#222639", "#262626", "#262834", "#2b3339", "#2c323e",
+    "#2e3244",
+];
+
+/// The light window colours (`customSidebarTitlebarLightBackgroundTintColor`) the removed named
+/// light presets wrote. `#fcf3da` (an early Everforest and Solarized Light colour) is left out: it
+/// is the default light colour now.
+const REMOVED_PRESET_LIGHT_TINTS: &[&str] = &[
+    "#d7d8df", "#e6e4d6", "#eaecf2", "#eee6a6", "#efecde", "#f8f3e5", "#faecb4", "#fdfaeb",
+    "#fffae4",
+];
+
+/// The artworks of the removed presets (`windowArt`, `windowArtLight` values).
+const REMOVED_PRESET_ARTWORKS: &[&str] = &[
+    "mocha",
+    "macchiato",
+    "frappe",
+    "latte",
+    "dracula",
+    "alucard",
+    "sol-dark",
+    "sol-light",
+    "tn-night",
+    "tn-storm",
+    "tn-moon",
+    "tn-day",
+    "nord",
+    "kg-wave",
+    "kg-dragon",
+    "kg-lotus",
+    "ef-dark",
+    "ef-light",
+    "gm-dark",
+];
+
+/// What a removed preset wrote for one appearance, which goes back to its default.
+const REMOVED_PRESET_DARK_KEYS: &[&str] = &[
+    "darkThemePreset",
+    "customSidebarTitlebarBackgroundTintColor",
+    "customSidebarTitlebarBackgroundDarknessPercent",
+    "terminalGhosttyTheme",
+];
+const REMOVED_PRESET_LIGHT_KEYS: &[&str] = &[
+    "lightThemePreset",
+    "customSidebarTitlebarLightBackgroundTintColor",
+    "customSidebarTitlebarLightBackgroundLightnessPercent",
+    "terminalGhosttyLightTheme",
+];
+/// What a preset wrote for both appearances (Colourfulness Full, Follow theme).
+const REMOVED_PRESET_SHARED_KEYS: &[&str] = &[
+    "themeSidebarContrast",
+    "themeWorkAreaContrast",
+    "terminalBackgroundMode",
+];
+
+/// Moves whoever is on one of the twenty removed named presets (Catppuccin, Dracula, Alucard,
+/// Solarized, Tokyo Night, Nord, Kanagawa, Everforest, Gruvbox Material) to Default: an appearance
+/// whose colour is Custom with a window colour only a preset wrote gets that appearance's colour,
+/// depth, terminal palette and theme colours back to their defaults (with the contrast and terminal
+/// background the preset set for both), and an artwork of a removed preset in `windowArt` or
+/// `windowArtLight` goes back to the default artwork. Returns whether it changed anything; once
+/// moved, nothing matches any more, so it runs once per file, and again for an older computer's
+/// synced settings.
+///
+/// CDXC:Theming 2026-11-28 DECISION: User: "Remove all the 'Presets' themes, no need for those they aren't best." A preset was never a saved choice (it wrote the colour settings), so the window colour it wrote is what says someone is on it: a person who changed that colour afterwards is no longer on the preset and keeps their colours. Every reader applies this like `migrate_marked_handovers`, and the desktop saves it once at start (shared_settings/experimental_switches.rs), so a settings file or a synced value from an older computer lands on Default with no error. SEE-ALSO: packages/settings-catalog/src/data/themes.rs (the 2026-11-28 decision).
+pub fn migrate_removed_theme_presets(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    fn text(settings: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {
+        settings
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(|value| value.trim().to_ascii_lowercase())
+    }
+    fn on_preset(
+        settings: &serde_json::Map<String, serde_json::Value>,
+        preset_key: &str,
+        tint_key: &str,
+        tints: &[&str],
+    ) -> bool {
+        text(settings, preset_key).as_deref() == Some("custom")
+            && text(settings, tint_key).is_some_and(|tint| tints.contains(&tint.as_str()))
+    }
+    let dark = on_preset(
+        settings,
+        "darkThemePreset",
+        "customSidebarTitlebarBackgroundTintColor",
+        REMOVED_PRESET_DARK_TINTS,
+    );
+    let light = on_preset(
+        settings,
+        "lightThemePreset",
+        "customSidebarTitlebarLightBackgroundTintColor",
+        REMOVED_PRESET_LIGHT_TINTS,
+    );
+    fn reset(settings: &mut serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
+        let Some(value) = availability::default_value_on(Platform::current(), key) else {
+            return false;
+        };
+        let value = value.to_json().to_value();
+        if settings.get(key) == Some(&value) {
+            return false;
+        }
+        settings.insert(key.to_string(), value);
+        true
+    }
+    let mut changed = false;
+    let mut appearances: Vec<(&str, &[&str])> = Vec::new();
+    if dark {
+        appearances.push(("dark", REMOVED_PRESET_DARK_KEYS));
+    }
+    if light {
+        appearances.push(("light", REMOVED_PRESET_LIGHT_KEYS));
+    }
+    for (appearance, keys) in &appearances {
+        for key in keys.iter().chain(REMOVED_PRESET_SHARED_KEYS) {
+            changed |= reset(settings, key);
+        }
+        let default_roles = default_value(theme_roles::THEME_ROLES_SETTING)
+            .and_then(|roles| roles.get(appearance))
+            .map(|roles| roles.to_json().to_value())
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+        if let Some(roles) = settings
+            .get_mut(theme_roles::THEME_ROLES_SETTING)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            if roles.get(*appearance) != Some(&default_roles) {
+                roles.insert((*appearance).to_string(), default_roles);
+                changed = true;
+            }
+        }
+    }
+    for key in ["windowArt", "windowArtLight"] {
+        if text(settings, key).is_some_and(|art| REMOVED_PRESET_ARTWORKS.contains(&art.as_str())) {
+            changed |= reset(settings, key);
+        }
+    }
+    changed
+}
+
 /// The dark-mode glass keys and their light-mode twins that Same for light and dark folds into one
 /// (CDXC:Settings 2026-10-29 DECISION, cleanup Q19, in packages/settings-catalog/src/general/theme.rs).
 pub const WINDOW_GLASS_LIGHT_DARK_PAIRS: [(&str, &str); 5] = [

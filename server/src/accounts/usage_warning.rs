@@ -18,17 +18,18 @@
 //! wait, never a warning). A window at 100% is the limit itself, which the no-room card covers
 //! (limit_wait.rs). "No other account can take over" means no other automatic account
 //! (`auto_switchable`, in the workspace's pool) is ready with a trusted reading under 100%.
-//! Each account window (keyed by its reset time) warns once per threshold: one bell row and push
-//! per account, one Needs you item per coordinator (kept until the user presses Done or the warning
-//! ends), and the card until Not now, which hides it until the next threshold. Everything ends when
-//! the account is no longer close to out, another account can take over, or the coordinator moves.
+//! Each account window (keyed by account and window, resetting only when the window actually
+//! resets) warns once per threshold: one bell row and push per account, one Needs you item per
+//! coordinator (updated in place while open, and remembered on Done, Dismiss, an answer or Not now
+//! until the next threshold), and the card until put away. Everything ends when the account is no
+//! longer close to out, another account can take over, or the coordinator moves.
 //! SEE-ALSO: packages/gx-chat-core/src/questions/account_wait.rs (`decorate_usage_warning`, the
 //! card's dropdown), server/src/session_chat_notice/watchdog_store.rs (where the card joins the
 //! chat), server/src/ghostex_cli/coordinator/usage_room.rs (the coordinator's own LOW line).
 
 use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, Mutex, OnceLock},
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
 
@@ -69,26 +70,41 @@ const SHORT_RESET_HOURS: i64 = 1;
 const TICK: Duration = Duration::from_secs(60);
 const FIRST_TICK: Duration = Duration::from_secs(45);
 const STATE_KEY: &str = "accounts.usageWarnings.v1";
+/// Two reset timestamps within this span belong to the same usage window, not a new one, and a
+/// stored episode waits this long past its anchored reset time before expiring on the clock alone.
+const SAME_WINDOW_DRIFT_MINUTES: i64 = 30;
+/// A live reading this far below the first threshold proves a warned window has actually reset,
+/// even when a reset credit keeps the reset clock close to the old one.
+const RESET_USED_PERCENT: f64 = 50.0;
 
-/// What was already said about one account window (`<account id>|<window id>|<resets at>`).
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+/// What was already said about one account window (`<account id>|<window id>`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 struct Episode {
     /// The highest threshold the bell and the phone heard about.
     announced: f64,
     /// The threshold the card was put away at (Not now): it shows again past the next one.
     dismissed: f64,
-    /// When the window resets (RFC3339), so a past episode is forgotten.
+    /// Per-coordinator (`<project>/<session>`) highest threshold put away (Done, Dismiss, an
+    /// answer on its to-do, or Not now on its card), kept until the window resets.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    coordinator_dismissed: BTreeMap<String, f64>,
+    /// When the window resets (RFC3339), anchored when the episode starts so drift between
+    /// readings never creates a new episode, while a real reset starts fresh.
     resets_at: Option<String>,
 }
 
-/// The Needs you item Ghostex keeps on a coordinator: which warning it is about and its tag.
+/// The Needs you item Ghostex keeps on a coordinator: which warning it is about, its tag and the
+/// highest threshold it has shown.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 struct Item {
     /// `low:<episode>` or `out:<provider>`.
     about: String,
     tag: String,
+    /// The highest threshold this to-do has shown (70, 85 or 95 for `low:`; 0 for `out:`).
+    #[serde(default)]
+    threshold: f64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -112,6 +128,256 @@ struct Card {
 fn cards() -> &'static Mutex<HashMap<(String, String), Card>> {
     static CARDS: OnceLock<Mutex<HashMap<(String, String), Card>>> = OnceLock::new();
     CARDS.get_or_init(Default::default)
+}
+
+/// Serializes read-modify-write updates to `accounts.usageWarnings.v1` across the 60s tick,
+/// `answer_dismiss` and to-do settlement hooks. Never held while acquiring `cards()`.
+fn state_lock() -> MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// CDXC:AgentProviders 2026-11-29 WHY:
+/// GitHub #794: Claude Swap and Claude Code's `/usage` screen report `resetsAt` with seconds or
+/// minute drift between polls (for example `13:59:59.8Z` vs `14:00:00.1Z` or `13:59:00Z`). Keying
+/// episodes on `{id}|{window}|{resets_at}` treated every ~6-minute usage poll as a brand-new
+/// episode, dropping and re-adding the Needs you to-do even after Done or an answer and bypassing
+/// fixed-grid bucket boundaries when a reset sits on an hour or half-hour mark. Keying on
+/// `{id}|{window}` alone and storing the anchored `resets_at` inside `Episode` absorbs drift
+/// within `SAME_WINDOW_DRIFT_MINUTES` and still detects real resets via a reset-time jump, clock
+/// expiry past grace, or a live reading dropping below `RESET_USED_PERCENT`.
+fn episode_key(account_id: &str, window_id: &str) -> String {
+    format!("{account_id}|{window_id}")
+}
+
+/// Normalizes a stored episode key (both current `{id}|{window}` and legacy 12.5.0
+/// `{id}|{window}|{resets_at}`) to `{id}|{window}`.
+fn canonical_episode_key(raw: &str) -> String {
+    let mut parts = raw.splitn(3, '|');
+    match (parts.next(), parts.next()) {
+        (Some(account_id), Some(window_id)) => episode_key(account_id, window_id),
+        _ => raw.to_string(),
+    }
+}
+
+fn same_window(saved: Option<DateTime<Utc>>, live: Option<DateTime<Utc>>) -> bool {
+    match (saved, live) {
+        (Some(a), Some(b)) => (b - a).num_seconds().abs() <= SAME_WINDOW_DRIFT_MINUTES * 60,
+        _ => true,
+    }
+}
+
+fn episode_expired(episode: &Episode, now: DateTime<Utc>) -> bool {
+    parse_time(episode.resets_at.as_deref())
+        .is_some_and(|at| at + chrono::Duration::minutes(SAME_WINDOW_DRIFT_MINUTES) <= now)
+}
+
+fn previous_threshold(threshold: f64) -> f64 {
+    THRESHOLDS
+        .iter()
+        .copied()
+        .filter(|t| *t < threshold)
+        .fold(0.0, f64::max)
+}
+
+fn mark_coordinator_dismissed(saved: &mut Saved, ep_key: &str, item_key: &str, threshold: f64) {
+    let account_prefix = ep_key.split('|').next().map(|id| format!("{id}|"));
+    let episode = saved.episodes.entry(ep_key.to_string()).or_default();
+    let entry = episode
+        .coordinator_dismissed
+        .entry(item_key.to_string())
+        .or_insert(0.0);
+    *entry = entry.max(threshold);
+    if let Some(prefix) = account_prefix {
+        for (key, episode) in saved.episodes.iter_mut() {
+            if key != ep_key && key.starts_with(&prefix) {
+                let entry = episode
+                    .coordinator_dismissed
+                    .entry(item_key.to_string())
+                    .or_insert(0.0);
+                *entry = entry.max(threshold);
+            }
+        }
+    }
+}
+
+/// Upgrades 12.5.0 state keyed by `{id}|{window}|{resets_at}` into `{id}|{window}` in place so
+/// an already-open or already-dismissed to-do does not fire again on upgrade.
+fn migrate_saved(saved: &mut Saved, now: DateTime<Utc>) {
+    let has_legacy_episode = saved
+        .episodes
+        .keys()
+        .any(|key| key.matches('|').count() >= 2);
+    let has_legacy_item = saved.items.values().any(|item| {
+        item.about
+            .strip_prefix("low:")
+            .is_some_and(|ep| ep.matches('|').count() >= 2 || item.threshold == 0.0)
+    });
+    if !has_legacy_episode && !has_legacy_item {
+        return;
+    }
+    let mut merged: BTreeMap<String, Episode> = BTreeMap::new();
+    for (raw_key, episode) in std::mem::take(&mut saved.episodes) {
+        if episode_expired(&episode, now) {
+            continue;
+        }
+        let key = canonical_episode_key(&raw_key);
+        match merged.get_mut(&key) {
+            None => {
+                merged.insert(key, episode);
+            }
+            Some(existing) => {
+                let existing_at = parse_time(existing.resets_at.as_deref());
+                let incoming_at = parse_time(episode.resets_at.as_deref());
+                if same_window(existing_at, incoming_at) {
+                    existing.announced = existing.announced.max(episode.announced);
+                    existing.dismissed = existing.dismissed.max(episode.dismissed);
+                    for (coord, threshold) in episode.coordinator_dismissed {
+                        let entry = existing.coordinator_dismissed.entry(coord).or_insert(0.0);
+                        *entry = entry.max(threshold);
+                    }
+                    if incoming_at > existing_at {
+                        existing.resets_at = episode.resets_at;
+                    }
+                } else if incoming_at > existing_at {
+                    *existing = episode;
+                }
+            }
+        }
+    }
+    saved.episodes = merged;
+    for item in saved.items.values_mut() {
+        if let Some(raw_ep) = item.about.strip_prefix("low:") {
+            let canonical = canonical_episode_key(raw_ep);
+            item.about = format!("low:{canonical}");
+            if item.threshold == 0.0 {
+                let inferred = saved
+                    .episodes
+                    .get(&canonical)
+                    .map(|episode| episode.announced)
+                    .unwrap_or(0.0)
+                    .max(THRESHOLDS[0]);
+                item.threshold = inferred;
+            }
+        }
+    }
+}
+
+/// Drops episodes whose window has expired or reset according to `snapshot`, returning their keys
+/// so stale `saved.items` entries from the old window are cleared before reconciling the new one.
+fn detect_resets(saved: &mut Saved, snapshot: &Snapshot, now: DateTime<Utc>) -> HashSet<String> {
+    let mut reset = HashSet::new();
+    saved.episodes.retain(|key, episode| {
+        if episode_expired(episode, now) {
+            reset.insert(key.clone());
+            return false;
+        }
+        let Some((account_id, window_id)) = key.split_once('|') else {
+            return true;
+        };
+        let live_window = snapshot
+            .accounts
+            .iter()
+            .find(|d| {
+                endpoint::account_id(d) == account_id
+                    && d.status == "ready"
+                    && d.usage_error.is_none()
+            })
+            .and_then(|d| d.usage.iter().find(|w| w.id == window_id));
+        if let Some(window) = live_window {
+            let jumped = !same_window(
+                parse_time(episode.resets_at.as_deref()),
+                parse_time(window.resets_at.as_deref()),
+            );
+            if jumped || window.used_percent < RESET_USED_PERCENT {
+                reset.insert(key.clone());
+                return false;
+            }
+        }
+        true
+    });
+    for item in saved.items.values() {
+        if let Some(ep) = item.about.strip_prefix("low:") {
+            if !saved.episodes.contains_key(ep) {
+                reset.insert(ep.to_string());
+            }
+        }
+    }
+    reset
+}
+
+/// Records that the user settled (Done, Dismiss or answered) a usage-warning to-do, so neither
+/// the to-do nor the chat card comes back until the account crosses the next threshold.
+pub(crate) fn note_todo_settled(
+    state: &AppState,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    tag: &str,
+) {
+    let item_key = format!("{project_id}/{session_id}");
+    let settled = {
+        let _guard = state_lock();
+        let mut saved = read_saved(db);
+        migrate_saved(&mut saved, Utc::now());
+        let Some(item) = saved.items.get(&item_key).cloned() else {
+            return;
+        };
+        if !item.tag.eq_ignore_ascii_case(tag) {
+            return;
+        }
+        let Some(ep_key) = item.about.strip_prefix("low:") else {
+            return;
+        };
+        let threshold = item.threshold.max(THRESHOLDS[0]);
+        mark_coordinator_dismissed(&mut saved, ep_key, &item_key, threshold);
+        write_saved(db, &saved);
+        (ep_key.to_string(), threshold)
+    };
+    let removed_card = cards().lock().ok().is_some_and(|mut cards| {
+        let key = (project_id.to_string(), session_id.to_string());
+        if cards
+            .get(&key)
+            .is_some_and(|card| card.episode == settled.0 && card.threshold <= settled.1)
+        {
+            cards.remove(&key).is_some()
+        } else {
+            false
+        }
+    });
+    if removed_card {
+        crate::server::republish_session_chat(state, project_id, session_id);
+    }
+}
+
+/// Undoes a dismissal recorded by [`note_todo_settled`] when the user presses Undo on a dismissed
+/// to-do, so the restored to-do stays tracked for its current threshold.
+pub(crate) fn note_todo_restored(db: &Connection, project_id: &str, session_id: &str, tag: &str) {
+    let item_key = format!("{project_id}/{session_id}");
+    let _guard = state_lock();
+    let mut saved = read_saved(db);
+    migrate_saved(&mut saved, Utc::now());
+    let Some(item) = saved.items.get(&item_key).cloned() else {
+        return;
+    };
+    if !item.tag.eq_ignore_ascii_case(tag) {
+        return;
+    }
+    let Some(ep_key) = item.about.strip_prefix("low:") else {
+        return;
+    };
+    let Some(episode) = saved.episodes.get_mut(ep_key) else {
+        return;
+    };
+    let lower = previous_threshold(item.threshold.max(THRESHOLDS[0]));
+    if lower <= 0.0 {
+        episode.coordinator_dismissed.remove(&item_key);
+    } else {
+        episode.coordinator_dismissed.insert(item_key, lower);
+    }
+    write_saved(db, &saved);
 }
 
 fn read_saved(db: &Connection) -> Saved {
@@ -387,7 +653,8 @@ pub(crate) fn simulate(
     Ok(shown)
 }
 
-/// The card's Not now: hidden until the account passes its next threshold.
+/// The card's Not now: hidden (along with this coordinator's open to-do for the same warning)
+/// until the account passes its next threshold.
 pub(crate) async fn answer_dismiss(
     state: &AppState,
     params: &serde_json::Map<String, Value>,
@@ -417,11 +684,41 @@ pub(crate) async fn answer_dismiss(
     else {
         return Ok(());
     };
-    let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
-    let mut saved = read_saved(&db);
-    let episode = saved.episodes.entry(card.episode).or_default();
-    episode.dismissed = episode.dismissed.max(card.threshold);
-    write_saved(&db, &saved);
+    let item_key = format!("{project_id}/{session_id}");
+    {
+        let _guard = state_lock();
+        let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+        let mut saved = read_saved(&db);
+        migrate_saved(&mut saved, Utc::now());
+        let episode_id = canonical_episode_key(&card.episode);
+        let episode = saved.episodes.entry(episode_id.clone()).or_default();
+        episode.dismissed = episode.dismissed.max(card.threshold);
+        mark_coordinator_dismissed(&mut saved, &episode_id, &item_key, card.threshold);
+        if let Some(item) = saved.items.get(&item_key).cloned() {
+            if item.about == format!("low:{episode_id}") {
+                let repository = DomainRepository::new(&db, &state.metadata.server_id);
+                if repository
+                    .get_session(&project_id, &session_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|session| {
+                        crate::session_needs_you::ghostex_item_open(&session, &item.tag)
+                    })
+                {
+                    let _ = crate::session_needs_you::drop_ghostex_item(
+                        state,
+                        &db,
+                        &repository,
+                        &project_id,
+                        &session_id,
+                        &item.tag,
+                    );
+                }
+                saved.items.remove(&item_key);
+            }
+        }
+        write_saved(&db, &saved);
+    }
     crate::server::republish_session_chat(state, &project_id, &session_id);
     Ok(())
 }
@@ -704,11 +1001,7 @@ fn warning_card(
     pool: Option<&[String]>,
     now: DateTime<Utc>,
 ) -> Card {
-    let episode = format!(
-        "{id}|{}|{}",
-        low.window_id,
-        low.resets_at.map(|at| at.to_rfc3339()).unwrap_or_default()
-    );
+    let episode = episode_key(id, &low.window_id);
     let account = number(registry, id);
     let blocked = blocked_facts(registry, snapshot, provider, id, pool, now);
     let title = format!(
@@ -750,275 +1043,502 @@ fn warning_card(
     }
 }
 
-/// What a coordinator's Needs you line should say now, if anything: (about, title, detail).
-type Wanted = Option<(String, String, String)>;
+/// What a coordinator's Needs you line should say now.
+struct WantedItem {
+    /// `low:<account id>|<window id>` or `out:<provider>`.
+    about: String,
+    /// For `low:`: the episode key and threshold (70, 85 or 95). `None` for `out:`.
+    low: Option<(String, f64)>,
+    title: String,
+    detail: String,
+}
+
+enum WantedAction {
+    /// Reconcile against this target (`None` clears any open warning).
+    Set(Option<WantedItem>),
+    /// Transient usage-read error on the same account: keep any existing to-do/card intact.
+    KeepExisting,
+}
+
+fn same_low_account(a: &str, b: &str) -> bool {
+    fn account(about: &str) -> Option<&str> {
+        about.strip_prefix("low:")?.split('|').next()
+    }
+    matches!((account(a), account(b)), (Some(x), Some(y)) if x == y)
+}
+
+fn coordinator_dismissed_threshold(saved: &Saved, episode_key: &str, item_key: &str) -> f64 {
+    saved.episodes.get(episode_key).map_or(0.0, |episode| {
+        episode.dismissed.max(
+            episode
+                .coordinator_dismissed
+                .get(item_key)
+                .copied()
+                .unwrap_or(0.0),
+        )
+    })
+}
 
 fn pass(state: &AppState) -> Result<(), DomainStateError> {
     let snapshot = runtime::current_snapshot();
     if snapshot.fetched_at.is_none() {
         return Ok(());
     }
-    let now = Utc::now();
-    let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
-    let repository = DomainRepository::new(&db, &state.metadata.server_id);
-    let registry = store::read(&db)?;
-    let mut saved = read_saved(&db);
-    let before = saved.clone();
+    pass_with_snapshot(state, &snapshot, Utc::now())
+}
+
+fn pass_with_snapshot(
+    state: &AppState,
+    snapshot: &Snapshot,
+    now: DateTime<Utc>,
+) -> Result<(), DomainStateError> {
     let mut next_cards: HashMap<(String, String), Card> = HashMap::new();
-    let mut wanted_items: BTreeMap<String, Wanted> = BTreeMap::new();
-    // Bell and phone once per account episode, however many coordinators run on it.
-    let mut announce: BTreeMap<String, (String, String, String, String, f64)> = BTreeMap::new();
+    let mut kept_cards: HashSet<(String, String)> = HashSet::new();
 
-    for coordinator in crate::coordinators::list_coordinators(&db)? {
-        let key = (
-            coordinator.project_id.clone(),
-            coordinator.session_id.clone(),
-        );
-        let item_key = format!("{}/{}", key.0, key.1);
-        let Some(session) = repository.get_session(&key.0, &key.1)? else {
-            continue;
-        };
-        if session["lifecycleState"].as_str() != Some("running") {
-            wanted_items.insert(item_key, None);
-            continue;
-        }
-        let threads: Vec<Value> = crate::coordinators::list_threads_for(&db, &key.0, &key.1)?
-            .into_iter()
-            .filter(|thread| thread.resolved_at.is_none())
-            .filter_map(|thread| {
-                repository
-                    .get_session(&thread.project_id, &thread.session_id)
-                    .ok()
-                    .flatten()
-            })
-            .filter(|thread| thread["lifecycleState"].as_str() == Some("running"))
-            .collect();
+    {
+        let _guard = state_lock();
+        let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+        let repository = DomainRepository::new(&db, &state.metadata.server_id);
+        let registry = store::read(&db)?;
+        let mut saved = read_saved(&db);
+        let before = saved.clone();
+        migrate_saved(&mut saved, now);
+        let reset_episodes = detect_resets(&mut saved, snapshot, now);
+        let mut wanted_items: BTreeMap<String, WantedAction> = BTreeMap::new();
+        // Bell and phone once per account episode, however many coordinators run on it.
+        let mut announce: BTreeMap<String, (String, String, String, String, f64)> = BTreeMap::new();
 
-        // Threads (or the coordinator) already out with nowhere to go: one line for them all.
-        let out: Vec<&Value> = std::iter::once(&session)
-            .chain(threads.iter())
-            .filter(|member| out_of_usage(member).is_some())
-            .collect();
-        let mut wanted: Wanted = None;
-        if let Some(first) = out.first().and_then(|member| out_of_usage(member)) {
-            let provider = first["provider"].as_str().unwrap_or_default();
-            let label = match provider {
-                "codex" => "Codex",
-                _ => "Claude",
+        for coordinator in crate::coordinators::list_coordinators(&db)? {
+            let key = (
+                coordinator.project_id.clone(),
+                coordinator.session_id.clone(),
+            );
+            let item_key = format!("{}/{}", key.0, key.1);
+            let Some(session) = repository.get_session(&key.0, &key.1)? else {
+                continue;
             };
-            let count = out.len();
-            let who = if count == 1 {
-                "1 session is".to_string()
-            } else {
-                format!("{count} sessions are")
-            };
-            let blocked: Vec<Value> = first["blocked"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|mut entry| {
-                    if let Some(id) = entry["accountId"].as_str().map(str::to_string) {
-                        entry["account"] = json!(number(&registry, &id));
+            if session["lifecycleState"].as_str() != Some("running") {
+                wanted_items.insert(item_key, WantedAction::Set(None));
+                continue;
+            }
+            // Safety net: if a tracked `low:` to-do was settled while this pass wasn't looking
+            // (or before a 12.5.1 upgrade), record its dismissal on the episode before deciding
+            // cards and to-dos for this pass.
+            if let Some(item) = saved.items.get(&item_key).cloned() {
+                if let Some(ep_key) = item.about.strip_prefix("low:") {
+                    if !reset_episodes.contains(ep_key)
+                        && saved.episodes.contains_key(ep_key)
+                        && !crate::session_needs_you::ghostex_item_open(&session, &item.tag)
+                    {
+                        let threshold = item.threshold.max(THRESHOLDS[0]);
+                        mark_coordinator_dismissed(&mut saved, ep_key, &item_key, threshold);
                     }
-                    entry
+                }
+            }
+            let threads: Vec<Value> = crate::coordinators::list_threads_for(&db, &key.0, &key.1)?
+                .into_iter()
+                .filter(|thread| thread.resolved_at.is_none())
+                .filter_map(|thread| {
+                    repository
+                        .get_session(&thread.project_id, &thread.session_id)
+                        .ok()
+                        .flatten()
                 })
+                .filter(|thread| thread["lifecycleState"].as_str() == Some("running"))
                 .collect();
-            let when = parse_time(first["resetsAt"].as_str())
-                .filter(|at| *at > now)
-                .map(|at| format!("Otherwise they wait until {}.", local_clock(at)))
-                .unwrap_or_else(|| "Otherwise they wait until an account has room.".to_string());
-            wanted = Some((
-                format!("out:{provider}"),
-                format!("{who} out of {label} usage"),
-                format!(
-                    "Couldn't move them to another {label} account. {}. Sign in to one in Settings > Accounts and they carry on by themselves. {when}",
-                    blocked_sentence(&blocked)
-                ),
-            ));
-        }
 
-        // The early warning: the fullest account this coordinator or its threads use.
-        let mut in_use: BTreeMap<(String, String), (Provider, bool, usize)> = BTreeMap::new();
-        if let Some((provider, id)) = session_account(state, &repository, &registry, &session) {
-            in_use
-                .entry((provider.id().to_string(), id))
-                .or_insert((provider, false, 0))
-                .1 = true;
-        }
-        for thread in &threads {
-            if let Some((provider, id)) = session_account(state, &repository, &registry, thread) {
+            // Threads (or the coordinator) already out with nowhere to go: one line for them all.
+            let out: Vec<&Value> = std::iter::once(&session)
+                .chain(threads.iter())
+                .filter(|member| out_of_usage(member).is_some())
+                .collect();
+            let mut wanted: Option<WantedItem> = None;
+            if let Some(first) = out.first().and_then(|member| out_of_usage(member)) {
+                let provider = first["provider"].as_str().unwrap_or_default();
+                let label = match provider {
+                    "codex" => "Codex",
+                    _ => "Claude",
+                };
+                let count = out.len();
+                let who = if count == 1 {
+                    "1 session is".to_string()
+                } else {
+                    format!("{count} sessions are")
+                };
+                let blocked: Vec<Value> = first["blocked"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|mut entry| {
+                        if let Some(id) = entry["accountId"].as_str().map(str::to_string) {
+                            entry["account"] = json!(number(&registry, &id));
+                        }
+                        entry
+                    })
+                    .collect();
+                let when = parse_time(first["resetsAt"].as_str())
+                    .filter(|at| *at > now)
+                    .map(|at| format!("Otherwise they wait until {}.", local_clock(at)))
+                    .unwrap_or_else(|| {
+                        "Otherwise they wait until an account has room.".to_string()
+                    });
+                wanted = Some(WantedItem {
+                    about: format!("out:{provider}"),
+                    low: None,
+                    title: format!("{who} out of {label} usage"),
+                    detail: format!(
+                        "Couldn't move them to another {label} account. {}. Sign in to one in Settings > Accounts and they carry on by themselves. {when}",
+                        blocked_sentence(&blocked)
+                    ),
+                });
+            }
+
+            // The early warning: the fullest account this coordinator or its threads use.
+            let mut in_use: BTreeMap<(String, String), (Provider, bool, usize)> = BTreeMap::new();
+            if let Some((provider, id)) = session_account(state, &repository, &registry, &session) {
                 in_use
                     .entry((provider.id().to_string(), id))
                     .or_insert((provider, false, 0))
-                    .2 += 1;
+                    .1 = true;
             }
-        }
-        let pool = repository
-            .get_project(&key.0)
-            .ok()
-            .flatten()
-            .and_then(|project| {
-                launch::provider(&project, &session).and_then(|provider| {
-                    super::workspace_pool::session_pool(&db, &project, &session, provider)
+            for thread in &threads {
+                if let Some((provider, id)) = session_account(state, &repository, &registry, thread)
+                {
+                    in_use
+                        .entry((provider.id().to_string(), id))
+                        .or_insert((provider, false, 0))
+                        .2 += 1;
+                }
+            }
+            let pool = repository
+                .get_project(&key.0)
+                .ok()
+                .flatten()
+                .and_then(|project| {
+                    launch::provider(&project, &session).and_then(|provider| {
+                        super::workspace_pool::session_pool(&db, &project, &session, provider)
+                    })
+                });
+            let warning = in_use
+                .iter()
+                .filter_map(|((_, id), (provider, on_it, threads_on_it))| {
+                    let reading = snapshot
+                        .accounts
+                        .iter()
+                        .find(|d| endpoint::account_id(d) == *id)?;
+                    let low = low(reading, now)?;
+                    if another_can_take_over(&registry, snapshot, *provider, id, pool.as_deref()) {
+                        return None;
+                    }
+                    Some((id.clone(), *provider, *on_it, *threads_on_it, low))
                 })
-            });
-        let warning = in_use
-            .iter()
-            .filter_map(|((_, id), (provider, on_it, threads_on_it))| {
-                let reading = snapshot
-                    .accounts
-                    .iter()
-                    .find(|d| endpoint::account_id(d) == *id)?;
-                let low = low(reading, now)?;
-                if another_can_take_over(&registry, &snapshot, *provider, id, pool.as_deref()) {
-                    return None;
-                }
-                Some((id.clone(), *provider, *on_it, *threads_on_it, low))
-            })
-            .max_by(|a, b| a.4.percent.total_cmp(&b.4.percent));
-        if let Some((id, provider, on_it, threads_on_it, low)) = warning {
-            let card = warning_card(
-                &registry,
-                &snapshot,
-                provider,
-                &id,
-                (on_it, threads_on_it),
-                &low,
-                pool.as_deref(),
-                now,
-            );
-            let (episode_key, title, detail) = (
-                card.episode.clone(),
-                card.title.clone(),
-                card.detail.clone(),
-            );
-            let label = provider_label(provider);
-            let account = number(&registry, &id);
-            let episode = saved.episodes.entry(episode_key.clone()).or_default();
-            episode.resets_at = low.resets_at.map(|at| at.to_rfc3339());
-            if low.threshold > episode.announced {
-                announce.entry(episode_key.clone()).or_insert((
-                    key.0.clone(),
-                    key.1.clone(),
-                    title.clone(),
-                    detail.clone(),
-                    low.threshold,
-                ));
-            }
-            if low.threshold > episode.dismissed {
-                next_cards.insert(key.clone(), card);
-            }
-            if wanted.is_none() {
-                wanted = Some((
-                    format!("low:{episode_key}"),
-                    format!("Sign in to another {label} account before {account} runs out"),
-                    format!("{title}. {detail} Sign in in Settings > Accounts."),
-                ));
-            }
-        }
-        wanted_items.insert(item_key, wanted);
-    }
-
-    // The bell row (the desktop also raises it as a system notification) and the phone's push.
-    for (episode_key, (project_id, session_id, title, detail, threshold)) in announce {
-        let account_id = episode_key
-            .split('|')
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        let notification_id = insert_notification_feed_row(
-            &db,
-            NewNotificationFeedRow {
-                project_id: ACCOUNT_NOTIFICATION_PROJECT_ID.to_string(),
-                session_id: account_notification_session_id(&format!(
-                    "{BELL_ACCOUNT_PREFIX}{account_id}"
-                )),
-                kind: NOTIFICATION_FEED_KIND_FAILED,
-                title: title.clone(),
-                subtitle: "Running low".to_string(),
-                body: detail,
-                agent_name: None,
-                attention_event_id: None,
-            },
-        )
-        .ok()
-        .and_then(|row| row["id"].as_str().map(str::to_string));
-        if let Some(id) = notification_id.as_deref() {
-            broadcast_notification_feed_changed(state);
-            crate::push::announce_usage_low(state, &project_id, &session_id, id, &title);
-        }
-        saved
-            .episodes
-            .entry(episode_key.clone())
-            .or_default()
-            .announced = threshold;
-        log(
-            state,
-            LogLevel::Warn,
-            "accountUsageWarning",
-            None,
-            json!({ "projectId": project_id, "sessionId": session_id, "episode": episode_key, "threshold": threshold }),
-        );
-    }
-
-    // One Needs you line per coordinator: added when a warning or an out-of-usage wait starts,
-    // dropped once it ends; a line the user pressed Done on is not added again for the same one.
-    for (item_key, wanted) in wanted_items {
-        let Some((project_id, session_id)) = item_key.split_once('/') else {
-            continue;
-        };
-        let current = saved.items.get(&item_key).cloned();
-        let same = matches!((&current, &wanted), (Some(item), Some((about, _, _))) if item.about == *about);
-        if same {
-            continue;
-        }
-        if let Some(item) = current {
-            let session = repository.get_session(project_id, session_id)?;
-            if session.as_ref().is_some_and(|session| {
-                crate::session_needs_you::ghostex_item_open(session, &item.tag)
-            }) {
-                let _ = crate::session_needs_you::drop_ghostex_item(
-                    state,
-                    &db,
-                    &repository,
-                    project_id,
-                    session_id,
-                    &item.tag,
+                .max_by(|a, b| a.4.percent.total_cmp(&b.4.percent));
+            if let Some((id, provider, on_it, threads_on_it, low)) = warning {
+                let card = warning_card(
+                    &registry,
+                    snapshot,
+                    provider,
+                    &id,
+                    (on_it, threads_on_it),
+                    &low,
+                    pool.as_deref(),
+                    now,
                 );
-            }
-            saved.items.remove(&item_key);
-        }
-        if let Some((about, title, detail)) = wanted {
-            match crate::session_needs_you::add_ghostex_item(
-                state,
-                &db,
-                &repository,
-                project_id,
-                session_id,
-                &title,
-                &detail,
-            ) {
-                Ok(tag) => {
-                    saved.items.insert(item_key.clone(), Item { about, tag });
+                let (ep_key, title, detail) = (
+                    card.episode.clone(),
+                    card.title.clone(),
+                    card.detail.clone(),
+                );
+                let label = provider_label(provider);
+                let account = number(&registry, &id);
+                let episode = saved.episodes.entry(ep_key.clone()).or_default();
+                if episode.resets_at.is_none() {
+                    episode.resets_at = low.resets_at.map(|at| at.to_rfc3339());
                 }
-                Err(error) => log(
-                    state,
-                    LogLevel::Warn,
-                    "accountUsageWarningNeedsYouFailed",
-                    Some(error.message),
-                    json!({ "projectId": project_id, "sessionId": session_id }),
-                ),
+                if low.threshold > episode.announced {
+                    announce.entry(ep_key.clone()).or_insert((
+                        key.0.clone(),
+                        key.1.clone(),
+                        title.clone(),
+                        detail.clone(),
+                        low.threshold,
+                    ));
+                }
+                let dismissed = episode.dismissed.max(
+                    episode
+                        .coordinator_dismissed
+                        .get(&item_key)
+                        .copied()
+                        .unwrap_or(0.0),
+                );
+                if low.threshold > dismissed {
+                    next_cards.insert(key.clone(), card);
+                }
+                if wanted.is_none() {
+                    wanted = Some(WantedItem {
+                        about: format!("low:{ep_key}"),
+                        low: Some((ep_key, low.threshold)),
+                        title: format!(
+                            "Sign in to another {label} account before {account} runs out"
+                        ),
+                        detail: format!("{title}. {detail} Sign in in Settings > Accounts."),
+                    });
+                }
+            } else if wanted.is_none() {
+                // Keep an existing `low:` warning intact across transient usage-read errors (for
+                // example a temporary 429) while the coordinator is still on that account and no
+                // other account can take over.
+                let transient_unreadable = saved
+                    .items
+                    .get(&item_key)
+                    .and_then(|item| item.about.strip_prefix("low:"))
+                    .filter(|ep| !reset_episodes.contains(*ep))
+                    .and_then(|ep| ep.split('|').next())
+                    .is_some_and(|account_id| {
+                        in_use.iter().any(|((_, id), (provider, _, _))| {
+                            id == account_id
+                                && !another_can_take_over(
+                                    &registry,
+                                    snapshot,
+                                    *provider,
+                                    id,
+                                    pool.as_deref(),
+                                )
+                                && snapshot.accounts.iter().any(|d| {
+                                    endpoint::account_id(d) == account_id
+                                        && d.status == "ready"
+                                        && d.usage_error.is_some()
+                                })
+                        })
+                    });
+                if transient_unreadable {
+                    kept_cards.insert(key);
+                    wanted_items.insert(item_key, WantedAction::KeepExisting);
+                    continue;
+                }
+            }
+            wanted_items.insert(item_key, WantedAction::Set(wanted));
+        }
+
+        // The bell row (the desktop also raises it as a system notification) and the phone's push.
+        for (ep_key, (project_id, session_id, title, detail, threshold)) in announce {
+            let account_id = ep_key.split('|').next().unwrap_or_default().to_string();
+            let notification_id = insert_notification_feed_row(
+                &db,
+                NewNotificationFeedRow {
+                    project_id: ACCOUNT_NOTIFICATION_PROJECT_ID.to_string(),
+                    session_id: account_notification_session_id(&format!(
+                        "{BELL_ACCOUNT_PREFIX}{account_id}"
+                    )),
+                    kind: NOTIFICATION_FEED_KIND_FAILED,
+                    title: title.clone(),
+                    subtitle: "Running low".to_string(),
+                    body: detail,
+                    agent_name: None,
+                    attention_event_id: None,
+                },
+            )
+            .ok()
+            .and_then(|row| row["id"].as_str().map(str::to_string));
+            if let Some(id) = notification_id.as_deref() {
+                broadcast_notification_feed_changed(state);
+                crate::push::announce_usage_low(state, &project_id, &session_id, id, &title);
+            }
+            let episode = saved.episodes.entry(ep_key.clone()).or_default();
+            episode.announced = episode.announced.max(threshold);
+            log(
+                state,
+                LogLevel::Warn,
+                "accountUsageWarning",
+                None,
+                json!({ "projectId": project_id, "sessionId": session_id, "episode": ep_key, "threshold": threshold }),
+            );
+        }
+
+        // One Needs you line per coordinator: kept in place while open (updated when the wording
+        // changes), dropped once the warning ends, and remembered across Done, Dismiss, an answer
+        // or Not now until the account crosses the next threshold (or the window resets).
+        for (item_key, action) in wanted_items {
+            let WantedAction::Set(wanted) = action else {
+                continue;
+            };
+            let Some((project_id, session_id)) = item_key.split_once('/') else {
+                continue;
+            };
+            let mut current = saved.items.get(&item_key).cloned();
+            if let Some(item) = current.as_ref() {
+                if item
+                    .about
+                    .strip_prefix("low:")
+                    .is_some_and(|ep| reset_episodes.contains(ep))
+                {
+                    if repository
+                        .get_session(project_id, session_id)?
+                        .as_ref()
+                        .is_some_and(|session| {
+                            crate::session_needs_you::ghostex_item_open(session, &item.tag)
+                        })
+                    {
+                        let _ = crate::session_needs_you::drop_ghostex_item(
+                            state,
+                            &db,
+                            &repository,
+                            project_id,
+                            session_id,
+                            &item.tag,
+                        );
+                    }
+                    saved.items.remove(&item_key);
+                    current = None;
+                }
+            }
+
+            let mut needs_add: Option<WantedItem> = None;
+            match (current, wanted) {
+                (None, None) => {}
+                (Some(item), None) => {
+                    if repository
+                        .get_session(project_id, session_id)?
+                        .as_ref()
+                        .is_some_and(|session| {
+                            crate::session_needs_you::ghostex_item_open(session, &item.tag)
+                        })
+                    {
+                        let _ = crate::session_needs_you::drop_ghostex_item(
+                            state,
+                            &db,
+                            &repository,
+                            project_id,
+                            session_id,
+                            &item.tag,
+                        );
+                    }
+                    saved.items.remove(&item_key);
+                }
+                (Some(item), Some(wanted))
+                    if item.about == wanted.about
+                        || same_low_account(&item.about, &wanted.about) =>
+                {
+                    match crate::session_needs_you::update_ghostex_item(
+                        state,
+                        &db,
+                        &repository,
+                        project_id,
+                        session_id,
+                        &item.tag,
+                        &wanted.title,
+                        &wanted.detail,
+                    ) {
+                        Ok(true) => {
+                            let next_threshold =
+                                wanted.low.as_ref().map_or(0.0, |(_, threshold)| *threshold);
+                            let kept_threshold = if item.about == wanted.about {
+                                item.threshold.max(next_threshold)
+                            } else {
+                                next_threshold
+                            };
+                            saved.items.insert(
+                                item_key.clone(),
+                                Item {
+                                    about: wanted.about,
+                                    tag: item.tag,
+                                    threshold: kept_threshold,
+                                },
+                            );
+                        }
+                        Ok(false) => {
+                            if item.about == wanted.about {
+                                if let Some((ep_key, threshold)) = wanted.low.as_ref() {
+                                    let shown = item.threshold.max(THRESHOLDS[0]);
+                                    mark_coordinator_dismissed(
+                                        &mut saved, ep_key, &item_key, shown,
+                                    );
+                                    let dismissed =
+                                        coordinator_dismissed_threshold(&saved, ep_key, &item_key);
+                                    if *threshold > dismissed {
+                                        needs_add = Some(wanted);
+                                    }
+                                }
+                            } else {
+                                saved.items.remove(&item_key);
+                                needs_add = Some(wanted);
+                            }
+                        }
+                        Err(error) => log(
+                            state,
+                            LogLevel::Warn,
+                            "accountUsageWarningNeedsYouFailed",
+                            Some(error.message),
+                            json!({ "projectId": project_id, "sessionId": session_id }),
+                        ),
+                    }
+                }
+                (Some(item), Some(wanted)) => {
+                    if repository
+                        .get_session(project_id, session_id)?
+                        .as_ref()
+                        .is_some_and(|session| {
+                            crate::session_needs_you::ghostex_item_open(session, &item.tag)
+                        })
+                    {
+                        let _ = crate::session_needs_you::drop_ghostex_item(
+                            state,
+                            &db,
+                            &repository,
+                            project_id,
+                            session_id,
+                            &item.tag,
+                        );
+                    }
+                    saved.items.remove(&item_key);
+                    needs_add = Some(wanted);
+                }
+                (None, Some(wanted)) => {
+                    needs_add = Some(wanted);
+                }
+            }
+
+            if let Some(wanted) = needs_add {
+                let suppressed = wanted.low.as_ref().is_some_and(|(ep_key, threshold)| {
+                    *threshold <= coordinator_dismissed_threshold(&saved, ep_key, &item_key)
+                });
+                if !suppressed {
+                    let threshold = wanted.low.as_ref().map_or(0.0, |(_, threshold)| *threshold);
+                    match crate::session_needs_you::add_ghostex_item(
+                        state,
+                        &db,
+                        &repository,
+                        project_id,
+                        session_id,
+                        &wanted.title,
+                        &wanted.detail,
+                    ) {
+                        Ok(tag) => {
+                            saved.items.insert(
+                                item_key.clone(),
+                                Item {
+                                    about: wanted.about,
+                                    tag,
+                                    threshold,
+                                },
+                            );
+                        }
+                        Err(error) => log(
+                            state,
+                            LogLevel::Warn,
+                            "accountUsageWarningNeedsYouFailed",
+                            Some(error.message),
+                            json!({ "projectId": project_id, "sessionId": session_id }),
+                        ),
+                    }
+                }
             }
         }
-    }
 
-    // Past windows are forgotten.
-    saved
-        .episodes
-        .retain(|_, episode| parse_time(episode.resets_at.as_deref()).is_none_or(|at| at > now));
-    if serde_json::to_value(&saved).ok() != serde_json::to_value(&before).ok() {
-        write_saved(&db, &saved);
+        if serde_json::to_value(&saved).ok() != serde_json::to_value(&before).ok() {
+            write_saved(&db, &saved);
+        }
     }
 
     // The cards: republish every coordinator whose card came, went or changed.
@@ -1026,6 +1546,11 @@ fn pass(state: &AppState) -> Result<(), DomainStateError> {
         let Ok(mut cards) = cards().lock() else {
             return Ok(());
         };
+        for key in kept_cards {
+            if let Some(existing) = cards.get(&key).cloned() {
+                next_cards.entry(key).or_insert(existing);
+            }
+        }
         let mut changed: Vec<(String, String)> = cards
             .iter()
             .filter(|(key, card)| next_cards.get(*key) != Some(*card))
