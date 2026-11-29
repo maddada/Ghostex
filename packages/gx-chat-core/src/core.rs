@@ -422,6 +422,8 @@ impl ChatCore {
         crate::questions::resource_modal::after_refresh(&mut self.state, &self.context);
         // Auto-read reads the `finalIds` the refresh above just computed.
         crate::read_aloud::observe(&mut self.state, &self.context);
+        // Screen reader announcements observe settled replies, prompts, working state and errors.
+        crate::announcements::observe(&mut self.state, &self.context);
         effects
     }
 

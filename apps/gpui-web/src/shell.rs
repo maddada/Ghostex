@@ -539,6 +539,8 @@ impl Render for GhostexGpuiApp {
         // The Session details panel belongs to the chat the page shows, while its button is on.
         let anchor = self.session_details_button_bounds.clone();
         for (key, (_, view)) in &self.native_chats {
+            let focused =
+                !shows_terminal && open.as_ref() == Some(key) && window.is_window_active();
             let wanted = !shows_terminal
                 && open.as_ref() == Some(key)
                 && self
@@ -546,6 +548,7 @@ impl Render for GhostexGpuiApp {
                     .is_open(&key.to_sidebar_session_id());
             let work_anchor = self.work_button_bounds.clone();
             view.update(cx, |view, cx| {
+                view.set_pane_focused(focused);
                 view.set_session_details_wanted(wanted, Some(anchor.clone()), cx);
                 view.set_work_header_anchor(Some(work_anchor));
             });
