@@ -320,6 +320,19 @@ impl GhostexGpuiApp {
         self.gx_store_after(output, cx);
     }
 
+    /// Marks an idle session unread: sets the unseen dot locally and reports `markUnread` to the
+    /// daemon (Q5425).
+    pub(crate) fn gx_store_mark_session_unread(
+        &mut self,
+        session: ghostex_gx_core::SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.gx_store_handle(
+            Event::Intent(ghostex_gx_core::Intent::MarkSessionUnread { session }),
+            cx,
+        );
+    }
+
     /// A daemon frame: the client-owned documents' guards judge the daemon's copy, as the desktop's pump does (`gx_store/host.rs`), then the frame's changes are applied like any other.
     fn gx_store_after_frame(
         &mut self,
@@ -387,6 +400,37 @@ impl GhostexGpuiApp {
                 }
                 ghostex_gx_core::Effect::SwitchRequest { machine, request } => {
                     self.show_gpui_switch_request_toast(machine, *request, cx);
+                }
+                ghostex_gx_core::Effect::ReportAgentActivity {
+                    session,
+                    report,
+                    agent_name,
+                } => {
+                    if session.machine.is_local() {
+                        let mut params = serde_json::Map::new();
+                        if let Some(agent_name) = agent_name {
+                            params.insert("agentName".into(), serde_json::Value::from(agent_name));
+                        }
+                        params.insert("event".into(), serde_json::Value::from(report.event()));
+                        params.insert(
+                            "projectId".into(),
+                            serde_json::Value::from(session.project_id),
+                        );
+                        params.insert(
+                            "sessionId".into(),
+                            serde_json::Value::from(session.session_id),
+                        );
+                        cx.background_executor()
+                            .spawn(async move {
+                                let _ = super::gx_rpc(
+                                    None,
+                                    "/api/updateAgentActivity",
+                                    serde_json::Value::Object(params),
+                                )
+                                .await;
+                            })
+                            .detach();
+                    }
                 }
                 _ => {}
             }

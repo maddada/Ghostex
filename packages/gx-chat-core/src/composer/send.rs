@@ -333,6 +333,10 @@ pub(crate) fn start_or_wait(
     context: &ChatContext,
     submission: Submission,
 ) -> Vec<Effect> {
+    // A new message is what the Agent not responding card waits on next.
+    if submission.mode == SubmissionMode::Send {
+        crate::extras::composer_cards::end_stop_watch(state);
+    }
     if state.composer.submitting.is_some() {
         state.composer.waiting.push(submission);
         return Vec::new();
@@ -1642,6 +1646,7 @@ pub fn interrupt(state: &mut ChatState, context: &ChatContext, confirm: bool) ->
     // User: "when the user interrupts show a red one that says 'Agent was interrupted' same spot and look as the 'Press escape again..' one". Raised by every interrupt that stopped a working turn (Escape or the Stop button, desktop and phone), for 2 seconds.
     if sends::begin_interrupt(state, context) {
         raise_interrupted_toast(state, context);
+        crate::extras::composer_cards::note_stop(state, context);
     }
     let request_id = state.core.allocate_request_id();
     effects.push(Effect::SendRpc {

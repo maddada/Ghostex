@@ -1079,6 +1079,7 @@ impl Drop for GhostexGpuiApp {
         unregister_gpui_keyboard_router_target(self.parent_ns_view);
         if lead {
             hide_gpui_menu_bar_status_item();
+            crate::app_icon_badge::clear();
         }
         self.source_code_server_runtime.stop();
         self.stop_gpui_keep_awake_runtime();
