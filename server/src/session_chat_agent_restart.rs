@@ -18,6 +18,9 @@ use crate::session_chat_notice::{
 use crate::session_chat_send::resolve_session_chat_send_target;
 use crate::storage::open_gxserver_database;
 
+/// The chat closed one of a Native host's own notices (`agentNote`).
+pub(crate) const ACTION_DISMISS_AGENT_NOTE: &str = "dismissAgentNote";
+
 fn invalid(message: impl Into<String>) -> DomainStateError {
     DomainStateError {
         code: "invalidState",
@@ -54,15 +57,22 @@ pub(crate) async fn restart(
             return crate::accounts::quota_wait::answer_dismiss(state, params).await
         }
         // One of the Native host's own notices was closed (server/src/acp/driver_codex_notices.rs).
-        Some("dismissAgentNote") => {
-            let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::trim);
-            if let (Some(project_id), Some(session_id)) = (text("projectId"), text("sessionId")) {
-                crate::acp::channel::dismiss_notice(
-                    project_id,
-                    session_id,
-                    text("noticeDetectedAt").filter(|at| !at.is_empty()),
-                )
-                .await;
+        // The answer route takes this only from one of the person's own devices, and it must
+        // name the notice it closes.
+        Some(ACTION_DISMISS_AGENT_NOTE) => {
+            let text = |key: &str| {
+                params
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            };
+            if let (Some(project_id), Some(session_id), Some(detected_at)) = (
+                text("projectId"),
+                text("sessionId"),
+                text("noticeDetectedAt"),
+            ) {
+                crate::acp::channel::dismiss_notice(project_id, session_id, detected_at).await;
                 if let Ok(mut cache) = state.session_chat_option_cache.lock() {
                     cache.remove(&crate::server::session_observer_key(project_id, session_id));
                 }

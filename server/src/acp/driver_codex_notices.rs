@@ -44,6 +44,34 @@ impl CodexNotices {
         )
     }
 
+    /// `now`, or the next millisecond no listed notice was first seen at. A notice is told apart
+    /// by its time (the chat closes one by it, and so does `close`), and two can arise in the same
+    /// millisecond: a failed config read and the MCP failure right behind it did, and closing the
+    /// first then closed both.
+    fn own_time(&self, now: &str) -> String {
+        let mut time = now.to_string();
+        for _ in 0..8 {
+            let taken = [
+                self.mcp_failed_at.as_deref(),
+                self.hook_stop.as_ref().map(|(_, at)| at.as_str()),
+                self.denials_at.as_deref(),
+                self.sandbox_unreadable.as_ref().map(|(_, at)| at.as_str()),
+            ]
+            .contains(&Some(time.as_str()));
+            // `2026-11-30T10:20:30.123Z`: the three digits before the `Z`.
+            let millis = time
+                .strip_suffix('Z')
+                .and_then(|rest| rest.rsplit_once('.'))
+                .and_then(|(head, millis)| Some((head, millis.parse::<u16>().ok()?)))
+                .filter(|(_, millis)| *millis < 999);
+            match (taken, millis) {
+                (true, Some((head, millis))) => time = format!("{head}.{:03}Z", millis + 1),
+                _ => break,
+            }
+        }
+        time
+    }
+
     /// Takes one notification; `true` when the listed notices changed.
     pub(super) fn on_notification(&mut self, method: &str, params: &Value, now: &str) -> bool {
         let text = |pointer: &str| {
@@ -60,15 +88,25 @@ impl CodexNotices {
                 };
                 match text("/status") {
                     Some("failed") => {
-                        self.mcp_failed.insert(
-                            name.to_string(),
-                            McpFailure {
-                                error: text("/error").unwrap_or("It gave no reason.").to_string(),
-                                needs_sign_in: text("/failureReason")
-                                    == Some("reauthenticationRequired"),
-                            },
-                        );
-                        self.mcp_failed_at.get_or_insert_with(|| now.to_string());
+                        let another = self
+                            .mcp_failed
+                            .insert(
+                                name.to_string(),
+                                McpFailure {
+                                    error: text("/error")
+                                        .unwrap_or("It gave no reason.")
+                                        .to_string(),
+                                    needs_sign_in: text("/failureReason")
+                                        == Some("reauthenticationRequired"),
+                                },
+                            )
+                            .is_none();
+                        // Another server failing makes it a new card, also when the person
+                        // closed the one that named fewer.
+                        if another || self.mcp_failed_at.is_none() {
+                            self.mcp_failed_at = None;
+                            self.mcp_failed_at = Some(self.own_time(now));
+                        }
                         true
                     }
                     Some("ready") => {
@@ -99,7 +137,8 @@ impl CodexNotices {
                 if reason.is_empty() {
                     return false;
                 }
-                self.hook_stop = Some((reason, now.to_string()));
+                self.hook_stop = None;
+                self.hook_stop = Some((reason, self.own_time(now)));
                 true
             }
             "item/autoApprovalReview/completed" => {
@@ -138,7 +177,8 @@ impl CodexNotices {
                     self.denials.remove(0);
                 }
                 self.denials.push((what, rationale.to_string()));
-                self.denials_at = Some(now.to_string());
+                self.denials_at = None;
+                self.denials_at = Some(self.own_time(now));
                 true
             }
             _ => false,
@@ -162,7 +202,7 @@ impl CodexNotices {
         });
         self.sandbox_unreadable = match (failed, self.sandbox_unreadable.take()) {
             (Some(error), Some((_, since))) => Some((error, since)),
-            (Some(error), None) => Some((error, now.to_string())),
+            (Some(error), None) => Some((error, self.own_time(now))),
             (None, _) => None,
         };
     }
@@ -180,27 +220,22 @@ impl CodexNotices {
         self.mcp_failed_at = None;
     }
 
-    /// The person closed a notice: the one first seen at `detected_at`, or the one shown now.
+    /// The person closed the notice first seen at `detected_at`.
     ///
     /// CDXC:SessionChat 2026-11-30 WHY:
-    /// Security review of PR #890, finding 4: gxserver draws the first notice of the list, and a chat's own Dismiss was kept in that client only, so a notice that stays for the whole chat ("Chat started read-only") hid the one behind it ("MCP server did not start") for good, also after it was closed. The chat now tells gxserver when one of these cards is closed (`dismissAgentNote`), the host stops listing it, and the next one shows. A host started again lists it once more: nothing here is saved.
-    pub(super) fn close(&mut self, detected_at: Option<&str>) {
-        let shown = self.open_notices();
-        let Some(at) = detected_at.map(str::to_string).or_else(|| {
-            shown
-                .first()
-                .and_then(|notice| notice.get("detectedAt"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        }) else {
+    /// Security review of PR #890, finding 4: gxserver draws the first notice of the list, and a chat's own Dismiss was kept in that client only, so a notice that stays for the whole chat ("Chat started read-only") hid the one behind it ("MCP server did not start") for good, also after it was closed. The chat now tells gxserver when one of these cards is closed (`dismissAgentNote`, taken only from one of the person's own devices), the host stops listing it, and the next one shows. A host started again lists it once more: nothing here is saved.
+    pub(super) fn close(&mut self, detected_at: &str) {
+        let listed = self
+            .all_notices()
+            .iter()
+            .any(|notice| notice.get("detectedAt").and_then(Value::as_str) == Some(detected_at));
+        if !listed || self.closed.iter().any(|closed| closed == detected_at) {
             return;
-        };
-        if !self.closed.contains(&at) {
-            if self.closed.len() == MAX_CLOSED {
-                self.closed.remove(0);
-            }
-            self.closed.push(at);
         }
+        if self.closed.len() == MAX_CLOSED {
+            self.closed.remove(0);
+        }
+        self.closed.push(detected_at.to_string());
     }
 
     /// The notices for the host's state, the one to show first, without those the person closed.

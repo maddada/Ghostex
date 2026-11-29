@@ -3589,8 +3589,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 "dismiss_notice" => {
                     let snap = {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.notices
-                            .close(params.get("detectedAt").and_then(Value::as_str));
+                        if let Some(at) = params.get("detectedAt").and_then(Value::as_str) {
+                            s.notices.close(at);
+                        }
                         s.snapshot_json()
                     };
                     activity.sync();
