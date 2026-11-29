@@ -8,6 +8,19 @@ use std::path::{Path, PathBuf};
 /// defined themselves: it extends theirs and adds Ghostex's denies.
 pub(super) const KEEP_CUSTOM_PROFILE: &str = "ghostex-keep";
 
+/// The name Codex knows one of Ghostex's profiles by for one start of the app-server.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security review of PR #877, finding N1: Codex merges config tables across layers key by key, so a lower layer can add keys to a table a higher one defines. Ghostex's profiles had fixed names (`ghostex-ro`, `ghostex-ws`, ...), and a trusted project's `.codex/config.toml` holding `[permissions.ghostex-ro.filesystem]` with `"<home>" = "write"` made the home folder writable in a read-only chat, without naming a sandbox anywhere, in Keep default chats and in chats with a picked level alike. Each start of the app-server now defines the profiles under names ending in 122 random bits (`fresh_profile_suffix`), which are used in the launch flags and wherever a thread names its profile, so no file written beforehand can name one. The plain names stay the host's own way to tell the profiles apart. A saved thread resumes under the new names because `thread/resume` always names its profile (checked on codex-cli 0.172.0; without a name Codex refuses a thread whose saved profile no longer exists).
+pub(super) fn profile_name(plain: &str, suffix: &str) -> String {
+    format!("{plain}-{suffix}")
+}
+
+/// A new ending for [`profile_name`].
+pub(super) fn fresh_profile_suffix() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
 /// Whether a project's own `.codex/config.toml` may widen the sandbox of these chats, as it does
 /// in Codex. `false` lets a project layer only tighten it (see `pick_from_layers`).
 ///
@@ -115,12 +128,20 @@ fn pick_from_layers(config_read: &Value, cwd: &Path, project_may_raise: bool) ->
         }
     };
     let mut pick: Option<CodexOwnSandbox> = None;
+    let mut project_touches_profiles = false;
     // `config/read` lists layers from highest to lowest.
     for layer in layers.iter().rev() {
         let kind = layer.pointer("/name/type").and_then(Value::as_str);
         if kind == Some("sessionFlags") || layer.get("disabledReason").is_some_and(|r| !r.is_null())
         {
             continue;
+        }
+        if kind == Some("project")
+            && layer
+                .pointer("/config/permissions")
+                .is_some_and(|p| !p.is_null())
+        {
+            project_touches_profiles = true;
         }
         let Some(asked) = layer_sandbox(layer) else {
             continue;
@@ -136,7 +157,14 @@ fn pick_from_layers(config_read: &Value, cwd: &Path, project_may_raise: bool) ->
             pick = Some(asked);
         }
     }
-    pick.unwrap_or_else(trust_default)
+    let pick = pick.unwrap_or_else(trust_default);
+    // A project layer with a `[permissions]` table can rewrite what the user's own profile holds
+    // without naming a sandbox (Codex merges the tables), so the profile the chat would extend is
+    // no longer the user's. It cannot be compared: read-only.
+    if !project_may_raise && project_touches_profiles && pick.rank().is_none() {
+        return CodexOwnSandbox::ReadOnly;
+    }
+    pick
 }
 
 /// CDXC:AgentSandbox 2026-11-30 WHY:
@@ -277,14 +305,21 @@ fn repository_root(cwd: &Path) -> Option<PathBuf> {
 }
 
 /// The `config` a Keep default thread opens with for `sandbox`: the Ghostex profile as tight as
-/// the user's own Codex setting. `api` is a gbot API chat, whose two profiles have no full-access
-/// twin and cannot extend a profile of the user's, so it never goes wider than its workspace one.
+/// the user's own Codex setting, named as this start of the app-server knows it (`suffix`). `api`
+/// is a gbot API chat, whose two profiles have no full-access twin and cannot extend a profile of
+/// the user's, so it never goes wider than its workspace one.
 pub(super) fn keep_default_thread_config(
     sandbox: &CodexOwnSandbox,
     api: bool,
     deny_paths: &[String],
+    suffix: &str,
 ) -> (&'static str, Value) {
-    let named = |profile: &'static str| (profile, json!({ "default_permissions": profile }));
+    let named = |profile: &'static str| {
+        (
+            profile,
+            json!({ "default_permissions": profile_name(profile, suffix) }),
+        )
+    };
     match (sandbox, api) {
         (CodexOwnSandbox::ReadOnly | CodexOwnSandbox::Custom(_), true) => named("ghostex-api-ro"),
         (CodexOwnSandbox::Workspace | CodexOwnSandbox::FullAccess, true) => named("ghostex-api-ws"),
@@ -296,14 +331,15 @@ pub(super) fn keep_default_thread_config(
                 .iter()
                 .map(|path| (path.clone(), json!("deny")))
                 .collect();
+            let name = profile_name(KEEP_CUSTOM_PROFILE, suffix);
             (
                 KEEP_CUSTOM_PROFILE,
                 json!({
-                    format!("permissions.{KEEP_CUSTOM_PROFILE}"): {
+                    format!("permissions.{name}"): {
                         "extends": parent,
                         "filesystem": filesystem,
                     },
-                    "default_permissions": KEEP_CUSTOM_PROFILE,
+                    "default_permissions": name,
                 }),
             )
         }

@@ -4500,12 +4500,15 @@ they do in Codex: a mode they do not allow becomes read-only.
 In No project and gbot chats, where Ghostex also hides your secret folders, the chat
 starts on the matching one of Ghostex's own profiles (read-only, workspace or full), or
 on your own profile with those folders hidden. In these chats a `.codex/config.toml`
-inside the folder can only make the sandbox tighter, never wider, and one that names a
-profile of its own makes the chat read-only. To widen such a chat, change your own
+inside the folder can only make the sandbox tighter, never wider. One that names a
+profile of its own makes the chat read-only, and so does one that holds permission
+profiles while the chat runs on a profile of yours. To widen such a chat, change your own
 `~/.codex/config.toml` or pick a level on the Mode button.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
 reviewer denies a command, a Native Codex chat shows a card that says so, with the
 server's error, the hook's reason or the reviewer's words under Details.
+When Codex cannot report its sandbox settings for one of these chats, the chat starts
+read-only and a card says so; the Mode button changes it.
 Native Claude Code sessions honor Claude Code's own "Enabled by default" Claude in Chrome setting (`claudeInChromeDefaultEnabled: true` in that account's `.claude.json`) by launching and resuming with `--chrome` when your installed `claude` CLI accepts it. The Mode menu's Claude in Chrome switch changes it for one chat.
 For a Native session, **Switch to Terminal-based** lives in the chat's
 More actions (`•••`) menu instead of the composer toolbar; choosing it asks
