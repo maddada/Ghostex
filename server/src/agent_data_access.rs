@@ -20,14 +20,16 @@
 //! Coordinator, on the user's behalf (security review of #841): the choice must really hold
 //! everywhere. Settings sync carries `agentSignIns` (gx-core `settings_patch_value_allowed`), a
 //! computer that updates takes the two settings in as seeds so it never overrides a choice made
-//! elsewhere (settings_sync/categories.rs), and gxserver saves them itself when no desktop app is
-//! open (settings_sync/engine.rs `GXSERVER_APPLIES`). Don't allow also stops every `cswap list` /
+//! elsewhere (settings_sync/categories.rs), and gxserver holds them itself when no desktop app is
+//! open to save them, from sync or the phone (held_settings.rs, settings_sync/engine.rs
+//! `GXSERVER_APPLIES`). Don't allow also stops every `cswap list` /
 //! `xswap list` run (accounts/helpers.rs), the automatic login restore (accounts/restore.rs), the
 //! default-login checks before `cswap run` (accounts/default_login.rs), the Codex sign-in on cloud
 //! boxes, copied in and written back (cloud_boxes/boot_steps.rs, agent_logins.rs), and the
 //! agentbox status look at `~/.codex/auth.json`; with no accounts read, switching accounts at a
-//! limit and account badges stop too. Cursor and Copilot stay. A settings file that can't be read
-//! keeps the last answer, or reads nothing until it can be read.
+//! limit and account badges stop too, as does swapping two saved accounts. Cursor and Copilot stay.
+//! A settings file that can't be read keeps the last answer, or reads nothing until it can be
+//! read; one restored from an old copy or set aside keeps the last answer too.
 //!
 //! CDXC:AgentDataAccess 2026-11-29 DECISION:
 //! User (Q5482 "one global switch", then Q193-Q194): one switch, Read chats from outside Ghostex
@@ -85,8 +87,13 @@ struct Flags {
 }
 
 /// What the cached answers were read from: the file, its time and its size (a save within the
-/// clock's resolution keeps the time but rarely the size).
-type Stamp = (PathBuf, Option<(SystemTime, u64)>);
+/// clock's resolution keeps the time but rarely the size), and the same of gxserver's held values
+/// (held_settings.rs).
+type Stamp = (
+    PathBuf,
+    Option<(SystemTime, u64)>,
+    Option<(SystemTime, u64)>,
+);
 
 /// The answers when nothing could be read and nothing was read before: nothing is read until the
 /// file can be.
@@ -105,6 +112,7 @@ fn flags(paths: &GxserverPaths) -> Flags {
         std::fs::metadata(&file)
             .ok()
             .and_then(|meta| Some((meta.modified().ok()?, meta.len()))),
+        crate::held_settings::stamp(paths),
     );
     let cache = CACHE.get_or_init(Default::default);
     let last = cache
@@ -117,9 +125,10 @@ fn flags(paths: &GxserverPaths) -> Flags {
         }
     }
     // A file that is there but can't be read keeps the last answer (or reads nothing), never
-    // the defaults, so a broken read can't turn Don't allow back into reading
-    // (CDXC:AgentDataAccess 2026-11-29 in this file).
-    let flags = match crate::shared_settings_file::read_shared_settings_checked(paths) {
+    // the defaults, so a broken read can't turn Don't allow back into reading; a repaired file
+    // and values the app's file doesn't say yet are held (CDXC:AgentDataAccess 2026-11-29 in this
+    // file and in held_settings.rs).
+    let flags = match crate::held_settings::read_with_held(paths) {
         Ok(settings) => Flags {
             outside_chats: outside_chats_allowed_in(settings.as_ref()),
             sign_ins: sign_ins_allowed_in(settings.as_ref()),
@@ -198,7 +207,7 @@ pub(crate) fn is_imported_session(row: &Value) -> bool {
 /// (apps/mobile/app/src/accounts/AgentReadsSection.tsx). An older computer answers `notFound`, and
 /// the phone then leaves the section out.
 pub(crate) fn read_endpoint_value(paths: &GxserverPaths) -> Value {
-    let settings = crate::shared_settings_file::read_shared_settings(paths);
+    let settings = crate::held_settings::read_with_held(paths).ok().flatten();
     let choice = settings
         .as_ref()
         .and_then(|settings| settings.get(SIGN_INS_SETTING))

@@ -3784,7 +3784,8 @@ read them: it uses them to show your usage and limits, switch accounts when one
 hits its limit, claim free limit resets, open Claude cloud sessions and use
 ChatGPT for voice (Details lists the files it reads). **Allow** keeps all of
 that. **Don't allow** turns all of that off, along with the account badges on
-sessions and your Codex sign-in on cloud boxes, and hides your Claude and Codex
+sessions and your Codex sign-in on cloud boxes (boxes already running keep the
+copy they have), and hides your Claude and Codex
 accounts (Cursor and Copilot stay); the rest of Ghostex keeps working, and Allow
 on the same row turns them back on. Until you choose, Ghostex reads them as
 before. **Read chats from outside

@@ -56,7 +56,13 @@ pub(super) fn with_engine<T>(
         state,
         db: &db,
         store: loaded,
-        settings: crate::session_lifecycle::read_sidebar_settings(&state.paths),
+        // The sign-ins choice and the outside-chats switch as gxserver holds them, so a settings
+        // file the app hasn't updated yet (or copied back over, on Windows with WSL) never reads
+        // as an edit made here (held_settings.rs).
+        settings: crate::held_settings::with_held(
+            &state.paths,
+            crate::session_lifecycle::read_sidebar_settings(&state.paths),
+        ),
         server_id: state.metadata.server_id.clone(),
         name: crate::connected_computers::this_computer_name(),
         spaces_named_apart: false,
@@ -117,8 +123,9 @@ fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) 
     });
 }
 
-/// Settings gxserver saves itself when no desktop app is open to take them, so the sign-ins
-/// choice and the outside-chats switch reach a computer whose app is closed or that has none.
+/// Settings gxserver holds itself when no desktop app is open to take them (held_settings.rs), so
+/// the sign-ins choice and the outside-chats switch reach a computer whose app is closed or that
+/// has none.
 ///
 /// CDXC:AgentDataAccess 2026-11-29 DECISION: Coordinator, on the user's behalf (review of #841,
 /// M3): Allow / Don't allow and Read chats from outside Ghostex must reach every computer on this
@@ -203,6 +210,10 @@ impl Engine<'_> {
 
     /// Takes what changed on this computer since the last sync into the entries.
     pub(super) fn export(&mut self) -> Result<(), DomainStateError> {
+        // Values gxserver holds go to the app every round until its file says them.
+        for (key, value) in crate::held_settings::undelivered(&self.state.paths) {
+            self.settings_patch.entry(key).or_insert(value);
+        }
         let (server_id, name) = (self.server_id.clone(), self.name.clone());
         self.welcome(&server_id, &name);
         self.export_values()?;

@@ -1,0 +1,238 @@
+//! The sign-ins choice and the outside-chats switch as gxserver holds them while the app's settings
+//! file doesn't say them yet: a value settings sync or the phone brought while the desktop app was
+//! closed, or the last answer from before a damaged file was restored. gxserver reads the held
+//! value over the file's until the file agrees, and settings sync hands it to the app every round
+//! until the app has saved it (settings_sync/engine.rs).
+//!
+//! CDXC:AgentDataAccess 2026-11-29 WHY: Coordinator, on the user's behalf (re-check of #841, N1-N3):
+//! gxserver first wrote these into the app's file itself, but on Windows with WSL the app copies
+//! its own file over that copy (settings_mirror.rs), so the old value came back and settings sync
+//! read it as a new edit made here, sending Allow out over everyone's Don't allow. So gxserver
+//! never writes the app's file for these: it holds them in its own state. A file that goes back to
+//! what it said when the hold began, or a sign-ins choice older than the held one, is the file not
+//! having caught up, never a new edit; any other value is a choice made here and ends the hold. A
+//! damaged settings file restored from an old copy, or set aside for defaults, keeps the last
+//! answer gxserver read the same way, so "no choice" can't turn Don't allow back into reading.
+//! SEE-ALSO: server/src/agent_data_access.rs, server/src/settings_sync/engine.rs
+//! (`GXSERVER_APPLIES`), server/src/headless_settings.rs (`save_synced_data_access`),
+//! apps/desktop/src/windows_terminal_backend/platform/settings_mirror.rs.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::agent_data_access::{OUTSIDE_CHATS_SETTING, SIGN_INS_SETTING};
+use crate::paths::GxserverPaths;
+
+/// The settings gxserver holds.
+pub(crate) const HELD_KEYS: [&str; 2] = [SIGN_INS_SETTING, OUTSIDE_CHATS_SETTING];
+
+const HELD_FILE_NAME: &str = "held-settings.json";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeldState {
+    /// Values the app's file doesn't say yet, by setting.
+    #[serde(default)]
+    holds: BTreeMap<String, Hold>,
+    /// The last answer read for each setting, held again after a damaged file was repaired.
+    #[serde(default)]
+    known: BTreeMap<String, Value>,
+    /// The newest `.corrupt-` copy seen beside the settings file.
+    #[serde(default)]
+    repair_seen: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Hold {
+    value: Value,
+    /// What the file said when the hold began (`None`: the setting wasn't in it).
+    was: Option<Value>,
+}
+
+static HELD: Mutex<()> = Mutex::new(());
+
+fn held_path(paths: &GxserverPaths) -> PathBuf {
+    paths.app_state_dir.join(HELD_FILE_NAME)
+}
+
+fn settings_path(paths: &GxserverPaths) -> PathBuf {
+    paths
+        .app_config_dir
+        .join(crate::shared_settings_file::SETTINGS_FILE_NAME)
+}
+
+/// The held file's time and size, for a reader that caches what it read.
+pub(crate) fn stamp(paths: &GxserverPaths) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(held_path(paths)).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+fn load(paths: &GxserverPaths) -> HeldState {
+    std::fs::read(held_path(paths))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn store(paths: &GxserverPaths, state: &HeldState) -> Result<(), String> {
+    let path = held_path(paths);
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)
+            .map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
+    }
+    let bytes = serde_json::to_vec_pretty(state)
+        .map_err(|error| format!("Could not encode {}: {error}", path.display()))?;
+    ghostex_paths::durable_file::write_durably(&path, &bytes)
+        .map_err(|error| format!("Could not save {}: {error}", path.display()))
+}
+
+/// A sign-ins choice made before the held one: the file not having caught up.
+fn older_choice(key: &str, file: Option<&Value>, held: &Value) -> bool {
+    let at = |value: &Value| value.get("at").and_then(Value::as_str).map(str::to_string);
+    key == SIGN_INS_SETTING
+        && match (file.and_then(at), at(held)) {
+            (Some(file_at), Some(held_at)) => file_at < held_at,
+            _ => false,
+        }
+}
+
+/// Holds the settings of `patch` that are [`HELD_KEYS`] until the app's file says them.
+pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<(), String> {
+    let _one_at_a_time = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let file = ghostex_paths::settings_file::read(&settings_path(paths))
+        .ok()
+        .and_then(|read| read.object);
+    let mut state = load(paths);
+    let before = state.clone();
+    for key in HELD_KEYS {
+        let Some(value) = patch.get(key) else {
+            continue;
+        };
+        let in_file = file.as_ref().and_then(|file| file.get(key));
+        if in_file == Some(value) {
+            state.holds.remove(key);
+        } else {
+            // A hold on top of a hold keeps what the file said before the first one.
+            let was = state
+                .holds
+                .get(key)
+                .map_or_else(|| in_file.cloned(), |hold| hold.was.clone());
+            state.holds.insert(
+                key.to_string(),
+                Hold {
+                    value: value.clone(),
+                    was,
+                },
+            );
+        }
+        state.known.insert(key.to_string(), value.clone());
+    }
+    if state != before {
+        store(paths, &state)?;
+    }
+    Ok(())
+}
+
+/// The settings file as gxserver reads it: the held values over the file's, after ending the holds
+/// the file has caught up with and holding the last answers again when the file was repaired. An
+/// error means the file couldn't be read; the caller keeps what it read last.
+pub(crate) fn read_with_held(paths: &GxserverPaths) -> std::io::Result<Option<Value>> {
+    let _one_at_a_time = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = settings_path(paths);
+    let read = ghostex_paths::settings_file::read(&path)?;
+    crate::shared_settings_file::log_problems(paths, &read.problems);
+    let mut state = load(paths);
+    let before = state.clone();
+    let newest = ghostex_paths::settings_file::newest_corrupt_copy(&path).and_then(|copy| {
+        copy.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    });
+    // This read repaired the file, or another reader did since gxserver last looked.
+    let repaired = !read.problems.is_empty() || (newest.is_some() && newest != state.repair_seen);
+    state.repair_seen = newest;
+    let mut settings = read.object;
+    for key in HELD_KEYS {
+        let in_file = settings.as_ref().and_then(|file| file.get(key)).cloned();
+        if repaired && !state.holds.contains_key(key) {
+            if let Some(known) = state
+                .known
+                .get(key)
+                .filter(|known| Some(*known) != in_file.as_ref())
+            {
+                state.holds.insert(
+                    key.to_string(),
+                    Hold {
+                        value: known.clone(),
+                        was: in_file.clone(),
+                    },
+                );
+            }
+        }
+        let held = state.holds.get(key).cloned();
+        let value = match held {
+            Some(hold) if in_file.as_ref() == Some(&hold.value) => {
+                state.holds.remove(key);
+                in_file
+            }
+            Some(hold)
+                if in_file == hold.was || older_choice(key, in_file.as_ref(), &hold.value) =>
+            {
+                settings
+                    .get_or_insert_with(Map::new)
+                    .insert(key.to_string(), hold.value.clone());
+                Some(hold.value)
+            }
+            // Something else: a choice made here, which ends the hold.
+            Some(_) => {
+                state.holds.remove(key);
+                in_file
+            }
+            None => in_file,
+        };
+        match value {
+            Some(value) => state.known.insert(key.to_string(), value),
+            None => state.known.remove(key),
+        };
+    }
+    if state != before {
+        if let Err(error) = store(paths, &state) {
+            crate::shared_settings_file::log_problems(paths, &[error]);
+        }
+    }
+    Ok(settings.map(Value::Object))
+}
+
+/// `settings` with the held values over the file's, for a reader that read the file itself
+/// (settings sync). With no file (a damaged one set aside), only what gxserver holds.
+pub(crate) fn with_held(paths: &GxserverPaths, settings: Option<Value>) -> Option<Value> {
+    let Ok(held) = read_with_held(paths) else {
+        return settings;
+    };
+    let Some(mut settings) = settings else {
+        return held;
+    };
+    if let (Some(held), Some(object)) = (held, settings.as_object_mut()) {
+        for key in HELD_KEYS {
+            match held.get(key) {
+                Some(value) => object.insert(key.to_string(), value.clone()),
+                None => object.remove(key),
+            };
+        }
+    }
+    Some(settings)
+}
+
+/// The held values the app's file doesn't say yet, for settings sync to hand to the app.
+pub(crate) fn undelivered(paths: &GxserverPaths) -> Map<String, Value> {
+    let _ = read_with_held(paths);
+    let _one_at_a_time = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    load(paths)
+        .holds
+        .into_iter()
+        .map(|(key, hold)| (key, hold.value))
+        .collect()
+}

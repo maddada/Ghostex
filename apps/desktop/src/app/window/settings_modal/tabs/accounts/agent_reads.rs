@@ -27,7 +27,7 @@ const SIGN_INS_TITLE: &str = "Claude and Codex sign-ins";
 const ASK_LINE: &str = "Ghostex reads them to show your usage and limits, switch accounts when one hits its limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice.";
 const DETAILS_LINE: &str = "It reads the sign-in files Claude Code and Codex keep, the copies Claude Swap and Codex Swap save and, on a Mac, their Keychain items. They go to Anthropic or OpenAI, and your Codex sign-in also to your cloud boxes.";
 const ALLOWED_LINE: &str = "Allowed. Ghostex shows your usage and limits.";
-const DENIED_LINE: &str = "Not allowed. Usage and limits, account switching and badges, limit resets, Claude cloud sessions and ChatGPT voice are off. Allow turns them back on.";
+const DENIED_LINE: &str = "Not allowed. Usage and limits, account switching and badges, limit resets, Claude cloud sessions and ChatGPT voice are off, and Allow turns them back on. Cloud boxes already running keep their copy of your Codex sign-in.";
 const OUTSIDE_CHATS_LINE: &str = "Search by Prompt, Import Sessions, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.";
 
 /// The choice saved in the synced `agentSignIns`: `None` until someone picks Allow or Don't allow.

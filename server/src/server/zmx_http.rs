@@ -905,6 +905,10 @@ pub(crate) async fn save_settings_patch(
     } else {
         None
     };
+    let patch_keys: Vec<String> = settings_patch
+        .as_ref()
+        .map(|patch| patch.keys().cloned().collect())
+        .unwrap_or_default();
     let result = match state
         .event_hub
         .dispatch_renderer_command("updateSettingsPatch".to_string(), payload, timeout_ms)
@@ -921,6 +925,26 @@ pub(crate) async fn save_settings_patch(
             .unwrap_or_else(|join| Err(join.to_string()))
             {
                 Ok(Some(result)) => Ok(result),
+                // The sign-ins choice and the outside-chats switch (the phone's What Ghostex
+                // reads) are held by gxserver until the app opens (held_settings.rs), and settings
+                // sync takes them to the other computers.
+                Ok(None) if held_only(&patch_keys) => {
+                    let paths = state.paths.clone();
+                    let patch = settings_patch.clone().unwrap_or_default();
+                    let held = tokio::task::spawn_blocking(move || {
+                        crate::headless_settings::save_synced_data_access(&paths, &patch)
+                    })
+                    .await
+                    .unwrap_or_else(|join| Err(join.to_string()));
+                    if held.is_ok() {
+                        crate::settings_sync::nudge_settings_sync();
+                    }
+                    held.map_err(|message| SettingsSaveError {
+                        status: StatusCode::INTERNAL_SERVER_ERROR,
+                        code: "internalError".to_string(),
+                        message,
+                    })
+                }
                 Ok(None) => Err(SettingsSaveError {
                     status: StatusCode::SERVICE_UNAVAILABLE,
                     code: error.code.to_string(),
@@ -983,6 +1007,14 @@ pub(crate) async fn save_settings_patch(
         }
     }
     result
+}
+
+/// A patch of only the settings gxserver holds while the app is closed (held_settings.rs).
+fn held_only(keys: &[String]) -> bool {
+    !keys.is_empty()
+        && keys
+            .iter()
+            .all(|key| crate::held_settings::HELD_KEYS.contains(&key.as_str()))
 }
 
 pub(crate) fn with_renderer_session_target(mut payload: Map<String, Value>) -> Map<String, Value> {
