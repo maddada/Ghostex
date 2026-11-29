@@ -7,6 +7,8 @@
 //! CDXC:VoiceMode 2026-11-28 WHY: gxserver can only withhold what it can tell apart: an approval's structured title, detail and rows. Code, paths, long answers and questions arrive inside free text (a session's own messages, a question's words), so for them "omit" is a line in the model's instructions only, and the provider still receives that text. An approval whose kind is unknown (a tool name or screen prompt that names neither a command nor a change) is hidden when either diffs or commands is "omit", since its content can be either.
 //!
 //! CDXC:VoiceMode 2026-11-28 WHY: with every setting at its default the instructions gain nothing (`instructions` is empty), so a computer with no saved setting, and an older phone that never sends one, get exactly what calls got before these settings.
+//!
+//! CDXC:VoiceMode 2026-11-29 WHY: when the system refuses to read the settings file (an error other than a missing file, which the settings layer logs), gxserver cannot tell what the user saved, so it keeps diffs and commands from the provider as if both were "omit" and leaves the other kinds at their defaults. Such a read never counts as letting content through (`ReadOut::for_provider`), its hidden texts say the read-out settings could not be read instead of naming the user's setting, and `readVoiceAgent` leaves out `readOut`, so no client shows levels nobody saved. A missing file reads as the defaults, as before, and a damaged one is repaired by the settings layer before it gets here (packages/paths/src/settings_file.rs).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -102,30 +104,51 @@ impl Kind {
     }
 }
 
-/// The six settings as saved (each missing or unknown value is its default).
+/// The six settings as saved (each missing or unknown value is its default), or the state kept
+/// while the settings file cannot be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ReadOut {
     levels: [Level; 6],
+    /// The settings file could not be read: diffs and commands are omitted whatever was saved.
+    unreadable: bool,
 }
 
 impl Default for ReadOut {
     fn default() -> Self {
         Self {
             levels: KINDS.map(|kind| kind.default),
+            unreadable: false,
         }
     }
 }
 
 impl ReadOut {
-    /// The computer's settings, read fresh from the shared settings file.
+    /// The computer's settings, read fresh from the shared settings file. A missing file is the
+    /// defaults; a file the system refuses to read omits diffs and commands (`unreadable`).
     pub(super) fn read(paths: &GxserverPaths) -> Self {
-        Self::from_settings(&super::keys::read_settings(paths))
+        match crate::shared_settings_file::read_shared_settings_checked(paths) {
+            Ok(settings) => Self::from_settings(&settings.unwrap_or(Value::Null)),
+            Err(_) => Self::unreadable(),
+        }
+    }
+
+    /// Diffs and commands omitted and the other kinds at their defaults, for a settings file the
+    /// system refused to read.
+    fn unreadable() -> Self {
+        let mut levels = KINDS.map(|kind| kind.default);
+        levels[DIFFS] = Level::Omit;
+        levels[COMMANDS] = Level::Omit;
+        Self {
+            levels,
+            unreadable: true,
+        }
     }
 
     /// The settings, read to decide what of an approval goes to the provider (the session rows,
     /// `get_pending_prompt` and `answer_prompt`). Each read that lets diffs, or commands, through
     /// is counted (`Shown`), so a call can tell whether such content was built for the provider
-    /// while it ran, even when the settings changed before that content was recorded.
+    /// while it ran, even when the settings changed before that content was recorded. An
+    /// unreadable read omits both, so it is never counted.
     pub(super) fn for_provider(paths: &GxserverPaths) -> Self {
         let read = Self::read(paths);
         let omitted = read.omitted();
@@ -149,6 +172,7 @@ impl ReadOut {
                     .and_then(|value| kind.level(value))
                     .unwrap_or(kind.default)
             }),
+            unreadable: false,
         }
     }
 
@@ -161,6 +185,12 @@ impl ReadOut {
                 .map(|(kind, level)| (kind.field.to_string(), json!(level.as_str())))
                 .collect(),
         )
+    }
+
+    /// `readOut` of `/api/readVoiceAgent`, or `None` while the settings file cannot be read: the
+    /// levels are unknown then, and a client must not show them as saved.
+    pub(super) fn client_view(self) -> Option<Value> {
+        (!self.unreadable).then(|| self.to_client())
     }
 
     /// Whether an approval with `content` is kept from the provider.
@@ -205,7 +235,11 @@ impl ReadOut {
             lines.push("- Commands: Ghostex keeps them from you. Never describe what a command does, even when the user asks.");
         }
         if level(DIFFS) == Level::Omit || level(COMMANDS) == Level::Omit {
-            lines.push("- An approval whose content is hidden says so. Before the user approves or denies it, tell them its content is hidden by their read-out setting; they can still answer it. Pick a choice marked \"rest hidden\" only when the user names it by its number after hearing that part of it is hidden.");
+            lines.push(if self.unreadable {
+                "- An approval whose content is hidden says so. Before the user approves or denies it, tell them its content is hidden because Ghostex could not read their read-out settings; they can still answer it. Pick a choice marked \"rest hidden\" only when the user names it by its number after hearing that part of it is hidden."
+            } else {
+                "- An approval whose content is hidden says so. Before the user approves or denies it, tell them its content is hidden by their read-out setting; they can still answer it. Pick a choice marked \"rest hidden\" only when the user names it by its number after hearing that part of it is hidden."
+            });
         }
         if level(CODE) == Level::Omit {
             lines.push("- Code: never describe or summarize it; say only that there is code.");
@@ -363,16 +397,17 @@ impl Approval {
         }
     }
 
-    /// What stands in for its title and its `waitingOn` while it is hidden.
-    pub(super) fn hidden_title(&self) -> String {
+    /// What stands in for its title and its `waitingOn` while `settings` hide it.
+    pub(super) fn hidden_title(&self, settings: ReadOut) -> String {
         let tool = if self.tool.is_empty() {
             "a tool"
         } else {
             self.tool.as_str()
         };
         format!(
-            "Approval for {tool} ({} hidden by your read-out setting)",
-            self.content.hidden_word()
+            "Approval for {tool} ({} hidden{})",
+            self.content.hidden_word(),
+            settings.hidden_why()
         )
     }
 }
@@ -463,7 +498,43 @@ pub(super) struct HiddenRow {
     pub(super) classified: bool,
 }
 
-const REST_HIDDEN: &str = " (rest hidden by your read-out setting)";
+/// Why a hidden title or row is hidden: the user's setting, or a settings file that could not be
+/// read (`ReadOut::unreadable`).
+const BY_YOUR_SETTING: &str = " by your read-out setting";
+const SETTINGS_UNREADABLE: &str = ": the read-out settings could not be read";
+
+impl ReadOut {
+    fn hidden_why(self) -> &'static str {
+        if self.unreadable {
+            SETTINGS_UNREADABLE
+        } else {
+            BY_YOUR_SETTING
+        }
+    }
+
+    /// [`hidden_row`], saying why the row is hidden.
+    pub(super) fn hidden_row(self, label: &str, number: usize) -> HiddenRow {
+        if self.unreadable {
+            hidden_row_saying(label, number, SETTINGS_UNREADABLE)
+        } else {
+            hidden_row(label, number)
+        }
+    }
+
+    /// What a hidden approval's view tells the model, `unclassified` when some of its rows could
+    /// not be told apart.
+    pub(super) fn hidden_note(self, unclassified: bool) -> String {
+        let mut note = String::from(if self.unreadable {
+            "Ghostex could not read the user's read-out settings, so it hides what this approval would do. Before the user approves or denies it, tell them its content is hidden because their read-out settings could not be read; they can still answer it by voice."
+        } else {
+            "The user's read-out setting hides what this approval would do. Before the user approves or denies it, tell them its content is hidden by their read-out setting; they can still answer it by voice."
+        });
+        if unclassified {
+            note.push_str(" Some of its choices are hidden and could not be classified: tell the user so, and that they can answer by the option's number or in the app.");
+        }
+        note
+    }
+}
 
 /// The content-free label of picker row `number` (from 1) whose own `label` is hidden.
 ///
@@ -487,6 +558,11 @@ const REST_HIDDEN: &str = " (rest hidden by your read-out setting)";
 /// allow: …", an unknown picker) becomes its number only, since inventing an effect for it could
 /// approve what the user meant to refuse.
 pub(super) fn hidden_row(label: &str, number: usize) -> HiddenRow {
+    hidden_row_saying(label, number, BY_YOUR_SETTING)
+}
+
+/// [`hidden_row`], with `why` after "hidden" in its label.
+fn hidden_row_saying(label: &str, number: usize, why: &str) -> HiddenRow {
     let lower = label.trim().to_lowercase();
     let first = lower
         .split(|c: char| !c.is_alphanumeric())
@@ -551,7 +627,7 @@ pub(super) fn hidden_row(label: &str, number: usize) -> HiddenRow {
         )
     } else {
         return HiddenRow {
-            label: format!("Option {number} (hidden by your read-out setting)"),
+            label: format!("Option {number} (hidden{why})"),
             classified: false,
         };
     };
@@ -559,20 +635,10 @@ pub(super) fn hidden_row(label: &str, number: usize) -> HiddenRow {
     let label = if bare.contains(&plain) {
         said.to_string()
     } else {
-        format!("{said}{REST_HIDDEN}")
+        format!("{said} (rest hidden{why})")
     };
     HiddenRow {
         label,
         classified: true,
     }
-}
-
-/// What a hidden approval's view tells the model, `unclassified` when some of its rows could not
-/// be told apart.
-pub(super) fn hidden_note(unclassified: bool) -> String {
-    let mut note = String::from("The user's read-out setting hides what this approval would do. Before the user approves or denies it, tell them its content is hidden by their read-out setting; they can still answer it by voice.");
-    if unclassified {
-        note.push_str(" Some of its choices are hidden and could not be classified: tell the user so, and that they can answer by the option's number or in the app.");
-    }
-    note
 }

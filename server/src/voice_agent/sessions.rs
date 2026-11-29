@@ -540,7 +540,7 @@ fn hide_approvals(sessions: &mut [SessionInfo], read_out: super::read_out::ReadO
     {
         if let Some(approval) = &waiting.approval {
             if read_out.hides(approval.content) {
-                waiting.text = approval.hidden_title();
+                waiting.text = approval.hidden_title(read_out);
             }
         }
     }

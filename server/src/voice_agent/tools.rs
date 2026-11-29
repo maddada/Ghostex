@@ -1696,13 +1696,13 @@ fn hidden_choice(
                     classified: true,
                 }
             } else {
-                read_out::hidden_row(&option.label, index + 1)
+                settings.hidden_row(&option.label, index + 1)
             }
         })
         .collect();
     Some(HiddenChoice {
-        title: approval.hidden_title(),
-        note: read_out::hidden_note(rows.iter().any(|row| !row.classified)),
+        title: approval.hidden_title(settings),
+        note: settings.hidden_note(rows.iter().any(|row| !row.classified)),
         labels: rows.into_iter().map(|row| row.label).collect(),
     })
 }

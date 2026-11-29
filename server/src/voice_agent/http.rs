@@ -87,11 +87,18 @@ pub(crate) async fn handle_read_voice_agent_http(
         "speedOptions": keys::SPEEDS,
         "memory": memory::client_view(paths),
         "memorySummaryPending": memory::summary_pending(paths),
-        // What the agent reads out (`read_out.rs`), and the levels each kind offers; a client that
-        // finds neither talks to a gxserver without these settings.
-        "readOut": super::read_out::ReadOut::read(paths).to_client(),
+        // What the agent reads out (`read_out.rs`, `readOut` below), and the levels each kind
+        // offers; a client that finds neither talks to a gxserver without these settings.
         "readOutOptions": super::read_out::client_options(),
     });
+    // `readOut` is left out while the settings file cannot be read (`ReadOut::client_view`): the
+    // levels are unknown then, and a client that finds only `readOutOptions` shows none.
+    if let (Value::Object(fields), Some(read_out)) = (
+        &mut result,
+        super::read_out::ReadOut::read(paths).client_view(),
+    ) {
+        fields.insert("readOut".to_string(), read_out);
+    }
     // The call's language and the turn words per language (`call_language.rs`): `language`,
     // `languages`, `turnWords` and `turnWordDefaults`. A client that finds none of them talks to a
     // gxserver without the setting and keeps its "Answer when I say "reply"" text.
