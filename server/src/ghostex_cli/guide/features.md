@@ -6264,12 +6264,9 @@ and you answer by the option's number or in the app. When a session's agent
 writes a command or a diff into its own chat message, that text can still
 reach the provider: when you have that message read to you, and in a call
 about that session, which starts with its latest messages. Whole exists only
-for questions and options. A question card's fields are capped at 600
-characters of the question, 200 of each option and 300 of an option's
-description; a Ghostex form's or Live page's at 400 of a question, 300 of its
-detail, 200 of each option and of its detail, and 200 of the form's title.
-What a session waits on, as the agent lists it, can carry a question's words
-in full.
+for questions and options. Long questions and options can be shortened. What
+a session waits on, as the agent lists it, can carry a question's words in
+full.
 
 It needs an API key: pick xAI Grok Voice (the default) or OpenAI GPT Realtime
 in Settings > Voice Agent, pick a voice, and paste the provider's key there

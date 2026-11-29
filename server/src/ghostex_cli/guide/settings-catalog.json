@@ -15135,7 +15135,7 @@
     {
       "key": "voiceAgentReadQuestions",
       "title": "Questions and options",
-      "subtitle": "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. A question card's fields give it up to 600 characters of the question, 200 of each option and 300 of an option's description; a Ghostex form's or Live page's fields up to 400 of a question, 300 of its detail, 200 of each option and of its detail, and 200 of the form's title. What a session waits on, as the agent lists it, can carry a question's words in full.",
+      "subtitle": "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.",
       "tab": "voiceAgent",
       "tabTitle": "Voice Agent",
       "section": "readOut",
