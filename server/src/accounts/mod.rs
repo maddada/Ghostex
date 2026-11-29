@@ -48,6 +48,7 @@ pub(crate) mod setup;
 pub(crate) mod setup_terminal;
 pub(crate) mod store;
 pub(crate) mod switch_progress;
+pub(crate) mod test_server_home;
 pub(crate) mod usage_only;
 mod usage_screen;
 pub(crate) mod usage_warning;

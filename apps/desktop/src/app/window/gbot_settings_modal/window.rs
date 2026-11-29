@@ -624,9 +624,11 @@ impl Render for GpuiGbotSettingsModalWindow {
             .or_else(|| self.render_voice_menu(window, cx));
         div()
             .id("ghostex-gpui-gbot-settings-modal")
+            .relative()
             .size_full()
             .overflow_hidden()
             .bg(hsla(p.surface))
+            .children(p.window_backdrop())
             .font_family(SETTINGS_FONT)
             .text_size(px(14.0))
             .line_height(px(20.0))

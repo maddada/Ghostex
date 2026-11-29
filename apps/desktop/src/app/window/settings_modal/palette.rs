@@ -82,6 +82,17 @@ impl SettingsPalette {
         }
     }
 
+    /// The frosted glass a window drawn in this palette puts first in its root (`relative`), under
+    /// everything else: `Some` only over an art theme's artwork, where [`Self::over_artwork`] makes
+    /// `surface` fully clear. Every window that resolves this palette and fills its root with
+    /// `surface` (Settings, GBot Settings, the theme editor) must draw it.
+    ///
+    /// CDXC:Settings 2026-11-29 WHY:
+    /// GBot Settings and the theme editor took the clear surface without this glass, so on Linux (issue 801, X11 with Transparency off) the window behind showed through their text.
+    pub(crate) fn window_backdrop(&self) -> Option<gpui::AnyElement> {
+        crate::app::helpers::frosted_glass_backdrop(gpui::Corners::default(), self.light)
+    }
+
     /// Settings over an art theme's artwork: the window is the dark frosted glass
     /// the sidebar card uses (`frosted_glass_backdrop`, drawn by the window in shell.rs), and the
     /// rail, the section cards and the inputs are faint washes of the ink with hairline edges over
