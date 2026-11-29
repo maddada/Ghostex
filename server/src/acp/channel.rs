@@ -259,7 +259,17 @@ pub(crate) fn session_title(project_id: &str, session_id: &str) -> Option<String
             }
         }
     }
-    let state = channel_state(project_id, session_id)?;
+    let Some(state) = channel_state(project_id, session_id) else {
+        // A host that did not answer is not asked again until the cache lifetime passes, keeping
+        // the title it last reported: every hook and title event of a busy Native session calls
+        // here, and each unanswered probe waits the full pickup timeout.
+        let mut cache = SESSION_TITLE_CACHE.lock().ok()?;
+        let entry = cache
+            .entry((project_id.to_string(), session_id.to_string()))
+            .or_insert((Instant::now(), None));
+        entry.0 = Instant::now();
+        return entry.1.clone();
+    };
     extract_state_session_title(&state)
 }
 
