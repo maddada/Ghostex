@@ -768,7 +768,7 @@ impl NativeChatView {
             "subagents" => self.fleet_menu_body(p, cx),
             "background" => self.background_menu_body(p, cx),
             SIDE_CHATS_PILL => self.side_chats_menu_body(p, cx),
-            super::questions_list::QUESTIONS_MENU => self.questions_menu_body(p, window, cx),
+            super::questions_list::QUESTIONS_MENU => self.questions_menu_body(p, cx),
             super::resource_modal::RESOURCE_MODAL_MENU => self.resource_modal_body(p, window, cx),
             super::strip_overflow::OVERFLOW_MENU => self.strip_overflow_body(p, cx),
             super::saved_draft_pill::SAVED_DRAFT_MENU => self.saved_draft_menu_body(p, cx),
