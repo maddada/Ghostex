@@ -346,12 +346,15 @@ pub(super) struct ToolMemory {
     /// The token the attached client opened the call with; the tools' requests send it
     /// (`loopback::ToolCaller`). The last client to attach is the one the call acts for.
     caller_token: std::sync::Mutex<Option<String>>,
+    /// Monotonic counter incremented whenever a user turn starts or is committed in the
+    /// conversation (`speech_started`, `committed`, push-to-talk commit, clip turn, typed text).
+    user_turn: std::sync::atomic::AtomicU64,
     /// The OMP row selection `get_pending_prompt` read out per session and nobody has answered yet
     /// (`answer_prompt` binds its pick to it).
-    omp_reads: std::sync::Mutex<std::collections::HashMap<String, OmpReadOut>>,
-    /// The approval `get_pending_prompt` (or a focused briefing) last read out per session
-    /// (`answer_prompt` binds its Allow or Deny to it so a late answer never hits the next one).
-    approval_reads: std::sync::Mutex<std::collections::HashMap<String, ShownApproval>>,
+    omp_reads: std::sync::Mutex<std::collections::HashMap<String, RememberedOmpRead>>,
+    /// The approval, terminal dialog or question card `get_pending_prompt` (or a focused briefing)
+    /// last read out per session (`answer_prompt` consumes it once after the user replies).
+    prompt_reads: std::sync::Mutex<std::collections::HashMap<String, RememberedPrompt>>,
 }
 
 impl ToolMemory {
@@ -431,49 +434,221 @@ impl ToolMemory {
         })
     }
 
+    fn user_turn(&self) -> u64 {
+        self.user_turn.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Marks that a new user turn started or was committed (speech started, buffer committed,
+    /// push-to-talk release, clip turn, turn word or typed text).
+    pub(super) fn note_user_turn(&self) {
+        self.user_turn
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Marks that the read-out for `session_ref` has been handed to the model after response
+    /// `after_response`, so only spoken output from a later response can mark it spoken.
+    pub(super) fn mark_read_delivered(&self, session_ref: &str, after_response: u64) {
+        if let Ok(mut reads) = self.prompt_reads.lock() {
+            if let Some(entry) = reads.get_mut(session_ref) {
+                if matches!(entry.stage, ReadStage::Fetched) {
+                    entry.stage = ReadStage::Delivered { after_response };
+                }
+            }
+        }
+        if let Ok(mut reads) = self.omp_reads.lock() {
+            if let Some(entry) = reads.get_mut(session_ref) {
+                if matches!(entry.stage, ReadStage::Fetched) {
+                    entry.stage = ReadStage::Delivered { after_response };
+                }
+            }
+        }
+    }
+
+    /// Marks every delivered read-out whose response `response_seq` is newer than its delivery as
+    /// spoken at the current user turn, so only a user turn starting after this can authorize it.
+    pub(super) fn mark_reads_spoken(&self, response_seq: u64) {
+        let turn = self.user_turn();
+        if let Ok(mut reads) = self.prompt_reads.lock() {
+            for entry in reads.values_mut() {
+                if let ReadStage::Delivered { after_response } = entry.stage {
+                    if response_seq > after_response {
+                        entry.stage = ReadStage::Spoken { at_turn: turn };
+                    }
+                }
+            }
+        }
+        if let Ok(mut reads) = self.omp_reads.lock() {
+            for entry in reads.values_mut() {
+                if let ReadStage::Delivered { after_response } = entry.stage {
+                    if response_seq > after_response {
+                        entry.stage = ReadStage::Spoken { at_turn: turn };
+                    }
+                }
+            }
+        }
+    }
+
+    /// Called when a `response.create` requested before a read-out was delivered fails with
+    /// `conversation_already_has_active_response`, so the delivered read-out does not wait for a
+    /// response number that never started.
+    pub(super) fn unrequested_delivery_dropped(&self, response_seq: u64) {
+        if let Ok(mut reads) = self.prompt_reads.lock() {
+            for entry in reads.values_mut() {
+                if let ReadStage::Delivered { after_response } = &mut entry.stage {
+                    if *after_response > response_seq {
+                        *after_response -= 1;
+                    }
+                }
+            }
+        }
+        if let Ok(mut reads) = self.omp_reads.lock() {
+            for entry in reads.values_mut() {
+                if let ReadStage::Delivered { after_response } = &mut entry.stage {
+                    if *after_response > response_seq {
+                        *after_response -= 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Drops remembered reads for every session except `keep_ref` (called when a call changes focus).
+    pub(super) fn clear_prompt_reads_except(&self, keep_ref: Option<&str>) {
+        if let Ok(mut reads) = self.prompt_reads.lock() {
+            reads.retain(|key, _| keep_ref.is_some_and(|keep| key == keep));
+        }
+        if let Ok(mut reads) = self.omp_reads.lock() {
+            reads.retain(|key, _| keep_ref.is_some_and(|keep| key == keep));
+        }
+    }
+
     /// `get_pending_prompt` read out the OMP row selection `detected_at` in `session`. A different
     /// one read while an earlier read is unanswered makes the session ambiguous: the model may
     /// answer either, and only a new read-out after the next answer attempt ties it again.
     fn note_omp_read(&self, session: &SessionInfo, detected_at: &str) {
         if let Ok(mut reads) = self.omp_reads.lock() {
-            let read = match reads.get(&session.reference()) {
-                None => OmpReadOut::Notice(detected_at.to_string()),
-                Some(OmpReadOut::Notice(earlier)) if earlier == detected_at => {
-                    OmpReadOut::Notice(detected_at.to_string())
-                }
-                Some(_) => OmpReadOut::Ambiguous,
+            let (read, stage) = match reads.get(&session.reference()) {
+                None => (
+                    OmpReadOut::Notice(detected_at.to_string()),
+                    ReadStage::Fetched,
+                ),
+                Some(entry) if entry.read == OmpReadOut::Notice(detected_at.to_string()) => (
+                    OmpReadOut::Notice(detected_at.to_string()),
+                    match entry.stage {
+                        ReadStage::Spoken { at_turn } => ReadStage::Spoken { at_turn },
+                        _ => ReadStage::Fetched,
+                    },
+                ),
+                Some(_) => (OmpReadOut::Ambiguous, ReadStage::Fetched),
             };
-            reads.insert(session.reference(), read);
+            reads.insert(session.reference(), RememberedOmpRead { read, stage });
         }
     }
 
-    /// The unanswered OMP read-out of `session`, which an answer attempt uses up.
-    fn take_omp_read(&self, session: &SessionInfo) -> Option<OmpReadOut> {
+    /// Removes any unanswered OMP read-out regardless of stage (used when a named form answer
+    /// arrives while an OMP read-out is still pending).
+    fn take_any_omp_read(&self, session: &SessionInfo) -> Option<OmpReadOut> {
         self.omp_reads
             .lock()
             .ok()
             .and_then(|mut reads| reads.remove(&session.reference()))
+            .map(|entry| entry.read)
     }
 
-    fn note_approval_read(&self, session: &SessionInfo, shown: ShownApproval) {
-        if let Ok(mut reads) = self.approval_reads.lock() {
-            reads.insert(session.reference(), shown);
+    /// Atomically consumes an OMP read-out once a user turn started after it was spoken.
+    fn take_omp_read(&self, session: &SessionInfo) -> TakeOmpRead {
+        let Ok(mut reads) = self.omp_reads.lock() else {
+            return TakeOmpRead::None;
+        };
+        let key = session.reference();
+        let Some(entry) = reads.get(&key) else {
+            return TakeOmpRead::None;
+        };
+        let turn = self.user_turn();
+        match entry.stage {
+            ReadStage::Spoken { at_turn } if turn > at_turn => {
+                let entry = reads.remove(&key).expect("entry checked above");
+                TakeOmpRead::Ready(entry.read)
+            }
+            _ => TakeOmpRead::AwaitingUserTurn,
         }
     }
 
-    fn remembered_approval(&self, session: &SessionInfo) -> Option<ShownApproval> {
-        self.approval_reads
+    fn note_prompt_read(&self, session: &SessionInfo, shown: ShownPrompt) {
+        if let Ok(mut reads) = self.prompt_reads.lock() {
+            let stage = match reads.get(&session.reference()) {
+                Some(entry) if entry.shown == shown => match entry.stage {
+                    ReadStage::Spoken { at_turn } => ReadStage::Spoken { at_turn },
+                    _ => ReadStage::Fetched,
+                },
+                _ => ReadStage::Fetched,
+            };
+            reads.insert(session.reference(), RememberedPrompt { shown, stage });
+        }
+    }
+
+    /// Atomically consumes a remembered prompt read-out once a user turn started after it was
+    /// spoken, so one read authorizes at most one `answer_prompt` call.
+    fn take_prompt_read(&self, session: &SessionInfo) -> TakePromptRead {
+        let Ok(mut reads) = self.prompt_reads.lock() else {
+            return TakePromptRead::None;
+        };
+        let key = session.reference();
+        let Some(entry) = reads.get(&key) else {
+            return TakePromptRead::None;
+        };
+        let turn = self.user_turn();
+        match entry.stage {
+            ReadStage::Spoken { at_turn } if turn > at_turn => {
+                let entry = reads.remove(&key).expect("entry checked above");
+                TakePromptRead::Ready(entry.shown)
+            }
+            _ => TakePromptRead::AwaitingUserTurn,
+        }
+    }
+
+    fn clear_prompt_read(&self, session: &SessionInfo) -> Option<ShownPrompt> {
+        self.prompt_reads
             .lock()
-            .ok()?
-            .get(&session.reference())
-            .cloned()
+            .ok()
+            .and_then(|mut reads| reads.remove(&session.reference()))
+            .map(|entry| entry.shown)
     }
+}
 
-    fn clear_approval_read(&self, session: &SessionInfo) {
-        if let Ok(mut reads) = self.approval_reads.lock() {
-            reads.remove(&session.reference());
-        }
-    }
+/// Where a remembered prompt read-out sits between fetching it and the user answering it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadStage {
+    /// Fetched in a background tool/briefing task, not yet handed to the model.
+    Fetched,
+    /// Handed to the model after response `after_response`; waiting for a later response to speak.
+    Delivered { after_response: u64 },
+    /// Spoken to the user at `at_turn`; authorized only once `user_turn > at_turn`.
+    Spoken { at_turn: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RememberedOmpRead {
+    read: OmpReadOut,
+    stage: ReadStage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RememberedPrompt {
+    shown: ShownPrompt,
+    stage: ReadStage,
+}
+
+enum TakeOmpRead {
+    None,
+    AwaitingUserTurn,
+    Ready(OmpReadOut),
+}
+
+enum TakePromptRead {
+    None,
+    AwaitingUserTurn,
+    Ready(ShownPrompt),
 }
 
 /// What `get_pending_prompt` last read out of an OMP session's row selection.
@@ -485,29 +660,55 @@ enum OmpReadOut {
     Ambiguous,
 }
 
-/// Which approval `get_pending_prompt` (or a focused briefing) read out for a session, so
-/// `answer_prompt` sends its identity with Allow or Deny and refuses if another prompt replaced it.
+/// Which prompt `get_pending_prompt` (or a focused briefing) read out for a session, so
+/// `answer_prompt` sends its remembered identity and refuses if another prompt replaced it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum ShownApproval {
+pub(super) enum ShownPrompt {
     /// A stored hook, Native or OpenCode approval (`chat["prompt"]` with `kind: "approval"`).
     Hook {
-        tool: String,
+        tool: Option<String>,
         summary: Option<String>,
         tool_use_id: Option<String>,
     },
     /// A non-OMP terminal notice answered by `terminalChoice` or a `sendKeys` action.
-    Notice { detected_at: String },
+    Notice {
+        detected_at: Option<String>,
+        title: String,
+        detail: Option<String>,
+    },
+    /// A terminal dialog (Codex command approval, Claude plan approval) bound to `dialog.id`.
+    Dialog { dialog_id: String },
+    /// A question card (including Connectors approval cards with Approve / Always allow / Deny).
+    Question {
+        tool_use_id: Option<String>,
+        questions: Vec<(String, Vec<String>)>,
+    },
 }
 
-impl ShownApproval {
+impl ShownPrompt {
+    fn kind_word(&self) -> &'static str {
+        match self {
+            ShownPrompt::Question { tool_use_id, .. }
+                if !tool_use_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("connectorcard:")) =>
+            {
+                "question"
+            }
+            _ => "approval",
+        }
+    }
+
     fn apply(&self, answer: &mut Map<String, Value>) {
         match self {
-            ShownApproval::Hook {
+            ShownPrompt::Hook {
                 tool,
                 summary,
                 tool_use_id,
             } => {
-                answer.insert("promptTool".to_string(), json!(tool));
+                if let Some(tool) = tool {
+                    answer.insert("promptTool".to_string(), json!(tool));
+                }
                 if let Some(summary) = summary {
                     answer.insert("promptSummary".to_string(), json!(summary));
                 }
@@ -515,8 +716,18 @@ impl ShownApproval {
                     answer.insert("toolUseId".to_string(), json!(tool_use_id));
                 }
             }
-            ShownApproval::Notice { detected_at } => {
-                answer.insert("noticeDetectedAt".to_string(), json!(detected_at));
+            ShownPrompt::Notice { detected_at, .. } => {
+                if let Some(detected_at) = detected_at {
+                    answer.insert("noticeDetectedAt".to_string(), json!(detected_at));
+                }
+            }
+            ShownPrompt::Dialog { dialog_id } => {
+                answer.insert("dialogId".to_string(), json!(dialog_id));
+            }
+            ShownPrompt::Question { tool_use_id, .. } => {
+                if let Some(tool_use_id) = tool_use_id {
+                    answer.insert("toolUseId".to_string(), json!(tool_use_id));
+                }
             }
         }
     }
@@ -1123,13 +1334,16 @@ struct PromptOption {
 enum PendingPrompt {
     None,
     /// A question card: each question with its options; answered with `kind: question`.
-    Questions(Vec<Value>),
+    Questions {
+        questions: Vec<Value>,
+        shown: ShownPrompt,
+    },
     /// A permission prompt or on-screen picker: a title and its options.
     Choice {
         title: String,
         detail: Option<String>,
         options: Vec<PromptOption>,
-        shown: Option<ShownApproval>,
+        shown: ShownPrompt,
     },
     /// OMP's tool approval the chat leaves to the terminal: nothing here answers it.
     InTerminal {
@@ -1138,13 +1352,53 @@ enum PendingPrompt {
     },
 }
 
+fn question_fingerprint(questions: &[Value]) -> Vec<(String, Vec<String>)> {
+    questions
+        .iter()
+        .map(|question| {
+            let prompt_text = question
+                .get("question")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let options = question
+                .get("options")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|option| {
+                    option
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string()
+                })
+                .collect();
+            (prompt_text, options)
+        })
+        .collect()
+}
+
 fn pending_prompt(chat: &Value) -> PendingPrompt {
     let prompt = chat.get("prompt").filter(|prompt| prompt.is_object());
     if let Some(prompt) = prompt {
         if prompt.get("kind").and_then(Value::as_str) == Some("question") {
             if let Some(questions) = prompt.get("questions").and_then(Value::as_array) {
                 if !questions.is_empty() {
-                    return PendingPrompt::Questions(questions.clone());
+                    let tool_use_id = prompt
+                        .get("toolUseId")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string);
+                    let shown = ShownPrompt::Question {
+                        tool_use_id,
+                        questions: question_fingerprint(questions),
+                    };
+                    return PendingPrompt::Questions {
+                        questions: questions.clone(),
+                        shown,
+                    };
                 }
             }
         }
@@ -1178,11 +1432,17 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
         {
             return PendingPrompt::InTerminal { title, detail };
         }
-        let dialog_id = notice.pointer("/dialog/id").and_then(Value::as_str);
+        let dialog_id = notice
+            .pointer("/dialog/id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty());
+        // `dialogId` is never copied from the answer-time read: `ShownPrompt::Dialog::apply`
+        // supplies the `dialog.id` remembered when the prompt was read out.
         let choice_answer = |index: usize| match dialog_id {
-            Some(id) => json!({"kind": "terminalDialog", "choiceIndex": index, "dialogId": id}),
+            Some(_) => json!({"kind": "terminalDialog", "choiceIndex": index}),
             None => json!({"kind": "terminalChoice", "choiceIndex": index}),
         };
+        let mut used_dialog = false;
         let mut options: Vec<PromptOption> = notice
             .get("choices")
             .and_then(Value::as_array)
@@ -1195,6 +1455,9 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
                 })
             })
             .collect();
+        if !options.is_empty() && dialog_id.is_some() {
+            used_dialog = true;
+        }
         if options.is_empty() {
             options = notice
                 .pointer("/dialog/rows")
@@ -1209,6 +1472,9 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
                     })
                 })
                 .collect();
+            if !options.is_empty() && dialog_id.is_some() {
+                used_dialog = true;
+            }
         }
         if options.is_empty() {
             options = notice
@@ -1226,16 +1492,20 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
                 .collect();
         }
         if !options.is_empty() {
-            let shown = if dialog_id.is_some() {
-                None
+            let shown = if let Some(id) = dialog_id.filter(|_| used_dialog) {
+                ShownPrompt::Dialog {
+                    dialog_id: id.to_string(),
+                }
             } else {
-                notice
-                    .get("detectedAt")
-                    .and_then(Value::as_str)
-                    .filter(|detected_at| !detected_at.is_empty())
-                    .map(|detected_at| ShownApproval::Notice {
-                        detected_at: detected_at.to_string(),
-                    })
+                ShownPrompt::Notice {
+                    detected_at: notice
+                        .get("detectedAt")
+                        .and_then(Value::as_str)
+                        .filter(|detected_at| !detected_at.is_empty())
+                        .map(str::to_string),
+                    title: title.clone(),
+                    detail: detail.clone(),
+                }
             };
             return PendingPrompt::Choice {
                 title,
@@ -1247,7 +1517,10 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
     }
     if let Some(prompt) = prompt {
         if prompt.get("kind").and_then(Value::as_str) == Some("approval") {
-            let raw_tool = prompt.get("tool").and_then(Value::as_str);
+            let raw_tool = prompt
+                .get("tool")
+                .and_then(Value::as_str)
+                .filter(|tool| !tool.is_empty());
             let tool = raw_tool.unwrap_or("a tool");
             let summary = prompt
                 .get("summary")
@@ -1258,11 +1531,11 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
                 .map(str::to_string);
-            let shown = raw_tool.map(|tool| ShownApproval::Hook {
-                tool: tool.to_string(),
+            let shown = ShownPrompt::Hook {
+                tool: raw_tool.map(str::to_string),
                 summary: summary.clone(),
                 tool_use_id,
-            });
+            };
             return PendingPrompt::Choice {
                 title: format!("Permission to use {tool}"),
                 detail: summary,
@@ -1291,21 +1564,24 @@ fn short(text: &str, max: usize) -> String {
     }
 }
 
-/// Remembers the approval `chat` is currently showing so `answer_prompt` binds its Allow or Deny
-/// to that exact approval instead of whatever is showing when the user's answer arrives.
+/// Remembers the approval, dialog or question card `chat` is currently showing so `answer_prompt`
+/// binds the user's answer to that exact prompt instead of whatever is showing when the answer
+/// arrives.
 fn note_pending_read(memory: &ToolMemory, session: &SessionInfo, chat: &Value, record_omp: bool) {
     if let Some(detected_at) = omp_row_selection(session, chat) {
         if record_omp {
             memory.note_omp_read(session, &detected_at);
         }
-        memory.clear_approval_read(session);
+        memory.clear_prompt_read(session);
         return;
     }
     match pending_prompt(chat) {
-        PendingPrompt::Choice {
-            shown: Some(shown), ..
-        } => memory.note_approval_read(session, shown),
-        _ => memory.clear_approval_read(session),
+        PendingPrompt::Choice { shown, .. } | PendingPrompt::Questions { shown, .. } => {
+            memory.note_prompt_read(session, shown);
+        }
+        _ => {
+            memory.clear_prompt_read(session);
+        }
     }
 }
 
@@ -1364,7 +1640,7 @@ async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value
             "kind": "none",
             "note": "Nothing is waiting for an answer in this session right now.",
         }),
-        PendingPrompt::Questions(questions) => json!({
+        PendingPrompt::Questions { questions, .. } => json!({
             "ok": true,
             "session": session.to_tool_value(),
             "kind": "question",
@@ -1484,8 +1760,32 @@ fn option_numbers(value: Option<&Value>) -> Vec<usize> {
 fn is_prompt_changed_error(error: &str) -> bool {
     error == crate::session_chat_send::prompt_changed().message
         || error.contains("prompt changed")
+        || error.contains("dialog changed")
         || error.contains("question has changed")
         || error.contains("changed before your answer arrived")
+}
+
+fn authorize_prompt(
+    memory: &ToolMemory,
+    session: &SessionInfo,
+    now: &ShownPrompt,
+    prompt_changed: &impl Fn(&ShownPrompt) -> String,
+    awaiting_user: &impl Fn() -> String,
+    not_read_out: &impl Fn(&ShownPrompt) -> String,
+) -> Result<ShownPrompt, String> {
+    if let Some(saved) = loopback::take_authorized_prompt() {
+        return if saved == *now {
+            Ok(saved)
+        } else {
+            Err(prompt_changed(&saved))
+        };
+    }
+    match memory.take_prompt_read(session) {
+        TakePromptRead::Ready(read) if read == *now => Ok(read),
+        TakePromptRead::Ready(read) => Err(prompt_changed(&read)),
+        TakePromptRead::AwaitingUserTurn => Err(awaiting_user()),
+        TakePromptRead::None => Err(not_read_out(now)),
+    }
 }
 
 async fn answer_prompt(
@@ -1509,12 +1809,17 @@ async fn answer_prompt(
     selection the model answers without having read it out is left to the terminal.
 
     CDXC:VoiceMode 2026-11-29 WHY:
-    Every approval the voice agent reads out (`get_pending_prompt` or a focused briefing) is
-    remembered in `ToolMemory` (hook tool, summary and `toolUseId`, or notice `detectedAt`), never
-    copied from a fresh read at answer time (#806). `answer_prompt` checks that the same approval
-    is still showing, sends its remembered identity fields on both Allow and Deny so gxserver
-    refuses a sub-millisecond race too (`verify_answer_targets_shown_prompt`), and clears the
-    remembered approval on mismatch so a retry cannot answer the new one without reading it out.
+    Every approval, terminal dialog (Codex command approvals, Claude plan approval) and question
+    card (including Connectors approval cards) the voice agent reads out (`get_pending_prompt` or a
+    focused briefing) is remembered in `ToolMemory` (hook tool, summary and `toolUseId`, dialog
+    `dialogId`, notice `detectedAt`, or question `toolUseId` and options), never copied from a
+    fresh read at answer time (#806). A read-out only becomes answerable after the model has spoken
+    a later response and a new user turn started (so fetching and answering in one turn, or before
+    speaking a mid-call focus change, is refused), and is atomically consumed on use (so two
+    concurrent `answer_prompt` calls cannot both pass). `answer_prompt` checks that the same prompt
+    is still showing and sends its remembered identity fields on both Allow and Deny so gxserver
+    refuses a sub-millisecond race too. Ghostex question forms and Live pages are unrelated to
+    approvals and are not blocked by a stale remembered approval.
     */
     let read_out_anew = || {
         format!(
@@ -1522,22 +1827,38 @@ async fn answer_prompt(
             session.title
         )
     };
-    let approval_changed = || {
+    let prompt_changed = |shown: &ShownPrompt| {
+        let what = shown.kind_word();
         format!(
-            "Nothing was answered: the approval in \"{}\" changed before your answer arrived. Call get_pending_prompt now to read what it asks, tell the user plainly that the approval changed, and read out the new one before answering.",
+            "Nothing was answered: the {what} in \"{}\" changed before your answer arrived. Call get_pending_prompt now to read what it asks, tell the user plainly that the {what} changed, and read out the new one before answering.",
             session.title
         )
     };
-    let approval_gone = || {
+    let prompt_gone = |shown: &ShownPrompt| {
+        let what = shown.kind_word();
         format!(
-            "Nothing was answered: the approval you read out in \"{}\" is no longer waiting. Tell the user plainly that the approval is already gone.",
+            "Nothing was answered: the {what} you read out in \"{}\" is no longer waiting. Tell the user plainly that the {what} is already gone.",
+            session.title
+        )
+    };
+    let awaiting_user = || {
+        format!(
+            "Nothing was answered: you must read out what \"{}\" is asking and wait for the user to answer before calling answer_prompt.",
+            session.title
+        )
+    };
+    let not_read_out = |shown: &ShownPrompt| {
+        let what = shown.kind_word();
+        format!(
+            "Nothing was answered: you have not read out the {what} in \"{}\" yet. Call get_pending_prompt and read it out to the user before answering.",
             session.title
         )
     };
     // Answers that name questions by ref are for the question forms and pages in its chat, and
-    // never for an OMP selection still waiting on the answer the user gave for it.
+    // never for an OMP selection still waiting on the answer the user gave for it (and never
+    // blocked by a stale remembered approval).
     if question_forms::names_questions(args) {
-        if memory.take_omp_read(&session).is_some() {
+        if memory.take_any_omp_read(&session).is_some() {
             return Err(read_out_anew());
         }
         return question_forms::answer(state, &session, args).await;
@@ -1545,17 +1866,18 @@ async fn answer_prompt(
     let chat = read_chat(state, &session, 20).await?;
     let shown = omp_row_selection(&session, &chat);
     let omp_notice = match (memory.take_omp_read(&session), shown) {
-        (None, None) => None,
-        (None, Some(_)) => {
-            memory.clear_approval_read(&session);
+        (TakeOmpRead::None, None) => None,
+        (TakeOmpRead::None, Some(_)) => {
+            memory.clear_prompt_read(&session);
             return Err(format!(
                 "Nothing was answered: Ghostex can only answer OMP's approval in \"{}\" for the options you read out. Call get_pending_prompt and read them out first, or the user answers it in the terminal.",
                 session.title
             ));
         }
-        (Some(OmpReadOut::Notice(read)), Some(shown)) if read == shown => Some(read),
-        (Some(_), _) => {
-            memory.clear_approval_read(&session);
+        (TakeOmpRead::AwaitingUserTurn, _) => return Err(awaiting_user()),
+        (TakeOmpRead::Ready(OmpReadOut::Notice(read)), Some(shown)) if read == shown => Some(read),
+        (TakeOmpRead::Ready(_), _) => {
+            memory.clear_prompt_read(&session);
             return Err(read_out_anew());
         }
     };
@@ -1565,44 +1887,43 @@ async fn answer_prompt(
         .filter(|n| *n >= 1)
         .map(|n| n as usize - 1);
     let free_text = arg_text(args, "text");
-    let remembered_approval = if omp_notice.is_some() {
-        None
-    } else {
-        memory.remembered_approval(&session)
-    };
     let current = pending_prompt(&chat);
-    let bound_approval = match (&remembered_approval, &current) {
-        (Some(_), PendingPrompt::None) => {
-            memory.clear_approval_read(&session);
-            return Err(approval_gone());
+    let (answer, said, bound_prompt) = match current {
+        PendingPrompt::None => {
+            // An unrelated Ghostex form or Live page in the chat is never blocked by a stale
+            // remembered approval.
+            if !question_forms::listing(state, &session).await.is_empty() {
+                let _ = loopback::take_authorized_prompt();
+                memory.clear_prompt_read(&session);
+                return question_forms::answer(state, &session, args).await;
+            }
+            if let Some(stale) =
+                loopback::take_authorized_prompt().or_else(|| memory.clear_prompt_read(&session))
+            {
+                return Err(prompt_gone(&stale));
+            }
+            return question_forms::answer(state, &session, args).await;
         }
-        (
-            Some(read),
-            PendingPrompt::Choice {
-                shown: Some(now), ..
-            },
-        ) if read == now => Some(read.clone()),
-        (Some(_), _) => {
-            memory.clear_approval_read(&session);
-            return Err(approval_changed());
-        }
-        (None, PendingPrompt::Choice { shown: Some(_), .. }) if omp_notice.is_none() => {
-            return Err(format!(
-                "Nothing was answered: you have not read out the approval in \"{}\" yet. Call get_pending_prompt and read it out to the user before answering.",
-                session.title
-            ));
-        }
-        (None, _) => None,
-    };
-    let (answer, said) = match current {
-        PendingPrompt::None => return question_forms::answer(state, &session, args).await,
         PendingPrompt::InTerminal { .. } => {
+            let _ = loopback::take_authorized_prompt();
+            memory.clear_prompt_read(&session);
             return Err(format!(
                 "Nothing was answered: the approval \"{}\" waits on can only be answered in its terminal. Tell the user to answer it there.",
                 session.title
-            ))
+            ));
         }
-        PendingPrompt::Questions(questions) => {
+        PendingPrompt::Questions {
+            questions,
+            shown: now,
+        } => {
+            let bound = authorize_prompt(
+                memory,
+                &session,
+                &now,
+                &prompt_changed,
+                &awaiting_user,
+                &not_read_out,
+            )?;
             let mut selections: Vec<Value> = Vec::new();
             let mut said: Vec<String> = Vec::new();
             let answers = args
@@ -1664,12 +1985,30 @@ async fn answer_prompt(
                 }
                 selections.push(Value::Object(selection));
             }
-            (
-                json!({"kind": "question", "selections": selections}),
-                said.join(", "),
-            )
+            let mut answer = json!({"kind": "question", "selections": selections});
+            if let Some(answer) = answer.as_object_mut() {
+                bound.apply(answer);
+            }
+            (answer, said.join(", "), Some(bound))
         }
-        PendingPrompt::Choice { options, title, .. } => {
+        PendingPrompt::Choice {
+            options,
+            title,
+            shown: now,
+            ..
+        } => {
+            let bound = if omp_notice.is_some() {
+                None
+            } else {
+                Some(authorize_prompt(
+                    memory,
+                    &session,
+                    &now,
+                    &prompt_changed,
+                    &awaiting_user,
+                    &not_read_out,
+                )?)
+            };
             let Some(index) = single_option else {
                 return Err(if options.len() == 1 {
                     format!("Pick the 1 option of \"{}\" by number.", short(&title, 120))
@@ -1692,11 +2031,11 @@ async fn answer_prompt(
             if let Some(answer) = answer.as_object_mut() {
                 if let Some(read) = &omp_notice {
                     answer.insert("noticeDetectedAt".to_string(), json!(read));
-                } else if let Some(shown) = &bound_approval {
-                    shown.apply(answer);
+                } else if let Some(bound) = &bound {
+                    bound.apply(answer);
                 }
             }
-            (answer, option.label.clone())
+            (answer, option.label.clone(), bound)
         }
     };
     let mut params = answer.as_object().cloned().unwrap_or_default();
@@ -1716,13 +2055,19 @@ async fn answer_prompt(
     .await
     {
         if is_prompt_changed_error(&error) {
-            memory.clear_approval_read(&session);
-            return Err(approval_changed());
+            let fallback = ShownPrompt::Notice {
+                detected_at: None,
+                title: String::new(),
+                detail: None,
+            };
+            return Err(prompt_changed(bound_prompt.as_ref().unwrap_or(&fallback)));
+        }
+        if loopback::has_pending_approval() {
+            if let Some(bound) = bound_prompt {
+                loopback::save_authorized_prompt(bound);
+            }
         }
         return Err(error);
-    }
-    if bound_approval.is_some() {
-        memory.clear_approval_read(&session);
     }
     Ok(json!({"ok": true, "answered": true, "session": session.brief(), "chose": said}))
 }

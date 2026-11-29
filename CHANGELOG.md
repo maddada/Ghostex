@@ -8,7 +8,7 @@
 - **Fixed: the phone hid the real WSL error.** When a Windows computer uses WSL and `wsl.exe` fails over SSH, the phone now shows the error `wsl.exe` gave under the WSL setup hint (#720).
 - **Fixed: Native Codex chats on Windows failed to start with Connectors enabled.** Native Codex now starts Codex directly instead of going through Ghostex's PowerShell wrapper, with or without a saved account (#825).
 - **Fixed: a coordinator's "Sign in to another account" warning to-do kept coming back every few minutes.** Ghostex now raises it once per step (70%, 85%, 95%), keeps the same open to-do updated in place instead of dropping and re-adding it, and remembers Done, Dismiss, an answer or Not now until the next step or reset (#794).
-- **Fixed: a late Allow or Deny from the voice agent could hit the next approval.** The voice agent now remembers the approval it read out and sends it with the answer, so a late Allow or Deny is refused when a different approval is showing by then, and the voice agent tells you the approval changed and reads the new one (#806).
+- **Fixed: a late Allow or Deny from the voice agent could hit the next approval.** The voice agent now remembers the approval, terminal dialog or question card it read out to you, waits for your reply before answering it once, and sends that identity with the answer so a late Allow or Deny is refused when a different one is showing by then, and the voice agent tells you it changed and reads the new one (#806).
 
 ## 12.5.0 - 2026-11-28
 

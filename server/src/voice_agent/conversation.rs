@@ -276,6 +276,9 @@ pub(super) struct Conversation {
     intro_pending: bool,
     /// Replies gxserver asked for (`response.create`) that the provider has not started yet.
     responses_requested: u32,
+    /// Monotonic counter of provider responses accepted by `response.created`, used to ensure a
+    /// read-out is only marked spoken by audio/transcript from a response started after delivery.
+    response_seq: u64,
     /// Replies the provider started by itself while the call waits for the turn word: cancelled,
     /// and their events dropped (`unrequested_response`).
     dropped_responses: HashSet<String>,
@@ -401,6 +404,7 @@ impl Conversation {
             call_language,
             intro_pending: true,
             responses_requested: 0,
+            response_seq: 0,
             dropped_responses: HashSet::new(),
             dropped_items: HashSet::new(),
             words_waiting_since: None,
@@ -546,6 +550,11 @@ impl Conversation {
         self.playback_end > Instant::now()
     }
 
+    /// Responses already started or requested before a read-out is delivered to the model.
+    fn delivery_response_seq(&self) -> u64 {
+        self.response_seq + u64::from(self.responses_requested)
+    }
+
     /// Nothing is being said, generated or run: the moment for an announcement or a hang-up.
     fn quiet(&self) -> bool {
         !self.user_speaking
@@ -651,6 +660,7 @@ impl Conversation {
                 let text = text.trim().to_string();
                 if !text.is_empty() {
                     self.last_talk = Instant::now();
+                    self.memory.note_user_turn();
                     self.words_waiting_since = None;
                     self.typed_turns += 1;
                     let item_id = format!("typed-{}", self.typed_turns);
@@ -827,6 +837,10 @@ impl Conversation {
             // While the call waits for the turn word, the briefing is there for the user's first
             // question instead of being read out after the intro.
             Input::Briefing(briefing) => {
+                if let Some(scope) = &self.focus {
+                    self.memory
+                        .mark_read_delivered(&scope.reference(), self.delivery_response_seq());
+                }
                 let respond = !self.waits_for_word();
                 self.add_scope_message(briefing, respond).await?
             }
@@ -908,6 +922,16 @@ impl Conversation {
                     "item": {"type": "function_call_output", "call_id": call_id, "output": outcome.output.to_string()},
                 }))
                 .await?;
+                if name == "get_pending_prompt" && outcome.ok {
+                    if let Some(session_ref) = outcome
+                        .output
+                        .pointer("/session/ref")
+                        .and_then(Value::as_str)
+                    {
+                        self.memory
+                            .mark_read_delivered(session_ref, self.delivery_response_seq());
+                    }
+                }
                 self.pending_calls.remove(&call_id);
                 self.outputs_waiting = true;
                 self.schedule_response_after_tools();
@@ -1153,6 +1177,7 @@ impl Conversation {
             "input_audio_buffer.speech_started" => {
                 self.user_speaking = true;
                 self.last_talk = Instant::now();
+                self.memory.note_user_turn();
                 // The user talks over a reply still being made: it stops at the provider too, so the
                 // provider can answer this turn (`turn_unanswered`).
                 if self.response_active {
@@ -1217,13 +1242,17 @@ impl Conversation {
             }
             // While the call waits for the turn word, a committed turn is answered only once the
             // word is heard (`heard_turn_word`).
-            "input_audio_buffer.committed" => self.turn_unanswered = !self.waits_for_word(),
+            "input_audio_buffer.committed" => {
+                self.memory.note_user_turn();
+                self.turn_unanswered = !self.waits_for_word();
+            }
             "response.created" => {
                 if self.responses_requested > 0 {
                     self.responses_requested -= 1;
                 } else if self.waits_for_word() {
                     return self.unrequested_response(&event).await;
                 }
+                self.response_seq += 1;
                 self.response_active = true;
                 // This reply answers what is waiting: the user's turn, and any tool results.
                 self.turn_unanswered = false;
@@ -1243,6 +1272,7 @@ impl Conversation {
                 let ms = (audio.len() / BYTES_PER_MS) as u64;
                 if !self.announcing {
                     self.last_talk = now;
+                    self.memory.mark_reads_spoken(self.response_seq);
                 }
                 if self.item.as_ref().map(|item| item.item_id.as_str()) != Some(item_id.as_str()) {
                     self.item = Some(ItemAudio {
@@ -1283,6 +1313,9 @@ impl Conversation {
                 if self.cut_items.contains(&item_id) {
                     return Ok(());
                 }
+                if !self.announcing {
+                    self.memory.mark_reads_spoken(self.response_seq);
+                }
                 let caption = self.agent_captions.entry(item_id.clone()).or_default();
                 caption.push_str(&str_field("delta"));
                 let text = caption.clone();
@@ -1299,6 +1332,9 @@ impl Conversation {
                 }
                 if self.cut_items.contains(&item_id) {
                     return Ok(());
+                }
+                if !self.announcing && !text.trim().is_empty() {
+                    self.memory.mark_reads_spoken(self.response_seq);
                 }
                 self.to_client(json!({"type": "caption", "role": "agent", "itemId": item_id, "text": text.trim(), "final": true}));
             }
@@ -1432,6 +1468,7 @@ impl Conversation {
                 // (`input_audio_buffer.committed`), so the refusal is what marks the turn.
                 if code == "conversation_already_has_active_response" {
                     self.responses_requested = self.responses_requested.saturating_sub(1);
+                    self.memory.unrequested_delivery_dropped(self.response_seq);
                     self.turn_unanswered = true;
                     if !self.response_active && self.create_at.is_none() {
                         self.create_at = Some(Instant::now() + UNANSWERED_TURN_GRACE);
@@ -1610,6 +1647,8 @@ impl Conversation {
     ) -> Result<(), Ended> {
         self.focus = scope;
         self.memory.set_scope(self.focus.clone());
+        let focus_ref = self.focus.as_ref().map(FocusScope::reference);
+        self.memory.clear_prompt_reads_except(focus_ref.as_deref());
         let view = focus::client_view(self.focus.as_ref());
         registry::set_focus(&self.id, view.clone());
         self.scope_changes += 1;
@@ -1643,6 +1682,10 @@ impl Conversation {
         // A call widened while nothing goes on gets the list ahead of the reply to widening; one
         // widened mid-reply or mid-tool gets it once the call is quiet (`give_sessions_context`).
         self.give_sessions_context().await?;
+        if let Some(reference) = focus_ref.as_deref() {
+            self.memory
+                .mark_read_delivered(reference, self.delivery_response_seq());
+        }
         self.add_scope_message(message, respond).await
     }
 
@@ -1839,6 +1882,7 @@ impl Conversation {
             Release::Commit => {
                 self.user_speaking = false;
                 self.last_talk = Instant::now();
+                self.memory.note_user_turn();
                 self.provider_send(json!({"type": "input_audio_buffer.commit"}))
                     .await?;
                 self.create_response_now().await
@@ -1869,6 +1913,7 @@ impl Conversation {
         self.provider_send(json!({"type": "input_audio_buffer.clear"}))
             .await?;
         self.last_talk = Instant::now();
+        self.memory.note_user_turn();
         for piece in audio.chunks(CLIP_PIECE_BYTES) {
             let audio = base64::engine::general_purpose::STANDARD.encode(piece);
             self.provider_send(json!({"type": "input_audio_buffer.append", "audio": audio}))

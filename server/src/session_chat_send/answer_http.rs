@@ -1172,29 +1172,39 @@ async fn answer_session_chat_prompt(
                                 .or_else(|| transcript_pending_question_prompt(&target.session));
                         if let Some(crate::session_chat::SessionChatInteractivePrompt::Question {
                             questions,
-                            ..
+                            tool_use_id: stored_tool_use_id,
                         }) = stored_prompt
                         {
-                            let typed_selections: Vec<
-                                crate::session_chat::SessionChatQuestionSelection,
-                            > = serde_json::from_value(Value::Array(raw_selections))
-                                .unwrap_or_default();
-                            if crate::session_chat_send::has_ask_answer(&typed_selections) {
-                                let answer_text =
-                                    crate::session_chat_question_liveness::format_ask_answer_message(
-                                        &questions,
-                                        &typed_selections,
-                                    );
-                                crate::acp::channel::send(
-                                    &state.paths,
-                                    &target,
-                                    &answer_text,
-                                    &[],
-                                    false,
-                                )
-                                .await
+                            let answered_tool_use_id =
+                                tool_use_id.map(str::trim).filter(|id| !id.is_empty());
+                            if answered_tool_use_id.is_some()
+                                && stored_tool_use_id.as_deref() != answered_tool_use_id
+                            {
+                                Err(DomainStateError::bad_request(
+                                    "That question changed before your answer arrived. Look at the chat again.",
+                                ))
                             } else {
-                                Ok(json!({ "dismissed": true }))
+                                let typed_selections: Vec<
+                                    crate::session_chat::SessionChatQuestionSelection,
+                                > = serde_json::from_value(Value::Array(raw_selections))
+                                    .unwrap_or_default();
+                                if crate::session_chat_send::has_ask_answer(&typed_selections) {
+                                    let answer_text =
+                                        crate::session_chat_question_liveness::format_ask_answer_message(
+                                            &questions,
+                                            &typed_selections,
+                                        );
+                                    crate::acp::channel::send(
+                                        &state.paths,
+                                        &target,
+                                        &answer_text,
+                                        &[],
+                                        false,
+                                    )
+                                    .await
+                                } else {
+                                    Ok(json!({ "dismissed": true }))
+                                }
                             }
                         } else {
                             Err(err)
@@ -1249,7 +1259,8 @@ async fn answer_session_chat_prompt(
                 .or_else(|| transcript_pending_question_prompt(&target.session))
                 .or(screen_prompt);
             let Some(crate::session_chat::SessionChatInteractivePrompt::Question {
-                questions, ..
+                questions,
+                tool_use_id: stored_tool_use_id,
             }) = stored_prompt
             else {
                 return domain_error_response(
@@ -1261,6 +1272,22 @@ async fn answer_session_chat_prompt(
                     },
                 );
             };
+            if let Some(answered_tool_use_id) = params
+                .get("toolUseId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                if stored_tool_use_id.as_deref() != Some(answered_tool_use_id) {
+                    return domain_error_response(
+                        endpoint_path,
+                        request_id,
+                        DomainStateError::bad_request(
+                            "That question changed before your answer arrived. Look at the chat again.",
+                        ),
+                    );
+                }
+            }
             let selections: Vec<crate::session_chat::SessionChatQuestionSelection> =
                 match params.get("selections").cloned() {
                     None => Vec::new(),
