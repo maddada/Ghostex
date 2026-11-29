@@ -8,6 +8,8 @@
 - **Fixed: the phone hid the real WSL error.** When a Windows computer uses WSL and `wsl.exe` fails over SSH, the phone now shows the error `wsl.exe` gave under the WSL setup hint (#720).
 - **Fixed: Native Codex chats on Windows failed to start with Connectors enabled.** Native Codex now starts Codex directly instead of going through Ghostex's PowerShell wrapper, with or without a saved account (#825).
 - **Fixed: a coordinator's "Sign in to another account" warning to-do kept coming back every few minutes.** Ghostex now raises it once per step (70%, 85%, 95%), keeps the same open to-do updated in place instead of dropping and re-adding it, and remembers Done, Dismiss, an answer or Not now until the next step or reset (#794).
+- **Fixed: a thread's in-between turns woke its coordinator with nothing new.** Turns that carry no result (nothing finished, asked or blocked) are now held instead of waking the coordinator, and delivered with the thread's next real report or when it closes or stays idle (#809).
+- **Fixed: busy coordinators never idle-compacted.** A coordinator over Compact chats above now compacts when idle between reports (while Compact idle chats is on), queueing incoming thread reports and notes while it compacts and delivering them in order once compaction finishes and it is idle (#810).
 
 ## 12.5.0 - 2026-11-28
 
