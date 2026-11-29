@@ -259,7 +259,17 @@ pub(crate) fn session_title(project_id: &str, session_id: &str) -> Option<String
             }
         }
     }
-    let state = channel_state(project_id, session_id)?;
+    let Some(state) = channel_state(project_id, session_id) else {
+        // A host that did not answer is not asked again until the cache lifetime passes, keeping
+        // the title it last reported: every hook and title event of a busy Native session calls
+        // here, and each unanswered probe waits the full pickup timeout.
+        let mut cache = SESSION_TITLE_CACHE.lock().ok()?;
+        let entry = cache
+            .entry((project_id.to_string(), session_id.to_string()))
+            .or_insert((Instant::now(), None));
+        entry.0 = Instant::now();
+        return entry.1.clone();
+    };
     extract_state_session_title(&state)
 }
 
@@ -1187,7 +1197,9 @@ pub(crate) async fn switch_to_cli(
                 code: "notFound",
                 message: "The session no longer exists.".to_string(),
             })?;
-        Ok::<_, DomainStateError>(crate::accounts::hub::session_hub_refusal(&paths, &session))
+        Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
+            &paths, &session,
+        ))
     })
     .await
     .map_err(|error| DomainStateError {
@@ -1727,7 +1739,7 @@ pub(crate) async fn switch_to_acp(
         let family = session_native_switch_family(&session)?;
         let already_acp = super::session_is_acp(&session);
         let hub_refusal = (!already_acp)
-            .then(|| crate::accounts::hub::session_hub_refusal(&paths, &session))
+            .then(|| crate::accounts::test_server_home::session_start_refusal(&paths, &session))
             .flatten();
         Ok::<_, DomainStateError>((session, family, already_acp, hub_refusal))
     })
@@ -2145,7 +2157,7 @@ pub(crate) async fn execute_switch_to_acp(
                 .flatten()
                 .is_some();
             let hub_refusal = (!already_acp)
-                .then(|| crate::accounts::hub::session_hub_refusal(&paths, &session))
+                .then(|| crate::accounts::test_server_home::session_start_refusal(&paths, &session))
                 .flatten();
             Ok::<_, DomainStateError>((session, family, already_acp, is_thread, hub_refusal))
         })

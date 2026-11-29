@@ -104,6 +104,9 @@ pub(crate) fn insert_attention_alerts(session: &mut Value) {
     else {
         return;
     };
+    if attention.get("alerts") == Some(&Value::Bool(false)) {
+        return;
+    }
     let alerts = attention_state_alerts(
         role,
         attention,

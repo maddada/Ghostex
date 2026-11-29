@@ -141,7 +141,8 @@ impl NativeChatView {
             }
         }
         if menu.is_empty() {
-            menu = rows;
+            // Reply on the whole message opens its popover here too (message_actions.rs).
+            menu = super::message_actions::with_reply_at(rows, at);
         }
         cx.stop_propagation();
         if self.chat_menu_toggled_shut(MESSAGE_MENU_TRIGGER, cx) {

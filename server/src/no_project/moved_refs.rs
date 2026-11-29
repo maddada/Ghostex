@@ -96,6 +96,8 @@ pub(crate) fn record(
             params![old_ref, to, new_id],
         );
     }
+    // A session moved back to where it was (home_threads.rs) leaves no ref pointing at itself.
+    all.retain(|from, to| from != to);
     let stored: Map<String, Value> = all
         .iter()
         .map(|((project, session), (to_project, to_session))| {

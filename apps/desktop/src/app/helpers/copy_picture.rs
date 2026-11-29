@@ -39,7 +39,7 @@ pub(crate) fn gpui_copy_failed_feedback(message: &'static str, cx: &mut App) {
     crate::app::window::copied_indicator::show_copy_failed_indicator(message, cx);
 }
 
-fn picture_as_png(picture: &Image) -> Option<Image> {
+pub(crate) fn picture_as_png(picture: &Image) -> Option<Image> {
     let bytes = picture.bytes();
     if bytes.is_empty() {
         return None;

@@ -193,7 +193,13 @@ pub fn classify_thread_session(
     // real question or permission prompt. Real Antigravity prompts (`session_chat_antigravity_permission.rs`,
     // folder trust, `ask_question`) are caught above before reaching this fallback.
     if activity == "attention"
-        && attention_source(session).as_deref() != Some(TURN_COMPLETE_ATTENTION_SOURCE)
+        && !matches!(
+            attention_source(session).as_deref(),
+            Some(
+                TURN_COMPLETE_ATTENTION_SOURCE
+                    | crate::session_status::MANUAL_UNREAD_ATTENTION_SOURCE
+            )
+        )
         && !is_antigravity_session(session)
     {
         return ThreadState::Waiting;
@@ -698,12 +704,8 @@ fn notice_resets_at(notice: &SessionChatTerminalNotice) -> Option<String> {
             return Some(at.to_string());
         }
     }
-    let duration = crate::session_chat_notice::parse_notice_reset_duration(notice)?;
-    let base = chrono::DateTime::parse_from_rfc3339(&notice.detected_at)
-        .ok()
-        .map(|dt| dt.with_timezone(&chrono::Utc))
-        .unwrap_or_else(chrono::Utc::now);
-    Some((base + duration).to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    let reset = crate::session_chat_notice::parse_notice_reset(notice, chrono::Utc::now())?;
+    Some(reset.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
 }
 
 fn notice_auto_recover(notice: &SessionChatTerminalNotice) -> bool {

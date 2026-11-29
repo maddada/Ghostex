@@ -142,7 +142,10 @@ impl FlyoutPlace<'_> {
                     .bottom_0()
                     .w(px(width))
                     .border_color(terminal_agent_bar_menu_border())
-                    .bg(terminal_agent_bar_menu_background())
+                    .map(|panel| match super::terminal_agent_bar_menu_backdrop() {
+                        Some(backdrop) => panel.bg(gpui::transparent_black()).child(backdrop),
+                        None => panel.bg(terminal_agent_bar_menu_background()),
+                    })
                     .shadow(vec![
                         BoxShadow::new(
                             px(0.0),

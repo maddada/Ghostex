@@ -257,6 +257,9 @@ fn apply_frosted_overlay(
             display_id,
             titlebar: None,
             kind: gpui::WindowKind::PopUp,
+            // CDXC:PlatformSupport 2026-11-29 WHY: X11 moves a window in place only when it has an owner (`set_x11_frame_in_parent`); without one every step of the pill (the chat box growing, the transcript settling) closed its window and opened a new one, which on Omarchy flashed the button at a new place each time. The owner is the window the chat is drawn in.
+            #[cfg(target_os = "linux")]
+            x11_parent: main,
             focus: false,
             show: true,
             is_movable: false,

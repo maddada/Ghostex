@@ -119,6 +119,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::ReadSessionTerminalTail => "readSessionTerminalTail",
         ChatRpcMethod::ReadSessionChatReport => "readSessionChatReport",
         ChatRpcMethod::SessionForkBranches => "sessionForkBranches",
+        ChatRpcMethod::BringBackFork => "bringBackFork",
         ChatRpcMethod::SwitchDraftAgent => "switchDraftAgent",
         ChatRpcMethod::DraftRunLocation => "draftRunLocation",
         ChatRpcMethod::DraftWorktree => "draftWorktree",

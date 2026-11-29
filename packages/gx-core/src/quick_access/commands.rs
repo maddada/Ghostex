@@ -39,6 +39,10 @@ const PANE_ACTION_COMMAND_IDS: &[&str] = &[
     "popOutPane",
     // Left the session menus for the palette (CDXC:ContextMenus 2026-11-20 in sidebar_menu/layout.rs).
     "generateSessionTitle",
+    "pinFocusedSession",
+    "snoozeFocusedSession",
+    "parkFocusedSession",
+    "copyFocusedSessionLink",
 ];
 
 /// `(commandId, modal, searchText, title)`.
@@ -599,6 +603,7 @@ fn hotkey_action_icon(action: &J) -> &'static str {
     let text = |key: &str| action.get(key).and_then(J::as_str).unwrap_or_default();
     match text("kind") {
         "createSession" | "createAgentSession" => "plus",
+        "reopenClosedSession" => "history",
         "openCommandsPanel" => "terminal-2",
         "openSettings" => "settings",
         "openHotkeys" => "keyboard",
@@ -647,6 +652,10 @@ fn focused_pane_icon(action: &str) -> &'static str {
         "closeFocusedSession" => "x",
         "popOutPane" => "external-link",
         "generateSessionTitle" => "sparkles",
+        "pinFocusedSession" => "pin-outline",
+        "snoozeFocusedSession" => "alarm",
+        "parkFocusedSession" => "archive",
+        "copyFocusedSessionLink" => "link",
         _ => "layout-sidebar-right-expand",
     }
 }

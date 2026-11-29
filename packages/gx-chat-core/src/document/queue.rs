@@ -75,6 +75,23 @@ pub struct QueuedPrompt {
     /// The whole message the row's tooltip shows (a press on the phone), set with `more_lines`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub full_text: String,
+    /// The queue's own copies of the message's pictures (server/src/session_chat_queue_attachments.rs).
+    /// Absent from a gxserver older than picture queueing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_paths: Vec<String>,
+    /// `image_paths` in the shape the chat box's picture tiles and the viewer read
+    /// (`composer::queue::queue_row_pictures`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Value>,
+    /// "1 picture", "3 pictures": the words of the row's picture chip; empty without pictures.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pictures_label: String,
+    /// The popup a click on the row opens: its title and the whole message
+    /// (`composer::queue::queue_row_detail`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail_title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail_text: String,
     /// The row is mid-flight, so its controls are held.
     #[serde(default)]
     pub busy: bool,

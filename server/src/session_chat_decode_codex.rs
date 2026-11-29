@@ -63,6 +63,7 @@ fn codex_response_item(
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
     match payload.get("type").and_then(Value::as_str) {
         Some("reasoning") => {
@@ -201,6 +202,7 @@ fn codex_event_message(
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
     match payload.get("type").and_then(Value::as_str) {
         Some(CODEX_EVENT_TURN_ABORTED) => Some(transcript_message(
@@ -273,6 +275,7 @@ fn codex_event_message(
                     queued: false,
                     api_error: None,
                     custom_message: None,
+                    compaction: None,
                 });
             }
             /*
@@ -323,6 +326,7 @@ fn codex_event_message(
                     queued: false,
                     api_error: None,
                     custom_message: None,
+                    compaction: None,
                 });
             }
             /*
@@ -375,6 +379,7 @@ fn codex_event_message(
                     queued: false,
                     api_error: None,
                     custom_message: None,
+                    compaction: None,
                 });
             }
             /*
@@ -391,6 +396,18 @@ fn codex_event_message(
             not a visible message.
             */
             if item_type == Some("ContextCompaction") {
+                let tokens_before = item
+                    .get("pre_tokens")
+                    .or_else(|| item.get("preTokens"))
+                    .or_else(|| item.get("tokens_before"))
+                    .or_else(|| item.get("tokensBefore"))
+                    .and_then(Value::as_u64);
+                let tokens_after = item
+                    .get("post_tokens")
+                    .or_else(|| item.get("postTokens"))
+                    .or_else(|| item.get("tokens_after"))
+                    .or_else(|| item.get("tokensAfter"))
+                    .and_then(Value::as_u64);
                 return Some(SessionChatMessage {
                     id: extract_string(item.get("id")).unwrap_or(id),
                     role: SessionChatRole::System,
@@ -403,6 +420,7 @@ fn codex_event_message(
                     queued: false,
                     api_error: None,
                     custom_message: None,
+                    compaction: SessionChatCompaction::from_counts(tokens_before, tokens_after),
                 });
             }
             // CDXC:SessionChat 2026-09-29 WHY:
@@ -421,6 +439,7 @@ fn codex_event_message(
                     queued: false,
                     api_error: None,
                     custom_message: None,
+                    compaction: None,
                 });
             }
             let role = match item_type {
@@ -475,6 +494,7 @@ fn codex_event_message(
                 queued: false,
                 api_error: None,
                 custom_message: None,
+                compaction: None,
             })
         }
         _ => None,

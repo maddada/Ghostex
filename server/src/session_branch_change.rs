@@ -1,0 +1,323 @@
+//! The branch a chat last ran on, and the card above its chat box when the folder has moved to
+//! another branch since: the `branchChange` key of every chat frame (`{ lastBranch, currentBranch }`,
+//! or `{}` for no card), its Switch back and its close.
+//!
+//! CDXC:Git 2026-11-28 DECISION:
+//! User (Q5385, from the chat features comparison, design picked on the conversation page: "Card
+//! above the chat box"): when the project moved off the branch a chat last ran on, a card above the
+//! chat box says so ("Branch changed: This chat last ran on X. The project is now on Y.") with
+//! Switch back, and stays until the user switches back or closes it. gxserver remembers the branch
+//! at the end of each turn (`runtimeSettings.lastTurnBranch`, `{ branch, folder, dismissedOn? }`)
+//! and every frame compares it with the folder's HEAD, read from the file so a frame starts no git
+//! process. Closing remembers the branch it was closed on, so the card stays away until the folder
+//! moves again or the next turn ends; Switch back checks the old branch out in the session's own
+//! folder, refused while another session of the project is working or the folder has uncommitted
+//! changes. Clients from before it ignore the key.
+//! SEE-ALSO: packages/gx-chat-core/src/extras/composer_cards.rs (the card),
+//! apps/desktop/src/app/native_chat/composer_cards.rs, apps/mobile/app/src/chat/native/cards/ComposerCards.tsx,
+//! server/src/server/worktree_ops/folder_branch.rs (`switch_session_folder_back`).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+use serde_json::{json, Map, Value};
+
+use crate::domain::{DomainRepository, DomainStateError};
+use crate::server::AppState;
+use crate::storage::open_gxserver_database;
+
+/// The session's remembered branch in its runtime settings.
+pub const LAST_TURN_BRANCH: &str = "lastTurnBranch";
+/// The card's buttons, answered as `restartAgent` with these ids.
+pub const ACTION_SWITCH_BACK: &str = "switchBackBranch";
+pub const ACTION_DISMISS: &str = "dismissBranchChange";
+
+/// What a session remembers.
+#[derive(Clone, Debug, PartialEq)]
+struct LastTurnBranch {
+    branch: String,
+    folder: String,
+    /// The branch the folder was on when the user closed the card.
+    dismissed_on: Option<String>,
+}
+
+impl LastTurnBranch {
+    fn of(session: &Value) -> Option<Self> {
+        let record = session.pointer("/runtimeSettings/lastTurnBranch")?;
+        let text = |key: &str| {
+            record
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+        };
+        Some(Self {
+            branch: text("branch")?,
+            folder: text("folder")?,
+            dismissed_on: text("dismissedOn"),
+        })
+    }
+
+    fn to_value(&self) -> Value {
+        let mut value = json!({ "branch": self.branch, "folder": self.folder });
+        if let Some(dismissed_on) = &self.dismissed_on {
+            value["dismissedOn"] = json!(dismissed_on);
+        }
+        value
+    }
+
+    /// The frame's value: the two branches while they differ and the card was not closed on the
+    /// folder's branch now.
+    fn frame_value(&self) -> Value {
+        match head_branch(&self.folder) {
+            Some(current)
+                if current != self.branch && self.dismissed_on.as_deref() != Some(&current) =>
+            {
+                json!({ "lastBranch": self.branch, "currentBranch": current })
+            }
+            _ => json!({}),
+        }
+    }
+}
+
+/// Each session's record, by `project\u{1f}session`, so a frame never reads the database: loaded
+/// on a session's first frame and replaced on every write.
+fn records() -> &'static Mutex<HashMap<String, Option<LastTurnBranch>>> {
+    static RECORDS: OnceLock<Mutex<HashMap<String, Option<LastTurnBranch>>>> = OnceLock::new();
+    RECORDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn record_key(project_id: &str, session_id: &str) -> String {
+    format!("{project_id}\u{1f}{session_id}")
+}
+
+fn remember(project_id: &str, session_id: &str, record: Option<LastTurnBranch>) {
+    if let Ok(mut records) = records().lock() {
+        records.insert(record_key(project_id, session_id), record);
+    }
+}
+
+/// The git folder holding `folder` (its `.git` directory, or the one a worktree's `.git` file
+/// points at), searching up from `folder`.
+fn git_dir(folder: &str) -> Option<PathBuf> {
+    for dir in Path::new(folder).ancestors() {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            return Some(dot_git);
+        }
+        if let Ok(text) = std::fs::read_to_string(&dot_git) {
+            let pointed = text.trim().strip_prefix("gitdir:")?.trim().to_string();
+            let pointed = Path::new(&pointed);
+            return Some(if pointed.is_absolute() {
+                pointed.to_path_buf()
+            } else {
+                dir.join(pointed)
+            });
+        }
+    }
+    None
+}
+
+/// The branch checked out in `folder`, read from its HEAD file; `None` off a branch (a detached
+/// HEAD) or outside a repository.
+fn head_branch(folder: &str) -> Option<String> {
+    let head = std::fs::read_to_string(git_dir(folder)?.join("HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(str::trim)
+        .filter(|branch| !branch.is_empty())
+        .map(str::to_string)
+}
+
+/// The session's folder, as the where pill names it.
+fn session_folder(repository: &DomainRepository<'_>, session: &Value) -> Option<String> {
+    let project_id = session.get("projectId").and_then(Value::as_str)?;
+    let project = repository.get_project(project_id).ok().flatten();
+    crate::session_git_status::effective_session_git_cwd(session, project.as_ref())
+}
+
+/// The frame's `branchChange`, always present so a closed or settled card clears on every client.
+pub(crate) fn insert_branch_change(
+    frame: &mut Map<String, Value>,
+    project_id: &str,
+    session_id: &str,
+) {
+    let key = record_key(project_id, session_id);
+    let cached = records()
+        .lock()
+        .ok()
+        .and_then(|records| records.get(&key).cloned());
+    let record = cached.unwrap_or_else(|| {
+        let paths = crate::paths::get_gxserver_paths(None);
+        let record = open_gxserver_database(&paths).ok().and_then(|db| {
+            DomainRepository::new(&db, "")
+                .get_session(project_id, session_id)
+                .ok()
+                .flatten()
+                .and_then(|session| LastTurnBranch::of(&session))
+        });
+        remember(project_id, session_id, record.clone());
+        record
+    });
+    frame.insert(
+        "branchChange".to_string(),
+        record
+            .as_ref()
+            .map_or_else(|| json!({}), LastTurnBranch::frame_value),
+    );
+}
+
+/// Whether an activity change ended a turn, quietly or with its finished dot.
+fn ended_turn(result: &Value) -> bool {
+    let previous = result.get("previousActivity").and_then(Value::as_str);
+    let next = result.pointer("/activity/activity").and_then(Value::as_str);
+    crate::session_status::result_ended_turn(result)
+        || (previous == Some("working") && next == Some("idle"))
+}
+
+/// Called beside the other turn-end observers: remembers the branch the turn ended on.
+pub(crate) fn observe_turn_end(state: &AppState, params: &Map<String, Value>, result: &Value) {
+    if !ended_turn(result) {
+        return;
+    }
+    let id = |key: &str| {
+        result
+            .pointer(&format!("/session/{key}"))
+            .and_then(Value::as_str)
+            .or_else(|| params.get(key).and_then(Value::as_str))
+            .map(str::to_string)
+    };
+    let (Some(project_id), Some(session_id)) = (id("projectId"), id("sessionId")) else {
+        return;
+    };
+    let state = state.clone();
+    std::thread::spawn(move || {
+        if record_turn_end(&state, &project_id, &session_id) {
+            crate::server::republish_session_chat(&state, &project_id, &session_id);
+        }
+    });
+}
+
+/// BLOCKING. `true` when the record changed.
+fn record_turn_end(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return false;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
+        return false;
+    };
+    let previous = LastTurnBranch::of(&session);
+    let next = session_folder(&repository, &session).and_then(|folder| {
+        head_branch(&folder).map(|branch| LastTurnBranch {
+            branch,
+            folder,
+            dismissed_on: None,
+        })
+    });
+    if previous == next {
+        remember(project_id, session_id, next);
+        return false;
+    }
+    if write(&repository, &session, next.as_ref()).is_err() {
+        return false;
+    }
+    remember(project_id, session_id, next);
+    true
+}
+
+fn write(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    record: Option<&LastTurnBranch>,
+) -> Result<Value, DomainStateError> {
+    let mut runtime = session["runtimeSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    match record {
+        Some(record) => runtime.insert(LAST_TURN_BRANCH.to_string(), record.to_value()),
+        None => runtime.remove(LAST_TURN_BRANCH),
+    };
+    crate::accounts::endpoint::update_session_members(
+        repository,
+        session,
+        &runtime,
+        &[LAST_TURN_BRANCH],
+    )
+}
+
+fn invalid(message: impl Into<String>) -> DomainStateError {
+    DomainStateError {
+        code: "invalidState",
+        message: message.into(),
+    }
+}
+
+/// The session's record and its folder's branch now, read for an answer.
+fn read_target(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<(String, String, Value, LastTurnBranch), DomainStateError> {
+    let target =
+        crate::session_chat_send::resolve_session_chat_send_target(state, params, "branchChange")?;
+    let db = open_gxserver_database(&state.paths).map_err(|error| invalid(error.to_string()))?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let session = repository
+        .get_session(&target.project_id, &target.session_id)?
+        .ok_or_else(|| invalid("This chat no longer exists."))?;
+    let record = LastTurnBranch::of(&session)
+        .ok_or_else(|| invalid("This chat has no branch to go back to."))?;
+    Ok((target.project_id, target.session_id, session, record))
+}
+
+/// The card's close: it stays away while the folder is on the branch it was closed on.
+pub(crate) async fn answer_dismiss(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let state_for_task = state.clone();
+    let params = params.clone();
+    let (project_id, session_id) = tokio::task::spawn_blocking(move || {
+        let state = state_for_task;
+        let (project_id, session_id, session, mut record) = read_target(&state, &params)?;
+        record.dismissed_on = head_branch(&record.folder);
+        let db =
+            open_gxserver_database(&state.paths).map_err(|error| invalid(error.to_string()))?;
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        write(&repository, &session, Some(&record))?;
+        remember(&project_id, &session_id, Some(record));
+        Ok::<_, DomainStateError>((project_id, session_id))
+    })
+    .await
+    .map_err(|error| invalid(error.to_string()))??;
+    crate::server::republish_session_chat(state, &project_id, &session_id);
+    Ok(())
+}
+
+/// Switch back: checks the branch this chat last ran on out in its folder again.
+pub(crate) async fn answer_switch_back(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let state_for_task = state.clone();
+    let params = params.clone();
+    let (project_id, session_id, record) = tokio::task::spawn_blocking(move || {
+        let (project_id, session_id, _, record) = read_target(&state_for_task, &params)?;
+        Ok::<_, DomainStateError>((project_id, session_id, record))
+    })
+    .await
+    .map_err(|error| invalid(error.to_string()))??;
+    let switched = crate::server::folder_branch::switch_session_folder_back(
+        state,
+        &project_id,
+        &session_id,
+        &record.folder,
+        &record.branch,
+    )
+    .await;
+    crate::server::republish_session_chat(state, &project_id, &session_id);
+    switched
+}
