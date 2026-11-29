@@ -1,7 +1,7 @@
 //! The formatting bar's frosted window under window glass.
 //!
-//! CDXC:Docs 2026-09-25 DECISION:
-//! User: "can we make this bottom bar also glassy like the scroll to bottom pill in the gpui chat view". Under window glass the Docs formatting bar's row is drawn in a small blurred child window of its own, tinted and bordered like the chat's scroll-to-bottom pill (`native_chat/frosted_overlay_window.rs`), because GPUI can blur only behind a whole window. The Docs view keeps an invisible twin of the row that holds its place, reports where it is, and anchors the menus and the find panel that open above it. The window never takes the keyboard, so the editor keeps it while the bar is clicked. With glass off the bar is drawn in the view as before.
+//! CDXC:Docs 2026-11-29 DECISION:
+//! On the floating-windows survey (2026-11-29) the user picked "blurred art" (Q228), "picture" (Q229) and "inside" (Q230), after: "in terms of transparency im fine if we jus show the art blurred in the bg of those modals/tooltips instead of showing them as separte windows". The formatting bar is drawn in the Docs view on every platform, over the theme's blurred artwork when one shows (helpers/floating_glass.rs); this window is no longer opened (`format_bar_frosted`). Supersedes the 2026-09-25 rule that drew the bar in a blurred window of its own under glass.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -21,7 +21,9 @@ const BAR_RADIUS: f32 = 10.0;
 /// Whether the bar is drawn in its frosted window: under window glass, where the backend can blur
 /// a child window.
 pub(crate) fn format_bar_frosted(p: &DocsPalette) -> bool {
-    cfg!(target_os = "macos") && p.glass
+    cfg!(target_os = "macos")
+        && p.glass
+        && crate::app::window::frosted_host::frosted_hosting_active()
 }
 
 /// The frosted window, and the frame the Docs view last asked it to take.
@@ -202,6 +204,11 @@ fn apply_format_bar_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App
             app_id: crate::gpui_platform_window_app_id(),
             icon: crate::gpui_platform_window_icon(),
             window_background: gpui::WindowBackgroundAppearance::Blurred,
+            // Without an owner X11 cannot move the bar in place, so it was closed and opened
+            // again on every resize (CDXC:PlatformSupport 2026-11-29 in
+            // native_chat/frosted_overlay_window.rs).
+            #[cfg(target_os = "linux")]
+            x11_parent: main,
             ..Default::default()
         },
         move |window, cx| {

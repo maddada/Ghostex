@@ -240,6 +240,35 @@ pub struct SessionChatMessage {
         default
     )]
     pub custom_message: Option<SessionChatCustomMessage>,
+    /// Token counts an agent recorded on a compaction record (Claude's `compact_boundary`,
+    /// Copilot's `session.compaction_complete`, Pi/OMP's `compaction`). Absent when the agent
+    /// recorded no counts; ignored by older clients.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub compaction: Option<SessionChatCompaction>,
+}
+
+/// Token counts recorded on an agent's compaction event, in raw tokens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionChatCompaction {
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub tokens_before: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub tokens_after: Option<u64>,
+}
+
+impl SessionChatCompaction {
+    pub(crate) fn from_counts(
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    ) -> Option<Self> {
+        let tokens_before = tokens_before.filter(|&count| count > 0);
+        let tokens_after = tokens_after.filter(|&count| count > 0);
+        (tokens_before.is_some() || tokens_after.is_some()).then_some(Self {
+            tokens_before,
+            tokens_after,
+        })
+    }
 }
 
 /// An OMP custom message's type (`advisor`, `async-result`, `irc:incoming`, …) and its details.

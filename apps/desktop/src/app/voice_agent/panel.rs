@@ -407,6 +407,14 @@ impl GhostexGpuiApp {
             is_minimizable: false,
             titlebar: None,
             window_background: panel_background_appearance(),
+            // Without an owner X11 cannot move the panel in place, so every step of a drag
+            // closed it and opened it again (CDXC:PlatformSupport 2026-11-29 in
+            // native_chat/frosted_overlay_window.rs). The app id gives it the Ghostex class like
+            // the other pop-ups, so Ghostex's own Hyprland rules cover it too.
+            #[cfg(target_os = "linux")]
+            x11_parent: self.main_window_handle,
+            app_id: crate::gpui_platform_window_app_id(),
+            icon: crate::gpui_platform_window_icon(),
             ..Default::default()
         };
         self.voice_agent.panel = cx

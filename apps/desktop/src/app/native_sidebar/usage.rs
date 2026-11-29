@@ -179,9 +179,26 @@ impl GhostexGpuiApp {
         } else {
             let strip =
                 self.render_native_sidebar_usage_strip(appearance, meters, None, window, cx)?;
+            // Over an art theme the strip shows the blurred artwork under its colour
+            // (helpers/floating_glass.rs).
+            let backdrop = floating_glass_active(window)
+                .then(|| {
+                    floating_glass_backdrop(
+                        gpui::Corners::default(),
+                        titlebar_background(),
+                        chrome_uses_light_appearance(),
+                    )
+                })
+                .flatten();
             div()
+                .relative()
                 .w_full()
-                .bg(titlebar_background())
+                .bg(if backdrop.is_some() {
+                    gpui::transparent_black()
+                } else {
+                    titlebar_background()
+                })
+                .children(backdrop)
                 .border_t_1()
                 .border_color(appearance.hover)
                 .child(strip)

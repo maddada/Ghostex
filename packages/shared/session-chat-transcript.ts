@@ -84,6 +84,11 @@ export interface SessionChatMessage {
     customType: string;
     details?: Record<string, unknown>;
   };
+  /** Token counts an agent recorded on a compaction record (before and/or after compaction). */
+  compaction?: {
+    tokensBefore?: number;
+    tokensAfter?: number;
+  };
   /** Client presentation of an accepted send waiting for the terminal, separate from the agent CLI queue. */
   startupDelivery?: {
     promptId: string;

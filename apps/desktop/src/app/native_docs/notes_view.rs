@@ -524,7 +524,21 @@ impl GhostexGpuiApp {
                         .bg(frosted_menu_fill(titlebar_popup_menu_background()))
                         .border_color(titlebar_popup_menu_border_color())
                 } else {
-                    this.bg(p.raised).border_color(p.border_strong).shadow_lg()
+                    // Over an art theme it shows the blurred artwork under its colour
+                    // (helpers/floating_glass.rs).
+                    match crate::app::helpers::floating_glass_backdrop(
+                        gpui::Corners::all(px(DOCS_SELECTION_TOOLBAR_RADIUS)),
+                        p.raised,
+                        p.light,
+                    ) {
+                        Some(backdrop) => this
+                            .relative()
+                            .bg(gpui::transparent_black())
+                            .child(backdrop)
+                            .border_color(p.border_strong)
+                            .shadow_lg(),
+                        None => this.bg(p.raised).border_color(p.border_strong).shadow_lg(),
+                    }
                 }
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -731,7 +745,21 @@ impl GhostexGpuiApp {
                         .bg(frosted_menu_fill(titlebar_popup_menu_background()))
                         .border_color(titlebar_popup_menu_border_color())
                 } else {
-                    this.bg(p.raised).border_color(p.border_strong).shadow_lg()
+                    // Over an art theme it shows the blurred artwork under its colour
+                    // (helpers/floating_glass.rs).
+                    match crate::app::helpers::floating_glass_backdrop(
+                        gpui::Corners::all(px(COMPOSER_RADIUS)),
+                        p.raised,
+                        p.light,
+                    ) {
+                        Some(backdrop) => this
+                            .relative()
+                            .bg(gpui::transparent_black())
+                            .child(backdrop)
+                            .border_color(p.border_strong)
+                            .shadow_lg(),
+                        None => this.bg(p.raised).border_color(p.border_strong).shadow_lg(),
+                    }
                 }
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

@@ -135,6 +135,7 @@ pub fn decode_grok_transcript_line(line: &str, fallback_id: &str) -> Option<Sess
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
 
     match update.get("sessionUpdate").and_then(Value::as_str)? {
