@@ -504,7 +504,7 @@ pub fn sent_row_state(row: &SentRow, now_ms: i64) -> ChatState {
     let echo = PendingSend {
         id: row.id.to_string(),
         // The text the transcript will record (`run_head` draws the echo the same way).
-        text: crate::composer::review_comments::expand_review_comments(row.text),
+        text: crate::composer::review_comments::expand_held_pills(row.text),
         sent_at_ms: now_ms,
         sent_while_working: row.working && !crate::session::sends::steers_into_running_turn(&state),
         startup_delivery: row.on_its_way.then(|| StartupDelivery {

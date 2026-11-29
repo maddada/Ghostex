@@ -93,10 +93,19 @@ pub(crate) fn find(name: &str, extra: &[PathBuf]) -> Option<PathBuf> {
 
 /// The first executable named `name` in exactly these folders, whether or not they are on PATH.
 pub(crate) fn find_in(name: &str, directories: &[PathBuf]) -> Option<PathBuf> {
+    find_in_matching(name, directories, |_| true)
+}
+
+/// The first executable named `name` in `directories` that satisfies `accept`.
+pub(crate) fn find_in_matching(
+    name: &str,
+    directories: &[PathBuf],
+    mut accept: impl FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
     directories
         .iter()
         .flat_map(|directory| candidates(directory, name))
-        .find(|path| is_executable(path))
+        .find(|path| is_executable(path) && accept(path))
 }
 
 /// CDXC:PlatformSupport 2026-10-07 WHY:

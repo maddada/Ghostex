@@ -500,6 +500,27 @@ impl GhostexGpuiApp {
         self.restore_keyboard_focus_after_app_modal(cx);
     }
 
+    /// CDXC:AppModal 2026-11-29 WHY: a native modal closed by the window manager (Hyprland's
+    /// close key, a taskbar's Close) never ran its own close, so the app kept its handle and still
+    /// counted a modal over the chat, and the chat's Scroll to bottom button stayed hidden until
+    /// a modal was opened and closed again. Every other close takes the handle before the window
+    /// goes, so only that close finds it here.
+    pub(crate) fn handle_native_app_modal_window_closed(
+        &mut self,
+        window_id: gpui::WindowId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(kind) = self
+            .native_app_modal
+            .as_ref()
+            .filter(|modal| modal.window.window_id() == window_id)
+            .map(|modal| modal.kind)
+        else {
+            return;
+        };
+        self.release_native_app_modal_window(kind, cx);
+    }
+
     /// The app's `close` bridge message (`close_app_modal_from_bridge`, sent by the
     /// store; the sidebar runtime sent it until 2026-09-25) for a modal that is native
     /// now (a relocated project folder, a finished flow): remove the window and

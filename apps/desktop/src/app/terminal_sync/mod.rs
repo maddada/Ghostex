@@ -15,6 +15,7 @@ pub(crate) mod gpui_engine_terminal_visibility;
 pub(crate) use gpui_engine_terminal_viewers::*;
 pub(crate) use gpui_engine_terminal_visibility::*;
 pub(crate) mod prompt_editor;
+pub(crate) mod terminal_add_to_chat;
 pub(crate) mod terminal_search;
 pub(crate) mod terminal_surface_host_sync;
 pub(crate) mod workspace_dispatch_and_focus;
