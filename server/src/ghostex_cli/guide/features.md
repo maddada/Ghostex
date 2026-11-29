@@ -4496,9 +4496,13 @@ Codex config asks for in that folder: `sandbox_mode` or `default_permissions` fr
 `config.toml`, and from a project's `.codex/config.toml` once Codex trusts that project.
 With neither set, Codex gives a folder it has never trusted a read-only sandbox, and so
 does the chat. On a managed computer the organization's allowed sandbox modes apply as
-they do in Codex: a mode they do not allow becomes read-only. In No project and gbot chats, where Ghostex also hides your secret
-folders, the chat starts on the matching one of its own profiles (read-only, workspace
-or full), or on your own profile with those folders hidden.
+they do in Codex: a mode they do not allow becomes read-only.
+In No project and gbot chats, where Ghostex also hides your secret folders, the chat
+starts on the matching one of Ghostex's own profiles (read-only, workspace or full), or
+on your own profile with those folders hidden. In these chats a `.codex/config.toml`
+inside the folder can only make the sandbox tighter, never wider, and one that names a
+profile of its own makes the chat read-only. To widen such a chat, change your own
+`~/.codex/config.toml` or pick a level on the Mode button.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
 reviewer denies a command, a Native Codex chat shows a card that says so, with the
 server's error, the hook's reason or the reviewer's words under Details.
