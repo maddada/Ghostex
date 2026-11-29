@@ -7,7 +7,7 @@
 //! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux and macOS only for now (`supported_here`).
 //!
 //! CDXC:AgentProviders 2026-11-29 WHY:
-//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. `--cli_dir_name` alone does not help: agy's help calls it "Subdirectory under app_data_dir for CLI settings and logs", while the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever it names. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds no plugins, hooks, skills or rules, with `--cli_dir_name ghostex-usage` for its own settings and logs, in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS), not in its folders; a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
+//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. `--cli_dir_name` alone does not help: agy's help calls it "Subdirectory under app_data_dir for CLI settings and logs", while the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever it names. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds no plugins, hooks, skills or rules, with `--cli_dir_name ghostex-usage` for its own settings and logs, in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
 //! SEE-ALSO: server/src/accounts/usage_only/retire.rs (the 2026-11-27 rule this replaced), server/src/cli.rs (`antigravity-usage-status-line`), server/src/server/accounts_http.rs (who may switch or refresh).
 
 use std::io::Read;
@@ -229,6 +229,33 @@ fn acp_logout(program: &str, home: &Path) -> Result<(), String> {
     signed_out.then_some(()).ok_or_else(|| FAILED.to_string())
 }
 
+/// The variables the usage read's agy runs never see: every `ANTIGRAVITY_`, `AGY_`, `GEMINI_` and
+/// `GOOGLE_` one (an API key gxserver was started with has no plan quota, and a folder or option a
+/// variable points elsewhere is the user's real setup) and every `GHOSTEX_` one (its server, session
+/// and token variables). The read sets the updater switch again after dropping them.
+fn dropped_variables() -> Vec<std::ffi::OsString> {
+    const PREFIXES: [&str; 5] = ["ANTIGRAVITY_", "AGY_", "GEMINI_", "GOOGLE_", "GHOSTEX_"];
+    std::env::vars_os()
+        .map(|(key, _)| key)
+        .filter(|key| {
+            let key = key.to_string_lossy().to_ascii_uppercase();
+            PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+        })
+        .collect()
+}
+
+/// `agy --version` for the usage read, with the read's variables dropped and the real home folder.
+fn usage_agy_version(program: &str, home: &Path) -> Option<String> {
+    let mut command = crate::platform::process::background_command(program);
+    command.arg("--version").current_dir(home);
+    for key in dropped_variables() {
+        command.env_remove(key);
+    }
+    let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
+    command.env(key, value);
+    crate::agent_hooks::probing::run_command_stdout_with_timeout(command, Duration::from_secs(5))
+}
+
 /// What agy handed its status line once it knew its quota, or why there is none.
 fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
     if !supported_here() {
@@ -238,13 +265,14 @@ fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
     let home = crate::resume_lookup::home_dir();
     let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
         .ok_or_else(|| Failure::Unavailable(NOT_INSTALLED.into()))?;
-    let version = crate::agent_model_lineups::agy_version(&home);
+    let version = usage_agy_version(&program, &home);
     if let Some(message) =
         crate::acp::startup_error::antigravity_older_than(version.as_deref(), OLDEST_AGY)
     {
         return Err(Failure::Unavailable(message));
     }
-    let folder = Folder::prepare(paths).ok_or_else(|| Failure::Unavailable(NO_FOLDER.into()))?;
+    let folder =
+        Folder::prepare(paths, &home).ok_or_else(|| Failure::Unavailable(NO_FOLDER.into()))?;
     let _ = std::fs::remove_file(&folder.status);
     let mut command = CommandBuilder::new(program);
     command.arg("--settings");
@@ -261,25 +289,13 @@ fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
         ),
     );
     command.env("NO_COLOR", "1");
-    let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
-    command.env(key, value);
-    // The plan's own sign-in, never an API key gxserver was started with (which has no quota), and
-    // agy's own folders, never ones a variable points elsewhere (the user's real ones).
-    for key in [
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "ANTIGRAVITY_GEMINI_DIR",
-        "ANTIGRAVITY_APP_DATA_DIR",
-        "ANTIGRAVITY_CONFIG_REL_DIR",
-    ] {
+    for key in dropped_variables() {
         command.env_remove(key);
     }
-    // Nothing of Ghostex's own (its server, session or token variables) reaches agy.
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GHOSTEX_") {
-            command.env_remove(key);
-        }
-    }
+    // agy's config folder follows the own home too (see `copy_saved_scope`).
+    command.env_remove("XDG_CONFIG_HOME");
+    let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
+    command.env(key, value);
     let agy =
         Hidden::spawn_command(command).ok_or_else(|| Failure::Unavailable(NOT_INSTALLED.into()))?;
     let started = Instant::now();
@@ -328,7 +344,7 @@ struct Folder {
 }
 
 impl Folder {
-    fn prepare(paths: &GxserverPaths) -> Option<Self> {
+    fn prepare(paths: &GxserverPaths, real_home: &Path) -> Option<Self> {
         let root = folder_root(paths);
         let home = root.join("home");
         let work = root.join("work");
@@ -345,6 +361,7 @@ impl Folder {
             let _ = std::fs::remove_file(&old_link).or_else(|_| std::fs::remove_dir(&old_link));
         }
         make_repository_root(&work).ok()?;
+        copy_saved_scope(real_home, &home);
         let status = root.join("status.json");
         let exe = std::env::current_exe().ok()?;
         let settings = root.join("settings.json");
@@ -363,6 +380,44 @@ impl Folder {
             settings,
             status,
         })
+    }
+}
+
+/// The folder Go's `os.UserConfigDir` names for `home`: `$XDG_CONFIG_HOME` (when absolute) or
+/// `~/.config` on Linux, `~/Library/Application Support` on macOS.
+fn user_config_dir(home: &Path, xdg_config_home: Option<std::ffi::OsString>) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        return home.join("Library").join("Application Support");
+    }
+    xdg_config_home
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(|| home.join(".config"))
+}
+
+/// CDXC:AgentProviders 2026-11-29 WHY:
+/// agy finds which Google account's keyring entries are its own through `<config folder>/antigravity/credential-user-scope` (authstore `scopeFilePath` is `filepath.Join(os.UserConfigDir(), "antigravity", "credential-user-scope")` in agy 1.5.19, and `savedScope` reads it), and that config folder follows HOME: `~/Library/Application Support` on macOS, `~/.config` on Linux unless `XDG_CONFIG_HOME` is set. With the read's own home and no copy, agy on a Mac or a Linux without `XDG_CONFIG_HOME` knows no account and reads as signed out. So each read copies that one file (an account scope, not a sign-in token) from the real config folder into the own home's, and runs agy without `XDG_CONFIG_HOME` so agy reads the copy and never writes into the real config folder. Without a real file the copy is removed.
+fn copy_saved_scope(real_home: &Path, own_home: &Path) {
+    let scope = |config: PathBuf| config.join("antigravity").join("credential-user-scope");
+    let real = scope(user_config_dir(
+        real_home,
+        std::env::var_os("XDG_CONFIG_HOME"),
+    ));
+    let own = scope(user_config_dir(own_home, None));
+    let saved = std::fs::metadata(&real)
+        .ok()
+        .filter(|meta| meta.is_file() && meta.len() <= 4096)
+        .and_then(|_| std::fs::read(&real).ok());
+    match saved {
+        Some(bytes) => {
+            if let Some(parent) = own.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&own, bytes);
+        }
+        None => {
+            let _ = std::fs::remove_file(&own);
+        }
     }
 }
 

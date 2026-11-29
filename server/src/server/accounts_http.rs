@@ -90,16 +90,51 @@ pub(crate) fn refuse_non_user_account_op(
     params: &Map<String, Value>,
 ) -> Option<DomainStateError> {
     let (summary, message) = user_only_gate(operation)?;
-    let user = caller_is_user(caller);
-    // CDXC:AgentProviders 2026-11-29 WHY:
-    // Fable's security review of the Antigravity usage reader (must-fix 1): Switch Google account signs agy out and opens its sign-in in a browser on this computer, so like `/api/agentSignIn` it is never reachable from another device. A paired phone (`Device`) or another computer is refused; only the desktop app's owner session and the token file from a terminal outside Ghostex may run it, and every run goes to the security log.
-    let here = !matches!(caller, crate::security::Principal::Device { .. });
-    if user && (!ANTIGRAVITY_SIGN_IN_OPS.contains(&operation) || here) {
+    if ANTIGRAVITY_SIGN_IN_OPS.contains(&operation) {
+        return refuse_unless_user_here(
+            caller,
+            &format!("accounts.{operation}"),
+            summary,
+            message,
+            audit_target(params),
+        );
+    }
+    if caller_is_user(caller) {
         return None;
     }
+    refused(
+        &format!("accounts.{operation}"),
+        summary,
+        message,
+        audit_target(params),
+    )
+}
+
+/// CDXC:AgentProviders 2026-11-29 WHY:
+/// Fable's security review of the Antigravity usage reader (must-fix 1 and its re-check): an agent CLI's own sign-in (Switch Google account and Sign in on the Antigravity entry, first-run setup's `/api/agentSignIn` start and cancel) opens a browser sign-in on this computer and decides which account the CLI uses, so only the user on this computer may start or stop one: the desktop app's owner session, or the token file from a terminal outside a Ghostex session. An agent's session token, the token file from a Ghostex session pane, a paired phone (`Device`), another computer, an extension or a Collab guest is refused with 403, and the refusal goes to the security log.
+pub(crate) fn refuse_unless_user_here(
+    caller: &crate::security::Principal,
+    action: &str,
+    summary: &'static str,
+    message: &'static str,
+    target: String,
+) -> Option<DomainStateError> {
+    let here = !matches!(caller, crate::security::Principal::Device { .. });
+    if caller_is_user(caller) && here {
+        return None;
+    }
+    refused(action, summary, message, target)
+}
+
+/// Records a refused user-only operation in the security log and returns its 403 error.
+fn refused(
+    action: &str,
+    summary: &'static str,
+    message: &'static str,
+    target: String,
+) -> Option<DomainStateError> {
     crate::audit::record(
-        crate::audit::Action::new(format!("accounts.{operation}"), summary)
-            .target(audit_target(params)),
+        crate::audit::Action::new(action.to_string(), summary).target(target),
         crate::audit::Actor::current(),
         crate::audit::Outcome::Refused(message.to_string()),
         None,

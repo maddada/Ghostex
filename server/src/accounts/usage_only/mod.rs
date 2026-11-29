@@ -177,7 +177,7 @@ fn reading_now() -> &'static Mutex<std::collections::HashSet<String>> {
 }
 
 /// A reading is refreshed after two minutes, like the Claude and Codex usage; Antigravity's, which
-/// starts agy, after 15 or 60 minutes (antigravity.rs).
+/// starts agy, after an hour, or a minute for ten minutes after Switch or Sign in (antigravity.rs).
 fn fresh_for(provider: UsageProvider) -> Duration {
     match provider {
         UsageProvider::Antigravity => antigravity::fresh_for(),
@@ -191,7 +191,7 @@ fn fresh_for(provider: UsageProvider) -> Duration {
 pub(crate) const USER_ASKED: &str = "gxUserAsked";
 
 /// Whether an account may be read again right now when asked (Refresh): agy at most once a
-/// minute when the user asked, and on its normal 15 or 60 minutes when an agent did.
+/// minute when the user asked, and on its normal freshness (an hour) when an agent did.
 ///
 /// CDXC:AgentProviders 2026-11-29 DECISION:
 /// The Arch PM, for the user, on Fable's security review (item 7): reads started by agents (`ghostex accounts --refresh`, `readUsageNow` from an agent's token) keep the normal freshness for Antigravity; only the user's own Refresh reads at once. Frequent automated agy starts are what Google may flag.
