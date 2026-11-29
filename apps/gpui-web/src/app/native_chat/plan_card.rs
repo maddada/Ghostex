@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_chat/plan_card.rs

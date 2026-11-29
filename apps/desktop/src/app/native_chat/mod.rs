@@ -155,6 +155,7 @@ mod message_spacing;
 mod page_answers;
 mod page_card;
 mod permission_card;
+mod plan_card;
 mod reply_arrival;
 mod reply_attachments;
 mod reply_popover;

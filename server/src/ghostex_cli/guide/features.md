@@ -2557,7 +2557,10 @@ won't ask for permission before edits or commands (at your own risk). Claude can
 also put itself into Plan mode on its own, for example when a message asks it to
 plan something; Ghostex then switches the session straight back to the mode you
 had, so only you change it. Plan mode you pick yourself (the Mode button, `/plan`,
-or Shift+Tab in the terminal) stays on. In Terminal-based sessions, Claude can
+or Shift+Tab in the terminal) stays on. When Claude proposes a plan, the plan stays in the
+chat as a one-line Plan card: click it to read the whole plan, or use its Copy
+and Save to Markdown buttons to keep it. While Claude waits for your answer, the
+Ready to code? card below it shows only the choices. In Terminal-based sessions, Claude can
 only use Full permissions when it was started with it allowed (Settings > Agents >
 Agent approvals > Full permissions does that for new chats). For a chat started
 without it, the Mode menu greys Full permissions out and shows a Restart in Full

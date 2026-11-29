@@ -135,7 +135,10 @@ fn folded_calls(row: &Value) -> Option<String> {
         .into_iter()
         .flatten()
         .filter(|tool| {
-            tool["hasCall"] == true && tool["exchange"] != true && tool["sentMessage"] != true
+            tool["hasCall"] == true
+                && tool["exchange"] != true
+                && tool["sentMessage"] != true
+                && tool["plan"] != true
         })
         .count();
     (calls > 0).then(|| crate::transcript::simple::tool_count_label(calls))

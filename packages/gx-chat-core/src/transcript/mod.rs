@@ -53,6 +53,7 @@ pub mod output_cut;
 pub mod page_answers;
 pub mod page_thumbnails;
 pub mod pictures;
+pub mod plan_card;
 pub mod presentation;
 pub mod prose;
 pub mod question_exchange;

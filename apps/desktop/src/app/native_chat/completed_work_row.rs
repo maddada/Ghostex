@@ -63,6 +63,7 @@ pub(super) struct WorkTail<'a> {
     pub sent_messages: &'a [Value],
     pub gbot_cards: &'a [Value],
     pub workflows: &'a [Value],
+    pub plans: &'a [Value],
     pub final_message: Option<&'a Value>,
 }
 
@@ -157,6 +158,7 @@ impl NativeChatView {
             sent_messages,
             gbot_cards,
             workflows,
+            plans,
             artifacts,
             final_message,
             read_images,
@@ -183,6 +185,7 @@ impl NativeChatView {
                 sent_messages: folded.tail_sent,
                 gbot_cards,
                 workflows,
+                plans,
                 final_message: final_message.as_deref(),
             };
             let log = self.opened_log(item, &id, &folded, p, window, cx);
@@ -233,6 +236,7 @@ impl NativeChatView {
                 sent_messages: folded.tail_sent,
                 gbot_cards,
                 workflows,
+                plans,
                 final_message: final_message.as_deref(),
             },
             p,
@@ -459,6 +463,9 @@ impl NativeChatView {
             parts.push((cards, true));
         }
         if let Some(cards) = self.workflow_cards(tail.workflows, p, cx) {
+            parts.push((cards, false));
+        }
+        if let Some(cards) = self.plan_cards(tail.plans, p, cx) {
             parts.push((cards, false));
         }
         if let Some(reply) = tail.final_message.filter(|reply| reply.is_object()) {
