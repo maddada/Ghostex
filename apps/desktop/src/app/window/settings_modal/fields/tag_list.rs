@@ -65,8 +65,10 @@ pub(crate) struct TagListState {
     picker_highlight: Option<usize>,
     picker_trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     dragging: Option<usize>,
-    /// The row (its place among the listed rows) whose handle menu is open.
-    handle_menu: Option<usize>,
+    /// The id of the entry whose handle panel is open.
+    ///
+    /// CDXC:Sidebar 2026-11-29 WHY: the panel remembered a place among the rows, so once a drag moved another row across it, the panel and its Move buttons stood on a different entry (found in the maintainer's review of #760). It remembers the entry and finds its place on every draw.
+    handle_menu: Option<String>,
 }
 
 fn is_custom_tag_id(value: &str) -> bool {
@@ -998,6 +1000,54 @@ fn move_listed(
     next
 }
 
+/// A button of the handle panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HandleMove {
+    Up,
+    Down,
+    Top,
+}
+
+impl HandleMove {
+    /// The listed place an entry at `place` of `len` listed rows moves to.
+    fn target(self, place: usize, len: usize) -> usize {
+        match self {
+            Self::Up => place.saturating_sub(1),
+            Self::Down => (place + 1).min(len.saturating_sub(1)),
+            Self::Top => 0,
+        }
+    }
+}
+
+/// The handle panel after a click on the handle of entry `clicked`: it opens on that entry, or
+/// closes when it is open there already.
+fn handle_menu_after_click(open: Option<&str>, clicked: &str) -> Option<String> {
+    (open != Some(clicked)).then(|| clicked.to_string())
+}
+
+/// Where the entry `id` stands among the listed rows now, or `None` when it is not listed (deleted,
+/// or a status entry while grouping is off).
+fn listed_place(items: &[TagListItem], listed: &[usize], id: &str) -> Option<usize> {
+    listed.iter().position(|index| items[*index].id == id)
+}
+
+/// The list after the handle panel's `action` on the entry `id`, wherever that entry stands now;
+/// `None` when it is no longer listed.
+fn handle_menu_move(
+    items: &[TagListItem],
+    listed: &[usize],
+    id: &str,
+    action: HandleMove,
+) -> Option<Vec<TagListItem>> {
+    let place = listed_place(items, listed, id)?;
+    Some(move_listed(
+        items,
+        listed,
+        place,
+        action.target(place, listed.len()),
+    ))
+}
+
 /// `SidebarTagListSettingsField` (the whole Sidebar Tags card body). `grouping` is Group sessions
 /// by tags: the six status entries are listed only while it is on (hidden, never greyed out, while
 /// it is off; they keep their places in the stored list).
@@ -1136,11 +1186,22 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
         let listed: Vec<usize> = (0..items.len())
             .filter(|index| grouping || items[*index].kind != "status")
             .collect();
-        let menu_open = page
+        // The handle panel stays with its entry wherever a drag or a move puts it, and closes once
+        // that entry is no longer listed.
+        let menu_entry = page
             .field_states()
             .tag_list
             .as_ref()
-            .and_then(|state| state.handle_menu);
+            .and_then(|state| state.handle_menu.clone());
+        let menu_open = menu_entry
+            .as_deref()
+            .and_then(|id| listed_place(&items, &listed, id));
+        if menu_entry.is_some()
+            && menu_open.is_none()
+            && let Some(state) = page.field_states().tag_list.as_mut()
+        {
+            state.handle_menu = None;
+        }
         let order = super::reorder::reorder_order(page, TAG_REORDER_LIST, listed.len(), cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         for (slot, place) in order.iter().copied().enumerate() {
@@ -1154,6 +1215,8 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
             let delete_state = custom_state.clone();
             let item_id = item.id.clone();
             let is_custom = item.kind == "tag" && is_custom_tag_id(&item.id);
+            let entry_id = item.id.clone();
+            let clicked_id = item.id.clone();
             // CDXC:Sidebar 2026-11-14 DECISION: User (the approved Session Tags screen): clicking a handle opens, under its row, a bordered panel headed with the entry's name and position that offers Move Up, Move Down, Move to top and Done, each changing the same list a drag does, so the order can be set without dragging. The handle is a button named "Move <entry>, position <n> of <count>".
             let grip = div()
                 .id(("tag-list-grip", index))
@@ -1174,7 +1237,8 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                 .on_click(
                     cx.listener(move |page: &mut V, _: &ClickEvent, _window, cx| {
                         if let Some(state) = page.field_states().tag_list.as_mut() {
-                            state.handle_menu = (state.handle_menu != Some(place)).then_some(place);
+                            state.handle_menu =
+                                handle_menu_after_click(state.handle_menu.as_deref(), &clicked_id);
                         }
                         cx.notify();
                     }),
@@ -1331,32 +1395,33 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
             let move_listed_rows = listed.clone();
             let move_custom = custom_state.clone();
             let row = if menu_open == Some(place) {
-                let last = listed.len().saturating_sub(1);
-                let action =
-                    |id: &'static str, label: &'static str, to: usize, cx: &mut Context<V>| {
-                        let items = items.clone();
-                        let listed = listed.clone();
-                        let custom = custom_state.clone();
-                        settings_button(
-                            p,
-                            id,
-                            label,
-                            None,
-                            ButtonVariant::Ghost,
-                            to == place,
-                            None,
-                            move |page: &mut V, _window, cx| {
-                                let next = move_listed(&items, &listed, place, to);
+                let listed_count = listed.len();
+                let action = |id: &'static str,
+                              label: &'static str,
+                              motion: HandleMove,
+                              cx: &mut Context<V>| {
+                    let items = items.clone();
+                    let listed = listed.clone();
+                    let custom = custom_state.clone();
+                    let entry = entry_id.clone();
+                    settings_button(
+                        p,
+                        id,
+                        label,
+                        None,
+                        ButtonVariant::Ghost,
+                        motion.target(place, listed_count) == place,
+                        None,
+                        // The panel keeps its entry, so it can move it again.
+                        move |page: &mut V, _window, cx| {
+                            if let Some(next) = handle_menu_move(&items, &listed, &entry, motion) {
                                 save_items(page, &next, custom.as_ref(), cx);
-                                // The menu follows the row, so it can move again.
-                                if let Some(state) = page.field_states().tag_list.as_mut() {
-                                    state.handle_menu = Some(to);
-                                }
-                                cx.notify();
-                            },
-                            cx,
-                        )
-                    };
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                };
                 // The approved `.move-options`: a bordered column under the row, headed with the
                 // entry's name and its position.
                 let menu = v_flex()
@@ -1381,19 +1446,19 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                             .text_color(hsla(p.foreground))
                             .child(format!("{label} · position {}", place + 1)),
                     )
-                    .child(action(
-                        "tag-list-move-up",
-                        "Move Up",
-                        place.saturating_sub(1),
-                        cx,
-                    ))
+                    .child(action("tag-list-move-up", "Move Up", HandleMove::Up, cx))
                     .child(action(
                         "tag-list-move-down",
                         "Move Down",
-                        (place + 1).min(last),
+                        HandleMove::Down,
                         cx,
                     ))
-                    .child(action("tag-list-move-top", "Move to top", 0, cx))
+                    .child(action(
+                        "tag-list-move-top",
+                        "Move to top",
+                        HandleMove::Top,
+                        cx,
+                    ))
                     .child(settings_button(
                         p,
                         "tag-list-move-done",
