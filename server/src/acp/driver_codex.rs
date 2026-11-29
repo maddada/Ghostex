@@ -859,6 +859,9 @@ struct CodexSpawnConfig {
     profile_defs: Vec<(&'static str, String)>,
     /// The profile the app-server starts on (Codex refuses to start with profiles and no default).
     launch_profile: Option<&'static str>,
+    /// The roots each profile in `profile_defs` lists besides its fixed entries, as worked out
+    /// when the profiles were written: what a thread open's reply may show for it.
+    profile_roots: Vec<(&'static str, crate::agents::CodexProfileRoots)>,
 }
 
 impl CodexSpawnConfig {
@@ -1449,11 +1452,16 @@ fn spawn_and_init_codex(
                 .map(Value::to_string)
                 .unwrap_or_else(|| "none".to_string())
         };
-        let chat_root = crate::agents::codex_full_chat_root(Some(&cfg.cwd));
+        let no_roots = crate::agents::CodexProfileRoots::default();
+        let roots = cfg
+            .profile_roots
+            .iter()
+            .find(|(name, _)| *name == plain)
+            .map_or(&no_roots, |(_, roots)| roots);
         match keep_default::check_thread_reply(
             plain,
             &thread_res,
-            chat_root.as_deref().map(std::path::Path::new),
+            roots,
             crate::accounts::launch::home().ok().as_deref(),
         ) {
             keep_default::ThreadReplyCheck::AsAsked => {}
@@ -2986,6 +2994,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     // Ghostex's permission profiles for this session, by their plain names; each start of the
     // app-server gives them names of its own (`CodexSpawnConfig::profile_defs`).
     let mut profile_defs: Vec<(&'static str, String)> = Vec::new();
+    let mut profile_roots: Vec<(&'static str, crate::agents::CodexProfileRoots)> = Vec::new();
+    let linux = cfg!(target_os = "linux");
     let (deny_mode, init_profile) = if let Some((is_api, deny_paths)) =
         crate::agents::codex_deny_paths_for_session(
             Some(&cwd),
@@ -3007,7 +3017,11 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     crate::agents::codex_toml_string(&cwd)
                 ));
             }
+            let api_roots =
+                crate::agents::codex_api_workspace_roots(Some(&cwd), &deny_paths, linux);
+            ws_entries.extend(api_roots.write_entries());
             ws_entries.extend(denies.iter().cloned());
+            profile_roots.push(("ghostex-api-ws", api_roots));
             profile_defs.push((
                 "ghostex-api-ro",
                 format!(
@@ -3026,11 +3040,15 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         } else {
             let mut ro_entries = vec!["\"/\"=\"read\"".to_string()];
             ro_entries.extend(denies.iter().cloned());
-            let full_fs = crate::agents::codex_bypass_filesystem(
-                Some(&cwd),
-                &deny_paths,
-                cfg!(target_os = "linux"),
-            );
+            // The folders each writable profile lists so they stay in place, and the chat's
+            // folder where it needs an entry (server/src/agents/codex_profile_roots.rs).
+            let full_roots = crate::agents::codex_full_roots(Some(&cwd), &deny_paths, linux);
+            let full_fs =
+                crate::agents::codex_bypass_filesystem_for(&full_roots, &deny_paths, linux);
+            let ws_roots = crate::agents::codex_workspace_roots(Some(&cwd), &deny_paths, linux);
+            let ws_profile = crate::agents::codex_workspace_profile(&ws_roots, &deny_paths, true);
+            profile_roots.push(("ghostex-ws", ws_roots));
+            profile_roots.push(("ghostex-full", full_roots));
             profile_defs.push((
                 "ghostex-ro",
                 format!(
@@ -3038,13 +3056,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     ro_entries.join(", ")
                 ),
             ));
-            profile_defs.push((
-                "ghostex-ws",
-                format!(
-                    "{{extends=\":workspace\", filesystem={{{}}}, network={{enabled=false}}}}",
-                    denies.join(", ")
-                ),
-            ));
+            profile_defs.push(("ghostex-ws", ws_profile));
             profile_defs.push((
                 "ghostex-full",
                 format!("{{filesystem={{{full_fs}}}, network={{enabled=true}}}}"),
@@ -3079,6 +3091,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         deny_paths: session_deny_paths,
         profile_defs,
         launch_profile: init_profile,
+        profile_roots,
     };
 
     let file_instructions = parsed

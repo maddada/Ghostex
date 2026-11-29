@@ -1600,6 +1600,9 @@ pub fn build_cli_switch_argv_with_options(
     }
 
     if let Some((is_api, deny_paths)) = codex_deny {
+        // The same profiles a Terminal-based launch gets (server/src/agents/home_secret_folders.rs),
+        // with the roots each one lists on Linux (server/src/agents/codex_profile_roots.rs).
+        let linux = cfg!(target_os = "linux");
         let denies: Vec<String> = deny_paths
             .iter()
             .map(|p| format!("{}=\"deny\"", crate::agents::codex_toml_string(p)))
@@ -1610,6 +1613,10 @@ pub fn build_cli_switch_argv_with_options(
                 if let Some(c) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
                     fs_entries.push(format!("{}=\"write\"", crate::agents::codex_toml_string(c)));
                 }
+                fs_entries.extend(
+                    crate::agents::codex_api_workspace_roots(cwd, &deny_paths, linux)
+                        .write_entries(),
+                );
             }
             fs_entries.extend(denies);
             (
@@ -1635,19 +1642,16 @@ pub fn build_cli_switch_argv_with_options(
             inner_args.push("never".to_string());
             // CDXC:AgentSandbox 2026-11-30 WHY:
             // Security review of PR #896, finding 3: this wrote `"/"="write"` on every platform. On Linux Codex cannot build that sandbox ("bwrap: Can't create file /.git", GitHub #726, the reason `codex_bypass_filesystem` exists), so a Native chat at the full level in the home folder, switched to Terminal there, got a Codex that could not open a conversation. It is the launch plan's own full-access profile now.
-            let filesystem =
-                crate::agents::codex_bypass_filesystem(cwd, &deny_paths, cfg!(target_os = "linux"));
+            let filesystem = crate::agents::codex_bypass_filesystem(cwd, &deny_paths, linux);
             (
                 "ghostex-home",
                 format!("{{filesystem={{{filesystem}}}, network={{enabled=true}}}}"),
             )
         } else {
+            let roots = crate::agents::codex_workspace_roots(cwd, &deny_paths, linux);
             (
                 "ghostex-home",
-                format!(
-                    "{{extends=\":workspace\", filesystem={{{}}}, network={{enabled=false}}}}",
-                    denies.join(", ")
-                ),
+                crate::agents::codex_workspace_profile(&roots, &deny_paths, true),
             )
         };
         // Under a name of its own for this launch, so no config file can add to the profile
@@ -1657,6 +1661,10 @@ pub fn build_cli_switch_argv_with_options(
         inner_args.push(format!("permissions.{prof_name}={prof_val}"));
         inner_args.push("-c".to_string());
         inner_args.push(format!("default_permissions=\"{prof_name}\""));
+        if linux {
+            inner_args.push("-c".to_string());
+            inner_args.push(crate::agents::CODEX_TMPDIR_FLAG.to_string());
+        }
     }
     // Last, as on a Terminal-based launch: Claude's `--mcp-config` takes several values.
     inner_args.extend(crate::connectors::native_connector_tool_args(spec.family));

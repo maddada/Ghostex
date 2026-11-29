@@ -89,7 +89,11 @@ fn profile_flag(value: &str) -> Option<ProfileFlag<'_>> {
 /// table and the `default_permissions` naming it), whatever name that run used. Every other word
 /// and its quoting stays as it was.
 fn without_ghostex_profile_flags(command: &str) -> String {
-    map_own_profile_flags(command, |_, _| None)
+    // The flag that comes with the profile on Linux (`CODEX_TMPDIR_FLAG`) goes with it.
+    map_own_profile_flags(command, |_, _| None).replace(
+        &format!(" -c {}", quote_shell_arg(super::CODEX_TMPDIR_FLAG)),
+        "",
+    )
 }
 
 /// `command` with Ghostex's profile in it under a new name for this run: a saved launch command
@@ -248,6 +252,49 @@ fn codex_paths(folders: &[String]) -> Vec<String> {
         }
     }
     paths
+}
+
+/// `folders` as the paths a Codex permission profile denies: [`codex_paths`], and on Linux only
+/// the ones that exist, each by its real path.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Codex's Linux sandbox closes a denied path with a mount, and for a path that does not exist it puts an empty file on the disk at the first part that is missing and mounts over that. Measured on codex-cli 0.172.0, on the workspace and the full level, that breaks in ways Ghostex cannot steer: with two denied paths under one folder that does not exist (`~/Library/Keychains` and `~/Library/Cookies` in a Linux home; the default list has seven under `~/Library` and three under `~/AppData`) no thread opens ("bwrap: Can't bind mount tmpfile on ~/Library"); a missing `~/.aws` stops it too ("Destination is not a file"), and so does a missing `~/.codex/auth.json` in a home whose Codex login is kept elsewhere ("Can't create file ... Read-only file system"); two sandboxes set up at once trip over each other's files ("Can't mkdir parents ... Not a directory"), and one that fails leaves its empty files behind in the home folder, under names like `.gnupg` and `.password-store`. So a path that does not exist when the chat's Codex starts is not written. What that gives up: a secret folder first made while a chat is running stays open to that chat until its Codex starts again, which reads the list anew.
+/// A path that exists is written by its real path when a link lies on the way to it: with the link kept in a writable folder (`~/.config` a link into a dotfiles folder) Codex refused to start at all ("cannot enforce sandbox deny-read path ... because it crosses writable symlink"), and the real path is the one that stays closed when the link is pointed somewhere else.
+/// macOS keeps the list as written: its sandbox matches paths and makes no mount points.
+pub(crate) fn codex_deny_paths(folders: &[String]) -> Vec<String> {
+    let paths = codex_paths(folders);
+    if !cfg!(target_os = "linux") {
+        return paths;
+    }
+    let home = crate::accounts::launch::home().ok();
+    let mut closed: Vec<String> = Vec::new();
+    for path in paths
+        .iter()
+        .filter_map(|path| linux_deny_path(path, home.as_deref()))
+    {
+        if !closed.contains(&path) {
+            closed.push(path);
+        }
+    }
+    closed
+}
+
+/// One denied path for Codex's Linux sandbox ([`codex_deny_paths`]): as written, or its real path
+/// when that differs; `None` for a path that does not exist.
+fn linux_deny_path(path: &str, home: Option<&std::path::Path>) -> Option<String> {
+    let absolute = match path.strip_prefix("~/") {
+        Some(rest) => home?.join(rest),
+        None => std::path::PathBuf::from(path),
+    };
+    if !absolute.is_absolute() {
+        return Some(path.to_string());
+    }
+    let real = absolute.canonicalize().ok()?;
+    Some(if real == absolute {
+        path.to_string()
+    } else {
+        real.to_string_lossy().into_owned()
+    })
 }
 
 /// Whether `name` matches `pattern`, where each `*` stands for any run of characters (none too).
@@ -523,7 +570,7 @@ fn with_codex_denies(command: &str, cwd: Option<&str>, folders: &[String]) -> St
             codex_bypass_filesystem(cwd, folders, cfg!(target_os = "linux"))
         )
     } else if read_only {
-        let denies: Vec<String> = codex_paths(folders)
+        let denies: Vec<String> = codex_deny_paths(folders)
             .iter()
             .map(|folder| format!("{}=\"deny\"", toml_string(folder)))
             .collect();
@@ -532,14 +579,9 @@ fn with_codex_denies(command: &str, cwd: Option<&str>, folders: &[String]) -> St
             denies.join(", ")
         )
     } else {
-        let denies: Vec<String> = codex_paths(folders)
-            .iter()
-            .map(|folder| format!("{}=\"deny\"", toml_string(folder)))
-            .collect();
-        format!(
-            "{{extends=\":workspace\", filesystem={{{}}}}}",
-            denies.join(", ")
-        )
+        let paths = codex_deny_paths(folders);
+        let roots = super::codex_workspace_roots(cwd, &paths, cfg!(target_os = "linux"));
+        super::codex_workspace_profile(&roots, &paths, false)
     };
     let base = if bypass {
         let mut base = command.trim_end().to_string();
@@ -553,10 +595,20 @@ fn with_codex_denies(command: &str, cwd: Option<&str>, folders: &[String]) -> St
     let base = without_ghostex_profile_flags(&base);
     let name = codex_profile_run_name(CODEX_PROFILE);
     format!(
-        "{base} -c {} -c {}",
+        "{base} -c {} -c {}{}",
         quote_shell_arg(&format!("permissions.{name}={profile}")),
-        quote_shell_arg(&format!("default_permissions=\"{name}\""))
+        quote_shell_arg(&format!("default_permissions=\"{name}\"")),
+        codex_tmpdir_flag()
     )
+}
+
+/// ` -c '<CODEX_TMPDIR_FLAG>'` for a launch line on Linux, nothing elsewhere.
+fn codex_tmpdir_flag() -> String {
+    if cfg!(target_os = "linux") {
+        format!(" -c {}", quote_shell_arg(super::CODEX_TMPDIR_FLAG))
+    } else {
+        String::new()
+    }
 }
 
 /// The `filesystem={...}` entries for a bypass Codex `ghostex-home` profile. Deduplicated by key
@@ -564,6 +616,17 @@ fn with_codex_denies(command: &str, cwd: Option<&str>, folders: &[String]) -> St
 /// keys.
 pub(crate) fn codex_bypass_filesystem(
     cwd: Option<&str>,
+    folders: &[String],
+    linux: bool,
+) -> String {
+    let roots = super::codex_full_roots(cwd, &codex_deny_paths(folders), linux);
+    codex_bypass_filesystem_for(&roots, folders, linux)
+}
+
+/// [`codex_bypass_filesystem`] for roots worked out beforehand (`codex_full_roots`), so the caller
+/// knows which roots the profile lists.
+pub(crate) fn codex_bypass_filesystem_for(
+    roots: &super::CodexProfileRoots,
     folders: &[String],
     linux: bool,
 ) -> String {
@@ -579,13 +642,13 @@ pub(crate) fn codex_bypass_filesystem(
         set_entry("/".to_string(), "read");
         set_entry("~".to_string(), "write");
         set_entry("/tmp".to_string(), "write");
-        if let Some(root) = codex_full_chat_root(cwd) {
-            set_entry(root, "write");
+        for root in roots.listed() {
+            set_entry(root.to_string(), "write");
         }
     } else {
         set_entry("/".to_string(), "write");
     }
-    for folder in codex_paths(folders) {
+    for folder in codex_deny_paths(folders) {
         set_entry(folder, "deny");
     }
     entries
@@ -677,7 +740,7 @@ pub(crate) fn codex_deny_paths_for_session(
                 folders.push(path);
             }
         }
-        return Some((true, codex_paths(&folders)));
+        return Some((true, codex_deny_paths(&folders)));
     }
     let at_home = cwd.is_some_and(crate::chief::is_home_folder);
     if !at_home && !gbot_chat {
@@ -687,7 +750,7 @@ pub(crate) fn codex_deny_paths_for_session(
     if folders.is_empty() {
         return None;
     }
-    let expanded = codex_paths(&folders);
+    let expanded = codex_deny_paths(&folders);
     if expanded.is_empty() {
         return None;
     }
@@ -803,8 +866,13 @@ pub(crate) fn with_api_chat_sandbox(
             if let Some(cwd) = cwd.filter(|cwd| !cwd.trim().is_empty()) {
                 filesystem.push(format!("{}=\"write\"", toml_string(cwd)));
             }
+            let paths = codex_deny_paths(&folders);
             filesystem.extend(
-                codex_paths(&folders)
+                super::codex_api_workspace_roots(cwd, &paths, cfg!(target_os = "linux"))
+                    .write_entries(),
+            );
+            filesystem.extend(
+                paths
                     .iter()
                     .map(|folder| format!("{}=\"deny\"", toml_string(folder))),
             );
@@ -818,9 +886,10 @@ pub(crate) fn with_api_chat_sandbox(
             let base = without_ghostex_profile_flags(&base);
             let name = codex_profile_run_name(CODEX_API_PROFILE);
             Some(format!(
-                "{base} --ask-for-approval never -c {} -c {}",
+                "{base} --ask-for-approval never -c {} -c {}{}",
                 quote_shell_arg(&format!("permissions.{name}={profile}")),
-                quote_shell_arg(&format!("default_permissions=\"{name}\""))
+                quote_shell_arg(&format!("default_permissions=\"{name}\"")),
+                codex_tmpdir_flag()
             ))
         }
         _ => None,
