@@ -82,6 +82,24 @@ const LOGIN_STORE_VARIABLES: &[&str] = &[
     "DSH_HOME",
     "GOOGLE_WORKSPACE_CLI_CONFIG_DIR",
     "GWS_CONFIG_DIR",
+    // Keys and tokens an agent or the tools it runs sign in with; every `*_API_KEY` goes too
+    // (`is_login_store_variable`).
+    "ANTHROPIC_AUTH_TOKEN",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_CONFIG_FILE",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "COPILOT_GITHUB_TOKEN",
+    "HF_TOKEN",
+    "SLACK_BOT_TOKEN",
+    "OP_SERVICE_ACCOUNT_TOKEN",
 ];
 const MAX_NAME_LENGTH: usize = 20;
 
@@ -271,6 +289,7 @@ impl Server {
     fn server_id(&self) -> Option<String> {
         read_server_id(&self.identity_file())
     }
+    #[cfg(target_os = "macos")]
     fn label_prefix(&self) -> String {
         // ghostex_paths::launchd_label_prefix for a profile with GHOSTEX_HOME: every launchd job this server creates (zmx sessions, login recovery) starts with it.
         format!("com.madda.ghostex-isolated.{}.", self.port)
@@ -377,8 +396,10 @@ impl Server {
             }
         }
         if self.has_isolated_home() {
-            for key in LOGIN_STORE_VARIABLES {
-                command.env_remove(key);
+            for (key, _) in std::env::vars_os() {
+                if is_login_store_variable(&key.to_string_lossy()) {
+                    command.env_remove(&key);
+                }
             }
         }
         command.envs(self.environment());
@@ -406,8 +427,12 @@ impl Server {
             ),
         ];
         if self.has_isolated_home() {
-            lines.push("# Its own HOME: no variable that leads to your real keyring, GnuPG, pass store or agent config folders.".to_string());
+            lines.push("# Its own HOME: no variable that leads to your real keyring, GnuPG, pass store, agent config folders or API keys.".to_string());
             lines.push(format!("unset {}", LOGIN_STORE_VARIABLES.join(" ")));
+            lines.push(
+                "unset $(env | awk -F= '$1 ~ /_API_KEY$/ || $1 ~ /^OP_SESSION_/ {print $1}')"
+                    .to_string(),
+            );
         }
         for (key, value) in self.environment() {
             lines.push(format!("export {key}={}", shell_quote(&value)));
@@ -900,6 +925,15 @@ fn free_server_id(taken: &std::collections::HashSet<String>) -> Res<String> {
 /// What `command` and `env.sh` drop from the caller's environment. A name ending in `_` is a
 /// prefix; any other is one exact name (`CLAUDECODE`, set by Claude Code beside its CLAUDE_CODE_*).
 const INHERITED_PREFIXES: [&str; 5] = ["GHOSTEX_", "ZMX_", "CLAUDE_", "CLAUDECODE", "CODEX_"];
+
+/// What `command` and `env.sh` drop for a server with its own HOME: `LOGIN_STORE_VARIABLES`, every
+/// `*_API_KEY` (ANTHROPIC_, OPENAI_, GEMINI_, GOOGLE_, OPENROUTER_, XAI_, CURSOR_ and the rest an
+/// agent reads), and the 1Password CLI's signed-in `OP_SESSION_*`.
+fn is_login_store_variable(key: &str) -> bool {
+    LOGIN_STORE_VARIABLES.contains(&key)
+        || key.ends_with("_API_KEY")
+        || key.starts_with("OP_SESSION_")
+}
 
 fn is_inherited_variable(key: &str) -> bool {
     // Collab's development switches (the component to install, a local relay, the unpinned guest
