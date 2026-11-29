@@ -2707,6 +2707,8 @@ servers are left out. Turn the switch on, then press **Sign in** on the
 whether the profile is signed in, not which account. **Sign out** on the same
 row signs only the profile out; if you signed it in with the Google account your
 own Antigravity uses, signing that one out elsewhere signs the profile out too.
+Sign out leaves that Google sign-in in this computer's keyring, where it stays
+until you remove it with Antigravity itself or in your keyring app.
 It is a starting point for new Native chats, not a lock: Terminal-based
 Antigravity chats and chats started before you turned it on keep using your own
 Antigravity, and a chat keeps the profile it was started in. Commands the agent

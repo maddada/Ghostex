@@ -119,7 +119,7 @@ impl AgentsTab {
         let spec = RowSpec::new("Profile account")
             .readout(short)
             .description(format!(
-                "{state} The profile has a Google sign-in of its own. Ghostex shows whether it is signed in, not which account. Sign out here signs only the profile out."
+                "{state} The profile has a Google sign-in of its own. Ghostex shows whether it is signed in, not which account. Sign out here signs only the profile out. It leaves that Google sign-in in this computer's keyring, where it stays until you remove it with Antigravity itself or in your keyring app."
             ))
             .dependent();
         let call = |operation: &'static str| -> PageAction<Self> {
