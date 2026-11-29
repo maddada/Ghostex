@@ -138,6 +138,17 @@ pub fn markdown_reference(href: &str, label: &str) -> Option<Value> {
         entry.insert("path".to_string(), comment.file.into());
         return Some(Value::Object(entry));
     }
+    // Terminal output still held as a pill (a queued message): the chat box's pill, hovering to
+    // its text (`composer/terminal_snippets.rs`).
+    if let Some(snippet) = crate::composer::terminal_snippets::TerminalSnippet::from_href(href) {
+        let mut entry = Map::new();
+        entry.insert("href".to_string(), href.into());
+        entry.insert("sourceLabel".to_string(), label.into());
+        entry.insert("label".to_string(), js_trim(label).into());
+        entry.insert("title".to_string(), snippet.tooltip().into());
+        entry.insert("kind".to_string(), "terminal".into());
+        return Some(Value::Object(entry));
+    }
     let LinkTarget::File(path) = classify_link_href(href) else {
         return None;
     };

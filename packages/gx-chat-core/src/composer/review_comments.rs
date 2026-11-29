@@ -158,18 +158,41 @@ pub fn append_to_draft(draft: &str, addition: &str) -> String {
     format!("{kept}{separator}{addition}")
 }
 
-/// Whether the draft ends with a review comment pill, so the next pill sits beside it.
+/// Whether the draft ends with a pill that holds text (a review comment or terminal output), so
+/// the next pill sits beside it.
 fn is_review_comment_href_tail(draft: &str) -> bool {
     composer_references(draft).last().is_some_and(|reference| {
-        reference.kind == ReferenceKind::Comment && reference.end == draft.encode_utf16().count()
+        matches!(
+            reference.kind,
+            ReferenceKind::Comment | ReferenceKind::Terminal
+        ) && reference.end == draft.encode_utf16().count()
     })
 }
 
-/// The text the agent receives: every review comment pill replaced by its block.
-pub fn expand_review_comments(text: &str) -> String {
+/// The block a pill that holds text stands for: a review comment's, or terminal output's
+/// (`terminal_snippets.rs`).
+fn held_pill_block(kind: ReferenceKind, href: &str) -> Option<String> {
+    match kind {
+        ReferenceKind::Comment => ReviewComment::from_href(href).map(|comment| comment.block()),
+        ReferenceKind::Terminal => {
+            crate::composer::terminal_snippets::TerminalSnippet::from_href(href)
+                .map(|snippet| snippet.block())
+        }
+        _ => None,
+    }
+}
+
+/// The text the agent receives: every pill that holds text (a review comment, terminal output)
+/// replaced by its block.
+pub fn expand_held_pills(text: &str) -> String {
     let references: Vec<_> = composer_references(text)
         .into_iter()
-        .filter(|reference| reference.kind == ReferenceKind::Comment)
+        .filter(|reference| {
+            matches!(
+                reference.kind,
+                ReferenceKind::Comment | ReferenceKind::Terminal
+            )
+        })
         .collect();
     if references.is_empty() {
         return text.to_string();
@@ -181,7 +204,7 @@ pub fn expand_review_comments(text: &str) -> String {
         let (Some(start), Some(end)) = (offsets(reference.start), offsets(reference.end)) else {
             continue;
         };
-        let Some(comment) = ReviewComment::from_href(&reference.path) else {
+        let Some(block) = held_pill_block(reference.kind, &reference.path) else {
             continue;
         };
         let before = text[cursor..start].trim_end_matches([' ', '\t']);
@@ -189,7 +212,7 @@ pub fn expand_review_comments(text: &str) -> String {
         if !out.is_empty() && !out.ends_with("\n\n") {
             out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
         }
-        out.push_str(&comment.block());
+        out.push_str(&block);
         cursor = end;
         let rest = text[cursor..].trim_start_matches([' ', '\t']);
         cursor = text.len() - rest.len();
@@ -255,7 +278,7 @@ fn utf16_byte_offsets(text: &str) -> impl Fn(usize) -> Option<usize> + '_ {
 }
 
 /// Every byte outside `A-Za-z0-9-_.~` as `%XX`, so the payload never ends a Markdown link.
-fn percent_encode(value: &str) -> String {
+pub(crate) fn percent_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len() * 3);
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
@@ -267,7 +290,7 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
-fn percent_decode(value: &str) -> Option<String> {
+pub(crate) fn percent_decode(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
