@@ -593,6 +593,7 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                 message_number: None,
                 message_ref: None,
                 held_notes: None,
+                compaction: None,
             };
             let command = entry
                 .text

@@ -182,6 +182,7 @@ pub(crate) fn read_local_slash_messages(file_path: &Path) -> Vec<SessionChatMess
             queued: false,
             api_error: None,
             custom_message: None,
+            compaction: None,
         });
     }
     out

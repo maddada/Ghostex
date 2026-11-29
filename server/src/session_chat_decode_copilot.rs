@@ -141,6 +141,7 @@ pub fn decode_copilot_transcript_line(line: &str, fallback_id: &str) -> Option<S
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
     match kind.as_str() {
         "user.message" => {
@@ -181,10 +182,22 @@ pub fn decode_copilot_transcript_line(line: &str, fallback_id: &str) -> Option<S
         )),
         "session.compaction_complete" => {
             (data.get("success").and_then(Value::as_bool) != Some(false)).then(|| {
-                message(
-                    SessionChatRole::System,
-                    vec![text_block(CONTEXT_COMPACTED_STATUS_TEXT)],
-                )
+                let tokens_before = data.get("preCompactionTokens").and_then(Value::as_u64);
+                let tokens_after = data
+                    .get("postCompactionTokens")
+                    .and_then(Value::as_u64)
+                    .or_else(|| {
+                        let before = tokens_before?;
+                        let removed = data.get("tokensRemoved").and_then(Value::as_u64)?;
+                        before.checked_sub(removed)
+                    });
+                SessionChatMessage {
+                    compaction: SessionChatCompaction::from_counts(tokens_before, tokens_after),
+                    ..message(
+                        SessionChatRole::System,
+                        vec![text_block(CONTEXT_COMPACTED_STATUS_TEXT)],
+                    )
+                }
             })
         }
         "session.error" => extract_string(data.get("message"))

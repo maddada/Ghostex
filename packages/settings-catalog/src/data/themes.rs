@@ -1,16 +1,17 @@
-//! Every theme Settings > Themes and `ghostex theme` offer, as one list: Default, the art themes,
-//! the agent-made looks and the named presets. Each theme carries the changes it makes (as
+//! Every theme Settings > Themes and `ghostex theme` offer, as one list: Default, the art themes
+//! (dark, then light) and the agent-made looks. Each theme carries the changes it makes (as
 //! `ghostex theme set` takes them) and, apart from them, what each of its backgrounds changes:
 //! Art (its artwork behind an opaque window), Live (its animation behind the glass, where it has
 //! one), Transparent (the desktop through the glass) and Solid (no background).
 //!
 //! CDXC:Theming 2026-11-21 DECISION:
-//! User: "i somehow want to make all the themes have a bg behind them that can be disabled or user can switch to transparent, so we need like presets for the themes so after i pick a theme i can switch the presets", "i wanna keep #2 and #3 themes but we must have image generated to be behind each one as 1 of the presets". Every theme has the same background choices, picked after the theme (Settings > Themes' Background row, `ghostex theme apply <theme> --background art|live|transparent|solid`): Art when its artwork is bundled (`ARTWORKS`), Live when it has an animation (Default and the agent-made looks), Transparent and Solid always. Applying a theme picks its own default: Art for an art theme, Live for Default and the agent-made looks (their look until now), and for a named preset the background stays as it is, as presets always left it, so nobody's window changes behind their back.
-//! SEE-ALSO: theme_gallery.rs (the looks), theme_presets.rs and preset_roles.rs (the presets), apps/desktop/src/app/helpers/window_art.rs (Art), server/src/theme/gallery.rs (`apply`).
+//! User: "i somehow want to make all the themes have a bg behind them that can be disabled or user can switch to transparent, so we need like presets for the themes so after i pick a theme i can switch the presets", "i wanna keep #2 and #3 themes but we must have image generated to be behind each one as 1 of the presets". Every theme has the same background choices, picked after the theme (Settings > Themes' Background row, `ghostex theme apply <theme> --background art|live|transparent|solid`): Art when its artwork is bundled (`ARTWORKS`), Live when it has an animation (Default and the agent-made looks), Transparent and Solid always. Applying a theme picks its own default: Art for an art theme, Live for Default and the agent-made looks (their look until now).
+//!
+//! CDXC:Theming 2026-11-28 DECISION:
+//! User, on the themes review page: "Remove all the 'Presets' themes, no need for those they aren't best. And I want a few agent generated light themes please." The twenty named presets (Catppuccin, Dracula, Alucard, Solarized, Tokyo Night, Nord, Kanagawa, Everforest, Gruvbox Material) and their artworks are gone, and whoever is on one moves to Default (`migrate_removed_theme_presets` in lib.rs). Light themes are art themes with `mode: light` in theme_gallery.rs: they set light mode's colours, artwork and tints, switch the app to Light and leave dark mode as it is. A theme's artwork is the one its `windowArt` (or `windowArtLight`) names, so Polar Night can have its own while Default keeps the one Polar Night had (Aurora Fjord, id `polar-night`). Supersedes the presets of the 2026-11-21 decision above.
+//! SEE-ALSO: theme_gallery.rs (the themes), apps/desktop/src/app/helpers/window_art.rs (Art), server/src/theme/gallery.rs (`apply`).
 
-use super::preset_roles::PRESET_ROLES;
 use super::theme_gallery::THEME_GALLERY;
-use super::theme_presets::THEME_PRESETS;
 use crate::json::{Json, J};
 use crate::theme_roles::THEME_ROLES;
 use crate::Platform;
@@ -114,21 +115,27 @@ pub const ARTWORKS: &[Artwork] = &[
     },
     Artwork {
         id: "polar-night",
-        name: "Polar Night",
+        name: "Aurora Fjord",
         sha256: "a7184e97de83d179f177f9235edceb50f3fa3cdd515c1244e8ffde8d81589c36",
         size_bytes: 113042,
     },
     Artwork {
+        id: "polar-floe",
+        name: "Polar Night",
+        sha256: "ae6512edd5673e835ec58a6768f88e68b03384adbd1cb46f1077a0b84d14448e",
+        size_bytes: 122146,
+    },
+    Artwork {
         id: "glasshouse",
         name: "Glasshouse",
-        sha256: "cc44012979bc456b13d845bcd75a5c8889a9126a2819cfee9429921aaa4b50ca",
-        size_bytes: 499062,
+        sha256: "227a8951f7a9e0d2edba812bd1ce2ded74ab233d66f9b878b4f040822ab5c0e2",
+        size_bytes: 90612,
     },
     Artwork {
         id: "red-earth",
         name: "Red Earth",
-        sha256: "41da3d9c551c8083d9d707d1ec0b851efc46856ccfe2b133194bae0e8179890d",
-        size_bytes: 178612,
+        sha256: "ef33c19f7263dda906f69ac4bc5b568a871160546dbc51c624f81a7550753f75",
+        size_bytes: 126482,
     },
     Artwork {
         id: "deep-current",
@@ -179,122 +186,32 @@ pub const ARTWORKS: &[Artwork] = &[
         size_bytes: 106318,
     },
     Artwork {
-        id: "mocha",
-        name: "Catppuccin Mocha",
-        sha256: "8fa2dbeff395562f8a4bd10c0b2c0e2b09fa32747ad3253a90457e4b1af3d2ab",
-        size_bytes: 230176,
+        id: "morning-tide",
+        name: "Morning Tide",
+        sha256: "b5726f6e26f7ef24343d90d3266fd335428d8f2e14c0c564a19a06074f093fdc",
+        size_bytes: 71290,
     },
     Artwork {
-        id: "macchiato",
-        name: "Catppuccin Macchiato",
-        sha256: "fe4a4a57fc2a97f8eb5ea5299665a6864802f62885b159d59ef31126346d506d",
-        size_bytes: 175542,
+        id: "sage-hill",
+        name: "Sage Hill",
+        sha256: "2ac9f90ec4da88a9410b62cdf985acd8127e83126f8aed57807e24d1ba84a364",
+        size_bytes: 131416,
     },
     Artwork {
-        id: "frappe",
-        name: "Catppuccin Frappé",
-        sha256: "b05ee8d6a57120310caefc7f579a5589cbd89c596e832ae02ce48dbec97ae025",
-        size_bytes: 134738,
+        id: "lilac-hour",
+        name: "Lilac Hour",
+        sha256: "15e3643b027e17ffeb47de9df9935518b010e3123c745d389f6a07b44048ec8b",
+        size_bytes: 56936,
     },
     Artwork {
-        id: "latte",
-        name: "Catppuccin Latte",
-        sha256: "e6dc6509f235c677ecd98e57347afedb29a31040f79058030f3552a850344dc0",
-        size_bytes: 321008,
-    },
-    Artwork {
-        id: "dracula",
-        name: "Dracula",
-        sha256: "02d1becadcb0326f62110da6f2d897786818c12e487bb30e8576146f1ce6c890",
-        size_bytes: 210752,
-    },
-    Artwork {
-        id: "alucard",
-        name: "Alucard",
-        sha256: "ff50ec477d2ce33f987c2f250886dfb29cb6e8a2ea7c286dd473c28556660345",
-        size_bytes: 289726,
-    },
-    Artwork {
-        id: "sol-dark",
-        name: "Solarized Dark",
-        sha256: "c423d3aa6f46c71ade02c85c0cd219d2470bdb33693a4135aabe81528625cf60",
-        size_bytes: 152798,
-    },
-    Artwork {
-        id: "sol-light",
-        name: "Solarized Light",
-        sha256: "94e4ee34ea46b4258bff50cfd4b1951bf21995737f79688c6e439a4e47528b5b",
-        size_bytes: 220978,
-    },
-    Artwork {
-        id: "tn-night",
-        name: "Tokyo Night",
-        sha256: "038cc32c84a2ca6d22a4f78d66d7b1ce9fac884a48c6ed47b2c9dc97553ec366",
-        size_bytes: 161658,
-    },
-    Artwork {
-        id: "tn-storm",
-        name: "Tokyo Night Storm",
-        sha256: "63edf6d4f3674db55fbf1be565dbe33a4cc34eafc2da6e1cf2df6e1e803e8371",
-        size_bytes: 154126,
-    },
-    Artwork {
-        id: "tn-moon",
-        name: "Tokyo Night Moon",
-        sha256: "9f9b2dbe1162ddbc4c47c11f9f802bced7154cfeb400f93a93ef35ef49ffc4aa",
-        size_bytes: 216206,
-    },
-    Artwork {
-        id: "tn-day",
-        name: "Tokyo Night Day",
-        sha256: "74964e9fb264d57a0afbe21f35d29d56e61f71817696d60a655b987fa9c22602",
-        size_bytes: 278828,
-    },
-    Artwork {
-        id: "nord",
-        name: "Nord",
-        sha256: "65f62f9ae1b4d9d648dfd7432788f50570e7cbc03d0490348631b38a3a1ef504",
-        size_bytes: 133470,
-    },
-    Artwork {
-        id: "kg-wave",
-        name: "Kanagawa Wave",
-        sha256: "407c43a0d1918969002cea56613b7c0b1acad78e0da921e81c959df48c50b61b",
-        size_bytes: 175160,
-    },
-    Artwork {
-        id: "kg-dragon",
-        name: "Kanagawa Dragon",
-        sha256: "04d8907b8ebdab5fdb57123470d04e06d4afa8e90baef2d16f175e5410c37e5c",
-        size_bytes: 160706,
-    },
-    Artwork {
-        id: "kg-lotus",
-        name: "Kanagawa Lotus",
-        sha256: "cdc20d9f85a7e656338e2afb0afe4efffa2b24771fb1fb44c63634749ebb8f71",
-        size_bytes: 178622,
-    },
-    Artwork {
-        id: "ef-dark",
-        name: "Everforest Dark",
-        sha256: "85bbe256514e94adca1c4216f408fc0781455ff09ef961d79e4ecee79da6e4a0",
-        size_bytes: 167934,
-    },
-    Artwork {
-        id: "ef-light",
-        name: "Everforest Light",
-        sha256: "92eb5f60fa8a0df92096ce7c47f12e0231102e5c4e80c6699f7b4267175c9de6",
-        size_bytes: 273350,
-    },
-    Artwork {
-        id: "gm-dark",
-        name: "Gruvbox Material Dark",
-        sha256: "5895ad6973964a1262b97cc721e3ca4c311683ee39b44607d096f1c683d6648e",
-        size_bytes: 250932,
+        id: "rice-paper",
+        name: "Rice Paper",
+        sha256: "c6fd13efca5ed444714735019a77c38cd81697d7a02fcb163c879f6b540d4235",
+        size_bytes: 92272,
     },
     Artwork {
         id: "gm-light",
-        name: "Gruvbox Material Light",
+        name: "Hillside Farm",
         sha256: "eba8a362ed0cfcf78960e0f7439560a09d0bb74fb5de650c3db6fb355c4fa62c",
         size_bytes: 378868,
     },
@@ -349,16 +266,6 @@ const TINT_KEYS_DARK: [&str; 2] = [
 const TINT_KEYS_LIGHT: [&str; 2] = [
     "windowGlassSidebarOpacityLight",
     "windowGlassWorkAreaTintLight",
-];
-
-/// Colourfulness Full, as a preset writes it (`colourfulness_patch` at its last position in the
-/// desktop's settings_modal/tabs/theme/colours.rs): contrast -24 for both areas, the custom dark
-/// colour's depth 96 - 12 held to its 85 minimum, the light one's lightness 96 - 12.
-const FULL_COLOURFULNESS: [(&str, &str); 4] = [
-    ("themeSidebarContrast", "-24"),
-    ("themeWorkAreaContrast", "-24"),
-    ("customSidebarTitlebarBackgroundDarknessPercent", "85"),
-    ("customSidebarTitlebarLightBackgroundLightnessPercent", "84"),
 ];
 
 fn artwork(id: &str) -> Option<&'static str> {
@@ -458,12 +365,12 @@ struct Theme {
     name: String,
     label: Option<String>,
     kind: &'static str,
-    family: Option<String>,
+    /// Dark or light: the appearance its colours, artwork and tints are for.
     dark: bool,
-    partner: Option<String>,
     prompt: Option<String>,
     changes: Changes,
-    partner_changes: Option<Changes>,
+    /// Its artwork (`ARTWORKS`), when it has one.
+    art: Option<&'static str>,
     /// The Live animation: style, speed and brightness.
     live: Option<(String, String, String)>,
     /// The art dimming and blur it shows its artwork with.
@@ -488,7 +395,7 @@ impl Theme {
             .iter()
             .map(|(id, _)| *id)
             .filter(|id| match *id {
-                "art" => artwork(&self.id).is_some(),
+                "art" => self.art.is_some(),
                 "live" => self.live.is_some(),
                 _ => true,
             })
@@ -501,7 +408,7 @@ impl Theme {
         let art_key = Self::art_key(self.dark);
         match background {
             "art" => {
-                if let Some(artwork) = artwork(&self.id) {
+                if let Some(artwork) = self.art {
                     changes.set(art_key, artwork);
                 }
                 if self.kind == "default" {
@@ -571,19 +478,6 @@ impl Theme {
         }
     }
 
-    /// What `background` changes for the partner's appearance, when the partner comes along.
-    fn partner_background_changes(&self, background: &str) -> Option<Changes> {
-        let partner = self.partner.as_deref()?;
-        let mut changes = Changes::default();
-        let key = Self::art_key(!self.dark);
-        match (background, artwork(partner)) {
-            ("art", Some(artwork)) => changes.set(key, artwork),
-            ("art", None) => return None,
-            _ => changes.set(key, "none"),
-        }
-        Some(changes)
-    }
-
     fn json(&self) -> Json {
         let mut fields: Vec<(String, Json)> = vec![
             ("id".into(), Json::str(&self.id)),
@@ -597,12 +491,6 @@ impl Theme {
         if let Some(label) = &self.label {
             fields.push(("label".into(), Json::str(label)));
         }
-        if let Some(family) = &self.family {
-            fields.push(("family".into(), Json::str(family)));
-        }
-        if let Some(partner) = &self.partner {
-            fields.push(("partner".into(), Json::str(partner)));
-        }
         if self.kind == "art" {
             fields.push(("art".into(), Json::Bool(true)));
         }
@@ -610,9 +498,6 @@ impl Theme {
             fields.push(("prompt".into(), Json::str(prompt)));
         }
         fields.push(("changes".into(), self.changes.json()));
-        if let Some(partner) = &self.partner_changes {
-            fields.push(("partnerChanges".into(), partner.json()));
-        }
         let backgrounds = self.backgrounds();
         fields.push((
             "backgrounds".into(),
@@ -633,16 +518,6 @@ impl Theme {
                     .map(|id| (*id, self.background_changes(id).json())),
             ),
         ));
-        let partner: Vec<(&str, Json)> = backgrounds
-            .iter()
-            .filter_map(|id| {
-                self.partner_background_changes(id)
-                    .map(|changes| (*id, changes.json()))
-            })
-            .collect();
-        if !partner.is_empty() {
-            fields.push(("partnerBackgroundChanges".into(), Json::obj(partner)));
-        }
         Json::Obj(fields)
     }
 }
@@ -651,8 +526,12 @@ fn look_text(look: &J, key: &str) -> Option<String> {
     look.get(key).and_then(J::as_str).map(str::to_string)
 }
 
-/// An agent-made look or art theme from `THEME_GALLERY`, its background settings set apart.
+/// An agent-made look or art theme from `THEME_GALLERY`, its background settings set apart. A
+/// light theme (`mode: light`) sets light mode's colours, artwork and tints and switches the app
+/// to Light; it has no Live animation.
 fn gallery_theme(look: &J) -> Theme {
+    let dark = look_text(look, "mode").as_deref() != Some("light");
+    let appearance = if dark { "dark" } else { "light" };
     let mut changes = Changes::default();
     let mut all = Changes::default();
     for (key, value) in look.get("changes").map(J::entries).unwrap_or_default() {
@@ -662,55 +541,73 @@ fn gallery_theme(look: &J) -> Theme {
             changes.set(key, value);
         }
     }
-    changes.fill_roles("dark");
+    if !dark && changes.get("sidebarTheme").is_none() {
+        changes.set("sidebarTheme", "plain-light");
+    }
+    changes.fill_roles(appearance);
     let id = look_text(look, "id").unwrap_or_default();
-    let has_artwork = artwork(&id).is_some();
-    let art = look.get("art").and_then(|art| match art {
+    // Its own artwork is the one it names, else the one with its id.
+    let art = all
+        .get(Theme::art_key(dark))
+        .and_then(artwork)
+        .or_else(|| artwork(&id));
+    let is_art_theme = look.get("art").and_then(|art| match art {
         J::Bool(flag) => Some(*flag),
         _ => None,
     }) == Some(true);
-    let live = all.get("windowGlassLiveStyleDark").map(|style| {
-        (
-            style.to_string(),
-            all.get("windowGlassLiveSpeed").unwrap_or("1").to_string(),
-            all.get("windowGlassLiveBrightness")
-                .unwrap_or("80")
-                .to_string(),
-        )
-    });
+    let live = all
+        .get("windowGlassLiveStyleDark")
+        .filter(|_| dark)
+        .map(|style| {
+            (
+                style.to_string(),
+                all.get("windowGlassLiveSpeed").unwrap_or("1").to_string(),
+                all.get("windowGlassLiveBrightness")
+                    .unwrap_or("80")
+                    .to_string(),
+            )
+        });
+    let tint_keys = if dark {
+        TINT_KEYS_DARK
+    } else {
+        TINT_KEYS_LIGHT
+    };
     Theme {
         id,
         name: look_text(look, "name").unwrap_or_default(),
         label: look_text(look, "label"),
-        kind: if art { "art" } else { "look" },
-        family: None,
-        dark: true,
-        partner: None,
+        kind: if is_art_theme { "art" } else { "look" },
+        dark,
         prompt: look_text(look, "prompt"),
-        art_look: has_artwork.then(|| {
+        art_look: art.map(|_| {
             (
-                all.get("windowArtDim").unwrap_or(ART_DIM_DARK).to_string(),
+                all.get("windowArtDim")
+                    .unwrap_or(if dark { ART_DIM_DARK } else { ART_DIM_LIGHT })
+                    .to_string(),
                 all.get("windowArtBlur").unwrap_or("0").to_string(),
             )
         }),
-        tints: TINT_KEYS_DARK.map(|key| {
+        tints: tint_keys.map(|key| {
             all.get(key)
                 .map(str::to_string)
                 .unwrap_or_else(|| default_text(Platform::current(), key).unwrap_or_default())
         }),
+        art,
         live,
         changes,
-        partner_changes: None,
-        default_background: Some(if has_artwork { "art" } else { "live" }),
+        default_background: Some(if art.is_some() { "art" } else { "live" }),
     }
 }
 
-/// Default: every key a look sets back to `platform`'s shipped value, its Live animation the
+/// Default: every key a dark look sets back to `platform`'s shipped value, its Live animation the
 /// shipped one, and its background the shipped one (Live, or Solid where transparency is off out
 /// of the box).
 fn default_theme(platform: Platform) -> Theme {
     let mut keys: Vec<&'static str> = Vec::new();
     for look in THEME_GALLERY.as_array() {
+        if look.get("mode").and_then(J::as_str) == Some("light") {
+            continue;
+        }
         for (key, _) in look.get("changes").map(J::entries).unwrap_or_default() {
             if !keys.contains(key) && !BACKGROUND_KEYS.contains(key) {
                 keys.push(key);
@@ -723,7 +620,7 @@ fn default_theme(platform: Platform) -> Theme {
             changes.set(key, &value);
         }
     }
-    // Default puts back the shipped theme colours themselves (Polar Night's borders and fills
+    // Default puts back the shipped theme colours themselves (Aurora Fjord's borders and fills
     // too), not the clean fills the other looks take (CDXC:Theming 2026-11-25 WHY on
     // `fill_roles`).
     for role in THEME_ROLES {
@@ -736,15 +633,14 @@ fn default_theme(platform: Platform) -> Theme {
     }
     let shipped = |key: &str| default_text(platform, key).unwrap_or_default();
     let solid = shipped("windowGlass") == "opaque";
+    let art = artwork(DEFAULT_LOOK_ID);
     let has_default_art = artwork_by_id(&shipped("windowArt")).is_some();
     Theme {
         id: DEFAULT_LOOK_ID.into(),
         name: DEFAULT_LOOK_NAME.into(),
         label: None,
         kind: "default",
-        family: None,
         dark: true,
-        partner: None,
         prompt: Some(
             "Put Ghostex's own look back: its default colours, artwork, glass and Animated background.".into(),
         ),
@@ -755,8 +651,8 @@ fn default_theme(platform: Platform) -> Theme {
         )),
         art_look: has_default_art.then(|| (shipped("windowArtDim"), shipped("windowArtBlur"))),
         tints: TINT_KEYS_DARK.map(|key| shipped(key)),
+        art,
         changes,
-        partner_changes: None,
         default_background: Some(if has_default_art {
             "art"
         } else if solid {
@@ -767,91 +663,10 @@ fn default_theme(platform: Platform) -> Theme {
     }
 }
 
-/// The keys one appearance of a preset writes: its colour, tint, terminal palette and theme
-/// colours (the published palette's, `PRESET_ROLES`, every other colour back to the theme's own).
-fn preset_mode_changes(preset: &J, changes: &mut Changes) {
-    let text = |key: &str| preset.get(key).and_then(J::as_str).unwrap_or_default();
-    let dark = text("mode") == "dark";
-    let (appearance, colour, tint, palette) = if dark {
-        (
-            "dark",
-            "darkThemePreset",
-            "customSidebarTitlebarBackgroundTintColor",
-            "terminalGhosttyTheme",
-        )
-    } else {
-        (
-            "light",
-            "lightThemePreset",
-            "customSidebarTitlebarLightBackgroundTintColor",
-            "terminalGhosttyLightTheme",
-        )
-    };
-    changes.set(colour, "custom");
-    changes.set(tint, text("tintColor"));
-    changes.set(palette, text("terminalPalette"));
-    if let Some((_, roles)) = PRESET_ROLES.iter().find(|(id, _)| *id == text("id")) {
-        for (role, value) in *roles {
-            changes.set(&format!("{appearance}.{role}"), value);
-            if *role == "accent" {
-                changes.set(&format!("{appearance}.focusRing"), value);
-            }
-        }
-    }
-    changes.fill_roles(appearance);
-}
-
-/// A named preset: its appearance, its own colours and Colourfulness Full, and its partner's
-/// colours apart, for the caller to add when the partner follows (CDXC:Theming 2026-11-01 in the
-/// desktop's settings_modal/tabs/theme/presets.rs).
-fn preset_theme(preset: &J) -> Theme {
-    let text = |key: &str| look_text(preset, key);
-    let dark = text("mode").as_deref() == Some("dark");
-    let mut changes = Changes::default();
-    changes.set("sidebarTheme", if dark { "dark-2" } else { "plain-light" });
-    preset_mode_changes(preset, &mut changes);
-    for (key, value) in FULL_COLOURFULNESS {
-        changes.set(key, value);
-    }
-    changes.set("terminalBackgroundMode", "theme");
-    let partner = text("partner");
-    let partner_changes = partner.as_deref().and_then(|partner| {
-        let other = THEME_PRESETS
-            .as_array()
-            .iter()
-            .find(|other| other.get("id").and_then(J::as_str) == Some(partner))?;
-        let mut changes = Changes::default();
-        preset_mode_changes(other, &mut changes);
-        Some(changes)
-    });
-    Theme {
-        id: text("id").unwrap_or_default(),
-        name: text("name").unwrap_or_default(),
-        label: text("label"),
-        kind: "preset",
-        family: text("family"),
-        dark,
-        partner,
-        prompt: None,
-        live: None,
-        art_look: None,
-        tints: (if dark {
-            TINT_KEYS_DARK
-        } else {
-            TINT_KEYS_LIGHT
-        })
-        .map(|key| default_text(Platform::current(), key).unwrap_or_default()),
-        changes,
-        partner_changes,
-        default_background: None,
-    }
-}
-
-/// Every theme in the order Settings shows them: Default, the art themes, the agent-made looks,
-/// then the named presets.
+/// Every theme in the order Settings shows them: Default, the art themes (dark, then light),
+/// then the agent-made looks.
 pub fn theme_gallery(platform: Platform) -> Json {
     let mut themes = vec![default_theme(platform)];
     themes.extend(THEME_GALLERY.as_array().iter().map(gallery_theme));
-    themes.extend(THEME_PRESETS.as_array().iter().map(preset_theme));
     Json::Arr(themes.iter().map(Theme::json).collect())
 }

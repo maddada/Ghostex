@@ -2227,7 +2227,7 @@
     {
       "key": "completionSound",
       "title": "Agent finished sound",
-      "subtitle": "The sound when an agent finishes a task or needs you, or Off.",
+      "subtitle": "The sound when an agent finishes a task, or Off.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -2235,6 +2235,160 @@
       "type": "enum",
       "default": "two-tone-1",
       "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "Ping",
+          "value": "ping"
+        },
+        {
+          "label": "Ping Double",
+          "value": "pingdouble"
+        },
+        {
+          "label": "Glass",
+          "value": "glass"
+        },
+        {
+          "label": "Glimmer",
+          "value": "glimmer"
+        },
+        {
+          "label": "Shamisen",
+          "value": "shamisen"
+        },
+        {
+          "label": "Shamisen Reverb",
+          "value": "shamisenreverb"
+        },
+        {
+          "label": "Arcade",
+          "value": "arcade"
+        },
+        {
+          "label": "Arcade Boost",
+          "value": "arcadeboost"
+        },
+        {
+          "label": "Confirmation 001",
+          "value": "confirmation-001"
+        },
+        {
+          "label": "Confirmation 002",
+          "value": "confirmation-002"
+        },
+        {
+          "label": "Confirmation 003",
+          "value": "confirmation-003"
+        },
+        {
+          "label": "Confirmation 004",
+          "value": "confirmation-004"
+        },
+        {
+          "label": "Notification Pop",
+          "value": "notification-pop"
+        },
+        {
+          "label": "Success Chime",
+          "value": "success-chime"
+        },
+        {
+          "label": "High Up",
+          "value": "high-up"
+        },
+        {
+          "label": "High Down",
+          "value": "high-down"
+        },
+        {
+          "label": "Low Three Tone",
+          "value": "low-three-tone"
+        },
+        {
+          "label": "Tone 1",
+          "value": "tone-1"
+        },
+        {
+          "label": "Three Tone 1",
+          "value": "three-tone-1"
+        },
+        {
+          "label": "Three Tone 2",
+          "value": "three-tone-2"
+        },
+        {
+          "label": "Two Tone 1",
+          "value": "two-tone-1"
+        },
+        {
+          "label": "Two Tone 2",
+          "value": "two-tone-2"
+        },
+        {
+          "label": "Power Up 5",
+          "value": "power-up-5"
+        },
+        {
+          "label": "Power Up 6",
+          "value": "power-up-6"
+        },
+        {
+          "label": "Power Up 8",
+          "value": "power-up-8"
+        },
+        {
+          "label": "Coin Collect",
+          "value": "coin-collect"
+        },
+        {
+          "label": "Phaser Up 5",
+          "value": "phaser-up-5"
+        },
+        {
+          "label": "Zap Two Tone",
+          "value": "zap-two-tone"
+        },
+        {
+          "label": "Mission Completed (Male)",
+          "value": "voiceover-pack-male-mission-completed"
+        },
+        {
+          "label": "Mission Completed (Female)",
+          "value": "voiceover-pack-female-mission-completed"
+        },
+        {
+          "label": "You Win (Male)",
+          "value": "voiceover-pack-male-you-win"
+        },
+        {
+          "label": "Congratulations (Female)",
+          "value": "voiceover-pack-female-congratulations"
+        },
+        {
+          "label": "Flawless Victory",
+          "value": "flawless-victory"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "needsYouSound",
+      "title": "Agent needs you sound",
+      "subtitle": "The sound when an agent asks a question, waits for approval, or needs you, or Off. Same as finished plays Agent finished sound.",
+      "tab": "notifications",
+      "tabTitle": "Notifications",
+      "section": "sounds",
+      "sectionTitle": "Sounds",
+      "type": "enum",
+      "default": "same",
+      "options": [
+        {
+          "label": "Same as finished",
+          "value": "same"
+        },
         {
           "label": "Off",
           "value": "off"
@@ -2389,7 +2543,7 @@
     {
       "key": "attentionAlertsFor",
       "title": "Alert me for",
-      "subtitle": "A red dot (an approval, a stuck or blocked session) always alerts. All plays the finished sound and shows the system notification whenever an agent finishes, and for a coordinator only once none of its workers is still working; Needs you only does that only when it asks you something, waits for approval, or ends with Blocked or Needs you. Workers follow the Workers setting instead. The bell keeps a row either way.",
+      "subtitle": "A red dot (an approval, a stuck or blocked session) always alerts. All plays the sound and shows the system notification whenever an agent finishes, and for a coordinator only once none of its workers is still working; Needs you only does that only when it asks you something, waits for approval, or ends with Blocked or Needs you. Workers follow the Workers setting instead. The bell keeps a row either way.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -4111,8 +4265,12 @@
           "value": "moonwater"
         },
         {
-          "label": "Polar Night",
+          "label": "Aurora Fjord",
           "value": "polar-night"
+        },
+        {
+          "label": "Polar Night",
+          "value": "polar-floe"
         },
         {
           "label": "Glasshouse",
@@ -4155,83 +4313,23 @@
           "value": "orchid-dusk"
         },
         {
-          "label": "Catppuccin Mocha",
-          "value": "mocha"
+          "label": "Morning Tide",
+          "value": "morning-tide"
         },
         {
-          "label": "Catppuccin Macchiato",
-          "value": "macchiato"
+          "label": "Sage Hill",
+          "value": "sage-hill"
         },
         {
-          "label": "Catppuccin Frappé",
-          "value": "frappe"
+          "label": "Lilac Hour",
+          "value": "lilac-hour"
         },
         {
-          "label": "Catppuccin Latte",
-          "value": "latte"
+          "label": "Rice Paper",
+          "value": "rice-paper"
         },
         {
-          "label": "Dracula",
-          "value": "dracula"
-        },
-        {
-          "label": "Alucard",
-          "value": "alucard"
-        },
-        {
-          "label": "Solarized Dark",
-          "value": "sol-dark"
-        },
-        {
-          "label": "Solarized Light",
-          "value": "sol-light"
-        },
-        {
-          "label": "Tokyo Night",
-          "value": "tn-night"
-        },
-        {
-          "label": "Tokyo Night Storm",
-          "value": "tn-storm"
-        },
-        {
-          "label": "Tokyo Night Moon",
-          "value": "tn-moon"
-        },
-        {
-          "label": "Tokyo Night Day",
-          "value": "tn-day"
-        },
-        {
-          "label": "Nord",
-          "value": "nord"
-        },
-        {
-          "label": "Kanagawa Wave",
-          "value": "kg-wave"
-        },
-        {
-          "label": "Kanagawa Dragon",
-          "value": "kg-dragon"
-        },
-        {
-          "label": "Kanagawa Lotus",
-          "value": "kg-lotus"
-        },
-        {
-          "label": "Everforest Dark",
-          "value": "ef-dark"
-        },
-        {
-          "label": "Everforest Light",
-          "value": "ef-light"
-        },
-        {
-          "label": "Gruvbox Material Dark",
-          "value": "gm-dark"
-        },
-        {
-          "label": "Gruvbox Material Light",
+          "label": "Hillside Farm",
           "value": "gm-light"
         },
         {
@@ -4263,8 +4361,12 @@
           "value": "moonwater"
         },
         {
-          "label": "Polar Night",
+          "label": "Aurora Fjord",
           "value": "polar-night"
+        },
+        {
+          "label": "Polar Night",
+          "value": "polar-floe"
         },
         {
           "label": "Glasshouse",
@@ -4307,83 +4409,23 @@
           "value": "orchid-dusk"
         },
         {
-          "label": "Catppuccin Mocha",
-          "value": "mocha"
+          "label": "Morning Tide",
+          "value": "morning-tide"
         },
         {
-          "label": "Catppuccin Macchiato",
-          "value": "macchiato"
+          "label": "Sage Hill",
+          "value": "sage-hill"
         },
         {
-          "label": "Catppuccin Frappé",
-          "value": "frappe"
+          "label": "Lilac Hour",
+          "value": "lilac-hour"
         },
         {
-          "label": "Catppuccin Latte",
-          "value": "latte"
+          "label": "Rice Paper",
+          "value": "rice-paper"
         },
         {
-          "label": "Dracula",
-          "value": "dracula"
-        },
-        {
-          "label": "Alucard",
-          "value": "alucard"
-        },
-        {
-          "label": "Solarized Dark",
-          "value": "sol-dark"
-        },
-        {
-          "label": "Solarized Light",
-          "value": "sol-light"
-        },
-        {
-          "label": "Tokyo Night",
-          "value": "tn-night"
-        },
-        {
-          "label": "Tokyo Night Storm",
-          "value": "tn-storm"
-        },
-        {
-          "label": "Tokyo Night Moon",
-          "value": "tn-moon"
-        },
-        {
-          "label": "Tokyo Night Day",
-          "value": "tn-day"
-        },
-        {
-          "label": "Nord",
-          "value": "nord"
-        },
-        {
-          "label": "Kanagawa Wave",
-          "value": "kg-wave"
-        },
-        {
-          "label": "Kanagawa Dragon",
-          "value": "kg-dragon"
-        },
-        {
-          "label": "Kanagawa Lotus",
-          "value": "kg-lotus"
-        },
-        {
-          "label": "Everforest Dark",
-          "value": "ef-dark"
-        },
-        {
-          "label": "Everforest Light",
-          "value": "ef-light"
-        },
-        {
-          "label": "Gruvbox Material Dark",
-          "value": "gm-dark"
-        },
-        {
-          "label": "Gruvbox Material Light",
+          "label": "Hillside Farm",
           "value": "gm-light"
         },
         {
@@ -10305,6 +10347,8 @@
         "toggleChatSummaryMode": "ctrl+alt+s",
         "toggleChatComposerMaximized": "ctrl+alt+m",
         "toggleChatFilesLinks": "ctrl+alt+l",
+        "previousChatPrompt": "",
+        "nextChatPrompt": "",
         "newChatPickProject": "alt+o",
         "newChatPickComputer": "alt+m",
         "newChatPickWhere": "alt+w",
@@ -15375,6 +15419,20 @@
       "description": "Show or hide the files and links mentioned in the chat session you are in.",
       "defaultKey": "ctrl+alt+l",
       "windowsLinuxDefaultKey": "cmd+alt+shift+l",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "previousChatPrompt",
+      "title": "Previous Prompt",
+      "description": "Scroll the chat you are in up to the prompt before the one in view, like the arrow above the chat's minimap.",
+      "defaultKey": "",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "nextChatPrompt",
+      "title": "Next Prompt",
+      "description": "Scroll the chat you are in down to the next prompt, like the arrow below the chat's minimap.",
+      "defaultKey": "",
       "noTerminalBinding": true
     },
     {

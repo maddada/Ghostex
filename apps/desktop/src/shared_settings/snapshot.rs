@@ -34,6 +34,8 @@ impl SharedSidebarSettingsSnapshot {
         ghostex_settings_catalog::migrate_retired_chat_looks(&mut object);
         // Marked handovers is Off, Coordinators only or Every session (CDXC:MarkedHandovers 2026-11-13).
         ghostex_settings_catalog::migrate_marked_handovers(&mut object);
+        // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
+        ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
         let content_hash = hash_settings_object(&object);
         Self {
             revision: 0,
@@ -56,6 +58,8 @@ impl SharedSidebarSettingsSnapshot {
         ghostex_settings_catalog::migrate_retired_chat_looks(&mut object);
         // Marked handovers is Off, Coordinators only or Every session (CDXC:MarkedHandovers 2026-11-13).
         ghostex_settings_catalog::migrate_marked_handovers(&mut object);
+        // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
+        ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
         Self {
             revision,
             content_hash,

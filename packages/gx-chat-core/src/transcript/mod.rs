@@ -24,6 +24,7 @@ pub mod file_position;
 pub mod files_links;
 pub mod folded_cards;
 pub mod foreign;
+pub mod forked_from;
 pub mod gbot_cards;
 pub mod grouped_work;
 pub mod hex_colors;

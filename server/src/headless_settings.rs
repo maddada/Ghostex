@@ -105,6 +105,8 @@ pub(crate) fn save_settings_patch(
     ghostex_settings_catalog::migrate_retired_chat_looks(&mut settings);
     // Marked handovers is Off, Coordinators only or Every session (CDXC:MarkedHandovers 2026-11-13).
     ghostex_settings_catalog::migrate_marked_handovers(&mut settings);
+    // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
+    ghostex_settings_catalog::migrate_removed_theme_presets(&mut settings);
     for (key, value) in patch {
         if value.is_null() {
             settings.remove(key);

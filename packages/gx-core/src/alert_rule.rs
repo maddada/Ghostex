@@ -186,6 +186,23 @@ pub fn presentation_attention_trigger(session: &PresentationSession) -> Option<A
     ))
 }
 
+/// Whether a session's attention waits on the user (a question, approval, connector card, or a
+/// finished handover with a Blocked or Needs you section) and so plays `needsYouSound` instead of
+/// `completionSound`.
+///
+/// An attention from an older daemon that sends no `kind` counts as needs-you only when the row
+/// itself reports an approval, pending question, or `handoverNeedsYou`; otherwise it stays a
+/// finished alert so nothing changes against older daemons.
+pub fn attention_needs_you(session: &PresentationSession) -> bool {
+    let Some(attention) = session.attention.as_ref() else {
+        return false;
+    };
+    if session.awaiting_approval || session.has_question() || attention.handover_needs_you {
+        return true;
+    }
+    matches!(attention.kind, Some(AttentionKind::NeedsInput))
+}
+
 /// Whether a row's attention alerts on this client: gxserver's verdict (`attention.alerts`), else
 /// the rule applied to the row as an older daemon sends it (nobody handling it), then Alert me for
 /// on top. An attention from a daemon too old to name its kind alerts as before.

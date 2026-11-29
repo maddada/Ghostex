@@ -12,10 +12,30 @@ use gpui::{
 use gpui_component::h_flex;
 use serde_json::json;
 
-/// `COMPLETION_SOUND_OPTIONS`, with `Off` first when the field allows it.
-pub(crate) fn sound_options(allow_off: bool) -> Vec<SettingOption> {
+/// Which leading options a [`sound_field`] offers before `COMPLETION_SOUND_OPTIONS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SoundFieldMode {
+    /// Always plays a sound (`actionCompletionSound`).
+    Required,
+    /// Offers `Off` before the sound list (`completionSound`).
+    AllowOff,
+    /// Offers `Same as finished` and `Off` before the sound list (`needsYouSound`).
+    FollowFinishedOrOff,
+}
+
+/// `COMPLETION_SOUND_OPTIONS`, with leading `Same as finished` / `Off` options per [`SoundFieldMode`].
+pub(crate) fn sound_options(mode: SoundFieldMode) -> Vec<SettingOption> {
     let mut options = Vec::new();
-    if allow_off {
+    if mode == SoundFieldMode::FollowFinishedOrOff {
+        options.push(SettingOption {
+            label: "Same as finished".to_string(),
+            value: "same".to_string(),
+        });
+    }
+    if matches!(
+        mode,
+        SoundFieldMode::AllowOff | SoundFieldMode::FollowFinishedOrOff
+    ) {
         options.push(SettingOption {
             label: "Off".to_string(),
             value: "off".to_string(),
@@ -27,7 +47,7 @@ pub(crate) fn sound_options(allow_off: bool) -> Vec<SettingOption> {
 }
 
 /// `SoundField`: the select and a Play button (`playCompletionSoundPreview`), which is disabled
-/// with a reason while the value is Off.
+/// with a reason while the effective sound is Off.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sound_field<V: SettingsPage>(
     page: &mut V,
@@ -35,13 +55,19 @@ pub(crate) fn sound_field<V: SettingsPage>(
     key: &'static str,
     spec: RowSpec,
     on_reset: Option<PageAction<V>>,
-    allow_off: bool,
+    mode: SoundFieldMode,
+    fallback_sound: Option<&str>,
     value: &str,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let options = sound_options(allow_off);
+    let options = sound_options(mode);
     let label = spec.label.clone();
+    let allow_off = matches!(
+        mode,
+        SoundFieldMode::AllowOff | SoundFieldMode::FollowFinishedOrOff
+    );
+    let allow_same = mode == SoundFieldMode::FollowFinishedOrOff;
     let select = settings_select(
         page,
         p,
@@ -52,7 +78,7 @@ pub(crate) fn sound_field<V: SettingsPage>(
         false,
         None,
         move |page: &mut V, next, _window, cx| {
-            if !allow_off && next == "off" {
+            if (!allow_off && next == "off") || (!allow_same && next == "same") {
                 return;
             }
             let store = page.settings_store().clone();
@@ -61,8 +87,13 @@ pub(crate) fn sound_field<V: SettingsPage>(
         window,
         cx,
     );
-    let off = value == "off";
-    let sound = value.to_string();
+    let effective = if value == "same" {
+        fallback_sound.unwrap_or("two-tone-1")
+    } else {
+        value
+    };
+    let off = effective == "off";
+    let sound = effective.to_string();
     let play = settings_icon_button(
         p,
         SharedString::from(format!("{key}-play")),
