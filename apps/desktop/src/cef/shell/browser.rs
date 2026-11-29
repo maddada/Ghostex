@@ -50,6 +50,8 @@ pub struct CefBrowser {
     pub(crate) last_bounds: RefCell<Option<(f32, f32, f32, f32, f32)>>,
     pub(crate) last_visible: Cell<Option<bool>>,
     motion_hidden: Cell<bool>,
+    /// Something GPUI draws covers the page (`set_covered`).
+    covered: Cell<bool>,
     /// The corner radii the native view was last clipped to (`set_corner_radii`).
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     corner_radii: Cell<([f32; 4], f32)>,
@@ -411,6 +413,7 @@ impl CefBrowser {
             last_bounds: RefCell::new(None),
             last_visible: Cell::new(None),
             motion_hidden: Cell::new(false),
+            covered: Cell::new(false),
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             corner_radii: Cell::new(([0.0; 4], 0.0)),
             uses_system_page_appearance,
@@ -582,6 +585,10 @@ impl CefBrowser {
             return;
         }
         self.motion_hidden.set(hidden);
+        // Outside macOS the slide's end would show a view that something still covers.
+        if cfg!(not(target_os = "macos")) && !hidden && self.covered.get() {
+            return;
+        }
         let browser = self.browser.borrow();
         let Some(host) = browser.host() else {
             return;
@@ -591,6 +598,30 @@ impl CefBrowser {
             hidden,
             fade_in.as_secs_f64(),
         );
+    }
+
+    /// Takes the page's view off screen while something GPUI draws covers it, and puts it back
+    /// after (`app/element/page_cover.rs`; the picture standing in for it is GPUI's). Unlike
+    /// `set_visible(false)` the page is neither blurred nor counted as hidden: it stays the page
+    /// on screen, only out of the way.
+    pub fn set_covered(&self, covered: bool) {
+        if self.covered.get() == covered {
+            return;
+        }
+        self.covered.set(covered);
+        // Off screen anyway: `set_visible(true)` shows it unless it is still covered.
+        if self.last_visible.get() != Some(true) {
+            return;
+        }
+        // Outside macOS a panel slide hides the view itself (`set_motion_hidden`) and shows it
+        // when the slide settles.
+        if cfg!(not(target_os = "macos")) && self.motion_hidden.get() {
+            return;
+        }
+        let Some(native_view) = self.native_view() else {
+            return;
+        };
+        platform::set_native_view_visible(native_view, !covered);
     }
 
     pub fn set_visible(&self, visible: bool) {
@@ -623,7 +654,7 @@ impl CefBrowser {
         };
         let native_view = platform::native_view_ptr(host.window_handle());
         set_cef_native_view_hidden(native_view, !visible);
-        platform::set_native_view_visible(native_view, visible);
+        platform::set_native_view_visible(native_view, visible && !self.covered.get());
         self.last_visible.set(Some(visible));
         if visible {
             release_held_download(native_view);

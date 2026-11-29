@@ -8,6 +8,9 @@ use crate::*;
 mod site_prompt;
 pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_browser};
 
+#[path = "cef_surface_picture.rs"]
+mod picture;
+
 /// What a page's script posted through its bridge (`CefSurface::install_page_bridge`), while
 /// this is kept. Dropping it stops listening.
 ///
@@ -45,6 +48,8 @@ pub(crate) struct CefSurface {
     /// Asked to show while held: `Some(false)` until a paint places it, `Some(true)` once a paint
     /// already moved it and the next one shows it (`CefElement::prepaint`).
     pending_show: std::cell::Cell<Option<bool>>,
+    /// What stands in for the page while something covers it (`picture`, `page_cover.rs`).
+    picture: picture::SharedPagePicture,
 }
 
 impl CefSurface {
@@ -212,6 +217,7 @@ impl CefSurface {
             devtools_target_id: None,
             show_when_placed: false,
             pending_show: std::cell::Cell::new(None),
+            picture: Default::default(),
         }
     }
 
@@ -457,6 +463,9 @@ impl CefSurface {
         if visible && !self.visible && crate::app::panel_motion::view_panel_would_slide_open() {
             self.browser
                 .set_motion_hidden(true, std::time::Duration::ZERO);
+        }
+        if !visible {
+            self.picture.borrow_mut().forget();
         }
         if visible {
             self.hidden_since = None;
@@ -747,6 +756,7 @@ impl Element for CefElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        crate::app::element::page_cover::begin_frame(window);
         let parent = self.parent.read(cx);
         if !parent.visible {
             self.browser.set_visible(false);
@@ -806,13 +816,14 @@ impl Element for CefElement {
         _: &mut Self::RequestLayoutState,
         hitbox: &mut Self::PrepaintState,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) {
         let Some(hitbox) = hitbox.as_ref() else {
             window.with_content_mask(Some(ContentMask { bounds }), |_window| {});
             return;
         };
         let bounds = hitbox.bounds;
+        picture::paint_page_picture(&self.parent, &self.browser, bounds, window, cx);
         // Mouse listeners may only be registered while painting (gpui `debug_assert_paint`).
         let browser = self.browser.clone();
         let focus_handle = self.focus_handle.clone();

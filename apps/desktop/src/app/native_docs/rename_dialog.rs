@@ -261,6 +261,7 @@ impl GhostexGpuiApp {
                     .id("docs-rename-backdrop")
                     .absolute()
                     .inset_0()
+                    .child(crate::app::element::page_cover())
                     .flex()
                     .items_center()
                     .justify_center()
