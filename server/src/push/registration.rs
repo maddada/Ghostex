@@ -10,6 +10,7 @@ use crate::{
     storage::open_gxserver_database,
 };
 
+use super::sounds::PushSounds;
 use super::store::{
     AlertChoices, PushKinds, PushRegistration, PushRegistrationStore, PushStoreError,
 };
@@ -29,6 +30,7 @@ const REGISTER_FIELDS: &[&str] = &[
     "sessionNames",
     "hideProjectNames",
     "alerts",
+    "sounds",
 ];
 const UNREGISTER_FIELDS: &[&str] = &["action", "machineId"];
 
@@ -41,6 +43,7 @@ enum PushTokenRequest {
         session_names: bool,
         hide_project_names: bool,
         alerts: Option<AlertChoices>,
+        sounds: Option<PushSounds>,
     },
     Unregister {
         machine_id: String,
@@ -164,6 +167,21 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
                     })?,
                 ),
             };
+            // The phone's sound file for each kind (push/sounds.rs); a phone that sends none keeps
+            // the standard sound.
+            let sounds = match params.get("sounds") {
+                None => None,
+                Some(value) => Some(
+                    serde_json::from_value::<PushSounds>(value.clone())
+                        .ok()
+                        .filter(PushSounds::is_valid)
+                        .ok_or_else(|| {
+                            PushTokenError::bad_request(
+                                "sounds must hold exactly finished and needsYou, each default or a .caf, .wav or .aiff file name.",
+                            )
+                        })?,
+                ),
+            };
             Ok(PushTokenRequest::Register {
                 token: token.to_string(),
                 machine_id,
@@ -172,6 +190,7 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
                 session_names,
                 hide_project_names,
                 alerts,
+                sounds,
             })
         }
         Some("unregister") => {
@@ -244,6 +263,7 @@ fn apply_push_token_request(
             if registrations.len() == before {
                 return Ok(());
             }
+            data.sounds.remove(&machine_id);
         }
         PushTokenRequest::Register {
             token,
@@ -253,6 +273,7 @@ fn apply_push_token_request(
             session_names,
             hide_project_names,
             alerts,
+            sounds,
         } => {
             let device_id = match (caller_device, device_id) {
                 (Some(caller), Some(sent)) if sent != caller => {
@@ -298,6 +319,7 @@ fn apply_push_token_request(
                     });
                 }
             }
+            let machine_id_key = machine_id.clone();
             let registration = PushRegistration {
                 token,
                 machine_id,
@@ -313,6 +335,10 @@ fn apply_push_token_request(
                 Some(index) => registrations[index] = registration,
                 None => registrations.push(registration),
             }
+            match sounds {
+                Some(sounds) => data.sounds.insert(machine_id_key, sounds),
+                None => data.sounds.remove(&machine_id_key),
+            };
         }
     }
     store.write(&data)?;

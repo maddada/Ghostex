@@ -639,14 +639,96 @@ fn match_score(title: TitleMatch, chat_match: Option<&Value>) -> f64 {
     }
 }
 
-/// The query's words, lowercased, the way gxserver splits them.
+/// The query's words and quoted phrases, lowercased, the way gxserver splits them.
 fn search_words(query: &str) -> Vec<String> {
-    query
-        .to_lowercase()
-        .replace(['\u{2018}', '\u{2019}'], "'")
-        .split_whitespace()
-        .map(str::to_string)
-        .collect()
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut pending_space = false;
+    let flush = |out: &mut Vec<String>, current: &mut String| {
+        if !current.is_empty() {
+            out.push(std::mem::take(current).to_lowercase());
+        }
+    };
+    for c in query.chars() {
+        let c = match c {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            other => other,
+        };
+        if c == '"' {
+            flush(&mut out, &mut current);
+            in_quotes = !in_quotes;
+            pending_space = false;
+            continue;
+        }
+        if c.is_whitespace() {
+            if in_quotes {
+                if !current.is_empty() {
+                    pending_space = true;
+                }
+            } else {
+                flush(&mut out, &mut current);
+            }
+            continue;
+        }
+        if in_quotes && pending_space {
+            current.push(' ');
+            pending_space = false;
+        }
+        current.push(c);
+    }
+    flush(&mut out, &mut current);
+    out
+}
+
+/// The query string to pass to the chat's Find when opening a chat-text search result: quotes are
+/// stripped so Find matches the transcript text directly; when multiple separate words matched
+/// non-adjacently in the message, picks the most specific matching term so Find lands on the
+/// matching message instead of searching for a contiguous string that is not there.
+pub(crate) fn chat_find_query(query: &str, chat_match: &Value) -> Option<String> {
+    let words = search_words(query);
+    if words.is_empty() {
+        return None;
+    }
+    let snippet = chat_match["snippet"].as_str().unwrap_or("");
+    let snippet_lower = snippet.to_lowercase().replace(['\u{2018}', '\u{2019}'], "'");
+    let highlight_slice = || -> Option<String> {
+        chat_match["highlights"].as_array()?.iter().find_map(|range| {
+            let start = range.get(0)?.as_u64()? as usize;
+            let end = range.get(1)?.as_u64()? as usize;
+            (start < end
+                && end <= snippet.len()
+                && snippet.is_char_boundary(start)
+                && snippet.is_char_boundary(end))
+            .then(|| snippet[start..end].to_string())
+        })
+    };
+    let joined = words.join(" ");
+    if words.len() == 1 {
+        if snippet.is_empty() || snippet_lower.contains(&joined) {
+            return Some(joined);
+        }
+        return highlight_slice().or(Some(joined));
+    }
+    if !snippet.is_empty() && snippet_lower.contains(&joined) {
+        return Some(joined);
+    }
+    let longest_in_snippet = words
+        .iter()
+        .rev()
+        .filter(|word| snippet_lower.contains(word.as_str()))
+        .max_by_key(|word| word.chars().count());
+    if let Some(word) = longest_in_snippet {
+        return Some(word.clone());
+    }
+    highlight_slice().or_else(|| {
+        words
+            .iter()
+            .rev()
+            .max_by_key(|word| word.chars().count())
+            .cloned()
+    })
 }
 
 /// Where `words` are in `text`, ignoring case, as merged byte ranges of `text`.

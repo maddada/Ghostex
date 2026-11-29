@@ -621,6 +621,10 @@ pub fn usage() -> String {
             "Set raw session flags",
         ),
         format_help_command(
+            "pin-session <id> true --sidebar-order <n>",
+            "Pin a session at a place among the pinned sessions (lower comes first)",
+        ),
+        format_help_command(
             "park-session <selector> [true|false] --json",
             "Park or unpark a session, honoring Sleep session when parking",
         ),

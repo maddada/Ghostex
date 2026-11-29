@@ -11,8 +11,8 @@
 //! renderers draw the line in the first row's place, nothing for the rows under a closed line, and
 //! the stretch's rows on a thin rail under an opened one.
 //!
-//! CDXC:SessionChat 2026-11-11 DECISION:
-//! The user picked on the coordinator quiet page: option B, "one line between two replies": everything that happens between two things the user reads becomes one quiet line, however many turns it took, saying what it holds in counts, and opening on a click to show all of it in order as the full view would. A running turn (option A) is one line that counts up while the agent works ("Working · 3 reports · 1 message sent · 3 tool calls so far"); its cards do not pile up live, and when the turn ends it becomes part of the quiet line. Never hidden (option A, exactly this list): the user's own messages, the agent's replies, Ghostex pages and forms, questions and asks, the user's answers, approval cards waiting on him, errors and "Not sent" cards. Later the same night the user changed that for his answers: an answers card (to a page, a form, or a question or ask) is drawn shut as one small line of its own and opens on a click (`QuietAnswers`, where his words are); his typed messages stay fully shown. The line that says which work items a turn changed folds into the quiet line. Where it applies, his words: "can be applied on all chats from the view menu but it's applied for coordinators by default unless user toggles this off. for other threads they can apply this as Quiet View. Also let's add a toggle in settings to expand the last turn in quiet view. also we need a toggle to let people apply this view by default for regular threads if they want." So a chat's View menu has Quiet View for any chat, and the chat remembers its own choice over the defaults; coordinator chats start in it (`chatQuietViewCoordinators`, on), other chats when `chatQuietViewChats` is on (off), and `chatQuietViewExpandLast` (off) shows the newest stretch (after the last reply, or the running turn) open until a newer reply folds it. Of the pill: "no need for this pill except when the default is something different", so the chat box's row shows a "Quiet view" or "Full view" chip only while the chat's view differs from its default, and a click on it goes back to the default.
+//! CDXC:SessionChat 2026-11-29 DECISION:
+//! The user picked on the coordinator quiet page: option B, "one line between two replies": everything that happens between two things the user reads becomes one quiet line, however many turns it took, saying what it holds in counts, and opening on a click to show all of it in order as the full view would. A running turn (option A) is one line that counts up while the agent works ("Working · 3 reports · 1 message sent · 3 tool calls so far"); its cards do not pile up live, and when the turn ends it becomes part of the quiet line. Never hidden (option A, exactly this list): the user's own messages, the agent's replies, Ghostex pages and forms, questions and asks, the user's answers, approval cards waiting on him, errors, "Not sent" cards and the Plan card. Later the same night the user changed that for his answers: an answers card (to a page, a form, or a question or ask) is drawn shut as one small line of its own and opens on a click (`QuietAnswers`, where his words are); his typed messages stay fully shown. The line that says which work items a turn changed folds into the quiet line. Where it applies, his words: "can be applied on all chats from the view menu but it's applied for coordinators by default unless user toggles this off. for other threads they can apply this as Quiet View. Also let's add a toggle in settings to expand the last turn in quiet view. also we need a toggle to let people apply this view by default for regular threads if they want." So a chat's View menu has Quiet View for any chat, and the chat remembers its own choice over the defaults; coordinator chats start in it (`chatQuietViewCoordinators`, on), other chats when `chatQuietViewChats` is on (off), and `chatQuietViewExpandLast` (off) shows the newest stretch (after the last reply, or the running turn) open until a newer reply folds it. Of the pill: "no need for this pill except when the default is something different", so the chat box's row shows a "Quiet view" or "Full view" chip only while the chat's view differs from its default, and a click on it goes back to the default. On 2026-11-29 the user added the Plan card to that list (Q141, "Yes, the Plan card never folds"): a plan Claude proposed stays in view, and a finished turn keeps its Plan card after its line (`reads`, `QuietTurnTail::plans`, `plan_card.rs`).
 //!
 //! CDXC:SessionChat 2026-11-11 WHY:
 //! How it sits with the other looks. Summary view folds more than Quiet View does (earlier replies too), so a chat in Summary draws no quiet lines; its View menu still keeps the chat's Quiet View choice. Agent work Default and Reduced draw inside an opened line exactly as they draw without it. Agent work Quiet draws as Reduced while Quiet View is on (`TranscriptViewState::effective_chat_look`): its reply button and its hidden running work would hold the same work a second time, and hiding the running rows would leave the counting line nothing to count. Nothing on the never-hidden list is decided by those looks here: a row is judged on what it holds, so two looks at once never fold one of them away.
@@ -572,6 +572,9 @@ pub struct QuietTurnTail {
     /// Its answered questions stay in view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub questions: bool,
+    /// Its plan cards stay in view (`plan_card.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plans: bool,
     /// The places in its `sentMessages` of the messages that were not sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<usize>,
@@ -909,8 +912,9 @@ fn asks_or_pages(row: &Value) -> bool {
 
 /// Whether a row is something the user reads, which never folds: his own messages and answers, the
 /// agent's words, pages, forms and questions, pictures, a call waiting on his approval or a relayed
-/// approval under it, errors and notices, and a message that was not sent. A kind this does not
-/// know stays in view.
+/// approval under it, errors and notices, a message that was not sent and a plan Claude proposed
+/// (its plan card, `plan_card.rs`, which a finished turn keeps after its line too). A kind this
+/// does not know stays in view.
 ///
 /// CDXC:SessionChat 2026-11-11 WHY: a message from another agent folds whatever else it holds, whether it starts a turn or lands in one: a thread's report that linked a picture (the chat draws a link to a local picture as one) was kept in view as if it were the user's, under the line that already counted it. It stays in view only for what waits on the user: a relayed approval under it, a call waiting on an approval, a question, a form or a page.
 fn reads(row: &Value, inputs: &Inputs) -> bool {
@@ -925,6 +929,7 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
     }
     if waits
         || has(row, "images")
+        || has(row, "plans")
         || asks_in_words(row)
         || ["apiError", "systemCard", "suppressed", "sideQuestion"]
             .iter()
@@ -1046,6 +1051,7 @@ impl Counts {
         turn: usize,
         artifacts: &[crate::document::ProjectedMessage],
         questions: &[Value],
+        plans: &[Value],
         sent: &[Value],
         reply: Option<&crate::document::ProjectedMessage>,
         inputs: &Inputs,
@@ -1071,10 +1077,15 @@ impl Counts {
             turn,
             artifacts: kept,
             questions: !questions.is_empty(),
+            plans: !plans.is_empty(),
             sends: failed_sends(sent).collect(),
             reply: reply.is_some(),
         };
-        (!tail.artifacts.is_empty() || tail.questions || !tail.sends.is_empty() || tail.reply)
+        (!tail.artifacts.is_empty()
+            || tail.questions
+            || tail.plans
+            || !tail.sends.is_empty()
+            || tail.reply)
             .then_some(tail)
     }
 }
@@ -1104,6 +1115,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
             tally,
             artifacts,
             questions,
+            plans,
             sent_messages,
             final_message,
             ..
@@ -1113,6 +1125,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                 0,
                 artifacts,
                 questions,
+                plans,
                 sent_messages,
                 final_message.as_ref(),
                 inputs,
@@ -1136,6 +1149,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                         at,
                         &turn.artifacts,
                         &turn.questions,
+                        &turn.plans,
                         &turn.sent_messages,
                         turn.final_message.as_ref(),
                         inputs,

@@ -104,6 +104,8 @@ pub(crate) struct GxStoreHost {
     /// The door a tab or session-control close came through, set by that door and taken by the
     /// request it builds, for gxserver's close log (server/src/session_close_log.rs).
     pub(crate) close_source: Option<&'static str>,
+    /// Bounded LIFO stack of recently closed sessions for Reopen Closed Session (Q5426).
+    pub(crate) recently_closed: ghostex_gx_core::RecentlyClosedSessions,
     pub(super) client: Option<GxClient>,
     transport: Option<GxStoreTransport>,
     /// Bumped by every client start, so a pump task or a restart timer of an earlier client can

@@ -178,7 +178,10 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("postponeBy", "Postpone By", "clock"),
     keyed(danger(row("close", "Close", "x")), "closeFocusedSession"),
     // A spot's own.
-    toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
+    keyed(
+        toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
+        "pinFocusedSession",
+    ),
     keyed(row("popout", "Popout", "external-link"), "popOutPane"),
     keyed(
         row("voiceCall", "Voice Call", "headset"),
@@ -194,9 +197,15 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("stopReading", "Stop Reading", "player-stop"),
     row("searchConversation", "Search Conversation", "search"),
     keyed(row("promptEditor", "Prompt Editor", "edit"), "promptEditor"),
-    toggle("snooze", "Snooze", "alarm", "Unsnooze", "alarm"),
+    keyed(
+        toggle("snooze", "Snooze", "alarm", "Unsnooze", "alarm"),
+        "snoozeFocusedSession",
+    ),
     row("markUnread", "Mark Unread", "circle-dot"),
-    toggle("park", "Park", "archive", "Unpark", "archive"),
+    keyed(
+        toggle("park", "Park", "archive", "Unpark", "archive"),
+        "parkFocusedSession",
+    ),
     row("box", "Box", "world"),
     row("cleanUpWorktree", "Clean Up Worktree", "archive"),
     row("keepWorktree", "Keep Worktree", "x"),
@@ -210,6 +219,11 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     ),
     row("sleepBelow", "Sleep Below", "moon"),
     danger(row("closeBelow", "Close Below", "x")),
+    // A pinned session's place among the pinned sessions drawn with it (the phone's long-press).
+    row("moveToTop", "Move to Top", "arrow-bar-to-up"),
+    row("moveUp", "Move Up", "arrow-up"),
+    row("moveDown", "Move Down", "arrow-down"),
+    row("moveToBottom", "Move to Bottom", "arrow-bar-to-down"),
     keyed(
         row("stashPrompt", "Stash Prompt", "stack-push"),
         "stashPrompt",
@@ -315,6 +329,14 @@ struct SpotRows {
     more: &'static [&'static str],
 }
 
+/// CDXC:Sidebar 2026-11-29 DECISION:
+/// User (Q5443): on the phone, a pinned session gets "move up and down", and "move to bottom move
+/// to top also needs to be there". The phone row's More starts with Move to Top, Move Up, Move Down
+/// and Move to Bottom, filled only for a pinned session while Pinned order is Manual, and only
+/// with the moves its place allows (apps/mobile/app/src/screens/sessions-screen/pinned-move.ts).
+/// They are More rows like the phone project menu's Move Project Up and Down, so the menu stays
+/// small. The desktop moves a pinned session by dragging it and has no such rows.
+///
 /// CDXC:WorkMode 2026-11-25 DECISION:
 /// User picked option D for merged-PR rows: the row's PR badge turns into a merge icon that opens
 /// the Clean up / Keep popup, and "the same two entries (Clean up worktree, Keep worktree) are
@@ -352,6 +374,11 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
                 "moveToProject",
             ],
             more: &[
+                "moveToTop",
+                "moveUp",
+                "moveDown",
+                "moveToBottom",
+                SEP,
                 "openTerminal",
                 "links",
                 "changes",

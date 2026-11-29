@@ -309,6 +309,7 @@ impl AttentionTracker {
         }
         effects.push(Effect::SessionAttentionRaised {
             session: key.clone(),
+            needs_you: crate::alert_rule::attention_needs_you(session),
         });
     }
 

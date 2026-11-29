@@ -32,6 +32,14 @@ impl GhostexGpuiApp {
                     self.start_new_agent_session(cx);
                     return;
                 }
+                // Q5426: Reopen the most recently closed session via the existing Previous
+                // Sessions restore path.
+                if action_id == "reopenClosedSession" {
+                    if let Some(history_id) = self.gx_store_pop_recently_closed_history_id() {
+                        self.restore_previous_session_from_history(history_id, cx);
+                    }
+                    return;
+                }
                 // focus/terminal_focus_hotkeys.rs
                 if action_id == "unfocusTerminal" {
                     self.unfocus_terminal(window, cx);
@@ -351,6 +359,39 @@ impl GhostexGpuiApp {
                                             "title": "",
                                             "shouldGenerateTitle": true,
                                         }),
+                                        cx,
+                                    );
+                                }
+                            }
+                            GpuiFocusedPaneRuntimeAction::PinSession
+                            | GpuiFocusedPaneRuntimeAction::SnoozeSession
+                            | GpuiFocusedPaneRuntimeAction::ParkSession
+                            | GpuiFocusedPaneRuntimeAction::CopySessionLink => {
+                                self.prune_local_workspace_session_mappings();
+                                let action = match runtime_action {
+                                    GpuiFocusedPaneRuntimeAction::PinSession => {
+                                        ghostex_gx_core::FocusedSessionMenuAction::Pin
+                                    }
+                                    GpuiFocusedPaneRuntimeAction::SnoozeSession => {
+                                        ghostex_gx_core::FocusedSessionMenuAction::Snooze
+                                    }
+                                    GpuiFocusedPaneRuntimeAction::ParkSession => {
+                                        ghostex_gx_core::FocusedSessionMenuAction::Park
+                                    }
+                                    GpuiFocusedPaneRuntimeAction::CopySessionLink => {
+                                        ghostex_gx_core::FocusedSessionMenuAction::CopyLink
+                                    }
+                                    _ => unreachable!(),
+                                };
+                                let session = self
+                                    .focused_agents_or_companion_shell_session_id()
+                                    .and_then(|id| self.workspace_terminal_session_key(id))
+                                    .or_else(|| self.gx_store.core.focus().focused_session.clone());
+                                if let Some(session) = session {
+                                    self.gx_store_run_focused_session_menu_action(
+                                        &session.to_sidebar_session_id(),
+                                        action,
+                                        window,
                                         cx,
                                     );
                                 }

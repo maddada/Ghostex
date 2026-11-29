@@ -17,7 +17,8 @@ use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
     Event, FocusOptions, Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, SessionKey,
     SessionPatch, close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
-    provider_transition_committed, terminal_lifecycle_fallback_focus,
+    provider_transition_committed, session_is_restorable_on_close,
+    terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
@@ -125,6 +126,8 @@ impl GhostexGpuiApp {
         // Close and keeps its row ("Keep it listed, asleep", server/src/claude_cloud/record.rs
         // `close_keeps_session_asleep`), so its row shows asleep instead of leaving the list.
         let keeps_row = close_keeps_claude_cloud_row(&self.gx_store.core, &session);
+        let restorable =
+            !keeps_row && session_is_restorable_on_close(&self.gx_store.core, &session);
         if keeps_row {
             self.gx_store_patch_tab_lifecycle(&session, LifecycleState::Sleeping, cx);
         } else {
@@ -152,7 +155,11 @@ impl GhostexGpuiApp {
         });
         cx.spawn(async move |this, cx| {
             let result = gx_rpc(None, "/api/transitionSession", params).await;
-            if result.is_err() && !keeps_row {
+            if result.is_ok() && restorable {
+                let _ = this.update(cx, |this, _| {
+                    this.gx_store_record_closed_session(session);
+                });
+            } else if result.is_err() && !keeps_row {
                 let _ = this.update(cx, |this, cx| {
                     this.gx_store_tab_lifecycle_intent(Intent::UnhideSession { session }, cx);
                 });
@@ -259,18 +266,31 @@ impl GhostexGpuiApp {
         }
         let timeout = Duration::from_millis(REMOTE_AWAITED_TIMEOUT_MS);
         if request.action == "close" {
+            let closed_key = SessionKey {
+                machine: ghostex_gx_core::MachineId::Remote(machine_id.clone()),
+                project_id: project_id.clone(),
+                session_id: request.session_id.clone(),
+            };
+            let restorable = session_is_restorable_on_close(&self.gx_store.core, &closed_key);
             // CDXC:RemoteMachines 2026-08-08 WHY: a remote direct close focuses its surviving terminal through the same native open as a remote session click; a presentation-only focus update selected the row but never moved keyboard ownership.
             if let Some(replacement) = replacement {
                 self.gx_store_open_remote_tab(&replacement, cx);
             }
-            self.start_gpui_remote_sidebar_rpc(
+            let task = self.start_gpui_remote_sidebar_rpc(
                 &machine_id,
                 "/api/killSession",
                 Some(params),
                 timeout,
                 GpuiRemoteSidebarRpcMode::Awaited,
                 cx,
-            )
+            );
+            cx.spawn(async move |this, cx| {
+                if task.await.is_ok() && restorable {
+                    let _ = this.update(cx, |this, _| {
+                        this.gx_store_record_closed_session(closed_key);
+                    });
+                }
+            })
             .detach();
             return;
         }

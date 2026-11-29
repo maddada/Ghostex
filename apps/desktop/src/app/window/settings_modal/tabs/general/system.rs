@@ -2,8 +2,8 @@
 //! Sessions and Experimental.
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    Chip, PageAction, RowSpec, action_buttons_field, chips_field, reset_key, select_field,
-    settings_section, sound_field, toggle_color_field, toggle_field_with,
+    Chip, PageAction, RowSpec, SoundFieldMode, action_buttons_field, chips_field, reset_key,
+    select_field, settings_section, sound_field, toggle_color_field, toggle_field_with,
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};
@@ -442,7 +442,7 @@ fn sounds_section(
         let spec = g.spec(
             "attentionAlertsFor",
             "Alert me for",
-            "A red dot (an approval, a stuck or blocked session) always alerts. All plays the finished sound and shows the system notification whenever an agent finishes, and for a coordinator only once none of its workers is still working; Needs you only does that only when it asks you something, waits for approval, or ends with Blocked or Needs you. Workers follow the Workers setting instead. The bell keeps a row either way.",
+            "A red dot (an approval, a stuck or blocked session) always alerts. All plays the sound and shows the system notification whenever an agent finishes, and for a coordinator only once none of its workers is still working; Needs you only does that only when it asks you something, waits for approval, or ends with Blocked or Needs you. Workers follow the Workers setting instead. The bell keeps a row either way.",
         );
         rows.extend(page.segmented(
             g,
@@ -523,7 +523,7 @@ fn sounds_section(
         let spec = g.spec(
             "completionSound",
             "Agent finished sound",
-            "The sound when an agent finishes a task or needs you, or Off.",
+            "The sound when an agent finishes a task, or Off.",
         );
         let value = g.values.string("completionSound");
         rows.push(sound_field(
@@ -532,7 +532,29 @@ fn sounds_section(
             "completionSound",
             spec,
             Some(reset_key::<GeneralTab>("completionSound")),
-            true,
+            SoundFieldMode::AllowOff,
+            None,
+            &value,
+            window,
+            cx,
+        ));
+    }
+    if g.visible(s, "needsYouSound") {
+        let spec = g.spec(
+            "needsYouSound",
+            "Agent needs you sound",
+            "The sound when an agent asks a question, waits for approval, or needs you, or Off. Same as finished plays Agent finished sound.",
+        );
+        let value = g.values.string("needsYouSound");
+        let finished = g.values.string("completionSound");
+        rows.push(sound_field(
+            page,
+            &p,
+            "needsYouSound",
+            spec,
+            Some(reset_key::<GeneralTab>("needsYouSound")),
+            SoundFieldMode::FollowFinishedOrOff,
+            Some(&finished),
             &value,
             window,
             cx,
@@ -551,7 +573,8 @@ fn sounds_section(
             "actionCompletionSound",
             spec,
             Some(reset_key::<GeneralTab>("actionCompletionSound")),
-            false,
+            SoundFieldMode::Required,
+            None,
             &value,
             window,
             cx,

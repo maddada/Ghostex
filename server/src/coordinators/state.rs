@@ -704,12 +704,8 @@ fn notice_resets_at(notice: &SessionChatTerminalNotice) -> Option<String> {
             return Some(at.to_string());
         }
     }
-    let duration = crate::session_chat_notice::parse_notice_reset_duration(notice)?;
-    let base = chrono::DateTime::parse_from_rfc3339(&notice.detected_at)
-        .ok()
-        .map(|dt| dt.with_timezone(&chrono::Utc))
-        .unwrap_or_else(chrono::Utc::now);
-    Some((base + duration).to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    let reset = crate::session_chat_notice::parse_notice_reset(notice, chrono::Utc::now())?;
+    Some(reset.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
 }
 
 fn notice_auto_recover(notice: &SessionChatTerminalNotice) -> bool {
