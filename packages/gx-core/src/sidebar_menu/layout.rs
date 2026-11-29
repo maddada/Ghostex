@@ -18,10 +18,11 @@
 //! User: the project right-click menu is "way too long" (17 rows on main), then picked layout A
 //! (Q4313) on the drawn proposals, with "New Browser Tab" named "New Tab" and "Rename" named
 //! "Rename Project". The project menu follows the session menu's rules from this same list: a tile
-//! row (Rename Project, Add Worktree, New Terminal, New Tab), Copy ›, Organise › (Project Group,
-//! Spaces, Move to Workspace), Hide, one More › with everything else (Advanced › Autopilot became
-//! More › Autopilot), then Close Inactive and Close Project. Every action stays; a worktree's own
-//! short menu is unchanged. `project_menu_layout` is it, for the sidebar (desktop and web) and the
+//! row (Rename Project, Add Worktree, New Terminal), Copy ›, Organise › (Project Group, Spaces,
+//! Move to Workspace), Hide, one More › with everything else (Advanced › Autopilot became More ›
+//! Autopilot), then Close Inactive and Close Project. On 2026-11-29 the user took New Tab out of
+//! the project's menus ("take away new tab pls from the options for project, no need for it",
+//! Q240); every other action stays. `project_menu_layout` is it, for the sidebar (desktop and web) and the
 //! phone's project menu.
 //!
 //! CDXC:ContextMenus 2026-11-20 SEE-ALSO: session.rs (the sidebar fills this list),
@@ -163,11 +164,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "sleepFocusedSession",
     ),
     keyed(row("fork", "Fork", "git-fork"), "forkSession"),
-    row(
-        "bringBackToParent",
-        "Bring Back to Parent",
-        "arrow-back-up",
-    ),
+    row("bringBackToParent", "Bring Back to Parent", "arrow-back-up"),
     keyed(row("fullReload", "Full Reload", "refresh"), "reloadSession"),
     row("switchAccount", "Switch Account", "switch-horizontal"),
     keyed(
@@ -250,7 +247,6 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     // session menu's rows above, under the same names.
     row("renameProject", "Rename Project", "pencil"),
     row("addWorktree", "Add Worktree", "git-branch"),
-    keyed(row("newTab", "New Tab", "world"), "openBrowserPane"),
     row("copyPath", "Copy Path", "copy"),
     row("copyRemoteUrl", "Copy Remote URL", "link"),
     row("organise", "Organise", "folders"),
@@ -482,17 +478,12 @@ pub fn tidy_separators<T>(items: Vec<T>, is_separator: impl Fn(&T) -> bool) -> V
 
 /// The project menu a spot shows (CDXC:ContextMenus 2026-11-20, Q4313 A): its tiles, Copy ›,
 /// Organise ›, Hide, More ›, then the two Close rows. The phone has no Rename Project, Add
-/// Worktree, New Tab, Hide or Close Project of its own, and adds its own rows to More.
+/// Worktree, Hide or Close Project of its own, and adds its own rows to More.
 pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
     use LayoutNode::{More, Row, Separator, Submenu, Tiles};
     match spot {
         ProjectMenuSpot::Sidebar => vec![
-            Tiles(vec![
-                "renameProject",
-                "addWorktree",
-                "newTerminal",
-                "newTab",
-            ]),
+            Tiles(vec!["renameProject", "addWorktree", "newTerminal"]),
             Submenu("copy", nodes(&["copyPath", "copyRemoteUrl"])),
             Submenu(
                 "organise",
@@ -745,7 +736,7 @@ mod project_layout_tests {
         assert_eq!(
             filled(ProjectMenuSpot::Sidebar, &every),
             [
-                "[Rename Project, Add Worktree, New Terminal, New Tab]",
+                "[Rename Project, Add Worktree, New Terminal]",
                 "Copy › (Copy Path, Copy Remote URL)",
                 "Organise › (Project Group, Spaces, Move to Workspace)",
                 "Hide",

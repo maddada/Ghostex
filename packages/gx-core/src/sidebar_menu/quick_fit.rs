@@ -3,13 +3,15 @@
 //! CDXC:ContextMenus 2026-11-29 DECISION:
 //! User, of the project menu's tile row cutting its 4th tile ("New Tab") off at the menu's edge:
 //! "make the 4th option not cut off like this instead make it show as a regular item when
-//! there's no space", for every menu with a tile row. Tiles that fit the menu's width at their
-//! normal size stay tiles; each tile that would not fit leaves the row and shows as a regular row
-//! (its own label, icon, command and hotkey) right under the tile row, above the menu's other
-//! rows. Never a clipped or squashed tile, and never the same action as a tile and a row. The
-//! renderer knows the menu's width; it asks [`quick_tiles_that_fit`] and hands the count to
-//! [`fit_quick_rows`], so every menu with a tile row (the sidebar's, the chat box ⋯) moves tiles
-//! the same way.
+//! there's no space", for every menu with a tile row, then on the before/after page (Q240): "when
+//! thinner than being able to show 3 up top then just show them as regular menu items". A menu
+//! wide enough for three tiles at their normal size shows its tiles, and any tile past what fits
+//! leaves the row and shows as a regular row (its own label, icon, command and hotkey) right under
+//! it, above the menu's other rows. A menu too narrow for three shows no tiles at all: every one
+//! is a regular row, in the same place. Never a clipped or squashed tile, and never the same
+//! action as a tile and a row. The renderer knows the menu's width; it asks
+//! [`quick_tiles_that_fit`] and hands the count to [`fit_quick_rows`], so every menu with a tile
+//! row (the sidebar's, the chat box ⋯) moves tiles the same way.
 
 use serde_json::Value;
 
@@ -21,12 +23,21 @@ pub const QUICK_TILE_GAP: f32 = 4.0;
 /// Marks a row that is a tile moved out of the quick row above it, so a later fit can put it back.
 const OVERFLOW_KEY: &str = "quickOverflow";
 
-/// How many tiles fit side by side in `inner_width` (the menu's width inside its padding and
-/// border, before the zoom), each at least [`QUICK_TILE_MIN_WIDTH`] wide.
+/// The fewest tiles a menu must have room for to show a tile row at all.
+pub const QUICK_ROW_MIN_ROOM: usize = 3;
+
+/// How many tiles a quick row keeps in `inner_width` (the menu's width inside its padding and
+/// border, before the zoom), each at least [`QUICK_TILE_MIN_WIDTH`] wide: none when fewer than
+/// [`QUICK_ROW_MIN_ROOM`] would fit.
 pub fn quick_tiles_that_fit(inner_width: f32) -> usize {
-    ((inner_width + QUICK_TILE_GAP) / (QUICK_TILE_MIN_WIDTH + QUICK_TILE_GAP))
+    let room = ((inner_width + QUICK_TILE_GAP) / (QUICK_TILE_MIN_WIDTH + QUICK_TILE_GAP))
         .floor()
-        .max(0.0) as usize
+        .max(0.0) as usize;
+    if room < QUICK_ROW_MIN_ROOM {
+        0
+    } else {
+        room
+    }
 }
 
 /// Whether `item` is a tile [`fit_quick_rows`] moved out of its quick row.
