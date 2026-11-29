@@ -109,6 +109,7 @@ mod rpc_types;
 mod runtime_facts;
 pub(crate) mod security_notice;
 mod session_deep_link;
+mod session_hotkeys;
 mod session_links;
 mod session_mentions;
 mod session_walk;

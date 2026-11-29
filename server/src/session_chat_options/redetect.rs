@@ -251,6 +251,7 @@ pub(crate) fn emit_session_chat_options_state_frame(
                 crate::side_chats::insert_side_chats(map, project_id, session_id);
                 crate::secret_requests::insert_secret_requests(map, project_id, session_id);
                 crate::session_needs_you::insert_needs_you(map, project_id, session_id);
+                crate::session_branch_change::insert_branch_change(map, project_id, session_id);
                 crate::coordinators::insert_relayed_answers(map, project_id, session_id);
                 crate::autopilot::insert_chat_autopilot(map, project_id, session_id);
                 crate::collab_shim::insert_chat_collab(map, project_id, session_id);

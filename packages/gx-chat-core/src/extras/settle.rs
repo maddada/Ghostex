@@ -144,6 +144,8 @@ fn settle_with_ids(
             {
                 effects.extend(more);
             } else if crate::extras::secret_requests::settle(state, *request_id, answer.clone()) {
+            } else if crate::extras::composer_cards::settle_rpc(state, *request_id, answer.clone())
+            {
             } else if crate::extras::relayed_approvals::settle(state, *request_id, answer.clone()) {
             } else if let Some(more) =
                 settle_terminal_tail_rpc(state, *request_id, answer, context.now_ms)
@@ -188,6 +190,7 @@ fn settle_with_ids(
             if state.core.timer_fired(FLEET_CLOCK) {
                 state.core.request_publish();
             }
+            crate::extras::composer_cards::settle_tick(state, context);
             // Board answers gxserver never answered go again (`wait_out_answer`).
             if state
                 .core
@@ -251,12 +254,6 @@ fn settle_with_ids(
     track_transcript_loading(state, context);
     let working = working(state);
     let tasks = state.session.agent_tasks.clone();
-    // Serialising every row is only worth it while the search field is open.
-    let items = if state.extras.search.open {
-        transcript_items(state, context)
-    } else {
-        Vec::new()
-    };
     let presented = crate::session::working::presents_working(state);
     working_strip::settle_working_word(&mut state.extras.working_word, presented, context);
     panels::settle_task_signature(&mut state.extras.panels, tasks.as_ref());
@@ -271,12 +268,28 @@ fn settle_with_ids(
         let prompt_open = state.session.prompt.is_some();
         terminal_tail::expire(&mut state.extras.terminal_tail, (working, prompt_open));
     }
+    settle_activity_clock(state, context);
+    crate::extras::dock_approvals::settle(state, context);
+    arm_timers(state, context);
+    effects
+}
+
+/// Settles transcript search against the rows `transcript::rows::refresh` just produced, then
+/// advances any history seek. Runs after `rows::refresh` in `ChatCore::refresh_state` so a newly
+/// paged-in transcript page is searched on the turn it arrives instead of a turn late (which
+/// dropped matches on the oldest page when `has_more` turned false).
+pub fn settle_search(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     // Reduced and Quiet fold the work the way the renderers draw it (`SearchFolds::quiet_style`).
     state.extras.search.folds.quiet_style = state.transcript_view.chat_look.agent_work
         != crate::transcript::chat_look::AgentWork::Default;
     state.extras.search.folds.hidden = state.transcript_view.hidden_work();
+    // Serialising every row is only worth it while the search field is open.
+    let mut items = if state.extras.search.open {
+        transcript_items(state, context)
+    } else {
+        Vec::new()
+    };
     // A closed Quiet View line's rows are out of sight (`transcript/quiet_view.rs`).
-    let mut items = items;
     if state.extras.search.open {
         for rows in
             crate::transcript::quiet_view::closed_rows(state, context, &state.extras.search.folds)
@@ -288,11 +301,7 @@ fn settle_with_ids(
     }
     state.extras.search.more_unloaded = state.messages.has_more;
     search::settle(&mut state.extras.search, &items);
-    effects.extend(search::advance_seek(state, context));
-    settle_activity_clock(state, context);
-    crate::extras::dock_approvals::settle(state, context);
-    arm_timers(state, context);
-    effects
+    search::advance_seek(state, context)
 }
 
 /// `computeSessionChatActivity`'s clock: the initializer on the first render, then

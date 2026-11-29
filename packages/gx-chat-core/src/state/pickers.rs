@@ -134,6 +134,9 @@ pub struct ForkBranchesState {
     pub branches: Vec<ForkBranch>,
     /// The id of a `/api/bringBackFork` call in flight, if any.
     pub bring_back_request_id: Option<u64>,
+    /// The chat this one was forked from, for the "Forked from" line
+    /// (`transcript/forked_from.rs`). Absent for a chat that is no fork and from an older gxserver.
+    pub forked_from: Option<crate::transcript::forked_from::ForkedFrom>,
 }
 
 /// The context meter and the row editor.

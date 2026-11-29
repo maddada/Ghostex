@@ -33,6 +33,10 @@ pub struct ForkBranch {
     /// Present when this branch is a fork of another session in the family.
     #[serde(default)]
     pub forked_from_session_id: Option<String>,
+    /// The agent's own conversation id, which names a Codex fork's stitched divider
+    /// (`transcript/forked_from.rs`).
+    #[serde(default)]
+    pub agent_session_id: Option<String>,
 }
 
 /// One branch is not a family: there is nothing to switch to.

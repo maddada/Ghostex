@@ -20,6 +20,8 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Toggle Summary Mode | `ctrl+alt+s` | `cmd+alt+shift+s` | none |  | Turn Summary view on in the chat session you are in, or off again to Normal view. | `toggleChatSummaryMode` |
 | Maximize Chat Box | `ctrl+alt+m` | `cmd+alt+shift+m` | none |  | Maximize the chat box of the chat session you are in, or restore it. | `toggleChatComposerMaximized` |
 | Files & Links | `ctrl+alt+l` | `cmd+alt+shift+l` | none |  | Show or hide the files and links mentioned in the chat session you are in. | `toggleChatFilesLinks` |
+| Previous Prompt | unassigned |  | none |  | Scroll the chat you are in up to the prompt before the one in view, like the arrow above the chat's minimap. | `previousChatPrompt` |
+| Next Prompt | unassigned |  | none |  | Scroll the chat you are in down to the next prompt, like the arrow below the chat's minimap. | `nextChatPrompt` |
 | New Chat: Project | `alt+o` |  | none |  | While a new chat's message box has focus, open the project search in the bar above it. It takes Option+O from the message box on a Mac (no ø there): if your keyboard types a letter with Option+O, pick another key. | `newChatPickProject` |
 | New Chat: Computer | `alt+m` |  | none |  | While a new chat's message box has focus, open the computers that have the project, in the bar above it. It takes Option+M from the message box on a Mac (no µ there): if your keyboard types a letter with Option+M, pick another key. | `newChatPickComputer` |
 | New Chat: Where It Runs | `alt+w` |  | none |  | While a new chat's message box has focus, open where it runs (This folder, New worktree, Existing, Cloud Box) in the bar above it; 1 to 4 pick. It takes Option+W from the message box on a Mac (no ∑ there): if your keyboard types a letter with Option+W, pick another key. | `newChatPickWhere` |
@@ -33,6 +35,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Stop Reading | unassigned |  | unassigned |  | Stop Read aloud, whichever reply it is reading. | `readAloudStop` |
 | New Session | `cmd+n` |  | `cmd+n` | `cmd+shift+d` | Start a new chat draft in the active project (or No project). | `createAgentSession` |
 | New Terminal | `cmd+shift+t` |  | `cmd+shift+t` |  | Create a terminal session. | `createSession` |
+| Reopen Closed Session | unassigned |  | unassigned |  | Reopen the most recently closed session. | `reopenClosedSession` |
 | Open Quick Access: Commands | `cmd+shift+p` |  | `cmd+shift+p` |  | Open Ghostex Quick Access on Commands. | `openCommandPalette` |
 | Open Quick Access: Recent Sessions | `cmd+p` |  | `cmd+p` | `cmd+alt+shift+p` | Open Ghostex Quick Access on Recent Sessions. | `openSessionSearchPalette` |
 | Open Quick Access: Recent Projects | `cmd+alt+shift+o` |  | `cmd+alt+shift+o` |  | Open Ghostex Quick Access on Recent Projects. | `openProjectSearchPalette` |
@@ -95,6 +98,10 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Session: Close | `cmd+shift+backspace` |  | `cmd+shift+backspace` |  | Close the focused pane or session. | `closeFocusedSession` |
 | Session: Popout | `ctrl+shift+o` | `cmd+alt+o` | `ctrl+shift+o` | `cmd+alt+o` | Open the focused pane's session in a popup, or bring it back. | `popOutPane` |
 | Session: Generate Title | unassigned |  | unassigned |  | Name the focused session from its recent prompts. | `generateSessionTitle` |
+| Session: Pin / Unpin | unassigned |  | unassigned |  | Pin or unpin the focused session in the sidebar. | `pinFocusedSession` |
+| Session: Snooze | unassigned |  | unassigned |  | Snooze or unsnooze the focused session. | `snoozeFocusedSession` |
+| Session: Park | unassigned |  | unassigned |  | Park or unpark the focused session. | `parkFocusedSession` |
+| Session: Copy Link | unassigned |  | unassigned |  | Copy the link to the focused session. | `copyFocusedSessionLink` |
 | Previous Group | unassigned |  | unassigned |  | Focus the previous group. | `focusPreviousGroup` |
 | Next Group | unassigned |  | unassigned |  | Focus the next group. | `focusNextGroup` |
 | Back | `cmd+[` | `cmd+alt+shift+[` | `cmd+[` | `cmd+alt+shift+[` | Go back to the previously active session or project. | `navigateHistoryBack` |

@@ -112,6 +112,8 @@ action_kinds! {
     BringBackSideChat => "bringBackSideChat",
     DeleteSideChat => "deleteSideChat",
     AnswerSecretRequest => "answerSecretRequest",
+    // The cards above the chat box the core makes itself (extras/composer_cards.rs).
+    ComposerCard => "composerCard",
     AnswerRelayedApproval => "answerRelayedApproval",
     SearchOpen => "searchOpen",
     SearchClose => "searchClose",
@@ -326,6 +328,8 @@ action_kinds! {
     RewindCancel => "rewindCancel",
     RewindSubmit => "rewindSubmit",
     SavePrompt => "savePrompt",
+    // Expand text on a sent message's quote pill (`composer/quote_pills.rs`).
+    ExpandSentQuote => "expandSentQuote",
 
     // Read aloud (`read_aloud/actions.rs`).
     ReadAloudMessage => "readAloudMessage",

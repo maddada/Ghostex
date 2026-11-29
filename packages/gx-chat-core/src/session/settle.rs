@@ -103,6 +103,8 @@ pub fn before_compose(state: &mut ChatState, context: &ChatContext) {
     if state.session.interrupted && !working_signal(state) {
         state.session.interrupted = false;
     }
+    // The turn ended, so Stop worked: no Agent not responding card.
+    crate::extras::composer_cards::settle(state, context.now_ms);
 
     confirm_fast_mode_marker(state);
     crate::session::terminal::settle(state, is_working(state));

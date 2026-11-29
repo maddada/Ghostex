@@ -443,6 +443,7 @@ fn is_known_command(name: &str) -> bool {
         "save-agent",
         "focus-session",
         "acknowledge-session-attention",
+        "mark-session-unread",
         "ack-session-attention",
         "focus-group",
         "switch-project",
@@ -741,6 +742,9 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             plain,
             args,
         ),
+        "mark-session-unread" => {
+            run_bridge_action("markSessionUnread", Parser::SessionSelector, plain, args)
+        }
         "focus-group" => run_bridge_action("focusGroup", Parser::Group, plain, args),
         "switch-project" => run_bridge_action("switchProject", Parser::Project, plain, args),
         "move-project" => {

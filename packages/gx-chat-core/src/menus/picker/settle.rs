@@ -230,6 +230,8 @@ fn settle_fork_branches(state: &mut ChatState, request_id: u64, outcome: &RpcOut
     let RpcOutcome::Ok { result } = outcome else {
         return;
     };
+    state.pickers.fork_branches.forked_from =
+        crate::transcript::forked_from::parse_forked_from(result);
     let branches: Vec<ForkBranch> = result
         .get("branches")
         .and_then(|branches| serde_json::from_value(branches.clone()).ok())

@@ -196,6 +196,40 @@ pub fn project_message(
     working: bool,
     edits_run: bool,
 ) -> Value {
+    project_message_quoting(
+        message,
+        forms,
+        messages,
+        agent_path,
+        working_directory,
+        line_breaks,
+        context,
+        spans,
+        question_tags,
+        tool_cards,
+        working,
+        edits_run,
+        &[],
+    )
+}
+
+/// [`project_message`], with the quotes whose sent pill Expand text turned back into plain words.
+#[allow(clippy::too_many_arguments)]
+fn project_message_quoting(
+    message: &ChatMessage,
+    forms: &std::cell::OnceCell<Vec<QuestionForm>>,
+    messages: &[ChatRow],
+    agent_path: &str,
+    working_directory: Option<&str>,
+    line_breaks: AgentLineBreaks,
+    context: &ChatContext,
+    spans: &std::collections::HashMap<String, (i64, i64)>,
+    question_tags: &[QuestionTag],
+    tool_cards: bool,
+    working: bool,
+    edits_run: bool,
+    expanded_quotes: &[String],
+) -> Value {
     let durations: std::collections::HashMap<String, i64> = spans
         .iter()
         .filter(|(_, (start, end))| end > start)
@@ -223,8 +257,17 @@ pub fn project_message(
     let user_markdown = is_user.then(|| normalize_user_message_markdown(user_words));
     // Review comment blocks show as the pills they were sent from (`review_comments.rs`); copying
     // the message still gives the full blocks.
+    // A quote of an earlier message's words shows as the quote pill it was sent from
+    // (`quote_pills.rs`), linked to that message.
     let displayed_body = if let Some(markdown) = &user_markdown {
-        crate::composer::review_comments::collapse_review_comments(markdown)
+        let comments = crate::composer::review_comments::collapse_review_comments(markdown);
+        crate::composer::quote_pills::collapse_quotes(
+            &comments,
+            &message.id,
+            messages,
+            expanded_quotes,
+        )
+        .markdown
     } else if message.role == ChatRole::Assistant {
         // Q-tags become links to the question that asked them (`open_questions.rs`).
         link_question_tags(&agent_line_breaks(&body, line_breaks), question_tags)
@@ -451,6 +494,18 @@ pub fn project_message(
                 .collect(),
         ),
     );
+    // The plans this message proposed (`plan_card.rs`), drawn as their cards after its tool rows;
+    // only present when there are some.
+    let plans: Vec<Value> = tool_pairs
+        .iter()
+        .enumerate()
+        .filter_map(|(at, pair)| {
+            crate::transcript::plan_card::plan_card(pair, &format!("plan:{}:{at}", message.id))
+        })
+        .collect();
+    if !plans.is_empty() {
+        projected.insert("plans".to_string(), Value::Array(plans));
+    }
     // The "GBot added" cards this message's commands printed (`gbot_cards.rs`), drawn after its
     // tool rows; only present when there are some.
     let gbot_cards: Vec<Value> = tool_pairs
@@ -787,6 +842,9 @@ pub(crate) fn latest_worked_turn(items: &[RenderItem], working: bool) -> Option<
 /// the pass is parameterised rather than reading `ChatState` directly.
 pub struct ProjectionScope<'a> {
     pub messages: &'a [ChatRow],
+    /// The quotes whose sent pill Expand text turned back into plain words
+    /// (`TranscriptViewState::expanded_quotes`).
+    pub expanded_quotes: &'a [String],
     pub working: bool,
     pub summary: bool,
     /// The rows a `loadWork` read brought back, keyed by the turn's user-message id. A child
@@ -905,6 +963,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
     );
     ProjectionScope {
         messages: &state.messages.composed,
+        expanded_quotes: &view.expanded_quotes,
         working: is_working(state),
         summary: view.summary_mode,
         deferred: &view.deferred,
@@ -1030,7 +1089,7 @@ fn project_entry(
         std::iter::once(scope.messages).chain(scope.deferred.values().map(Vec::as_slice)),
     );
     spans.extend(task_spans);
-    let model = project_message(
+    let model = project_message_quoting(
         message,
         &scope.question_forms,
         scope.messages,
@@ -1043,7 +1102,15 @@ fn project_entry(
         scope.tool_cards,
         scope.working,
         edits_run(scope, &arrived.id),
+        scope.expanded_quotes,
     );
+    // A prompt that quotes is drawn from the messages before it (`quote_pills::collapse_quotes`),
+    // so it is projected again when the chat's messages or the expanded quotes change.
+    let quote_key = (message.role == ChatRole::User
+        && prose_markdown(&message.blocks)
+            .lines()
+            .any(|line| line.starts_with('>')))
+    .then_some((scope.messages.len(), scope.expanded_quotes.len()));
     let words = if message.role == ChatRole::Assistant {
         tag_words(&prose_markdown(&message.blocks))
     } else {
@@ -1059,6 +1126,7 @@ fn project_entry(
         line_breaks: scope.line_breaks,
         linked_tags: linked_words(&words, &scope.question_tags),
         tag_words: words,
+        quote_key,
     }
 }
 
@@ -1073,6 +1141,9 @@ fn fresh(entry: &ProjectedMessage, message: &ChatRow, scope: &ProjectionScope<'_
         && linked_words(&entry.tag_words, &scope.question_tags) == entry.linked_tags
         && crate::transcript::tool_card::card_fresh(&entry.model, entry.unanswered, scope.working)
         && (!entry.unanswered || entry.edits_run == edits_run(scope, &message.id))
+        && entry
+            .quote_key
+            .is_none_or(|key| key == (scope.messages.len(), scope.expanded_quotes.len()))
 }
 
 /// Whether an edit of the row `id` that has no result yet draws as running: the row is in the
@@ -1836,6 +1907,19 @@ fn turn_items(
                             }
                         })
                         .collect(),
+                    plans: collapsed_work
+                        .iter()
+                        .flat_map(|row| {
+                            match builder
+                                .message_or_placeholder(row, eager, Draw::Read)
+                                .get("plans")
+                                .cloned()
+                            {
+                                Some(Value::Array(cards)) => cards,
+                                _ => Vec::new(),
+                            }
+                        })
+                        .collect(),
                     artifacts: visible_artifacts
                         .iter()
                         .map(|message| builder.message_or_placeholder(message, eager, Draw::Row))
@@ -1923,7 +2007,14 @@ pub fn row_detail(
     index: usize,
 ) -> Option<Value> {
     let _ = context;
-    let detail = row_detail_scope(&state.transcript_view.projected, kind, message_id, index)?;
+    let working_directory = state.transcript_view.working_directory.as_deref();
+    let detail = row_detail_scope(
+        &state.transcript_view.projected,
+        kind,
+        message_id,
+        index,
+        working_directory,
+    )?;
     if kind != "tool" {
         return Some(detail);
     }
@@ -1955,10 +2046,13 @@ pub fn row_detail(
                 call_id: call_id.clone(),
                 patch: patch.clone(),
             };
-            Some(open_tool_detail(&ToolPair {
-                call: pair.call,
-                result: Some(&whole),
-            }))
+            Some(open_tool_detail(
+                &ToolPair {
+                    call: pair.call,
+                    result: Some(&whole),
+                },
+                working_directory,
+            ))
         }
         None => {
             let mut detail = detail;
@@ -1995,6 +2089,7 @@ pub fn row_detail_scope(
     kind: &str,
     message_id: &str,
     index: usize,
+    working_directory: Option<&str>,
 ) -> Option<Value> {
     let source = &cache.get(message_id)?.source;
     let (files, tools) = message_tool_rows(source);
@@ -2006,7 +2101,9 @@ pub fn row_detail_scope(
             "preview": crate::transcript::file_change_rows::file_change_preview_end(&change.lines),
         }));
     }
-    tools.get(index).map(open_tool_detail)
+    tools
+        .get(index)
+        .map(|pair| open_tool_detail(pair, working_directory))
 }
 
 /// "2 held notes went in with this message" under a user's message, with each note (who sent it

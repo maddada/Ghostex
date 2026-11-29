@@ -47,6 +47,7 @@ fn scope<'a>(
 ) -> ProjectionScope<'a> {
     ProjectionScope {
         messages,
+        expanded_quotes: &view.expanded_quotes,
         working,
         // A subagent transcript is always read in normal mode.
         summary: false,
@@ -203,6 +204,7 @@ pub fn row_detail(state: &ChatState, kind: &str, message_id: &str, index: usize)
         kind,
         message_id,
         index,
+        state.transcript_view.working_directory.as_deref(),
     )
 }
 

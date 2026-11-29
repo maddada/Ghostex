@@ -39,7 +39,13 @@ pub(super) async fn route_sessions_http(
                     true,
                 )?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
-                crate::no_project::place_create_alias(&state, db, repository, &mut params)?;
+                crate::no_project::place_create_alias(
+                    &state,
+                    db,
+                    repository,
+                    &mut params,
+                    caller_session(&caller),
+                )?;
                 // A session whose folder is missing never starts (the provider refuses it, and it does
                 // not expand `~`), so a new session's own `cwd` is stored as the folder it checked on
                 // this computer; a restore keeps its source's.
@@ -88,7 +94,13 @@ pub(super) async fn route_sessions_http(
                 )?;
                 crate::gbots::add_create_project_path(&state, db, repository, &mut placed)?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
-                crate::no_project::place_create_alias(&state, db, repository, &mut placed)?;
+                crate::no_project::place_create_alias(
+                    &state,
+                    db,
+                    repository,
+                    &mut placed,
+                    caller_session(&caller),
+                )?;
                 // Who the first request is from: the user's message `agents send --as-user`
                 // starts it with, labelled, or an agent's, signed (session_chat_send/sender_mark.rs).
                 let as_user_log =
@@ -1207,4 +1219,17 @@ fn board_card_resolves_thread(body: &Value) -> Option<(String, String)> {
         text("threadProjectId").to_string(),
         text("threadSessionId").to_string(),
     ))
+}
+
+/// The session a request comes from (its own `gxs_` token), such as the coordinator running
+/// `start-thread`; no_project/project.rs keeps a home coordinator's thread with it.
+fn caller_session(caller: &crate::security::Principal) -> Option<(&str, &str)> {
+    match caller {
+        crate::security::Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } => Some((project_id.as_str(), session_id.as_str())),
+        _ => None,
+    }
 }

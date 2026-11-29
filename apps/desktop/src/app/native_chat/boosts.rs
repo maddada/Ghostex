@@ -265,8 +265,9 @@ impl NativeChatView {
             .collect()
     }
 
-    /// Whether `position` is over a Boost pill in the chat box.
-    pub(super) fn boost_pill_at(&self, position: gpui::Point<Pixels>, cx: &gpui::App) -> bool {
+    /// Whether `position` is over a chat box pill with a right-click menu of its own: a Boost pill
+    /// or a quote pill (quote_pill_drag.rs).
+    pub(super) fn own_menu_pill_at(&self, position: gpui::Point<Pixels>, cx: &gpui::App) -> bool {
         let Some(range) = self
             .input
             .as_ref()
@@ -274,9 +275,9 @@ impl NativeChatView {
         else {
             return false;
         };
-        self.composer_references
-            .iter()
-            .any(|reference| reference.range == range && reference.kind == "boost")
+        self.composer_references.iter().any(|reference| {
+            reference.range == range && matches!(reference.kind.as_str(), "boost" | "quote")
+        })
     }
 
     /// A pick in a Boost pill's right-click menu. The pill must still sit at the range the menu
@@ -1225,9 +1226,9 @@ impl NativeChatView {
     /// Open the chat box's drawn right-click menu at the pointer (`composer_context_menu`).
     fn show_composer_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = window.mouse_position();
-        // A right click on a Boost pill opens the pill's own menu (Expand, Edit Boost, Remove;
-        // reference_menu.rs) instead.
-        if self.boost_pill_at(at, cx) {
+        // A right click on a Boost or quote pill opens the pill's own menu (reference_menu.rs)
+        // instead.
+        if self.own_menu_pill_at(at, cx) {
             return;
         }
         let has_selection = self
@@ -1544,7 +1545,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                     )
             }))
             .into_any_element(),
-        "map" | "workers" | "worktree" => div()
+        "map" | "workers" | "swarm" | "worktree" => div()
             .size_full()
             .flex()
             .flex_col()
@@ -1563,6 +1564,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                     .child(small(
                         match kind {
                             "workers" => "Coordinator",
+                            "swarm" => "Swarm · tracker",
                             "worktree" => "main",
                             _ => "Chat box",
                         },
@@ -1574,6 +1576,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                 div().flex().gap(px(8.0 * s)).children(
                     match kind {
                         "workers" => vec!["Worker 1", "Worker 2", "Worker 3"],
+                        "swarm" => vec!["PR #1", "PR #2", "PR #3"],
                         "worktree" => vec!["boost/onboarding"],
                         _ => vec!["gxserver", "Agent"],
                     }
@@ -1589,6 +1592,43 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                             .child(small(label, p.foreground))
                     }),
                 ),
+            )
+            .into_any_element(),
+        "balance" => div()
+            .size_full()
+            .flex()
+            .gap(px(6.0 * s))
+            .p(px(7.0 * s))
+            .children(
+                [
+                    ("Mac Studio", 0.78_f32, false),
+                    ("Linux box", 0.24_f32, true),
+                ]
+                .into_iter()
+                .map(|(name, load, pick)| {
+                    tile()
+                        .when(pick, |tile| tile.border(px(s)).border_color(tone))
+                        .child(small(name, p.foreground))
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(5.0 * s))
+                                .rounded(px(2.0 * s))
+                                .bg(soft)
+                                .child(
+                                    div()
+                                        .w(relative(load))
+                                        .h_full()
+                                        .rounded(px(2.0 * s))
+                                        .bg(if pick { tone } else { strong }),
+                                ),
+                        )
+                        .child(div().flex_1())
+                        .child(small(
+                            if pick { "Next thread" } else { "Busy" },
+                            if pick { tone } else { p.card_muted },
+                        ))
+                }),
             )
             .into_any_element(),
         "form" | "steps" => div()

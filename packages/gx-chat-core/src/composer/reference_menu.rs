@@ -31,6 +31,10 @@ pub struct ReferenceMenuRow {
 
 /// The rows for `href`, empty when the chat can do nothing with it.
 pub fn reference_menu_rows(href: &str) -> Vec<ReferenceMenuRow> {
+    // A sent quote pill: Go to message and Expand text (`quote_pills.rs`).
+    if crate::composer::quote_pills::is_quote_href(href) {
+        return crate::composer::quote_pills::sent_pill_menu_rows(href);
+    }
     let target = classify_link_href(href);
     if let LinkTarget::Url(url) = target {
         return vec![

@@ -68,5 +68,6 @@ fn agent_restart_row(at: i64) -> ChatRow {
         message_number: None,
         message_ref: None,
         held_notes: None,
+        compaction: None,
     })
 }

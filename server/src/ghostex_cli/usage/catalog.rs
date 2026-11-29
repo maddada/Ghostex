@@ -433,6 +433,10 @@ pub fn usage() -> String {
             "acknowledge-session-attention <selector>",
             "Mark a session's shared attention event as seen",
         ),
+        format_help_command(
+            "mark-session-unread <selector>",
+            "Mark a session unread so its unseen indicator shows",
+        ),
         format_help_command("focus-group <groupId>", "Focus a project group"),
     ]
     .join("\n");
@@ -616,6 +620,10 @@ pub fn usage() -> String {
         format_help_command(
             "sleep-session|pin-session <id> [true|false]",
             "Set raw session flags",
+        ),
+        format_help_command(
+            "pin-session <id> true --sidebar-order <n>",
+            "Pin a session at a place among the pinned sessions (lower comes first)",
         ),
         format_help_command(
             "park-session <selector> [true|false] --json",

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <dispatch/dispatch.h>
 #import <math.h>
 #import <stdint.h>
 #import <stdlib.h>
@@ -172,3 +173,21 @@ char *GhostexGpuiAppIconThumbnailDataUrl(const char *path) {
 }
 
 void GhostexGpuiAppIconFreeCString(char *value) { free(value); }
+
+void GhostexGpuiAppIconSetBadgeLabel(const char *label) {
+  NSString *badge =
+      (label && label[0] != '\0') ? [NSString stringWithUTF8String:label] : nil;
+  void (^apply)(void) = ^{
+    NSDockTile *dockTile = NSApp.dockTile;
+    if (!dockTile) {
+      return;
+    }
+    dockTile.badgeLabel = badge;
+    [dockTile display];
+  };
+  if ([NSThread isMainThread]) {
+    apply();
+  } else {
+    dispatch_async(dispatch_get_main_queue(), apply);
+  }
+}

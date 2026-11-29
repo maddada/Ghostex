@@ -33,6 +33,7 @@ pub fn decode_zcode_transcript_line(line: &str, fallback_id: &str) -> Option<Ses
             queued: false,
             api_error: None,
             custom_message: None,
+            compaction: None,
         });
     }
     if record.get("kind")?.as_str()? != "part" {
@@ -131,6 +132,7 @@ pub fn decode_zcode_transcript_line(line: &str, fallback_id: &str) -> Option<Ses
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     })
 }
 

@@ -297,6 +297,7 @@ pub(crate) fn unrecorded_failure(state: &ChatState, transcript: &[ChatRow]) -> O
         message_number: None,
         message_ref: None,
         held_notes: None,
+        compaction: None,
     })
 }
 
