@@ -21,7 +21,7 @@ use super::more_menu_panel::{
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
 use crate::app::window::frosted_host::{
-    FrostedHostKind, frosted_hosting_active, hide_frosted_host, show_frosted_host,
+    FrostedHostKind, hide_frosted_host, host_windows_blur, show_frosted_host,
 };
 use gpui::{Bounds, Context, Pixels, Window, point, px, size};
 use serde_json::json;
@@ -503,7 +503,7 @@ impl GpuiVisualPageModalWindow {
 /// CDXC:SessionChat 2026-11-25 DECISION:
 /// User, picking option A of the menu mockup: "A (but bit darker bg in darkmode pls)". Light mode is A's white glass at 70%; dark mode is a step darker than A's grey glass (#3A3A40 at 60%): #2C2C32 at 70%, still grey glass and well above the app's #171717 pop-ups.
 fn menu_ink(light: bool) -> MenuInk {
-    let frosted = frosted_hosting_active();
+    let frosted = host_windows_blur();
     if light {
         MenuInk {
             foreground: gpui::rgb(0x18181b).into(),

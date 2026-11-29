@@ -396,7 +396,21 @@ impl GhostexGpuiApp {
             .border_1()
             .map(|shell| match frosted {
                 Some((tint, border)) => shell.bg(tint).border_color(border),
-                None => shell.bg(p.floating).border_color(p.border).shadow_lg(),
+                // Over an art theme the bar shows the blurred artwork under its colour
+                // (helpers/floating_glass.rs).
+                None => match crate::app::helpers::floating_glass_backdrop(
+                    gpui::Corners::all(px(10.0)),
+                    p.floating,
+                    p.light,
+                ) {
+                    Some(backdrop) => shell
+                        .relative()
+                        .bg(gpui::transparent_black())
+                        .child(backdrop)
+                        .border_color(p.border)
+                        .shadow_lg(),
+                    None => shell.bg(p.floating).border_color(p.border).shadow_lg(),
+                },
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let shell = if collapsed {
