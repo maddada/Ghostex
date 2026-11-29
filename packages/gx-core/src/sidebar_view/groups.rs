@@ -389,13 +389,7 @@ pub(crate) fn lay_out_group_rows(
         &ui.collapse.expanded_coordinator_older_threads,
         now_ms,
     );
-    super::chief::fold_home_machine_rows(
-        &mut sessions,
-        &mut section_by_session,
-        is_home,
-        storage_id,
-        &ui.collapse.expanded_machine_folds,
-    );
+    super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);
     let section_collapse = ui
         .collapse
         .section_collapse

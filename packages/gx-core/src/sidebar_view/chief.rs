@@ -7,8 +7,6 @@
 //! User (Q1911, Q1993): Main Hub's row is the header of the home project (the project at the home folder, server/src/chief/home.rs), with the home's loose sessions under it like a project's. With computers combined it is "one list with a small computer chip on each chat instead of one header per computer (keep the Main Hub row as the header)": every computer's home is merged into this computer's entry (merged.rs, `identity_of`), each other computer's chat carrying its chip and its own Main Hub chat listed there too. Separate by machine keeps one computer's home per tab. A computer with a Chief but no home project (an older gxserver) still gets the plain row under the Spaces bar. Supersedes one header per computer (Q1913).
 //! SEE-ALSO: apps/desktop/src/app/native_sidebar/chief.rs (the renderer), apps/mobile/app (the phone's row).
 
-use std::collections::BTreeSet;
-
 use crate::keys::{MachineId, SessionKey};
 use crate::presentation_store::PresentationStore;
 use crate::LOCAL_MACHINE_ID;
@@ -16,7 +14,7 @@ use crate::LOCAL_MACHINE_ID;
 use super::groups::FocusKey;
 use super::inputs::{SectionId, SidebarInputs};
 use super::rows::{session_row, RowContext};
-use super::view::{GroupView, MachineFold, SessionRow, SessionView};
+use super::view::{GroupView, SessionRow, SessionView};
 
 /// One computer's Chief.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,47 +282,36 @@ pub(crate) fn lift_into_home(plans: &mut [super::groups::GroupPlan], focus: &mut
     }
 }
 
-/// Fold key for Main Hub's per-computer repeated rows (`"chief"` or `"autopilot"`).
-pub(crate) fn machine_fold_key(storage_id: &str, kind: &str) -> String {
-    format!("{storage_id}:{kind}")
-}
-
-/// Folds other computers' "Ask Ghostex AI" and "Autopilot supervisor" rows under this computer's
-/// row in Main Hub, marking the lead row with `MachineFold::Lead` (drawn as a neutral `+N` chip)
-/// and each other computer's row with `MachineFold::Child` (hidden via `nesting.folded` while the
-/// fold is closed, so section and group counts still include them).
+/// Orders Main Hub's per-computer rows: every computer's Ask Ghostex AI row (Pinned) and every
+/// computer's Autopilot supervisor row (Autopilot) shows as its own row, this computer's first and
+/// the others after it in their order ([`name_home_chief_rows`] names them by computer).
 ///
-/// CDXC:Chief 2026-11-24 DECISION:
-/// User picked Part 1 option A: with computers combined, show only this computer's Ask Ghostex AI
-/// row with a small neutral `+N` chip that unfolds the other computers' rows under it (each showing
-/// its computer icon and name), and the same for Autopilot supervisor.
-pub(crate) fn fold_home_machine_rows(
+/// CDXC:Chief 2026-11-27 DECISION:
+/// User (Q5286 note, Q5287 B): "main hub needs to be renamed to Ghostex AI and it should show
+/// each machine's agent separate in a row", each row reading the computer's name only. So the
+/// Ghostex AI rows are no longer folded under a "+N": every computer's row shows, this
+/// computer's first. Supersedes the 2026-11-24 Part 1 option A fold for these rows.
+///
+/// CDXC:Chief 2026-11-29 DECISION:
+/// User (from the phone, approved on a Live page): "Pls make auto pilot sessions show like
+/// ghostex ai sessions for each machine". The Autopilot section lists one row per computer, named
+/// and iconed by its computer, this computer's first, exactly like the Ghostex AI rows; the
+/// "Autopilot supervisor" lead row with its "+N" fold is gone, on the desktop and the phone.
+/// Supersedes the 2026-11-24 fold Autopilot kept after the Ghostex AI rows lost theirs.
+pub(crate) fn order_home_machine_rows(
     sessions: &mut Vec<SessionView>,
     section_by_session: &mut Vec<SectionId>,
     is_home: bool,
-    storage_id: &str,
-    expanded_machine_folds: &BTreeSet<String>,
 ) {
     if !is_home {
         return;
     }
-    // CDXC:Chief 2026-11-27 DECISION:
-    // User (Q5286 note, Q5287 B): "main hub needs to be renamed to Ghostex AI and it should show
-    // each machine's agent separate in a row", each row reading the computer's name only. So the
-    // Ghostex AI rows are no longer folded under a "+N": every computer's row shows, this
-    // computer's first ([`name_home_chief_rows`] names them). Supersedes the 2026-11-24 Part 1
-    // option A fold for these rows; Autopilot's supervisor rows keep it.
     order_machine_kind(sessions, section_by_session, SectionId::Pinned, |row| {
         row.is_chief
     });
-    fold_machine_kind(
-        sessions,
-        section_by_session,
-        SectionId::Autopilot,
-        machine_fold_key(storage_id, "autopilot"),
-        expanded_machine_folds,
-        |row| row.is_autopilot_supervisor,
-    );
+    order_machine_kind(sessions, section_by_session, SectionId::Autopilot, |row| {
+        row.is_autopilot_supervisor
+    });
 }
 
 fn subtree_end(sessions: &[SessionView], root_idx: usize) -> usize {
@@ -335,8 +322,43 @@ fn subtree_end(sessions: &[SessionView], root_idx: usize) -> usize {
     end
 }
 
-/// Puts this computer's matching row first among the matching rows of `section`, the others
-/// after it in their order, without folding any.
+/// The computer a row runs on (`local` for this one).
+fn row_machine_id(row: &SessionRow) -> String {
+    row.key
+        .as_ref()
+        .and_then(|key| key.machine.remote_id())
+        .unwrap_or(LOCAL_MACHINE_ID)
+        .to_string()
+}
+
+/// Which of a computer's rows of one kind takes the computer's name: the awake one, else the
+/// newest. After a usage-limit switch Autopilot starts a new supervisor and keeps the old one
+/// asleep in the same project (server/src/server/autopilot_judge.rs), so a computer can have two;
+/// the other keeps its own title.
+fn naming_rank(row: &SessionRow) -> (bool, i64) {
+    (
+        row.lifecycle_state != "sleeping",
+        row.timing.created_ms.unwrap_or(0),
+    )
+}
+
+/// The position among `positions` of the row that takes its computer's name ([`naming_rank`];
+/// the first on a tie).
+fn named_position<'a>(
+    positions: impl IntoIterator<Item = usize>,
+    row_at: impl Fn(usize) -> &'a SessionRow,
+) -> Option<usize> {
+    positions
+        .into_iter()
+        .fold(None, |best, position| match best {
+            Some(best) if naming_rank(row_at(position)) <= naming_rank(row_at(best)) => Some(best),
+            _ => Some(position),
+        })
+}
+
+/// Orders the matching rows of `section`: this computer's first, then each other computer's in
+/// their order, each computer's named row ([`naming_rank`]) ahead of its others, each row with
+/// its threads under it.
 fn order_machine_kind(
     sessions: &mut Vec<SessionView>,
     section_by_session: &mut Vec<SectionId>,
@@ -356,51 +378,103 @@ fn order_machine_kind(
     if indices.len() < 2 {
         return;
     }
-    let Some(local) = indices.iter().copied().find(|&index| {
-        sessions[index]
-            .row
-            .key
-            .as_ref()
-            .is_some_and(|key| key.machine.is_local())
-    }) else {
-        return;
-    };
-    let anchor = indices[0];
-    if local == anchor {
+    let mut machines: Vec<String> = Vec::new();
+    for &index in &indices {
+        let machine = row_machine_id(&sessions[index].row);
+        if !machines.contains(&machine) {
+            machines.push(machine);
+        }
+    }
+    if let Some(local) = machines
+        .iter()
+        .position(|machine| machine == LOCAL_MACHINE_ID)
+    {
+        let machine = machines.remove(local);
+        machines.insert(0, machine);
+    }
+    let mut ordered: Vec<usize> = Vec::with_capacity(indices.len());
+    for machine in &machines {
+        let own: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&index| row_machine_id(&sessions[index].row) == *machine)
+            .collect();
+        let Some(named) = named_position(own.iter().copied(), |index| &sessions[index].row) else {
+            continue;
+        };
+        ordered.push(named);
+        ordered.extend(own.into_iter().filter(|&index| index != named));
+    }
+    if ordered == indices {
         return;
     }
-    let end = subtree_end(sessions, local);
-    let moved: Vec<SessionView> = sessions.drain(local..end).collect();
-    let moved_sections: Vec<SectionId> = section_by_session.drain(local..end).collect();
-    for (offset, (session, section)) in moved.into_iter().zip(moved_sections).enumerate() {
-        sessions.insert(anchor + offset, session);
-        section_by_session.insert(anchor + offset, section);
+    let anchor = indices[0];
+    let mut moved = vec![false; sessions.len()];
+    let mut order: Vec<usize> = (0..anchor).collect();
+    for &root in &ordered {
+        for index in root..subtree_end(sessions, root) {
+            moved[index] = true;
+            order.push(index);
+        }
+    }
+    order.extend((anchor..sessions.len()).filter(|&index| !moved[index]));
+    let mut old_sessions: Vec<Option<SessionView>> = sessions.drain(..).map(Some).collect();
+    let old_sections: Vec<SectionId> = std::mem::take(section_by_session);
+    for index in order {
+        if let Some(session) = old_sessions[index].take() {
+            sessions.push(session);
+            section_by_session.push(old_sections[index]);
+        }
     }
 }
 
-/// Each computer's Ghostex AI row in the home entry reads that computer's name (Q5287 B):
-/// "MacBook Pro", "Hetzner" under the Ghostex AI header. The row keeps its session's own title
-/// in its tooltip.
+/// Each computer's Ghostex AI row and Autopilot supervisor row in the home entry reads that
+/// computer's name (Q5287 B, and the 2026-11-29 decision at [`order_home_machine_rows`]):
+/// "MacBook Pro", "Hetzner" under the Ghostex AI header. The row keeps what it is in its tooltip.
 pub(crate) fn name_home_chief_rows(plans: &mut [super::groups::GroupPlan], inputs: &SidebarInputs) {
     for plan in plans.iter_mut().filter(|plan| {
         plan.kind == super::groups::GroupKind::Project
             && plan.project.as_ref().is_some_and(|project| project.is_home)
     }) {
-        for row in plan.rows.iter_mut().filter(|row| row.row.is_chief) {
-            let machine_id = row
-                .row
-                .key
-                .as_ref()
-                .and_then(|key| key.machine.remote_id())
-                .unwrap_or(LOCAL_MACHINE_ID)
-                .to_string();
+        // One named row per computer and kind (`naming_rank`); any other keeps its own title.
+        let mut named: Vec<usize> = Vec::new();
+        let mut kinds: Vec<(bool, String)> = Vec::new();
+        for row in &plan.rows {
+            if row.row.is_chief || row.row.is_autopilot_supervisor {
+                let kind = (row.row.is_chief, row_machine_id(&row.row));
+                if !kinds.contains(&kind) {
+                    kinds.push(kind);
+                }
+            }
+        }
+        for (is_chief, machine_id) in &kinds {
+            let positions = plan.rows.iter().enumerate().filter(|(_, row)| {
+                (row.row.is_chief || row.row.is_autopilot_supervisor)
+                    && row.row.is_chief == *is_chief
+                    && row_machine_id(&row.row) == *machine_id
+            });
+            if let Some(position) = named_position(positions.map(|(index, _)| index), |index| {
+                &plan.rows[index].row
+            }) {
+                named.push(position);
+            }
+        }
+        for index in named {
+            let row = &mut plan.rows[index];
+            let machine_id = row_machine_id(&row.row);
             let label = machine_label(inputs, &machine_id);
-            if row.row.display_title == label {
+            if row.row.named_by_computer && row.row.display_title == label {
                 continue;
             }
             let mut named = (*row.row).clone();
-            named.title_tooltip = format!("{} on {label}", CHIEF_TITLE);
+            let what = if named.is_chief {
+                CHIEF_TITLE
+            } else {
+                AUTOPILOT_SUPERVISOR_TITLE
+            };
+            named.title_tooltip = format!("{what} on {label}");
             named.display_title = label;
+            named.named_by_computer = true;
             row.row = std::sync::Arc::new(named);
         }
     }
@@ -409,122 +483,5 @@ pub(crate) fn name_home_chief_rows(plans: &mut [super::groups::GroupPlan], input
 /// What the Ghostex AI rows are called together (the home entry's header) and in a tooltip.
 pub const CHIEF_TITLE: &str = "Ghostex AI";
 
-fn fold_machine_kind(
-    sessions: &mut Vec<SessionView>,
-    section_by_session: &mut Vec<SectionId>,
-    section: SectionId,
-    fold_key: String,
-    expanded_machine_folds: &BTreeSet<String>,
-    matches: impl Fn(&SessionRow) -> bool,
-) {
-    let indices: Vec<usize> = sessions
-        .iter()
-        .enumerate()
-        .filter(|(index, session)| {
-            section_by_session[*index] == section
-                && session.nesting.depth == 0
-                && matches(&session.row)
-        })
-        .map(|(index, _)| index)
-        .collect();
-    if indices.len() < 2 {
-        return;
-    }
-    let machine_id_of = |row: &SessionRow| -> String {
-        row.key
-            .as_ref()
-            .and_then(|key| key.machine.remote_id())
-            .unwrap_or(LOCAL_MACHINE_ID)
-            .to_string()
-    };
-    let lead_pos = indices
-        .iter()
-        .position(|&index| machine_id_of(&sessions[index].row) == LOCAL_MACHINE_ID)
-        .unwrap_or(0);
-    let lead_idx = indices[lead_pos];
-    let lead_machine = machine_id_of(&sessions[lead_idx].row);
-    let other_indices: Vec<usize> = indices
-        .iter()
-        .copied()
-        .filter(|&index| index != lead_idx && machine_id_of(&sessions[index].row) != lead_machine)
-        .collect();
-    if other_indices.is_empty() {
-        return;
-    }
-    let expanded = expanded_machine_folds.contains(&fold_key);
-    let mut contains_active = false;
-    for &child_idx in &other_indices {
-        let machine_id = machine_id_of(&sessions[child_idx].row);
-        let machine_label = sessions[child_idx]
-            .row
-            .machine_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                if machine_id == LOCAL_MACHINE_ID {
-                    "Local".to_string()
-                } else {
-                    machine_id.clone()
-                }
-            });
-        sessions[child_idx].machine_fold = Some(MachineFold::Child {
-            fold_key: fold_key.clone(),
-            machine_label,
-            machine_id,
-        });
-        if !expanded {
-            let end = subtree_end(sessions, child_idx);
-            sessions[child_idx].nesting.folded = true;
-            if sessions[child_idx].is_focused || sessions[child_idx].nesting.contains_active_session
-            {
-                contains_active = true;
-            }
-            for sub in (child_idx + 1)..end {
-                sessions[sub].nesting.folded = true;
-                if sessions[sub].is_focused {
-                    contains_active = true;
-                }
-            }
-        }
-    }
-    sessions[lead_idx].machine_fold = Some(MachineFold::Lead {
-        key: fold_key,
-        other_count: other_indices.len(),
-        expanded,
-        contains_active,
-    });
-
-    // Place the lead row first and keep every unfolded computer's row directly beneath it.
-    let anchor = indices[0];
-    let mut moved = vec![false; sessions.len()];
-    let mut order: Vec<usize> = Vec::with_capacity(sessions.len());
-    order.extend(0..anchor);
-    let lead_end = subtree_end(sessions, lead_idx);
-    for idx in lead_idx..lead_end {
-        moved[idx] = true;
-        order.push(idx);
-    }
-    for &child_idx in &other_indices {
-        let end = subtree_end(sessions, child_idx);
-        for idx in child_idx..end {
-            moved[idx] = true;
-            order.push(idx);
-        }
-    }
-    for idx in anchor..sessions.len() {
-        if !moved[idx] {
-            order.push(idx);
-        }
-    }
-    let old_sessions: Vec<Option<SessionView>> = sessions.drain(..).map(Some).collect();
-    let old_sections: Vec<SectionId> = std::mem::take(section_by_session);
-    let mut old_sessions = old_sessions;
-    for idx in order {
-        if let Some(session) = old_sessions[idx].take() {
-            sessions.push(session);
-            section_by_session.push(old_sections[idx]);
-        }
-    }
-}
+/// What an Autopilot supervisor row is, in its tooltip once the row reads its computer's name.
+const AUTOPILOT_SUPERVISOR_TITLE: &str = "Autopilot supervisor";
