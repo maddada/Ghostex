@@ -16,6 +16,11 @@ impl GhostexGpuiApp {
             self.move_native_sidebar_session_to_project(&command["message"], cx);
             return;
         }
+        // Bring back a fork to its parent chat (bring_back_fork.rs, Q5394).
+        if command["type"] == "command" && command["message"]["type"] == "bringBackFork" {
+            self.bring_back_native_sidebar_fork(&command["message"], cx);
+            return;
+        }
         self.web_run_sidebar_command(command, cx);
     }
 }

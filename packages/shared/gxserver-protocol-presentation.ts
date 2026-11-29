@@ -1048,6 +1048,8 @@ export interface GxserverSessionForkBranch {
   agentSessionId?: string;
   /** True for the session that asked. */
   current: boolean;
+  /** Parent session id when this branch was forked from another session. */
+  forkedFromSessionId?: GxserverSessionId;
   lastActiveMs: number;
   lifecycleState: GxserverDomainLifecycleState;
   projectId: GxserverProjectId;
@@ -1058,4 +1060,23 @@ export interface GxserverSessionForkBranch {
 export interface GxserverSessionForkBranchesResult {
   /** Newest activity first. */
   branches: readonly GxserverSessionForkBranch[];
+}
+
+export interface GxserverBringBackForkParams {
+  projectId?: GxserverProjectId;
+  sessionId: GxserverSessionId;
+  forkProjectId?: GxserverProjectId;
+  forkSessionId?: GxserverSessionId;
+}
+
+export interface GxserverBringBackForkResult {
+  ok: boolean;
+  projectId: GxserverProjectId;
+  parentSessionId: GxserverSessionId;
+  parentTitle: string;
+  handoverId: string;
+  exportPath: string;
+  turns: number;
+  exportedTurns: number;
+  previousTurnCount: number;
 }

@@ -24,7 +24,8 @@ use serde_json::{json, Value};
 
 use crate::session_chat_options::{normalize_spaces, strip_ansi_sgr};
 
-/// Content lines carried to the card; a long Write's file stays in the terminal.
+/// Content lines carried to the card: a longer command or file keeps its first and last lines,
+/// and the rest stays in the terminal.
 const MAX_CONTENT_LINES: usize = 80;
 
 /// One Claude Code permission prompt, in Claude's own words.
@@ -39,8 +40,11 @@ pub struct ClaudePermissionRequest {
     pub subject: Option<String>,
     /// The command, diff or input between the panel's dashed rules, as drawn.
     pub content: Option<String>,
-    /// Content lines left out past `MAX_CONTENT_LINES`.
+    /// Content lines left out of the middle, past `MAX_CONTENT_LINES`.
     pub content_hidden_lines: usize,
+    /// The character the line counting `content_hidden_lines` starts at in `content`, so the chat
+    /// draws that line as a gap no command can type.
+    pub content_cut_at: Option<usize>,
     /// A label over the note ("About the Claude Docs — Guide Tool:"): the note informs rather than warns.
     pub note_label: Option<String>,
     /// Why Claude asks, or what the tool is.
@@ -57,6 +61,7 @@ impl ClaudePermissionRequest {
             "subject": self.subject,
             "content": self.content,
             "contentHiddenLines": self.content_hidden_lines,
+            "contentCutAt": self.content_cut_at,
             "noteLabel": self.note_label,
             "note": self.note,
             "question": self.question,
@@ -157,11 +162,13 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
             .collect::<Vec<_>>(),
     );
     let content_hidden_lines = content.len().saturating_sub(MAX_CONTENT_LINES);
-    let content = content
-        .into_iter()
-        .take(MAX_CONTENT_LINES)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let content_lines = content.len();
+    // A longer command keeps its first and its last lines around a line that counts the rest
+    // (session_chat_approval_cut.rs): its end is part of what is asked.
+    let content = crate::session_chat_approval_cut::head_and_tail_lines(content, MAX_CONTENT_LINES);
+    let content_cut_at =
+        crate::session_chat_approval_cut::lines_cut_at(&content, content_lines, MAX_CONTENT_LINES);
+    let content = content.join("\n");
     let mut note_label = None;
     let mut note_text: Vec<&str> = Vec::new();
     for line in note.iter().filter(|line| !line.trim().is_empty()) {
@@ -179,6 +186,7 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
         subject: (!subject.is_empty()).then_some(subject),
         content: (!content.trim().is_empty()).then_some(content),
         content_hidden_lines,
+        content_cut_at,
         note_label,
         note: (!note.is_empty()).then_some(note),
         question: lines[heading].trim().to_string(),

@@ -65,6 +65,10 @@ pub struct Document {
     /// True while this session runs in Native (Non-CLI) mode instead of an interactive Terminal CLI.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub non_cli_mode: bool,
+    /// This computer's gxserver turns quote pills into plain quotes for the agent, so Reply and
+    /// Add to Chat may put pills in the chat box (`composer/quote_pills.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quote_pills: bool,
     /// The session's Cloud Box is paused or stopped; sending a message wakes it
     /// (`session/cloud_box.rs`). The composer's placeholder already says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -341,6 +345,9 @@ pub struct Document {
     /// The private secret request cards above the composer (`extras::secret_requests::project`),
     /// an array, empty when none. Family f.
     pub secret_requests: Tri<Value>,
+    /// The cards above the composer the core makes itself (`extras::composer_cards::project`):
+    /// Agent not responding and Branch changed, an array, empty when none. Family f.
+    pub composer_cards: Tri<Value>,
     /// Ghostex Collab (`extras::collab::project`): who watches and types, the owner's "Message
     /// from" cards, a guest's waiting rows and chat box note; `null` while not shared. Family f.
     pub collab: Tri<Value>,
@@ -473,6 +480,12 @@ pub struct Document {
     /// The Read aloud controls' state (`crate::read_aloud`).
     #[serde(default)]
     pub read_aloud: crate::read_aloud::ReadAloudDocument,
+
+    // ---- screen reader announcements ----------------------------------------
+    /// Latest screen reader announcement for the open, focused chat (`crate::announcements`).
+    /// Absent until an announcement fires; hosts speak each new `seq` once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announcement: Option<crate::announcements::Announcement>,
 
     /// Keys this build does not model yet, carried through untouched.
     ///

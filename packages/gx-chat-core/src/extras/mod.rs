@@ -15,6 +15,7 @@ pub mod boosts;
 pub mod chat_pills;
 pub mod chief_welcome;
 pub mod collab;
+pub mod composer_cards;
 pub mod coordinator_board;
 pub mod coordinator_quality;
 pub mod coordinator_threads;

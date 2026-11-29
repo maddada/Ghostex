@@ -235,6 +235,19 @@ fn codex_rollout_index(rollout_path: &Path) -> Option<HashMap<String, PathBuf>> 
     Some(index)
 }
 
+/// Ancestor rollout files of `rollout_path`, oldest first (excluding `rollout_path` itself).
+pub(crate) fn codex_fork_ancestor_paths(rollout_path: &Path) -> Vec<PathBuf> {
+    let Some(lineage) = resolve_codex_fork_lineage(rollout_path) else {
+        return Vec::new();
+    };
+    lineage
+        .ancestors
+        .into_iter()
+        .filter_map(|ancestor| ancestor.path)
+        .rev()
+        .collect()
+}
+
 fn resolve_codex_fork_lineage(rollout_path: &Path) -> Option<SessionChatForkLineage> {
     let meta = read_codex_session_meta(rollout_path)?;
     let mut lineage = SessionChatForkLineage {
@@ -535,6 +548,7 @@ fn fork_boundary_message(
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     }
 }
 

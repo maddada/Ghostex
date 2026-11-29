@@ -84,6 +84,11 @@ export interface SessionChatMessage {
     customType: string;
     details?: Record<string, unknown>;
   };
+  /** Token counts an agent recorded on a compaction record (before and/or after compaction). */
+  compaction?: {
+    tokensBefore?: number;
+    tokensAfter?: number;
+  };
   /** Client presentation of an accepted send waiting for the terminal, separate from the agent CLI queue. */
   startupDelivery?: {
     promptId: string;
@@ -163,7 +168,16 @@ export type SessionChatInteractivePrompt =
        */
       toolUseId?: string;
     }
-  | { kind: 'approval'; tool: string; summary?: string; toolUseId?: string };
+  | {
+      kind: 'approval';
+      tool: string;
+      summary?: string;
+      toolUseId?: string;
+      /** Where gxserver cut a long `summary`: the character its count line starts at. */
+      summaryCutAt?: number;
+      /** How many characters gxserver left out of a cut `summary`. */
+      summaryOmittedChars?: number;
+    };
 
 /** One answer per question, by 0-based option indices plus optional free text. */
 export interface SessionChatQuestionSelection {

@@ -30,6 +30,13 @@ pub struct ForkBranch {
     /// Epoch milliseconds, or 0 when the daemon reported none.
     #[serde(default)]
     pub last_active_ms: f64,
+    /// Present when this branch is a fork of another session in the family.
+    #[serde(default)]
+    pub forked_from_session_id: Option<String>,
+    /// The agent's own conversation id, which names a Codex fork's stitched divider
+    /// (`transcript/forked_from.rs`).
+    #[serde(default)]
+    pub agent_session_id: Option<String>,
 }
 
 /// One branch is not a family: there is nothing to switch to.
@@ -218,6 +225,18 @@ pub fn fork_branches_projection(branches: &[ForkBranch], now_ms: f64) -> Value {
             }),
         );
         menu.push(Value::Object(item));
+    }
+    if branches
+        .iter()
+        .any(|branch| branch.current && branch.forked_from_session_id.is_some())
+    {
+        menu.push(json!({ "separator": true }));
+        menu.push(json!({
+            "id": "fork-bring-back",
+            "label": "Bring back to parent",
+            "iconPath": "titlebar/arrow-back-up.svg",
+            "command": { "type": "bringBackFork" },
+        }));
     }
     json!({
         "count": rows.len(),

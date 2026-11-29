@@ -1,20 +1,14 @@
-//! Retired usage-only accounts: saved Gemini and Antigravity entries are removed at gxserver's
-//! start (a Gemini entry with its Google tokens), and one bell row says so.
+//! Retired usage-only accounts: a saved Gemini entry is removed at gxserver's start with its
+//! Google tokens, and one bell row says so.
 //!
 //! CDXC:AgentProviders 2026-11-26 DECISION:
 //! User, on the Antigravity compliance page (Q5148, "delete and tell"): a Gemini account's refresh
 //! token was minted for the Antigravity app's own OAuth client, so on update Ghostex deletes it
 //! and tells the user once.
 //!
-//! CDXC:AgentProviders 2026-11-27 DECISION:
-//! User: "zero internal Google API calls, zero credential scraping, and zero clientInfo spoofing
-//! for Antigravity", and "Limits come back only if Antigravity exposes them over ACP." Antigravity
-//! supports only ACP for external clients. The Antigravity meter that replaced Gemini's ran
-//! `agy -p /usage` (Q5146 option A): not ACP, and agy asks Google's quota service for Ghostex on
-//! every read. So it is gone too: a saved Antigravity entry is removed, a sign-in to it is
-//! refused, and nothing reads Antigravity usage. The step runs while either entry is saved and
-//! removes every one, so it runs once. Local token counts from Antigravity's own on-disk history
-//! (Find, transcripts) are not affected.
+//! CDXC:AgentProviders 2026-11-29 DECISION:
+//! User (Q187), replacing the 2026-11-27 rule that limits come back only over ACP: "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp". So the Antigravity entry is read again (antigravity.rs: a hidden interactive agy with a Ghostex status line command and no MCP servers), and only Gemini is retired here. Ghostex still calls no Google service and reads no agy token.
+//! SEE-ALSO: server/src/accounts/usage_only/antigravity.rs
 
 use super::store::{self, UsageAccount};
 use super::UsageProvider;
@@ -24,40 +18,33 @@ use crate::notification_feed::store::{
 };
 use crate::server::AppState;
 
-/// What a client that still asks for a Gemini or Antigravity sign-in is told.
+/// What a client that still asks for a Gemini sign-in is told.
 pub(crate) const RETIRED: &str =
-    "Ghostex no longer reads Antigravity or Gemini usage. Antigravity offers other apps only ACP, which has no usage yet.";
+    "Ghostex no longer reads Gemini usage. Add Antigravity instead: its usage comes from the Antigravity CLI on this computer.";
 
 /// Whether `provider` is one Ghostex no longer reads, lists or signs in to.
 pub(crate) fn is_retired(provider: UsageProvider) -> bool {
-    matches!(provider, UsageProvider::Gemini | UsageProvider::Antigravity)
+    provider == UsageProvider::Gemini
 }
 
-/// Deletes every saved Gemini and Antigravity entry (and any tokens) and posts the one bell row.
+/// Deletes every saved Gemini entry (and its tokens) and posts the one bell row.
 pub(crate) fn retire_usage_accounts(state: &AppState) {
-    let Some((first_id, had_gemini)) = retire(&state.paths) else {
+    let Some(first_id) = retire(&state.paths) else {
         return;
     };
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
     };
-    let (title, body) = if had_gemini {
-        (
-            "Gemini usage account removed",
-            "Ghostex no longer reads Gemini or Antigravity usage, so it deleted your Gemini sign-in. Antigravity offers other apps only ACP, which has no usage yet.",
-        )
-    } else {
-        (
-            "Antigravity usage meter removed",
-            "Ghostex no longer reads Antigravity usage. Antigravity offers other apps only ACP, which has no usage yet, so the meter is gone. Antigravity chats are not affected.",
-        )
-    };
+    let (title, body) = (
+        "Gemini usage account removed",
+        "Ghostex no longer reads Gemini usage, so it deleted your Gemini sign-in. Add Antigravity in Settings > Accounts to see its usage.",
+    );
     let row = NewNotificationFeedRow {
         project_id: ACCOUNT_NOTIFICATION_PROJECT_ID.into(),
         session_id: account_notification_session_id(&first_id),
         kind: NOTIFICATION_FEED_KIND_CUSTOM,
         title: title.into(),
-        subtitle: "Antigravity".into(),
+        subtitle: "Gemini".into(),
         body: body.into(),
         agent_name: Some("antigravity".into()),
         attention_event_id: None,
@@ -67,9 +54,8 @@ pub(crate) fn retire_usage_accounts(state: &AppState) {
     }
 }
 
-/// The store change: every retired entry goes. The first removed id and whether a Gemini entry
-/// was among them, when anything was removed.
-fn retire(paths: &crate::paths::GxserverPaths) -> Option<(String, bool)> {
+/// The store change: every retired entry goes. The first removed id, when anything was removed.
+fn retire(paths: &crate::paths::GxserverPaths) -> Option<String> {
     let _lock = store::lock();
     let mut accounts = store::read(paths).ok()?;
     let retired: Vec<UsageAccount> = accounts
@@ -83,10 +69,7 @@ fn retire(paths: &crate::paths::GxserverPaths) -> Option<(String, bool)> {
     for account in &retired {
         super::forget_reading(&account.id);
     }
-    let had_gemini = retired
-        .iter()
-        .any(|account| account.provider == UsageProvider::Gemini);
-    Some((first, had_gemini))
+    Some(first)
 }
 
 #[cfg(test)]
@@ -95,7 +78,8 @@ mod tests {
     /// setup sign-in, and (since the Fable review's finding 9) the model lineups and pickers, the
     /// agent update check, the title and Catch me up jobs, Ghostex AI's welcome card and the agent
     /// CLI catalog.
-    const SOURCES: [&str; 22] = [
+    const SOURCES: [&str; 23] = [
+        include_str!("antigravity.rs"),
         include_str!("copilot.rs"),
         include_str!("cursor.rs"),
         include_str!("http.rs"),
@@ -159,8 +143,9 @@ mod tests {
 
     /// CDXC:AgentProviders 2026-11-26: Ghostex never calls Google's internal services, never signs
     /// in with another app's OAuth client and never sends another app's user agent (the retired
-    /// Gemini usage account did all three), and never runs agy's `/usage` (2026-11-27). The words
-    /// are split so this test doesn't find itself.
+    /// Gemini usage account did all three), and never runs agy's `/usage` in print mode (2026-11-27;
+    /// the Antigravity entry reads agy's own status line instead, Q187). The words are split so
+    /// this test doesn't find itself.
     #[test]
     fn no_google_internal_endpoint_client_or_user_agent_is_left() {
         let banned = [
@@ -188,7 +173,8 @@ mod tests {
     /// CDXC:AgentProviders 2026-11-27: nothing on a timer runs agy outside ACP (Fable review,
     /// findings 1, 5 and 9). The lineup pass leaves Antigravity out (Q5210), the picker read has no
     /// Antigravity branch, the title and Catch me up jobs don't offer it (Q5212), and Ghostex AI's
-    /// welcome card doesn't read its sign-in.
+    /// welcome card doesn't read its sign-in. The one exception since 2026-11-29 is the Antigravity
+    /// usage entry the user adds in Settings > Accounts (Q187, antigravity.rs).
     #[test]
     fn no_background_loop_runs_agy() {
         assert!(!crate::agent_model_lineups::TIMED_AGENTS.contains(&"antigravity"));

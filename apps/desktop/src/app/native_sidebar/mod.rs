@@ -5,6 +5,7 @@ mod agentbox;
 pub(crate) mod appearance;
 pub(crate) mod automations_row;
 mod bots;
+mod bring_back_fork;
 pub(crate) mod chief;
 pub(crate) mod chief_row_view;
 mod claude_cloud;

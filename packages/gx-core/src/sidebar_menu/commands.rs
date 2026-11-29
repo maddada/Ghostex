@@ -356,6 +356,10 @@ pub(crate) mod message {
         json!({ "type": "setSessionPinned", "sessionId": session_id, "pinned": pinned })
     }
 
+    pub(crate) fn mark_session_unread(session_id: &str) -> Value {
+        json!({ "type": "markSessionUnread", "sessionId": session_id })
+    }
+
     /// A row menu's Close. `closeSource` names the door for gxserver's close log (the row's ×
     /// button, which runs the same item, renames it to `sidebarRowButton`).
     pub(crate) fn close_session(session_id: &str) -> Value {
@@ -395,6 +399,10 @@ pub(crate) mod message {
 
     pub(crate) fn fork_session(session_id: &str) -> Value {
         json!({ "type": "forkSession", "sessionId": session_id })
+    }
+
+    pub(crate) fn bring_back_fork(session_id: &str) -> Value {
+        json!({ "type": "bringBackFork", "sessionId": session_id })
     }
 
     pub(crate) fn full_reload_session(session_id: &str) -> Value {

@@ -129,6 +129,8 @@ fn running_shells_activity(label: &str) -> Option<SessionChatTerminalActivity> {
     let background = SessionChatBackgroundWork {
         count,
         tasks: Vec::new(),
+        stoppable: None,
+        stop_unsupported_reason: None,
     };
     let mut activity = if let Some(completed_at) = completed_at {
         SessionChatTerminalActivity::new(

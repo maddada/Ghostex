@@ -280,6 +280,7 @@ pub fn decode_cursor_transcript_line(line: &str, fallback_id: &str) -> Option<Se
             queued: false,
             api_error: None,
             custom_message: None,
+            compaction: None,
         });
     }
 
@@ -314,6 +315,7 @@ pub fn decode_cursor_transcript_line(line: &str, fallback_id: &str) -> Option<Se
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     })
 }
 

@@ -25,6 +25,9 @@ pub(super) struct PiModelEntry {
 pub(super) enum PiRequestKind {
     ToolApproval {
         tool_name: String,
+        /// Where the summary was cut (`summaryCutAt`, `summaryOmittedChars`), so the chat counts
+        /// what is left out and Autopilot leaves it to the user.
+        summary_cut: Option<crate::session_chat_approval_cut::CharCut>,
     },
     ExtensionConfirm,
     Select {
@@ -58,7 +61,7 @@ impl PendingPiRequest {
 
     pub(super) fn to_ghostex_prompt(&self) -> Value {
         match &self.kind {
-            PiRequestKind::ToolApproval { .. } => {
+            PiRequestKind::ToolApproval { summary_cut, .. } => {
                 let mut prompt = json!({
                     "kind": "approval",
                     "tool": self.tool_name,
@@ -70,6 +73,10 @@ impl PendingPiRequest {
                         { "optionId": "reject_once", "label": "Deny", "kind": "reject_once" }
                     ],
                 });
+                if let Some(cut) = summary_cut {
+                    prompt["summaryCutAt"] = json!(cut.at);
+                    prompt["summaryOmittedChars"] = json!(cut.omitted);
+                }
                 if let Some(reason) = self.reason.as_deref().filter(|s| !s.trim().is_empty()) {
                     prompt["reason"] = json!(reason);
                 }

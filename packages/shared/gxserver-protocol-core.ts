@@ -210,6 +210,7 @@ export type GxserverEndpointPath =
   | '/api/markAutomationRunRead'
   | '/api/listPreviousSessions'
   | '/api/sessionForkBranches'
+  | '/api/bringBackFork'
   | '/api/rewindSessionChat'
   | '/api/selectSessionChatModel'
   | '/api/readSessionTranscriptSizes'

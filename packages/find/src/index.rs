@@ -13,7 +13,7 @@ use std::time::SystemTime;
 use crate::agent::Agent;
 use crate::favorites::{self, FavoriteSet};
 use crate::fuzzy::{Match, Matcher};
-use crate::scan::{Record, RecordKind, Scanner};
+use crate::scan::{Record, RecordKind, Scanner, SessionScope};
 
 pub const SECONDS_PER_DAY: i64 = 86_400;
 pub const UNKNOWN_DAY_KEY: i64 = i64::MIN;
@@ -109,7 +109,18 @@ pub struct SearchIndex {
 impl SearchIndex {
     /// Scan every agent history store under `home` and load the favorites file.
     pub fn build(home: &str, cache_root: &Path, favorites_path: PathBuf) -> Self {
+        Self::build_scoped(home, cache_root, favorites_path, SessionScope::all())
+    }
+
+    /// [`Self::build`] reading only the conversations `scope` allows (scan/scope.rs).
+    pub fn build_scoped(
+        home: &str,
+        cache_root: &Path,
+        favorites_path: PathBuf,
+        scope: SessionScope,
+    ) -> Self {
         let mut scanner = Scanner::new(home, cache_root);
+        scanner.scope = scope;
         scanner.scan_all();
         let mut favorites = FavoriteSet::new();
         favorites.load(&favorites_path);
@@ -138,11 +149,16 @@ impl SearchIndex {
 
     /// Build from the process environment (`$HOME`, `$GHOSTEX_HOME`, `$XDG_*`).
     pub fn build_from_env() -> Option<Self> {
+        Self::build_from_env_scoped(SessionScope::all())
+    }
+
+    /// [`Self::build_from_env`] reading only the conversations `scope` allows.
+    pub fn build_from_env_scoped(scope: SessionScope) -> Option<Self> {
         let home = std::env::var("HOME").ok()?;
         let cache = cache_root_from_env(&home);
         let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
         let fav_path = favorites::path_for(&home, xdg_config.as_deref());
-        Some(Self::build(&home, &cache, fav_path))
+        Some(Self::build_scoped(&home, &cache, fav_path, scope))
     }
 
     /// Restrict the index to a single agent (the `--agent` flag).

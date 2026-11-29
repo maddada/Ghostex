@@ -215,6 +215,23 @@ pub(crate) fn antigravity_update_needed(text: Option<&str>) -> Option<String> {
     })
 }
 
+/// The update instruction when the agy `text` names is older than `oldest` or can't be read, for
+/// a feature that needs a newer agy than Native chats do (the Antigravity usage read needs 1.5.8).
+pub(crate) fn antigravity_older_than(text: Option<&str>, oldest: [u64; 3]) -> Option<String> {
+    let wanted = format!("{}.{}.{}", oldest[0], oldest[1], oldest[2]);
+    let Some(version) = text.and_then(AgyVersion::read) else {
+        return Some(format!(
+            "Ghostex couldn't read which Antigravity CLI version this computer has, and it needs {wanted} or newer. Update Antigravity to {wanted} or newer (Settings > Updates), then try again."
+        ));
+    };
+    (version.numbers < oldest || (version.numbers == oldest && version.prerelease)).then(|| {
+        format!(
+            "This computer has Antigravity CLI {}, and Ghostex needs {wanted} or newer. Update Antigravity to {wanted} or newer (Settings > Updates), then try again.",
+            version.shown
+        )
+    })
+}
+
 /// An agy version as read from a text.
 #[derive(Debug, PartialEq, Eq)]
 struct AgyVersion {

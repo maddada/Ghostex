@@ -186,6 +186,7 @@ impl NativeChatView {
         self.draft.clear();
         self.draft_id = next_id;
         self.draft_revision = 1;
+        self.failed_upload_undo.clear();
         if let Some(input) = &self.input {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
@@ -616,6 +617,14 @@ impl NativeChatView {
         };
         // What stacks between the dock/working card and the box.
         let mut waiting: Vec<AnyElement> = Vec::new();
+        // Agent not responding is a warning, with the error banners; Branch changed waits by the
+        // box (composer_cards.rs).
+        if let Some(cards) = self.render_composer_cards(true, p, cx) {
+            errors.push(super::suggestions::stack_member(cards, &stack_top).into_any_element());
+        }
+        if let Some(cards) = self.render_composer_cards(false, p, cx) {
+            waiting.push(cards);
+        }
         if let Some(notice) = rendered_notice {
             if notice_is_error {
                 errors
@@ -856,12 +865,19 @@ impl NativeChatView {
                         // (CDXC:Secrets 2026-11-19 in secret_request.rs); seen before the field's
                         // own press focuses it.
                         .capture_any_mouse_down(cx.listener(
-                            |this, event: &gpui::MouseDownEvent, _, _| {
+                            |this, event: &gpui::MouseDownEvent, window, cx| {
                                 if event.button == gpui::MouseButton::Left {
                                     this.note_composer_press();
+                                    // A quote pill's press is the pill's: a drag moves it, a
+                                    // double click expands it (quote_pill_drag.rs).
+                                    if this.quote_pill_press(event, window, cx) {
+                                        this.expand_composer(true, cx);
+                                        cx.stop_propagation();
+                                    }
                                 }
                             },
                         ))
+                        .children(self.quote_drag_listeners(cx))
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {

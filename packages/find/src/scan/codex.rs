@@ -114,7 +114,10 @@ impl Scanner {
         }
         files.sort();
         for path in &files {
-            self.scan_codex_session_cached(path);
+            // A rollout of a conversation outside the scope is never opened (scope.rs).
+            if self.scope.allows_file(path) {
+                self.scan_codex_session_cached(path);
+            }
         }
         // Only prune after a readable listing: an unreadable sessions folder lists nothing and must not empty the cache.
         if fs::read_dir(&base).is_ok() {

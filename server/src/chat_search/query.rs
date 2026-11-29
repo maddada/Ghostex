@@ -30,22 +30,53 @@ pub(super) struct Query {
     pub text: String,
     pub project_id: Option<String>,
     pub limit: usize,
+    /// Read chats from outside Ghostex is on: conversations imported from outside Ghostex may be
+    /// results (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
+    pub outside_chats: bool,
 }
 
-/// The words a query looks for, lowercased, apostrophes as iPhone keyboards type them folded.
+/// The words and quoted phrases a query looks for, lowercased, with smart quotes and apostrophes
+/// as iPhone keyboards type them folded. `"quoted words"` stay together as one phrase.
 pub(super) fn terms(query: &str) -> Vec<String> {
-    let folded: String = query
-        .chars()
-        .take(QUERY_MAX_CHARS)
-        .map(|c| {
-            if c == '\u{2019}' || c == '\u{2018}' {
-                '\''
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut pending_space = false;
+    let flush = |out: &mut Vec<String>, current: &mut String| {
+        if !current.is_empty() {
+            out.push(std::mem::take(current).to_lowercase());
+        }
+    };
+    for c in query.chars().take(QUERY_MAX_CHARS) {
+        let c = match c {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            other => other,
+        };
+        if c == '"' {
+            flush(&mut out, &mut current);
+            in_quotes = !in_quotes;
+            pending_space = false;
+            continue;
+        }
+        if c.is_whitespace() {
+            if in_quotes {
+                if !current.is_empty() {
+                    pending_space = true;
+                }
             } else {
-                c
+                flush(&mut out, &mut current);
             }
-        })
-        .collect();
-    folded.split_whitespace().map(str::to_lowercase).collect()
+            continue;
+        }
+        if in_quotes && pending_space {
+            current.push(' ');
+            pending_space = false;
+        }
+        current.push(c);
+    }
+    flush(&mut out, &mut current);
+    out
 }
 
 struct Group {
@@ -244,7 +275,8 @@ fn shown_session(
     let mut lookup = domain
         .prepare_cached(
             "SELECT title, lifecycleState, agentId, updatedAt FROM sessions
-             WHERE projectId = ?1 AND sessionId = ?2",
+             WHERE projectId = ?1 AND sessionId = ?2
+               AND (?3 OR json_type(runtimeSettingsJson, '$.externalSession') IS NOT 'true')",
         )
         .ok()?;
     for (project_id, session_id) in candidates {
@@ -256,14 +288,17 @@ fn shown_session(
             continue;
         }
         let found = lookup
-            .query_row([&project_id, &session_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            })
+            .query_row(
+                rusqlite::params![&project_id, &session_id, query.outside_chats],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
             .optional()
             .ok()
             .flatten();

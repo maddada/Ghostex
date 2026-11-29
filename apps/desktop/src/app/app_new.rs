@@ -362,6 +362,7 @@ impl GhostexGpuiApp {
                 agents_chat_reconcile_scheduled: false,
                 native_chat_views: HashMap::new(),
                 pending_notification_ask_session: None,
+                pending_chat_search: None,
                 session_details: Default::default(),
                 header_pins: Default::default(),
                 background_jobs: Default::default(),
@@ -580,11 +581,16 @@ impl GhostexGpuiApp {
         app.update(cx, move |this, cx| {
             let app = cx.weak_entity();
             cx.on_window_closed(move |cx, window_id| {
+                let app = app.clone();
                 if app_modal_window_id.get() != Some(window_id) {
+                    cx.defer(move |cx| {
+                        let _ = app.update(cx, |this, cx| {
+                            this.handle_native_app_modal_window_closed(window_id, cx);
+                        });
+                    });
                     return;
                 }
                 app_modal_window_id.set(None);
-                let app = app.clone();
                 cx.defer(move |cx| {
                     let _ = app.update(cx, |this, cx| {
                         this.handle_gpui_app_modal_window_closed(window_id, cx);

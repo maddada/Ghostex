@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_chat/queued_prompt_panel.rs

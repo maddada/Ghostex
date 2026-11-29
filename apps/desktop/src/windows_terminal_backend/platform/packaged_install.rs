@@ -63,11 +63,8 @@ pub(super) fn install_packaged_gxserver(
     let mut archive = fs::File::open(archive_path)
         .map_err(|_| "The packaged WSL gxserver runtime could not be read.".to_string())?;
     let script = "set -eu; install_root=\"$1\"; archive_sha256=\"$2\"; release_dir=\"$install_root/releases/windows-app-$(date +%s)-$$\"; mkdir -p \"$release_dir\"; tar -xzf - -C \"$release_dir\"; test -x \"$release_dir/bin/gxserver\"; \"$release_dir/bin/gxserver\" setup --install-root \"$install_root\" --release-dir \"$release_dir\" >/dev/null; if [ -n \"$archive_sha256\" ]; then printf '%s\\n' \"$archive_sha256\" >\"$install_root/windows-app-runtime.sha256\"; else rm -f \"$install_root/windows-app-runtime.sha256\"; fi";
-    let mut child = hidden_command("wsl.exe")
+    let mut child = wsl_exec_command(distribution)?
         .args([
-            "--distribution",
-            distribution,
-            "--exec",
             "sh",
             "-lc",
             script,
@@ -196,11 +193,8 @@ trap - EXIT HUP INT TERM
 rm -rf -- "$previous_release"
 rm -f -- "$marker_previous""#
     );
-    let mut child = hidden_command("wsl.exe")
+    let mut child = wsl_exec_command(distribution)?
         .args([
-            "--distribution",
-            distribution,
-            "--exec",
             "sh",
             "-lc",
             &script,

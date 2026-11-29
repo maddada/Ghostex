@@ -252,6 +252,7 @@ impl Conversation {
     pub(super) async fn heard_turn_word(&mut self) -> Result<(), Ended> {
         self.words_waiting_since = None;
         self.last_talk = Instant::now();
+        self.memory.note_user_turn();
         if self.response_active {
             // Asked for when the running reply ends (`response.done`).
             self.turn_unanswered = true;

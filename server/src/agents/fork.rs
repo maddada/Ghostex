@@ -35,8 +35,10 @@ pub(crate) fn fork_session_as(
     fork_session_with(repository, lifecycle, db, context, side_chat_question, None)
 }
 
-/// Fork from a message (the chat message menu's Fork from here, #362): a fork whose conversation
-/// ends at `message_id`. Claude Code only (`fork_claude_at.rs`); every other agent is refused.
+/// Fork from a message (the chat message menu's Fork from here, #362 / Q5402):
+/// Claude Code cuts its saved JSONL at `message_id` (`fork_claude_at.rs`); every other agent
+/// starts a new session of the same agent in the same folder seeded with the handover export up
+/// to `message_id` (`fork_handover.rs`), linked as a fork of the original session.
 pub(crate) fn fork_session_at_message(
     repository: &DomainRepository<'_>,
     lifecycle: &LifecycleParams,
@@ -83,7 +85,7 @@ fn fork_session_with(
     }
     crate::agentbox::refuse_for_agentbox_session(&source_session, "Fork")?;
     // A fork runs On the source's hub (CDXC:AgentProviders 2026-11-27 in accounts/hub/mod.rs).
-    if let Some(reason) = crate::accounts::hub::session_hub_refusal(
+    if let Some(reason) = crate::accounts::test_server_home::session_start_refusal(
         &crate::paths::get_gxserver_paths(None),
         &source_session,
     ) {
@@ -96,6 +98,26 @@ fn fork_session_with(
         .into());
     }
     let settings = read_agent_settings(db)?;
+    // Non-Claude "Fork from here" (Q5402): start a fresh session of the same agent seeded with
+    // the handover export up to `message_id`, linked as a fork of the source session.
+    if let Some(message_id) = at_message {
+        let is_claude =
+            crate::session_chat_follower::session_chat_agent_for_session(&source_session)
+                .as_deref()
+                == Some("claude");
+        if !is_claude {
+            return super::fork_handover::fork_session_at_message_via_handover(
+                repository,
+                lifecycle,
+                db,
+                context,
+                &project,
+                &source_session,
+                &settings,
+                message_id,
+            );
+        }
+    }
     let mut plan = build_agent_fork_plan(&project, &source_session, &settings);
     if side_chat_question.is_some() {
         side_chat_plan(&mut plan);

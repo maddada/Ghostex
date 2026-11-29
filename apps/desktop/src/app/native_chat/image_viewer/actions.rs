@@ -35,6 +35,7 @@ impl NativeChatView {
             "copyPath" => self.copy_viewer_path(cx),
             "locateFile" => self.open_viewer_file(true, cx),
             "saveImage" => self.save_viewer_image(cx),
+            "markUp" => self.mark_up_viewer_picture(cx),
             "resetZoom" => {
                 if let Some(request) = &mut self.image_viewer.request {
                     request.zoom = 0;
@@ -65,6 +66,16 @@ impl NativeChatView {
                 crate::app::helpers::gpui_copy_failed_feedback("Couldn't copy this image", cx)
             }
         }
+    }
+
+    /// Mark up: the picture opens in the Capture editor and the preview closes under it
+    /// (picture_markup.rs).
+    pub(super) fn mark_up_viewer_picture(&mut self, cx: &mut Context<Self>) {
+        let Some(image) = self.image_viewer_current() else {
+            return;
+        };
+        self.mark_up_picture(&image, cx);
+        self.close_image_viewer(cx);
     }
 
     pub(super) fn copy_viewer_path(&mut self, cx: &mut Context<Self>) {
@@ -183,6 +194,9 @@ impl ImageViewerWindow {
         }
         rows.push(json!({"separator":true}));
         rows.push(json!({"label":"Save Image","iconPath":"titlebar/download.svg","command":command("saveImage")}));
+        if self.chat.read(cx).picture_markup_available() {
+            rows.push(json!({"label":"Mark Up","iconPath":"titlebar/pencil.svg","command":command("markUp")}));
+        }
         if zoomed {
             rows.push(json!({"separator":true}));
             rows.push(json!({"label":"Reset Zoom","iconPath":"titlebar/zoom-reset.svg","command":command("resetZoom")}));
