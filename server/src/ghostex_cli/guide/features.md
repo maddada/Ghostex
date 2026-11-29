@@ -2107,6 +2107,13 @@ The bar goes away when you click elsewhere, scroll or press Escape. The same
 three are in the right-click menu. With Copy on select on (`chatCopyOnSelect`,
 off by default, Settings > Chat > Power User Flags), the selected text is also copied
 to the clipboard right away, as in the terminal; the chat box is not affected.
+**Send terminal output to the chat** (on the computer): select text in a
+terminal, right-click and choose Add to Chat. It joins the chat box as a pill
+such as "Terminal, 18 lines"; point at the pill to see the text. The agent gets
+the text as a code block under "Terminal output:". It goes to the chat of the
+terminal's own agent session (which switches to its chat), else to the chat
+you used last on screen; the row shows only while a chat can take it. A chat
+of a session on another computer gets the code block as text instead of a pill.
 On the computer, pointing at a command in a
 reply shows Copy and Paste in terminal at the command's bottom right.
 **Tips on new chats**: a new chat shows a card of tips under "What should we
