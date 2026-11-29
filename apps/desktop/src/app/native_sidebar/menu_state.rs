@@ -98,8 +98,11 @@ pub(crate) const SIDEBAR_MENU_ROW_HEIGHT: f32 = 34.0;
 pub(crate) const SIDEBAR_MENU_TWO_LINE_ROW_HEIGHT: f32 = 44.0;
 pub(crate) const SIDEBAR_MENU_HEADING_HEIGHT: f32 = 24.0;
 pub(crate) const SIDEBAR_MENU_SEPARATOR_HEIGHT: f32 = 13.0;
-/// The narrowest a quick row's button gets, before the zoom.
-pub(crate) const QUICK_BUTTON_MIN_WIDTH: f32 = 58.0;
+/// The narrowest a quick row's button gets, before the zoom (gx-core's quick_fit.rs decides
+/// which tiles fit at this width).
+pub(crate) const QUICK_BUTTON_MIN_WIDTH: f32 = ghostex_gx_core::quick_tiles::QUICK_TILE_MIN_WIDTH;
+/// A panel's padding and border on both sides, which its quick row's tiles sit inside.
+const QUICK_ROW_INSET: f32 = 14.0;
 /// A row of icon buttons (`quick`, the session menu's Rename, Pin and Copy ID): an icon over a
 /// small label, with the row's own padding under it.
 pub(crate) const SIDEBAR_MENU_QUICK_ROW_HEIGHT: f32 = 54.0;
@@ -184,6 +187,11 @@ pub(crate) fn searched_menu_rows(rows: &[Value], query: &str) -> Vec<Value> {
 
 /// The row's two-click button (a `secondary` with `confirm`), by what it runs: it stays armed by
 /// that across a re-filter that moves the row.
+/// A quick row, or a tile a narrow panel moved out of one.
+fn has_quick_tiles(item: &Value) -> bool {
+    item["quick"].is_array() || ghostex_gx_core::quick_tiles::is_quick_overflow(item)
+}
+
 fn confirm_id(item: &Value) -> Option<String> {
     let secondary = item.get("secondary")?;
     (secondary["confirm"] == true).then(|| secondary["command"].to_string())
@@ -209,6 +217,9 @@ pub(crate) struct SidebarMenuPanel {
     /// The row whose two-click button took its first click (`confirm_id`), and which arming
     /// that was, so an older arming's timer doesn't disarm a newer one.
     pub(crate) armed: Option<(String, u64)>,
+    /// The panel's width (before the zoom) and how many quick-row tiles it fits, from the last
+    /// `fit_quick_tiles`; rows swapped in later keep that fit.
+    pub(crate) quick_fit: Option<(f32, usize)>,
     /// How many times the list was sent back to its top, which a removal must not do. The handle
     /// only moves when it next lays out, so a test can't read the move from it.
     #[cfg(test)]
@@ -252,9 +263,43 @@ impl SidebarMenuPanel {
             max_height: None,
             search: None,
             armed: None,
+            quick_fit: None,
             #[cfg(test)]
             back_to_top: 0,
         }
+    }
+
+    /// Moves the quick-row tiles that don't fit the panel's width in `sidebar` to regular rows
+    /// under the row (gx-core `fit_quick_rows`, CDXC:ContextMenus 2026-11-29), and puts them back
+    /// when the panel widens. Returns whether anything the panel draws changed.
+    pub(crate) fn fit_quick_tiles(
+        &mut self,
+        sidebar: Bounds<Pixels>,
+        scale: f32,
+        nested: bool,
+    ) -> bool {
+        use ghostex_gx_core::quick_tiles::{fit_quick_rows, quick_tiles_that_fit};
+        if !self.items.iter().any(has_quick_tiles) {
+            return false;
+        }
+        let width =
+            (f32::from(self.bounds(sidebar, scale, nested).size.width) / scale.max(0.01)).round();
+        let fit = quick_tiles_that_fit(width - QUICK_ROW_INSET);
+        // `replace_items` keeps the last fit, so an unchanged one has nothing to redo.
+        if self.quick_fit == Some((width, fit)) {
+            return false;
+        }
+        let fit_changed = self.quick_fit.is_none_or(|(_, old)| old != fit);
+        self.quick_fit = Some((width, fit));
+        if !fit_changed || !fit_quick_rows(&mut self.items, fit) {
+            // Only the tiles' widths changed, which a quick row's height reads.
+            return true;
+        }
+        // The rows moved: indices into them no longer name the same row.
+        self.selected = None;
+        self.measured_height = None;
+        self.child_item = None;
+        true
     }
 
     /// Makes the panel searchable when its first row asks for it, with the first row picked as
@@ -451,6 +496,9 @@ impl SidebarMenuPanel {
     /// Swaps the rows in place; the old selection and measured height describe rows that are gone.
     pub(crate) fn replace_items(&mut self, items: Vec<Value>) {
         self.items = items;
+        if let Some((_, fit)) = self.quick_fit {
+            ghostex_gx_core::quick_tiles::fit_quick_rows(&mut self.items, fit);
+        }
         self.selected = None;
         self.measured_height = None;
         self.child_item = None;
@@ -468,7 +516,10 @@ impl SidebarMenuPanel {
         // 11px label, slightly wide so a one-line estimate never clips a wrapped label.
         const TILE_PX_PER_CHAR: f32 = 6.4;
         let count = buttons.len().max(1) as f32;
-        let tile = (self.fitted_width(false) - 14.0 - 4.0 * (count - 1.0)) / count - 8.0;
+        let width = self
+            .quick_fit
+            .map_or_else(|| self.fitted_width(false), |(width, _)| width);
+        let tile = (width - QUICK_ROW_INSET - 4.0 * (count - 1.0)) / count - 8.0;
         let wraps = buttons.iter().any(|button| {
             button["label"].as_str().unwrap_or_default().chars().count() as f32 * TILE_PX_PER_CHAR
                 > tile
@@ -498,16 +549,25 @@ impl SidebarMenuPanel {
         const CHROME: f32 = 58.0;
         // 13px UI font; slightly wide so a label cannot wrap after rounding.
         const PX_PER_CHAR: f32 = 8.0;
-        self.width_rows()
-            .into_iter()
-            .filter(|item| item["separator"] != true)
+        let rows = self.width_rows();
+        // A quick row: its buttons side by side, each wide enough for a short label ("Copy ID") at
+        // 11px, 4px apart, inside the panel's padding and border. Tiles a narrow panel moved to
+        // rows still count, so the width a fit is worked out from never changes with the fit.
+        let tiles = rows
+            .iter()
             .map(|item| {
-                // A quick row: its buttons side by side, each wide enough for a short label
-                // ("Copy ID") at 11px, 4px apart, inside the panel's padding and border.
-                if let Some(buttons) = item["quick"].as_array() {
-                    let count = buttons.len() as f32;
-                    return 14.0 + count * QUICK_BUTTON_MIN_WIDTH + (count - 1.0).max(0.0) * 4.0;
-                }
+                item["quick"].as_array().map_or(0, Vec::len)
+                    + usize::from(ghostex_gx_core::quick_tiles::is_quick_overflow(item))
+            })
+            .sum::<usize>() as f32;
+        let tiles_width = if tiles > 0.0 {
+            QUICK_ROW_INSET + tiles * QUICK_BUTTON_MIN_WIDTH + (tiles - 1.0) * 4.0
+        } else {
+            0.0
+        };
+        rows.into_iter()
+            .filter(|item| item["separator"] != true && item.get("quick").is_none())
+            .map(|item| {
                 let label = item["label"].as_str().unwrap_or("");
                 let suffix = item["suffix"].as_str().unwrap_or("");
                 let mut extra = 0.0;
@@ -530,7 +590,7 @@ impl SidebarMenuPanel {
                     + extra
                     + (label.chars().count() + suffix.chars().count()) as f32 * PX_PER_CHAR
             })
-            .fold(min, f32::max)
+            .fold(f32::max(min, tiles_width), f32::max)
             .ceil()
     }
 

@@ -1,0 +1,98 @@
+//! A menu's quick row of tiles (`MenuItem::quick_row`) on a menu too narrow for all of them.
+//!
+//! CDXC:ContextMenus 2026-11-29 DECISION:
+//! User, of the project menu's tile row cutting its 4th tile ("New Tab") off at the menu's edge:
+//! "make the 4th option not cut off like this instead make it show as a regular item when
+//! there's no space", for every menu with a tile row. Tiles that fit the menu's width at their
+//! normal size stay tiles; each tile that would not fit leaves the row and shows as a regular row
+//! (its own label, icon, command and hotkey) right under the tile row, above the menu's other
+//! rows. Never a clipped or squashed tile, and never the same action as a tile and a row. The
+//! renderer knows the menu's width; it asks [`quick_tiles_that_fit`] and hands the count to
+//! [`fit_quick_rows`], so every menu with a tile row (the sidebar's, the chat box ⋯) moves tiles
+//! the same way.
+
+use serde_json::Value;
+
+/// The narrowest a tile gets, before the zoom: a short label ("Copy ID") at 11px.
+pub const QUICK_TILE_MIN_WIDTH: f32 = 58.0;
+/// The space between two tiles, before the zoom.
+pub const QUICK_TILE_GAP: f32 = 4.0;
+
+/// Marks a row that is a tile moved out of the quick row above it, so a later fit can put it back.
+const OVERFLOW_KEY: &str = "quickOverflow";
+
+/// How many tiles fit side by side in `inner_width` (the menu's width inside its padding and
+/// border, before the zoom), each at least [`QUICK_TILE_MIN_WIDTH`] wide.
+pub fn quick_tiles_that_fit(inner_width: f32) -> usize {
+    ((inner_width + QUICK_TILE_GAP) / (QUICK_TILE_MIN_WIDTH + QUICK_TILE_GAP))
+        .floor()
+        .max(0.0) as usize
+}
+
+/// Whether `item` is a tile [`fit_quick_rows`] moved out of its quick row.
+pub fn is_quick_overflow(item: &Value) -> bool {
+    item[OVERFLOW_KEY] == true
+}
+
+/// Keeps at most `fit` tiles in each quick row of `items` and moves the rest, in order, to regular
+/// rows right under it (no tile row is left when none fits). It first puts back what an earlier
+/// fit moved, so it can run again whenever the width changes. Returns whether `items` changed.
+pub fn fit_quick_rows(items: &mut Vec<Value>, fit: usize) -> bool {
+    let mut fitted = Vec::with_capacity(items.len());
+    for mut item in restore_quick_rows(items) {
+        let Some(tiles) = item["quick"].as_array_mut() else {
+            fitted.push(item);
+            continue;
+        };
+        if tiles.len() <= fit {
+            fitted.push(item);
+            continue;
+        }
+        let moved = tiles.split_off(fit);
+        if !tiles.is_empty() {
+            fitted.push(item);
+        }
+        fitted.extend(moved.into_iter().map(|mut row| {
+            row[OVERFLOW_KEY] = Value::Bool(true);
+            row
+        }));
+    }
+    if fitted == *items {
+        return false;
+    }
+    *items = fitted;
+    true
+}
+
+/// `items` with the tiles an earlier fit moved back in their quick row (or a new one, when the
+/// whole row had moved).
+fn restore_quick_rows(items: &[Value]) -> Vec<Value> {
+    let unmark = |row: &Value| {
+        let mut row = row.clone();
+        if let Some(object) = row.as_object_mut() {
+            object.remove(OVERFLOW_KEY);
+        }
+        row
+    };
+    let mut out: Vec<Value> = Vec::with_capacity(items.len());
+    let mut index = 0;
+    while index < items.len() {
+        let item = &items[index];
+        index += 1;
+        let (mut row, mut tiles) = if is_quick_overflow(item) {
+            (serde_json::json!({}), vec![unmark(item)])
+        } else if let Some(tiles) = item["quick"].as_array() {
+            (item.clone(), tiles.clone())
+        } else {
+            out.push(item.clone());
+            continue;
+        };
+        while let Some(next) = items.get(index).filter(|next| is_quick_overflow(next)) {
+            tiles.push(unmark(next));
+            index += 1;
+        }
+        row["quick"] = Value::Array(tiles);
+        out.push(row);
+    }
+    out
+}
