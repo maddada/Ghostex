@@ -1387,7 +1387,12 @@ pub fn detect_session_chat_terminal_state(
     // (session_chat_antigravity_fleet.rs `read_antigravity_helper_cards`).
     let workflows = workflows.or_else(|| {
         (agent == Some(SessionChatOptionAgent::Antigravity))
-            .then(|| repository.get_session(project_id, session_id).ok().flatten())
+            .then(|| {
+                repository
+                    .get_session(project_id, session_id)
+                    .ok()
+                    .flatten()
+            })
             .flatten()
             .as_ref()
             .and_then(crate::session_chat_antigravity_fleet::read_antigravity_helper_cards)
