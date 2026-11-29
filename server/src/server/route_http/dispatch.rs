@@ -604,8 +604,16 @@ async fn route_http_unboxed(
     // The exchange needs to know which computer's token asked, which no area handler sees.
     // Only your own devices (owner, paired phones, local CLI, paired computers) may sync settings;
     // agents' session tokens, guests, extensions, and anonymous callers are refused.
+    // CDXC:Security 2026-11-29 DECISION: Coordinator, on the user's behalf (review of #841): the
+    // exchange writes every synced setting, owner-only ones included, so the token file counts as
+    // the user here only from a terminal that names no Ghostex session, the rule
+    // `updateSettingsPatch` uses (zmx_http.rs). An agent that drops its session token and sends
+    // the token file still names its session and is refused; paired phones and computers, which
+    // never name one, keep syncing.
     if endpoint.path == crate::settings_sync::EXCHANGE_ENDPOINT {
-        if !caller.is_user_device() {
+        let names_session = matches!(caller, Principal::LocalAgent)
+            && crate::audit::token_file_names_session();
+        if !caller.is_user_device() || names_session {
             return routed_json(
                 Some(endpoint.path),
                 StatusCode::FORBIDDEN,
