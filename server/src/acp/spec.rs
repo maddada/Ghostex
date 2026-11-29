@@ -1633,14 +1633,13 @@ pub fn build_cli_switch_argv_with_options(
         } else if accept_all {
             inner_args.push("--ask-for-approval".to_string());
             inner_args.push("never".to_string());
-            let mut fs_entries = vec!["\"/\"=\"write\"".to_string()];
-            fs_entries.extend(denies);
+            // CDXC:AgentSandbox 2026-11-30 WHY:
+            // Security review of PR #896, finding 3: this wrote `"/"="write"` on every platform. On Linux Codex cannot build that sandbox ("bwrap: Can't create file /.git", GitHub #726, the reason `codex_bypass_filesystem` exists), so a Native chat at the full level in the home folder, switched to Terminal there, got a Codex that could not open a conversation. It is the launch plan's own full-access profile now.
+            let filesystem =
+                crate::agents::codex_bypass_filesystem(cwd, &deny_paths, cfg!(target_os = "linux"));
             (
                 "ghostex-home",
-                format!(
-                    "{{filesystem={{{}}}, network={{enabled=true}}}}",
-                    fs_entries.join(", ")
-                ),
+                format!("{{filesystem={{{filesystem}}}, network={{enabled=true}}}}"),
             )
         } else {
             (
