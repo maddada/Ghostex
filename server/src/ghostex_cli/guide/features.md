@@ -4037,8 +4037,15 @@ themselves: Ghostex stops the turn each one is stuck in and sends it one Continu
 the coordinator before its threads. That happens when a reset used from the
 account's usage panel (or by Auto-redeem) succeeds, and when a saved account's
 usage reading drops below 100% before its reset time. For a login Ghostex does
-not track (no saved account, or one served through your own proxy), press
-"I reset it, continue" on the session's usage-limit card. A Codex that reaches
+not track (no saved account, or one served through your own proxy), Autopilot
+reads the reset time from the agent's own limit message (both "resets in ..."
+and clock times such as "resets 3pm (Europe/Berlin)") and carries the session
+on right after the reset when no saved account can take over (unless the
+session's account policy is explicitly set to Do nothing), then tells the
+coordinator its threads resumed. Sessions on Wait for reset also use that reset
+time; sessions set to Do nothing, or on Switch accounts with Autopilot off,
+stay stopped and you can press "I reset it, continue" on the usage-limit card
+to carry them on yourself. A Codex that reaches
 its API through a local proxy shows the proxy's "last status: 429" as this same
 usage-limit card; if your proxy keeps the old limit after the reset, restart the
 proxy first.
@@ -5385,7 +5392,11 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 - **Reloads** a session that still shows nothing a few minutes later, on its own
   conversation, and leaves it for you if that does not help either.
 - **Moves a session at a usage limit** to the ready account with the most room
-  when its own account policy would wait, and sends "." so it carries on.
+  when its own account policy would wait, and sends "." so it carries on. When
+  no saved account can take over (including a CLI login with no saved account)
+  and the session's account policy is not set to Do nothing, Autopilot reads the
+  reset time from the agent's limit message, schedules a carry-on right after
+  that reset, and tells the coordinator its threads resumed.
 - **Restarts a session whose terminal ended** when Ghostex's own restarts gave
   up, and **skips Codex's update prompt** when it holds a session.
 - **Answers questions for you**, as **When it asks a question** says: **Wait
