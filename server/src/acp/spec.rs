@@ -295,6 +295,10 @@ pub struct AcpAccountWrapper {
 /// Server-generated structured launch profile for `ghostex acp-host`. Non-CLI launches build the
 /// agent subprocess argv exclusively from these Ghostex-owned fields and Ghostex's own settings,
 /// NEVER forwarding flags or leading env vars from a user- or agent-supplied command string.
+/// Two things are read out of the owner's saved command, by name and nothing else: a bypass flag
+/// as the Full permissions choice (`owner_command_requests_full_access`), and Claude's
+/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs). Only the user's own devices
+/// can save a command with either (`approval::command_widens_agent_reach`).
 #[derive(Clone, Debug, Default)]
 pub struct AcpLaunchProfile {
     pub account_wrapper: Option<AcpAccountWrapper>,
@@ -312,6 +316,8 @@ pub struct AcpLaunchProfile {
     pub hermes_profile: Option<String>,
     /// The Kiro agent a Native Kiro session runs (`--agent <name>` in the owner's Kiro command).
     pub kiro_agent: Option<String>,
+    /// The folders `--add-dir` names in the owner's Claude command, as typed (claude_add_dirs.rs).
+    pub claude_add_dirs: Vec<String>,
 }
 
 /// Build the `ghostex acp-host` launch command with Ghostex's server-generated structured profile.
@@ -493,6 +499,12 @@ fn build_acp_host_launch_command_for_platform(
     {
         parts.push("--kiro-agent".to_string());
         parts.push(quote_acp_launch_arg(agent, windows));
+    }
+    if family == "claude" {
+        for folder in &profile.claude_add_dirs {
+            parts.push("--add-dir".to_string());
+            parts.push(quote_acp_launch_arg(folder, windows));
+        }
     }
     parts.join(" ")
 }
@@ -1013,6 +1025,12 @@ pub(crate) fn ignored_owner_command_tokens(
             full_access_flag_width(family, tok, base_tokens.get(i + 1).map(String::as_str))
         {
             // Honored as Full permissions (`owner_command_requests_full_access`), not ignored.
+            i += width - 1;
+        } else if let (true, width @ 1..) = (
+            family == "claude",
+            super::claude_add_dirs::flag_width(&base_tokens, i),
+        ) {
+            // Honored as the chat's extra folders (claude_add_dirs.rs), not ignored.
             i += width - 1;
         } else {
             ignored.push(tok.to_string());

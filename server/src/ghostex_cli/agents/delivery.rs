@@ -167,6 +167,13 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
     } else {
         "/api/sendSessionChatMessage"
     };
+    // A coordinator's own thread may read where this message came from, before it arrives.
+    crate::ghostex_cli::coordinator::hand_body_file(
+        args.body_file.as_deref(),
+        text(&recipient, "projectId"),
+        text(&recipient, "sessionId"),
+        &flags,
+    );
     let result = call_gxserver_rpc(endpoint, &payload, &flags).map_err(|error| {
         let next_step = if waking {
             format!("The recipient was asleep: run ghostex wake {} and send again once it is running, after inspecting its chat.", text(&recipient, "globalRef"))

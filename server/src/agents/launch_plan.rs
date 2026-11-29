@@ -984,6 +984,10 @@ pub(crate) fn create_agent_session_params_for_project(
                                     )
                                 })
                                 .flatten(),
+                            claude_add_dirs: crate::acp::claude_add_dirs::from_owner_command(
+                                fam,
+                                owner_notice_command.as_deref(),
+                            ),
                         };
                         let acp_cmd = crate::acp::spec::build_acp_host_launch_command_with_profile(
                             fam,

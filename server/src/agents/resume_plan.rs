@@ -1,5 +1,6 @@
 use serde_json::{Map, Value};
 
+mod claude_add_dirs;
 #[cfg(not(windows))]
 mod claude_background;
 mod claude_identity;
@@ -8,6 +9,7 @@ mod hermes_profile;
 #[cfg(windows)]
 mod windows;
 use super::*;
+pub(super) use claude_add_dirs::session_claude_add_dirs;
 #[cfg(not(windows))]
 use claude_background::build_claude_attach_or_resume_command;
 pub(crate) use empryo_wake::seed_empryo_wake_session;
@@ -714,6 +716,12 @@ pub(crate) fn to_agent_resume_input(
                             )
                         })
                         .flatten(),
+                    claude_add_dirs: claude_add_dirs::owner_claude_add_dirs(
+                        fam,
+                        &agent_config,
+                        &launch_settings,
+                        &runtime_settings,
+                    ),
                 },
                 acp_model,
                 acp_effort,

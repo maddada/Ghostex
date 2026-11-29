@@ -37,7 +37,7 @@ pub fn sidebar_hud_mutation_raises_accept_all(
                 .and_then(|id| stored_agents.iter().find(|agent| agent.agent_id == id));
             if let Some(cmd) = optional_trimmed_param(params, "command") {
                 let unchanged = existing_agent.is_some_and(|a| a.command.trim() == cmd);
-                if !unchanged && crate::acp::approval::command_has_accept_all_flag(&cmd) {
+                if !unchanged && crate::acp::approval::command_widens_agent_reach(&cmd) {
                     return true;
                 }
             }
