@@ -791,7 +791,17 @@ impl ChatOptionMenuPanel {
         cx.notify();
     }
 
-    fn open_priority_select(&mut self, policy: &Value, priorities: &Value, cx: &mut Context<Self>) {
+    /// CDXC:PlatformSupport 2026-11-29 WHY: the select's rect is kept in window coordinates and
+    /// placed on screen at the click, because a window that only moved is not drawn again
+    /// (gpui's `Window::moved`), so a screen rect measured while painting can be where the window
+    /// used to be.
+    fn open_priority_select(
+        &mut self,
+        policy: &Value,
+        priorities: &Value,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let rows: Vec<Value> = priorities
             .as_array()
             .into_iter()
@@ -805,7 +815,8 @@ impl ChatOptionMenuPanel {
                 })
             })
             .collect();
-        let anchor = self.select_bounds.get();
+        let rect = self.select_bounds.get();
+        let anchor = Bounds::new(window.bounds().origin + rect.origin, rect.size);
         let scale = self.menu.read(cx).appearance.scale;
         let depth = self.depth + 1;
         self.menu.update(cx, |menu, cx| {
@@ -819,12 +830,7 @@ impl ChatOptionMenuPanel {
         });
     }
 
-    pub(super) fn render_accounts(
-        &self,
-        panel: &Value,
-        window_origin: gpui::Point<Pixels>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_accounts(&self, panel: &Value, cx: &Context<Self>) -> AnyElement {
         let appearance = self.menu.read(cx).appearance.clone();
         let s = appearance.scale;
         let colors = Colors::new(&appearance);
@@ -840,14 +846,7 @@ impl ChatOptionMenuPanel {
             .into_iter()
             .enumerate()
         {
-            content = content.child(self.render_block(
-                index,
-                block,
-                &appearance,
-                &colors,
-                window_origin,
-                cx,
-            ));
+            content = content.child(self.render_block(index, block, &appearance, &colors, cx));
         }
         content.into_any_element()
     }
@@ -916,7 +915,6 @@ impl ChatOptionMenuPanel {
         block: Block,
         appearance: &ChatAppearance,
         colors: &Colors,
-        window_origin: gpui::Point<Pixels>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = appearance.scale;
@@ -1380,17 +1378,15 @@ impl ChatOptionMenuPanel {
                     .when(!disabled, |this| {
                         this.chat_cursor_pointer()
                             .hover(|style| style.bg(colors.hover))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_priority_select(&policy, &priorities, cx)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_priority_select(&policy, &priorities, window, cx)
                             }))
                     })
                     .child(label)
                     .child(icon("titlebar/chevron-down.svg", 14.0 * s, colors.muted))
                     .child(
                         gpui::canvas(
-                            move |rect: Bounds<Pixels>, _, _| {
-                                bounds.set(Bounds::new(window_origin + rect.origin, rect.size))
-                            },
+                            move |rect: Bounds<Pixels>, _, _| bounds.set(rect),
                             |_, _, _, _| {},
                         )
                         .absolute()

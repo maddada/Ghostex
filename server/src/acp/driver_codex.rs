@@ -2632,6 +2632,9 @@ fn spawn_codex_stdout_reader(
                         s.live_tool_detail = None;
                         s.live_tool_started_at = None;
                     }
+                    "account/rateLimits/updated" => {
+                        super::live_rate_limits::codex_notification(params);
+                    }
                     "thread/tokenUsage/updated" => {
                         if let Some(tu) = params.get("tokenUsage") {
                             let used = tu
@@ -2728,6 +2731,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let cwd = cwd_path.to_string_lossy().to_string();
     let writable_roots = canonicalize_writable_roots(&cwd_path, &parsed.writable_roots);
     let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
+    if let Some(ep) = endpoint.as_ref() {
+        super::live_rate_limits::install(ep);
+    }
     let spool_session_id = endpoint
         .as_ref()
         .map(|ep| ep.session_id.clone())

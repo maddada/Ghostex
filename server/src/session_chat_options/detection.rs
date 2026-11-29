@@ -942,6 +942,18 @@ pub fn detect_session_chat_terminal_state(
                 None,
             )
         };
+        // The limits the agent reported during its turns (accounts/live_usage.rs), where a
+        // Terminal chat's statusline puts them.
+        let (claude_status, codex_status) =
+            match crate::accounts::live_usage::session_status(project_id, session_id) {
+                Some((reported, status)) if reported == "claude" && family == "claude" => {
+                    (Some(status), None)
+                }
+                Some((reported, status)) if reported == "codex" && family == "codex" => {
+                    (None, Some(status))
+                }
+                _ => (None, None),
+            };
         // Fast mode and Plan mode as the Native Codex host holds them (it sends both with every
         // turn); a host from before it reported them leaves both unknown.
         let codex_flag = |key: &str| {
@@ -956,6 +968,8 @@ pub fn detect_session_chat_terminal_state(
             fast: codex_flag("fastMode"),
             plan: codex_flag("planMode"),
             context_usage: context_usage.or(transcript_context_usage),
+            claude_status,
+            codex_status,
             hermes_status: hermes_sel.and_then(|sel| sel.hermes_status),
             pi_status,
             model_catalog,

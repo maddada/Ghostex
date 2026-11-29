@@ -3895,6 +3895,10 @@ claude.ai for its cloud sessions and the Claude view, with **Sign in to
 claude.ai** or **Sign out** (see Claude cloud sessions). Changes save as you make
 them; the account's ⋯ menu holds Sign in again and Remove…, which asks first and
 says how many sessions use the account.
+While a Native Claude or Codex chat works, the 5-hour and weekly bars of the
+account it runs on move as the agent reports its limits, without waiting for
+Ghostex's next reading; a Native chat on a login with no saved account shows
+those limits in its own session details.
 A newly added account starts with Show usage in the sidebar on. The accounts'
 usage sits pinned at the bottom of the sidebar by default, as the last thing in
 it. To unpin it, point at the meters and click the small button that shows
