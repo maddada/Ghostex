@@ -111,7 +111,7 @@ checks run in this order; the first refusal ends the request, and a bucket is sp
 | 5 | token: Live Activity 10, refill 10/min; push-to-start 2, refill 1 per 10 min; alert 10, refill 10/min; background 3, refill 3/hour; widget 4, refill 6/hour → 429 | new id: store caps (5,000 entries, 5 MiB of values, both shelves; expired entries dropped first) → 503 `store-full` |
 | 6 | whole relay: 300, refill 3000/min, one bucket per family → 429 | id: 20, refill 20/min → 429 (a held id's `PUT` takes steps 6 then 5; a `GET` of an id not held answers 404 here, uncharged) |
 | 7 | free slot of 64 per family within 5 seconds → 429 `retryAfter` 5 | stored, taken or read |
-| 8 | Apple, 15-second timeout; on 403 `ExpiredProviderToken`/`InvalidProviderToken` with a provider token ≥ 20 minutes old, a new one and one retry | |
+| 8 | Apple, 15-second timeout; on 403 `ExpiredProviderToken`/`InvalidProviderToken`, one retry with the provider token then held if it differs from the one the push used (a new one when that one is ≥ 20 minutes old, or one another push already made), else Apple's answer | |
 
 So the whole-relay bucket is spent before the slot wait and before Apple answers: well-formed requests with
 tokens Apple refuses can empty it, and real pushes then get 429 until it refills. The new-id quota is spent per

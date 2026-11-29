@@ -234,13 +234,13 @@ impl Apple {
     }
 
     /// The cached provider token, or a new one when it is 40 minutes old, or when `renew` and Apple allows a
-    /// new one (20 minutes). The flag says whether this call made a new one.
-    fn provider_token(&self, renew: bool) -> (String, bool) {
+    /// new one (20 minutes).
+    fn provider_token(&self, renew: bool) -> String {
         let mut cached = self.provider.lock().expect("provider token lock");
         if let Some((token, made)) = cached.as_ref() {
             let age = made.elapsed();
             if age < PROVIDER_TOKEN_REUSE && !(renew && age >= PROVIDER_TOKEN_MIN_AGE) {
-                return (token.clone(), false);
+                return token.clone();
             }
         }
         let now = SystemTime::now()
@@ -249,7 +249,7 @@ impl Apple {
             .unwrap_or(0);
         let token = self.credentials.provider_token(now);
         *cached = Some((token.clone(), Instant::now()));
-        (token, true)
+        token
     }
 
     async fn post(&self, push: &Outgoing<'_>, provider_token: &str) -> Result<AppleAnswer, String> {
@@ -309,10 +309,11 @@ impl Apple {
         })
     }
 
-    /// Sends one push. A provider token Apple calls expired or invalid is made again once, when Apple allows a
-    /// new one, and the push retried with it.
+    /// Sends one push. When Apple calls its provider token expired or invalid, the push is retried once with the
+    /// token now cached, if it differs: renewed here when Apple allows a new one, or already by another push.
     pub async fn send(&self, push: &Outgoing<'_>) -> Result<AppleAnswer, String> {
-        let answer = self.post(push, &self.provider_token(false).0).await?;
+        let used = self.provider_token(false);
+        let answer = self.post(push, &used).await?;
         let stale_token = answer.status == 403
             && matches!(
                 answer.reason.as_deref(),
@@ -321,11 +322,13 @@ impl Apple {
         if !stale_token {
             return Ok(answer);
         }
-        // Retried only with a new token: the same one would get the same answer.
-        match self.provider_token(true) {
-            (renewed, true) => self.post(push, &renewed).await,
-            (_, false) => Ok(answer),
+        // Pushes sent at once all carry the stale token, but only the first may renew it (Apple's 20 minutes):
+        // the others retry with what it made. The same token would get the same answer.
+        let renewed = self.provider_token(true);
+        if renewed == used {
+            return Ok(answer);
         }
+        self.post(push, &renewed).await
     }
 }
 
