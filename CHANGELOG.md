@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🩹 Fixes and polish
+
+- **Fixed: GBot Settings and the theme editor were see-through over an art theme.** They now get the same frosted glass as Settings, so the window behind no longer shows through their text (seen on Linux).
+
 ## 12.5.0 - 2026-11-28
 
 **Ghostex 12.5.0 is out.** macOS 15 is now the minimum, the built-in browser moves to Chromium 158 with its security fixes, projects can span several repos, chats without a project get their own home in No project, Canvas is built in, Quick Access finds chats by what was said in them, one Triage Boost covers issues, pull requests and messages, coordinators warn before their accounts run out, and the voice agent knows your sessions from the start.
