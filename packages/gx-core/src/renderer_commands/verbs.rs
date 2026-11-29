@@ -534,6 +534,14 @@ fn settings_patch(payload: &Value) -> Result<RendererVerb, RendererCommandError>
 /// Settings sync carries only these (gx-core settings_sync/settings_keys.rs).
 pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
     match value {
+        // The Claude and Codex sign-ins choice, saved whole by the phone and carried by sync: `{}`
+        // before a choice, else `{choice, computer, at}`; the outside-chats switch only a
+        // boolean. Nothing else, so no malformed value reads as "no choice", which allows reading
+        // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
+        _ if key == "agentSignIns" => {
+            matches!(value, Value::Object(choice) if sign_ins_choice_allowed(choice))
+        }
+        _ if key == "readChatsOutsideGhostex" => value.is_boolean(),
         Value::Bool(_) | Value::String(_) => true,
         Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
         Value::Object(hotkeys) if key == "hotkeys" => {
@@ -566,10 +574,6 @@ pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
         Value::Object(_) if key == ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING => {
             ghostex_settings_catalog::theme_roles::theme_roles_value_allowed(value)
         }
-        // The Claude and Codex sign-ins choice, saved whole by the phone and carried by sync:
-        // `{}` before a choice, else `{choice, computer, at}` (CDXC:AgentDataAccess 2026-11-29 in
-        // server/src/agent_data_access.rs).
-        Value::Object(choice) if key == "agentSignIns" => sign_ins_choice_allowed(choice),
         // CDXC:SettingsSync 2026-11-12 WHY: Sidebar organization carries the sidebar's two list
         // settings (gx-core settings_sync/settings_keys.rs), so they are the lists a patch takes.
         Value::Array(order) if key == "unifiedProjectOrder" => {

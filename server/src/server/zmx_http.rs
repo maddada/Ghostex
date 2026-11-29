@@ -909,6 +909,22 @@ pub(crate) async fn save_settings_patch(
         .as_ref()
         .map(|patch| patch.keys().cloned().collect())
         .unwrap_or_default();
+    // The sign-ins choice and the outside-chats switch only in the shapes the app saves, also
+    // when gxserver saves or holds them itself, so a malformed one never reads as "no choice"
+    // (gx-core `settings_patch_value_allowed`, CDXC:AgentDataAccess 2026-11-29).
+    if let Some(patch) = settings_patch.as_ref() {
+        if crate::held_settings::HELD_KEYS.iter().any(|key| {
+            patch
+                .get(*key)
+                .is_some_and(|value| !ghostex_gx_core::settings_patch_value_allowed(key, value))
+        }) {
+            return Err(SettingsSaveError {
+                status: StatusCode::BAD_REQUEST,
+                code: "invalidSettingsPatch".to_string(),
+                message: "Choose Allow or Don't allow.".to_string(),
+            });
+        }
+    }
     let result = match state
         .event_hub
         .dispatch_renderer_command("updateSettingsPatch".to_string(), payload, timeout_ms)

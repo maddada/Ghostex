@@ -133,6 +133,8 @@ fn flags(paths: &GxserverPaths) -> Flags {
             outside_chats: outside_chats_allowed_in(settings.as_ref()),
             sign_ins: sign_ins_allowed_in(settings.as_ref()),
         },
+        // Held values another process keeps locked too long: not allowed for this check.
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return CLOSED,
         Err(_) => return last.map_or(CLOSED, |(_, flags)| flags),
     };
     // Allow or Don't allow: the accounts are read again at once, not from a reading made before.
@@ -207,7 +209,14 @@ pub(crate) fn is_imported_session(row: &Value) -> bool {
 /// (apps/mobile/app/src/accounts/AgentReadsSection.tsx). An older computer answers `notFound`, and
 /// the phone then leaves the section out.
 pub(crate) fn read_endpoint_value(paths: &GxserverPaths) -> Value {
-    let settings = crate::held_settings::read_with_held(paths).ok().flatten();
+    let settings = match crate::held_settings::read_with_held(paths) {
+        Ok(settings) => settings,
+        // Not read: what gxserver does meanwhile, which is not to read (`flags`).
+        Err(_) => Some(json!({
+            "agentSignIns": { "choice": "deny" },
+            "readChatsOutsideGhostex": false,
+        })),
+    };
     let choice = settings
         .as_ref()
         .and_then(|settings| settings.get(SIGN_INS_SETTING))

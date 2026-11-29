@@ -56,6 +56,11 @@ struct Hold {
 
 static HELD: Mutex<()> = Mutex::new(());
 
+/// How long a reader waits for another process's lock on the held values before giving up.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long checks then answer "not allowed" at once, unless the lock is free again.
+const GIVE_UP_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The held values are changed by one reader at a time, in this process (`HELD`) and across
 /// processes (a lock on `held-settings.json.lock`): gxserver and the `ghostex` CLI both read the
 /// settings through here and both rewrite the held file.
@@ -64,21 +69,76 @@ struct OneAtATime {
     _across_processes: Option<std::fs::File>,
 }
 
-fn one_at_a_time(paths: &GxserverPaths) -> OneAtATime {
+/// Takes the lock, waiting at most [`LOCK_WAIT`] for another process that holds it. A process
+/// that hangs while holding it must not stall every sign-in and Find check, so the wait ends in
+/// a `TimedOut` error, which every reader takes as Don't allow for that check
+/// (CDXC:AgentDataAccess 2026-11-29 in this file).
+fn one_at_a_time(paths: &GxserverPaths) -> std::io::Result<OneAtATime> {
     let in_process = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let lock_path = paths.app_state_dir.join(format!("{HELD_FILE_NAME}.lock"));
     let _ = std::fs::create_dir_all(&paths.app_state_dir);
-    let across_processes = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(lock_path)
-        .ok()
-        .filter(|file| file.lock().is_ok());
-    OneAtATime {
+        .ok();
+    // After a wait that ran out, checks answer at once for a while instead of each waiting again.
+    static GAVE_UP_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let gave_up = |until: Option<std::time::Instant>| {
+        *GAVE_UP_UNTIL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = until;
+    };
+    let timed_out = || {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "the held settings are locked by another process",
+        )
+    };
+    if GAVE_UP_UNTIL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some_and(|until| std::time::Instant::now() < until)
+    {
+        if let Some(file) = file.as_ref().filter(|file| file.try_lock().is_ok()) {
+            gave_up(None);
+            let _ = file.unlock();
+        } else {
+            return Err(timed_out());
+        }
+    }
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    let across_processes = match file {
+        Some(file) => loop {
+            match file.try_lock() {
+                Ok(()) => break Some(file),
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    static LOGGED: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        crate::shared_settings_file::log_problems(
+                            paths,
+                            &["another process held held-settings.json.lock for over 3 seconds; reading the sign-ins as not allowed until it lets go".to_string()],
+                        );
+                    }
+                    gave_up(Some(std::time::Instant::now() + GIVE_UP_FOR));
+                    return Err(timed_out());
+                }
+                // A folder that can't be locked (some network file systems): one at a time in this
+                // process only, as before the cross-process lock.
+                Err(std::fs::TryLockError::Error(_)) => break None,
+            }
+        },
+        None => None,
+    };
+    Ok(OneAtATime {
         _in_process: in_process,
         _across_processes: across_processes,
-    }
+    })
 }
 
 fn held_path(paths: &GxserverPaths) -> PathBuf {
@@ -147,14 +207,18 @@ fn saved_value(key: &str, value: Option<&Value>) -> Option<Value> {
 
 /// Holds the settings of `patch` that are [`HELD_KEYS`] until the app's file says them.
 pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<(), String> {
-    let _one_at_a_time = one_at_a_time(paths);
+    let _one_at_a_time = one_at_a_time(paths).map_err(|error| error.to_string())?;
     let file = ghostex_paths::settings_file::read(&settings_path(paths))
         .ok()
         .and_then(|read| read.object);
     let mut state = load(paths);
     let before = state.clone();
     for key in HELD_KEYS {
-        let Some(value) = patch.get(key) else {
+        // Only the shapes the app saves: nothing malformed is held, so nothing reads as "no choice".
+        let Some(value) = patch
+            .get(key)
+            .filter(|value| ghostex_gx_core::settings_patch_value_allowed(key, value))
+        else {
             continue;
         };
         let in_file = saved_value(key, file.as_ref().and_then(|file| file.get(key)));
@@ -186,7 +250,7 @@ pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<
 /// the file has caught up with and holding the last answers again when the file was repaired. An
 /// error means the file couldn't be read; the caller keeps what it read last.
 pub(crate) fn read_with_held(paths: &GxserverPaths) -> std::io::Result<Option<Value>> {
-    let _one_at_a_time = one_at_a_time(paths);
+    let _one_at_a_time = one_at_a_time(paths)?;
     let path = settings_path(paths);
     let read = ghostex_paths::settings_file::read(&path)?;
     crate::shared_settings_file::log_problems(paths, &read.problems);
@@ -255,13 +319,20 @@ pub(crate) fn read_with_held(paths: &GxserverPaths) -> std::io::Result<Option<Va
 }
 
 /// `settings` with the held values over the file's, for a reader that read the file itself
-/// (settings sync). With no file (a damaged one set aside), only what gxserver holds.
-pub(crate) fn with_held(paths: &GxserverPaths, settings: Option<Value>) -> Option<Value> {
-    let Ok(held) = read_with_held(paths) else {
-        return settings;
+/// (settings sync). With no file (a damaged one set aside), only what gxserver holds. `Err` only
+/// when another process holds the lock too long: the caller skips this step rather than read the
+/// file without the held values, which could count a reverted file as an edit.
+pub(crate) fn with_held(
+    paths: &GxserverPaths,
+    settings: Option<Value>,
+) -> std::io::Result<Option<Value>> {
+    let held = match read_with_held(paths) {
+        Ok(held) => held,
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return Err(error),
+        Err(_) => return Ok(settings),
     };
     let Some(mut settings) = settings else {
-        return held;
+        return Ok(held);
     };
     if let (Some(held), Some(object)) = (held, settings.as_object_mut()) {
         for key in HELD_KEYS {
@@ -271,13 +342,15 @@ pub(crate) fn with_held(paths: &GxserverPaths, settings: Option<Value>) -> Optio
             };
         }
     }
-    Some(settings)
+    Ok(Some(settings))
 }
 
 /// The held values the app's file doesn't say yet, for settings sync to hand to the app.
 pub(crate) fn undelivered(paths: &GxserverPaths) -> Map<String, Value> {
     let _ = read_with_held(paths);
-    let _one_at_a_time = one_at_a_time(paths);
+    let Ok(_one_at_a_time) = one_at_a_time(paths) else {
+        return Map::new();
+    };
     load(paths)
         .holds
         .into_iter()

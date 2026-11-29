@@ -50,19 +50,24 @@ pub(super) fn with_engine<T>(
             code: "internalError",
             message: format!("SQLite gxserver state error: {error}"),
         })?;
+    // The sign-ins choice and the outside-chats switch as gxserver holds them, so a settings file
+    // the app hasn't updated yet (or copied back over, on Windows with WSL) never reads as an edit
+    // made here (held_settings.rs). Held values locked by another process: this step waits.
+    let settings = crate::held_settings::with_held(
+        &state.paths,
+        crate::session_lifecycle::read_sidebar_settings(&state.paths),
+    )
+    .map_err(|error| DomainStateError {
+        code: "unavailable",
+        message: format!("Settings sync waits: {error}"),
+    })?;
     let loaded = SyncStore::load(&db)?;
     let loaded_text = serde_json::to_string(&loaded).ok();
     let mut engine = Engine {
         state,
         db: &db,
         store: loaded,
-        // The sign-ins choice and the outside-chats switch as gxserver holds them, so a settings
-        // file the app hasn't updated yet (or copied back over, on Windows with WSL) never reads
-        // as an edit made here (held_settings.rs).
-        settings: crate::held_settings::with_held(
-            &state.paths,
-            crate::session_lifecycle::read_sidebar_settings(&state.paths),
-        ),
+        settings,
         server_id: state.metadata.server_id.clone(),
         name: crate::connected_computers::this_computer_name(),
         spaces_named_apart: false,
