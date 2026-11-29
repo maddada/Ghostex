@@ -491,6 +491,9 @@ fn enqueue_selection(
     if incoming_options.fast_mode.is_some() {
         options.fast_mode = incoming_options.fast_mode;
     }
+    if incoming_options.agent.is_some() {
+        options.agent = incoming_options.agent;
+    }
     // CDXC:SessionChat 2026-09-19 WHY:
     // Only a request that names a model carries a scope of its own; an absent one means `default`
     // even while a session-only pick is pending, so an older client keeps its old behaviour. An

@@ -406,6 +406,15 @@ impl AgentsTab {
             "agents-cli-running" => self.expanded = vec!["qoder".into()],
             "agents-cli-failed" => self.expanded = vec!["grok".into()],
             "agents-editor-new" => self.open_editor(None, window, cx),
+            "agents-editor-acp" | "agents-editor-acp-checked" => {
+                let form = serde_json::json!({
+                    "icon": "acp", "name": "My agent", "command": "my-agent acp",
+                });
+                self.restore_editor(&form, window, cx);
+                if state == "agents-editor-acp-checked" {
+                    self.check_acp_command(cx);
+                }
+            }
             "agents-editor-edit" => self.expanded = vec!["codex".into()],
             "agents-skip-confirm" => self.confirming_bypass = true,
             "agents-prompt-dropdown" => {

@@ -136,6 +136,7 @@ impl SessionChatOptionDetector {
         // signature is not turned away before the cache is even consulted.
         if crate::session_chat_options::session_chat_option_agent(agent).is_none()
             && !crate::session_chat_composer::has_session_chat_composer_signature(agent)
+            && !crate::acp::family_options::is_acp_option_agent(agent)
         {
             return crate::session_chat_options::SessionChatTerminalDetection::default();
         }

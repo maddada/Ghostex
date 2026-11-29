@@ -8,7 +8,8 @@
 //! States: `agents` (the Agents story), `agents-hooks` (the `agentHooks` deep link),
 //! `agents-expanded` (Codex and Claude open), `agents-off` (Codex turned off, its panel open), `agents-clis` (ZCode, Claude, Pi and Grok open),
 //! `agents-cli-running` (Qoder installing), `agents-cli-failed` (Grok's failed update),
-//! `agents-editor-new`, `agents-editor-edit` (Claude), `agents-skip-confirm`, `agents-loading`
+//! `agents-editor-new`, `agents-editor-acp` (an "Any ACP agent" form), `agents-editor-acp-checked` (its
+//! Check answered), `agents-editor-edit` (Claude), `agents-skip-confirm`, `agents-loading`
 //! (hook status never answers), `agents-empty` (no launchers), `agents-search` ("approval"),
 //! `agents-no-match` ("tailscale"), `agents-home` (scrolled to the Home folder card),
 //! `agents-home-open` (its folders row opened by a search), `agents-antigravity` (Antigravity open,
@@ -39,6 +40,18 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
         settings.insert(
             "settingsModalNavigation".into(),
             json!({ "activeTab": "agents", "scrollTopByTab": { "agents": 420 }, "version": 1 }),
+        );
+    }
+    // The form sits under the agent list: open scrolled down to it (GHOSTEX_NATIVE_MODAL_DEMO_SCROLL
+    // moves it when the roster changes length).
+    if matches!(state, "agents-editor-acp" | "agents-editor-acp-checked") {
+        let scroll = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SCROLL")
+            .ok()
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .unwrap_or(930.0);
+        settings.insert(
+            "settingsModalNavigation".into(),
+            json!({ "activeTab": "agents", "scrollTopByTab": { "agents": scroll }, "version": 1 }),
         );
     }
 }

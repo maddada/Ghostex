@@ -93,6 +93,11 @@ pub(crate) fn resolve_agent_icon(agent: Option<&str>) -> Option<&'static str> {
     if normalized.is_empty() {
         return None;
     }
+    // A Settings "Any ACP agent" (icon `acp`) or a saved ACP command (`acp-<id>`): the robot
+    // (CDXC:AgentProviders 2026-11-29 in sidebar_menu/agent_logos.rs).
+    if normalized == "acp" || ghostex_gx_protocol::is_local_acp_agent_label(&normalized) {
+        return Some("acp");
+    }
     AGENTS
         .iter()
         .find(|(id, icon, name)| {

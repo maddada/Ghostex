@@ -1518,7 +1518,9 @@ pub(crate) async fn handle_select_session_chat_model_http(
             Err(error) => return domain_error_response(endpoint_path, request_id, error),
         };
         let is_acp = crate::acp::session_is_acp(&session);
-        let provider = crate::session_chat_follower::session_chat_agent_for_session(&session)
+        // A Native session's own family (`kiro`), not its chat's transcript family (`acp`).
+        let provider = crate::acp::session_acp_family(&session)
+            .or_else(|| crate::session_chat_follower::session_chat_agent_for_session(&session))
             .unwrap_or_default();
         let parsed_options =
             match crate::session_chat_model_selection::read_options(&provider, is_acp, &params) {

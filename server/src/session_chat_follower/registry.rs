@@ -54,8 +54,18 @@ fn acp_agent_for_mirror(session: &Value, agent: String) -> String {
     if agent != "acp" {
         return agent;
     }
+    // A Settings "Any ACP agent" is stored as `custom-…`; its Native host runs it as `acp-<id>`.
     crate::session_chat_composer::session_chat_composer_agent_id(session)
         .filter(|id| ghostex_gx_protocol::session_chat_transcript_family(id) == Some("acp"))
+        .or_else(|| {
+            session
+                .pointer("/runtimeSettings/acpFamily")
+                .and_then(Value::as_str)
+                .filter(|family| {
+                    ghostex_gx_protocol::session_chat_transcript_family(family) == Some("acp")
+                })
+                .map(str::to_string)
+        })
         .unwrap_or(agent)
 }
 

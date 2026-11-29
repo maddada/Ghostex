@@ -237,7 +237,7 @@ impl AgentsTab {
     }
 
     /// Check: runs the typed command once on the machine the page shows and keeps its answer.
-    fn check_acp_command(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn check_acp_command(&mut self, cx: &mut Context<Self>) {
         let command = self.editor_command(cx).trim().to_string();
         let Some(editor) = self.editor.as_mut() else {
             return;

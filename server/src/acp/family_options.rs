@@ -264,6 +264,16 @@ pub(crate) fn native_only(family: &str) -> bool {
     family == "fx" || super::local_command::is_local_family(family)
 }
 
+/// Whether `agent` is one whose chat reads the generic ACP mirror (Kiro, fx, `acp`, `acp-<id>`).
+/// Their CLIs have no status line Ghostex reads, so their model, effort and catalog come only from
+/// a Native session's channel, which option detection must still reach.
+pub(crate) fn is_acp_option_agent(agent: Option<&str>) -> bool {
+    agent.map(str::trim).is_some_and(|agent| {
+        ghostex_gx_protocol::session_chat_agents::session_chat_transcript_family(agent)
+            == Some("acp")
+    })
+}
+
 /// Whether a Native session of `family` can switch in place to its interactive CLI.
 pub(crate) fn supports_terminal_switch(family: &str) -> bool {
     !native_only(family)
