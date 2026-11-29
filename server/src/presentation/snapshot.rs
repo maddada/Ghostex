@@ -71,21 +71,27 @@ pub fn list_previous_sessions(
     server_id: &str,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    list_previous_sessions_with_chat_matches(db, server_id, params, &[])
+    list_previous_sessions_with_chat_matches(db, server_id, params, &[], true)
 }
 
 /// `list_previous_sessions` with the chats whose words match the query (`chatSearch`): closed
 /// ones join the list with their `chatMatch`, and every match, open sessions' included, is also
-/// sent as `chatMatches` for the client to mark its open rows.
+/// sent as `chatMatches` for the client to mark its open rows. Without `outside_chats` (Read chats
+/// from outside Ghostex off), conversations imported from outside Ghostex are left out
+/// (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
 pub fn list_previous_sessions_with_chat_matches(
     db: &Connection,
     server_id: &str,
     params: &Map<String, Value>,
     chat_matches: &[Value],
+    outside_chats: bool,
 ) -> Result<Value, DomainStateError> {
     let repository = DomainRepository::new(db, server_id);
     let projects = repository.list_projects()?;
-    let sessions = repository.list_session_search_rows()?;
+    let mut sessions = repository.list_session_search_rows()?;
+    if !outside_chats {
+        sessions.retain(|session| !crate::agent_data_access::is_imported_session(session));
+    }
     let mut previous_params = params.clone();
     previous_params.insert("includeActive".to_string(), Value::Bool(false));
     previous_params.insert("includePrevious".to_string(), Value::Bool(true));

@@ -534,6 +534,14 @@ fn settings_patch(payload: &Value) -> Result<RendererVerb, RendererCommandError>
 /// Settings sync carries only these (gx-core settings_sync/settings_keys.rs).
 pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
     match value {
+        // The Claude and Codex sign-ins choice, saved whole by the phone and carried by sync: `{}`
+        // before a choice, else `{choice, computer, at}`; the outside-chats switch only a
+        // boolean. Nothing else, so no malformed value reads as "no choice", which allows reading
+        // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
+        _ if key == "agentSignIns" => {
+            matches!(value, Value::Object(choice) if sign_ins_choice_allowed(choice))
+        }
+        _ if key == "readChatsOutsideGhostex" => value.is_boolean(),
         Value::Bool(_) | Value::String(_) => true,
         Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
         Value::Object(hotkeys) if key == "hotkeys" => {
@@ -576,6 +584,23 @@ pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// `agentSignIns`: empty, or `choice` (`allow` / `deny`) with an optional short `computer` and
+/// `at`, nothing else.
+fn sign_ins_choice_allowed(choice: &serde_json::Map<String, Value>) -> bool {
+    if choice.is_empty() {
+        return true;
+    }
+    let short = |value: &Value| value.as_str().is_some_and(|text| text.len() <= 200);
+    matches!(
+        choice.get("choice").and_then(Value::as_str),
+        Some("allow" | "deny")
+    ) && choice.iter().all(|(field, value)| match field.as_str() {
+        "choice" => true,
+        "computer" | "at" => short(value),
+        _ => false,
+    })
 }
 
 /// `openEmbeddedBrowserFromRendererCommand`: the address, the reuse rule and the project the

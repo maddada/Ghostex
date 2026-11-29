@@ -39,6 +39,8 @@ const CLAUDE_READY_DETAIL: &str =
     "Boxes use a one-year box token, so this computer stays signed in. claude.ai connectors and Remote Control don't work on a box.";
 const CODEX_READY_DETAIL: &str =
     "Boxes get a fresh copy of this login at boot and send refreshed sign-ins back to this computer.";
+/// A Codex account's row while Don't allow is chosen on Settings › Accounts.
+const CODEX_NOT_ALLOWED_DETAIL: &str = "Off: Ghostex isn't allowed to read your Codex sign-in, so Codex on a box asks you to sign in there. Allow it in Settings › Accounts.";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -194,6 +196,7 @@ fn accounts(state: &AppState) -> Result<Vec<(String, Provider, String)>, DomainS
 /// `agentLogins`. Blocking.
 pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateError> {
     let store = read_store(&state.paths);
+    let sign_ins_allowed = crate::agent_data_access::sign_ins_allowed();
     let runs = runs()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -232,6 +235,10 @@ pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateErr
                 }
                 _ => {}
             }
+            if provider == Provider::Codex && !sign_ins_allowed {
+                row.state = CloudAgentLoginState::Error;
+                row.detail = Some(CODEX_NOT_ALLOWED_DETAIL.to_string());
+            }
             row
         })
         .collect();
@@ -267,6 +274,12 @@ pub(super) fn set(
         return list(&state);
     }
     match provider {
+        Provider::Codex if !crate::agent_data_access::sign_ins_allowed() => {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: CODEX_NOT_ALLOWED_DETAIL.to_string(),
+            });
+        }
         Provider::Codex => {
             update_store(&state.paths, |store| {
                 store.logins.insert(

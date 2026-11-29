@@ -262,6 +262,18 @@ fn omp_custom_message(record: &Map<String, Value>) -> Option<SessionChatCustomMe
     })
 }
 
+fn pi_compaction_info(record: &Map<String, Value>) -> Option<SessionChatCompaction> {
+    let tokens_before = record
+        .get("tokensBefore")
+        .or_else(|| record.get("tokens_before"))
+        .and_then(Value::as_u64);
+    let tokens_after = record
+        .get("tokensAfter")
+        .or_else(|| record.get("tokens_after"))
+        .and_then(Value::as_u64);
+    SessionChatCompaction::from_counts(tokens_before, tokens_after)
+}
+
 fn decode_pi_record(record: &Map<String, Value>, fallback_id: &str) -> Option<SessionChatMessage> {
     let record_type = record.get("type").and_then(Value::as_str)?;
     let id = extract_string(record.get("id")).unwrap_or_else(|| fallback_id.to_string());
@@ -278,15 +290,22 @@ fn decode_pi_record(record: &Map<String, Value>, fallback_id: &str) -> Option<Se
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
 
     if record_type == "compaction" || record_type == "branch_summary" {
         let summary = extract_string(record.get("summary"))?;
-        return Some(transcript_message(
-            SessionChatRole::System,
-            vec![text_block(summary)],
-            record_timestamp,
-        ));
+        let compaction = (record_type == "compaction")
+            .then(|| pi_compaction_info(record))
+            .flatten();
+        return Some(SessionChatMessage {
+            compaction,
+            ..transcript_message(
+                SessionChatRole::System,
+                vec![text_block(summary)],
+                record_timestamp,
+            )
+        });
     }
     if record_type == "custom_message" {
         if record.get("display") == Some(&Value::Bool(false)) {
@@ -410,11 +429,17 @@ fn decode_pi_record(record: &Map<String, Value>, fallback_id: &str) -> Option<Se
         }
         "branchSummary" | "compactionSummary" => {
             let summary = extract_string(message.get("summary"))?;
-            Some(transcript_message(
-                SessionChatRole::System,
-                vec![text_block(summary)],
-                timestamp,
-            ))
+            let compaction = (role == "compactionSummary")
+                .then(|| pi_compaction_info(message))
+                .flatten();
+            Some(SessionChatMessage {
+                compaction,
+                ..transcript_message(
+                    SessionChatRole::System,
+                    vec![text_block(summary)],
+                    timestamp,
+                )
+            })
         }
         _ => None,
     }

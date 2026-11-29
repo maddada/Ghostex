@@ -1,4 +1,5 @@
-use super::tone_card::{ToneButton, ToneCardParts, command_box, tone_look};
+use super::approval_text;
+use super::tone_card::{ToneButton, ToneCardParts, tone_look};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -17,6 +18,7 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let card = &self.snapshot["questionCard"];
+        let display = &card["approvalDisplay"];
         // An answered approval waits here, dimmed and held, until its prompt is gone
         // (`approvalPending`, the chat core's questions/pending_approval.rs).
         let pending = self.snapshot["approvalPending"]["card"] == "prompt";
@@ -34,11 +36,56 @@ impl NativeChatView {
                 .unwrap_or_else(|| "Allow this tool?".to_string());
             body.push(gpui::div().child(ask).into_any_element());
         } else {
-            body.push(command_box(
-                summary.clone(),
-                crate::app::native_chat::tone_card::is_shell_tool(&tool),
-                p,
-            ));
+            let cmd_display = &display["command"];
+            let open_key = format!(
+                "approval-cmd:{}:{}",
+                text(prompt, "toolUseId"),
+                summary.len()
+            );
+            let expanded = self.expanded.contains(&open_key);
+            let mut column = div().flex().flex_col().gap(px(4.0 * p.scale)).child(
+                approval_text::command_box_display(
+                    cmd_display,
+                    &summary,
+                    crate::app::native_chat::tone_card::is_shell_tool(&tool),
+                    expanded,
+                    p,
+                ),
+            );
+            if approval_text::has_short(cmd_display) {
+                let toggle_key = open_key.clone();
+                column = column.child(
+                    approval_text::expand_toggle(
+                        "approval-command-toggle",
+                        expanded,
+                        approval_text::omitted_chars(cmd_display),
+                        "Show full command",
+                        "Show less",
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if !this.expanded.remove(&toggle_key) {
+                            this.expanded.insert(toggle_key.clone());
+                        }
+                        cx.notify();
+                    })),
+                );
+            }
+            // gxserver's own cut of a long command stays under it whatever the card shortened, as
+            // on the permission card: the end shown is not the command's end, and Copy gives the
+            // cut text.
+            let cut = text(display, "commandCut");
+            if !cut.is_empty() {
+                column = column.child(
+                    div()
+                        .id("approval-command-cut")
+                        .text_size(px(12.0 * p.scale))
+                        .text_color(p.muted)
+                        .child(cut),
+                );
+            }
+            body.push(column.into_any_element());
         }
         let reason = Some(text(card, "approvalReason"))
             .filter(|r| !r.is_empty())
@@ -47,6 +94,7 @@ impl NativeChatView {
             let s = p.scale;
             let look = tone_look("warning", p);
             let hue = look.hue.unwrap_or(p.muted);
+            let reason_child = approval_text::render_inline(&display["reason"], &reason, p);
             body.push(
                 div()
                     .id("approval-reason")
@@ -74,7 +122,7 @@ impl NativeChatView {
                             .text_size(px(13.0 * s))
                             .line_height(px(18.0 * s))
                             .text_color(p.foreground)
-                            .child(reason),
+                            .child(reason_child),
                     )
                     .into_any_element(),
             );
@@ -153,7 +201,7 @@ impl NativeChatView {
                 cx.listener(|this, _, _, cx| this.invoke(json!({"type":"questionCancel"}), cx)),
             )
             .into_any_element();
-        self.tone_card(
+        self.tone_card_with_displays(
             ToneCardParts {
                 look: tone_look("approval", p),
                 title,
@@ -164,6 +212,8 @@ impl NativeChatView {
                 footer_note: None,
                 footer_end,
             },
+            None,
+            Some(&display["detail"]),
             None,
             None,
             p,

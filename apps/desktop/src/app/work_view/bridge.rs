@@ -33,14 +33,7 @@ fn text(request: &Value, key: &str) -> Option<String> {
 
 /// The ticket fields a request may carry, copied as they are for gxserver to check.
 fn ticket_params(request: &Value, params: &mut Map<String, Value>) {
-    for key in [
-        "projectId",
-        "source",
-        "ticketId",
-        "pullRequest",
-        "sourceKey",
-        "agentId",
-    ] {
+    for key in ["projectId", "source", "ticketId", "pullRequest", "agentId"] {
         if let Some(value) = request.get(key).filter(|value| !value.is_null()) {
             params.insert(key.to_string(), value.clone());
         }
@@ -160,7 +153,8 @@ impl GhostexGpuiApp {
                         params.insert("sessionId".to_string(), json!(session_id));
                         if action == "work.undoLink" {
                             let undo = request.get("undo").and_then(Value::as_object);
-                            for key in ["linearIssues", "githubIssues", "pullRequest"] {
+                            for key in ["linearIssues", "githubIssues", "jiraIssues", "pullRequest"]
+                            {
                                 if let Some(value) = undo.and_then(|undo| undo.get(key)) {
                                     params.insert(key.to_string(), value.clone());
                                 }
@@ -232,7 +226,13 @@ impl GhostexGpuiApp {
                         .iter()
                         .any(|project| project["projectId"] == *wanted)
                 });
-                let answer = if projects.is_empty() {
+                // A Jira project's New ticket opens Jira's own Create page (CDXC:WorkMode 2026-11-28 in server/src/work_mode/jira.rs).
+                let jira_create_url =
+                    self.work_view_jira_create_url(text(&request, "projectId").as_deref());
+                let answer = if let Some(url) = jira_create_url {
+                    crate::app::helpers::gpui_open_external_url(&url, cx);
+                    Ok(json!({ "opened": true }))
+                } else if projects.is_empty() {
                     Err("Add a Linear API key (Settings > Projects) or sign in with gh auth login to create tickets from here.".to_string())
                 } else {
                     let message = match wanted {

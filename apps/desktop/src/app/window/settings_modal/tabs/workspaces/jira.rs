@@ -1,0 +1,260 @@
+//! A workspace's Jira row: Site, Email and API token in one row with one Save, under the Linear
+//! API key. Save checks the three with Jira before gxserver keeps them (`/api/setJiraSignIn`);
+//! the token is never read back, only the site, email and account it signed in as
+//! (`/api/readWorkModeStatus` `jira`).
+//!
+//! CDXC:WorkMode 2026-11-28 DECISION:
+//! The repository owner picked one Jira row per workspace with three fields and one Save on the Jira mock (not three rows each saved on its own), Jira Cloud only.
+//! SEE-ALSO: server/src/work_mode/jira.rs, server/src/server/route_http/work_mode.rs.
+use super::super::super::store::store_gxserver_rpc;
+use super::*;
+use gpui_component::v_flex;
+
+/// Saving waits for Jira's answer to the sign-in check.
+const JIRA_SAVE_TIMEOUT: Duration = Duration::from_secs(30);
+
+impl WorkspacesTab {
+    /// What `/api/readWorkModeStatus` says the workspace saved: site, email and account.
+    fn saved_jira(&self, workspace_id: &str) -> Option<&Value> {
+        self.jira
+            .as_ref()?
+            .get("workspaces")?
+            .get(workspace_id)
+            .filter(|entry| entry.is_object())
+    }
+
+    fn jira_field_id(workspace_id: &str, field: &str) -> SharedString {
+        SharedString::from(format!("workspace-jira-{field}-{workspace_id}"))
+    }
+
+    fn save_jira(&mut self, workspace_id: String, cx: &mut Context<Self>) {
+        if self.saving_jira.contains(&workspace_id) {
+            return;
+        }
+        let saved = self.saved_jira(&workspace_id).cloned().unwrap_or_default();
+        let value = |page: &Self, field: &str| {
+            let id = Self::jira_field_id(&workspace_id, field);
+            page.drafts
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| text(&saved, field))
+                .trim()
+                .to_string()
+        };
+        let (site, email) = (value(self, "site"), value(self, "email"));
+        let token = self
+            .draft(&Self::jira_field_id(&workspace_id, "apiToken"))
+            .trim()
+            .to_string();
+        if site.is_empty() || email.is_empty() || token.is_empty() {
+            return;
+        }
+        self.saving_jira.insert(workspace_id.clone());
+        cx.notify();
+        let this = cx.weak_entity();
+        store_gxserver_rpc(
+            &self.store.clone(),
+            "/api/setJiraSignIn",
+            json!({ "workspaceId": workspace_id, "site": site, "email": email, "apiToken": token }),
+            JIRA_SAVE_TIMEOUT,
+            move |result, cx| {
+                let _ = this.update(cx, |page, cx| {
+                    page.saving_jira.remove(&workspace_id);
+                    match result {
+                        Ok(_) => {
+                            for field in ["site", "email", "apiToken"] {
+                                let id = Self::jira_field_id(&workspace_id, field);
+                                page.drafts.remove(&id);
+                                page.fields.texts.remove(&id);
+                            }
+                        }
+                        Err(error) => page.toast("error", "Couldn't sign in to Jira", &error, cx),
+                    }
+                    page.reload(cx);
+                });
+            },
+            cx,
+        );
+    }
+
+    fn remove_jira(&mut self, workspace_id: String, cx: &mut Context<Self>) {
+        for field in ["site", "email", "apiToken"] {
+            let id = Self::jira_field_id(&workspace_id, field);
+            self.drafts.remove(&id);
+            self.fields.texts.remove(&id);
+        }
+        self.write(
+            "/api/setJiraSignIn",
+            json!({ "workspaceId": workspace_id, "clear": true }),
+            "Couldn't sign out of Jira",
+            cx,
+        );
+    }
+
+    /// One labelled field of the row: the label, then the input.
+    fn jira_field(
+        &mut self,
+        p: &SettingsPalette,
+        workspace_id: &str,
+        field: &str,
+        label: &'static str,
+        saved: &str,
+        placeholder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = Self::jira_field_id(workspace_id, field);
+        let input = self.draft_input(&id, saved, placeholder, window, cx);
+        if field == "apiToken" {
+            super::super::accounts::widgets::sync_masked(
+                &mut self.masked,
+                &id,
+                &input,
+                true,
+                window,
+                cx,
+            );
+        }
+        h_flex()
+            .gap(px(8.0))
+            .items_center()
+            .child(
+                div()
+                    .w(px(92.0))
+                    .text_size(px(12.0))
+                    .text_color(p.muted)
+                    .child(label),
+            )
+            .child(settings_text_input(
+                p,
+                &input,
+                Some(220.0),
+                true,
+                window,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// The Jira row: status line, the three fields and Save / Remove.
+    pub(super) fn jira_row(
+        &mut self,
+        p: &SettingsPalette,
+        workspace_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let saved = self.saved_jira(workspace_id).cloned();
+        let saving = self.saving_jira.contains(workspace_id);
+        let saved_text = |field: &str| {
+            saved
+                .as_ref()
+                .map(|saved| text(saved, field))
+                .unwrap_or_default()
+        };
+        let (saved_site, saved_email) = (saved_text("site"), saved_text("email"));
+        const TOKEN_HELP: &str = "Make a token at id.atlassian.com → Security → API tokens.";
+        let status = if saving {
+            "Checking the sign-in with Jira…".to_string()
+        } else if saved.is_some() {
+            let account = saved_text("accountName");
+            let who = if account.is_empty() {
+                saved_email.clone()
+            } else {
+                account
+            };
+            format!("Saved · {who} @ {saved_site}. Paste a new token to change it.")
+        } else {
+            format!("Not set. Jira Cloud only. {TOKEN_HELP}")
+        };
+        let site = self.jira_field(
+            p,
+            workspace_id,
+            "site",
+            "Site",
+            &saved_site,
+            "acme.atlassian.net",
+            window,
+            cx,
+        );
+        let email = self.jira_field(
+            p,
+            workspace_id,
+            "email",
+            "Email",
+            &saved_email,
+            "you@acme.com",
+            window,
+            cx,
+        );
+        let token = self.jira_field(
+            p,
+            workspace_id,
+            "apiToken",
+            "API token",
+            "",
+            "Paste the API token",
+            window,
+            cx,
+        );
+        let filled = |page: &Self, field: &str, saved: &str| {
+            let id = Self::jira_field_id(workspace_id, field);
+            !page
+                .drafts
+                .get(&id)
+                .map(String::as_str)
+                .unwrap_or(saved)
+                .trim()
+                .is_empty()
+        };
+        let can_save = !saving
+            && filled(self, "site", &saved_site)
+            && filled(self, "email", &saved_email)
+            && filled(self, "apiToken", "");
+        let save_workspace = workspace_id.to_string();
+        let remove_workspace = workspace_id.to_string();
+        let buttons = h_flex()
+            .gap(px(8.0))
+            .justify_end()
+            .when(saved.is_some() && !saving, |row| {
+                row.child(settings_button(
+                    p,
+                    SharedString::from(format!("workspace-jira-remove-{workspace_id}")),
+                    "Remove",
+                    None,
+                    ButtonVariant::Ghost,
+                    false,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        page.remove_jira(remove_workspace.clone(), cx)
+                    },
+                    cx,
+                ))
+            })
+            .child(settings_button(
+                p,
+                SharedString::from(format!("workspace-jira-save-{workspace_id}")),
+                "Save",
+                None,
+                ButtonVariant::Outline,
+                !can_save,
+                None,
+                move |page: &mut Self, _window, cx| page.save_jira(save_workspace.clone(), cx),
+                cx,
+            ));
+        let control = v_flex()
+            .gap(px(6.0))
+            .child(site)
+            .child(email)
+            .child(token)
+            .child(buttons);
+        setting_row(
+            p,
+            format!("workspace-jira-{workspace_id}"),
+            RowSpec::new("Jira").description(status),
+            None,
+            control.into_any_element(),
+            cx,
+        )
+    }
+}

@@ -151,6 +151,21 @@ impl NativeChatView {
         header: Option<Box<dyn FnOnce(Div) -> Stateful<Div>>>,
         p: &ChatAppearance,
     ) -> AnyElement {
+        self.tone_card_with_displays(parts, None, None, motion, header, p)
+    }
+
+    /// [`tone_card`] with optional `ApprovalDisplay` objects for its title and detail lines so
+    /// hidden/bidi/control characters in an approval's title, tool, or folder path render as
+    /// highlighted markers too.
+    pub(super) fn tone_card_with_displays(
+        &self,
+        parts: ToneCardParts,
+        title_display: Option<&serde_json::Value>,
+        detail_display: Option<&serde_json::Value>,
+        motion: Option<ToneBodyMotion>,
+        header: Option<Box<dyn FnOnce(Div) -> Stateful<Div>>>,
+        p: &ChatAppearance,
+    ) -> AnyElement {
         let s = p.scale;
         let v = &VISUAL.shell;
         let radius = v.radius * s;
@@ -159,6 +174,14 @@ impl NativeChatView {
         let has_footer = !parts.footer_start.is_empty()
             || parts.footer_note.is_some()
             || !parts.footer_end.is_empty();
+        let title_child = match title_display.filter(|d| super::approval_text::has_spans(d)) {
+            Some(display) => super::approval_text::render_inline(display, &parts.title, p),
+            None => parts.title.into_any_element(),
+        };
+        let detail_child = match detail_display.filter(|d| super::approval_text::has_spans(d)) {
+            Some(display) => super::approval_text::render_inline(display, &parts.detail, p),
+            None => parts.detail.clone().into_any_element(),
+        };
         let title_column = div()
             .flex()
             .flex_col()
@@ -171,7 +194,7 @@ impl NativeChatView {
                     .line_height(px(v.title_line_height * s))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.foreground)
-                    .child(parts.title),
+                    .child(title_child),
             )
             .when(!parts.detail.is_empty(), |column| {
                 column.child(
@@ -180,7 +203,7 @@ impl NativeChatView {
                         .text_size(px(v.detail_size * s))
                         .line_height(px(v.detail_line_height * s))
                         .text_color(p.muted)
-                        .child(parts.detail),
+                        .child(detail_child),
                 )
             });
         let row = div()

@@ -53,6 +53,8 @@ export function linkOffer(item: WorkItem, current: CurrentSession | null): LinkO
     linked = links.githubIssues.some((number) => String(number) === item.ticketId);
   } else if (item.source === 'linear') {
     linked = links.linearIssues.some((id) => id.toUpperCase() === item.ticketId?.toUpperCase());
+  } else if (item.source === 'jira') {
+    linked = (links.jiraIssues ?? []).some((key) => key.toUpperCase() === item.ticketId?.toUpperCase());
   } else {
     return {
       session: current,
@@ -169,7 +171,7 @@ export function StartActions({
   useEffect(() => setProjectId(item.projectId), [item.projectId]);
 
   const session = item.sessions.find((candidate) => candidate.working) ?? item.sessions[0];
-  const canStartChat = !session && item.kind !== 'pullRequest' && item.canStart !== false;
+  const canStartChat = !session && item.kind !== 'pullRequest';
   const project = projects.find((candidate) => candidate.projectId === projectId);
   const agent = agents.find((candidate) => candidate.id === agentId);
   const startChat = () => projectId && onStartChat({ agentId, projectId });

@@ -458,6 +458,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Move to project takes a chat out of No project (no_project/move_chat.rs): project and session ids and the target project's id.
         | "/api/moveSessionToProject"
         | "/api/forkSession"
+        // Bring back a fork's new turns to its parent conversation (Q5394).
+        | "/api/bringBackFork"
         // Side chats are forks (above) and read and send like chat; they carry project and session ids and the question text.
         | "/api/startSideChat"
         | "/api/listSideChats"
@@ -946,21 +948,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         is a setting of this computer's (a team workspace's choice goes through its member token).
         */
         "/api/createGithubIssue" | "/api/dismissWorkNotice" => remote_allowed(path),
-        /*
-        CDXC:WorkMode 2026-11-02 DECISION:
-        User: a ticket command's create is remote-allowed, like Linear's and GitHub's: a remote client may create a ticket on the computer that owns the project. It takes only ids and text and returns the ticket the command made, never a credential, as `listWorkItems` makes that computer run its command.
-        */
-        "/api/createWorkTicket" => remote_allowed(path),
         // CDXC:RemoteMachines 2026-11-12 WHY: a computer's icon is a picture name the user picked for it (computer_icon.rs); every client that reaches this computer reads it, and the desktop app and phone of its owner set it from wherever they are, so both answer on either listener.
         "/api/computerIcon" | "/api/setComputerIcon" => remote_allowed(path),
         "/api/readWorkTracker" | "/api/setWorkTracker" => full_local(path),
-        /*
-        CDXC:WorkMode 2026-10-31 DECISION:
-        The repository owner: "Setting the command and its credentials is local only (like `setLinearApiKey`), and gxserver refuses it for team workspaces, not just the UI." A ticket command is a program this computer runs, so only this computer's clients may read, set or clear it, or store its credentials; its record is its own metadata row, never the workspaces document remote clients write.
-        */
-        "/api/readWorkSource" | "/api/setWorkSource" | "/api/setWorkSourceCredentials" => {
-            full_local(path)
-        }
         "/api/updateTeamFlow" => full_local(path),
         /*
         CDXC:WorkMode 2026-10-10 WHY:
@@ -1002,11 +992,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/moveMachineToWorkspace"
         | "/api/moveRemoteProjectToWorkspace" => remote_allowed(path),
         /*
-        CDXC:WorkMode 2026-10-09 WHY:
-        The Linear key is a secret on this computer, so only this computer's clients may set it or
-        ask which keys exist.
+        CDXC:WorkMode 2026-11-28 WHY:
+        The Linear key and the Jira sign-in are secrets kept on this computer. `full_local` here only keeps these routes off a remote listener, and every client (the app, a paired phone through its tunnel, the CLI, agents) lands on the local one, so the label decides nothing by itself: who may set or remove them is decided by `tracker_sign_in_refused` in server/security_gates.rs (you, never an agent), and anyone signed in may ask which ones exist, never their values. This replaces the 2026-10-09 comment that said only this computer's clients could.
         */
-        "/api/setLinearApiKey" | "/api/readWorkModeStatus" => full_local(path),
+        "/api/setLinearApiKey" | "/api/setJiraSignIn" | "/api/readWorkModeStatus" => {
+            full_local(path)
+        }
         /*
         CDXC:VoiceMode 2026-10-20 WHY:
         The voice agent's keys are secrets kept on this computer: any client may ask which providers have one (the phone shows whether voice works), only this computer's clients may set one. Forgetting the remembered conversation is allowed from the phone, which shows it too.
@@ -1020,6 +1011,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The memory guard's switches, which the phone's Settings › Connection shows per computer
         // (memory_guard/mod.rs); it changes them with `updateSettingsPatch`.
         "/api/readMemoryGuard" => remote_allowed(path),
+        // The sign-ins choice and the Read chats from outside Ghostex switch, which the phone's
+        // Accounts screen shows per computer (agent_data_access.rs); it changes them with
+        // `updateSettingsPatch`.
+        "/api/readAgentDataAccess" => remote_allowed(path),
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),

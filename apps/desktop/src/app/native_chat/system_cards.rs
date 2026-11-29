@@ -50,6 +50,7 @@ impl NativeChatView {
         match text(card, "kind").as_str() {
             "auto-named" => self.auto_named_card(card, p),
             "fork-boundary" => self.fork_boundary_row(card, p),
+            "forked-from" => self.forked_from_row(id, card, p, cx),
             "goal" => self.goal_card(id, card, p, cx),
             "command-output" => self.command_output_card(id, card, p, cx),
             "agent-message" => {
@@ -152,6 +153,76 @@ impl NativeChatView {
                     .text_color(p.muted),
             )
             .child(div().flex_shrink_0().child(text(card, "text")))
+            .child(rule())
+            .into_any_element()
+    }
+
+    /// A forked chat's "Forked from <chat>" line (gx-chat-core `transcript/forked_from.rs`): the
+    /// interrupted divider's rule, size and weight (`divider_suppressed_row` in status_rows.rs),
+    /// with the fork glyph, and the source chat's name in the foreground tone as the button that
+    /// opens it.
+    fn forked_from_row(
+        &self,
+        id: &str,
+        card: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let rule = || div().h(px(1.0)).flex_1().min_w_0().bg(p.border);
+        let title = text(card, "title");
+        let command = card["command"].clone();
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .min_w_0()
+            .gap(px(10.0 * s))
+            .pt(px(4.0 * s))
+            .pb(px(p.inner_gap(13.0) * s))
+            .text_size(px(12.5 * s))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.muted)
+            .child(rule())
+            .child(
+                gpui::svg()
+                    .path("titlebar/git-fork.svg")
+                    .size(px(14.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.muted),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap(px(4.0 * s))
+                    .child(div().flex_shrink_0().child(text(card, "lead")))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("chat-forked-from:{id}")))
+                            .role(gpui::Role::Button)
+                            .aria_label(format!("Open {title}"))
+                            .flex()
+                            .items_center()
+                            .min_w_0()
+                            .gap(px(3.0 * s))
+                            .text_color(p.foreground)
+                            .chat_cursor_pointer()
+                            .child(div().min_w_0().truncate().child(title))
+                            .child(
+                                gpui::svg()
+                                    .path("titlebar/arrow-up-right.svg")
+                                    .size(px(12.0 * s))
+                                    .flex_shrink_0()
+                                    .text_color(p.muted),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.invoke(command.clone(), cx);
+                            })),
+                    ),
+            )
             .child(rule())
             .into_any_element()
     }

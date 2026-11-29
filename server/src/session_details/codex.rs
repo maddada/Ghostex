@@ -43,6 +43,7 @@ struct Run {
     started_at_ms: i64,
     ended_at_ms: Option<i64>,
     status: Option<String>,
+    latest_activity: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -118,9 +119,9 @@ fn exec_commands(script: &str) -> Vec<String> {
     commands
 }
 
-/// The session ids of the terminals an `exec` answer left running (a result with a `session_id`
-/// and no `exit_code`), in order.
-fn running_session_ids(output: &Value) -> Vec<String> {
+/// The session ids (and latest activity line, if any) of the terminals an `exec` answer left
+/// running (a result with a `session_id` and no `exit_code`), in order.
+fn running_session_entries(output: &Value) -> Vec<(String, Option<String>)> {
     output
         .as_array()
         .into_iter()
@@ -128,8 +129,17 @@ fn running_session_ids(output: &Value) -> Vec<String> {
         .filter_map(|block| block["text"].as_str())
         .filter_map(|text| serde_json::from_str::<Value>(text.trim()).ok())
         .filter(|result| result.get("exit_code").is_none())
-        .filter_map(|result| result.get("session_id").and_then(Value::as_i64))
-        .map(|id| id.to_string())
+        .filter_map(|result| {
+            let id = result
+                .get("session_id")
+                .and_then(Value::as_i64)?
+                .to_string();
+            let latest = result
+                .get("output")
+                .and_then(Value::as_str)
+                .and_then(super::background::latest_activity_from_text);
+            Some((id, latest))
+        })
         .collect()
 }
 
@@ -174,16 +184,23 @@ impl RolloutFacts {
                 }
             }
             (Some("response_item"), Some("custom_tool_call_output")) => {
+                let entries = running_session_entries(&payload["output"]);
                 let Some((commands, at)) = payload["call_id"]
                     .as_str()
                     .and_then(|call| self.pending.remove(call))
                 else {
+                    // Follow-up outputs (e.g. `write_stdin`) update an already-running terminal's
+                    // latest activity line when they carry output for its session id.
+                    for (id, latest) in entries {
+                        if let (Some(latest), Some(run)) =
+                            (latest, self.running.iter_mut().find(|run| run.id == id))
+                        {
+                            run.latest_activity = Some(latest);
+                        }
+                    }
                     return;
                 };
-                for (index, id) in running_session_ids(&payload["output"])
-                    .into_iter()
-                    .enumerate()
-                {
+                for (index, (id, latest_activity)) in entries.into_iter().enumerate() {
                     let title = commands
                         .get(index)
                         .or(commands.last())
@@ -198,6 +215,7 @@ impl RolloutFacts {
                         started_at_ms: at,
                         ended_at_ms: None,
                         status: None,
+                        latest_activity,
                     });
                 }
             }
@@ -355,7 +373,41 @@ fn run_value(run: &Run) -> Value {
         "status": run.status,
         "startedAt": at(run.started_at_ms),
         "endedAt": run.ended_at_ms.and_then(at),
+        "latestActivity": run.latest_activity,
     })
+}
+
+/// Running Codex background terminals read from the session's rollout transcript, for the chat's
+/// Background pill when the session is idle.
+pub(crate) fn read_codex_running_background_tasks(
+    session: &Value,
+) -> Vec<crate::session_chat_terminal_activity::SessionChatBackgroundTask> {
+    let Some(path) = session
+        .pointer("/runtimeSettings/agentSessionPath")
+        .and_then(Value::as_str)
+    else {
+        return Vec::new();
+    };
+    let Ok(facts) = scan_rollout(Path::new(path)) else {
+        return Vec::new();
+    };
+    facts
+        .running
+        .into_iter()
+        .map(
+            |run| crate::session_chat_terminal_activity::SessionChatBackgroundTask {
+                id: run.id,
+                kind: "shell",
+                title: run.title.clone(),
+                command: Some(run.title),
+                started_at: chrono::DateTime::from_timestamp_millis(run.started_at_ms)
+                    .unwrap_or_default()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                latest_activity: run.latest_activity,
+                output_file: None,
+            },
+        )
+        .collect()
 }
 
 /// The program that runs Codex for this session: the live process's while it is still on disk

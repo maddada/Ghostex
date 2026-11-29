@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::http::{self, agent, answer, Failure};
 use super::signin::{Progress, SignedIn};
-use super::store::Credential;
+use super::store::{Credential, UsageAccount};
 use super::{Detail, Reading};
 use crate::accounts::model::UsageWindow;
 
@@ -143,8 +143,8 @@ fn dashboard(method: &str, token: &str) -> Result<http::Answer, Failure> {
     )
 }
 
-pub(crate) fn read(credential: &Credential) -> Result<(Reading, Option<Credential>), Failure> {
-    let mut credential = credential.clone();
+pub(crate) fn read(account: &UsageAccount) -> Result<(Reading, Option<Credential>), Failure> {
+    let mut credential = account.credential.clone();
     let mut renewed = false;
     if credential
         .expires_at

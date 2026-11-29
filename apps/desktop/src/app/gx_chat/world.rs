@@ -81,6 +81,8 @@ pub(super) struct Sink {
     /// The view is off screen: it is sent the requests it must perform, but no document until it is
     /// shown again (`session_chat_warm_pool.rs`).
     pub(super) paused: bool,
+    /// The view is the focused chat pane in an active window (`session_chat_focus.rs`).
+    pub(super) focused: bool,
 }
 
 /// Everything a runner hands the host.
@@ -114,6 +116,12 @@ pub(super) enum HostCommand {
         sink: u64,
         paused: bool,
     },
+    /// Updates whether one view is focused in an active window (screen reader announcements).
+    Focus {
+        key: String,
+        sink: u64,
+        focused: bool,
+    },
     /// Where a machine's gxserver is.
     Endpoint {
         machine_id: String,
@@ -139,6 +147,7 @@ impl HostCommand {
             Self::Call { method, .. } => method,
             Self::Query { .. } => "query",
             Self::Pause { .. } => "pause",
+            Self::Focus { .. } => "focus",
             Self::Endpoint { .. } => "endpoint",
             Self::Inbound(_) => "inbound",
             Self::ReadAloud(_) => "readAloud",
@@ -345,7 +354,8 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             HostCommand::Detach { key, .. }
             | HostCommand::Call { key, .. }
             | HostCommand::Query { key, .. }
-            | HostCommand::Pause { key, .. },
+            | HostCommand::Pause { key, .. }
+            | HostCommand::Focus { key, .. },
         ) => Some(key.clone()),
         Some(
             HostCommand::Endpoint { .. }
@@ -404,6 +414,7 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             events.extend(read_aloud::attach(world, &key));
             events.extend(directory_owed(world, &key));
             events.extend(visibility_moved(world, &key));
+            events.extend(focus_moved(world, &key));
             drive(world, &key, events);
         }
         Some(HostCommand::Detach { key, sink }) => {
@@ -418,8 +429,11 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                     retained.touched_at = Instant::now();
                 }
             }
-            if let Some(event) = visibility_moved(world, &key) {
-                drive(world, &key, vec![event]);
+            let mut events = Vec::new();
+            events.extend(visibility_moved(world, &key));
+            events.extend(focus_moved(world, &key));
+            if !events.is_empty() {
+                drive(world, &key, events);
             }
         }
         Some(HostCommand::Call {
@@ -505,6 +519,7 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             } else {
                 directory_owed(world, &key).into_iter().collect()
             };
+            events.extend(focus_moved(world, &key));
             match visibility_moved(world, &key) {
                 // The chat's held clocks catch up in the same turn, and the drive drains it.
                 Some(event) => {
@@ -516,6 +531,22 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 // had.
                 None if resumed => publish(world, &key, Vec::new()),
                 None => {}
+            }
+        }
+        Some(HostCommand::Focus { key, sink, focused }) => {
+            let Some(view) = world
+                .views
+                .get_mut(&key)
+                .and_then(|views| views.iter_mut().find(|view| view.sink.id == sink))
+            else {
+                return;
+            };
+            if view.sink.focused == focused {
+                return;
+            }
+            view.sink.focused = focused;
+            if let Some(event) = focus_moved(world, &key) {
+                drive(world, &key, vec![event]);
             }
         }
         Some(HostCommand::Endpoint {
@@ -651,6 +682,14 @@ fn visibility_moved(world: &World, key: &str) -> Option<Event> {
     (shown == hidden).then_some(Event::Visibility { shown })
 }
 
+/// Whether any of a chat's shown views is focused in an active window, when its core was last told
+/// otherwise.
+fn focus_moved(world: &World, key: &str) -> Option<Event> {
+    let current = world.store.get(key)?.core.state().core.focused;
+    let wanted = focused(world, key);
+    (current != Some(wanted)).then_some(Event::Focus { focused: wanted })
+}
+
 /// How often the timer pass compares the chats' settings with Settings.
 const SETTINGS_RECHECK: Duration = Duration::from_secs(2);
 
@@ -784,6 +823,15 @@ fn shown(world: &World, key: &str) -> bool {
         .views
         .get(key)
         .is_some_and(|views| views.iter().any(|view| !view.sink.paused))
+}
+
+/// Whether any of a chat's shown views is focused in an active window.
+fn focused(world: &World, key: &str) -> bool {
+    world.views.get(key).is_some_and(|views| {
+        views
+            .iter()
+            .any(|view| !view.sink.paused && view.sink.focused)
+    })
 }
 
 /// Hands every chat whose copy is older the computer its session runs on (`computers.rs`). A chat

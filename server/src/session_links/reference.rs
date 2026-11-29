@@ -1,8 +1,6 @@
-//! What a session link points at: a GitHub PR, a GitHub issue, a Linear issue or a ticket of the
-//! workspace's ticket command, named by a key that stays the same whichever way the link was
-//! written (`#318` from the session's repo, a full URL, `ghx-142`).
-
-use crate::work_mode::{work_source, CommandSourceId, WorkSourceId};
+//! What a session link points at: a GitHub PR, a GitHub issue, a Linear issue or a Jira issue,
+//! named by a key that stays the same whichever way the link was written (`#318` from the
+//! session's repo, a full URL, `ghx-142`).
 
 /// The kinds a session can be linked to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -10,8 +8,8 @@ pub(crate) enum SessionLinkKind {
     PullRequest,
     Issue,
     Linear,
-    /// A ticket command's ticket; its wire kind and key prefix are the command's id.
-    Command(CommandSourceId),
+    /// A Jira issue. Clients that know only the first three draw it as a plain ticket.
+    Jira,
 }
 
 impl SessionLinkKind {
@@ -20,7 +18,7 @@ impl SessionLinkKind {
             Self::PullRequest => "pullRequest",
             Self::Issue => "issue",
             Self::Linear => "linear",
-            Self::Command(source) => source.as_str(),
+            Self::Jira => "jira",
         }
     }
 
@@ -29,7 +27,7 @@ impl SessionLinkKind {
             Self::PullRequest => "pr",
             Self::Issue => "issue",
             Self::Linear => "linear",
-            Self::Command(source) => source.as_str(),
+            Self::Jira => "jira",
         }
     }
 }
@@ -45,11 +43,9 @@ pub(crate) enum SessionLinkRef {
     },
     /// `GHX-142`, uppercase.
     Linear { identifier: String },
-    /// `ACM-12` of the ticket command that pinned `source`, as the command reads it.
-    ///
-    /// CDXC:SessionLinks 2026-11-03 WHY:
-    /// A command ticket joins a session's links only through its branch or `/api/setSessionWorkLinks` (`workLinks.tickets`), which refuses an id holding a value the workspace stores; it is never stored among `sessionLinks.items` (`/api/restoreSessionLink` adds no command ticket back by hand) and its last title is kept in the command's own titles table, which goes with its workspace, never in `sessionLinks.read`.
-    Command { source: CommandSourceId, id: String },
+    /// `ACM-12`, uppercase. It joins a session's links through its branch or its hand-set
+    /// `workLinks.jiraIssues`, like a Linear ticket.
+    Jira { key: String },
 }
 
 impl SessionLinkRef {
@@ -63,7 +59,7 @@ impl SessionLinkRef {
     pub(crate) fn in_repos(&self, repos: &[String]) -> bool {
         match self {
             Self::Github { repo, .. } => repos.iter().any(|own| own == repo),
-            Self::Linear { .. } | Self::Command { .. } => true,
+            Self::Linear { .. } | Self::Jira { .. } => true,
         }
     }
 
@@ -71,19 +67,19 @@ impl SessionLinkRef {
         match self {
             Self::Github { kind, .. } => *kind,
             Self::Linear { .. } => SessionLinkKind::Linear,
-            Self::Command { source, .. } => SessionLinkKind::Command(*source),
+            Self::Jira { .. } => SessionLinkKind::Jira,
         }
     }
 
-    /// `pr:owner/repo#318`, `issue:owner/repo#305`, `linear:GHX-142` or `fixture:ACM-12` (a
-    /// ticket command's id first): what storage, the removed list and clients name a link by.
+    /// `pr:owner/repo#318`, `issue:owner/repo#305`, `linear:GHX-142` or `jira:ACM-12`: what
+    /// storage, the removed list and clients name a link by.
     pub(crate) fn key(&self) -> String {
         match self {
             Self::Github { kind, repo, number } => {
                 format!("{}:{repo}#{number}", kind.key_prefix())
             }
             Self::Linear { identifier } => format!("linear:{identifier}"),
-            Self::Command { source, id } => format!("{}:{id}", source.as_str()),
+            Self::Jira { key } => format!("jira:{key}"),
         }
     }
 
@@ -92,6 +88,7 @@ impl SessionLinkRef {
         match prefix {
             "linear" => crate::work_mode::normalize_linear_identifier(rest)
                 .map(|identifier| Self::Linear { identifier }),
+            "jira" => crate::work_mode::normalize_jira_key(rest).map(|key| Self::Jira { key }),
             "pr" | "issue" => {
                 let (repo, number) = rest.rsplit_once('#')?;
                 let repo = normalize_repo(repo)?;
@@ -106,11 +103,8 @@ impl SessionLinkRef {
                     number,
                 })
             }
-            prefix => {
-                let source = CommandSourceId::known(prefix)?;
-                let id = work_source(WorkSourceId::Command(source)).parse_ref(rest)?;
-                Some(Self::Command { source, id })
-            }
+            // Anything else (a retired ticket command's `fixture:ACM-12`, say) is no link.
+            _ => None,
         }
     }
 
@@ -125,7 +119,7 @@ impl SessionLinkRef {
                     "issues"
                 }
             )),
-            Self::Linear { .. } | Self::Command { .. } => None,
+            Self::Linear { .. } | Self::Jira { .. } => None,
         }
     }
 
@@ -141,7 +135,7 @@ impl SessionLinkRef {
                 }
             }
             Self::Linear { identifier } => identifier.clone(),
-            Self::Command { id, .. } => id.clone(),
+            Self::Jira { key } => key.clone(),
         }
     }
 }

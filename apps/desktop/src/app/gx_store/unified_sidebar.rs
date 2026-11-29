@@ -250,6 +250,40 @@ impl UnifiedSidebarHost {
             .or_else(|| self.lanes.values().find_map(mention_from))
     }
 
+    /// One focused-session menu action (Pin / Snooze / Park / Copy Link) from the Unified lane
+    /// that holds the row, its own computer's first. `None` while the Unified sidebar is off or
+    /// no lane holds the row.
+    pub(crate) fn row_focused_action(
+        &self,
+        core: &Core,
+        menu_host: &MenuHost,
+        sidebar_session_id: &str,
+        action: ghostex_gx_core::FocusedSessionMenuAction,
+        now_ms: u64,
+    ) -> Option<MenuItem> {
+        let action_from = |lane: &MachineLane| {
+            SidebarMenus::new(core, lane.model.view(), &lane.inputs, menu_host, now_ms)
+                .row_focused_action(sidebar_session_id, action)
+        };
+        let own = |lane: &&MachineLane| {
+            !lane
+                .model
+                .view()
+                .groups
+                .iter()
+                .flat_map(|group| group.core.sessions.iter())
+                .any(|session| {
+                    session.row.sidebar_session_id == sidebar_session_id
+                        && session.row.is_borrowed_thread()
+                })
+        };
+        self.lanes
+            .values()
+            .filter(own)
+            .find_map(action_from)
+            .or_else(|| self.lanes.values().find_map(action_from))
+    }
+
     /// A project's menu as its Project sidebar header shows it, from the machine list that holds
     /// it, with that machine's Spaces (`unified_lane_menu_inputs`).
     pub(crate) fn project_menu(

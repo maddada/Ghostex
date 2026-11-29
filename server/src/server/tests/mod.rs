@@ -26,13 +26,10 @@ mod session_chat_agent_gone;
 mod settings_sync_appearance;
 mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
+mod tracker_sign_in_gate;
 mod voice_remote_sessions;
 #[cfg(unix)]
 mod work_mode_pass;
-#[cfg(unix)]
-mod work_source_routes;
-#[cfg(unix)]
-mod workspace_deletion_routes;
 mod worktree_projects;
 mod worktree_session_routes;
 mod zmx_and_sidecars;

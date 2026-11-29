@@ -41,6 +41,7 @@ mod pi;
 mod prompt_text;
 mod records;
 mod scanner;
+mod scope;
 #[cfg(test)]
 mod tests;
 mod zcode;
@@ -55,3 +56,4 @@ pub use json::*;
 use prompt_text::*;
 pub use records::*;
 pub use scanner::*;
+pub use scope::SessionScope;

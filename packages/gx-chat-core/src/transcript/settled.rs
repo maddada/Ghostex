@@ -79,6 +79,9 @@ struct SettledKey {
     hidden_work: bool,
     /// A picture an agent read turned out to be one the user showed (`read_images.rs`).
     picture_digests_revision: u64,
+    /// Sent quote pills turned back into their plain quotes (Expand text, `quote_pills.rs`); the
+    /// list only grows, so its length tells a change.
+    expanded_quotes: usize,
 }
 
 /// What one row tells the question scans (`scope`'s askers, `questionForms`, `pageAnswers`).
@@ -500,6 +503,7 @@ impl SettledPrefix {
             grouped_work: view.grouped_work(),
             hidden_work: view.hidden_work(),
             picture_digests_revision: view.picture_digests_revision,
+            expanded_quotes: view.expanded_quotes.len(),
         }
     }
 
@@ -1243,6 +1247,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
     let (askers, question_tags) = settled.askers(state, scans, later.is_some(), &stretch);
     ProjectionScope {
         messages: composed,
+        expanded_quotes: &view.expanded_quotes,
         working: is_working(state),
         summary: view.summary_mode,
         deferred: &view.deferred,

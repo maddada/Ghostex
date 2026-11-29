@@ -127,11 +127,18 @@ pub(crate) fn start(
         let result = match provider {
             UsageProvider::Cursor => super::cursor::sign_in(&progress),
             UsageProvider::Copilot => super::copilot::sign_in(&progress),
-            UsageProvider::Gemini | UsageProvider::Antigravity => {
-                Err(Failure::Unavailable(super::retire::RETIRED.to_string()))
-            }
+            UsageProvider::Antigravity => super::antigravity::sign_in(&paths, &progress),
+            UsageProvider::Gemini => Err(Failure::Unavailable(super::retire::RETIRED.to_string())),
         }
-        .and_then(|signed_in| save(&paths, provider, account_id, signed_in));
+        .and_then(|signed_in| save(&paths, provider, account_id, signed_in))
+        .inspect(|id| {
+            if provider == UsageProvider::Antigravity {
+                super::antigravity::keep_first_reading(id);
+            }
+        });
+        if result.is_err() && provider == UsageProvider::Antigravity {
+            super::antigravity::forget_folder(&paths);
+        }
         progress.change(|view| match result {
             Ok(id) => {
                 view["status"] = json!("complete");
@@ -142,6 +149,7 @@ pub(crate) fn start(
             Err(failure) => {
                 view["status"] = json!("failed");
                 view["error"] = json!(failure.message());
+                view["errorDetail"] = json!(failure.said());
             }
         });
     });
@@ -167,11 +175,9 @@ fn save(
             ));
         }
     }
-    let sealed =
-        store::seal_credential(paths, &signed_in.credential).map_err(Failure::Unavailable)?;
     match accounts.iter_mut().find(|account| account.id == id) {
         Some(account) => {
-            account.credential = sealed;
+            account.credential = signed_in.credential;
             if !signed_in.email.is_empty() {
                 account.email = signed_in.email;
             }
@@ -184,7 +190,7 @@ fn save(
             email: signed_in.email,
             show_in_titlebar: true,
             user_disabled: false,
-            credential: sealed,
+            credential: signed_in.credential,
         }),
     }
     store::write(paths, &accounts).map_err(|e| Failure::Unavailable(e.to_string()))?;

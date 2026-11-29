@@ -227,13 +227,24 @@ pub(crate) fn attention_state(session: &Value, generated_at: &str) -> Value {
         "enteredAt",
         activity.get("lastChangedAt").cloned(),
     );
+    let attention_source = activity.get("attentionSource").and_then(Value::as_str);
+    let manual_unread =
+        attention_source == Some(crate::session_status::MANUAL_UNREAD_ATTENTION_SOURCE);
     let finished = !turn_end_waits_on_user(session, generated_at)
-        && activity.get("attentionSource").and_then(Value::as_str)
-            == Some(crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE);
+        && matches!(
+            attention_source,
+            Some(
+                crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE
+                    | crate::session_status::MANUAL_UNREAD_ATTENTION_SOURCE
+            )
+        );
     output.insert(
         "kind".to_string(),
         Value::String(if finished { "finished" } else { "needsInput" }.to_string()),
     );
+    if manual_unread {
+        output.insert("alerts".to_string(), Value::Bool(false));
+    }
     // A finished turn whose handover ends with Blocked or Needs you still waits on the user, for
     // the Needs you only alerts (gx-core `attention::AttentionAlerts`).
     let finished_event = activity

@@ -75,10 +75,18 @@ pub(crate) fn refresh_work_caches(paths: &GxserverPaths, projects: &[Value], ses
     for workspace_id in &team_workspaces {
         refresh_team_work_tracker(paths, workspace_id);
     }
+    let credentials = WorkCredentials::new(paths);
     let mut github_tracker_projects: Vec<&str> = Vec::new();
     for (project_id, project) in &projects_by_id {
         let tracker = project_work_tracker(paths, &workspaces, project, projects);
         remember_project_work_tracker(project_id, tracker);
+        // Each workspace's own Jira sign-in, by the workspace the project is in.
+        let workspace_id = crate::workspaces::project_workspace_id(&workspaces, project, projects);
+        remember_project_jira(
+            project_id,
+            &workspace_id,
+            credentials.jira_credential(Some(&workspace_id)).as_ref(),
+        );
         if tracker == WorkSourceId::Github {
             github_tracker_projects.push(project_id);
         }
@@ -101,14 +109,12 @@ pub(crate) fn refresh_work_caches(paths: &GxserverPaths, projects: &[Value], ses
 
     // Each source's card reads, before the code host's: an issue Linear answers for can bring its
     // PR along.
-    let credentials = WorkCredentials::new(paths);
     let pass = TicketPass {
-        paths,
         credentials: &credentials,
         projects: &projects_by_id,
         sessions,
     };
-    for source in work_sources_for(team_workspaces.iter().map(String::as_str)) {
+    for source in WorkSourceId::BUILT_IN {
         work_source(source).refresh_tickets(&pass);
     }
 

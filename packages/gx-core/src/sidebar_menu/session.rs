@@ -313,7 +313,10 @@ fn action_rows(
         // already armed, so it can still be turned off (CDXC:DelayedSend 2026-11-28 in the catalog).
         close_after_done: (caps.can_close_after_done
             && (settings.close_after_done_enabled
-                || row.close_after_done.as_ref().is_some_and(|timer| timer.armed)))
+                || row
+                    .close_after_done
+                    .as_ref()
+                    .is_some_and(|timer| timer.armed)))
         .then(|| {
             layout_row(
                 "closeAfterDone",
@@ -1020,6 +1023,19 @@ impl Places<'_, '_> {
         match place {
             "rename" => self.action(HoverAction::Rename),
             "pin" => self.action(HoverAction::Pin),
+            "markUnread"
+                if !caps.is_browser_session
+                    && !group.is_stale
+                    && !row.is_draft
+                    && row.activity != "working"
+                    && row.activity != "attention" =>
+            {
+                vec![layout_row(
+                    "markUnread",
+                    false,
+                    MenuCommand::command(message::mark_session_unread(id)),
+                )]
+            }
             "snooze" => self.action(HoverAction::Snooze),
             "park" => self.action(HoverAction::Park),
             "box" => box_rows(id, row, group),
@@ -1036,6 +1052,18 @@ impl Places<'_, '_> {
                 false,
                 MenuCommand::command(message::fork_session(id)),
             )],
+            "bringBackToParent"
+                if row.forked_from_session_id.is_some()
+                    && !row.is_draft
+                    && !in_box
+                    && !group.is_stale =>
+            {
+                vec![layout_row(
+                    "bringBackToParent",
+                    false,
+                    MenuCommand::command(message::bring_back_fork(id)),
+                )]
+            }
             "fullReload" if caps.can_full_reload_session => vec![layout_row(
                 "fullReload",
                 false,

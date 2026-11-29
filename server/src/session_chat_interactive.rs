@@ -75,6 +75,21 @@ pub enum SessionChatInteractivePrompt {
         tool_use_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// Where gxserver cut a long `summary` (the character its count line starts at) and how
+        /// many characters it left out; both absent when the summary is whole. Optional, so
+        /// clients that predate them ignore them and draw the cut summary as text.
+        #[serde(
+            rename = "summaryCutAt",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        summary_cut_at: Option<usize>,
+        #[serde(
+            rename = "summaryOmittedChars",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        summary_omitted_chars: Option<usize>,
     },
 }
 
@@ -117,7 +132,10 @@ pub struct SessionChatQuestionSelection {
     pub other: Option<String>,
 }
 
-const APPROVAL_SUMMARY_MAX_CHARS: usize = 200;
+/// The most of an approval's command (or tool input) its card carries. Far above an ordinary
+/// command, so a cut is rare; a longer one keeps its start and its end
+/// (server/src/session_chat_approval_cut.rs). It was 200, start only, until 2026-11-29.
+pub(crate) const APPROVAL_SUMMARY_MAX_CHARS: usize = 4_000;
 
 /// Upstream `normalizeHookEventName`: camelCase → snake_case, dashes/spaces →
 /// underscores, lowercased.
@@ -187,20 +205,27 @@ pub fn is_antigravity_ask_question_tool(tool_name: &str) -> bool {
     tool_name == "ask_question"
 }
 
-fn truncate_approval_summary(value: &str) -> String {
-    if value.chars().count() > APPROVAL_SUMMARY_MAX_CHARS {
-        let mut truncated: String = value.chars().take(APPROVAL_SUMMARY_MAX_CHARS).collect();
-        truncated.push('\u{2026}');
-        truncated
-    } else {
-        value.to_string()
-    }
+fn truncate_approval_summary(
+    value: &str,
+) -> (String, Option<crate::session_chat_approval_cut::CharCut>) {
+    crate::session_chat_approval_cut::head_and_tail_chars_cut(
+        value,
+        APPROVAL_SUMMARY_MAX_CHARS,
+        "\n",
+    )
 }
 
 /// Upstream `summarizeApprovalInput`: prefer the first present command/file_path/
 /// path/url/pattern field when it is a non-empty string, else the JSON body;
-/// both capped at 200 chars.
+/// both whole up to [`APPROVAL_SUMMARY_MAX_CHARS`], start and end beyond it.
 pub fn summarize_approval_input(tool_input: Option<&Value>) -> String {
+    summarize_approval_input_cut(tool_input).0
+}
+
+/// [`summarize_approval_input`] and where it cut the summary, `None` when it is whole.
+pub fn summarize_approval_input_cut(
+    tool_input: Option<&Value>,
+) -> (String, Option<crate::session_chat_approval_cut::CharCut>) {
     if let Some(object) = tool_input.and_then(Value::as_object) {
         let direct = ["command", "file_path", "path", "url", "pattern"]
             .iter()
@@ -516,12 +541,14 @@ pub fn derive_session_chat_prompt(
         }
     }
     if event_name == Some("PermissionRequest") {
-        let summary = summarize_approval_input(tool_input);
+        let (summary, cut) = summarize_approval_input_cut(tool_input);
         return Some(SessionChatInteractivePrompt::Approval {
             tool: tool_name.to_string(),
             summary: (!summary.is_empty()).then_some(summary),
             tool_use_id: None,
             reason: None,
+            summary_cut_at: cut.map(|cut| cut.at),
+            summary_omitted_chars: cut.map(|cut| cut.omitted),
         });
     }
     None

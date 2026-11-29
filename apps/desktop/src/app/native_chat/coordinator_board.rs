@@ -2040,22 +2040,32 @@ impl NativeChatView {
             let code = text(relayed, "code");
             let code = code.trim_end().trim_start_matches('\n');
             if !code.trim().is_empty() {
-                // Its first rows, folded by wrapped rows in the chat core (`codeMoreRows`).
                 let more = relayed["codeMoreRows"].as_u64().unwrap_or(0);
                 dock["command"] = json!(code);
                 dock["commandLines"] = json!(true);
+                dock["commandDisplay"] = relayed["codeDisplay"].clone();
                 dock["commandPreview"] = json!(if more > 0 {
                     text(relayed, "codePreview")
                 } else {
                     code.to_string()
                 });
                 dock["commandMore"] = json!(more);
+                dock["commandCut"] = relayed["codeCut"].clone();
+            }
+            if !text(relayed, "path").trim().is_empty() {
+                dock["path"] = relayed["path"].clone();
+                dock["pathDisplay"] = relayed["pathDisplay"].clone();
+                dock["commandLines"] = json!(true);
             }
             if relayed["reason"]["text"]
                 .as_str()
                 .is_some_and(|note| !note.trim().is_empty())
             {
-                dock["note"] = relayed["reason"].clone();
+                let mut note = relayed["reason"].clone();
+                if relayed["reasonDisplay"].is_object() {
+                    note["display"] = relayed["reasonDisplay"].clone();
+                }
+                dock["note"] = note;
             }
         }
         (dock, relayed)
@@ -2678,10 +2688,28 @@ impl NativeChatView {
             .rounded(px(8.0 * s))
             .border_1()
             .border_color(titlebar_popup_menu_border_color())
-            .bg(if frosted {
-                popup_menu_surface()
-            } else {
-                titlebar_popup_menu_background()
+            .map(|panel| {
+                // Inside the window over an art theme the menu shows the blurred artwork under its
+                // colour (helpers/floating_glass.rs).
+                let backdrop = (!frosted)
+                    .then(|| {
+                        crate::app::helpers::floating_glass_backdrop(
+                            gpui::Corners::all(px(8.0 * s)),
+                            titlebar_popup_menu_background(),
+                            light,
+                        )
+                    })
+                    .flatten();
+                panel
+                    .relative()
+                    .bg(if frosted {
+                        popup_menu_surface()
+                    } else if backdrop.is_some() {
+                        gpui::transparent_black()
+                    } else {
+                        titlebar_popup_menu_background()
+                    })
+                    .children(backdrop)
             })
             .text_color(foreground)
             .font_weight(gpui::FontWeight::NORMAL)

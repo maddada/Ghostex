@@ -55,6 +55,7 @@ mod menu_host_lifted {
     }
 }
 mod autopilot;
+mod session_hotkeys;
 mod session_links;
 mod session_mentions;
 mod sidebar_accounts;
@@ -98,6 +99,7 @@ pub(crate) use primary_launcher::{
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]
 pub(crate) use rpc_types::GxRpcError;
+pub(crate) use shared_settings_sync::web_bind_configured_hotkeys;
 #[allow(unused_imports)]
 pub(crate) use sidebar_ui_storage::{read_preference_value, write_client_document_value};
 pub(crate) use workspace_return::WorkspacePlace;

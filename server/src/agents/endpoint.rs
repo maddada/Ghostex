@@ -68,6 +68,15 @@ pub fn dispatch_agent_endpoint(
             | "/api/updateAgentActivity"
             | "/api/ingestAgentHookEvent"
     );
+    // CDXC:SessionTitles 2026-11-29 WHY: These handlers check the agent's own title inside the write transaction below, and for a Native session that title comes from its host over the chat channel (up to 3 s when the host is slow to pick the question up). Asked inside the transaction, every hook and terminal-title event from a Native session held the database's write lock for that round trip; with about 20 busy Native sessions on one computer, other writers waited past SQLite's 5 s and failed with "database is locked" (remote opens, kills, chat sends, settings sync). Warm the host's title here, before the transaction, so the check inside it reads the cache.
+    if updates_session_metadata && db.is_autocommit() {
+        if let (Some(project_id), Some(session_id)) = (
+            read_text(params, "projectId"),
+            read_text(params, "sessionId"),
+        ) {
+            let _ = crate::acp::channel::session_title(&project_id, &session_id);
+        }
+    }
     let transaction = (updates_session_metadata && db.is_autocommit())
         .then(|| rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate))
         .transpose()

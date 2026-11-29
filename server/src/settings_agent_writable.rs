@@ -47,9 +47,14 @@ fn agent_writable_keys() -> &'static HashSet<String> {
 /// `updateSettingsPatch`, while agents (`Session`), Collab guests (`Guest`),
 /// extensions (`Extension`), and remote peers (`Peer`) remain blocked.
 /// `agentPagesOpenWithoutAsking` is the toast's Always on a paired phone (#762).
+/// The sign-ins choice and Read chats from outside Ghostex are the phone's Accounts screen
+/// (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs): only the user chooses or turns the
+/// switch, never an agent.
 const OWNER_DEVICE_ONLY_API_KEYS: &[&str] = &[
     "analyticsEnabled",
     ghostex_settings_catalog::help::AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING,
+    "agentSignIns",
+    "readChatsOutsideGhostex",
 ];
 
 /// The keys of `patch` the API may not change, in the patch's order. "Trust project folders
