@@ -44,6 +44,7 @@ pub mod slash_commands;
 pub mod storage;
 pub mod submission;
 pub mod suggestions;
+pub mod terminal_snippets;
 pub mod text;
 pub mod transcript_menu;
 pub mod trigger;

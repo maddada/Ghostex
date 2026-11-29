@@ -2107,6 +2107,13 @@ The bar goes away when you click elsewhere, scroll or press Escape. The same
 three are in the right-click menu. With Copy on select on (`chatCopyOnSelect`,
 off by default, Settings > Chat > Power User Flags), the selected text is also copied
 to the clipboard right away, as in the terminal; the chat box is not affected.
+**Send terminal output to the chat** (on the computer): select text in a
+terminal, right-click and choose Add to Chat. It joins the chat box as a pill
+such as "Terminal, 18 lines"; point at the pill to see the text. The agent gets
+the text as a code block under "Terminal output:". It goes to the chat of the
+terminal's own agent session (which switches to its chat), else to the chat
+you used last on screen; the row shows only while a chat can take it. A chat
+of a session on another computer gets the code block as text instead of a pill.
 On the computer, pointing at a command in a
 reply shows Copy and Paste in terminal at the command's bottom right.
 **Tips on new chats**: a new chat shows a card of tips under "What should we
@@ -3177,9 +3184,10 @@ itself.
 Claude children stay in the Subagents list while the terminal lists them, including
 between monitor events. Idle children are labelled Idle and their clocks pause;
 click a child's name or task to open its transcript.
-The Subagents pill shows for Claude, Codex, OpenCode, Grok, Hermes and OMP, and for
-Cursor in Native mode; the sub-agent's name on the tool row that started it opens
-the same transcript. Antigravity and Pi have no Subagents pill.
+The Subagents pill shows for Antigravity, Claude, Codex, OpenCode, Grok, Hermes and
+OMP, and for Cursor in Native mode; the sub-agent's name on the tool row that started
+it opens the same transcript. An Antigravity child stays in the list until your next
+message once it is done. Pi has no Subagents pill.
 For Codex and Claude, the Subagents list and popup title show the child's latest
 model and effort in compact form, such as Opus 5 High or Astra xHigh. Codex rows
 show the child's name/path beside the model and effort, after a ‣ separator.
@@ -3511,7 +3519,12 @@ Idle compaction (Claude Code) and compact before sending: Claude Code compacts a
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
 doesn't re-read the whole chat uncached. Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
-already-compacted chats and other agents sleep on the normal schedule. Expand Claude Code's row in
+already-compacted chats and other agents sleep on the normal schedule. A busy coordinator whose context
+reaches Compact chats above also compacts when it is idle between reports (while Compact idle chats
+before the prompt cache expires is on, for any agent with a compact command): Ghostex queues thread
+reports and notes that arrive while it compacts (urgent reports that need you or are blocked still go
+through right away) and delivers them in arrival order once compaction finishes and the
+coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
 default), Compact chats above (the smallest chat it compacts and the threshold Ghostex uses before
 offering to compact or carrying a session on, 100K to 500K, 200K by default), Offer to compact long
@@ -4041,8 +4054,15 @@ themselves: Ghostex stops the turn each one is stuck in and sends it one Continu
 the coordinator before its threads. That happens when a reset used from the
 account's usage panel (or by Auto-redeem) succeeds, and when a saved account's
 usage reading drops below 100% before its reset time. For a login Ghostex does
-not track (no saved account, or one served through your own proxy), press
-"I reset it, continue" on the session's usage-limit card. A Codex that reaches
+not track (no saved account, or one served through your own proxy), Autopilot
+reads the reset time from the agent's own limit message (both "resets in ..."
+and clock times such as "resets 3pm (Europe/Berlin)") and carries the session
+on right after the reset when no saved account can take over (unless the
+session's account policy is explicitly set to Do nothing), then tells the
+coordinator its threads resumed. Sessions on Wait for reset also use that reset
+time; sessions set to Do nothing, or on Switch accounts with Autopilot off,
+stay stopped and you can press "I reset it, continue" on the usage-limit card
+to carry them on yourself. A Codex that reaches
 its API through a local proxy shows the proxy's "last status: 429" as this same
 usage-limit card; if your proxy keeps the old limit after the reset, restart the
 proxy first.
@@ -4275,7 +4295,7 @@ inactive projects. The appearance override and light palette apply to Ghostex on
 Terminal background (Settings > Themes > Terminal colours) is Black / white by default: pure black
 behind dark terminals and pure white behind light ones. Choose Follow theme to use
 the theme's background color instead, or Custom color to pick your own for both
-dark and light mode. A theme preset (Settings > Themes, under Appearance) sets Follow theme.
+dark and light mode.
 
 Terminals are see-through only while the window is: set Transparency to Dark only
 or Always (Settings > Themes > Window transparency; it starts Off on Windows and Dark only on
@@ -5063,6 +5083,17 @@ version of the Projects features in Cursor and Claude Code.
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
   folder trust or an expired login, the coordinator is told what it is asking.
+  An in-between turn that carries no result yet (nothing finished, asked or
+  blocked, such as saying a build is still running or acknowledging a duplicate
+  event) is held instead of waking the coordinator, and rides along with the
+  thread's next real report (or is flushed if the thread closes, stays idle
+  without follow-up work, or after 30 minutes). When a coordinator's context
+  reaches **Compact chats above** while **Compact idle chats before the prompt
+  cache expires** is on, Ghostex lets it compact once idle between reports,
+  holds non-urgent thread reports and notes that arrive while it compacts
+  (questions, Needs you and Blocked reports still go through right away), and
+  delivers them in arrival order once compaction finishes and the coordinator is
+  idle.
   The coordinator then reads the report, commits the work (only that thread's
   files, and it never pushes unless you ask), starts the next step, and tells
   you what needs you. Nobody has to poll. A thread reports only this way: Ghostex
@@ -5389,7 +5420,11 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 - **Reloads** a session that still shows nothing a few minutes later, on its own
   conversation, and leaves it for you if that does not help either.
 - **Moves a session at a usage limit** to the ready account with the most room
-  when its own account policy would wait, and sends "." so it carries on.
+  when its own account policy would wait, and sends "." so it carries on. When
+  no saved account can take over (including a CLI login with no saved account)
+  and the session's account policy is not set to Do nothing, Autopilot reads the
+  reset time from the agent's limit message, schedules a carry-on right after
+  that reset, and tells the coordinator its threads resumed.
 - **Restarts a session whose terminal ended** when Ghostex's own restarts gave
   up, and **skips Codex's update prompt** when it holds a session.
 - **Answers questions for you**, as **When it asks a question** says: **Wait
@@ -7543,8 +7578,9 @@ panel: one row per session, newest first, saying whether the agent finished a
 turn, needs your input or failed, with the last thing it said. A Not sent row stays
 until you deal with it, so a session can also show a newer row next to it (for
 example Not sent and Failed). Click a row to jump to
-that session and mark it read; hover a row to dismiss it; the header has Mark all
-read and Clear all. Hotkeys: Cmd+I opens the panel,
+that session and mark it read; hover a row to dismiss it. The two buttons at the
+top right of the panel are Mark all read and Clear all (hover one for its name);
+Clear all also closes the panel. Hotkeys: Cmd+I opens the panel,
 Cmd+Shift+U jumps to the latest unread notification, and Cmd+Ctrl+U pushes the
 current session to the back of the unread queue and jumps to the next one.
 Clearing a session's attention by selecting it in the sidebar, focusing its
@@ -7572,12 +7608,11 @@ Continue automatically is off, ZCode and agents with no failure signal are not
 covered, and nothing is sent while Ghostex waits for the network to come back or
 for something on the agent's screen to let a retry through.
 The bell also covers your remote computers: its count includes unread
-notifications from every connected remote computer, and with a remote computer
-in the sidebar the panel has All, This computer, and Remote tabs, each with its
-own unread count. A remote row names its computer in a small chip next to the
-title; clicking it opens that session on its computer, and reading, dismissing
-or clearing it updates that computer's own list. Mark all read and Clear all act
-on the open tab. While a remote computer is offline its notifications are hidden and left out of the count, and
+notifications from every connected remote computer. With a remote computer in
+the sidebar, every row shows its computer's icon right after the title, as a
+sidebar row does; clicking a remote row opens that session on its computer, and
+reading, dismissing or clearing it updates that computer's own list. Mark all
+read and Clear all act on every computer shown. While a remote computer is offline its notifications are hidden and left out of the count, and
 the panel says so until it reconnects.
 
 In the phone app, tap the bell in the Sessions header (or its side bar) for
@@ -7595,8 +7630,8 @@ Done**. A question opens the chat at its question card when that session has
 Chat. A Done or Failed row reads **Ended** when its computer confirms the
 session has closed. Tap it for **Remove**, which takes it off this phone's list
 only, or **Restore** when the computer can restore it; Restore brings it back as
-a new session. The ⋯ menu has **Clear Done**, which marks the Done rows read on
-their computers. A computer that is offline keeps its last known rows;
+a new session. The two buttons at the top right are **Mark all read** and **Clear
+all**; Clear all also goes back out of the list. A computer that is offline keeps its last known rows;
 one that needs an update says so. iPhone and Android show the same list. On
 Android the ongoing notification lists your sessions in the same order (Needs
 you, then Done and Failed, then working ones), counts the ones that need you as
@@ -9197,19 +9232,21 @@ setting it would put back was changed again.
 Settings > Themes shows this in the Themes group, under Appearance. The themes row starts with
 **Default**, Ghostex's own look (it puts the shipped colours, glass and Animated background back),
 then the seven **Art** themes, Ghostex's main themes: Moonwater (a quiet mountain night in ink and
-silver), Polar (Polar Night, deep ink navy with a polar mountain artwork and crisp ice-blue accents),
-Glasshouse (a secret garden after dark), Red Earth (sculpted dunes in warm embers), Deep
+silver), Polar (Polar Night, a frozen sea of pack ice under a faint aurora, in cold graphite with
+ice-white text and an aurora green accent), Glasshouse (a Victorian conservatory in evening mist,
+in near-black evergreen with a muted sage accent), Red Earth (sculpted dunes in soft clay and dusty rose), Deep
 Current (luminous ocean currents), Night Garden (wildflowers in a plum dusk) and Nocturne Canyon
 (a desert under a hazy moon). An art theme paints its artwork behind the sidebar and the work
 area and keeps the window solid, so your desktop never shows through; its colours, text, grey
-text and accent come from the artwork. Then come five **Agent-made** looks (Firefly, Ember,
-Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84, Inkstone and Orchid
-Dusk) and the twenty presets (Catppuccin, Dracula, Solarized, Tokyo Night,
-Nord, Kanagawa, Everforest, Gruvbox Material), each of which also sets its theme's own text, grey
-text, accent, link, status, message, code and selection colours. Every tile is a screenshot of
-Ghostex in that theme.
+text and accent come from the artwork. Then four **Light** art themes: Tide (Morning Tide, a misty
+coastline in sea glass blue and sand), Sage (Sage Hill, soft meadows in sage and cream), Lilac
+(Lilac Hour, hills over a still lake at first light) and Paper (Rice Paper, an ink wash landscape
+on warm paper with a cinnabar accent); applying one switches Appearance to Light and sets light
+mode's colours and artwork, leaving dark mode as it was. Then come five **Agent-made** looks
+(Firefly, Ember, Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84,
+Inkstone and Orchid Dusk). Every tile is a screenshot of Ghostex in that theme.
 A theme starts with its own backdrop: its still artwork for Default, every Art theme and every Agent-made look
-(you can still switch any of them to Animated in Artwork below), and a preset keeps whatever you had. **Your themes**, under the row, keeps
+(you can still switch any of them to Animated in Artwork below). **Your themes**, under the row, keeps
 looks you save: **Save current theme** names the look on screen (its colours, artwork and
 transparency) and adds it as a tile showing a small Ghostex window in its colours, with its
 artwork behind; clicking one switches to it (with **Undo** until the next switch), and its …
@@ -9241,8 +9278,8 @@ want, generates a custom artwork image with Codex, applies it with
 `ghostex theme background image <path>` together with matching theme colours, and offers to tweak
 it or save it to **Your themes** (`ghostex theme save <name>`). **Describe a look**, under
 that, has **Ask an agent**, which opens a Help chat with a starter prompt as its draft. The
-looks are dark mode looks: applying one while the app shows light mode switches Appearance to
-Dark. A look never changes your fonts (nor does a preset). The looks share Inkstone's calm way:
+dark themes and looks switch an app showing light mode to Dark, and the light themes switch it to
+Light. No theme changes your fonts. The looks share Inkstone's calm way:
 a deep, muted colour, paper-white text, a muted accent, faint borders and an Animated
 background, each in its own hue. Inkstone is also how dark mode looks out of the box: the
 custom colour #46506a, Inkstone's theme colours (a cinnabar accent) and the Ink Animated background
@@ -9315,24 +9352,6 @@ Ghostex restarts. The first time Ghostex finds a display scale above 100% on
 COSMIC while UI Scale is raised, it offers once to set UI Scale back
 to 100%.
 Settings: `interfaceScalePercent`, `interfaceScaleAreasSeparately`, `linuxDisplayScale`, `agentManagerZoomPercent`, `sessionChatZoomPercent`, `filesZoomPercent`, `terminalFontSize`.
-The presets, in the Themes group under Appearance, are twenty theme cards in one row (after the
-agent-made looks) that scrolls sideways (swipe sideways, hold Shift and turn the wheel, or drag with a finger); a
-thin line separates families: Catppuccin (Mocha, Macchiato, Frappé, Latte), Dracula
-and Alucard, Solarized, Tokyo Night (Night, Storm, Moon, Day), Nord, Kanagawa (Wave,
-Dragon, Lotus), Everforest, and Gruvbox (Material); a moon or sun marks dark and
-light ones, and the picked card is brought into view when the page opens. Use Tab or Shift+Tab to focus a card, then Enter or Space to
-choose it. Clicking one or choosing it with the keyboard makes Ghostex look like
-that theme in one step: it switches Appearance to the preset's mode, sets that mode's colour to a custom colour
-and Colourfulness to Full so the work area, chat and terminals show the theme's own
-background, picks the theme's terminal palette, and sets Terminal background to
-Follow theme. The same family's preset for the other mode comes along: a light preset
-always brings its dark partner, a dark preset brings its light partner unless you
-picked a light colour yourself since opening Settings (Nord has no light partner).
-Chat theme, Terminal theme, transparency, fonts and text strength stay as they are,
-and every value stays editable afterwards; a card shows as picked while the settings
-still match it. Solarized Dark's work area is a shade redder than the theme's
-#002b36, the nearest the dark work area can draw. The palettes come from the themes'
-own projects (licences in the app's third-party notices).
 Colours: Appearance, three preview cards (System, Light, or Dark; System is the
 default and follows the operating system appearance); Dark mode colour and Light
 mode colour, each a row of sixteen small colour squares (Graphite, the light mode
@@ -9354,7 +9373,7 @@ is; it has no control of its own. More colour options can set the sidebar and
 work area colourfulness separately, and show the active pane outline and its
 colour.
 Picking a colour square never overwrites the custom values, so picking the + square again
-restores them (a theme preset does set them).
+restores them (a theme does set them).
 Layout (Settings > Window & Layout > Window frame, `windowLayout`) picks how the window is drawn.
 **Framed work area**, the default, draws the work area as a card inside the window: a thin margin
 all around it and a hairline border, framed with the sidebar hidden and in full screen, with web
@@ -9375,11 +9394,7 @@ the default starts on the custom colour. The accent color (status highlights,
 accent text, advanced-setting markers) has no setting of its own: it follows the
 dark theme's tint hue, and a neutral tint keeps the sky-blue accent.
 
-On the phone, **Settings > Interface > Presets** offers the Catppuccin,
-Dracula, Solarized, Tokyo Night, Nord, Kanagawa, Everforest and Gruvbox Material
-families. Tapping a preset sets the app colours, colourfulness, terminal
-palette and terminal background together; you can change each afterwards.
-**Colours** has Appearance (System, Light, Dark), Dark mode colour, Light mode
+On the phone, **Colours** has Appearance (System, Light, Dark), Dark mode colour, Light mode
 colour and Colourfulness from Subtle to Full; **Set the sidebar and work area
 separately** gives each its own slider, and a custom colour uses a hex field.
 **Chat theme** and **Terminal theme** can Follow app, System, Light or Dark

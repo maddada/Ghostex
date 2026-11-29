@@ -273,6 +273,7 @@ fn handle(
                 );
             }
             publish_change(state, &db, &repository, &before, after);
+            state.accounts.recovery.wake_all();
         }
     }
     let config = after.unwrap_or(before);

@@ -127,6 +127,7 @@ fn row(id: String, role: ChatRole, blocks: Vec<&str>, timestamp: Option<i64>) ->
         message_number: None,
         message_ref: None,
         held_notes: None,
+        compaction: None,
     }
 }
 

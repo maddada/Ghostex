@@ -10,7 +10,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, ExitCode},
-    time::{SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use windows_installer_payload::{
@@ -20,6 +20,9 @@ const BUNDLED_SETUP_SEARCH_LEN: u64 = 1024 * 1024;
 const INSTALL_ROOT_NAME: &str = "Ghostex";
 const INSTALLED_LAUNCHER_NAME: &str = "Ghostex.exe";
 const INSTALLER_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
+const SETUP_PARENT_DIR_NAME: &str = "Setup";
+const SETUP_FILE_STEM: &str = "Ghostex-Setup";
+const MAX_SETUP_FILE_ATTEMPTS: usize = 16;
 
 fn main() -> ExitCode {
     match run() {
@@ -226,31 +229,107 @@ fn extract_bundled_setup() -> Result<TemporarySetup, String> {
     Ok(temporary)
 }
 
+fn setup_version_dir_name(version: &str) -> String {
+    let sanitized: String = version
+        .trim()
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if sanitized.is_empty() || sanitized.chars().all(|character| character == '.') {
+        "current".to_string()
+    } else {
+        sanitized
+    }
+}
+
+fn open_setup_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // Deny concurrent access while writing so a second run falls back to a
+        // numbered sibling instead of overwriting an active setup executable.
+        options.share_mode(0);
+    }
+    options.open(path)
+}
+
+fn is_locked_setup_file_error(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::AlreadyExists | io::ErrorKind::PermissionDenied
+    ) {
+        return true;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+        if matches!(error.raw_os_error(), Some(5 | 32 | 33)) {
+            return true;
+        }
+    }
+    false
+}
+
 fn create_temporary_setup() -> Result<(TemporarySetup, File), String> {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    for suffix in 0..10 {
-        let path = env::temp_dir().join(format!(
-            "Ghostex-Setup-{}-{unique}-{suffix}.exe",
-            std::process::id()
-        ));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => return Ok((TemporarySetup { path }, file)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+    let version_dir = env::temp_dir()
+        .join(INSTALL_ROOT_NAME)
+        .join(SETUP_PARENT_DIR_NAME)
+        .join(setup_version_dir_name(INSTALLER_VERSION));
+    fs::create_dir_all(&version_dir).map_err(|error| {
+        format!(
+            "The temporary setup folder could not be created at {}: {error}",
+            version_dir.display()
+        )
+    })?;
+
+    let mut last_error = None;
+    for attempt in 0..MAX_SETUP_FILE_ATTEMPTS {
+        let file_name = if attempt == 0 {
+            format!("{SETUP_FILE_STEM}.exe")
+        } else {
+            format!("{SETUP_FILE_STEM}-{}.exe", attempt + 1)
+        };
+        let path = version_dir.join(file_name);
+        match open_setup_file(&path) {
+            Ok(file) => {
+                return Ok((TemporarySetup { path, version_dir }, file));
+            }
+            Err(error) if is_locked_setup_file_error(&error) => {
+                last_error = Some(error);
+                continue;
+            }
             Err(error) => {
                 return Err(format!(
-                    "A temporary setup file could not be created: {error}"
+                    "A temporary setup file could not be created at {}: {error}",
+                    path.display()
                 ));
             }
         }
     }
-    Err("A unique temporary setup file could not be created.".to_string())
+
+    match last_error {
+        Some(error) => Err(format!(
+            "A temporary setup file could not be created in {}: {error}",
+            version_dir.display()
+        )),
+        None => Err(format!(
+            "A temporary setup file could not be created in {}.",
+            version_dir.display()
+        )),
+    }
 }
 
 struct TemporarySetup {
     path: PathBuf,
+    version_dir: PathBuf,
 }
 
 impl TemporarySetup {
@@ -261,7 +340,21 @@ impl TemporarySetup {
 
 impl Drop for TemporarySetup {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        for attempt in 0..4 {
+            match fs::remove_file(&self.path) {
+                Ok(()) => break,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+                Err(_) if attempt < 3 => std::thread::sleep(Duration::from_millis(50)),
+                Err(_) => break,
+            }
+        }
+        let _ = fs::remove_dir(&self.version_dir);
+        if let Some(setup_dir) = self.version_dir.parent() {
+            let _ = fs::remove_dir(setup_dir);
+            if let Some(ghostex_dir) = setup_dir.parent() {
+                let _ = fs::remove_dir(ghostex_dir);
+            }
+        }
     }
 }
 

@@ -51,6 +51,8 @@ pub struct LongPaste {
     pub text: String,
     /// The reference got a space before it that the text would not have had.
     pub spaced: bool,
+    /// The reference got a space after it (none is added when a space already follows it).
+    pub trailed: bool,
 }
 
 /// Writes the reference to the saved `path` over `[start, end)` (UTF-16 offsets, the selection
@@ -64,6 +66,9 @@ pub fn insert_long_paste(
     end: usize,
 ) -> (ComposerEdit, LongPaste) {
     let spaced = reference_needs_leading_space(draft, start);
+    let trailed = !char::decode_utf16(draft.encode_utf16().skip(end))
+        .next()
+        .is_some_and(|first| first == Ok(' '));
     let edit = insert_path_references(draft, &[path], start, end);
     (
         edit,
@@ -71,6 +76,7 @@ pub fn insert_long_paste(
             path: path.to_string(),
             text,
             spaced,
+            trailed,
         },
     )
 }
@@ -82,7 +88,7 @@ pub fn keep_inline(draft: &str, paste: &LongPaste) -> Option<ComposerEdit> {
     let close_at = draft.find(&close)?;
     let mut start = draft[..close_at].rfind('[')?;
     let mut end = close_at + close.len();
-    if draft[end..].starts_with(' ') {
+    if paste.trailed && draft[end..].starts_with(' ') {
         end += 1;
     }
     if paste.spaced && draft[..start].ends_with(' ') {

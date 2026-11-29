@@ -368,15 +368,11 @@ fn wsl_distribution_is_initialized(distribution: &str) -> bool {
 }
 
 pub(super) fn run_wsl_status(distribution: &str, script: &str) -> bool {
-    hidden_command("wsl.exe")
-        .args([
-            "--distribution",
-            distribution,
-            "--exec",
-            "sh",
-            "-lc",
-            script,
-        ])
+    let Ok(mut command) = wsl_exec_command(distribution) else {
+        return false;
+    };
+    command
+        .args(["sh", "-lc", script])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -386,15 +382,9 @@ pub(super) fn run_wsl_status(distribution: &str, script: &str) -> bool {
 }
 
 pub(super) fn run_wsl_capture(distribution: &str, script: &str) -> Option<String> {
-    let output = hidden_command("wsl.exe")
-        .args([
-            "--distribution",
-            distribution,
-            "--exec",
-            "sh",
-            "-lc",
-            script,
-        ])
+    let output = wsl_exec_command(distribution)
+        .ok()?
+        .args(["sh", "-lc", script])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -415,15 +405,8 @@ pub(super) fn run_wsl_capture_checked(distribution: &str, script: &str) -> Resul
 }
 
 fn run_wsl_output(distribution: &str, script: &str, stdout: Stdio) -> Result<Output, String> {
-    let output = hidden_command("wsl.exe")
-        .args([
-            "--distribution",
-            distribution,
-            "--exec",
-            "sh",
-            "-lc",
-            script,
-        ])
+    let output = wsl_exec_command(distribution)?
+        .args(["sh", "-lc", script])
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(Stdio::piped())
@@ -488,15 +471,8 @@ exec 1>&-
 while kill -0 "$server_pid" 2>/dev/null; do sleep 5; done"#,
         posix_single_quote(runtime_file),
     );
-    let mut child = hidden_command("wsl.exe")
-        .args([
-            "--distribution",
-            distribution,
-            "--exec",
-            "sh",
-            "-lc",
-            script.as_str(),
-        ])
+    let mut child = wsl_exec_command(distribution)?
+        .args(["sh", "-lc", script.as_str()])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
