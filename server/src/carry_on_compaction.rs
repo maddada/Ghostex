@@ -39,16 +39,31 @@ pub(crate) fn compact_command(session: &Value) -> Option<&'static str> {
         .then_some("/compact")
 }
 
-/// The session's last known context size, from what the agent left on disk (Claude's status line
-/// file); `None` when nothing says.
-pub(crate) fn context_tokens(repository: &DomainRepository<'_>, session: &Value) -> Option<u64> {
+/// The session's last known context size, from live ACP state or what the agent left on disk
+/// (Claude's status line file or transcript); `None` when nothing says.
+pub(crate) fn context_tokens_in(
+    paths: &crate::paths::GxserverPaths,
+    repository: &DomainRepository<'_>,
+    session: &Value,
+) -> Option<u64> {
     let project_id = session["projectId"].as_str()?;
     let session_id = session["sessionId"].as_str()?;
+    if let Some(acp_state) = crate::acp::channel::channel_state(project_id, session_id) {
+        if let Some(usage) = acp_state.get("contextUsage").and_then(Value::as_object) {
+            let tokens = usage.get("usedTokens").and_then(Value::as_u64).or_else(|| {
+                let pct = usage.get("usedPercentage").and_then(Value::as_u64)?;
+                let window = usage.get("windowSize").and_then(Value::as_u64)?;
+                Some(pct.min(100) * window / 100)
+            });
+            if tokens.is_some() {
+                return tokens;
+            }
+        }
+    }
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session)
         .or_else(|| crate::session_chat_follower::session_chat_display_agent_for_session(session));
-    let paths = crate::paths::get_gxserver_paths(None);
     let hook_state_directory =
-        crate::session_chat_options::session_chat_hook_state_directory(&paths);
+        crate::session_chat_options::session_chat_hook_state_directory(paths);
     let detected = crate::session_chat_options::detect_session_chat_stored_options(
         repository,
         &hook_state_directory,
@@ -60,6 +75,12 @@ pub(crate) fn context_tokens(repository: &DomainRepository<'_>, session: &Value)
     usage
         .used_tokens
         .or_else(|| Some(u64::from(usage.used_percentage?) * usage.window_size? / 100))
+}
+
+/// The session's last known context size, from what the agent left on disk (Claude's status line
+/// file); `None` when nothing says.
+pub(crate) fn context_tokens(repository: &DomainRepository<'_>, session: &Value) -> Option<u64> {
+    context_tokens_in(&crate::paths::get_gxserver_paths(None), repository, session)
 }
 
 /// The session's context size when it is worth compacting before carrying on: at or above the

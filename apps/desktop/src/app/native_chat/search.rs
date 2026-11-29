@@ -80,6 +80,20 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// Opens the find bar with `query` already running (used when a chat-text search result opens
+    /// this session so the transcript lands on the matching message).
+    pub(crate) fn open_search_with_query(&mut self, query: &str, cx: &mut Context<Self>) {
+        let query = query.trim();
+        if query.is_empty() {
+            return;
+        }
+        self.search_pending_open = Some(true);
+        self.search_pending_query = Some(query.to_string());
+        self.search_scrolled_revision = -1;
+        self.invoke(json!({"type": "searchOpen", "query": query}), cx);
+        cx.notify();
+    }
+
     /// Enter / Shift+Enter, the arrows and Escape while the field has focus.
     /// Returns true when search consumed the key.
     pub(super) fn search_key_down(
@@ -121,6 +135,7 @@ impl NativeChatView {
 
     fn close_search(&mut self, cx: &mut Context<Self>) {
         self.search_pending_open = Some(false);
+        self.search_pending_query = None;
         self.search_input = None;
         self.search_subscription = None;
         self.search_scrolled_revision = -1;
@@ -139,15 +154,26 @@ impl NativeChatView {
         let Some(item) = search["activeItem"].as_u64() else {
             return;
         };
+        let item = item as usize;
+        if item >= self.list.item_count() {
+            return;
+        }
         if revision == self.search_scrolled_revision {
             return;
         }
         self.search_scrolled_revision = revision;
         self.release_answer_hold();
         self.clear_message_hover();
-        self.list.scroll_to_reveal_item(item as usize);
-        // CDXC:SessionChat 2026-10-01 WHY: `scroll_to_reveal_item` leaves a list that follows its tail following it, so a chat sitting at the bottom snapped straight back on its next layout and the selected match never came into view. `scroll_to` the same offset stops the following, and scrolling back to the bottom resumes it as usual.
-        self.list.scroll_to(self.list.logical_scroll_top());
+        if self.list.viewport_bounds().size.height <= px(0.0) {
+            self.list.scroll_to(gpui::ListOffset {
+                item_ix: item,
+                offset_in_item: px(0.0),
+            });
+        } else {
+            self.list.scroll_to_reveal_item(item);
+            // CDXC:SessionChat 2026-10-01 WHY: `scroll_to_reveal_item` leaves a list that follows its tail following it, so a chat sitting at the bottom snapped straight back on its next layout and the selected match never came into view. `scroll_to` the same offset stops the following, and scrolling back to the bottom resumes it as usual.
+            self.list.scroll_to(self.list.logical_scroll_top());
+        }
     }
 
     /// Starts drawing row `index` of the main transcript: when it holds a match, its text views
@@ -292,6 +318,14 @@ impl NativeChatView {
             return;
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        if self.search_pending_query.is_none() {
+            let snapshot_query = text(&self.snapshot["transcriptSearch"], "query");
+            if !snapshot_query.is_empty() {
+                input.update(cx, |input, cx| {
+                    input.set_value(snapshot_query, window, cx);
+                });
+            }
+        }
         self.search_subscription =
             Some(
                 cx.subscribe_in(&input, window, |chat, input, event: &InputEvent, _, cx| {
@@ -322,6 +356,16 @@ impl NativeChatView {
             return None;
         }
         self.ensure_search_input(window, cx);
+        if let Some(pending_query) = self.search_pending_query.take()
+            && let Some(input) = self.search_input.clone()
+        {
+            let end = pending_query.len();
+            input.update(cx, |input, cx| {
+                input.set_value(pending_query, window, cx);
+                input.focus(window, cx);
+                input.set_selected_range(0..end, cx);
+            });
+        }
         let s = p.scale;
         let label = text(&self.snapshot["transcriptSearch"], "label");
         let input = self.search_input.as_ref()?.clone();

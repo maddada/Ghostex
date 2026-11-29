@@ -119,9 +119,16 @@ pub(crate) fn register() -> bool {
 
 /// At launch. A portable copy runs beside an installed Ghostex and takes links only when nothing
 /// else does; Settings' button still hands them to it.
+///
+/// CDXC:OsIntegration 2026-11-29 WHY:
+/// A test copy started with its own `GHOSTEX_HOME` is a separate profile and must never write the user-wide `ghostex://` registration: once the copy is deleted the user's links would point at a missing program until the real app started again. Only the Settings button, an explicit act, may hand links to such a copy.
 #[cfg(target_os = "windows")]
 pub(crate) fn register_at_launch() {
-    if ghostex_paths::portable::current().is_some() && registered_command().is_some() {
+    let portable = ghostex_paths::portable::current().is_some();
+    if ghostex_paths::uses_separate_profile() && !portable {
+        return;
+    }
+    if portable && registered_command().is_some() {
         return;
     }
     if !is_registered() {

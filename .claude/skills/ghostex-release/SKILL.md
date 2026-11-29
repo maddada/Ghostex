@@ -607,8 +607,11 @@ while any other exit `0` means only that a job changed state.
   classic token with `public_repo`), but with the bot already submitting every
   release it would race it and open duplicates, so we keep the check and the
   manual fallback instead.
-- **SmartScreen reputation (not automatic; every release, once the release is
-  live)**: the Windows installers are signed (Certum OV, issued 2026-11-09), but
+- **SmartScreen reputation (not automatic; once a week at most, for the newest
+  live release, not every release)**: user, 2026-11-29: "Maybe lets not spam
+  them every release do once a week instead". So skip it in a release's own
+  steps when the last submission was under a week ago, and submit the newest
+  live release's installers once a week has passed. The Windows installers are signed (Certum OV, issued 2026-11-09), but
   a certificate this new has no SmartScreen reputation yet, so a browser
   download says "Windows protected your PC" until enough people run it. Submit
   both installers, `ghostex-X.Y.Z-windows-x64.exe` and

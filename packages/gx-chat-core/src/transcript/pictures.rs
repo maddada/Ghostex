@@ -292,6 +292,7 @@ mod tests {
                 sent_messages: vec![],
                 gbot_cards: vec![],
                 workflows: vec![],
+                plans: vec![],
                 artifacts: vec![],
                 final_message: Some(message("f", vec![], "done")),
                 // The folded work's pictures and one only the server's held-back rows name.

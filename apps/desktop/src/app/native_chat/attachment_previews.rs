@@ -44,18 +44,64 @@ fn remove_button_look(p: &ChatAppearance) -> RemoveButtonLook {
 }
 
 impl NativeChatView {
-    /// Drops the markdown reference this tile stands for, through the shared removal rule.
+    /// Drops the markdown reference this tile stands for, through the shared removal rule, directly
+    /// on the composer input so Cmd+Z / Ctrl+Z restores it in the same place in edit order.
+    ///
+    /// CDXC:SessionChat 2026-11-28 DECISION:
+    /// User (Q5374): "Just make sure we have code that when we press x to remove them cmd + z
+    /// brings img back". Removing an attachment tile applies `remove_reference_range` straight to
+    /// the composer input as one atomic undoable edit (instead of waiting on a core round-trip and
+    /// whole-draft replace), and removing a failed-upload tile (`drop_failed_upload` in
+    /// `composer_attach.rs`) interleaves into the same Cmd+Z / Ctrl+Z timeline.
     fn remove_composer_attachment(
         &mut self,
         range: std::ops::Range<usize>,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
+        use gpui::{EntityInputHandler as _, Focusable as _};
+        if range.end > self.draft.len()
+            || !self.draft.is_char_boundary(range.start)
+            || !self.draft.is_char_boundary(range.end)
+        {
+            return;
+        }
         let start = self.draft[..range.start].encode_utf16().count();
         let end = self.draft[..range.end].encode_utf16().count();
-        self.invoke(
-            json!({"type":"removeAttachment","text":self.draft,"start":start,"end":end}),
-            cx,
-        );
+        if !self.input_needs_sync
+            && let Some(input) = self.input.clone()
+            && input.read(cx).value().as_str() == self.draft.as_str()
+        {
+            let delete = ghostex_gx_chat_core::composer::references::remove_reference_range(
+                &self.draft,
+                start,
+                end,
+            );
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(Some(delete), "", window, cx);
+            });
+            let next = input.read(cx).value().to_string();
+            if next != self.draft {
+                self.draft = next;
+                self.failed_upload_undo.note_text_edit(&self.draft);
+                self.draft_revision += 1;
+                self.persist_draft(cx);
+                cx.emit(super::state::NativeChatEvent::DraftState(
+                    self.draft.is_empty(),
+                ));
+                self.notify_composer(cx);
+            }
+            self.save_draft(cx);
+            if !input.read(cx).focus_handle(cx).is_focused(window) {
+                self.focus_requested = true;
+                cx.notify();
+            }
+            return;
+        }
+        let edit =
+            ghostex_gx_chat_core::composer::references::remove_reference(&self.draft, start, end);
+        self.replace_draft(&edit.text, false, false, cx);
+        self.input_caret = Some(edit.caret);
     }
 
     /// The draft's image references in the shape the viewer reads, and where `path` sits in them.
@@ -132,6 +178,11 @@ impl NativeChatView {
                     super::composer_attach::Upload::Picture(image) => (
                         "Pasted image".to_owned(),
                         Some(std::sync::Arc::new(image.clone())),
+                    ),
+                    super::composer_attach::Upload::Text { .. } => (
+                        ghostex_gx_chat_core::composer::long_paste::PASTED_TEXT_FILE_NAME
+                            .to_owned(),
+                        None,
                     ),
                     super::composer_attach::Upload::File(path) => (
                         std::path::Path::new(path)
@@ -222,9 +273,9 @@ impl NativeChatView {
                                     .size(px(9.0 * s))
                                     .text_color(remove.glyph),
                             )
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.drop_failed_upload(key, cx)),
-                            ),
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.drop_failed_upload(key, window, cx)
+                            })),
                     )
                     .into_any_element()
             })
@@ -301,6 +352,8 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let s = p.scale;
         let remove = remove_button_look(p);
+        // Mark up is for the chat box's own pictures, not a question answer's.
+        let markup = answer_key.is_none() && !disabled && self.picture_markup_available();
         let attachments: Vec<_> = references
             .iter()
             .filter(|reference| reference.kind == "image")
@@ -337,6 +390,7 @@ impl NativeChatView {
             let removed = range.clone();
             let answer_key = answer_key.clone();
             let outlined = active.as_deref() == Some(path.as_str());
+            let marked = images[index].clone();
             row = row.child(
                 div()
                     .relative()
@@ -413,10 +467,51 @@ impl NativeChatView {
                                 if let Some(key) = &answer_key {
                                     this.remove_answer_attachment(key, removed.clone(), window, cx);
                                 } else {
-                                    this.remove_composer_attachment(removed.clone(), cx)
+                                    this.remove_composer_attachment(removed.clone(), window, cx)
                                 }
                             })),
-                    ),
+                    )
+                    /*
+                    CDXC:GhostexCapture 2026-11-28 DECISION:
+                    User (Q5361): a Mark up button on the chat box's picture tiles opens the picture in the Capture editor (picture_markup.rs). It is the remove button's circle in the opposite corner, shown on hover the same way.
+                    */
+                    .when(markup, |tile| {
+                        tile.child(
+                            div()
+                                .id(("chat-attachment-markup", index))
+                                .role(gpui::Role::Button)
+                                .aria_label("Mark up image")
+                                .invisible()
+                                .group_hover(TILE_GROUP, |style| style.visible())
+                                .block_mouse_except_scroll()
+                                .absolute()
+                                .top(px(-5.0 * s))
+                                .left(px(-5.0 * s))
+                                .chat_cursor_pointer()
+                                .size(px(16.0 * s))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(p.input_border)
+                                .bg(remove.fill)
+                                .hover(move |style| style.visible().bg(remove.hover))
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new("Mark up")
+                                        .build(window, cx)
+                                })
+                                .child(
+                                    gpui::svg()
+                                        .path("titlebar/pencil.svg")
+                                        .size(px(9.0 * s))
+                                        .text_color(remove.glyph),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.mark_up_picture(&marked, cx)
+                                })),
+                        )
+                    }),
             );
         }
         if pending > 0 {
