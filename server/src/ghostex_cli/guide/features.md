@@ -1819,8 +1819,10 @@ it is left out, and the original session carries on untouched. It works for
 Claude Code sessions; other agents fork only the whole conversation. From a
 terminal: `ghostex fork-session <selector> --message-id <id>`, with the id
 `ghostex read-session-chat <selector> --json` shows for the message.
-Once a conversation has forks, a small branch button in the chat's top right
-lists every session that shares the earlier history, including the thread you
+A forked chat shows a "Forked from <chat>" line where the fork happened (at the
+top when it was forked before any message); click or tap the chat's name to open
+the chat it came from. Once a conversation has forks, Branches in the chat box's ⋯
+menu lists every session that shares the earlier history, including the thread you
 forked away from, and switches to the one you pick; a stopped branch is resumed
 when you open it.
 
@@ -3107,6 +3109,12 @@ without a keyboard shortcut. Both stop any
 ongoing scroll momentum so the conversation settles at the bottom. This takes
 priority over paragraph selection or adding a cursor in the composer; rebind or
 clear Scroll Chat to Bottom in Settings > Hotkeys (`scrollChatToBottom`).
+On desktop and web, a chat with two or more of your messages has a minimap down its
+right side: one dash per message you sent, shown while the pointer is over that edge.
+Click a dash to jump to that message, or hover it to preview it. The arrows above and
+below the dashes step to the previous or next of your messages. The Previous Prompt and
+Next Prompt hotkeys do the same and have no key until you set one in Settings > Hotkeys
+(`previousChatPrompt`, `nextChatPrompt`). The phone has no minimap.
 On mobile, choose Codex models and effort directly from the chat box dropdowns,
 including before sending the first message in a new draft. Model, effort, and mode choices wait until the agent can apply
 them. The connected computer needs a Ghostex version with

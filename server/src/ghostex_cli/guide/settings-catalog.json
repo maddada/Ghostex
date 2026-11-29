@@ -10347,6 +10347,8 @@
         "toggleChatSummaryMode": "ctrl+alt+s",
         "toggleChatComposerMaximized": "ctrl+alt+m",
         "toggleChatFilesLinks": "ctrl+alt+l",
+        "previousChatPrompt": "",
+        "nextChatPrompt": "",
         "newChatPickProject": "alt+o",
         "newChatPickComputer": "alt+m",
         "newChatPickWhere": "alt+w",
@@ -15417,6 +15419,20 @@
       "description": "Show or hide the files and links mentioned in the chat session you are in.",
       "defaultKey": "ctrl+alt+l",
       "windowsLinuxDefaultKey": "cmd+alt+shift+l",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "previousChatPrompt",
+      "title": "Previous Prompt",
+      "description": "Scroll the chat you are in up to the prompt before the one in view, like the arrow above the chat's minimap.",
+      "defaultKey": "",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "nextChatPrompt",
+      "title": "Next Prompt",
+      "description": "Scroll the chat you are in down to the next prompt, like the arrow below the chat's minimap.",
+      "defaultKey": "",
       "noTerminalBinding": true
     },
     {

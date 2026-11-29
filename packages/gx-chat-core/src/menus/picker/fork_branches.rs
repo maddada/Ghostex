@@ -30,6 +30,10 @@ pub struct ForkBranch {
     /// Epoch milliseconds, or 0 when the daemon reported none.
     #[serde(default)]
     pub last_active_ms: f64,
+    /// The agent's own conversation id, which names a Codex fork's stitched divider
+    /// (`transcript/forked_from.rs`).
+    #[serde(default)]
+    pub agent_session_id: Option<String>,
 }
 
 /// One branch is not a family: there is nothing to switch to.
