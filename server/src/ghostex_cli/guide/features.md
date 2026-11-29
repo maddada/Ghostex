@@ -4464,7 +4464,8 @@ which overrides the last model picked in chat for new chats and threads of that
 agent) and default view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
-that support Native mode (Claude Code, Codex, and Antigravity), the row also offers
+that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,
+Hermes Agent, Cursor CLI, Pi, OMP and Muse Code), the row also offers
 **Session mode** (`agentSessionMode`): **Native** (default on new Chat-first installs;
 structured host inside `zmx` that is faster, more stable, and survives Ghostex reloads
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
