@@ -1,11 +1,11 @@
 //! The mailbox and the snapshot store: memory only, never written to disk, never parsed.
 //!
 //! An entry is filed under the SHA-256 of its id, so the relay holds no id itself. A mailbox entry (an activity's
-//! new update token) is taken once and lives at most `mailbox_lifetime`; a snapshot (a blob for the widgets, which
-//! the computer is meant to encrypt; never checked here) is kept until replaced or `snapshot_lifetime`. Both share
-//! one cap on entries and bytes. The relay cannot tell a paired phone's id from anyone else's, so these caps, and
-//! the caller's quota for new ids that the route checks through `put`, are what bound the memory a caller can make
-//! the store hold (request bodies being read are apart from this; README, "Memory").
+//! new update token) can be read until a `PUT` replaces it or `mailbox_lifetime` ends; a snapshot (a blob for the
+//! widgets, which the computer is meant to encrypt; never checked here) is kept until replaced or `snapshot_lifetime`.
+//! Both share one cap on entries and bytes. The relay cannot tell a paired phone's id from anyone else's, so these
+//! caps, and the caller's quota for new ids that the route checks through `put`, are what bound the memory a caller
+//! can make the store hold (request bodies being read are apart from this; README, "Memory").
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -181,9 +181,9 @@ impl Store {
         Ok(())
     }
 
-    /// The mailbox entry under `key`, removed as it is read. Only a held id counts against its own rate
-    /// (`admit_id`); `Err` carries how long until it may be read.
-    pub fn take_mailbox(
+    /// The mailbox entry under `key`, which stays. Only a held id counts against its own rate (`admit_id`); `Err`
+    /// carries how long until it may be read.
+    pub fn mailbox(
         &self,
         key: &[u8; 32],
         now: Instant,
@@ -195,9 +195,7 @@ impl Store {
             return Ok(None);
         }
         admit_id()?;
-        let entry = shelves.mailbox.remove(key).expect("checked above");
-        shelves.bytes -= entry.value.len();
-        Ok(Some(entry.value))
+        Ok(shelves.mailbox.get(key).map(|entry| entry.value.clone()))
     }
 
     /// The snapshot under `key`, which stays. Only a held id counts against its own rate (`admit_id`).

@@ -55,7 +55,7 @@ pub struct LimitConfig {
     pub store_max_entries: usize,
     /// Bytes of mailbox tokens and snapshots held at once, together.
     pub store_max_bytes: usize,
-    /// How long a mailbox entry waits to be taken.
+    /// How long a mailbox entry can be read after its last `PUT`.
     pub mailbox_lifetime: Duration,
     /// How long a snapshot is kept when nothing replaces it.
     pub snapshot_lifetime: Duration,

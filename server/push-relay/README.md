@@ -77,13 +77,13 @@ routes need no Apple key.
 | Request | Answer |
 | --- | --- |
 | mailbox `PUT`: a hex token, 64 to 512 characters, whitespace around it trimmed, body ≤ 1024 bytes | 200 `{"ok":true}`; stored lowercased, replaces what the id held, its 10 minutes start again |
-| mailbox `GET` | 200 `{"ok":true,"token":"<lowercase hex>"}` with `Cache-Control: no-store`, and the entry is removed; 404 `empty` |
-| mailbox `HEAD` | 405 with `Allow: GET, PUT`; the entry stays |
+| mailbox `GET` | 200 `{"ok":true,"token":"<lowercase hex>"}` with `Cache-Control: no-store`; the entry stays, so the token can be read again until a `PUT` replaces it or its 10 minutes end; 404 `empty` |
+| mailbox `HEAD` | 405 with `Allow: GET, PUT`; nothing is read, counted or logged |
 | snapshot `PUT`: any bytes, 1 to 8192 | 200 `{"ok":true}`; stored unchanged (never decrypted or checked), replaces what the id held, its 24 hours start again |
 | snapshot `GET` | 200 with the bytes as stored, `application/octet-stream`, `Cache-Control: no-store`; it stays. 404 `empty` |
 
 Refusals (JSON, nothing stored): 400 `bad-request` (no valid Bearer id, a mailbox body that is not a token, an
-empty snapshot); 404 `empty` (never stored, taken, expired or lost in a restart); 408 `too-slow` (a `PUT` body
+empty snapshot); 404 `empty` (never stored, expired or lost in a restart); 408 `too-slow` (a `PUT` body
 not in within 10 seconds); 413 `too-large` (over 1024 / 8192 bytes) or, not JSON, over Caddy's 16KB or the
 relay's 16 KiB; 429 `rate-limited` or `too-many-new-ids` with `retryAfter` and `Retry-After`; 503 `store-full`
 with `retryAfter` 60, or 503 `bodies-full` (a `PUT` found no place for its body).
@@ -110,7 +110,7 @@ checks run in this order; the first refusal ends the request, and a bucket is sp
 | 4 | token remembered as gone → 410 | id the shelf does not hold: new ids per address, 20, refill 20/hour → 429 `too-many-new-ids` |
 | 5 | token: Live Activity 10, refill 10/min; push-to-start 2, refill 1 per 10 min; alert 10, refill 10/min; background 3, refill 3/hour; widget 4, refill 6/hour → 429 | new id: store caps (5,000 entries, 5 MiB of values, both shelves; expired entries dropped first) → 503 `store-full` |
 | 6 | whole relay: 300, refill 3000/min, one bucket per family → 429 | id: 20, refill 20/min → 429 (a held id's `PUT` takes steps 6 then 5; a `GET` of an id not held answers 404 here, uncharged) |
-| 7 | free slot of 64 per family within 5 seconds → 429 `retryAfter` 5 | stored, taken or read |
+| 7 | free slot of 64 per family within 5 seconds → 429 `retryAfter` 5 | stored or read |
 | 8 | Apple, 15-second timeout; on 403 `ExpiredProviderToken`/`InvalidProviderToken`, one retry with the provider token then held if it differs from the one the push used (a new one when that one is ≥ 20 minutes old, or one another push already made), else Apple's answer | |
 
 So the whole-relay bucket is spent before the slot wait and before Apple answers: well-formed requests with
@@ -119,8 +119,8 @@ attempt, also when the store then answers `store-full`; an id held in the mailbo
 The caller address is the last parsable `X-Forwarded-For` entry with `--behind-proxy` (as the unit runs it), else
 the connection's; IPv6 counts by its /64, IPv4-mapped IPv6 as IPv4. Bodies refused at step 0 or for size before
 the route's code, and health checks, spend no bucket. Nothing held is pushed out for something new; a smaller
-entry can fit where a larger does not, and space a mailbox `GET`, an expiry or a smaller replacement frees is free
-at once.
+entry can fit where a larger does not, and space an expiry or a smaller replacement frees is free at once (a
+mailbox `GET` frees none).
 Tables: 200,000 keys each on the Live Activity route, 7,000 for each of the eight per-address, per-token and
 per-id `/push/` tables. A new key in a full table makes it drop its idle keys; only if it is still full is the
 new key refused with 429 (`retryAfter` 60).
@@ -129,7 +129,7 @@ new key refused with 429 (`retryAfter` 60).
 
 | What | Kind | How long | Ends sooner |
 | --- | --- | --- | --- |
-| mailbox entry | store lifetime, checked on each access | 10 minutes from its last `PUT` | the first `GET`; a restart |
+| mailbox entry | store lifetime, checked on each access | 10 minutes from its last `PUT` | a `PUT` replaces it (its 10 minutes start again); a restart |
 | snapshot | store lifetime, checked on each access | 24 hours from its last `PUT` | a restart |
 | token Apple called gone (per environment; on `/push/` also per topic) | kept until the cleanup; a lookup does not check its age | until the cleanup once a minute finds it 24 hours old | when full (100,000 Live Activity, 7,000 `/push/`), expired then oldest go; a restart |
 | idle bucket | dropped by the cleanup once a minute, or when its table is full, once idle this long | Live Activity 10 minutes; `/push/` until it would be full again, at least 10 minutes (10 for addresses, alert tokens and ids, 40 for widget tokens, 60 for background tokens and new ids) | a restart |
@@ -151,8 +151,10 @@ The relay does not authenticate its callers.
 - The mailbox and snapshot store are open within limits: the Bearer id is the only capability, any 64 hex
   characters are taken, and the relay cannot tell a paired phone or computer from anyone else. The shared caps,
   the per-address new-id quota, the address and id quotas and the short lifetimes bound them.
-- Whoever holds a mailbox id can take the entry, a token in plain hex (meant to be the activity's update token,
-  not encrypted), and then update or end that Live Activity through the Live Activity route; or replace it.
+- Whoever holds a mailbox id can read the entry, a token in plain hex (meant to be the activity's update token,
+  not encrypted), for up to 10 minutes after each `PUT`, as often as the address and id quotas allow, without the
+  phone or the computer noticing (a read does not remove the entry), and then update or end that Live Activity
+  through the Live Activity route; or replace it.
 - Whoever holds a snapshot id can read and replace it. The relay stores the bytes unchanged and does not check
   that they are encrypted; their confidentiality rests on the computer encrypting them before the upload.
 - Strangers can fill the stores up to the caps: new ids then get `store-full` for everyone until space frees.
@@ -203,7 +205,7 @@ One line per event on stdout (the journal): at start `configured: the key loaded
 Apple's status and reason, ms) or did not (`failed` / `push failed`); each refusal in a route's own code
 (`reason=` `rate-limited` with `scope=` `address`/`token`/`global`/`id`, `busy`, `not-configured`,
 `bad-request`, `too-large`, `token-gone`, `too-many-new-ids`, `store-full`); each body refused at step 0
-(`body refused reason=bodies-full` / `reason=too-slow`); each store and mailbox take. No line for health checks,
+(`body refused reason=bodies-full` / `reason=too-slow`); each store and each mailbox read. No line for health checks,
 snapshot reads, reads of an empty id, the mailbox `HEAD`, bodies refused for size before the route's code or
 bodies the client broke off. Once a mailbox or snapshot `PUT` reaches its size check, a body within the route's
 limit but over its own cap gets a JSON 413 and a `reason=too-large` line; a request refused earlier (for example
