@@ -789,33 +789,29 @@ async fn deliver(
             )
         }
         RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
-            let Some(reply) = finished_reply(
+            let reply = finished_reply(
                 chat.as_ref().and_then(last_assistant_message),
                 report.thread.reported_message_id.as_deref(),
                 report.thread.observed_working,
-            ) else {
-                if let Ok(mut memory) = memory.lock() {
-                    memory.in_flight.remove(&key);
-                }
-                return;
-            };
+            );
             // While the coordinator is compacting, let plain-text Needs you / question / Blocked
             // reports skip the compaction queue just like local threads; hold non-urgent turns
             // without marking them checked so they deliver once compaction ends.
-            let urgent = reply
-                .1
-                .as_deref()
-                .is_some_and(crate::coordinators::report_needs_user_or_blocked);
-            if !urgent
-                && super::coordinator_compaction::is_holding_reports(
-                    &report.thread.coordinator_key(),
-                )
-            {
-                if let Ok(mut memory) = memory.lock() {
-                    memory.held_by_compaction.insert(key.clone(), report.marker);
-                    memory.in_flight.remove(&key);
+            if let Some((_, ref text)) = reply {
+                let urgent = text
+                    .as_deref()
+                    .is_some_and(crate::coordinators::report_needs_user_or_blocked);
+                if !urgent
+                    && super::coordinator_compaction::is_holding_reports(
+                        &report.thread.coordinator_key(),
+                    )
+                {
+                    if let Ok(mut memory) = memory.lock() {
+                        memory.held_by_compaction.insert(key.clone(), report.marker);
+                        memory.in_flight.remove(&key);
+                    }
+                    return;
                 }
-                return;
             }
             if let Ok(mut memory) = memory.lock() {
                 memory.held_by_compaction.remove(&key);
@@ -835,6 +831,12 @@ async fn deliver(
                 })
                 .await;
             }
+            let Some(reply) = reply else {
+                if let Ok(mut memory) = memory.lock() {
+                    memory.in_flight.remove(&key);
+                }
+                return;
+            };
             message_id = reply.0;
             let message = reply.1;
             let mut body = report_body(
