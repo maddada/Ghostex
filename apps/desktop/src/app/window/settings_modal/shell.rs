@@ -448,7 +448,7 @@ impl Render for GpuiSettingsModalWindow {
         super::fields::set_settings_glass(window, p.glass.then(|| p.solid_dialog_surface()));
         // Over an art theme the window is frosted glass (CDXC:Settings 2026-11-25 on
         // `SettingsPalette::over_artwork`).
-        let frost = crate::app::helpers::frosted_glass_backdrop(gpui::Corners::default(), p.light);
+        let frost = p.window_backdrop();
         div()
             .id("settings-modal")
             .relative()

@@ -403,28 +403,37 @@ pub(crate) fn handle_needs_you_request(
                 }
                 return Ok(json!({ "tag": tag, "settled": true, "item": item }));
             }
-            let _lock = store::write_lock();
-            let session = session_of(repository, &project_id, &session_id)?;
-            let mut record = NeedsYouRecord::of(&session);
-            let outcome = if op == "drop" { "dropped" } else { "done" };
-            if record
-                .settle(&tag, outcome, "", &crate::coordinators::now_iso())
-                .is_none()
             {
-                let how = record
-                    .settled_of(&tag)
-                    .map(|settled| match settled.outcome.as_str() {
-                        "answered" if !settled.answer.is_empty() => {
-                            format!(" The user already answered it: {}.", settled.answer)
-                        }
-                        "dismissed" => " The user dismissed it.".to_string(),
-                        _ => " It was already cleared.".to_string(),
-                    })
-                    .unwrap_or_default();
-                return Err(bad(format!("{tag} is not an open to-do.{how}")));
+                let _lock = store::write_lock();
+                let session = session_of(repository, &project_id, &session_id)?;
+                let mut record = NeedsYouRecord::of(&session);
+                let outcome = if op == "drop" { "dropped" } else { "done" };
+                if record
+                    .settle(&tag, outcome, "", &crate::coordinators::now_iso())
+                    .is_none()
+                {
+                    let how = record
+                        .settled_of(&tag)
+                        .map(|settled| match settled.outcome.as_str() {
+                            "answered" if !settled.answer.is_empty() => {
+                                format!(" The user already answered it: {}.", settled.answer)
+                            }
+                            "dismissed" => " The user dismissed it.".to_string(),
+                            _ => " It was already cleared.".to_string(),
+                        })
+                        .unwrap_or_default();
+                    return Err(bad(format!("{tag} is not an open to-do.{how}")));
+                }
+                store::write(db, &project_id, &session_id, &record)?;
+                changed(state, db, repository, &project_id, &session_id, &record);
             }
-            store::write(db, &project_id, &session_id, &record)?;
-            changed(state, db, repository, &project_id, &session_id, &record);
+            crate::accounts::usage_warning::note_todo_settled(
+                state,
+                db,
+                &project_id,
+                &session_id,
+                &tag,
+            );
             Ok(json!({ "tag": tag, "settled": true }))
         }
         other => Err(bad(format!(
@@ -466,6 +475,37 @@ pub(crate) fn add_ghostex_item(
     store::write(db, project_id, session_id, &record)?;
     changed(state, db, repository, project_id, session_id, &record);
     Ok(item.tag)
+}
+
+/// Updates an open to-do [`add_ghostex_item`] made in place, keeping its tag, ask time,
+/// notification flag and snooze. Returns whether it was still open.
+pub(crate) fn update_ghostex_item(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    tag: &str,
+    title: &str,
+    detail: &str,
+) -> Result<bool, DomainStateError> {
+    let _lock = store::write_lock();
+    let session = session_of(repository, project_id, session_id)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let Some(item) = record
+        .open
+        .iter_mut()
+        .find(|item| item.tag.eq_ignore_ascii_case(tag))
+    else {
+        return Ok(false);
+    };
+    if item.title != title || item.detail != detail {
+        item.title = title.to_string();
+        item.detail = detail.to_string();
+        store::write(db, project_id, session_id, &record)?;
+        changed(state, db, repository, project_id, session_id, &record);
+    }
+    Ok(true)
 }
 
 /// Whether the to-do `tag` is still open on the session (the user has not pressed Done).
@@ -576,10 +616,20 @@ pub(crate) fn route_board_answer(
             // The Inbox's Undo of Not needed: the agent was going to be told with its next
             // message; an undone Not needed is never told.
             let untold = dismissed_name(&record, &tag);
-            if record.restore(&tag) {
+            let restored = record.restore(&tag);
+            if restored {
                 store::write(db, &project_id, &session_id, &record)?;
                 changed(state, db, repository, &project_id, &session_id, &record);
                 crate::session_chat_dismissed::forget(db, &project_id, &session_id, &[untold]);
+            }
+            drop(_lock);
+            if restored {
+                crate::accounts::usage_warning::note_todo_restored(
+                    db,
+                    &project_id,
+                    &session_id,
+                    &tag,
+                );
             }
             return Ok(Some(json!({ "item": tag, "restored": true })));
         }
@@ -615,6 +665,8 @@ pub(crate) fn route_board_answer(
         let name = dismissed_name(&record, &tag);
         crate::session_chat_dismissed::record(db, &project_id, &session_id, &name);
     }
+    drop(_lock);
+    crate::accounts::usage_warning::note_todo_settled(state, db, &project_id, &session_id, &tag);
     Ok(Some(
         json!({ "item": tag, "answered": words, "settled": true }),
     ))
@@ -658,29 +710,37 @@ pub(crate) fn settle_chat_answers(
     if answers.is_empty() {
         return Ok(false);
     }
-    let _lock = store::write_lock();
-    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
-    let Some(session) = repository.get_session(project_id, session_id)? else {
-        return Ok(false);
-    };
-    let mut record = NeedsYouRecord::of(&session);
-    let now = crate::coordinators::now_iso();
-    let mut settled = false;
-    for (tag, words) in answers {
-        let answer = if !words.is_empty() {
-            words
-        } else if pictures > 0 {
-            "Sent a picture".to_string()
-        } else {
-            "Answered in the chat".to_string()
+    let settled_tags = {
+        let _lock = store::write_lock();
+        let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+        let Some(session) = repository.get_session(project_id, session_id)? else {
+            return Ok(false);
         };
-        settled |= record.settle(&tag, "answered", &answer, &now).is_some();
+        let mut record = NeedsYouRecord::of(&session);
+        let now = crate::coordinators::now_iso();
+        let mut settled_tags = Vec::new();
+        for (tag, words) in answers {
+            let answer = if !words.is_empty() {
+                words
+            } else if pictures > 0 {
+                "Sent a picture".to_string()
+            } else {
+                "Answered in the chat".to_string()
+            };
+            if record.settle(&tag, "answered", &answer, &now).is_some() {
+                settled_tags.push(tag);
+            }
+        }
+        if !settled_tags.is_empty() {
+            store::write(db, project_id, session_id, &record)?;
+            changed(state, db, &repository, project_id, session_id, &record);
+        }
+        settled_tags
+    };
+    for tag in &settled_tags {
+        crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
     }
-    if settled {
-        store::write(db, project_id, session_id, &record)?;
-        changed(state, db, &repository, project_id, session_id, &record);
-    }
-    Ok(settled)
+    Ok(!settled_tags.is_empty())
 }
 
 /// How the agent is told of a to-do marked Not needed ("Q61 \"Sign in\" (marked read)").

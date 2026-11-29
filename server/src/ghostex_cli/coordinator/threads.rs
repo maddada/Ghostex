@@ -937,6 +937,11 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
     )?;
     if parsed.flags.truthy("json") {
         print_json(&result);
+    } else if result.get("queued").and_then(Value::as_bool) == Some(true) {
+        println!(
+            "Queued for the coordinator (it is compacting): {}",
+            agents::text(&result, "note")
+        );
     } else {
         println!(
             "Sent note to coordinator: {}",

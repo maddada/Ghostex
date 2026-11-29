@@ -98,9 +98,35 @@ pub(crate) mod helpers {
     pub(crate) const INDICATOR_MAX_FPS: f32 = 30.0;
 
     /// The demo paints no theme artwork, so Settings never draws its frosted glass over one
-    /// (app/helpers/window_art.rs `window_art_frosted` and `frosted_glass_backdrop`).
+    /// (app/helpers/window_art.rs `window_art_frosted` and `frosted_glass_backdrop`), unless
+    /// `GHOSTEX_NATIVE_MODAL_DEMO_ARTWORK` names an artwork file (a `.webp` from
+    /// components/theme-art): then Settings, GBot Settings and the theme editor take their
+    /// over-artwork palette, and the backdrop is that picture blurred under the app's three fills.
     pub(crate) fn window_art_frosted() -> Option<()> {
-        None
+        demo_frosted_art().map(|_| ())
+    }
+
+    fn demo_frosted_art() -> Option<std::sync::Arc<gpui::RenderImage>> {
+        static ART: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> =
+            std::sync::OnceLock::new();
+        ART.get_or_init(|| {
+            let path = std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_ARTWORK")?;
+            let decoded = image::open(path).ok()?.to_rgba8();
+            let small = image::imageops::resize(
+                &decoded,
+                (decoded.width() / 2).max(1),
+                (decoded.height() / 2).max(1),
+                image::imageops::FilterType::Triangle,
+            );
+            let mut soft = image::imageops::blur(&small, 24.0);
+            for pixel in soft.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            Some(std::sync::Arc::new(gpui::RenderImage::new(vec![
+                image::Frame::new(soft),
+            ])))
+        })
+        .clone()
     }
 
     /// app/helpers/remote/ssh_connection_share.rs: whether a saved computer's last connect asked
@@ -109,11 +135,38 @@ pub(crate) mod helpers {
         std::env::var_os("GHOSTEX_DEMO_SSH_SIGN_IN").is_some()
     }
 
+    /// app/helpers/window_art.rs `frosted_glass_backdrop` over the demo artwork: the picture
+    /// covering the window, its dimming (30%), black smoke in dark mode and the theme tint.
     pub(crate) fn frosted_glass_backdrop(
-        _radii: gpui::Corners<gpui::Pixels>,
-        _light: bool,
+        radii: gpui::Corners<gpui::Pixels>,
+        light: bool,
     ) -> Option<gpui::AnyElement> {
-        None
+        use gpui::Styled as _;
+        let art = demo_frosted_art()?;
+        let base = gpui::Hsla::from(rgb(if light { 0xf7f7f7 } else { 0x0d0d0d }));
+        let smoke = gpui::black().opacity(if light { 0.0 } else { 0.6 });
+        let tint = base.opacity(0.6);
+        Some(
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let whole = gpui::Bounds {
+                        origin: gpui::point(px(0.0), px(0.0)),
+                        size: window.viewport_size(),
+                    };
+                    let placed = gpui::ObjectFit::Cover.get_bounds(whole, art.size(0));
+                    let _ = window.paint_image(bounds, placed, radii, art.clone(), 0, false);
+                    for fill in [base.opacity(0.3), smoke, tint] {
+                        window.paint_quad(gpui::fill(bounds, fill).corner_radii(radii));
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element(),
+        )
     }
 
     /// The app's theme roles (app/helpers/theme_roles.rs): backed by real catalog resolution so

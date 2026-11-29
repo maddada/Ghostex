@@ -71,6 +71,17 @@ fn owned_window_rule_requests() -> [String; 2] {
     ]
 }
 
+/// The request that lets Ghostex's dialogs, menus and floating controls open at the frame Ghostex
+/// gives them, whatever size or position another rule sets.
+///
+/// CDXC:PlatformSupport 2026-11-29 WHY:
+/// User, on Omarchy: the scroll to bottom button "is flickering around the screen when it shows up ... same for the menu for boosts ... and menu for workers etc. they all appear somewhere else those windows then they get moved to the right spot". Omarchy's floating workspaces add a rule for every window that opens on them (`size` min(1100, 64%) x min(760, 68%), `move` to the middle with a cascade; workspace-modes.lua `sync_open_rules`), and Hyprland 0.56 applies static rules to override-redirect XWayland windows too: its log showed the 56px scroll to bottom button and the Boosts menu mapped as 1100x760 windows in the middle of the screen, then moved and shrunk to their place once gpui_linux asked for their frame again (`restore_app_frame`). Hyprland applies rules in the order they were added and an empty `size` or `move` clears the value an earlier rule set (`applyStaticRule` in its WindowRuleApplicator.cpp), so this rule, added after the config's own rules and again after each reload, leaves every Ghostex window but a main window or the board at its own frame from its first frame. Main windows still open where the workspace puts them. Older Hyprland versions (no Lua `eval`) refuse it, and nothing is logged for that.
+fn own_frame_rule_request() -> String {
+    format!(
+        r#"eval hl.window_rule({{ match = {{ {OWNED_WINDOW_MATCH_LUA} }}, size = "", move = "" }})"#
+    )
+}
+
 /// Ghostex's menus, popovers and dropdowns: its own windows that open without a title (the app
 /// modals, onboarding and the like open titled).
 const MENU_WINDOW_MATCH_LUA: &str = r#"class = "^(ghostex)$", initial_title = "^$""#;
@@ -220,6 +231,7 @@ fn apply_rule(directory: &PathBuf) {
     apply_first_accepted(directory, &rule_requests(), "the terminal tag");
     apply_first_accepted(directory, &owned_window_rule_requests(), "the dialog rules");
     apply_first_accepted(directory, &menu_window_rule_requests(), "the menu rule");
+    let _ = send_request(directory, &own_frame_rule_request());
     // Refused where the titlebar plugin is not loaded, which needs no rule.
     for request in titlebar_requests() {
         if send_request(directory, &request).is_ok_and(|answer| answer.trim() == "ok") {
