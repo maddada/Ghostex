@@ -1505,7 +1505,7 @@ where they are while you open, change and close views.
   Links and Side Chat in the chat box), then the place's own rows (Snooze and
   Park in the sidebar; the chat box's folded controls, View and Stop Reading in
   a chat), then Coordinator, Mark Thread Done, Copy and Tag As. **More** holds
-  Sleep, Fork, Full Reload, Switch Account, Delayed Send and Note, then Close
+  Sleep, Fork, Bring Back to Parent, Full Reload, Switch Account, Delayed Send and Note, then Close
   After Done, Handoff / Export, Link to, Branches, Make Coordinator and
   Postpone By, then the place's rarer rows (Move to Group, Sleep Below and
   Close Below in the sidebar; Stash Prompt, Skills, Context window and Options
@@ -1816,15 +1816,21 @@ Fork from here, in the ⋯ menu under one of your messages or under the agent's
 last reply of a turn (a long press on the message on the phone), makes the
 same kind of fork, but its conversation ends at that message: everything after
 it is left out, and the original session carries on untouched. It works for
-Claude Code sessions; other agents fork only the whole conversation. From a
+every agent: Claude Code cuts its own history at that message, and every other
+agent starts a new chat of the same agent in the same folder seeded with the
+recent prompts and replies up to that message, linked in Branches. From a
 terminal: `ghostex fork-session <selector> --message-id <id>`, with the id
 `ghostex read-session-chat <selector> --json` shows for the message.
 A forked chat shows a "Forked from <chat>" line where the fork happened (at the
 top when it was forked before any message); click or tap the chat's name to open
-the chat it came from. Once a conversation has forks, Branches in the chat box's ⋯
-menu lists every session that shares the earlier history, including the thread you
-forked away from, and switches to the one you pick; a stopped branch is resumed
-when you open it.
+the chat it came from. Once a conversation has forks, **Branches** (in the chat
+box's ⋯ menu) lists every session that shares the earlier history, including the
+thread you forked away from, and switches to the one you pick; a stopped branch
+is resumed when you open it. On a forked session, **Bring back to parent** in
+Branches (or **Bring Back to Parent** in the session's **More** menu) sends only
+the fork's new turns back into the parent conversation, waking a stopped parent
+first, and repeats send only turns added since the last Bring back:
+`ghostex bring-back-fork <selector> --json`.
 
 - Sleeping frees RAM; Auto Sleep does it for Terminal-based agent chats after idle minutes
   (Native chats manage themselves, see below). Auto Sleep runs
@@ -2105,10 +2111,20 @@ picked with `ghostex answer-session-chat-prompt`, or from an app version from
 before 2026-11-05, is answered in the terminal.
 **Quote or reply to part of the chat**: select any text in the chat (a reply,
 your own message, tool output or code) and a small bar of buttons shows by
-where you let go: Copy, Add to Chat (puts the text in the chat box as a quote)
-and Reply (opens a small box for your answer, which goes in under the quote).
-The bar goes away when you click elsewhere, scroll or press Escape. The same
-three are in the right-click menu. With Copy on select on (`chatCopyOnSelect`,
+where you let go: Copy, Add to Chat (puts the text in the chat box as a quote
+pill) and Reply (opens a small box for your answer, which goes in after the
+pill). The bar goes away when you click elsewhere, scroll or press Escape. The
+same three are in the right-click menu.
+**Quote pills**: a quote sits in the chat box as one small pill showing its
+first words; point at it to read the whole quote. Drag a pill to move it
+anywhere in the chat box. Double-click it (or right-click it and pick Expand
+text) to turn it into the plain quote, each line starting with "> ", with an
+empty line above and below. Right-click it and pick Go to message to jump to
+the message it came from, which flashes. The agent always gets the plain
+"> " quote. Your sent message shows the quote as the same pill again, with
+the same hover, Go to message and Expand text (on the phone, hold the pill
+for both). A ⋯ menu's Reply on an agent's reply quotes the whole reply the
+same way. With Copy on select on (`chatCopyOnSelect`,
 off by default, Settings > Chat > Power User Flags), the selected text is also copied
 to the clipboard right away, as in the terminal; the chat box is not affected.
 **Send terminal output to the chat** (on the computer): select text in a
@@ -2429,8 +2445,8 @@ Under your own messages and an agent's final reply, a quiet line shows the time
 (hover it for the full date; under your own messages it sits at the bubble's edge).
 Point at the message, its time or that line and a ⋯ button appears beside the
 time. Click ⋯ for the message's actions:
-Copy message, Reply by Annotating, Save to Markdown and Read aloud for
-an agent's final reply; Copy message, Save prompt and Rewind to here for your own
+Copy message, Reply (quotes the whole reply as a quote pill), Reply by
+Annotating, Save to Markdown and Read aloud for an agent's final reply; Copy message, Save prompt and Rewind to here for your own
 messages, plus Edit message, Back to composer and Delete message while one still
 waits for the agent.
 Message IDs: every message you write in a chat gets an ID that counts up in that
@@ -2485,10 +2501,10 @@ it at the bottom of your message: a question's words, choices, whether it is
 answered and the answer; a work item's state, latest line and the thread on it; a
 Live page's file and its open questions. Up to 5 are quoted per message, as with
 messages. Agents read a whole question with `ghostex question show Q12`.
-Select words in the chat and right-click them for Copy, Add to Chat (quotes
-them into the chat box) and Reply, which opens a small box for your answer:
+Select words in the chat and right-click them for Copy, Add to Chat (puts
+them in the chat box as a quote pill) and Reply, which opens a small box for your answer:
 Enter sends the reply right away, as it does in the chat box, and Add to prompt
-(Option+Enter, Alt+Enter on Windows and Linux) adds the quote with your reply under it to
+(Option+Enter, Alt+Enter on Windows and Linux) adds the quote pill with your reply after it to
 the end of the chat box instead. Shift+Enter starts a new line and Escape closes it.
 On the phone there is no hover. Hold a message's words to select them (drag
 the handles to change the selection); the menu that appears offers Copy, Add to
@@ -3828,6 +3844,25 @@ shows up in the same chat on your other devices as a Saved draft pill at the
 start of the pill strip above the chat box (it shortens to Draft, or just its
 icon, when the chat box is narrow). Click (or tap) it to preview the draft, then
 choose Use draft to load it into your input, or Dismiss to keep what you have.
+
+**What Ghostex reads** is the first section of Settings > Accounts (and of
+Accounts on the phone). **Claude and Codex sign-ins** asks whether Ghostex may
+read them: it uses them to show your usage and limits, switch accounts when one
+hits its limit, claim free limit resets, open Claude cloud sessions and use
+ChatGPT for voice (Details lists the files it reads). **Allow** keeps all of
+that. **Don't allow** turns all of that off, along with the account badges on
+sessions and your Codex sign-in on cloud boxes (boxes already running keep the
+copy they have), and hides your Claude and Codex
+accounts (Cursor and Copilot stay); the rest of Ghostex keeps working, and Allow
+on the same row turns them back on. Until you choose, Ghostex reads them as
+before. **Read chats from outside
+Ghostex** (on by default) lets Search by Prompt, Import Sessions (Quick Access >
+Sessions > External), session search and the Last 30 days chart also use the
+chats you had outside Ghostex. Turned off, they use only chats started in
+Ghostex, and chats imported earlier are hidden. Both reach your other computers
+on this version, even with Settings > Sync off, and both keep your choice when you reset all
+settings to defaults. Settings: `agentSignIns`,
+`readChatsOutsideGhostex` (only you can change them, not an agent).
 
 Settings > Accounts saves Claude and Codex logins, and shows the usage of
 Cursor, Copilot and Antigravity accounts. The left side has one **Add account**
@@ -9250,7 +9285,8 @@ with `ghostex settings open --tab experience`.
 ## Appearance and app
 
 Reset all settings to defaults (Settings > About) puts every setting and the app
-icon back to their defaults. It asks first, in a "Reset all settings?" dialog
+icon back to their defaults, except the remote machines you added, the usage analytics
+switch and What Ghostex reads (Settings > Accounts). It asks first, in a "Reset all settings?" dialog
 that needs a second click (from 11.6.0; before, one click reset everything with no
 way back). While a Settings confirmation such as this one, Full permissions? or
 Install Hex? is open, the keys you type stay in it instead of going into the

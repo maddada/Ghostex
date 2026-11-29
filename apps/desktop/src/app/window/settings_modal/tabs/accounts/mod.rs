@@ -10,6 +10,7 @@
 //! (`/api/agentAccounts`) instead of the React page's `fetch` with the injected bootstrap, so it
 //! works without CEF. Only this computer is offered, as the desktop's React page did
 //! (`getAccountsConnections()` had one connection there).
+mod agent_reads;
 mod claude_ai_wait;
 pub(crate) mod client;
 mod cliproxy_guide;
@@ -123,6 +124,8 @@ pub(crate) struct AccountsTab {
     /// The machine whose accounts the page shows (the machine picker's pick); `None` is this
     /// computer. Changing it starts the page over on that machine.
     shown_machine: Option<String>,
+    /// The sign-ins row's Details are open (What Ghostex reads).
+    pub(crate) sign_ins_details: bool,
 }
 
 /// Where the page's machine pick stands.
@@ -236,6 +239,7 @@ impl AccountsTab {
             open_menu: None,
             usage_sign_in: None,
             shown_machine: None,
+            sign_ins_details: false,
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -602,13 +606,14 @@ impl AccountsTab {
 
     /// The pane shown: the chosen one while it still exists, else the top account of the list, else
     /// the first provider's Add account setup.
-    pub(crate) fn effective_pane(&self, data: &data::AccountsState) -> Pane {
+    pub(crate) fn effective_pane(&self, data: &data::AccountsState, providers: &[&str]) -> Pane {
         let exists = |pane: &Pane| match pane {
             Pane::Account(id) => data
                 .accounts()
                 .iter()
                 .any(|account| account.id() == *id && account.registered()),
-            Pane::Rules(_) | Pane::Add(_) | Pane::AddPick | Pane::AddUsage(_) => true,
+            Pane::Rules(provider) | Pane::Add(provider) => providers.contains(provider),
+            Pane::AddPick | Pane::AddUsage(_) => true,
             Pane::AddHub => data.hubs().is_some(),
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
@@ -616,7 +621,7 @@ impl AccountsTab {
         if let Some(pane) = self.pane.clone().filter(exists) {
             return pane;
         }
-        data::PROVIDERS
+        providers
             .iter()
             .find_map(|provider| data.listed(provider).first().map(|account| account.id()))
             .map(Pane::Account)
@@ -686,7 +691,9 @@ impl AccountsTab {
         settings_section(&p, "Screen sharing", None, None, rows).map(IntoElement::into_any_element)
     }
 
-    fn render_accounts_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// `None` when it has no rows (accounts read, nothing to set up): an empty block only left a gap
+    /// above the next section.
+    fn render_accounts_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.store.read(cx).palette();
         let hide = self.hide_emails(cx);
         let (connected, data, error, busy) = {
@@ -786,7 +793,6 @@ impl AccountsTab {
             rows,
         )
         .map(IntoElement::into_any_element)
-        .unwrap_or_else(|| div().into_any_element())
     }
 }
 
@@ -806,8 +812,15 @@ impl Render for AccountsTab {
             )
         };
         let mut blocks: Vec<PageBlock> = Vec::new();
+        // What Ghostex reads comes first; its settings sync to every computer, so it shows whatever
+        // machine the picker shows (CDXC:AgentDataAccess 2026-11-29 in agent_reads.rs).
+        if should_show_section(&search.section(agent_reads::SECTION), None)
+            && let Some(section) = self.render_agent_reads_section(&p, &search, cx)
+        {
+            blocks.push(PageBlock::section(agent_reads::SECTION, section));
+        }
         if !should_show_section(&search.section("accounts"), None) {
-            if searching {
+            if searching && blocks.is_empty() {
                 let store = self.store.clone();
                 let matching: Vec<SettingsTabId> = rail_pages(self.store.read(cx))
                     .into_iter()
@@ -845,10 +858,13 @@ impl Render for AccountsTab {
         ) {
             blocks.push(PageBlock::section("accounts-machine", picker));
         }
-        blocks.push(PageBlock::section(
-            "accounts",
-            self.render_accounts_section(cx),
-        ));
+        // Don't allow on the sign-ins row: Ghostex reads no Claude or Codex account, so their
+        // settings and accounts are left out instead of showing as empty; Cursor and Copilot stay
+        // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
+        let denied = self.sign_ins_denied(cx);
+        if !denied && let Some(section) = self.render_accounts_section(cx) {
+            blocks.push(PageBlock::section("accounts", section));
+        }
         blocks.push(PageBlock::section(
             "accounts-cliproxy",
             self.render_cliproxy_card(&p, cx),

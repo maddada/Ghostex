@@ -17,6 +17,8 @@ pub struct Scanner {
     pub opencode_error: Option<String>,
     /// Set when Empryo's thread index exists but could not be read.
     pub empryo_error: Option<String>,
+    /// The conversations this scan may read (`SessionScope::all` unless set).
+    pub scope: SessionScope,
 }
 
 impl Scanner {
@@ -58,6 +60,10 @@ impl Scanner {
         self.scan_droid();
         self.scan_omp();
         self.scan_zcode();
+        if !self.scope.is_all() {
+            let scope = self.scope.clone();
+            self.records.retain(|record| scope.allows(&record.session));
+        }
         self.dedup();
     }
 

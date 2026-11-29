@@ -150,8 +150,12 @@ pub(crate) fn dispatch(
     } else {
         true
     };
-    let usage_history = (operation == "titlebar" && titlebar_has_accounts)
-        .then(|| state.accounts.history.snapshot());
+    let usage_history = (operation == "titlebar" && titlebar_has_accounts).then(|| {
+        state
+            .accounts
+            .history
+            .snapshot(crate::agent_data_access::session_scope(&state.paths))
+    });
     // CDXC:AgentProviders 2026-09-07 WHY:
     // A manual switch already has a selected saved login and validates its identity locally in launch::command. Polling both providers' usage first could delay the restart by an unrelated network timeout.
     // CDXC:AgentProviders 2026-09-09 WHY:
@@ -282,6 +286,14 @@ pub(crate) fn dispatch(
         }
         // CDXC:AgentProviders 2026-09-08 DECISION: Settings can exchange two account slots through cswap or xswap. Defaults and session bindings follow account identity, and cached launch plans must be regenerated for the new slot.
         "swapSlots" => {
+            // Swapping runs Claude Swap or Codex Swap on the saved sign-ins (CDXC:AgentDataAccess
+            // 2026-11-29 in agent_data_access.rs).
+            if !crate::agent_data_access::sign_ins_allowed() {
+                return Err(DomainStateError {
+                    code: "forbidden",
+                    message: crate::agent_data_access::SIGN_INS_NOT_ALLOWED.to_string(),
+                });
+            }
             let first = registry
                 .accounts
                 .iter()
@@ -831,7 +843,10 @@ pub(crate) fn dispatch(
         }
     }
     if usage_history.is_some() {
-        value["usageHistory"] = state.accounts.history.snapshot();
+        value["usageHistory"] = state
+            .accounts
+            .history
+            .snapshot(crate::agent_data_access::session_scope(&state.paths));
         value["accountCounts"] = json!({
             "claude": registry.accounts.iter().filter(|a| a.provider == Provider::Claude).count(),
             "codex": registry.accounts.iter().filter(|a| a.provider == Provider::Codex).count(),
@@ -1262,7 +1277,9 @@ fn state_value(
     } else {
         session_account_counts(repository)?
     };
-    let include_claude_connectors = !titlebar && operation != Some("session");
+    // Don't allow: no account is read, so `.claude.json` isn't either (the rows are cleared below).
+    let sign_ins_allowed = crate::agent_data_access::sign_ins_allowed();
+    let include_claude_connectors = sign_ins_allowed && !titlebar && operation != Some("session");
     let mut rows = Vec::new();
     for found in &snapshot.accounts {
         let id = account_id(found);
@@ -1306,6 +1323,12 @@ fn state_value(
             }
             rows.push(row);
         }
+    }
+    // Don't allow on Settings › Accounts: no account or meter shows anywhere (the sidebar, the chat's
+    // Accounts & limits, the phone), since none could be read (CDXC:AgentDataAccess 2026-11-29 in
+    // agent_data_access.rs).
+    if !sign_ins_allowed {
+        rows.clear();
     }
     // The saved logins the user hasn't turned off and that are signed in, shown in the sidebar or
     // not: a CLIProxyAPI hub account that is one of them gets no meter of its own (hub/sidebar.rs).

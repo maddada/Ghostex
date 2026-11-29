@@ -215,7 +215,9 @@ pub fn landed(
     }
     let done = hold.waiting == 0;
     // The echo shows what the agent will record (`draw_at_enter` in send.rs).
-    let text = crate::composer::review_comments::expand_held_pills(&submission.text);
+    let text = crate::composer::quote_pills::expand_quote_pills(
+        &crate::composer::review_comments::expand_held_pills(&submission.text),
+    );
     let pending_id = submission.pending_id.clone();
     if done {
         submission.attaching = None;

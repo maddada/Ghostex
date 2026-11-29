@@ -53,6 +53,8 @@ pub enum ChatRpcMethod {
     /// Copy Report's text about this session's terminal (`/api/readSessionChatReport`).
     ReadSessionChatReport,
     SessionForkBranches,
+    /// Sends a fork's new turns back into its parent conversation (`/api/bringBackFork`).
+    BringBackFork,
     SwitchDraftAgent,
     /// Where a draft will run (`/api/draftRunLocation`), read and changed by the Run on row.
     DraftRunLocation,
@@ -157,6 +159,7 @@ impl ChatRpcMethod {
             Self::ReadSessionTerminalTail => "readSessionTerminalTail",
             Self::ReadSessionChatReport => "readSessionChatReport",
             Self::SessionForkBranches => "sessionForkBranches",
+            Self::BringBackFork => "bringBackFork",
             Self::SwitchDraftAgent => "switchDraftAgent",
             Self::DraftRunLocation => "draftRunLocation",
             Self::DraftWorktree => "draftWorktree",
@@ -227,6 +230,7 @@ impl ChatRpcMethod {
             "readSessionTerminalTail" => Self::ReadSessionTerminalTail,
             "readSessionChatReport" => Self::ReadSessionChatReport,
             "sessionForkBranches" => Self::SessionForkBranches,
+            "bringBackFork" => Self::BringBackFork,
             "switchDraftAgent" => Self::SwitchDraftAgent,
             "draftRunLocation" => Self::DraftRunLocation,
             "draftWorktree" => Self::DraftWorktree,

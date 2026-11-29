@@ -12,7 +12,13 @@ static SNAPSHOT: RwLock<Snapshot> = RwLock::new(Snapshot {
     errors: BTreeMap::new(),
     fetched_at: None,
 });
+/// The accounts last read. Empty while Don't allow is chosen, so a reading taken before the choice
+/// shows nowhere and nothing claims a reset or switches on it (CDXC:AgentDataAccess 2026-11-29 in
+/// agent_data_access.rs).
 pub(crate) fn current_snapshot() -> Snapshot {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return Snapshot::default();
+    }
     SNAPSHOT.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 /// Makes the next accounts read discover again, for callers without an `AccountRuntime`.
@@ -76,7 +82,13 @@ impl AccountRuntime {
     fn discover_all(&self, home: &Path) -> Snapshot {
         let started = Instant::now();
         let mut next = Snapshot::default();
+        // Don't allow on Settings › Accounts: no account is read, so nothing shows usage, claims a
+        // reset or switches on it (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
+        let allowed = crate::agent_data_access::sign_ins_allowed();
         std::thread::scope(|scope| {
+            if !allowed {
+                return;
+            }
             let tasks: Vec<_> = [Provider::Claude, Provider::Codex]
                 .into_iter()
                 .map(|provider| {

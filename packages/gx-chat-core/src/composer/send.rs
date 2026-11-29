@@ -292,11 +292,11 @@ fn draw_at_enter(state: &mut ChatState, context: &ChatContext, submission: &mut 
         return;
     }
     let body = match submission.mode {
-        // gxserver turns each review comment and terminal pill into its block before the agent
+        // gxserver turns each review comment, terminal and quote pill into its block before the agent
         // reads it, so the echo draws the block the transcript will record; drawn with the pill,
         // the echo never matched that row and stayed as a second bubble.
-        SubmissionMode::Send => Some(crate::composer::review_comments::expand_held_pills(
-            &submission.text,
+        SubmissionMode::Send => Some(crate::composer::quote_pills::expand_quote_pills(
+            &crate::composer::review_comments::expand_held_pills(&submission.text),
         )),
         SubmissionMode::Compact => Some("/compact".to_string()),
         // The queued row is drawn from the submission itself (`composer::document::queue`).
@@ -590,10 +590,12 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
                 ),
             };
             if !submission.drawn {
-                // gxserver turns each review comment and terminal pill into its block before the agent reads
+                // gxserver turns each review comment, terminal and quote pill into its block before the agent reads
                 // it (send_session_chat_message_with_draft), so the echo shows the same text the
                 // transcript will record.
-                let echoed = crate::composer::review_comments::expand_held_pills(&body);
+                let echoed = crate::composer::quote_pills::expand_quote_pills(
+                    &crate::composer::review_comments::expand_held_pills(&body),
+                );
                 let drawn = draw_agent_send(state, context, &echoed, &images);
                 adopt_send(state, drawn);
             }

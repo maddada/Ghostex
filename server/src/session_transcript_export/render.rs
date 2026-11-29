@@ -84,6 +84,10 @@ impl RenderedParts {
         self.turns.len()
     }
 
+    pub(super) fn prompts(&self) -> &[String] {
+        &self.prompts
+    }
+
     fn earlier_block(&self, kept: usize) -> String {
         let left_out = self.turns.len() - kept;
         if left_out == 0 {
@@ -240,6 +244,54 @@ pub(super) fn render_parts(
         turns,
         prompts,
     }
+}
+
+/// Extracts `(user_prompt, final_agent_reply)` pairs for every turn in `transcript` after
+/// `selection.skip_turns`, respecting `selection.last_turns`. Used by fork Bring back so the
+/// inline summary shares the exact same turn boundaries as the markdown handover export.
+pub(super) fn extract_turn_pairs(
+    transcript: &ParsedTranscript,
+    selection: &SessionTranscriptExportSelection,
+) -> Vec<(String, Option<String>)> {
+    let starts: Vec<usize> = transcript
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.section == TranscriptExportSection::UserMessage)
+        .map(|(index, _)| index)
+        .collect();
+    let total = starts.len();
+    let start_from_skip = selection.skip_turns.min(total);
+    let available = total - start_from_skip;
+    let kept = selection
+        .last_turns
+        .map_or(available, |turns| turns.min(available));
+    let begin = total - kept;
+    starts[begin..]
+        .iter()
+        .enumerate()
+        .map(|(offset, start)| {
+            let index = begin + offset;
+            let end = starts
+                .get(index + 1)
+                .copied()
+                .unwrap_or(transcript.entries.len());
+            let slice = &transcript.entries[*start..end];
+            let prompt = slice
+                .first()
+                .map(|entry| entry.text.trim().to_string())
+                .unwrap_or_default();
+            let reply = slice
+                .iter()
+                .rev()
+                .find(|entry| {
+                    entry.section == TranscriptExportSection::AgentMessage
+                        && !entry.text.trim().is_empty()
+                })
+                .map(|entry| entry.text.trim().to_string());
+            (prompt, reply)
+        })
+        .collect()
 }
 
 fn earlier_prompt_line(text: &str) -> String {

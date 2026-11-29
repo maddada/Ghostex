@@ -260,6 +260,8 @@ default, which is what a promoted draft goes back to showing.
 pub(crate) fn draft_display_title(content: &str) -> Option<String> {
     // A Boost pill is how the message is answered, not what it is about (server/src/boosts.rs).
     let content = ghostex_gx_chat_core::extras::boosts::without_boost_links(content);
+    // A quote pill is what the message answers; its link would show as raw text.
+    let content = ghostex_gx_chat_core::composer::quote_pills::without_quote_pills(&content);
     let line = content
         .lines()
         .map(str::trim)

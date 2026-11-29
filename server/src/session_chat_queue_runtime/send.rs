@@ -830,6 +830,9 @@ async fn send_session_chat_message_locked(
     }
     // CDXC:Changes 2026-10-25 WHY: a Changes view review comment, or terminal output added from a terminal (CDXC:SessionChat 2026-11-29 in gx-chat-core terminal_snippets.rs), sits in the chat box as a pill; the agent reads it as the full block (file, comment, lines as a diff; the terminal text fenced). It is expanded here, after the draft check, because gxserver sends only the exact text of the saved draft revision (the pills), and here every send and queued prompt passes on its way to the agent.
     let expanded = ghostex_gx_chat_core::composer::review_comments::expand_held_pills(text);
+    // A quote pill reaches the agent as the plain `> ` quote it stands for (CDXC:SessionChat
+    // 2026-11-28 in gx-chat-core composer/quote_pills.rs).
+    let expanded = ghostex_gx_chat_core::composer::quote_pills::expand_quote_pills(&expanded);
     // A message that points at earlier ones (`[M12](message:M12)`, `#M12`, `G9jt7.M12`) carries
     // the start of each, quoted at its bottom (CDXC:SessionChat 2026-11-20 in
     // chat_message_numbers.rs). Never under a slash or shell command, which the agent runs, and

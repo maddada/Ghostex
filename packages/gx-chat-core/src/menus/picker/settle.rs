@@ -148,6 +148,8 @@ pub fn settle(
         } => {
             if let Some(round) = settle_outbox_answer(state, context, *request_id, outcome) {
                 effects.extend(round);
+            } else if let Some(toast) = settle_fork_bring_back(state, *request_id, outcome) {
+                effects.push(toast);
             } else if !crate::menus::picker::refresh::settle_rpc(state, *request_id) {
                 settle_fork_branches(state, *request_id, outcome);
             }
@@ -240,6 +242,33 @@ fn settle_fork_branches(state: &mut ChatState, request_id: u64, outcome: &RpcOut
     state.pickers.fork_branches.branches = branches;
     // `this.republish()`: unconditional, even for a family of one that draws no strip.
     state.core.request_publish();
+}
+
+/// Settles `/api/bringBackFork` triggered from the Branches menu (Q5394): reports success or
+/// failure with a toast matching side chat Bring back.
+fn settle_fork_bring_back(
+    state: &mut ChatState,
+    request_id: u64,
+    outcome: &RpcOutcome,
+) -> Option<Effect> {
+    if state.pickers.fork_branches.bring_back_request_id != Some(request_id) {
+        return None;
+    }
+    state.pickers.fork_branches.bring_back_request_id = None;
+    Some(match outcome {
+        RpcOutcome::Ok { .. } => Effect::Toast {
+            level: "info".to_string(),
+            message: "Brought back to the parent session.".to_string(),
+        },
+        RpcOutcome::Err { message, .. } => Effect::Toast {
+            level: "error".to_string(),
+            message: if message.trim().is_empty() {
+                "Could not bring back to the parent session.".to_string()
+            } else {
+                message.clone()
+            },
+        },
+    })
 }
 
 /// Puts a model and effort choice into the durable outbox, unless it would change nothing: the

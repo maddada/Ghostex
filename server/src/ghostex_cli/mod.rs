@@ -468,6 +468,7 @@ fn is_known_command(name: &str) -> bool {
         "close-session",
         "restart-session",
         "fork-session",
+        "bring-back-fork",
         "reload-session",
         "rename-session",
         "request-session-rename",
@@ -1040,6 +1041,12 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "move-session-to-project" => run_bridge_action(
             "moveSessionToProject",
             Parser::MoveSessionToProject,
+            fail_on_not_ok,
+            args,
+        ),
+        "bring-back-fork" => run_bridge_action(
+            "bringBackFork",
+            Parser::SessionSelector,
             fail_on_not_ok,
             args,
         ),

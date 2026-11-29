@@ -80,6 +80,14 @@ fn json_command_env(
     args: &[&str],
     envs: &[(&str, &Path)],
 ) -> Result<Value, String> {
+    // Don't allow on Settings › Accounts: no `cswap list` / `xswap list`, which read every saved
+    // login, runs anywhere (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
+    if matches!(name, "cswap" | "xswap")
+        && args.first() == Some(&"list")
+        && !crate::agent_data_access::sign_ins_allowed()
+    {
+        return Err(crate::agent_data_access::SIGN_INS_NOT_ALLOWED.to_string());
+    }
     let binary = executable(home, name)
         .ok_or_else(|| format!("Install {} in Settings > Accounts first.", tool_label(name)))?;
     let mut command = crate::platform::process::background_command(binary);
@@ -538,6 +546,9 @@ pub(crate) fn codex_request<B>(
     method: impl FnOnce(&ureq::Agent, String) -> ureq::RequestBuilder<B>,
     path: &str,
 ) -> Result<ureq::RequestBuilder<B>, String> {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return Err(crate::agent_data_access::SIGN_INS_NOT_ALLOWED.into());
+    }
     let home = PathBuf::from(text(row, "home"));
     if !home.is_absolute() {
         return Err("The saved login's folder can't be found. Reconnect this account.".into());

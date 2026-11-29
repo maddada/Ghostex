@@ -163,6 +163,11 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "sleepFocusedSession",
     ),
     keyed(row("fork", "Fork", "git-fork"), "forkSession"),
+    row(
+        "bringBackToParent",
+        "Bring Back to Parent",
+        "arrow-back-up",
+    ),
     keyed(row("fullReload", "Full Reload", "refresh"), "reloadSession"),
     row("switchAccount", "Switch Account", "switch-horizontal"),
     keyed(
@@ -308,6 +313,7 @@ const SHARED_ROWS: &[&str] = &["coordinator", "markThreadDone", "copy", "tagAs"]
 const SHARED_MORE: &[&str] = &[
     "sleep",
     "fork",
+    "bringBackToParent",
     "fullReload",
     "switchAccount",
     "delayedSend",

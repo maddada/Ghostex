@@ -71,6 +71,8 @@ pub enum ReferenceKind {
     QuestionRef,
     /// A Live page pointed at, `[<title>](page:<id>)` (`transcript/item_references.rs`).
     PageRef,
+    /// Words quoted from a message, `[first words](ghostex-quote:…)` (`quote_pills.rs`).
+    Quote,
     /// Text added from a terminal, `[Terminal, 18 lines](ghostex-terminal:…)`
     /// (`terminal_snippets.rs`).
     Terminal,
@@ -94,6 +96,7 @@ impl ReferenceKind {
             Self::Boost => "boost",
             Self::QuestionRef => "questionRef",
             Self::PageRef => "pageRef",
+            Self::Quote => "quote",
             Self::Terminal => "terminal",
         }
     }
@@ -332,6 +335,7 @@ pub fn reference_path_label(label: &str, path: &str, kind: ReferenceKind) -> Opt
             | ReferenceKind::Url
             | ReferenceKind::SideChat
             | ReferenceKind::Comment
+            | ReferenceKind::Quote
             | ReferenceKind::Terminal
             | ReferenceKind::Session
     ) {
@@ -503,6 +507,9 @@ pub fn reference_kind(label: &str, path: &str) -> ReferenceKind {
     }
     if crate::composer::terminal_snippets::is_terminal_snippet_href(path) {
         return ReferenceKind::Terminal;
+    }
+    if crate::composer::quote_pills::is_quote_href(path) {
+        return ReferenceKind::Quote;
     }
     let explicit = explicit_reference_kind(crate::transcript::jsstr::js_trim(label));
     if let Some(kind) = explicit {
@@ -848,6 +855,18 @@ pub fn composer_references(text: &str) -> Vec<ComposerReference> {
                 end: indexed.offset(destination.end),
                 identity: format!("answer:{}", destination.path.trim()),
                 kind: ReferenceKind::Answer,
+                label,
+                path: destination.path.trim().to_string(),
+                start: indexed.offset(start),
+            });
+            continue;
+        }
+        // Words quoted from a message: their start in a pill (`quote_pills.rs`).
+        if crate::composer::quote_pills::is_quote_href(&destination.path) {
+            references.push(ComposerReference {
+                end: indexed.offset(destination.end),
+                identity: format!("quote:{}", destination.path.trim()),
+                kind: ReferenceKind::Quote,
                 label,
                 path: destination.path.trim().to_string(),
                 start: indexed.offset(start),

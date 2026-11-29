@@ -222,7 +222,7 @@ impl TranscriptBuilder {
         }
     }
 
-    fn finish(self) -> ParsedTranscript {
+    pub(super) fn finish(self) -> ParsedTranscript {
         ParsedTranscript {
             entries: self.entries,
             meta: self.meta,

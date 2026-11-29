@@ -111,10 +111,11 @@ fn normalize_line_endings(text: &str) -> String {
     out
 }
 
-/// What Add to Chat appends: the selection quoted, then a blank line before the caret.
+/// The selection quoted, then a blank line before the caret: what a quote pill expands to in
+/// the chat box, and what Add to Chat appended before quote pills (`quote_pills.rs`).
 ///
 /// CDXC:SessionChat 2026-09-22 DECISION:
-/// User: Add to Chat adds one more newline between the quoted message and my text so Markdown renders correctly. This supersedes the 2026-09-07 single-newline decision (`sessionChatTranscriptQuote` in `transcript-menu.ts` carries the same one).
+/// User: Add to Chat adds one more newline between the quoted message and my text so Markdown renders correctly. This supersedes the 2026-09-07 single-newline decision (`sessionChatTranscriptQuote` in `transcript-menu.ts` carries the same one). Since 2026-11-28 Add to Chat and Reply add a quote pill instead (CDXC:SessionChat 2026-11-28 in quote_pills.rs), which expands to this.
 pub fn transcript_quote(selection: &str) -> String {
     format!("{}\n\n", markdown_quote(selection))
 }
@@ -145,6 +146,7 @@ pub fn transcript_menu_rows(
     href: Option<&str>,
     selection: &str,
     question_active: bool,
+    quote_pills: bool,
 ) -> Vec<ReferenceMenuRow> {
     // `input.href ? … : []` treats an empty string as no href, the way a falsy value does.
     let references = match href {
@@ -159,12 +161,15 @@ pub fn transcript_menu_rows(
                 TranscriptMenuItemId::Copy => {
                     ordered! { "text": selection, "type": "copyText" }
                 }
+                // Both put the selection in the chat box as a quote pill when gxserver expands
+                // them (`quote_pills.rs`); the chat links it to the message it came from as it
+                // lands there.
                 TranscriptMenuItemId::AddToChat => ordered! {
-                    "text": transcript_quote(selection),
+                    "text": crate::composer::quote_pills::quote_draft_text(selection, None, quote_pills),
                     "type": "appendToDraft",
                 },
                 TranscriptMenuItemId::Reply => ordered! {
-                    "quote": transcript_quote(selection),
+                    "quote": crate::composer::quote_pills::quote_draft_text(selection, None, quote_pills),
                     "type": "replyToSelection",
                 },
                 TranscriptMenuItemId::SaveAsBoost => ordered! {

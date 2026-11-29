@@ -1052,6 +1052,18 @@ impl Places<'_, '_> {
                 false,
                 MenuCommand::command(message::fork_session(id)),
             )],
+            "bringBackToParent"
+                if row.forked_from_session_id.is_some()
+                    && !row.is_draft
+                    && !in_box
+                    && !group.is_stale =>
+            {
+                vec![layout_row(
+                    "bringBackToParent",
+                    false,
+                    MenuCommand::command(message::bring_back_fork(id)),
+                )]
+            }
             "fullReload" if caps.can_full_reload_session => vec![layout_row(
                 "fullReload",
                 false,

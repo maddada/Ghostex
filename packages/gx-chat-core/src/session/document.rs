@@ -43,6 +43,7 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     into.session_agent_id = tri_string(session.session_agent_id.clone());
     into.screen_probed = session.screen_probed;
     into.non_cli_mode = session.non_cli_mode;
+    into.quote_pills = session.quote_pills;
     into.cloud_box_asleep = session.cloud_box_asleep;
     into.computer_notice = crate::session::computer::notice(state, context);
     into.issue_link_base = session.issue_link_base.clone();

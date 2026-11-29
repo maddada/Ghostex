@@ -1,6 +1,7 @@
 pub(crate) mod accounts;
 pub mod acp;
 pub(crate) mod agent_cli;
+pub(crate) mod agent_data_access;
 pub mod agent_folder_trust;
 pub mod agent_hooks;
 pub mod agent_message_deliveries;
@@ -73,6 +74,7 @@ pub mod git_ship_workflow;
 pub mod global_project_defaults;
 pub(crate) mod grokbot;
 pub(crate) mod headless_settings;
+pub(crate) mod held_settings;
 pub(crate) mod hermes_gateway;
 pub(crate) mod hookless_activity;
 pub(crate) mod http_agent;
