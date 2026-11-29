@@ -109,7 +109,7 @@ fn all_definitions() -> Value {
         {
             "type": "function",
             "name": "answer_prompt",
-            "description": "Answer the question or permission prompt a session is waiting on, using option numbers from get_pending_prompt. For a permission prompt, pick the approve or deny option the user chose. For the open questions in its chat (questionForms from get_pending_prompt), give one answers entry per question with its ref and the pick in options as option numbers (\"answer Q335 with the first option\" is {\"question\": \"Q335\", \"options\": [1]}) or in choice as its label, letter or \"recommended\" ({\"question\": \"Q335\", \"choice\": \"recommended\"}); to skip one on purpose give {\"question\": \"Q335\", \"skip\": true}. Every form or page you answer is sent at once, its questions you leave out as skipped, and the forms you do not touch stay open. An entry with no usable pick is refused with its valid options and nothing is sent. The result's recorded says exactly what was sent (\"Q335: Add both as proposed\"): tell the user that.",
+            "description": "Answer the question or permission prompt a session is waiting on, using option numbers from get_pending_prompt. For a permission prompt, pick the approve or deny option the user chose. If the approval changed since you read it out, nothing is answered: call get_pending_prompt, tell the user plainly that it changed, and read out the new one before answering. For the open questions in its chat (questionForms from get_pending_prompt), give one answers entry per question with its ref and the pick in options as option numbers (\"answer Q335 with the first option\" is {\"question\": \"Q335\", \"options\": [1]}) or in choice as its label, letter or \"recommended\" ({\"question\": \"Q335\", \"choice\": \"recommended\"}); to skip one on purpose give {\"question\": \"Q335\", \"skip\": true}. Every form or page you answer is sent at once, its questions you leave out as skipped, and the forms you do not touch stay open. An entry with no usable pick is refused with its valid options and nothing is sent. The result's recorded says exactly what was sent (\"Q335: Add both as proposed\"): tell the user that.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -349,6 +349,9 @@ pub(super) struct ToolMemory {
     /// The OMP row selection `get_pending_prompt` read out per session and nobody has answered yet
     /// (`answer_prompt` binds its pick to it).
     omp_reads: std::sync::Mutex<std::collections::HashMap<String, OmpReadOut>>,
+    /// The approval `get_pending_prompt` (or a focused briefing) last read out per session
+    /// (`answer_prompt` binds its Allow or Deny to it so a late answer never hits the next one).
+    approval_reads: std::sync::Mutex<std::collections::HashMap<String, ShownApproval>>,
 }
 
 impl ToolMemory {
@@ -451,6 +454,26 @@ impl ToolMemory {
             .ok()
             .and_then(|mut reads| reads.remove(&session.reference()))
     }
+
+    fn note_approval_read(&self, session: &SessionInfo, shown: ShownApproval) {
+        if let Ok(mut reads) = self.approval_reads.lock() {
+            reads.insert(session.reference(), shown);
+        }
+    }
+
+    fn remembered_approval(&self, session: &SessionInfo) -> Option<ShownApproval> {
+        self.approval_reads
+            .lock()
+            .ok()?
+            .get(&session.reference())
+            .cloned()
+    }
+
+    fn clear_approval_read(&self, session: &SessionInfo) {
+        if let Ok(mut reads) = self.approval_reads.lock() {
+            reads.remove(&session.reference());
+        }
+    }
 }
 
 /// What `get_pending_prompt` last read out of an OMP session's row selection.
@@ -460,6 +483,43 @@ enum OmpReadOut {
     Notice(String),
     /// Two different selections were read out and neither was answered.
     Ambiguous,
+}
+
+/// Which approval `get_pending_prompt` (or a focused briefing) read out for a session, so
+/// `answer_prompt` sends its identity with Allow or Deny and refuses if another prompt replaced it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ShownApproval {
+    /// A stored hook, Native or OpenCode approval (`chat["prompt"]` with `kind: "approval"`).
+    Hook {
+        tool: String,
+        summary: Option<String>,
+        tool_use_id: Option<String>,
+    },
+    /// A non-OMP terminal notice answered by `terminalChoice` or a `sendKeys` action.
+    Notice { detected_at: String },
+}
+
+impl ShownApproval {
+    fn apply(&self, answer: &mut Map<String, Value>) {
+        match self {
+            ShownApproval::Hook {
+                tool,
+                summary,
+                tool_use_id,
+            } => {
+                answer.insert("promptTool".to_string(), json!(tool));
+                if let Some(summary) = summary {
+                    answer.insert("promptSummary".to_string(), json!(summary));
+                }
+                if let Some(tool_use_id) = tool_use_id {
+                    answer.insert("toolUseId".to_string(), json!(tool_use_id));
+                }
+            }
+            ShownApproval::Notice { detected_at } => {
+                answer.insert("noticeDetectedAt".to_string(), json!(detected_at));
+            }
+        }
+    }
 }
 
 pub(super) async fn run(
@@ -1069,6 +1129,7 @@ enum PendingPrompt {
         title: String,
         detail: Option<String>,
         options: Vec<PromptOption>,
+        shown: Option<ShownApproval>,
     },
     /// OMP's tool approval the chat leaves to the terminal: nothing here answers it.
     InTerminal {
@@ -1165,25 +1226,46 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
                 .collect();
         }
         if !options.is_empty() {
+            let shown = if dialog_id.is_some() {
+                None
+            } else {
+                notice
+                    .get("detectedAt")
+                    .and_then(Value::as_str)
+                    .filter(|detected_at| !detected_at.is_empty())
+                    .map(|detected_at| ShownApproval::Notice {
+                        detected_at: detected_at.to_string(),
+                    })
+            };
             return PendingPrompt::Choice {
                 title,
                 detail,
                 options,
+                shown,
             };
         }
     }
     if let Some(prompt) = prompt {
         if prompt.get("kind").and_then(Value::as_str) == Some("approval") {
-            let tool = prompt
-                .get("tool")
+            let raw_tool = prompt.get("tool").and_then(Value::as_str);
+            let tool = raw_tool.unwrap_or("a tool");
+            let summary = prompt
+                .get("summary")
                 .and_then(Value::as_str)
-                .unwrap_or("a tool");
+                .map(str::to_string);
+            let tool_use_id = prompt
+                .get("toolUseId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string);
+            let shown = raw_tool.map(|tool| ShownApproval::Hook {
+                tool: tool.to_string(),
+                summary: summary.clone(),
+                tool_use_id,
+            });
             return PendingPrompt::Choice {
                 title: format!("Permission to use {tool}"),
-                detail: prompt
-                    .get("summary")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
+                detail: summary,
                 options: vec![
                     PromptOption {
                         label: "Allow".to_string(),
@@ -1194,6 +1276,7 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
                         answer: json!({"kind": "approval", "approvalSend": ""}),
                     },
                 ],
+                shown,
             };
         }
     }
@@ -1208,6 +1291,24 @@ fn short(text: &str, max: usize) -> String {
     }
 }
 
+/// Remembers the approval `chat` is currently showing so `answer_prompt` binds its Allow or Deny
+/// to that exact approval instead of whatever is showing when the user's answer arrives.
+fn note_pending_read(memory: &ToolMemory, session: &SessionInfo, chat: &Value, record_omp: bool) {
+    if let Some(detected_at) = omp_row_selection(session, chat) {
+        if record_omp {
+            memory.note_omp_read(session, &detected_at);
+        }
+        memory.clear_approval_read(session);
+        return;
+    }
+    match pending_prompt(chat) {
+        PendingPrompt::Choice {
+            shown: Some(shown), ..
+        } => memory.note_approval_read(session, shown),
+        _ => memory.clear_approval_read(session),
+    }
+}
+
 async fn get_pending_prompt(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -1215,9 +1316,7 @@ async fn get_pending_prompt(
 ) -> Result<Value, String> {
     let session = resolve_session(state, memory, args, Purpose::Read).await?;
     let chat = read_chat(state, &session, 20).await?;
-    if let Some(detected_at) = omp_row_selection(&session, &chat) {
-        memory.note_omp_read(&session, &detected_at);
-    }
+    note_pending_read(memory, &session, &chat, true);
     Ok(pending_view(state, &session, &chat).await)
 }
 
@@ -1285,6 +1384,7 @@ async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value
             title,
             detail,
             options,
+            ..
         } => json!({
             "ok": true,
             "session": session.to_tool_value(),
@@ -1314,7 +1414,11 @@ async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value
 /// What a focused call's briefing says about its session (`focus::briefing_message`): its state
 /// and what it waits on, its last messages, its open questions and approvals, an unsent draft, and
 /// an orchestrator's threads. A part that can't be read is left out.
-pub(super) async fn briefing(state: &Arc<AppState>, scope: &FocusScope) -> Value {
+pub(super) async fn briefing(
+    state: &Arc<AppState>,
+    memory: &ToolMemory,
+    scope: &FocusScope,
+) -> Value {
     let all = sessions::list_sessions_async(state)
         .await
         .unwrap_or_default();
@@ -1332,6 +1436,7 @@ pub(super) async fn briefing(state: &Arc<AppState>, scope: &FocusScope) -> Value
             .and_then(Value::as_bool)
             .unwrap_or(false));
         facts["messages"] = json!(spoken_messages(&chat, READ_DEFAULT, chrono::Local::now()));
+        note_pending_read(memory, session, &chat, false);
         let pending = pending_view(state, session, &chat).await;
         if pending.get("kind").and_then(Value::as_str) != Some("none") {
             let mut pending = pending;
@@ -1376,6 +1481,13 @@ fn option_numbers(value: Option<&Value>) -> Vec<usize> {
         .collect()
 }
 
+fn is_prompt_changed_error(error: &str) -> bool {
+    error == crate::session_chat_send::prompt_changed().message
+        || error.contains("prompt changed")
+        || error.contains("question has changed")
+        || error.contains("changed before your answer arrived")
+}
+
 async fn answer_prompt(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -1395,10 +1507,30 @@ async fn answer_prompt(
     question, also one the answer names by ref, a dialog, another approval), or two different
     selections read out, is refused with nothing typed, and the model reads out anew. An OMP
     selection the model answers without having read it out is left to the terminal.
+
+    CDXC:VoiceMode 2026-11-29 WHY:
+    Every approval the voice agent reads out (`get_pending_prompt` or a focused briefing) is
+    remembered in `ToolMemory` (hook tool, summary and `toolUseId`, or notice `detectedAt`), never
+    copied from a fresh read at answer time (#806). `answer_prompt` checks that the same approval
+    is still showing, sends its remembered identity fields on both Allow and Deny so gxserver
+    refuses a sub-millisecond race too (`verify_answer_targets_shown_prompt`), and clears the
+    remembered approval on mismatch so a retry cannot answer the new one without reading it out.
     */
     let read_out_anew = || {
         format!(
             "Nothing was answered: what \"{}\" asks now is not the OMP approval you read out. Call get_pending_prompt again and read its options out to the user before answering.",
+            session.title
+        )
+    };
+    let approval_changed = || {
+        format!(
+            "Nothing was answered: the approval in \"{}\" changed before your answer arrived. Call get_pending_prompt now to read what it asks, tell the user plainly that the approval changed, and read out the new one before answering.",
+            session.title
+        )
+    };
+    let approval_gone = || {
+        format!(
+            "Nothing was answered: the approval you read out in \"{}\" is no longer waiting. Tell the user plainly that the approval is already gone.",
             session.title
         )
     };
@@ -1415,13 +1547,17 @@ async fn answer_prompt(
     let omp_notice = match (memory.take_omp_read(&session), shown) {
         (None, None) => None,
         (None, Some(_)) => {
+            memory.clear_approval_read(&session);
             return Err(format!(
                 "Nothing was answered: Ghostex can only answer OMP's approval in \"{}\" for the options you read out. Call get_pending_prompt and read them out first, or the user answers it in the terminal.",
                 session.title
-            ))
+            ));
         }
         (Some(OmpReadOut::Notice(read)), Some(shown)) if read == shown => Some(read),
-        (Some(_), _) => return Err(read_out_anew()),
+        (Some(_), _) => {
+            memory.clear_approval_read(&session);
+            return Err(read_out_anew());
+        }
     };
     let single_option = args
         .get("option")
@@ -1429,7 +1565,36 @@ async fn answer_prompt(
         .filter(|n| *n >= 1)
         .map(|n| n as usize - 1);
     let free_text = arg_text(args, "text");
-    let (answer, said) = match pending_prompt(&chat) {
+    let remembered_approval = if omp_notice.is_some() {
+        None
+    } else {
+        memory.remembered_approval(&session)
+    };
+    let current = pending_prompt(&chat);
+    let bound_approval = match (&remembered_approval, &current) {
+        (Some(_), PendingPrompt::None) => {
+            memory.clear_approval_read(&session);
+            return Err(approval_gone());
+        }
+        (
+            Some(read),
+            PendingPrompt::Choice {
+                shown: Some(now), ..
+            },
+        ) if read == now => Some(read.clone()),
+        (Some(_), _) => {
+            memory.clear_approval_read(&session);
+            return Err(approval_changed());
+        }
+        (None, PendingPrompt::Choice { shown: Some(_), .. }) if omp_notice.is_none() => {
+            return Err(format!(
+                "Nothing was answered: you have not read out the approval in \"{}\" yet. Call get_pending_prompt and read it out to the user before answering.",
+                session.title
+            ));
+        }
+        (None, _) => None,
+    };
+    let (answer, said) = match current {
         PendingPrompt::None => return question_forms::answer(state, &session, args).await,
         PendingPrompt::InTerminal { .. } => {
             return Err(format!(
@@ -1524,8 +1689,12 @@ async fn answer_prompt(
                 });
             };
             let mut answer = option.answer.clone();
-            if let (Some(read), Some(answer)) = (&omp_notice, answer.as_object_mut()) {
-                answer.insert("noticeDetectedAt".to_string(), json!(read));
+            if let Some(answer) = answer.as_object_mut() {
+                if let Some(read) = &omp_notice {
+                    answer.insert("noticeDetectedAt".to_string(), json!(read));
+                } else if let Some(shown) = &bound_approval {
+                    shown.apply(answer);
+                }
             }
             (answer, option.label.clone())
         }
@@ -1537,14 +1706,24 @@ async fn answer_prompt(
         "sendRequestId".to_string(),
         json!(uuid::Uuid::new_v4().to_string()),
     );
-    computers::call(
+    if let Err(error) = computers::call(
         state,
         session.computer.as_ref(),
         "/api/answerSessionChatPrompt",
         Value::Object(params),
         Duration::from_secs(30),
     )
-    .await?;
+    .await
+    {
+        if is_prompt_changed_error(&error) {
+            memory.clear_approval_read(&session);
+            return Err(approval_changed());
+        }
+        return Err(error);
+    }
+    if bound_approval.is_some() {
+        memory.clear_approval_read(&session);
+    }
     Ok(json!({"ok": true, "answered": true, "session": session.brief(), "chose": said}))
 }
 

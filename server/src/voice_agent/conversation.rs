@@ -1501,9 +1501,9 @@ impl Conversation {
         let Some(scope) = self.focus.clone() else {
             return;
         };
-        let (state, tx) = (self.state.clone(), self.tx.clone());
+        let (state, memory, tx) = (self.state.clone(), self.memory.clone(), self.tx.clone());
         tokio::spawn(async move {
-            let facts = tools::briefing(&state, &scope).await;
+            let facts = tools::briefing(&state, &memory, &scope).await;
             let _ = tx.send(Input::Briefing(focus::briefing_message(
                 &scope, &facts, false,
             )));
@@ -1581,14 +1581,14 @@ impl Conversation {
             );
             return;
         };
-        let (state, tx) = (self.state.clone(), self.tx.clone());
+        let (state, memory, tx) = (self.state.clone(), self.memory.clone(), self.tx.clone());
         tokio::spawn(async move {
             let sessions = super::sessions::list_sessions_async(&state)
                 .await
                 .unwrap_or_default();
             let resolved = match FocusScope::from_sessions(&sessions, &reference) {
                 Some(scope) => {
-                    let facts = tools::briefing(&state, &scope).await;
+                    let facts = tools::briefing(&state, &memory, &scope).await;
                     let briefing = focus::briefing_message(&scope, &facts, true);
                     Ok((scope, briefing))
                 }
