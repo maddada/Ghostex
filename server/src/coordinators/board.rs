@@ -182,13 +182,15 @@ pub(crate) fn item_pr(link: &str) -> Option<Value> {
 }
 
 /// Where an open PR puts a thread that is not working or waiting: running checks keep it moving,
-/// and everything else is To do, because a thread's PR is the coordinator's to fix, review and
-/// merge (failing checks, requested changes, green checks to review, an approval to merge).
+/// and everything else is To do, because a thread's PR is the coordinator's to fix, to review, and
+/// to merge when the user allows it (failing checks, requested changes, green checks to review, an
+/// approval to merge).
 ///
 /// CDXC:Coordinators 2026-11-29 DECISION:
 /// User, of a coordinator's Work panel showing "3 pings" that were three threads' open PRs ("PR #N
 /// waiting on your review"): "Why i see these 3 pings. They're not really pings." A thread's PR is
-/// the coordinator's to review and merge (the user lets coordinators merge their own PRs), so green
+/// the coordinator's to review, and to merge when the user allows it (this user lets coordinators
+/// merge their own PRs; the playbook's Safety rule still asks first otherwise), so green
 /// or approved checks put the thread under To do as "PR #N ready for review" or "PR #N approved,
 /// ready to merge", never under Needs you. Needs you is only what the user has to do or decide (an
 /// item's ask, a needs-you to-do, a page or form question, a thread waiting on them). Supersedes the
@@ -1177,8 +1179,8 @@ mod tests {
     }
 
     /// A finished thread's open PR places it: failing checks are To do (work for the coordinator,
-    /// not Blocked), running checks move it, green checks are To do too (the coordinator reviews
-    /// and merges it, never Needs you); a stuck thread stays
+    /// not Blocked), running checks move it, green checks are To do too (the coordinator's to
+    /// review, and to merge when the user allows it, never Needs you); a stuck thread stays
     /// In progress; an item goes On hold.
     #[test]
     fn a_threads_pr_places_it() {
