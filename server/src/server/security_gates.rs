@@ -294,7 +294,7 @@ fn accept_all_default_raise_refused(
     use crate::acp::approval::{
         accept_all_mode_change_raises, agent_command_widens_reach,
         global_accept_all_enabled_in_shared_settings, is_accept_all_auto_value,
-        is_accept_all_disabled_value, is_accept_all_enabled_value,
+        is_accept_all_disabled_value, is_accept_all_enabled_value, AgentCommandUse,
     };
     let is_elevated_mode =
         |mode: Option<&str>| is_accept_all_enabled_value(mode) || is_accept_all_auto_value(mode);
@@ -346,7 +346,11 @@ fn accept_all_default_raise_refused(
                                 .get("command")
                                 .and_then(Value::as_str)
                                 .is_some_and(|cmd| {
-                                    agent_command_widens_reach(cmd, &agent_hints(agent))
+                                    agent_command_widens_reach(
+                                        cmd,
+                                        &agent_hints(agent),
+                                        AgentCommandUse::SavedRow,
+                                    )
                                 })
                     })
                 })
@@ -431,7 +435,11 @@ fn accept_all_default_raise_refused(
                         // enable accept-all (or could mask a disabled agent when global is on).
                         if is_elevated_mode(incoming_mode)
                             || incoming_cmd.is_some_and(|cmd| {
-                                agent_command_widens_reach(cmd, &agent_hints(agent))
+                                agent_command_widens_reach(
+                                    cmd,
+                                    &agent_hints(agent),
+                                    AgentCommandUse::SavedRow,
+                                )
                             })
                             || global_enabled
                         {
@@ -446,7 +454,13 @@ fn accept_all_default_raise_refused(
                     }
                     if let Some(cmd) = incoming_cmd {
                         let unchanged = stored_cmds.get(&key).map(String::as_str) == Some(cmd);
-                        if !unchanged && agent_command_widens_reach(cmd, &agent_hints(agent)) {
+                        if !unchanged
+                            && agent_command_widens_reach(
+                                cmd,
+                                &agent_hints(agent),
+                                AgentCommandUse::SavedRow,
+                            )
+                        {
                             return true;
                         }
                     }

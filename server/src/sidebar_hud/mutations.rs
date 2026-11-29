@@ -43,7 +43,13 @@ pub fn sidebar_hud_mutation_raises_accept_all(
                     params.get("icon").and_then(Value::as_str),
                     existing_agent.and_then(|agent| agent.icon.as_deref()),
                 ];
-                if !unchanged && crate::acp::approval::agent_command_widens_reach(&cmd, &hints) {
+                if !unchanged
+                    && crate::acp::approval::agent_command_widens_reach(
+                        &cmd,
+                        &hints,
+                        crate::acp::approval::AgentCommandUse::SavedRow,
+                    )
+                {
                     return true;
                 }
             }

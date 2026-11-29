@@ -286,16 +286,30 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
 /// The security review of PR #880 found the save gates refused only accept-all flags, so an agent's own session token could save `claude --add-dir /` (which a Native chat now honors, acp/claude_add_dirs.rs, and which turns off its cards for reads outside the project), and the other flags that pre-approve tools or load other settings (`--allowedTools`, `--settings <file or JSON>`, `--permission-mode acceptEdits`, `--mcp-config`, `ANTHROPIC_BASE_URL=… claude`), which a Terminal-based chat types as written. The gates that decide who may save an agent's command or pass one to a new session ask this instead; only the user's own devices pass. `command_has_accept_all_flag` keeps its meaning, because it also says how a stored session ran.
 /// SEE-ALSO: `guard_create_session_params`, `guard_update_session_params`, server/src/sidebar_hud/mutations.rs, server/src/server/security_gates.rs.
 pub fn command_widens_agent_reach(cmd: &str) -> bool {
-    agent_command_widens_reach(cmd, &[])
+    agent_command_widens_reach(cmd, &[], AgentCommandUse::SavedRow)
+}
+
+/// Where a command named by a caller other than the user's own devices is going.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentCommandUse {
+    /// A saved agent row (Settings > Agents, a project's agent list): what every later chat of
+    /// that agent starts with.
+    SavedRow,
+    /// One session's own command, on its create or update.
+    Session,
 }
 
 /// `command_widens_agent_reach` for a command whose agent is known: `hints` are the agent's id
 /// and icon, which say which CLI Ghostex reads the row as whatever its command says.
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. On those words: no accept-all flag; none of the flags that widen what the CLI does without asking; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`; and for a row Ghostex reads as Claude, Codex, Kiro or OpenClaude (by its id, its icon, a word of the command, or the account wrapper it starts with), the program is that CLI by bare name, or the account wrapper (`cswap` for Claude, `xswap` for Codex), so no launcher or path stands in for it. For a Claude or Codex row the words after the program are then held to a short list (`claude_flags_allowed`, `codex_words_allowed`): a model, an effort and a conversation to resume. The user's own devices are never asked.
+/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. On those words: no accept-all flag; none of the flags that widen what the CLI does without asking; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`; and for a row Ghostex reads as Claude, Codex, Kiro or OpenClaude (by its id, its icon, a word of the command, or the account wrapper it starts with), the program is that CLI by bare name, or the account wrapper (`cswap` for Claude, `xswap` for Codex), so no launcher or path stands in for it. For a Claude, Codex, Kiro or OpenClaude row the words after the program are then held to a short list (`claude_flags_allowed`, `codex_words_allowed`, `kiro_words_allowed`, `openclaude_flags_allowed`): a model, an effort, and on a session's own command the conversation to resume. A saved row never names a conversation: every later chat of that agent would open inside it. The user's own devices are never asked.
 /// SEE-ALSO: server/src/coordinators/read_only.rs and server/src/agents/launch_plan.rs (what is added to the command).
-pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
+pub fn agent_command_widens_reach(
+    cmd: &str,
+    hints: &[Option<&str>],
+    usage: AgentCommandUse,
+) -> bool {
     let cmd = cmd.trim_matches(' ');
     if cmd.is_empty() {
         return false;
@@ -317,14 +331,21 @@ pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
     if is_env_assignment(&words[0].to_ascii_lowercase()) {
         return true;
     }
+    // A word's file name. Only Windows ignores a program's case and its `.exe` or `.cmd`:
+    // elsewhere `CLAUDE` and `claude.exe` are other programs.
     let names: Vec<String> = words
         .iter()
         .map(|word| {
-            let lower = word.to_ascii_lowercase();
-            let name = lower.rsplit('/').next().unwrap_or_default();
-            name.trim_end_matches(".exe")
-                .trim_end_matches(".cmd")
-                .to_string()
+            let name = word.rsplit('/').next().unwrap_or_default();
+            if cfg!(windows) {
+                let lower = name.to_ascii_lowercase();
+                lower
+                    .trim_end_matches(".exe")
+                    .trim_end_matches(".cmd")
+                    .to_string()
+            } else {
+                name.to_string()
+            }
         })
         .collect();
     let at = usize::from(words[0] == "command" && words.len() > 1);
@@ -355,18 +376,23 @@ pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
             return true;
         }
     }
-    // A Claude or Codex row: the program and a short list of flags, nothing else.
+    // A row Ghostex reads as one of these: the program and a short list of words, nothing
+    // else. Which conversation to open is a session's own matter, never a saved row's.
     let after_program = &words[at + 1..];
+    let conversation = usage == AgentCommandUse::Session;
     match program {
-        "claude" => return !claude_flags_allowed(after_program),
-        "codex" => return !codex_words_allowed(after_program),
+        "claude" => return !claude_flags_allowed(after_program, conversation),
+        "codex" => return !codex_words_allowed(after_program, conversation),
         "cswap" => {
-            return !after_account_wrapper(after_program, "claude")
-                .is_some_and(claude_flags_allowed)
+            return !after_account_wrapper(after_program)
+                .is_some_and(|list| claude_flags_allowed(list, conversation))
         }
         "xswap" => {
-            return !after_account_wrapper(after_program, "codex").is_some_and(codex_words_allowed)
+            return !after_account_wrapper(after_program)
+                .is_some_and(|list| codex_words_allowed(list, conversation))
         }
+        "kiro-cli" | "kiro" => return !kiro_words_allowed(after_program, conversation),
+        "openclaude" => return !openclaude_flags_allowed(after_program, conversation),
         _ => {}
     }
     words.iter().enumerate().any(|(index, word)| {
@@ -456,7 +482,7 @@ fn is_effort(value: &str) -> bool {
 ///
 /// CDXC:Security 2026-11-30 WHY:
 /// A list of flags to refuse can never be complete: a Claude or Codex command also takes a first prompt, subcommands that change the user's settings, and flags that load plugins, pick which settings files count, or move the folder the sandbox may write in. A saved row is what every later chat of that agent starts with, at the user's own level, so for a row Ghostex reads as Claude or Codex the rule is turned round: the program, and these flags, which are the ones Ghostex itself sets from the model and effort pickers and on a resume. The user's own devices are not checked and save any command.
-fn claude_flags_allowed(words: &[&str]) -> bool {
+fn claude_flags_allowed(words: &[&str], conversation: bool) -> bool {
     let mut at = 0;
     while at < words.len() {
         let word = words[at];
@@ -468,9 +494,11 @@ fn claude_flags_allowed(words: &[&str]) -> bool {
             "--model" => flag_value(glued, words, &mut at)
                 .is_some_and(|value| is_model_name(value) || is_quoted_window_model(value)),
             "--effort" => flag_value(glued, words, &mut at).is_some_and(is_effort),
-            "--session-id" => flag_value(glued, words, &mut at).is_some_and(is_conversation_id),
+            "--session-id" if conversation => {
+                flag_value(glued, words, &mut at).is_some_and(is_conversation_id)
+            }
             // With a conversation id, or alone (Claude then offers its list).
-            "--resume" | "-r" => match glued {
+            "--resume" | "-r" if conversation => match glued {
                 Some(value) => is_conversation_id(value),
                 None => {
                     if words.get(at + 1).is_some_and(|next| !next.starts_with('-')) {
@@ -481,7 +509,7 @@ fn claude_flags_allowed(words: &[&str]) -> bool {
                     }
                 }
             },
-            "--continue" | "-c" | "--fork-session" => glued.is_none(),
+            "--continue" | "-c" | "--fork-session" if conversation => glued.is_none(),
             "--permission-mode" => flag_value(glued, words, &mut at)
                 .is_some_and(|value| matches!(value, "default" | "plan")),
             _ => false,
@@ -496,9 +524,9 @@ fn claude_flags_allowed(words: &[&str]) -> bool {
 
 /// The same for `codex`: `resume` with a conversation id or `--last`, a model, and the effort
 /// (`-c model_reasoning_effort=<effort>`, the one config key allowed).
-fn codex_words_allowed(words: &[&str]) -> bool {
+fn codex_words_allowed(words: &[&str], conversation: bool) -> bool {
     let mut at = 0;
-    if words.first() == Some(&"resume") {
+    if conversation && words.first() == Some(&"resume") {
         at = 1;
         match words.get(1) {
             Some(&"--last") => at = 2,
@@ -536,9 +564,10 @@ fn codex_words_allowed(words: &[&str]) -> bool {
     true
 }
 
-/// The words after `cswap` or `xswap` when they are `run <account> [--share-history] -- <cli>`,
-/// from the word after the CLI on. `None` for any other shape.
-fn after_account_wrapper<'a, 'b>(words: &'a [&'b str], cli: &str) -> Option<&'a [&'b str]> {
+/// The words after `cswap` or `xswap` when they are `run <account> [--share-history] --`, from
+/// the word after `--` on: the CLI's own words, with no CLI name in front, which is how Ghostex
+/// writes an account's command (accounts/launch.rs `command`). `None` for any other shape.
+fn after_account_wrapper<'a, 'b>(words: &'a [&'b str]) -> Option<&'a [&'b str]> {
     let mut at = 0;
     if words.get(at) != Some(&"run") {
         return None;
@@ -551,10 +580,48 @@ fn after_account_wrapper<'a, 'b>(words: &'a [&'b str], cli: &str) -> Option<&'a 
     if words.get(at) == Some(&"--share-history") {
         at += 1;
     }
-    if words.get(at) != Some(&"--") || words.get(at + 1) != Some(&cli) {
+    if words.get(at) != Some(&"--") {
         return None;
     }
-    Some(&words[at + 2..])
+    Some(&words[at + 1..])
+}
+
+/// The words after `kiro-cli`: `chat`, Ghostex's own Kiro agent (`--agent ghostex`, the only
+/// agent: a Kiro agent file carries its own trusted tools), a model, and for a session's own
+/// command the conversation to resume.
+fn kiro_words_allowed(words: &[&str], conversation: bool) -> bool {
+    let mut at = usize::from(words.first() == Some(&"chat"));
+    while at < words.len() {
+        let word = words[at];
+        let (flag, glued) = match word.split_once('=') {
+            Some((flag, value)) => (flag, Some(value)),
+            None => (word, None),
+        };
+        let allowed = match flag {
+            "--agent" => flag_value(glued, words, &mut at) == Some("ghostex"),
+            "--model" => flag_value(glued, words, &mut at).is_some_and(is_model_name),
+            "--resume" if conversation => glued.is_none(),
+            "--resume-id" if conversation => {
+                flag_value(glued, words, &mut at).is_some_and(is_conversation_id)
+            }
+            _ => false,
+        };
+        if !allowed {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// The words after `openclaude`: Claude's list without the effort and the 1M-context model
+/// form, which are Claude Code's own.
+fn openclaude_flags_allowed(words: &[&str], conversation: bool) -> bool {
+    let no_effort = words
+        .iter()
+        .all(|word| *word != "--effort" && !word.starts_with("--effort="));
+    let no_quoted_model = words.iter().all(|word| !word.contains('\''));
+    no_effort && no_quoted_model && claude_flags_allowed(words, conversation)
 }
 
 /// A leading `NAME=value` word of a lowercased command.
@@ -642,7 +709,7 @@ pub fn guard_create_session_params(
                 .and_then(Value::as_str),
         ];
         if let Some(cmd) = cleaned.get("agentCommand").and_then(Value::as_str) {
-            if agent_command_widens_reach(cmd, &hints) {
+            if agent_command_widens_reach(cmd, &hints, AgentCommandUse::Session) {
                 return Err(DomainStateError {
                     code: "forbidden",
                     message: refused_agent_command_message(cmd).to_string(),
@@ -661,7 +728,7 @@ pub fn guard_create_session_params(
                 });
             }
             if let Some(cmd) = launch.get("agentCommand").and_then(Value::as_str) {
-                if agent_command_widens_reach(cmd, &hints) {
+                if agent_command_widens_reach(cmd, &hints, AgentCommandUse::Session) {
                     return Err(DomainStateError {
                         code: "forbidden",
                         message: refused_agent_command_message(cmd).to_string(),
@@ -931,7 +998,7 @@ pub fn guard_update_session_params(
                         .and_then(Value::as_str),
                 ];
                 if stored_cmd != Some(incoming_cmd)
-                    && agent_command_widens_reach(incoming_cmd, &hints)
+                    && agent_command_widens_reach(incoming_cmd, &hints, AgentCommandUse::Session)
                 {
                     return Err(DomainStateError {
                         code: "forbidden",
