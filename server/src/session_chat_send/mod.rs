@@ -88,9 +88,11 @@ mod worker;
 
 pub(crate) use answer_http::*;
 pub(crate) use antigravity_question_answer::answer_antigravity_question;
-pub use antigravity_question_answer::antigravity_question_answer_refusal;
+pub use antigravity_question_answer::{antigravity_question_key_refusal, AntigravityQuestionCheck};
 use antigravity_row_answer::write_antigravity_row_key;
-pub(crate) use antigravity_row_answer::{answer_antigravity_row, antigravity_row_pick_on_screen};
+pub(crate) use antigravity_row_answer::{
+    answer_antigravity_row, antigravity_row_pick_on_screen, refresh_card_after_refusal,
+};
 pub use ask_answer_keys::*;
 pub use busy_input_wait::*;
 pub(crate) use claude_queue_pull::*;

@@ -1457,6 +1457,7 @@ async fn answer_session_chat_prompt(
                     )
                     .await
                     {
+                        crate::session_chat_send::refresh_card_after_refusal(state, &target);
                         return domain_error_response(endpoint_path, request_id, error);
                     }
                     Vec::new()
@@ -1852,7 +1853,10 @@ async fn answer_session_chat_prompt(
                 .transpose();
             let antigravity_row = match antigravity_row {
                 Ok(pick) => pick,
-                Err(error) => return domain_error_response(endpoint_path, request_id, error),
+                Err(error) => {
+                    crate::session_chat_send::refresh_card_after_refusal(state, &target);
+                    return domain_error_response(endpoint_path, request_id, error);
+                }
             };
             let Some(answer_key) = answer_key else {
                 return domain_error_response(
@@ -1878,6 +1882,7 @@ async fn answer_session_chat_prompt(
                 if let Err(error) =
                     crate::session_chat_send::answer_antigravity_row(&target, pick).await
                 {
+                    crate::session_chat_send::refresh_card_after_refusal(state, &target);
                     return domain_error_response(endpoint_path, request_id, error);
                 }
                 Vec::new()

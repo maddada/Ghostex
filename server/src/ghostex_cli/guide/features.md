@@ -2677,7 +2677,7 @@ what Antigravity asks to run, its approval card reads **Answer this in the
 terminal** and offers only **Terminal view**. That is the case when
 Antigravity hides part of a long or multi-line command or of a long change on
 its screen, and when its window is too small to show where the request
-starts. Autopilot never answers an
+starts or to show its choices clearly. Autopilot never answers an
 approval Antigravity shows on its own screen (a chat that is not Native): it
 leaves every one for you.
 The mode button next to the model pill switches Antigravity between Default, Accept edits, Auto (edits and safe
