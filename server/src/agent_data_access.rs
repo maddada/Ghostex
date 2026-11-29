@@ -27,7 +27,7 @@
 //! default-login checks before `cswap run` (accounts/default_login.rs), the Codex sign-in on cloud
 //! boxes, copied in and written back (cloud_boxes/boot_steps.rs, agent_logins.rs), and the
 //! agentbox status look at `~/.codex/auth.json`; with no accounts read, switching accounts at a
-//! limit and account badges stop too, as does swapping two saved accounts. Cursor and Copilot stay.
+//! limit and account badges stop too, as does swapping two saved accounts. Cursor, Copilot and Antigravity (on Linux) stay.
 //! A settings file that can't be read keeps the last answer, or reads nothing until it can be
 //! read; one restored from an old copy or set aside keeps the last answer too.
 //!

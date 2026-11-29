@@ -859,7 +859,8 @@ impl Render for AccountsTab {
             blocks.push(PageBlock::section("accounts-machine", picker));
         }
         // Don't allow on the sign-ins row: Ghostex reads no Claude or Codex account, so their
-        // settings and accounts are left out instead of showing as empty; Cursor and Copilot stay
+        // settings and accounts are left out instead of showing as empty; Cursor, Copilot and
+        // Antigravity (on Linux) stay
         // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
         let denied = self.sign_ins_denied(cx);
         if !denied && let Some(section) = self.render_accounts_section(cx) {

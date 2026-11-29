@@ -46,7 +46,7 @@ impl AccountsTab {
     }
 
     /// Claude and Codex, which the accounts list and Add account offer unless Don't allow is
-    /// chosen (Cursor and Copilot read no Claude or Codex sign-in, so they stay).
+    /// chosen (Cursor, Copilot and Antigravity (on Linux) read no Claude or Codex sign-in, so they stay).
     pub(crate) fn sign_in_providers(&self, cx: &App) -> &'static [&'static str] {
         if self.sign_ins_denied(cx) {
             &[]
