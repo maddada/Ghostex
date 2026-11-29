@@ -97,6 +97,11 @@ pub fn list_session_fork_branches(
         }
         insert_optional_string(
             &mut branch,
+            "forkedFromSessionId",
+            families.parent_of(member_id).map(str::to_string),
+        );
+        insert_optional_string(
+            &mut branch,
             "agentSessionId",
             read_runtime_text(session, "agentSessionId"),
         );

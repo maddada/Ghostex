@@ -198,6 +198,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::OpenAgentSettings
         | ActionKind::SwitchToTerminal
         | ActionKind::SelectForkBranch
+        | ActionKind::BringBackFork
         | ActionKind::ContextEdit
         | ActionKind::ContextCancel
         | ActionKind::ContextQuery

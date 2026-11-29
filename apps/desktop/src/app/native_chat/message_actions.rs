@@ -542,10 +542,10 @@ impl NativeChatView {
         rows
     }
 
-    /// Fork from here (#362): a new session of the same agent whose conversation ends at this
-    /// prompt of yours, opened beside this one. Offered where the core says the agent's conversation can be
-    /// cut at a message (`forkFromMessageAvailable`, Claude Code only), never in a subagent's
-    /// transcript, which is not the session's own conversation.
+    /// Fork from here (#362 / Q5402): a new session of the same agent whose conversation ends at
+    /// this message, opened beside this one. Offered where the core says the agent supports it
+    /// (`forkFromMessageAvailable`), never in a subagent's transcript, which is not the session's
+    /// own conversation.
     fn fork_from_here_row(&self, id: &str) -> Option<Value> {
         (!self.in_subagent && self.snapshot["forkFromMessageAvailable"] == true).then(|| {
             json!({

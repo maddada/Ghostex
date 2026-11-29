@@ -268,6 +268,7 @@ action_kinds! {
     OpenAgentSettings => "openAgentSettings",
     SwitchToTerminal => "switchToTerminal",
     SelectForkBranch => "selectForkBranch",
+    BringBackFork => "bringBackFork",
 
     // Context.
     ContextEdit => "contextEdit",
