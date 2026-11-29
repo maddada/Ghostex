@@ -602,8 +602,9 @@ async fn route_http_unboxed(
             .await;
     }
     // The exchange needs to know which computer's token asked, which no area handler sees.
-    // Only your own devices (owner, paired phones, local CLI, paired computers) may sync settings;
-    // agents' session tokens, guests, extensions, and anonymous callers are refused.
+    // Only your own devices (owner, paired phones, paired computers, and the local CLI outside a
+    // Ghostex session) may sync settings; agents' session tokens, the CLI inside a session, guests,
+    // extensions, and anonymous callers are refused.
     // CDXC:Security 2026-11-29 DECISION: Coordinator, on the user's behalf (review of #841): the
     // exchange writes every synced setting, owner-only ones included, so the token file counts as
     // the user here only from a terminal that names no Ghostex session, the rule
@@ -614,6 +615,15 @@ async fn route_http_unboxed(
         let names_session =
             matches!(caller, Principal::LocalAgent) && crate::audit::token_file_names_session();
         if !caller.is_user_device() || names_session {
+            crate::audit::record(
+                crate::audit::Action::new(
+                    "settings.syncRefused",
+                    "Tried to sync settings, which only your own devices may do",
+                ),
+                crate::audit::Actor::current(),
+                crate::audit::Outcome::Refused("Only your own devices can sync settings.".into()),
+                None,
+            );
             return routed_json(
                 Some(endpoint.path),
                 StatusCode::FORBIDDEN,
