@@ -163,6 +163,10 @@ plist = "1"
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.14", features = ["xinput", "shape"] }
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
+# CDXC:Notifications 2026-11-28 WHY: emits the com.canonical.Unity.LauncherEntry Update D-Bus
+# signal for the Linux app icon unread badge (app_icon_badge.rs); zbus 5 is already in the graph
+# through gpui_platform/oo7, so this is a direct-dependency promotion, not a new download.
+zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 
 # CDXC:CefRuntime 2026-07-04: the Windows CEF adapter (src/cef/windows.rs)
 # drives a message-only pump HWND and child-HWND frame/visibility/focus through
@@ -182,8 +186,10 @@ windows = { version = "0.62", features = [
     "Data_Xml_Dom",
     "Foundation",
     "UI_Notifications",
+    "Win32_Foundation",
     "Win32_System_Com",
     "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

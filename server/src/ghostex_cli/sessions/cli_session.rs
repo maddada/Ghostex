@@ -76,6 +76,7 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "attention", &[p("attention")]);
     insert_js(&mut map, "programStatus", &[p("programStatus")]);
     insert_js(&mut map, "createdAt", &[p("createdAt"), s("createdAt")]);
+    insert_js(&mut map, "forkedFromSessionId", &[p("forkedFromSessionId")]);
     insert_js(&mut map, "isDraft", &[p("isDraft")]);
     insert_js(&mut map, "globalRef", &[s("globalRef")]);
     // The refs it had before a move to another project, which a selector still names

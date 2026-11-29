@@ -13,24 +13,34 @@ fn labels(rows: &[ghostex_gx_chat_core::composer::reference_menu::ReferenceMenuR
 }
 
 #[test]
-fn reply_follows_add_to_chat_when_text_is_selected() {
-    let rows = transcript_menu_rows(None, "the selected words", false);
+fn reply_comes_before_add_to_chat_when_text_is_selected() {
+    let rows = transcript_menu_rows(None, "the selected words", false, true);
     assert_eq!(
         labels(&rows),
-        ["Copy", "Add to Chat", "Reply", "Save as Boost"]
+        ["Copy", "Reply", "Add to Chat", "Save as Boost"]
     );
-    let reply = serde_json::to_value(&rows[2]).unwrap();
+    let reply = serde_json::to_value(&rows[1]).unwrap();
     assert_eq!(
         reply["command"],
-        json!({"quote": "> the selected words\n\n", "type": "replyToSelection"})
+        json!({
+            "quote": ghostex_gx_chat_core::composer::quote_pills::quote_draft_text(
+                "the selected words",
+                None,
+                true
+            ),
+            "type": "replyToSelection"
+        })
     );
     assert_eq!(reply["disabled"], false);
 }
 
 #[test]
 fn reply_is_absent_without_a_selection_and_disabled_with_add_to_chat() {
-    assert_eq!(labels(&transcript_menu_rows(None, "", false)), ["Copy"]);
-    let rows = transcript_menu_rows(None, "words", true);
+    assert_eq!(
+        labels(&transcript_menu_rows(None, "", false, true)),
+        ["Copy"]
+    );
+    let rows = transcript_menu_rows(None, "words", true, true);
     let disabled: Vec<_> = rows.iter().map(|row| row.disabled).collect();
     // Save as Boost leaves the chat box alone, so an open question does not turn it off.
     assert_eq!(disabled, [Some(false), Some(true), Some(true), Some(false)]);
@@ -56,9 +66,13 @@ fn a_reply_goes_under_the_quote_at_the_end_of_the_draft() {
 
 #[test]
 fn an_empty_reply_adds_what_add_to_chat_adds() {
-    let quote = transcript_quote("words");
-    let add_to_chat = serde_json::to_value(&transcript_menu_rows(None, "words", false)[1]).unwrap()
-        ["command"]["text"]
+    let quote = serde_json::to_value(&transcript_menu_rows(None, "words", false, true)[1]).unwrap()
+        ["command"]["quote"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let add_to_chat = serde_json::to_value(&transcript_menu_rows(None, "words", false, true)[2])
+        .unwrap()["command"]["text"]
         .as_str()
         .unwrap()
         .to_string();

@@ -76,10 +76,16 @@ pub fn tool_copy_text(pair: &ToolPair<'_>) -> String {
     text
 }
 
-/// [`tool_detail`] for a row the renderer draws open, with the full text its copy button copies.
-pub fn open_tool_detail(pair: &ToolPair<'_>) -> Value {
+/// [`tool_detail`] for a row the renderer draws open, with the full text its copy button copies
+/// and, for a web or file search, its results as rows (`search_results.rs`).
+pub fn open_tool_detail(pair: &ToolPair<'_>, working_directory: Option<&str>) -> Value {
     let mut detail = tool_detail(pair);
     detail["copyText"] = tool_copy_text(pair).into();
+    if let Some(results) =
+        crate::transcript::search_results::search_results(pair, working_directory)
+    {
+        detail["searchResults"] = results;
+    }
     detail
 }
 
@@ -229,6 +235,11 @@ pub fn tool_rows(
             if let Some(call_id) = crate::transcript::workflow_card::workflow_call_id(pair) {
                 row.insert("workflow".to_string(), call_id.into());
             }
+            // A plan call is drawn as its plan card (`plan_card.rs`); the row stays only inside a
+            // turn's work fold.
+            if crate::transcript::plan_card::is_plan_call(pair) {
+                row.insert("plan".to_string(), true.into());
+            }
             Value::Object(row)
         })
         .collect()
@@ -241,6 +252,7 @@ pub fn tool_fold(pairs: &[ToolPair<'_>]) -> Value {
             answered_question_exchange(pair).is_some()
                 || !sent_agent_messages(pair, &[]).is_empty()
                 || crate::transcript::workflow_card::workflow_call_id(pair).is_some()
+                || crate::transcript::plan_card::is_plan_call(pair)
         })
         .collect();
     tool_run_fold(&exchanges)

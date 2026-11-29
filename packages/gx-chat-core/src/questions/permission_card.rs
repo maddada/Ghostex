@@ -6,8 +6,6 @@
 
 use serde_json::{json, Value};
 
-/// Code lines a folded card shows.
-const FOLDED_CODE_LINES: usize = 4;
 /// The characters one row of a card's command box holds at its narrowest common width (the
 /// Approvals menu, a phone), for counting the rows a long line wraps to.
 pub const CODE_ROW_CHARS: usize = 48;
@@ -95,25 +93,60 @@ pub fn presentation(request: &Value, notice_title: &str) -> Option<Value> {
         .get("contentHiddenLines")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let folded = content
+    // gxserver's count line inside a cut command is a gap here; `codeCut` under the code says
+    // the count, once.
+    let server_cut = crate::questions::approval_text::ServerCut::of_permission_content(request);
+    let code_display = content.as_deref().map(|content| {
+        crate::questions::approval_text::inspect_cut(content, true, server_cut.as_slice())
+    });
+    let path_display = path
         .as_deref()
-        .and_then(|content| fold_code(content, FOLDED_CODE_LINES));
+        .map(|path| crate::questions::approval_text::inspect(path, false));
+    let title_display = crate::questions::approval_text::inspect_prose(&title);
+    let source_display = crate::questions::approval_text::inspect_prose(&source);
+    let code_preview = code_display.as_ref().and_then(|display| {
+        display
+            .short
+            .is_some()
+            .then(|| display.preview_text.clone())
+    });
+    let code_more = code_display
+        .as_ref()
+        .filter(|display| display.omitted_chars > 0)
+        .map(|display| {
+            format!(
+                "{} hidden",
+                ghostex_gx_protocol::plural(
+                    display.omitted_chars as u64,
+                    "character",
+                    "characters",
+                )
+            )
+        });
     let note = text(request, "note");
+    let reason_display = note
+        .as_deref()
+        .map(crate::questions::approval_text::inspect_prose);
     let reason = note.map(|note| {
         let label = text(request, "noteLabel");
         json!({
             "tone": if label.is_some() { "info" } else { "warning" },
             "label": label,
             "text": note,
+            "display": reason_display.as_ref().filter(|d| d.has_hidden),
         })
     });
     Some(json!({
         "title": title,
+        "titleDisplay": title_display.has_hidden.then_some(title_display),
         "source": source,
+        "sourceDisplay": source_display.has_hidden.then_some(source_display),
         "path": path,
+        "pathDisplay": path_display,
         "code": content,
-        "codePreview": folded.as_ref().map(|(preview, _)| preview.clone()),
-        "codeMore": folded.map(|(_, more)| more),
+        "codeDisplay": code_display,
+        "codePreview": code_preview,
+        "codeMore": code_more,
         "codeCut": (hidden_by_server > 0).then(|| {
             format!(
                 "{} in the terminal",

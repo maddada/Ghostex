@@ -280,8 +280,12 @@ pub(super) fn normalize_agent_activity_state(
             read_text_from_map(&record, "agentName").as_deref(),
         ),
         attention_event_id: read_text_from_map(&record, "attentionEventId"),
-        attention_source: read_text_from_map(&record, "attentionSource")
-            .filter(|value| value == TURN_COMPLETE_ATTENTION_SOURCE),
+        attention_source: read_text_from_map(&record, "attentionSource").filter(|value| {
+            matches!(
+                value.as_str(),
+                TURN_COMPLETE_ATTENTION_SOURCE | MANUAL_UNREAD_ATTENTION_SOURCE
+            )
+        }),
         attention_suppressed_until: read_text_from_map(&record, "attentionSuppressedUntil"),
         has_seen_working: record.get("hasSeenWorking").and_then(Value::as_bool),
         is_acknowledged: record.get("isAcknowledged").and_then(Value::as_bool),

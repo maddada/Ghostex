@@ -32,7 +32,8 @@ fn access_token(auth: &Value) -> Option<&str> {
 
 /// Whether Codex is signed in with ChatGPT on this computer (one small file read, for Settings).
 pub(super) fn available(paths: &GxserverPaths) -> bool {
-    read_auth(paths).is_some_and(|auth| access_token(&auth).is_some())
+    crate::agent_data_access::sign_ins_allowed_at(paths)
+        && read_auth(paths).is_some_and(|auth| access_token(&auth).is_some())
 }
 
 /// When the token stops working (`exp`, Unix seconds); the claims are read, not verified.
@@ -48,6 +49,9 @@ pub(super) const EXPIRED: &str = "Your ChatGPT sign-in in Codex has expired. Run
 
 /// The current ChatGPT access token, read now. Blocking (one small file).
 pub(super) fn read_token(paths: &GxserverPaths) -> Result<String, String> {
+    if !crate::agent_data_access::sign_ins_allowed_at(paths) {
+        return Err(crate::agent_data_access::SIGN_INS_NOT_ALLOWED.into());
+    }
     let auth = read_auth(paths).ok_or_else(|| {
         "Codex isn't signed in with ChatGPT on this computer. Sign in to Codex, or paste an OpenAI API key in Settings > Voice.".to_string()
     })?;

@@ -68,6 +68,7 @@ pub(crate) fn client_info() -> Value {
     })
 }
 pub(crate) mod startup_error;
+mod turn_quiet;
 
 pub use approval::{AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY};
 pub(crate) use child_lifetime::ensure_dead_host_child_stopped;

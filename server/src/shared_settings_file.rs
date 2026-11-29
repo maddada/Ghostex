@@ -18,7 +18,7 @@ use crate::{
     paths::{get_gxserver_paths, GxserverPaths},
 };
 
-const SETTINGS_FILE_NAME: &str = "native-sidebar-settings.json";
+pub(crate) const SETTINGS_FILE_NAME: &str = "native-sidebar-settings.json";
 
 /// Where the settings file is (`server/shared_settings_watch.rs` follows its size and time).
 pub(crate) fn shared_settings_path(paths: &GxserverPaths) -> std::path::PathBuf {
@@ -66,6 +66,8 @@ fn read_checked(
                 ghostex_settings_catalog::migrate_retired_chat_looks(&mut object);
                 // Marked handovers is Off, Coordinators only or Every session (CDXC:MarkedHandovers 2026-11-13).
                 ghostex_settings_catalog::migrate_marked_handovers(&mut object);
+                // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
+                ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
                 Value::Object(object)
             }))
         }

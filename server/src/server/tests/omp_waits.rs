@@ -603,6 +603,8 @@ async fn each_omp_approval_is_a_claude_permission_request() {
                         summary: Some(command.to_string()),
                         tool_use_id: Some(call.clone()),
                         reason: None,
+                        summary_cut_at: None,
+                        summary_omitted_chars: None,
                     }),
                     "{label}"
                 );
@@ -891,9 +893,19 @@ async fn an_omp_approval_reads_like_a_claude_one() {
             r#"{"command":42,"path":"src"}"#.to_string(),
         ),
         (json!({}), "{}".to_string()),
+        // Far past the old 200-character cut: whole.
         (
             json!({ "content": "é".repeat(220) }),
-            format!("{{\"content\":\"{}\u{2026}", "é".repeat(188)),
+            format!("{{\"content\":\"{}\"}}", "é".repeat(220)),
+        ),
+        // Too long to carry whole: its start and its end, around the count of what is left out.
+        (
+            json!({ "content": "é".repeat(4200) }),
+            format!(
+                "{{\"content\":\"{}\n\u{2026} 214 characters not shown \u{2026}\n{}\"}}",
+                "é".repeat(1988),
+                "é".repeat(1998)
+            ),
         ),
     ];
     for (input, summary) in cases {
@@ -925,6 +937,9 @@ async fn an_omp_approval_reads_like_a_claude_one() {
                     summary: Some(summary.clone()),
                     tool_use_id: call.map(str::to_string),
                     reason: None,
+                    // The cut case: its count line starts after the 2,000 characters kept.
+                    summary_cut_at: summary.contains(" not shown ").then_some(2001),
+                    summary_omitted_chars: summary.contains(" not shown ").then_some(214),
                 }),
                 "{agent}: {input}"
             );
@@ -957,11 +972,13 @@ async fn an_omp_approval_reads_like_a_claude_one() {
             (&omp.0, &omp.1, &omp.2, &omp.3),
             (&claude.0, &claude.1, &claude.2, &claude.3)
         );
+        // The row's body is one bounded line (a long summary is cut to it).
+        let bounded = crate::notification_feed::store::bounded_notification_body;
         assert_eq!(
             claude.4,
-            format!("Waiting for your approval: Bash: {summary}")
+            bounded(&format!("Waiting for your approval: Bash: {summary}"))
         );
-        assert_eq!(omp.4, approval_body(&summary));
+        assert_eq!(omp.4, bounded(&approval_body(&summary)));
     }
 }
 

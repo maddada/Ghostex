@@ -6,6 +6,7 @@ use std::io::{IsTerminal, Write};
 use crate::actions;
 use crate::agent::Agent;
 use crate::index::SearchIndex;
+use crate::scan::SessionScope;
 use crate::tui::{ActionKind, Tui};
 
 pub const HELP: &str = concat!(
@@ -69,6 +70,12 @@ fn parse_agent_flag(arg: &str) -> Option<Agent> {
 
 /// Run the picker. Returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
+    run_scoped(args, SessionScope::all())
+}
+
+/// [`run`] reading only the conversations `scope` allows: the chats Ghostex started while Read
+/// chats from outside Ghostex is off (scan/scope.rs).
+pub fn run_scoped(args: &[String], scope: SessionScope) -> i32 {
     let mut options = Options::default();
     let mut i = 0usize;
     while i < args.len() {
@@ -130,7 +137,7 @@ pub fn run(args: &[String]) -> i32 {
         let _ = std::io::stdout().flush();
     }
 
-    let Some(mut index) = SearchIndex::build_from_env() else {
+    let Some(mut index) = SearchIndex::build_from_env_scoped(scope) else {
         eprintln!("zehn: HOME not set");
         return 1;
     };

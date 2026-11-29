@@ -209,9 +209,11 @@ fn open_row(state: &ChatState) -> Option<Value> {
             } else {
                 choice.label.clone()
             };
+            // A label can hold part of the command ("Yes, and don't ask again for … commands"),
+            // so its markers are written into it like the command's.
             json!({
-                "label": label,
-                "tooltip": tooltip,
+                "label": crate::questions::approval_text::plain_visible(&label),
+                "tooltip": crate::questions::approval_text::plain_visible(&tooltip),
                 "recommended": false,
                 "picked": picked_label.as_deref() == Some(choice.label.as_str()),
                 "command": { "type": "answer", "answer": choice.answer },
@@ -230,6 +232,12 @@ fn open_row(state: &ChatState) -> Option<Value> {
     };
     // The whole command, every line: the row shows its first lines and "Show N more lines".
     let mut command = code.trim_end().trim_start_matches('\n').to_string();
+    // gxserver's cut of it, moved past the line breaks trimmed from its start.
+    let leading = code.chars().count() - code.trim_start_matches('\n').chars().count();
+    let server_cut = crate::questions::approval_text::ServerCut::shifted(
+        &crate::extras::relayed_approvals::approval_server_cut(&card),
+        leading,
+    );
     // Codex's own cut of a command taller than its screen ("[… 57 lines]") is not part of it: it
     // says the rest is only in the terminal.
     let mut codex_cut = String::new();
@@ -240,26 +248,27 @@ fn open_row(state: &ChatState) -> Option<Value> {
         }
     }
     // Text in the command that reads like another approval's heading (a script can print one):
-    // the row shows all of it, with a caution, so nothing hides behind "Show N more lines".
+    // the row shows all of it, with a caution, so nothing hides behind shortening.
     let second_heading = command
         .lines()
         .skip(1)
         .any(|line| codex_approval_heading(line.trim()));
-    let (preview, more) = if second_heading {
-        (command.clone(), 0)
-    } else {
-        block_preview(&command)
-    };
-    // Lines gxserver itself left out of a long command ("12 more lines in the terminal").
-    let cut = card["notice"]
-        .get("permissionRequest")
-        .and_then(|request| crate::questions::permission_card::presentation(request, ""))
-        .and_then(|details| {
-            details
-                .get("codeCut")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
+    let command_display = (!command.is_empty()).then(|| {
+        crate::questions::approval_text::inspect_cut(&command, !second_heading, &server_cut)
+    });
+    let path = crate::extras::relayed_approvals::approval_path(&card);
+    let path_display =
+        (!path.is_empty()).then(|| crate::questions::approval_text::inspect(&path, false));
+    let preview = command_display
+        .as_ref()
+        .map(|display| display.preview_text.clone())
+        .unwrap_or_default();
+    let more = command_display
+        .as_ref()
+        .map_or(0, |display| display.omitted_chars);
+    // What gxserver itself left out of a long command ("12 more lines in the terminal").
+    let cut = Some(crate::extras::relayed_approvals::approval_code_cut(&card))
+        .filter(|cut| !cut.is_empty())
         .unwrap_or(codex_cut);
     // Why the agent flagged it ("Dangerous rm operation …"), on the row itself.
     let caution = if second_heading {
@@ -267,26 +276,49 @@ fn open_row(state: &ChatState) -> Option<Value> {
     } else {
         ""
     };
+    let note_text = format!("{caution}{}", text(&reason, "text").trim())
+        .trim()
+        .to_string();
+    let note_display =
+        (!note_text.is_empty()).then(|| crate::questions::approval_text::inspect_prose(&note_text));
     let note = json!({
-        "text": format!("{caution}{}", text(&reason, "text").trim()).trim(),
+        "text": note_text,
+        "display": note_display.as_ref().filter(|d| d.has_hidden),
         "tone": match (second_heading, text(&reason, "tone")) {
             (true, _) | (false, "") => "warning",
             (false, tone) => tone,
         },
     });
-    // The panel a click on the row opens: the command, why it asks, where from, then the full words
-    // of an answer whose button says less ("Yes, proceed" as Yes).
-    let mut parts: Vec<String> = Vec::new();
-    if !command.is_empty() {
-        parts.push(format!("```\n{command}\n```"));
-    }
-    if !cut.is_empty() {
-        parts.push(format!("_{cut}_"));
-    }
-    parts.extend([text(&note, "text").to_string(), source.trim().to_string()]);
+    let row_title = if title.is_empty() {
+        "Needs your approval".to_string()
+    } else {
+        title
+    };
+    let title_display = crate::questions::approval_text::inspect_prose(&row_title);
+    // The words of the panel a click on the row opens, under its path and command: why it asks,
+    // where from, then the full words of an answer whose button says less.
+    //
+    // CDXC:SessionChat 2026-11-29 WHY: This text is drawn as Markdown, and it used to hold the command in a three-backtick fence and the path in a code span. A command with a backtick line of its own closed the fence, and the rest of it became live Markdown in a panel with working answer buttons: links, "Paste in terminal" links, even a code block with a Run button. The path and the command are no longer in it: the panel draws them from `pathDisplay` and `commandDisplay` as the row does. What is left is the agent's own words, written with every Markdown character escaped.
+    let mut parts: Vec<String> = vec![
+        crate::questions::approval_text::markdown_plain(
+            &note_display
+                .as_ref()
+                .map(|d| d.full_text.clone())
+                .unwrap_or_default(),
+        ),
+        crate::questions::approval_text::markdown_plain(
+            &crate::questions::approval_text::plain_visible(source.trim()),
+        ),
+    ];
     parts.extend(buttons.iter().filter_map(|button| {
         let tooltip = text(button, "tooltip");
-        (!tooltip.is_empty()).then(|| format!("**{}**: {tooltip}", text(button, "label")))
+        (!tooltip.is_empty()).then(|| {
+            format!(
+                "**{}**: {}",
+                crate::questions::approval_text::markdown_plain(text(button, "label")),
+                crate::questions::approval_text::markdown_plain(tooltip),
+            )
+        })
     }));
     let body = parts
         .into_iter()
@@ -302,14 +334,19 @@ fn open_row(state: &ChatState) -> Option<Value> {
         "key": key,
         "kind": "approval",
         "status": "needs",
-        "title": if title.is_empty() { "Needs your approval".to_string() } else { title },
-        // Drawn as a block of its own (`commandLines`), never cut without saying so: the first
-        // lines, then "Show N more lines" (`commandMore`), and gxserver's own cut (`commandCut`).
+        "title": row_title,
+        "titleDisplay": title_display.has_hidden.then_some(title_display),
+        // Drawn as a block of its own (`commandLines`), never cut without saying so: start +
+        // `… N characters hidden …` + end (`commandDisplay`), with hidden/bidi/control/escape
+        // markers visible; `command` keeps the exact original text for Copy.
         "command": command,
         "commandLines": true,
+        "commandDisplay": command_display,
         "commandPreview": preview,
         "commandMore": more,
         "commandCut": cut,
+        "path": (!path.is_empty()).then_some(path),
+        "pathDisplay": path_display,
         "note": if text(&note, "text").is_empty() { Value::Null } else { note },
         "body": body,
         "detail": [],
@@ -334,9 +371,14 @@ fn settled_row(key: &str, line: &Value) -> Value {
         "key": key,
         "kind": "approvalSettled",
         "status": if denied { "denied" } else { "approved" },
+        // The picked answer's own words can hold part of the command, so they are written with
+        // their markers like the command after them.
         "title": match text(line, "command") {
-            "" => text(line, "text").to_string(),
-            command => format!("{} \u{b7} {command}", text(line, "text")),
+            "" => crate::questions::approval_text::plain_visible(text(line, "text")),
+            command => format!(
+                "{} \u{b7} {command}",
+                crate::questions::approval_text::plain_visible(text(line, "text"))
+            ),
         },
         "detail": [],
         "age": "",
@@ -366,7 +408,11 @@ pub fn rows(state: &ChatState) -> Vec<Value> {
                 .as_ref()
                 .and_then(Value::as_array)
                 .and_then(|answers| answers.last())
-                .map(|answer| command_line(text(answer, "question")))
+                .map(|answer| {
+                    crate::questions::approval_text::plain_visible(&command_line(text(
+                        answer, "question",
+                    )))
+                })
                 .unwrap_or_default();
             let mut line = line.clone();
             line["command"] = json!(question);
@@ -379,7 +425,11 @@ pub fn rows(state: &ChatState) -> Vec<Value> {
 /// The open approval's command, one line, for its settled row.
 pub fn open_command(state: &ChatState) -> String {
     open_card(state)
-        .map(|card| command_line(&crate::extras::relayed_approvals::body(&card).3))
+        .map(|card| {
+            crate::questions::approval_text::plain_visible(&command_line(
+                &crate::extras::relayed_approvals::body(&card).3,
+            ))
+        })
         .unwrap_or_default()
 }
 

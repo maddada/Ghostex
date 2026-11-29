@@ -562,8 +562,6 @@ pub(crate) enum GpuiTitlebarReadingPanelState {
         feed: crate::notification_feed::GpuiNotificationFeedState,
         /// The hovered row's key (`GpuiNotificationFeedItem::key`), unique across computers.
         hovered_id: Option<String>,
-        /// The header's "..." menu (Mark all read, Clear all) is open; closed each time the panel opens.
-        actions_menu_open: bool,
     },
 }
 

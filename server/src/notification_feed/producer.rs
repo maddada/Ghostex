@@ -122,13 +122,20 @@ fn approval_body(activity: &Map<String, Value>) -> Option<String> {
     use crate::session_chat_interactive::{
         parse_stored_session_chat_prompt, SessionChatInteractivePrompt,
     };
+    let visible = ghostex_gx_chat_core::questions::approval_text::plain_visible;
     let stored = activity.get("sessionChatPrompt").and_then(Value::as_str)?;
     match parse_stored_session_chat_prompt(stored)? {
         SessionChatInteractivePrompt::Approval { tool, summary, .. } => Some(match summary {
+            // The row is a plain line, so the command's hidden characters are written out
+            // (packages/gx-chat-core/src/questions/approval_text.rs).
             Some(summary) if !summary.trim().is_empty() => {
-                format!("Waiting for your approval: {tool}: {}", summary.trim())
+                format!(
+                    "Waiting for your approval: {}: {}",
+                    visible(&tool),
+                    visible(summary.trim())
+                )
             }
-            _ => format!("Waiting for your approval: {tool}"),
+            _ => format!("Waiting for your approval: {}", visible(&tool)),
         }),
         SessionChatInteractivePrompt::Question { .. } => None,
     }

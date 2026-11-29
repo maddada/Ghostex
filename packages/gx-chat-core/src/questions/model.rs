@@ -150,6 +150,9 @@ pub struct TerminalNotice {
     /// The chat cannot read this screen, so it passes keys through to it and shows `screenTail`.
     #[serde(default)]
     pub passthrough: bool,
+    /// The command an approval card asks to run (server/src/session_chat_notice/types.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_command: Option<String>,
 }
 
 /// The title gxserver gives OMP's tool approval that the chat leaves to the terminal.
@@ -190,6 +193,16 @@ impl TerminalNotice {
     /// (`terminal_picker::passthrough_presentation`).
     pub fn is_omp_tool_approval(&self) -> bool {
         is_omp_tool_approval(&self.kind, &self.title)
+    }
+
+    /// Whether this is a Hermes approval read from its gateway, which names its command and answers
+    /// with its own buttons (server/src/hermes_gateway.rs `enrich_notice`).
+    pub fn is_hermes_gateway_approval(&self) -> bool {
+        self.kind == "hermesInputBlocked"
+            && self
+                .approval_command
+                .as_deref()
+                .is_some_and(|command| !command.trim().is_empty())
     }
 
     /// The rows the card actually offers, blank labels dropped.

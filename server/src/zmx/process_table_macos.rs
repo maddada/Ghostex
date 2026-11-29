@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use super::ProcessRow;
 
 /// Bounds the walk: a session tree deeper or wider than this is not one the resolver can use.
-const MAX_TREE_PROCESSES: usize = 4096;
+pub(crate) const MAX_TREE_PROCESSES: usize = 4096;
 
 /// Every process at or below `root_pids`, roots included, as `ps -axo pid,ppid,tty,command` rows.
 pub(crate) fn process_tree_rows(root_pids: &[i64]) -> Vec<ProcessRow> {
@@ -127,7 +127,7 @@ pub(crate) fn process_terminal_name(pid: i64) -> Option<String> {
     terminal_name(bsd_info(i32::try_from(pid).ok()?)?.e_tdev)
 }
 
-fn all_pids() -> Vec<i32> {
+pub(crate) fn all_pids() -> Vec<i32> {
     let mut pids = vec![0 as libc::pid_t; 4096];
     loop {
         let size = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
@@ -267,6 +267,23 @@ pub(crate) fn process_environment_value(pid: i64, name: &str) -> Option<String> 
 pub(crate) fn process_start_time(pid: i64) -> Option<(u64, u64)> {
     let pid = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
     bsd_info(pid).map(|info| (info.pbi_start_tvsec, info.pbi_start_tvusec))
+}
+
+/// `pid`'s parent, when it started (seconds, microseconds) and whether it is stopped (SIGSTOP),
+/// read together from one kernel record; `None` once it is gone or only a zombie is left. A pid
+/// with the same start time is the same process, which is what a caller about to signal it checks
+/// (session_details/background_stop.rs).
+pub(crate) fn process_parent_start_stopped(pid: i64) -> Option<(i64, (u64, u64), bool)> {
+    // `SSTOP` and `SZOMB` in <sys/proc.h>.
+    const STOPPED: u32 = 4;
+    const ZOMBIE: u32 = 5;
+    let pid = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
+    let info = bsd_info(pid)?;
+    (info.pbi_status != ZOMBIE).then_some((
+        i64::from(info.pbi_ppid),
+        (info.pbi_start_tvsec, info.pbi_start_tvusec),
+        info.pbi_status == STOPPED,
+    ))
 }
 
 /// The argv `pid` runs, joined by spaces as `ps -o command` prints it.

@@ -23,7 +23,7 @@ use crate::favorites;
 use crate::scan::answers::{
     discover_transcript_sources, extract_answers_from_file, TranscriptSource,
 };
-use crate::scan::{Meta, Record, RecordKind};
+use crate::scan::{Meta, Record, RecordKind, SessionScope};
 
 const SEARCH_DB_FILE_NAME: &str = "search_index.sqlite3";
 const SCHEMA_VERSION: i64 = 1;
@@ -122,6 +122,8 @@ pub struct EmptyPageResult {
 pub struct SearchStore {
     conn: Connection,
     db_path: PathBuf,
+    /// The conversations whose transcripts this store indexes answers from (scan/scope.rs).
+    scope: SessionScope,
 }
 
 enum InitError {
@@ -208,7 +210,13 @@ impl SearchStore {
         let _guard = write_lock();
         let should_recreate = match Connection::open(&db_path) {
             Ok(mut conn) => match configure_and_init(&mut conn) {
-                Ok(()) => return Some(Self { conn, db_path }),
+                Ok(()) => {
+                    return Some(Self {
+                        conn,
+                        db_path,
+                        scope: SessionScope::all(),
+                    })
+                }
                 Err(InitError::Corrupt | InitError::SchemaVersionMismatch) => true,
                 Err(InitError::Other) => return None,
             },
@@ -221,11 +229,20 @@ impl SearchStore {
         remove_db_files(&db_path);
         let mut conn = Connection::open(&db_path).ok()?;
         configure_and_init(&mut conn).ok()?;
-        Some(Self { conn, db_path })
+        Some(Self {
+            conn,
+            db_path,
+            scope: SessionScope::all(),
+        })
     }
 
     pub fn db_path(&self) -> &Path {
         &self.db_path
+    }
+
+    /// Index answers only from these conversations' transcripts from now on.
+    pub fn set_scope(&mut self, scope: SessionScope) {
+        self.scope = scope;
     }
 
     /// Upsert user prompt records in bounded transactions so writers and readers
@@ -454,6 +471,9 @@ impl SearchStore {
         let mut stats = AnswerSyncStats::default();
         let mut pending_seen = 0usize;
         for source in sources {
+            if !self.scope.allows(&source.session_id) {
+                continue;
+            }
             let path_str = source.path.to_string_lossy();
             if self.file_is_current(&path_str, source.size, source.mtime_ns) {
                 continue;
@@ -479,6 +499,13 @@ impl SearchStore {
         project: Option<&str>,
         title: Option<&str>,
     ) -> usize {
+        let in_scope = match session_id {
+            Some(id) => self.scope.allows(id),
+            None => self.scope.allows_file(path),
+        };
+        if !in_scope {
+            return 0;
+        }
         let Ok(meta) = fs::metadata(path) else {
             return 0;
         };

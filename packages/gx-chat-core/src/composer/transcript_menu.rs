@@ -45,13 +45,15 @@ pub fn transcript_menu_items(
         });
     }
     if !selection.is_empty() {
+        // CDXC:SessionChat 2026-11-28 DECISION: User, on the right-click menu with arrows on Add
+        // to Chat and Reply: "Also swap those 2". Reply comes right after Copy, then Add to Chat.
+        items.push(reply_item(question_active));
         items.push(TranscriptMenuItem {
             id: TranscriptMenuItemId::AddToChat,
             label: "Add to Chat",
             icon_path: "titlebar/blockquote.svg",
             disabled: question_active,
         });
-        items.push(reply_item(question_active));
         // CDXC:Boosts 2026-11-20 DECISION: User (Q4261 "A"): selected words become a Boost of
         // their own with "Save as Boost" (extras/boosts.rs has the decision).
         items.push(TranscriptMenuItem {
@@ -64,7 +66,7 @@ pub fn transcript_menu_items(
     items
 }
 
-/// The Reply row, after Add to Chat and under the same rule.
+/// The Reply row, before Add to Chat and under the same rule.
 ///
 /// CDXC:SessionChat 2026-10-29 DECISION:
 /// User: "i need a new optino here called \"Reply\" and when i click on that i should see a popup just like this where i can type a reply [Claude's reply popover: a text field, \"Add to prompt ⏎\" and \"Send reply ⌘⏎\"] and when i reply we need to add the reply to the end of chat box". Reply shows whenever Add to Chat does and is disabled when it is. Its popover's Add to prompt (Option+Enter, Alt+Enter off a Mac) appends the selection quoted as Add to Chat quotes it, then the typed reply under it, to the end of the chat box (`transcript_reply_draft`); Send reply (Enter, as in the chat box; Cmd+Enter or Ctrl+Enter too) does the same and then sends the chat box as Send would. CDXC:SessionChat 2026-11-20 DECISION: the keys were Enter for Add to prompt and Cmd+Enter for Send; the user had Enter send, matching the chat box, with the key hint on Add to prompt only, drawn as the ⌥ and ⏎ glyphs on every platform. Shift+Enter is a new line and Escape or a click outside closes it without changes. Desktop: `apps/desktop/src/app/native_chat/reply_popover.rs`; phone: `apps/mobile/app/src/chat/native/transcript/ReplySheet.tsx`.
@@ -109,10 +111,11 @@ fn normalize_line_endings(text: &str) -> String {
     out
 }
 
-/// What Add to Chat appends: the selection quoted, then a blank line before the caret.
+/// The selection quoted, then a blank line before the caret: what a quote pill expands to in
+/// the chat box, and what Add to Chat appended before quote pills (`quote_pills.rs`).
 ///
 /// CDXC:SessionChat 2026-09-22 DECISION:
-/// User: Add to Chat adds one more newline between the quoted message and my text so Markdown renders correctly. This supersedes the 2026-09-07 single-newline decision (`sessionChatTranscriptQuote` in `transcript-menu.ts` carries the same one).
+/// User: Add to Chat adds one more newline between the quoted message and my text so Markdown renders correctly. This supersedes the 2026-09-07 single-newline decision (`sessionChatTranscriptQuote` in `transcript-menu.ts` carries the same one). Since 2026-11-28 Add to Chat and Reply add a quote pill instead (CDXC:SessionChat 2026-11-28 in quote_pills.rs), which expands to this.
 pub fn transcript_quote(selection: &str) -> String {
     format!("{}\n\n", markdown_quote(selection))
 }
@@ -143,6 +146,7 @@ pub fn transcript_menu_rows(
     href: Option<&str>,
     selection: &str,
     question_active: bool,
+    quote_pills: bool,
 ) -> Vec<ReferenceMenuRow> {
     // `input.href ? … : []` treats an empty string as no href, the way a falsy value does.
     let references = match href {
@@ -157,12 +161,15 @@ pub fn transcript_menu_rows(
                 TranscriptMenuItemId::Copy => {
                     ordered! { "text": selection, "type": "copyText" }
                 }
+                // Both put the selection in the chat box as a quote pill when gxserver expands
+                // them (`quote_pills.rs`); the chat links it to the message it came from as it
+                // lands there.
                 TranscriptMenuItemId::AddToChat => ordered! {
-                    "text": transcript_quote(selection),
+                    "text": crate::composer::quote_pills::quote_draft_text(selection, None, quote_pills),
                     "type": "appendToDraft",
                 },
                 TranscriptMenuItemId::Reply => ordered! {
-                    "quote": transcript_quote(selection),
+                    "quote": crate::composer::quote_pills::quote_draft_text(selection, None, quote_pills),
                     "type": "replyToSelection",
                 },
                 TranscriptMenuItemId::SaveAsBoost => ordered! {

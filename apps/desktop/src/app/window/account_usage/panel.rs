@@ -479,7 +479,10 @@ impl AccountUsagePanel {
         // Claude account's limits are read off Claude Code's own usage screen, a Codex account's
         // from its usage service.
         // A hub account is read by the hub's computer every two minutes; it has no Refresh now.
-        let refreshable = !self.palette.provider.usage_only()
+        // The Antigravity entry has one (Q187: "if i hit refresh in the usage pop up also refresh
+        // the usage"); gxserver reads agy again at most once a minute.
+        let refreshable = (!self.palette.provider.usage_only()
+            || self.palette.provider == super::provider::UsageProvider::Antigravity)
             && self.account["hub"] != true
             && self.account["registered"] == true
             && self.account["status"] != "disabled";

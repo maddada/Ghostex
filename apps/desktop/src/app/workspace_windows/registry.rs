@@ -604,6 +604,7 @@ impl GhostexGpuiApp {
         self.register_app_wide_callback_targets(cx);
         self.initialize_ghostex_capture(cx);
         self.apply_gpui_menu_bar_status_item_state();
+        self.apply_app_icon_badge();
         self.sync_gpui_keep_awake_automation_from_current_settings(cx);
         // Sparkle starts once per process and answers the same again; this re-arms the periodic
         // availability probe the closed lead ran.

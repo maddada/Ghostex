@@ -403,7 +403,9 @@ BOARD
   is Done, and one still not moving after Ghostex's nudge stays In progress with
   a red "Not moving" chip (the coordinator heals it). A
   finished thread's open PR places it too: CI failing or changes asked is
-  To do, CI running is In progress, green or approved is Needs you.
+  To do, CI running is In progress, and green or approved is To do too (the
+  coordinator's to review, and to merge when you allow it; it is never Needs
+  you).
   Only an open PR the thread opened, reported or has on its branch counts,
   or one linked to it in the last day.
   Open questions in the coordinator's chat join Needs you by themselves.

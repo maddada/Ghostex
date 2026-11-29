@@ -1031,6 +1031,9 @@ pub struct SessionRow {
     /// Every PR, GitHub issue and Linear ticket the session is linked to, in every project
     /// (server/src/session_links/); `None` when it has none and nothing to suggest.
     pub links: Option<super::links::SessionLinks>,
+    /// Present when this session is a fork of another conversation (gxserver's
+    /// `forkedFromSessionId`), used to offer Bring Back to Parent in its session menu (Q5394).
+    pub forked_from_session_id: Option<String>,
 }
 
 /// What a row's context menu, hover actions and Copy Details need beyond what it draws.

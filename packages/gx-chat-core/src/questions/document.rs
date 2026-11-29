@@ -33,7 +33,7 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
 
     into.prompt = match state.session.prompt.as_ref() {
-        Some(value) => Tri::Value(value.clone()),
+        Some(value) => Tri::Value(decorate_prompt(value, prompt.as_ref())),
         None => Tri::Null,
     };
     into.terminal_notice = match (state.session.terminal_notice.as_ref(), notice.as_ref()) {
@@ -48,6 +48,14 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
                     context.utc_offset_minutes,
                 );
                 crate::questions::notice_checkboxes::decorate(object);
+                // The plan "Ready to code?" asks about is already its card in the conversation,
+                // so the approval card keeps only the question and its choices (Q5376 in
+                // transcript/plan_card.rs).
+                if object.contains_key("plan")
+                    && crate::transcript::plan_card::plan_card_waits(&state.messages.list)
+                {
+                    object.remove("plan");
+                }
             }
             Tri::Value(decorated)
         }
@@ -95,8 +103,12 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
             _ => String::new(),
         },
         approval_title: match prompt.as_ref() {
+            // A tool's name comes from the agent, so its hidden characters are written out.
             Some(InteractivePrompt::Approval { tool, .. }) => {
-                notice_tone::approval_title(state.session.agent.as_deref(), tool)
+                crate::questions::approval_text::plain_visible(&notice_tone::approval_title(
+                    state.session.agent.as_deref(),
+                    tool,
+                ))
             }
             _ => String::new(),
         },
@@ -114,6 +126,40 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
                 .unwrap_or_default()
                 .to_string(),
             _ => String::new(),
+        },
+        approval_display: match prompt.as_ref() {
+            Some(InteractivePrompt::Approval {
+                tool,
+                summary,
+                reason,
+                ..
+            }) => {
+                let detail = notice_tone::approval_detail(
+                    tool,
+                    state.transcript_view.working_directory.as_deref(),
+                );
+                let reason = reason.as_deref().map(str::trim).unwrap_or_default();
+                // gxserver's cut of a long summary (server/src/session_chat_interactive.rs).
+                let cut: Vec<_> = state
+                    .session
+                    .prompt
+                    .as_ref()
+                    .and_then(crate::questions::approval_text::ServerCut::of_summary)
+                    .into_iter()
+                    .collect();
+                Some(crate::questions::approval_text::ApprovalCardDisplay {
+                    command: summary
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| crate::questions::approval_text::inspect_cut(s, true, &cut)),
+                    command_cut: crate::questions::approval_text::server_cut_note(&cut),
+                    detail: (!detail.is_empty())
+                        .then(|| crate::questions::approval_text::inspect(&detail, false)),
+                    reason: (!reason.is_empty())
+                        .then(|| crate::questions::approval_text::inspect_prose(reason)),
+                })
+            }
+            _ => None,
         },
     };
 
@@ -135,6 +181,35 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         gates::working(state),
         &state.session.retired_async_question_ids,
     );
+}
+
+/// Decorates `prompt` for display without altering its original fields (so `Copy` and
+/// approve/deny RPCs keep the exact original text). Connector approval prompts (`connectorcard:*`)
+/// carry tool arguments in `questions[].question`, so each question gets a `questionDisplay`
+/// projection with hidden/control/escape markers. It is never shortened: each argument is part
+/// of what is asked, and gxserver already shortens long values field by field
+/// (server/src/connectors/agent/calls.rs `card_input`).
+fn decorate_prompt(raw: &Value, parsed: Option<&InteractivePrompt>) -> Value {
+    let is_connector_approval = parsed
+        .and_then(InteractivePrompt::tool_use_id)
+        .is_some_and(|id| id.starts_with("connectorcard:"));
+    if !is_connector_approval {
+        return raw.clone();
+    }
+    let mut decorated = raw.clone();
+    if let Some(questions) = decorated.get_mut("questions").and_then(Value::as_array_mut) {
+        for question in questions {
+            let text = question
+                .get("question")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !text.is_empty() {
+                question["questionDisplay"] =
+                    crate::questions::approval_text::inspect_value(text, false);
+            }
+        }
+    }
+    decorated
 }
 
 /// What an approval card asks, by the kind of tool waiting: a file write is an edit, not a command.
@@ -189,16 +264,37 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
         .filter(|line| line.starts_with("$ "))
         .map(str::to_string)
         .collect();
+    // Where gxserver wrote lines of its own into `approvalCommand` (a count of what it left out, a
+    // note that the start is not on the screen), at their places in the `$ ` lines drawn: they
+    // keep no `$ `, and the pass draws them as gxserver's gaps, never as typed command lines.
+    let mut command_cuts = Vec::new();
     if commands.is_empty() {
-        commands = raw
+        let raw_command = raw
             .get("approvalCommand")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(|line| format!("$ {line}"))
-            .collect();
+            .unwrap_or_default();
+        let sent_cuts = crate::questions::approval_text::ServerCut::of_approval_command(raw);
+        let mut line_start = 0usize;
+        let mut drawn = 0usize;
+        for line in raw_command.split('\n') {
+            let at = line_start;
+            line_start += line.chars().count() + 1;
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let cut = sent_cuts.iter().find(|cut| cut.at == at && line == trimmed);
+            let shown = match cut {
+                Some(cut) => {
+                    command_cuts
+                        .push(crate::questions::approval_text::ServerCut { at: drawn, ..*cut });
+                    trimmed.to_string()
+                }
+                None => format!("$ {trimmed}"),
+            };
+            drawn += shown.chars().count() + 1;
+            commands.push(shown);
+        }
     }
     object.remove("approvalCommand");
     // The open terminal output shows only what is above the prompt the card draws (notice_tail.rs);
@@ -234,10 +330,67 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
             object.remove("approval");
         }
     }
+    object.remove("collapsedDetailAlways");
     if commands.is_empty() {
         object.remove("collapsedDetail");
+        object.remove("collapsedDetailDisplay");
     } else {
-        object.insert("collapsedDetail".to_string(), json!(commands.join("\n")));
+        let joined = commands.join("\n");
+        let display = crate::questions::approval_text::inspect_cut(&joined, true, &command_cuts);
+        object.insert("collapsedDetail".to_string(), json!(display.preview_text));
+        object.insert("collapsedDetailDisplay".to_string(), json!(display));
+        // CDXC:SessionChat 2026-11-29 WHY: A card without choices never folds, so the command drawn only on a folded card never showed: a Hermes approval answers with buttons and named no command on the desktop, the web or the phone. Such a card draws the command block open, and gxserver also puts the command in the detail for phones whose chat core predates this, so the detail that repeats the command is dropped here (the command shows once).
+        // SEE-ALSO: server/src/hermes_gateway.rs (enrich_notice), apps/desktop/src/app/native_chat/notice.rs, apps/mobile/app/src/chat/native/cards/NoticeCard.tsx.
+        let has_choices = notice
+            .choices
+            .as_ref()
+            .is_some_and(|choices| choices.iter().any(|choice| !choice.label.trim().is_empty()));
+        if !has_choices && notice.dialog.is_none() {
+            object.insert("collapsedDetailAlways".to_string(), json!(true));
+            let command = raw
+                .get("approvalCommand")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            if !command.is_empty() && notice.detail.as_deref().map(str::trim) == Some(command) {
+                object.remove("detail");
+            }
+        }
+    }
+    // A card that asks before an agent goes on. Cursor's "Run this command?", Hermes' and OMP's
+    // approvals and a Codex dialog are `…InputBlocked` cards with a warning's look, and their
+    // detail holds the command, so they count too.
+    let is_approval_notice = crate::extras::dock_approvals::approval_kind(notice).is_some()
+        || notice_tone::notice_tone(notice) == "approval"
+        || notice.kind.ends_with("InputBlocked");
+    if is_approval_notice {
+        if !notice.title.is_empty() {
+            let title_display = crate::questions::approval_text::inspect_prose(&notice.title);
+            if title_display.has_hidden {
+                object.insert("titleDisplay".to_string(), json!(title_display));
+            }
+        }
+        if let Some(detail) = notice
+            .detail
+            .as_deref()
+            .filter(|d| !d.is_empty() && object.contains_key("detail"))
+        {
+            let detail_display = crate::questions::approval_text::inspect(detail, false);
+            if detail_display.has_hidden {
+                object.insert("detailDisplay".to_string(), json!(detail_display));
+            }
+        }
+        // The terminal's output and the Details lines are drawn as plain text, so their hidden
+        // characters are written out like the command's.
+        for field in ["screenTail", "details", "errorLines"] {
+            let visible = object
+                .get(field)
+                .and_then(Value::as_str)
+                .map(crate::questions::approval_text::plain_visible);
+            if let Some(visible) = visible {
+                object.insert(field.to_string(), json!(visible));
+            }
+        }
     }
     match crate::questions::terminal_picker::passthrough_presentation(notice) {
         Some(passthrough) => {
@@ -270,6 +423,12 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
                 "presentation".to_string(),
                 terminal_dialog_presentation(dialog),
             );
+            if is_approval_notice && !dialog.body.is_empty() {
+                decorated.insert(
+                    "bodyDisplay".to_string(),
+                    crate::questions::approval_text::inspect_value(&dialog.body, true),
+                );
+            }
             object.insert("dialog".to_string(), Value::Object(decorated));
         }
         None => {
@@ -301,14 +460,19 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
                         })
                         .map(|dialog_row| dialog_row.label.clone())
                         .unwrap_or_else(|| choice.label.clone());
+                    // An answer's words can hold part of the command ("Yes, and don't ask again
+                    // for … commands"), so their markers are written into them. The answer
+                    // itself goes by the row's index.
                     row.insert(
                         "collapsedLabel".to_string(),
-                        json!(collapsed_choice_label(&label)),
+                        json!(crate::questions::approval_text::plain_visible(
+                            &collapsed_choice_label(&label)
+                        )),
                     );
                     row.insert(
                         "label".to_string(),
-                        json!(crate::questions::notice_choices::without_key_hint(
-                            &choice.label
+                        json!(crate::questions::approval_text::plain_visible(
+                            crate::questions::notice_choices::without_key_hint(&choice.label)
                         )),
                     );
                     row.insert(
@@ -348,6 +512,15 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
                         .cloned()
                         .unwrap_or_default();
                     row.insert("answer".to_string(), answer.unwrap_or(Value::Null));
+                    if is_approval_notice {
+                        let visible = row
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .map(crate::questions::approval_text::plain_visible);
+                        if let Some(visible) = visible {
+                            row.insert("label".to_string(), json!(visible));
+                        }
+                    }
                     Some(Value::Object(row))
                 })
                 .collect();

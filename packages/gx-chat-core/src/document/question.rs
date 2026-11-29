@@ -31,6 +31,10 @@ pub struct QuestionCard {
     /// when the agent only offered a saved allow option).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approval_reason: String,
+    /// Processed approval display spans (hidden/bidi/control/escape markers + start/end shortening
+    /// for long commands), while `prompt.summary` keeps the exact original text for copy and RPCs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_display: Option<crate::questions::approval_text::ApprovalCardDisplay>,
     /// The answer went out while gxserver was away and goes again once it is back
     /// (`questions::unreachable_retry`); the card says it is reconnecting.
     #[serde(default)]

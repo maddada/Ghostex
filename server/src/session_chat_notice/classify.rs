@@ -187,26 +187,195 @@ fn extract_duration_phrase(rest: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// Whether a parsed usage-limit reset came from a relative duration ("resets in 30s") or a
+/// clock time ("resets 3pm (Europe/Berlin)"). Clock times carry only minute precision, so callers
+/// that schedule a continuation can add a slightly wider margin for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoticeResetKind {
+    Duration,
+    Clock,
+}
+
+/// Reset instant parsed from an agent's own usage-limit message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoticeReset {
+    pub(crate) at: chrono::DateTime<chrono::Utc>,
+    pub(crate) kind: NoticeResetKind,
+}
+
+/// Lines immediately after a matched usage-limit line that can carry a wrapped reset clause or
+/// `(Timezone)` on a narrow terminal, without scanning unrelated status bars or scrollback.
+const LIMIT_WRAP_CONTINUATION_LINES: usize = 3;
+
+fn is_limit_continuation_stop(trimmed: &str) -> bool {
+    trimmed.is_empty()
+        || is_decoration_line(trimmed)
+        || trimmed.starts_with('❯')
+        || trimmed.starts_with('›')
+        || trimmed.starts_with('⏺')
+        || trimmed.starts_with('●')
+        || trimmed.starts_with('•')
+        || trimmed.starts_with('⎿')
+        || trimmed.starts_with("? for ")
+}
+
+fn is_limit_error_line(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    crate::session_chat_notice_progress::usage_limit_error_message(&lower)
+        || lower.contains("exhausted your capacity")
+        || lower.contains("quota exceeded")
+        || lower.contains("quota will reset")
+        || lower.contains("rate limit")
+        || lower.contains("rate_limit")
+        || lower.contains("too many requests")
+        || lower.contains("out of extra usage")
+        || lower.contains("credit balance")
+        || lower.contains("out of credits")
+}
+
+fn slice_from_matched_line(lines: &[&str], idx: usize) -> String {
+    let mut parts = vec![lines[idx].trim()];
+    for line in lines
+        .iter()
+        .skip(idx + 1)
+        .take(LIMIT_WRAP_CONTINUATION_LINES)
+    {
+        let trimmed = line.trim();
+        if is_limit_continuation_stop(trimmed) {
+            break;
+        }
+        parts.push(trimmed);
+    }
+    parts.join(" ")
+}
+
+/// The matched limit line plus at most [`LIMIT_WRAP_CONTINUATION_LINES`] immediately following
+/// non-blank continuation lines (for a wrapped reset time or timezone). Never reads unrelated
+/// status bars, Codex `/status`, or earlier agent output from the rest of the 40-line screen tail.
+fn matched_limit_snippet(notice: &SessionChatTerminalNotice) -> Option<String> {
+    if let Some(details) = notice
+        .details
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(tail) = notice.screen_tail.as_deref() {
+            let lines: Vec<&str> = tail.lines().collect();
+            let matched_idx = lines
+                .iter()
+                .rposition(|line| line.trim() == details)
+                .or_else(|| {
+                    lines.iter().rposition(|line| {
+                        let t = line.trim();
+                        !t.is_empty()
+                            && (t.contains(details) || (details.len() >= 16 && details.contains(t)))
+                    })
+                });
+            if let Some(idx) = matched_idx {
+                return Some(slice_from_matched_line(&lines, idx));
+            }
+        }
+        return Some(details.to_string());
+    }
+    let tail = notice.screen_tail.as_deref()?;
+    let lines: Vec<&str> = tail.lines().collect();
+    let idx = lines.iter().rposition(|line| is_limit_error_line(line))?;
+    Some(slice_from_matched_line(&lines, idx))
+}
+
 /// Parses a relative reset or retry duration from a usage-limit notice (`Resets in 3h16m25s`,
-/// `Resets in 1h 23m`, `Resets in 30 seconds`, `retry in 30s`, etc.) using the shared Go duration
-/// parser and spaced-unit accumulation.
+/// `Resets in 1h 23m`, `Resets in 30 seconds`, `retry in 30s`, `try again in 15 minutes`, etc.)
+/// using the shared Go duration parser and spaced-unit accumulation. Reads only the matched limit
+/// line (plus wrapped continuation lines) and the notice summary, never unrelated screen scrollback.
 pub(crate) fn parse_notice_reset_duration(
     notice: &SessionChatTerminalNotice,
 ) -> Option<chrono::Duration> {
-    let tail = notice.screen_tail.as_deref().unwrap_or_default();
-    let texts = [
-        notice.details.clone().unwrap_or_default(),
-        notice.detail.clone().unwrap_or_default(),
-        tail.lines().map(str::trim).collect::<Vec<_>>().join(" "),
-    ];
-    texts
-        .iter()
-        .find_map(|text| parse_reset_duration_text(text))
+    let snippet = matched_limit_snippet(notice);
+    let found = [
+        notice.details.as_deref(),
+        snippet.as_deref(),
+        notice.detail.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(parse_reset_duration_text);
+    found
+}
+
+/// Parses the reset instant from a usage-limit notice, supporting both relative durations
+/// (`resets in 3h16m25s`, `retry in 30s`, `try again in 15m`) and clock times (`resets 3pm`,
+/// `resets 3pm (Europe/Berlin)`, `resets Nov 30 at 7am (Asia/Dubai)`, `try again at 3:45 PM`).
+///
+/// Anchors on `notice.detected_at` (falling back to `now`); callers with a transcript timestamp
+/// for the limit error should prefer [`parse_notice_reset_at`].
+pub(crate) fn parse_notice_reset(
+    notice: &SessionChatTerminalNotice,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<NoticeReset> {
+    parse_notice_reset_at(notice, None, now)
+}
+
+/// Like [`parse_notice_reset`], anchoring on `anchor_override` (typically the limit error's
+/// timestamp from the session transcript) when available, then `notice.detected_at`, then `now`,
+/// so a dateless clock time that already passed does not roll to tomorrow after a gxserver restart.
+pub(crate) fn parse_notice_reset_at(
+    notice: &SessionChatTerminalNotice,
+    anchor_override: Option<chrono::DateTime<chrono::Utc>>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<NoticeReset> {
+    let anchor = anchor_override
+        .or_else(|| {
+            chrono::DateTime::parse_from_rfc3339(&notice.detected_at)
+                .ok()
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+        })
+        .unwrap_or(now);
+    if let Some(duration) = parse_notice_reset_duration(notice) {
+        return Some(NoticeReset {
+            at: anchor + duration,
+            kind: NoticeResetKind::Duration,
+        });
+    }
+    let details_match = notice
+        .details
+        .as_deref()
+        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor));
+    if let Some((at, true)) = details_match {
+        return Some(NoticeReset {
+            at,
+            kind: NoticeResetKind::Clock,
+        });
+    }
+    // A narrow terminal can wrap "(Europe/Berlin)" onto the next line right after the matched
+    // limit line; read only the matched line plus its immediate wrapped continuation lines.
+    let snippet_match = matched_limit_snippet(notice)
+        .as_deref()
+        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor));
+    if let Some((at, true)) = snippet_match {
+        return Some(NoticeReset {
+            at,
+            kind: NoticeResetKind::Clock,
+        });
+    }
+    if let Some((at, _)) = details_match.or(snippet_match) {
+        return Some(NoticeReset {
+            at,
+            kind: NoticeResetKind::Clock,
+        });
+    }
+    notice
+        .detail
+        .as_deref()
+        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor))
+        .map(|(at, _)| NoticeReset {
+            at,
+            kind: NoticeResetKind::Clock,
+        })
 }
 
 pub(crate) fn parse_reset_duration_text(text: &str) -> Option<chrono::Duration> {
     let lower = text.to_ascii_lowercase();
-    for needle in ["resets in ", "retry in "] {
+    for needle in ["resets in ", "retry in ", "try again in "] {
         let mut offset = 0;
         while let Some(found) = lower[offset..].find(needle) {
             let start = offset + found + needle.len();
@@ -255,6 +424,274 @@ pub(crate) fn parse_reset_duration_text(text: &str) -> Option<chrono::Duration> 
         }
     }
     None
+}
+
+/// Parses a clock-time reset phrase (`resets 3pm (Europe/Berlin)`, `resets 2:50pm`,
+/// `resets Nov 30 at 7am (Asia/Dubai)`, `resets Dec 1, 1:59pm (UTC)`, `try again at 3:45 PM`)
+/// into `(utc_instant, has_explicit_timezone)`. Takes the last valid match in `text` so a newer
+/// banner wins over scrollback.
+fn parse_reset_clock_text_with_zone(
+    text: &str,
+    anchor: chrono::DateTime<chrono::Utc>,
+) -> Option<(chrono::DateTime<chrono::Utc>, bool)> {
+    let lower = text.to_ascii_lowercase();
+    let mut best: Option<(usize, chrono::DateTime<chrono::Utc>, bool)> = None;
+    for needle in ["resets ", "try again at "] {
+        let mut offset = 0;
+        while let Some(found) = lower[offset..].find(needle) {
+            let start = offset + found + needle.len();
+            let rest = text[start..].trim_start();
+            // Relative durations ("resets in ...") belong to `parse_reset_duration_text`.
+            let is_relative = needle == "resets "
+                && rest
+                    .get(..3)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("in "));
+            if !is_relative {
+                let clause = if needle == "resets "
+                    && rest
+                        .get(..3)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("at "))
+                {
+                    rest[3..].trim_start()
+                } else {
+                    rest
+                };
+                if let Some((at, explicit_zone)) = parse_clock_clause(clause, anchor) {
+                    if best.is_none_or(|(pos, _, _)| start >= pos) {
+                        best = Some((start, at, explicit_zone));
+                    }
+                }
+            }
+            offset = start;
+        }
+    }
+    best.map(|(_, at, explicit_zone)| (at, explicit_zone))
+}
+
+fn parse_clock_clause(
+    clause: &str,
+    anchor: chrono::DateTime<chrono::Utc>,
+) -> Option<(chrono::DateTime<chrono::Utc>, bool)> {
+    use jiff::{civil, tz::TimeZone, Timestamp};
+
+    // Stop at inline separators or newlines so unrelated trailing text cannot leak in.
+    let end = clause.find(['\n', '\r', '·', '|']).unwrap_or(clause.len());
+    let tokens: Vec<&str> = clause[..end].split_whitespace().take(8).collect();
+    if tokens.is_empty() {
+        return None;
+    }
+
+    let mut idx = 0;
+    let mut explicit_date: Option<(Option<i16>, i8, i8)> = None;
+
+    // Optional date prefix: `Nov 30 [2026] [at]`, `Nov 30, [2026]`, `Nov 30th, 2026`.
+    if let Some(month) = parse_month_word(tokens[idx]) {
+        if idx + 1 < tokens.len() {
+            if let Some(day) = parse_day_word(tokens[idx + 1]) {
+                idx += 2;
+                let mut year = None;
+                if idx < tokens.len() {
+                    let clean_year = tokens[idx].trim_end_matches([',', '.']);
+                    if clean_year.len() == 4 {
+                        if let Ok(parsed) = clean_year.parse::<i16>() {
+                            if (2020..=2100).contains(&parsed) {
+                                year = Some(parsed);
+                                idx += 1;
+                            }
+                        }
+                    }
+                }
+                if idx < tokens.len() && tokens[idx].eq_ignore_ascii_case("at") {
+                    idx += 1;
+                }
+                explicit_date = Some((year, month, day));
+            }
+        }
+    }
+
+    if idx >= tokens.len() {
+        return None;
+    }
+
+    // Clock time: `3pm`, `2:50pm`, `3 pm`, `2:50 PM`, or 24-hour `15:00`.
+    let raw_time = tokens[idx];
+    let time_ends_clause = raw_time.ends_with(['.', ')', ';', '!', '?']);
+    let clean_time = raw_time.trim_end_matches(['.', ',', ')', ';', '!', '?']);
+    let (hour, minute, next_idx, ended_clause) = if let Some((h, m)) = parse_12h_clock(clean_time) {
+        (h, m, idx + 1, time_ends_clause)
+    } else if !time_ends_clause && idx + 1 < tokens.len() {
+        let next_raw = tokens[idx + 1];
+        let next_ends = next_raw.ends_with(['.', ')', ';', '!', '?']);
+        let next_clean = next_raw.trim_end_matches(['.', ',', ')', ';', '!', '?']);
+        if next_clean.eq_ignore_ascii_case("am") || next_clean.eq_ignore_ascii_case("pm") {
+            let combined = format!("{clean_time}{next_clean}");
+            let (h, m) = parse_12h_clock(&combined)?;
+            (h, m, idx + 2, next_ends)
+        } else if let Some((h, m)) = parse_24h_clock(clean_time) {
+            (h, m, idx + 1, time_ends_clause)
+        } else {
+            return None;
+        }
+    } else if let Some((h, m)) = parse_24h_clock(clean_time) {
+        (h, m, idx + 1, time_ends_clause)
+    } else {
+        return None;
+    };
+
+    // Optional timezone right after the time: `(Europe/Berlin)`, `(UTC)`, or bare `UTC`/`GMT`.
+    // Skip TUI box/continuation borders if a narrow pane wrapped the timezone onto the next line.
+    let mut explicit_zone = false;
+    let mut zone = TimeZone::system();
+    let mut tz_idx = next_idx;
+    while tz_idx < tokens.len() && matches!(tokens[tz_idx], "│" | "┃" | "║" | "⎿") {
+        tz_idx += 1;
+    }
+    if !ended_clause && tz_idx < tokens.len() {
+        let tz_tok = tokens[tz_idx];
+        let candidate = if let Some(inner) = tz_tok.strip_prefix('(') {
+            inner
+                .split(')')
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        } else {
+            let clean = tz_tok.trim_end_matches(['.', ',', ')', ';', '!', '?']);
+            (clean.eq_ignore_ascii_case("utc")
+                || clean.eq_ignore_ascii_case("gmt")
+                || clean.eq_ignore_ascii_case("z")
+                || clean.contains('/'))
+            .then_some(clean)
+        };
+        if let Some(name) = candidate {
+            if let Some(parsed_zone) = resolve_timezone(name) {
+                zone = parsed_zone;
+                explicit_zone = true;
+            }
+        }
+    }
+
+    let anchor_ts =
+        Timestamp::new(anchor.timestamp(), anchor.timestamp_subsec_nanos() as i32).ok()?;
+    let today = anchor_ts.to_zoned_datetime(zone.clone()).date();
+    let to_instant = |date: civil::Date| -> Option<Timestamp> {
+        Some(
+            date.at(hour, minute, 0, 0)
+                .to_zoned_datetime(zone.clone())
+                .ok()?
+                .timestamp(),
+        )
+    };
+    let resets = match explicit_date {
+        Some((Some(year), month, day)) => to_instant(civil::Date::new(year, month, day).ok()?)?,
+        Some((None, month, day)) => {
+            let this_year = to_instant(civil::Date::new(today.year(), month, day).ok()?)?;
+            // A date already a day gone is next year's ("Jan 2" read on Dec 30).
+            if this_year.as_second() < anchor_ts.as_second() - 86_400 {
+                to_instant(civil::Date::new(today.year() + 1, month, day).ok()?)?
+            } else {
+                this_year
+            }
+        }
+        None => {
+            let today_at = to_instant(today)?;
+            // Only roll a dateless clock time to tomorrow when it is more than 12 hours in the
+            // past (e.g. "resets 3am" read at 11pm -> tomorrow 3am). A time that passed within
+            // the last 12 hours (e.g. "resets 2:50pm" still on screen when gxserver restarts at
+            // 4pm) already happened today, so callers continue right away via `at.max(now)`.
+            if anchor_ts.as_second() - today_at.as_second() > 12 * 3600 {
+                to_instant(today.tomorrow().ok()?)?
+            } else {
+                today_at
+            }
+        }
+    };
+    let utc = chrono::DateTime::<chrono::Utc>::from_timestamp(
+        resets.as_second(),
+        resets.subsec_nanosecond().max(0) as u32,
+    )?;
+    Some((utc, explicit_zone))
+}
+
+fn resolve_timezone(name: &str) -> Option<jiff::tz::TimeZone> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("z") || trimmed.eq_ignore_ascii_case("utc") {
+        return Some(jiff::tz::TimeZone::UTC);
+    }
+    jiff::tz::TimeZone::get(trimmed).ok()
+}
+
+fn parse_12h_clock(text: &str) -> Option<(i8, i8)> {
+    let lower = text.trim().to_ascii_lowercase();
+    let (digits, pm) = if let Some(rest) = lower.strip_suffix("pm") {
+        (rest.trim(), true)
+    } else if let Some(rest) = lower.strip_suffix("am") {
+        (rest.trim(), false)
+    } else {
+        return None;
+    };
+    let (hour, minute) = match digits.split_once(':') {
+        Some((h, m)) if m.len() == 2 => (h.parse::<i8>().ok()?, m.parse::<i8>().ok()?),
+        Some(_) => return None,
+        None => (digits.parse::<i8>().ok()?, 0),
+    };
+    if !(1..=12).contains(&hour) || !(0..60).contains(&minute) {
+        return None;
+    }
+    Some(((hour % 12) + if pm { 12 } else { 0 }, minute))
+}
+
+fn parse_24h_clock(text: &str) -> Option<(i8, i8)> {
+    let (h, m) = text.trim().split_once(':')?;
+    if m.len() != 2 || h.is_empty() || h.len() > 2 {
+        return None;
+    }
+    let hour = h.parse::<i8>().ok()?;
+    let minute = m.parse::<i8>().ok()?;
+    if !(0..24).contains(&hour) || !(0..60).contains(&minute) {
+        return None;
+    }
+    Some((hour, minute))
+}
+
+fn parse_month_word(token: &str) -> Option<i8> {
+    match token
+        .trim_end_matches(['.', ','])
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jan" | "january" => Some(1),
+        "feb" | "february" => Some(2),
+        "mar" | "march" => Some(3),
+        "apr" | "april" => Some(4),
+        "may" => Some(5),
+        "jun" | "june" => Some(6),
+        "jul" | "july" => Some(7),
+        "aug" | "august" => Some(8),
+        "sep" | "sept" | "september" => Some(9),
+        "oct" | "october" => Some(10),
+        "nov" | "november" => Some(11),
+        "dec" | "december" => Some(12),
+        _ => None,
+    }
+}
+
+fn parse_day_word(token: &str) -> Option<i8> {
+    let clean = token.trim_end_matches([',', '.']);
+    let digits = clean
+        .strip_suffix("st")
+        .or_else(|| clean.strip_suffix("nd"))
+        .or_else(|| clean.strip_suffix("rd"))
+        .or_else(|| clean.strip_suffix("th"))
+        .or_else(|| clean.strip_suffix("ST"))
+        .or_else(|| clean.strip_suffix("ND"))
+        .or_else(|| clean.strip_suffix("RD"))
+        .or_else(|| clean.strip_suffix("TH"))
+        .unwrap_or(clean);
+    let day = digits.parse::<i8>().ok()?;
+    (1..=31).contains(&day).then_some(day)
 }
 
 /*
@@ -640,19 +1077,23 @@ pub fn classify_session_chat_terminal_notice(
         }
     }
     if agent == SessionChatOptionAgent::Antigravity {
-        if let Some(picker) =
-            crate::session_chat_antigravity_permission::detect_antigravity_permission_picker(
+        // The request is the card's command too, so a folded card and the dock row name it as
+        // Grok's do.
+        if let Some((picker, command)) =
+            crate::session_chat_antigravity_permission::detect_antigravity_permission_picker_with_command(
                 screen_text,
             )
         {
-            return Some(notice_from_picker(&screen, picker));
+            return Some(notice_from_picker(&screen, picker).with_approval_command_text(command));
         }
     }
     if agent == SessionChatOptionAgent::Copilot {
-        if let Some(picker) =
-            crate::session_chat_copilot_permission::detect_copilot_permission_picker(screen_text)
+        if let Some((picker, command)) =
+            crate::session_chat_copilot_permission::detect_copilot_permission_picker_with_command(
+                screen_text,
+            )
         {
-            return Some(notice_from_picker(&screen, picker));
+            return Some(notice_from_picker(&screen, picker).with_approval_command_text(command));
         }
     }
     if agent == SessionChatOptionAgent::Codex {
@@ -779,9 +1220,11 @@ pub fn classify_session_chat_terminal_notice(
         if let Some(picker) =
             crate::session_chat_grok_permission::detect_grok_permission_picker(screen_text)
         {
-            return Some(notice_from_picker(&screen, picker).with_approval_command(
-                crate::session_chat_grok_permission::grok_permission_command(screen_text),
-            ));
+            return Some(
+                notice_from_picker(&screen, picker).with_approval_command_text(
+                    crate::session_chat_grok_permission::grok_permission_command(screen_text),
+                ),
+            );
         }
         if let Some(blocking) =
             crate::session_chat_grok_blocking::detect_grok_blocking_screen(screen_text)

@@ -180,6 +180,7 @@ impl ChatHostHandle {
                 wake: Arc::new(move || defer_wake(id)),
                 last_revision: 0,
                 paused: false,
+                focused: false,
             },
         }));
         submit(Some(HostCommand::Call {
@@ -215,6 +216,14 @@ impl ChatHostHandle {
             key: self.key.clone(),
             sink: self.id,
             paused,
+        }));
+    }
+
+    pub(crate) fn set_focused(&self, focused: bool) {
+        submit(Some(HostCommand::Focus {
+            key: self.key.clone(),
+            sink: self.id,
+            focused,
         }));
     }
 

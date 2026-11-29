@@ -354,7 +354,12 @@ impl NativeChatView {
                     .into_any_element(),
             );
         } else if !has_rows && !text(dialog, "body").is_empty() {
-            body.push(
+            let raw_body = text(dialog, "body");
+            let body_display = &dialog["bodyDisplay"];
+            let shortened = super::approval_text::has_short(body_display);
+            let body_key = format!("terminal-dialog-body:{dialog_id}");
+            let body_open = self.expanded.contains(&body_key);
+            let mut column = div().flex().flex_col().gap(px(4.0 * p.scale)).child(
                 div()
                     .id("terminal-dialog-body")
                     .max_h(px(256.0 * p.scale))
@@ -364,9 +369,34 @@ impl NativeChatView {
                     .bg(p.border.opacity(0.3))
                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                     .text_size(px(12.0 * p.scale))
-                    .child(text(dialog, "body"))
-                    .into_any_element(),
+                    .child(super::approval_text::render_spans(
+                        body_display,
+                        &raw_body,
+                        body_open,
+                        p,
+                    )),
             );
+            if shortened {
+                let toggle_key = body_key.clone();
+                column = column.child(
+                    super::approval_text::expand_toggle(
+                        "terminal-dialog-body-toggle",
+                        body_open,
+                        super::approval_text::omitted_chars(body_display),
+                        "Show full command",
+                        "Show less",
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if !this.expanded.remove(&toggle_key) {
+                            this.expanded.insert(toggle_key.clone());
+                        }
+                        cx.notify();
+                    })),
+                );
+            }
+            body.push(column.into_any_element());
         }
         if dialog["input"] == "text" || dialog["input"] == "search" {
             let identity = format!(

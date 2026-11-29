@@ -712,6 +712,11 @@ impl NativeChatView {
         } else if action.command["type"] == super::boosts::COMPOSER_EDIT_COMMAND {
             // Cut, Copy, Paste or Select All in the chat box's right-click menu (boosts.rs).
             self.composer_edit_command(&action.command, window, cx);
+        } else if action.command["type"]
+            == ghostex_gx_chat_core::composer::quote_pills::COMPOSER_EXPAND_COMMAND
+        {
+            // Expand text on a chat box quote pill's right-click menu (quote_pill_drag.rs).
+            self.expand_quote_pill_command(&action.command, cx);
         } else if action.command["type"] == ghostex_gx_chat_core::extras::boosts::PILL_COMMAND {
             // Expand, Edit Boost or Remove on a chat box Boost pill's right-click menu (boosts.rs).
             self.boost_pill_command(&action.command, cx);

@@ -46,15 +46,8 @@ pub(in crate::windows_terminal_backend) fn mirror_settings_into(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("Could not read the settings file: {error}")),
     };
-    let mut child = hidden_command("wsl.exe")
-        .args([
-            "--distribution",
-            distribution,
-            "--exec",
-            "sh",
-            "-lc",
-            MIRROR_SCRIPT,
-        ])
+    let mut child = wsl_exec_command(distribution)?
+        .args(["sh", "-lc", MIRROR_SCRIPT])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

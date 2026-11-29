@@ -693,18 +693,36 @@ impl<'a> DomainRepository<'a> {
     /// `Value::as_str` / `as_array` reads would give. SQLite pulls the two keys out of the JSON
     /// column, so no row is hydrated.
     pub fn list_recorded_agent_session_ids(&self) -> DomainResult<Vec<String>> {
-        let mut statement = self
-            .db
-            .prepare_cached(
-                r#"
+        self.agent_session_ids(
+            r#"
                 SELECT CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
                             THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END,
                        CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
                             THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END
                 FROM sessions
                 "#,
-            )
-            .map_err(sql_error)?;
+        )
+    }
+
+    /// [`Self::list_recorded_agent_session_ids`] without the conversations imported from outside
+    /// Ghostex (`runtimeSettings.externalSession`): the chats Ghostex started, which are all the
+    /// history Ghostex reads while Read chats from outside Ghostex is off
+    /// (crate::agent_data_access).
+    pub fn list_ghostex_started_agent_session_ids(&self) -> DomainResult<Vec<String>> {
+        self.agent_session_ids(
+            r#"
+                SELECT CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
+                            THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END,
+                       CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
+                            THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END
+                FROM sessions
+                WHERE json_type(runtimeSettingsJson, '$.externalSession') IS NOT 'true'
+                "#,
+        )
+    }
+
+    fn agent_session_ids(&self, query: &str) -> DomainResult<Vec<String>> {
+        let mut statement = self.db.prepare_cached(query).map_err(sql_error)?;
         let rows = statement
             .query_map([], |row| {
                 Ok((
