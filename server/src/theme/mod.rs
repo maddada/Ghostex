@@ -12,4 +12,4 @@ mod journal;
 mod look;
 mod readability;
 
-pub(crate) use endpoint::{handle_theme_http, THEME_ENDPOINT};
+pub(crate) use endpoint::{handle_theme_http, THEME_ENDPOINT, THEME_SUBMIT_ENDPOINT};

@@ -165,8 +165,26 @@ fn keep_screenshot(folder: &Path, name: &str, encoded: &str) -> Result<PathBuf, 
         slug(name),
         chrono::Local::now().format("%Y%m%d-%H%M%S")
     ));
-    std::fs::write(&path, &bytes)
-        .map_err(|failure| format!("Could not keep the screenshot: {failure}"))?;
+    // The folder and the picture are the person's own: nobody else on the computer reads them,
+    // whatever the folder above allows.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
+    }
+    let written = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        use std::io::Write as _;
+        options.open(&path)?.write_all(&bytes)
+    })();
+    written
+        .map_err(|failure: std::io::Error| format!("Could not keep the screenshot: {failure}"))?;
     let mut kept: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()

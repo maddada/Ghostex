@@ -376,6 +376,32 @@ fn community_list(flags: &Flags) -> CliResult<()> {
     Ok(())
 }
 
+/// The id of the community theme `wanted` names: its id, else the one theme with that name (any
+/// case). gxserver applies by id only, so a theme titled like another's id can't stand in for it.
+fn community_theme_id(wanted: &str, flags: &Flags) -> CliResult<String> {
+    let wanted = wanted.trim();
+    let answer = theme(json!({ "op": "communityList" }), flags)?;
+    let themes = answer["themes"].as_array().cloned().unwrap_or_default();
+    if themes.iter().any(|theme| text(theme, "id") == wanted) {
+        return Ok(wanted.to_string());
+    }
+    let named: Vec<&str> = themes
+        .iter()
+        .filter(|theme| text(theme, "name").eq_ignore_ascii_case(wanted))
+        .map(|theme| text(theme, "id"))
+        .collect();
+    match named.as_slice() {
+        [id] => Ok((*id).to_string()),
+        [] => Err(CliError::Other(format!(
+            "There is no community theme \"{wanted}\". `ghostex theme community` lists them."
+        ))),
+        ids => Err(CliError::Other(format!(
+            "More than one community theme is named \"{wanted}\": apply one by its id ({}).",
+            ids.join(", ")
+        ))),
+    }
+}
+
 /// `community apply <theme>`: one community theme, as one change.
 fn community_apply(rest: &[String], flags: &Flags) -> CliResult<()> {
     let wanted = rest.join(" ");
@@ -385,8 +411,9 @@ fn community_apply(rest: &[String], flags: &Flags) -> CliResult<()> {
                 .to_string(),
         ));
     }
+    let id = community_theme_id(&wanted, flags)?;
     let answer = theme(
-        with_caller(json!({ "op": "communityApply", "theme": wanted })),
+        with_caller(json!({ "op": "communityApply", "theme": id })),
         flags,
     )?;
     let headline = format!(
@@ -425,7 +452,8 @@ fn submit(rest: &[String], flags: &Flags, appearance: Option<&str>) -> CliResult
             .map_err(|failure| CliError::Other(format!("Could not read {file}: {failure}")))?;
         params["screenshotBase64"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
     }
-    let answer = theme(params, flags)?;
+    // The path with room for the screenshot (`THEME_SUBMIT_ENDPOINT` in server/src/theme/endpoint.rs).
+    let answer = call_gxserver_rpc("/api/themeSubmit", &params, flags)?;
     if flags.truthy("json") {
         print_json(&answer);
         return Ok(());

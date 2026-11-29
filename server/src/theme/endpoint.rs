@@ -36,6 +36,10 @@ use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse
 use crate::storage::open_gxserver_database;
 
 pub(crate) const THEME_ENDPOINT: &str = "/api/theme";
+/// `communitySubmit` alone, with room for the screenshot it carries: `/api/theme` keeps the usual
+/// request size for every op (it answers `communitySubmit` too, for a call without a large
+/// picture), so no other op accepts a large body.
+pub(crate) const THEME_SUBMIT_ENDPOINT: &str = "/api/themeSubmit";
 
 /// What the app's settings save records as the writer.
 const SETTINGS_SOURCE: &str = "cli:theme";
@@ -744,7 +748,13 @@ pub(crate) async fn handle_theme_http(
         Ok(params) => params,
         Err(failure) => return domain_error_response(endpoint_path, request_id, failure),
     };
+    let submit_only = endpoint_path == THEME_SUBMIT_ENDPOINT;
     let answer = match text(&params, "op") {
+        "" | "communitySubmit" if submit_only => community_submit::submit(&state, &params).await,
+        other if submit_only => Err(error(
+            "badRequest",
+            format!("{THEME_SUBMIT_ENDPOINT} only takes communitySubmit, not \"{other}\"."),
+        )),
         "" | "read" => read(&state),
         "history" => history(&state),
         "change" => one_change(&state, &params),

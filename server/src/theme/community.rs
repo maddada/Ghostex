@@ -20,7 +20,9 @@ use crate::server::AppState;
 
 fn fetch_error(failure: FetchError) -> DomainStateError {
     match failure {
-        FetchError::Offline(message) => error("dependencyUnavailable", message),
+        FetchError::Offline(message) | FetchError::Unavailable(message) => {
+            error("dependencyUnavailable", message)
+        }
         FetchError::Refused(message) => error("badRequest", message),
     }
 }
@@ -88,17 +90,20 @@ async fn load_catalog(state: &AppState, refresh: bool) -> Result<Catalog, Domain
         .map_err(fetch_error)
 }
 
+/// The theme with id `wanted`. Only the id names a theme here: a title is whatever its author
+/// wrote, so one theme could carry another's id as its title and be applied in its place
+/// (security review of PR 878). `ghostex theme community apply <name>` looks the id up itself.
 fn find<'a>(catalog: &'a Catalog, wanted: &str) -> Result<&'a CommunityTheme, DomainStateError> {
     let wanted = wanted.trim();
     catalog
         .themes
         .iter()
-        .find(|theme| theme.id.eq_ignore_ascii_case(wanted) || theme.name.eq_ignore_ascii_case(wanted))
+        .find(|theme| theme.id == wanted)
         .ok_or_else(|| {
             error(
                 "notFound",
                 format!(
-                    "There is no community theme \"{wanted}\". `ghostex theme community` lists them."
+                    "There is no community theme with the id \"{wanted}\". `ghostex theme community` lists them."
                 ),
             )
         })
@@ -119,7 +124,7 @@ pub(crate) async fn list(
     let catalog = load_catalog(state, flag(params, "refresh")).await?;
     let settings = read_settings(state)?;
     let (catalog, pictures) = tokio::task::spawn_blocking(move || {
-        let pictures = community_fetch::ensure_previews(&catalog);
+        let pictures = community_fetch::ensure_previews(&catalog, inline);
         (catalog, pictures)
     })
     .await
@@ -160,11 +165,14 @@ pub(crate) async fn list(
                 "applied": applied.as_deref() == Some(theme.id.as_str()),
                 "changes": look["changes"],
                 "preview": file_json(FileKind::Preview),
-                "previewPath": picture.as_ref().map(|(path, _)| path.to_string_lossy()),
+                "previewPath": picture.as_ref().map(|picture| picture.path.to_string_lossy()),
                 "artwork": file_json(FileKind::Artwork),
             });
             if inline {
-                card["previewBase64"] = json!(picture.as_ref().map(|(_, bytes)| base64(bytes)));
+                card["previewBase64"] = json!(picture
+                    .as_ref()
+                    .and_then(|picture| picture.bytes.as_deref())
+                    .map(base64));
             }
             card
         })
@@ -198,7 +206,7 @@ pub(crate) async fn file(
     Ok(answer)
 }
 
-/// `communityApply`: community theme `theme` (its id or name) as one `set`. Its artwork is
+/// `communityApply`: community theme `theme` (its id) as one `set`. Its artwork is
 /// downloaded and checked first; when that fails nothing is applied.
 pub(crate) async fn apply(
     state: &AppState,

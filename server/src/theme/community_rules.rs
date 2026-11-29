@@ -133,21 +133,84 @@ pub(crate) fn art_key(dark: bool) -> &'static str {
     }
 }
 
+/// The longest value a theme may write for one setting.
+const MAX_VALUE_CHARS: usize = 80;
+
+/// `#rrggbb`.
 fn is_hex_colour(text: &str) -> bool {
-    text.len() == 7
-        && text.starts_with('#')
-        && text[1..].chars().all(|digit| digit.is_ascii_hexdigit())
+    text.strip_prefix('#')
+        .is_some_and(|digits| digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// A plain decimal number as both validators read it: an optional minus, up to four digits with no
+/// leading zero, and up to three decimals (`-24`, `0.5`, `100`). Nothing else `parse::<f64>` or
+/// JavaScript's `Number()` would also take (`0x10`, `1e2`, `+5`, `.5`, `inf`).
+fn decimal(text: &str) -> Option<f64> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (whole, decimals) = match digits.split_once('.') {
+        Some((whole, decimals)) => (whole, Some(decimals)),
+        None => (digits, None),
+    };
+    let all_digits = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
+    let whole_reads =
+        all_digits(whole) && whole.len() <= 4 && (whole == "0" || !whole.starts_with('0'));
+    let decimals_read = decimals.is_none_or(|part| all_digits(part) && part.len() <= 3);
+    (whole_reads && decimals_read)
+        .then(|| text.parse::<f64>().ok())
+        .flatten()
+}
+
+/// `6%`, `12.5%`, `100%`: a number from 0 to 100 with at most one decimal, then `%`.
+fn is_percent(text: &str) -> bool {
+    text.strip_suffix('%').is_some_and(|number| {
+        !number.starts_with('-')
+            && number
+                .split_once('.')
+                .is_none_or(|(_, decimals)| decimals.len() == 1)
+            && decimal(number).is_some_and(|value| (0.0..=100.0).contains(&value))
+    })
+}
+
+/// A theme colour as a community theme may write it: `default`, an opacity of the text colour
+/// (`6%`), a step off the window colour (`base+4%`, `base-10%`, `base+4%/80%`), or a colour
+/// (`#rgb`, `#rrggbb`, `#rrggbbaa`). Stricter than what `ghostex theme set` reads, and the same as
+/// the extensions repository's check, so a value one accepts the other does too.
+fn is_theme_colour_value(text: &str) -> bool {
+    if text == "default" || is_percent(text) {
+        return true;
+    }
+    if let Some(digits) = text.strip_prefix('#') {
+        return matches!(digits.len(), 3 | 6 | 8) && digits.chars().all(|c| c.is_ascii_hexdigit());
+    }
+    let Some(step) = text.strip_prefix("base") else {
+        return false;
+    };
+    let (step, alpha) = match step.split_once('/') {
+        Some((step, alpha)) => (step, Some(alpha)),
+        None => (step, None),
+    };
+    step.strip_prefix(['+', '-']).is_some_and(is_percent) && alpha.is_none_or(is_percent)
 }
 
 /// `raw` as the value `key` takes, or why a theme of this mode may not set it.
+///
+/// CDXC:Theming 2026-11-29 WHY: the security review of PR 878 found the extensions repository's check and this one read values differently (JavaScript's `trim()` drops an invisible U+FEFF that Rust's keeps, `Number()` takes `0x10`), so a value could pass the review there and be refused, or worse, here. Both now read a value the same strict way: it must be printable ASCII, exactly its trimmed form and short, a number is a plain decimal, and a theme colour is one of four written forms. Only then does it reach the settings catalog's own parsers.
 fn checked(key: &str, raw: &str, dark: bool) -> Result<String, String> {
-    let raw = raw.trim();
+    let refused = || format!("\"{raw}\" is not a value \"{key}\" may take in a community theme.");
+    // Printable ASCII only (every palette name Ghostex lists is), with nothing to trim.
+    let plain = raw.bytes().all(|byte| (0x20..=0x7e).contains(&byte));
+    if !plain || raw != raw.trim() || raw.len() > MAX_VALUE_CHARS {
+        return Err(refused());
+    }
     if let Some((named, role)) = key.split_once('.') {
         if named != appearance(dark) || theme_role(role).is_none() {
             return Err(format!(
                 "\"{key}\" is not a theme colour of a {} theme.",
                 appearance(dark)
             ));
+        }
+        if !is_theme_colour_value(raw) {
+            return Err(refused());
         }
         return Ok(match look::role_value(raw)? {
             Value::String(value) => value,
@@ -158,11 +221,10 @@ fn checked(key: &str, raw: &str, dark: bool) -> Result<String, String> {
         .find(|(name, _)| *name == key)
         .map(|(_, rule)| *rule)
         .ok_or_else(|| format!("\"{key}\" is not a setting a community theme may carry."))?;
-    let refused = || format!("\"{raw}\" is not a value \"{key}\" may take in a community theme.");
     match rule {
         Rule::Number(min, max) => {
-            let number: f64 = raw.parse().map_err(|_| refused())?;
-            if !number.is_finite() || number < min || number > max {
+            let number = decimal(raw).ok_or_else(refused)?;
+            if number < min || number > max {
                 return Err(refused());
             }
         }
