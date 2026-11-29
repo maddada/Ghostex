@@ -3025,7 +3025,10 @@ card that asks a single choice question right away, without Send answers
 answers still wait for Send). Commands:
 `ghostex show <file.html>`
 publishes a page and prints the block that shows its card, which opens where
-Open Live pages in says; `ghostex page retire <page>` takes back a page the
+Open Live pages in says (`--computer <name>` takes the file from a connected
+computer, so a coordinator shows a page its thread there wrote; a page a
+coordinator's thread shows anyway appears in the coordinator's Inbox as the
+coordinator's own page, never as "Input needed"); `ghostex page retire <page>` takes back a page the
 agent replaced. Opening a page's HTML file itself (from the Files
 view, a file link in the chat, Open in browser, or the phone) shows it styled
 the same way: it answers to the chat that published that file, or, when no

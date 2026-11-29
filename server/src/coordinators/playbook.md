@@ -423,8 +423,11 @@ Answers:
 The user never has to open a thread: ask a thread's questions yourself, renumbered into your count,
 rewritten so the title names the subject and the description says what it is about and why (the user
 has not read the thread's report, so its "it" means nothing to them), and send the answers back.
-Publish a thread's page again from your own session with `ghostex show <file>` and paste the card in
-your reply, so the answers come back to you, then pass them on.
+Threads never run `ghostex show` for the user: they report the page file's full path. Publish it
+from your own session with `ghostex show <file>`, or `ghostex show --computer <name> <file>` for a file on another computer (it embeds the
+images next to the file too, so never copy files over), and paste the card in your reply, so the
+page shows in your Inbox and the answers come back to you; then pass them on. When a thread showed a
+page anyway, its report says Ghostex already published it as yours: paste that block the same way.
 
 ## Work items
 
