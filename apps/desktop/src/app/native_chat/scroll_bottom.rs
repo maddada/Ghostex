@@ -352,7 +352,11 @@ impl NativeChatView {
     /// (working_card.rs, chat_pills.rs).
     pub(super) fn scroll_bottom_button(&self, cx: &Context<Self>) -> AnyElement {
         let glass = crate::app::helpers::window_glass_active_for(self.main_window);
-        let p = ChatAppearance::current(&self.snapshot).on_window_glass(glass);
+        let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
+        // Drawn in the pane over the transcript, the pill keeps the chat box's solid colours: the
+        // glass's see-through washes would let the rows read through it. Over an art theme it
+        // shows the blurred artwork under that colour (helpers/floating_glass.rs).
+        let p = ChatAppearance::current(&self.snapshot).on_window_glass(hosted);
         let toast = self.pill_toast();
         self.scroll_bottom_drawn.set(transcript_left_bottom(
             &self.list,
@@ -360,7 +364,7 @@ impl NativeChatView {
             p.scale,
         ));
         let shown = toast.is_some();
-        if glass {
+        if hosted {
             let label = toast.map_or_else(String::new, |toast| toast.text);
             return pill_row(&p)
                 .child(self.scroll_bottom_window_placeholder(shown, label, &p, cx))
@@ -382,11 +386,27 @@ impl NativeChatView {
             true => error_tone(p.light),
             false => (p.composer_background, outline, p.primary),
         };
+        let backdrop = (!toast.error)
+            .then(|| {
+                crate::app::helpers::floating_glass_backdrop(
+                    gpui::Corners::all(px(SPEC.height * p.scale / 2.0)),
+                    fill,
+                    p.light,
+                )
+            })
+            .flatten();
+        let fill = if backdrop.is_some() {
+            gpui::transparent_black()
+        } else {
+            fill
+        };
         row.child(
             pill_shape(div(), p.scale)
                 .id("chat-interrupt-toast")
                 .role(gpui::Role::Status)
                 .aria_label(toast.text.clone())
+                .relative()
+                .children(backdrop)
                 .border_color(border)
                 .bg(fill)
                 .text_color(text)
@@ -430,7 +450,10 @@ impl NativeChatView {
                 .child(report)
                 .into_any_element()
         } else if shown {
-            self.jump_down_button(p, cx)
+            // In the pane the button keeps the chat box's solid colours, as the pill does
+            // (`scroll_bottom_button`).
+            let solid = ChatAppearance::current(&self.snapshot);
+            self.jump_down_button(&solid, cx)
         } else {
             return (None, false);
         };
@@ -510,7 +533,23 @@ pub(super) fn jump_down_face(
         .overflow_hidden()
         .border(px(s))
         .border_color(p.foreground.opacity(0.1))
-        .bg(p.composer_background)
+        .map(|button| {
+            // Over an art theme the button shows the blurred artwork under the chat box's colour
+            // (helpers/floating_glass.rs); its frosted window has its own blur instead.
+            match (!p.window_glass)
+                .then(|| {
+                    crate::app::helpers::floating_glass_backdrop(
+                        gpui::Corners::all(px(JUMP_DOWN_SIZE * s / 2.0)),
+                        p.composer_background,
+                        p.light,
+                    )
+                })
+                .flatten()
+            {
+                Some(backdrop) => button.bg(gpui::transparent_black()).child(backdrop),
+                None => button.bg(p.composer_background),
+            }
+        })
         .child(
             div()
                 .absolute()
@@ -652,8 +691,8 @@ fn tone_colors(tone: &ErrorTone, light: bool) -> (gpui::Hsla, gpui::Hsla, gpui::
 impl NativeChatView {
     /// The toasts' frosted window.
     ///
-    /// CDXC:SessionChat 2026-09-23 DECISION:
-    /// User: the scroll-to-bottom pill "should match the color and everything of the composer box", then, when the composer's see-through wash let the transcript read through it, "can't we make it's bg more frosted glass??". Under window glass the pill wears the composer's wash and border over a real blur of what is behind it. Supersedes the same day's opaque menu tone and the plain see-through wash.
+    /// CDXC:SessionChat 2026-11-29 DECISION:
+    /// On the floating-windows survey (2026-11-29) the user picked "blurred art" (Q228), "picture" (Q229) and "inside" (Q230), after: "in terms of transparency im fine if we jus show the art blurred in the bg of those modals/tooltips instead of showing them as separte windows". The toasts' pill and the ↓ button are drawn in the pane on every platform, in the chat box's solid colours, over the theme's blurred artwork when one shows (helpers/floating_glass.rs); their frosted windows are no longer opened (`frosted_hosting_active`). Supersedes the 2026-09-23 decision that put the pill over a real blur of what is behind it.
     ///
     /// CDXC:SessionChat 2026-09-23 WHY:
     /// GPUI cannot blur behind an element inside a window, only behind a whole window, so the pill is drawn in a small blurred child window of its own (frosted_overlay_window.rs). This placeholder lays out an invisible pill of the same size where the in-window one would be and hands its bounds to that window. The pill stays down while something else sits over the pane (an app modal such as a floating page, a chat popup window, the account-switch card, the subagent viewer), or while it would stick out of the pane, because a window of its own would float above all of them.

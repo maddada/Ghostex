@@ -26,16 +26,17 @@ Usage:
   gx theme history [--json]
 
 list     The themes of Settings > Themes, in its order: Default (Ghostex's own look),
-         the art themes (Moonwater, Glasshouse, Red Earth, Deep Current, Night
-         Garden, Nocturne Canyon), the agent-made looks, then the presets
-         (Catppuccin, Dracula, Solarized, Tokyo Night, Nord, Kanagawa, Everforest,
-         Gruvbox Material). Each line shows the backgrounds it has and the one it
-         starts with. The applied one is marked.
+         the art themes (Moonwater, Polar Night, Glasshouse, Red Earth, Deep
+         Current, Night Garden, Nocturne Canyon), the light art themes (Morning
+         Tide, Sage Hill, Lilac Hour, Rice Paper), then the agent-made looks. Each
+         line shows the backgrounds it has and the one it starts with. The applied
+         one is marked.
 apply    Applies one theme by its id or name, as one change Undo puts back, with
          its own background, or --background: art (its artwork behind a solid
          window), live (its animation behind the glass), transparent (your
          desktop through the glass) or solid. A dark theme switches an app set
-         to Light to Dark; a preset brings its light or dark partner along.
+         to Light to Dark; a light theme switches it to Light and leaves dark
+         mode as it is.
 background list
          The artworks, whether each is downloaded, and what shows behind the
          window now.
@@ -156,11 +157,11 @@ fn print_themes(themes: &Value) {
     println!("Themes (apply one with `ghostex theme apply <id> [--background art|live|transparent|solid]`)");
     let mut group = String::new();
     for theme in themes.as_array().into_iter().flatten() {
-        let this = match text(theme, "kind") {
-            "default" => String::new(),
-            "art" => "Art themes".to_string(),
-            "look" => "Agent-made looks".to_string(),
-            _ => format!("Presets: {}", text(theme, "family")),
+        let this = match (text(theme, "kind"), text(theme, "mode")) {
+            ("default", _) => String::new(),
+            ("art", "light") => "Light art themes".to_string(),
+            ("art", _) => "Art themes".to_string(),
+            _ => "Agent-made looks".to_string(),
         };
         if this != group && !this.is_empty() {
             println!("  {this}");
@@ -201,7 +202,7 @@ fn print_themes(themes: &Value) {
             backgrounds.join(" ")
         );
     }
-    println!("  (* the background a theme starts with; a preset without one keeps yours)");
+    println!("  (* the background a theme starts with)");
     println!();
 }
 

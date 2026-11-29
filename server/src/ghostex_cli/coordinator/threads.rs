@@ -375,11 +375,15 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
             agents::text(&created["session"], "projectId").to_string(),
         )
     };
-    // The project gxserver added for `--path`.
-    let project_id = if project_id.is_empty() {
-        created_project
-    } else {
+    // The project the session was created in: the one gxserver added for `--path`, or, for a
+    // worktree of a project with several repos or submodules, the worktree project gxserver
+    // registered for its folder (worktree_ops/multi_repo.rs `register_worktree_session_folder`).
+    // Addressed by the coordinator's project instead, the session is not found and its brief is
+    // never delivered.
+    let project_id = if created_project.is_empty() {
         project_id
+    } else {
+        created_project
     };
     if session_id.is_empty() {
         return Err(CliError::Other(
@@ -933,6 +937,11 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
     )?;
     if parsed.flags.truthy("json") {
         print_json(&result);
+    } else if result.get("queued").and_then(Value::as_bool) == Some(true) {
+        println!(
+            "Queued for the coordinator (it is compacting): {}",
+            agents::text(&result, "note")
+        );
     } else {
         println!(
             "Sent note to coordinator: {}",

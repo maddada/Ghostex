@@ -412,6 +412,7 @@ fn message(id: String, text: String, timestamp: i64) -> SessionChatMessage {
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     }
 }
 
@@ -955,6 +956,7 @@ mod tests {
             queued: false,
             api_error: None,
             custom_message: None,
+            compaction: None,
         }
     }
 
