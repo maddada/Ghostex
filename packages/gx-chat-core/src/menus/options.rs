@@ -180,6 +180,12 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     };
     if state.session.non_cli_mode {
         option_descriptors.retain(|descriptor| !is_mode_button(descriptor));
+        for descriptor in option_descriptors
+            .iter_mut()
+            .filter(|descriptor| crate::menus::option_menu::is_codex_plan_mode_toggle(descriptor))
+        {
+            descriptor.id = crate::menus::option_menu::NATIVE_PLAN_MODE_ID.to_string();
+        }
         option_descriptors.push(crate::menus::option_catalog::acp_approval_mode_for(agent));
     }
     if limits_orchestrator_efforts(state) {

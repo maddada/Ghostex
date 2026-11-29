@@ -45,7 +45,9 @@ pub fn queue_session_chat_option(
 ) -> Option<QueuedOption> {
     if queued_controls {
         if let Some(value) = value {
-            if descriptor.id == "mode" {
+            if descriptor.id == "mode"
+                || descriptor.id == crate::menus::option_menu::NATIVE_PLAN_MODE_ID
+            {
                 return Some(QueuedOption::SelectOptions {
                     mode: Some(value.to_string()),
                     fast_mode: None,

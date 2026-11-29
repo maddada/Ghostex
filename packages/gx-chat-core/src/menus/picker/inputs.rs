@@ -217,6 +217,7 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
     raw.insert("disabled".into(), json!(!options.can_pick_model));
     let draft = state.session.available_agents.is_some();
     raw.insert("draft".into(), json!(draft));
+    raw.insert("nonCliMode".into(), json!(state.session.non_cli_mode));
     Some(ModelMenuContext {
         provider: Some(provider),
         model_id: Some(catalog.model.id.clone()),

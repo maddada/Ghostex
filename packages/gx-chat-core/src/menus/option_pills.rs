@@ -180,7 +180,10 @@ pub fn option_pill_values(
         mode_value: mode.and_then(|mode| state.get(&mode.id).map(|entry| entry.value.clone())),
         agent_icon: icon,
         fast: codex && state.get("fastMode").map(|entry| entry.value.as_str()) == Some("on"),
-        plan: codex && state.get("mode").map(|entry| entry.value.as_str()) == Some("plan"),
+        plan: codex
+            && ["mode", crate::menus::option_menu::NATIVE_PLAN_MODE_ID]
+                .iter()
+                .any(|id| state.get(*id).map(|entry| entry.value.as_str()) == Some("plan")),
     }
 }
 

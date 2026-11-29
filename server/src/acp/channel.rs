@@ -525,6 +525,61 @@ pub(crate) async fn set_model(
     })
 }
 
+/// Why a live Native Codex chat cannot take Plan mode or Fast mode: its host was started by an
+/// earlier Ghostex, keeps running through an update and does not know `turn_options`. The chat
+/// gets both once it is restarted. `None` for a host that knows it, and for a chat with no live
+/// host (the one that starts next knows it). Checked before a pick is queued as well, so such a
+/// chat is told at once instead of holding its messages behind a pick that can never apply.
+pub(crate) fn codex_turn_options_refusal(
+    project_id: &str,
+    session_id: &str,
+) -> Option<DomainStateError> {
+    (live(project_id, session_id, "state").is_some()
+        && live(project_id, session_id, "turn_options").is_none())
+    .then(|| DomainStateError {
+        code: "invalidParams",
+        message: "Restart this chat to use Plan mode and Fast mode. It was started before Ghostex was updated.".to_string(),
+    })
+}
+
+/// Set Plan mode and Fast mode on a live Native Codex chat (`turn_options`): its host sends them
+/// with every turn from then on (driver_codex_turn_options.rs). `None` leaves one as it is.
+pub(crate) async fn set_codex_turn_options(
+    project_id: &str,
+    session_id: &str,
+    plan_mode: Option<bool>,
+    fast_mode: Option<bool>,
+) -> Result<Value, DomainStateError> {
+    if live(project_id, session_id, "state").is_none() {
+        return Err(DomainStateError {
+            code: "dependencyUnavailable",
+            message: "The Native host is not connected yet.".to_string(),
+        });
+    }
+    if let Some(error) = codex_turn_options_refusal(project_id, session_id) {
+        return Err(error);
+    }
+    let mut params = Map::new();
+    if let Some(plan) = plan_mode {
+        params.insert("planMode".to_string(), json!(plan));
+    }
+    if let Some(fast) = fast_mode {
+        params.insert("fastMode".to_string(), json!(fast));
+    }
+    request(
+        project_id,
+        session_id,
+        "turn_options",
+        Value::Object(params),
+        Duration::from_secs(15),
+    )
+    .await
+    .map_err(|error| DomainStateError {
+        code: "invalidParams",
+        message: format!("Native option change failed: {error}"),
+    })
+}
+
 /// Puts a live Native Kiro session on another Kiro agent (its `mode` config option).
 pub(crate) async fn set_agent(
     project_id: &str,

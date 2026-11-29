@@ -65,10 +65,21 @@ mod rewind;
 #[path = "driver_codex_clear.rs"]
 mod clear;
 
+#[path = "driver_codex_keep_default.rs"]
+mod keep_default;
+
+#[path = "driver_codex_turn_options.rs"]
+mod turn_options;
+
+#[path = "driver_codex_notices.rs"]
+mod notices;
+
 struct CodexTransport {
     stdin: Mutex<Option<ChildStdin>>,
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
+    /// Requests whose answers stay out of the spool file (`spool_reply`).
+    unspooled: Mutex<std::collections::HashSet<u64>>,
     spool: Mutex<SpoolWriter>,
 }
 
@@ -78,6 +89,7 @@ impl CodexTransport {
             stdin: Mutex::new(Some(stdin)),
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
+            unspooled: Mutex::new(std::collections::HashSet::new()),
             spool: Mutex::new(SpoolWriter::open(session_id)),
         }
     }
@@ -115,6 +127,12 @@ impl CodexTransport {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(id, tx);
+        if matches!(method, "config/read" | "configRequirements/read") {
+            self.unspooled
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(id);
+        }
         let msg = json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -167,6 +185,31 @@ impl CodexTransport {
             "id": rpc_id,
             "error": { "code": code, "message": message },
         }));
+    }
+
+    /// Spools one message from Codex, without the result of a config read.
+    ///
+    /// CDXC:AgentSandbox 2026-11-30 WHY:
+    /// Security review of PR #877: `config/read` with its layers answers with the user's whole Codex config, the tokens under `[mcp_servers.*.env]` included, twice per start, and every reply went into the chat's spool file. The file is owner-only and nothing reads those answers from it, so they are left out.
+    fn spool_reply(&self, message: &Value) {
+        let config_answer = message
+            .get("id")
+            .and_then(Value::as_u64)
+            .filter(|_| message.get("method").is_none())
+            .is_some_and(|id| {
+                self.unspooled
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&id)
+            });
+        if config_answer && message.get("result").is_some() {
+            self.spool_event(&json!({
+                "id": message.get("id"),
+                "result": "(Codex config: not kept in this log)",
+            }));
+        } else {
+            self.spool_event(message);
+        }
     }
 
     fn spool_event(&self, event: &Value) {
@@ -472,6 +515,10 @@ struct CodexState {
     writable_roots: Vec<PathBuf>,
     current_model: Option<String>,
     current_effort: Option<String>,
+    /// Fast mode and Plan mode, sent with every turn.
+    turn_options: turn_options::CodexTurnOptions,
+    /// What Codex reported beside its replies, shown as the chat's notice card.
+    notices: notices::CodexNotices,
     available_models: Value,
     pending_requests: VecDeque<PendingCodexRequest>,
     file_change_items: HashMap<String, Value>,
@@ -531,6 +578,8 @@ impl CodexState {
             writable_roots,
             current_model: initial_model,
             current_effort: initial_effort,
+            turn_options: turn_options::CodexTurnOptions::default(),
+            notices: notices::CodexNotices::default(),
             available_models: Value::Array(Vec::new()),
             pending_requests: VecDeque::new(),
             file_change_items: HashMap::new(),
@@ -642,6 +691,8 @@ impl CodexState {
             "working": self.working,
             "model": self.current_model,
             "effort": self.current_effort,
+            "fastMode": self.turn_options.fast_on(),
+            "planMode": self.turn_options.plan_mode,
             "mode": self.approval_level.as_str(),
             "modeLabel": self.approval_level.label(),
             "approvalLevel": self.approval_level.as_str(),
@@ -656,6 +707,7 @@ impl CodexState {
                 { "id": "full-access", "name": "Full permissions" }
             ],
             "configOptions": [],
+            "notices": self.notices.to_json(),
             "pendingPermission": self.pending_requests.front().map(|p| p.to_ghostex_prompt()),
             "pendingPermissionCount": self.pending_requests.len(),
             "liveActivity": self.live_activity_json(),
@@ -800,6 +852,74 @@ struct CodexSpawnConfig {
     cwd: String,
     spool_session_id: String,
     record_target: Option<super::child_lifetime::ChildRecordTarget>,
+    /// The paths Ghostex's deny profiles hide in this session (empty without a deny profile).
+    deny_paths: Vec<String>,
+}
+
+/// Ask Codex for the config it would use in `cwd` and for the managed limits on this computer,
+/// and read the sandbox out of them. A failed read of either is read-only: the chat still starts,
+/// on the tightest profile, and the user can raise it.
+fn read_codex_own_sandbox(transport: &CodexTransport, cwd: &str) -> keep_default::CodexOwnSandbox {
+    let read = transport
+        .call(
+            "config/read",
+            json!({ "cwd": cwd, "includeLayers": true }),
+            CODEX_RPC_TIMEOUT,
+        )
+        .and_then(|config| {
+            transport
+                .call("configRequirements/read", json!({}), CODEX_RPC_TIMEOUT)
+                .map(|requirements| (config, requirements))
+        });
+    match read {
+        Ok((config, requirements)) => {
+            keep_default::codex_own_sandbox(&config, &requirements, std::path::Path::new(cwd))
+        }
+        Err(err) => {
+            eprintln!(
+                "[Codex Native] Could not read Codex's config for this folder ({err}); starting read-only."
+            );
+            keep_default::CodexOwnSandbox::ReadOnly
+        }
+    }
+}
+
+/// How many times in a row the app-server may start again before one turn.
+const MAX_SETTLE_RESTARTS: usize = 3;
+
+/// [`restart_codex_process`] until the sandbox Codex asks for stops moving.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security review of PR #877, finding 4: a restart reads Codex's config, opens the thread and reads the config again, and that second read can change the answer once more (after a first read that failed and so started read-only: the reload opens on workspace-write, Codex then trusts the folder, and a project layer saying read-only turns on). The turn went ahead after one restart, so that one turn ran on the wider profile. A turn now starts only once a restart's own second read agrees with its first; if it still moves after a few restarts the turn is refused with a message, and the next one tries again.
+#[allow(clippy::too_many_arguments)]
+fn restart_codex_until_settled(
+    proc_opt: &mut Option<CodexProcess>,
+    cfg: &CodexSpawnConfig,
+    state: &Arc<Mutex<CodexState>>,
+    activity: &CodexActivityReporter,
+    child_pid: &Arc<AtomicU32>,
+    active_transport: &Arc<Mutex<Option<Arc<CodexTransport>>>>,
+    process_gen: &Arc<AtomicU64>,
+) -> Result<(), String> {
+    for _ in 0..MAX_SETTLE_RESTARTS {
+        restart_codex_process(
+            proc_opt,
+            cfg,
+            state,
+            activity,
+            child_pid,
+            active_transport,
+            process_gen,
+        )?;
+        if !state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pending_profile_reload
+        {
+            return Ok(());
+        }
+    }
+    Err("Codex's sandbox setting for this folder kept changing while the chat restarted, so the message was not sent. Send it again, or pick a level on the Mode button.".to_string())
 }
 
 /// Build `(approvalPolicy, approvalsReviewer, sandboxPolicy)` for Codex `turn/start` matching
@@ -1128,24 +1248,24 @@ fn spawn_and_init_codex(
         )
     };
     let keep_cli_default = use_cli_default && !read_only;
-    let effective_profile = if keep_cli_default && profile == Some("ghostex-ws") {
-        // When home-folder secret denies are active under Keep default, mirror the user's own
-        // configured `sandbox_mode` (`danger-full-access` -> `ghostex-full`, else `ghostex-ws`).
-        let cfg_sandbox = transport
-            .call("config/read", json!({}), CODEX_RPC_TIMEOUT)
-            .ok()
-            .and_then(|res| {
-                res.pointer("/config/sandbox_mode")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
-        if cfg_sandbox.as_deref() == Some("danger-full-access") {
-            Some("ghostex-full")
-        } else {
-            profile
+    let deny_mode = state.lock().unwrap_or_else(|p| p.into_inner()).deny_mode;
+    // Under Keep default with a deny profile, the profile is the Ghostex one as tight as the
+    // sandbox Codex's own config asks for in this folder (driver_codex_keep_default.rs).
+    let keep_sandbox = (keep_cli_default && deny_mode != CodexDenyMode::None)
+        .then(|| read_codex_own_sandbox(&transport, &cfg.cwd));
+    let (effective_profile, thread_config) = match keep_sandbox.as_ref() {
+        Some(sandbox) => {
+            let (name, config) = keep_default::keep_default_thread_config(
+                sandbox,
+                deny_mode == CodexDenyMode::GbotApi,
+                &cfg.deny_paths,
+            );
+            (Some(name), Some(config))
         }
-    } else {
-        profile
+        None => (
+            profile,
+            profile.map(|prof| json!({ "default_permissions": prof })),
+        ),
     };
     let (init_approval, init_reviewer, _) = codex_turn_policies(approval_level, read_only, &roots);
     let init_sandbox_mode = match approval_level {
@@ -1163,8 +1283,8 @@ fn spawn_and_init_codex(
             start_params.insert("approvalPolicy".to_string(), init_approval.clone());
             start_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
         }
-        if let Some(prof) = effective_profile {
-            start_params.insert("config".to_string(), json!({ "default_permissions": prof }));
+        if let Some(config) = thread_config.as_ref() {
+            start_params.insert("config".to_string(), config.clone());
         } else if !keep_cli_default {
             start_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
         }
@@ -1199,8 +1319,8 @@ fn spawn_and_init_codex(
             req_params.insert("approvalPolicy".to_string(), init_approval.clone());
             req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
         }
-        if let Some(prof) = effective_profile {
-            req_params.insert("config".to_string(), json!({ "default_permissions": prof }));
+        if let Some(config) = thread_config.as_ref() {
+            req_params.insert("config".to_string(), config.clone());
         } else if !keep_cli_default {
             req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
         }
@@ -1301,6 +1421,10 @@ fn spawn_and_init_codex(
                     .and_then(|(_, _, effort)| effort)
                 });
         }
+        s.turn_options.thread_service_tier = thread_res
+            .get("serviceTier")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         if keep_cli_default {
             s.approval_level = codex_thread_policy_to_approval_level(
                 thread_res.get("approvalPolicy"),
@@ -1314,6 +1438,18 @@ fn spawn_and_init_codex(
         s.child_exited = false;
         tid
     };
+
+    // Opening a thread can make Codex trust the folder, which turns its project config on. If
+    // that changed the sandbox Codex asks for, the app-server starts again on the matching profile
+    // before the next turn runs (`pending_profile_reload`), so no turn runs on the earlier one.
+    if let Some(before) = keep_sandbox.as_ref() {
+        if &read_codex_own_sandbox(&transport, &cfg.cwd) != before {
+            state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .pending_profile_reload = true;
+        }
+    }
 
     if fork_session && thread_id.is_none() {
         process_gen.fetch_add(1, Ordering::AcqRel);
@@ -1412,6 +1548,7 @@ fn restart_codex_process(
         s.file_change_items.clear();
         s.pending_requests.clear();
         s.clear_live_turn_output();
+        s.notices.restart();
         let prof = desired_codex_profile(s.deny_mode, s.approval_level, s.read_only);
         (
             s.thread_id.clone(),
@@ -1940,7 +2077,7 @@ fn spawn_codex_stdout_reader(
                 let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
                     return;
                 };
-                t_out.spool_event(&msg);
+                t_out.spool_reply(&msg);
                 if gen_out.load(Ordering::Acquire) != my_gen {
                     return;
                 }
@@ -2355,6 +2492,17 @@ fn spawn_codex_stdout_reader(
                         return;
                     }
                 }
+                if notices::CodexNotices::handles(method) {
+                    let changed = st_out
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .notices
+                        .on_notification(method, params, &now_iso_rfc3339());
+                    if changed {
+                        act_out.sync();
+                    }
+                    return;
+                }
                 match method {
                     "turn/started" => {
                         let tid = params
@@ -2722,12 +2870,14 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     } else {
         parsed.approval_level.unwrap_or(AcpApprovalLevel::Ask)
     };
+    let mut session_deny_paths: Vec<String> = Vec::new();
     let (deny_mode, init_profile) = if let Some((is_api, deny_paths)) =
         crate::agents::codex_deny_paths_for_session(
             Some(&cwd),
             parsed.profile.gbot_chat,
             parsed.profile.gbot_api_chat,
         ) {
+        session_deny_paths = deny_paths.clone();
         let denies: Vec<String> = deny_paths
             .iter()
             .map(|p| format!("{}=\"deny\"", crate::agents::codex_toml_string(p)))
@@ -2806,6 +2956,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         cwd: cwd.clone(),
         spool_session_id,
         record_target: record_target.clone(),
+        deny_paths: session_deny_paths,
     };
 
     let file_instructions = parsed
@@ -2935,7 +3086,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "mode",
         "state",
         "switch_to_cli",
-        "rewind"
+        "rewind",
+        "turn_options"
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -3331,6 +3483,15 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .snapshot_json();
                     ep.ack(id, true, snap, None);
                 }
+                "turn_options" => {
+                    let snap = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        s.turn_options.apply(&params);
+                        s.snapshot_json()
+                    };
+                    activity.sync();
+                    ep.ack(id, true, snap, None);
+                }
                 "mode" => {
                     let mode = params
                         .get("mode")
@@ -3421,7 +3582,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         proc_opt.is_none() || s.pending_profile_reload || s.fatal_error.is_some()
                     };
                     if need_reload {
-                        if let Err(err) = restart_codex_process(
+                        if let Err(err) = restart_codex_until_settled(
                             &mut proc_opt,
                             &spawn_cfg,
                             &state,
@@ -3537,6 +3698,11 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     if let Some(e) = effort.as_deref().filter(|v| !v.is_empty()) {
                         turn_params.insert("effort".to_string(), json!(e));
                     }
+                    state
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .turn_options
+                        .add_to_turn(&mut turn_params, model.as_deref(), effort.as_deref());
                     {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.working = true;
@@ -3548,6 +3714,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         s.awaiting_turn_start = true;
                         s.active_turn_id = None;
                         s.clear_live_turn_output();
+                        s.notices.start_turn();
                     }
                     activity.sync();
                     match proc.transport.call(
@@ -3797,7 +3964,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         proc_opt.is_none() || s.pending_profile_reload || s.fatal_error.is_some()
                     };
                     if need_reload {
-                        if let Err(err) = restart_codex_process(
+                        if let Err(err) = restart_codex_until_settled(
                             &mut proc_opt,
                             &spawn_cfg,
                             &state,
@@ -3914,6 +4081,11 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     if let Some(e) = effort.as_deref().filter(|v| !v.is_empty()) {
                         turn_params.insert("effort".to_string(), json!(e));
                     }
+                    state
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .turn_options
+                        .add_to_turn(&mut turn_params, model.as_deref(), effort.as_deref());
                     {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.working = true;
@@ -3925,6 +4097,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         s.awaiting_turn_start = true;
                         s.active_turn_id = None;
                         s.clear_live_turn_output();
+                        s.notices.start_turn();
                     }
                     activity.sync();
                     println!("\r\n[Codex Native] Turn started...");
