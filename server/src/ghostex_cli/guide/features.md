@@ -7539,8 +7539,9 @@ panel: one row per session, newest first, saying whether the agent finished a
 turn, needs your input or failed, with the last thing it said. A Not sent row stays
 until you deal with it, so a session can also show a newer row next to it (for
 example Not sent and Failed). Click a row to jump to
-that session and mark it read; hover a row to dismiss it; the header has Mark all
-read and Clear all. Hotkeys: Cmd+I opens the panel,
+that session and mark it read; hover a row to dismiss it. The two buttons at the
+top right of the panel are Mark all read (the check) and Clear all (the trash can);
+Clear all also closes the panel. Hotkeys: Cmd+I opens the panel,
 Cmd+Shift+U jumps to the latest unread notification, and Cmd+Ctrl+U pushes the
 current session to the back of the unread queue and jumps to the next one.
 Clearing a session's attention by selecting it in the sidebar, focusing its
@@ -7568,12 +7569,11 @@ Continue automatically is off, ZCode and agents with no failure signal are not
 covered, and nothing is sent while Ghostex waits for the network to come back or
 for something on the agent's screen to let a retry through.
 The bell also covers your remote computers: its count includes unread
-notifications from every connected remote computer, and with a remote computer
-in the sidebar the panel has All, This computer, and Remote tabs, each with its
-own unread count. A remote row names its computer in a small chip next to the
-title; clicking it opens that session on its computer, and reading, dismissing
-or clearing it updates that computer's own list. Mark all read and Clear all act
-on the open tab. While a remote computer is offline its notifications are hidden and left out of the count, and
+notifications from every connected remote computer. With a remote computer in
+the sidebar, every row shows its computer's icon right after the title, as a
+sidebar row does; clicking a remote row opens that session on its computer, and
+reading, dismissing or clearing it updates that computer's own list. Mark all
+read and Clear all act on every computer shown. While a remote computer is offline its notifications are hidden and left out of the count, and
 the panel says so until it reconnects.
 
 In the phone app, tap the bell in the Sessions header (or its side bar) for

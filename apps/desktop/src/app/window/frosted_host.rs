@@ -51,9 +51,6 @@ pub(crate) enum FrostedHostKind {
     PageWindowMenu,
     /// That menu's Snooze lengths, beside it.
     PageWindowSubmenu,
-    /// The Notifications dropdown's ⋯ menu (`window/titlebar_notifications_panel.rs`), the
-    /// sidebar menu's look, over the dropdown's own window.
-    NotificationsMenu,
     /// A text field's right-click menu (`window/text_field_menu.rs`), the sidebar menu's look,
     /// over whichever window the field is in.
     TextFieldMenu,
@@ -141,7 +138,6 @@ thread_local! {
     static BOARD_CARD_MENU_HOST: RefCell<HostSlot> = RefCell::default();
     static PAGE_WINDOW_MENU_HOST: RefCell<HostSlot> = RefCell::default();
     static PAGE_WINDOW_SUBMENU_HOST: RefCell<HostSlot> = RefCell::default();
-    static NOTIFICATIONS_MENU_HOST: RefCell<HostSlot> = RefCell::default();
     static TEXT_FIELD_MENU_HOST: RefCell<HostSlot> = RefCell::default();
     static SIDEBAR_MENU_HOSTS: RefCell<Vec<HostSlot>> = RefCell::default();
 }
@@ -174,9 +170,6 @@ fn with_slot<R>(kind: FrostedHostKind, f: impl FnOnce(&mut HostSlot) -> R) -> R 
         }
         FrostedHostKind::PageWindowSubmenu => {
             PAGE_WINDOW_SUBMENU_HOST.with(|slot| f(&mut slot.borrow_mut()))
-        }
-        FrostedHostKind::NotificationsMenu => {
-            NOTIFICATIONS_MENU_HOST.with(|slot| f(&mut slot.borrow_mut()))
         }
         FrostedHostKind::TextFieldMenu => {
             TEXT_FIELD_MENU_HOST.with(|slot| f(&mut slot.borrow_mut()))
@@ -267,7 +260,6 @@ pub(crate) fn hide_frosted_hosts_over(parent: AnyWindowHandle, cx: &mut App) {
         FrostedHostKind::BoardCardMenu,
         FrostedHostKind::PageWindowMenu,
         FrostedHostKind::PageWindowSubmenu,
-        FrostedHostKind::NotificationsMenu,
         FrostedHostKind::TextFieldMenu,
     ]
     .into_iter()
@@ -401,7 +393,6 @@ fn open_host(
                 // window is simply rounded to the panel's corners.
                 FrostedHostKind::SidebarMenu(_)
                 | FrostedHostKind::BoardCardMenu
-                | FrostedHostKind::NotificationsMenu
                 | FrostedHostKind::TextFieldMenu => {
                     window.set_background_corner_radius(gpui::px(SIDEBAR_MENU_HOST_RADIUS))
                 }
