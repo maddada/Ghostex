@@ -8,6 +8,16 @@ use std::path::{Path, PathBuf};
 /// defined themselves: it extends theirs and adds Ghostex's denies.
 pub(super) const KEEP_CUSTOM_PROFILE: &str = "ghostex-keep";
 
+/// Whether a project's own `.codex/config.toml` may widen the sandbox of these chats, as it does
+/// in Codex. `false` lets a project layer only tighten it (see `pick_from_layers`).
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// The security review of this rule (PR #877, finding 2) asked whether a file inside the folder should be able to widen a chat Ghostex itself put on a deny profile: Codex's app-server trusts a folder by itself the first time a thread can write there, so "trusted project" is not a step the user took. The user's answer is open (Q247), so this is the one place to change: today it matches Codex.
+pub(super) const PROJECT_CONFIG_MAY_RAISE: bool = true;
+
+/// Files git keeps its links in are a line or two; Codex reads none above this size.
+const MAX_GIT_LINK_FILE_BYTES: u64 = 64 * 1024;
+
 /// The sandbox Codex's own config asks for in one folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CodexOwnSandbox {
@@ -18,73 +28,136 @@ pub(super) enum CodexOwnSandbox {
     Custom(String),
 }
 
+impl CodexOwnSandbox {
+    /// Read-only under workspace-write under full access; a profile of the user's own has no
+    /// place in that order.
+    fn rank(&self) -> Option<u8> {
+        match self {
+            Self::ReadOnly => Some(0),
+            Self::Workspace => Some(1),
+            Self::FullAccess => Some(2),
+            Self::Custom(_) => None,
+        }
+    }
+}
+
 /// CDXC:AgentSandbox 2026-11-29 DECISION:
 /// User (agent GUI picks, item 2): "Keep default sandbox: match Codex. Read the effective Codex config for the chat's folder (project config included) so Ghostex uses the same sandbox Codex itself would."
 /// A Keep default chat that needs Ghostex's secret denies (No project, a gbot chat) cannot leave the sandbox to Codex: the denies live in Ghostex's own permission profiles, and naming one overrides whatever the user configured. Before this it asked `config/read` without a folder and took `ghostex-ws` for everything but `danger-full-access`, so a user or project `sandbox_mode = "read-only"` ran as workspace-write, a folder Codex had never been told to trust (read-only in Codex) ran as workspace-write, and that write access made Codex mark the folder trusted on its own.
-/// The rule below is Codex's own (`resolve_permission_config` and `default_builtin_permission_profile_name`, codex-rs 0.172): walk the config layers from lowest to highest, the highest layer naming `sandbox_mode` or `default_permissions` wins, and `default_permissions` wins inside one layer. With neither anywhere, a folder Codex has a trust entry for gets workspace-write and any other folder read-only.
-/// Which layers count: every layer `config/read` returns enabled for the chat's folder (system and managed files, the user's `config.toml`, and each `.codex/config.toml` between the folder and its repository root). Codex returns a project layer with a `disabledReason` until the user trusted that project, and those are skipped, so a repository cannot change the sandbox of a folder its user never trusted. The `sessionFlags` layer is skipped too: Native passes none of the user's flags, so it holds only Ghostex's own `-c` profiles. Anything unreadable is read-only, never wider.
-/// SEE-ALSO: `spawn_and_init_codex` in driver_codex.rs picks the profile from this and checks it again once the thread is open.
-pub(super) fn codex_own_sandbox(config_read: &Value, cwd: &Path) -> CodexOwnSandbox {
-    enum Pick {
-        Mode(String),
-        Profile(String),
-    }
-    let mut pick: Option<Pick> = None;
-    match config_read.get("layers").and_then(Value::as_array) {
-        // `config/read` lists layers from highest to lowest.
-        Some(layers) => {
-            for layer in layers.iter().rev() {
-                if layer.pointer("/name/type").and_then(Value::as_str) == Some("sessionFlags")
-                    || layer.get("disabledReason").is_some_and(|r| !r.is_null())
-                {
-                    continue;
-                }
-                let text = |key: &str| {
-                    layer
-                        .pointer(&format!("/config/{key}"))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|value| !value.is_empty())
-                        .map(str::to_string)
-                };
-                if let Some(mode) = text("sandbox_mode") {
-                    pick = Some(Pick::Mode(mode));
-                }
-                if let Some(profile) = text("default_permissions") {
-                    pick = Some(Pick::Profile(profile));
-                }
-            }
-        }
-        // No layer list: the merged value already leaves disabled layers out, and the merged
-        // `default_permissions` is Ghostex's own flag, so only `sandbox_mode` can be read.
-        None => {
-            pick = config_read
-                .pointer("/config/sandbox_mode")
-                .and_then(Value::as_str)
-                .map(|mode| Pick::Mode(mode.trim().to_string()));
-        }
-    }
-    match pick {
-        Some(Pick::Mode(mode)) => match mode.as_str() {
-            "danger-full-access" => CodexOwnSandbox::FullAccess,
-            "workspace-write" => CodexOwnSandbox::Workspace,
-            _ => CodexOwnSandbox::ReadOnly,
-        },
-        Some(Pick::Profile(profile)) => match profile.as_str() {
+/// The rule is Codex's own (`resolve_permission_config` and `default_builtin_permission_profile_name`, codex-rs 0.172): walk the config layers from lowest to highest, the highest layer naming `sandbox_mode` or `default_permissions` wins, and `default_permissions` wins inside one layer. With neither anywhere, a folder Codex has a trust entry for gets workspace-write and any other folder read-only. Then the managed limits apply (`limit_to_requirements`).
+/// Which layers count: every layer `config/read` returns enabled for the chat's folder (system and managed files, the user's `config.toml`, and each `.codex/config.toml` between the folder and its repository root). Codex returns a project layer with a `disabledReason` until the user trusted that project, and those are skipped, so a repository cannot change the sandbox of a folder its user never trusted. The `sessionFlags` layer is skipped too: Native passes none of the user's flags, so it holds only Ghostex's own `-c` profiles. Anything unreadable is read-only, never wider: a failed read, an answer without its layer list (the merged values there hide the user's own `default_permissions` behind Ghostex's flag), an unknown value.
+/// SEE-ALSO: `spawn_and_init_codex` in driver_codex.rs picks the profile from this and checks it again once the thread is open; `restart_codex_until_settled` there keeps a turn from running while the answer still moves.
+pub(super) fn codex_own_sandbox(
+    config_read: &Value,
+    requirements_read: &Value,
+    cwd: &Path,
+) -> CodexOwnSandbox {
+    codex_own_sandbox_with(
+        config_read,
+        requirements_read,
+        cwd,
+        PROJECT_CONFIG_MAY_RAISE,
+    )
+}
+
+/// [`codex_own_sandbox`] with the project rule spelled out.
+pub(super) fn codex_own_sandbox_with(
+    config_read: &Value,
+    requirements_read: &Value,
+    cwd: &Path,
+    project_may_raise: bool,
+) -> CodexOwnSandbox {
+    limit_to_requirements(
+        pick_from_layers(config_read, cwd, project_may_raise),
+        requirements_read,
+    )
+}
+
+/// What one layer asks for, `default_permissions` before `sandbox_mode`.
+fn layer_sandbox(layer: &Value) -> Option<CodexOwnSandbox> {
+    let text = |key: &str| {
+        layer
+            .pointer(&format!("/config/{key}"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    if let Some(profile) = text("default_permissions") {
+        return Some(match profile {
             ":danger-full-access" => CodexOwnSandbox::FullAccess,
             ":workspace" => CodexOwnSandbox::Workspace,
             ":read-only" => CodexOwnSandbox::ReadOnly,
             // An unknown built-in name: Codex would refuse it, so nothing wider than read-only.
             name if name.starts_with(':') => CodexOwnSandbox::ReadOnly,
-            _ => CodexOwnSandbox::Custom(profile),
-        },
-        None => {
-            if folder_has_trust_entry(config_read.pointer("/config/projects"), cwd) {
-                CodexOwnSandbox::Workspace
-            } else {
-                CodexOwnSandbox::ReadOnly
-            }
+            name => CodexOwnSandbox::Custom(name.to_string()),
+        });
+    }
+    text("sandbox_mode").map(|mode| match mode {
+        "danger-full-access" => CodexOwnSandbox::FullAccess,
+        "workspace-write" => CodexOwnSandbox::Workspace,
+        _ => CodexOwnSandbox::ReadOnly,
+    })
+}
+
+/// The pick of the config layers, lowest to highest. With `project_may_raise` off, a project
+/// layer changes the pick only to something tighter; where the two cannot be compared (a profile
+/// of the user's or the project's own on either side) the pick is read-only, and the Mode button
+/// is the way to widen it.
+fn pick_from_layers(config_read: &Value, cwd: &Path, project_may_raise: bool) -> CodexOwnSandbox {
+    let Some(layers) = config_read.get("layers").and_then(Value::as_array) else {
+        return CodexOwnSandbox::ReadOnly;
+    };
+    let trust_default = || {
+        if folder_has_trust_entry(config_read.pointer("/config/projects"), cwd) {
+            CodexOwnSandbox::Workspace
+        } else {
+            CodexOwnSandbox::ReadOnly
         }
+    };
+    let mut pick: Option<CodexOwnSandbox> = None;
+    // `config/read` lists layers from highest to lowest.
+    for layer in layers.iter().rev() {
+        let kind = layer.pointer("/name/type").and_then(Value::as_str);
+        if kind == Some("sessionFlags") || layer.get("disabledReason").is_some_and(|r| !r.is_null())
+        {
+            continue;
+        }
+        let Some(asked) = layer_sandbox(layer) else {
+            continue;
+        };
+        if kind == Some("project") && !project_may_raise {
+            let now = pick.take().unwrap_or_else(trust_default);
+            pick = Some(match (asked.rank(), now.rank()) {
+                (Some(asked_rank), Some(now_rank)) if asked_rank < now_rank => asked,
+                (Some(_), Some(_)) => now,
+                _ => CodexOwnSandbox::ReadOnly,
+            });
+        } else {
+            pick = Some(asked);
+        }
+    }
+    pick.unwrap_or_else(trust_default)
+}
+
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security review of PR #877, finding 3: Codex applies a managed computer's limits (`requirements.toml`, `allowed_sandbox_modes`) on top of its config layers and falls back to read-only when the configured mode is not allowed. Ghostex's own profiles pass that check whatever they hold (`ghostex-full` reports itself to Codex as a workspace-write profile), so with a limit of read-only and workspace-write, a `danger-full-access` in the user's or a trusted project's config ran on `ghostex-full` where Codex alone ran read-only. The limit is now read (`configRequirements/read`) and a pick it does not list is read-only, as in Codex. A profile of the user's own goes through as it is: the profile Ghostex starts extends it, so Codex's own check judges it as it would the user's.
+fn limit_to_requirements(sandbox: CodexOwnSandbox, requirements_read: &Value) -> CodexOwnSandbox {
+    let Some(allowed) = requirements_read
+        .pointer("/requirements/allowedSandboxModes")
+        .and_then(Value::as_array)
+    else {
+        return sandbox;
+    };
+    let mode = match &sandbox {
+        CodexOwnSandbox::ReadOnly => return sandbox,
+        CodexOwnSandbox::Workspace => "workspace-write",
+        CodexOwnSandbox::FullAccess => "danger-full-access",
+        CodexOwnSandbox::Custom(_) => return sandbox,
+    };
+    if allowed.iter().any(|entry| entry.as_str() == Some(mode)) {
+        sandbox
+    } else {
+        CodexOwnSandbox::ReadOnly
     }
 }
 
@@ -113,26 +186,94 @@ fn folder_has_trust_entry(projects: Option<&Value>, cwd: &Path) -> bool {
     })
 }
 
-/// The main checkout's root for `cwd`: the nearest folder holding `.git`, and for a linked
-/// worktree (whose `.git` is a file) the repository that worktree belongs to.
-fn repository_root(cwd: &Path) -> Option<PathBuf> {
-    let holder = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
-    let dot_git = holder.join(".git");
-    if dot_git.is_dir() {
-        return Some(holder.to_path_buf());
+/// A git link file's bytes: only a regular file that is no symlink and no larger than git ever
+/// writes one. Anything else (a FIFO named `.git` would block the host for good) reads as absent.
+fn read_git_link_file(path: &Path) -> Option<Vec<u8>> {
+    let link = std::fs::symlink_metadata(path).ok()?;
+    if !link.file_type().is_file() || link.len() > MAX_GIT_LINK_FILE_BYTES {
+        return None;
     }
-    let text = std::fs::read_to_string(&dot_git).ok()?;
-    let git_dir = PathBuf::from(text.lines().next()?.strip_prefix("gitdir:")?.trim());
-    let git_dir = if git_dir.is_absolute() {
-        git_dir
-    } else {
-        holder.join(git_dir)
+    let bytes = std::fs::read(path).ok()?;
+    (bytes.len() as u64 <= MAX_GIT_LINK_FILE_BYTES).then_some(bytes)
+}
+
+/// The path a git link file's text names, joined onto `base` when it is relative.
+fn linked_path(base: &Path, text: &[u8]) -> Option<PathBuf> {
+    let text = std::str::from_utf8(text.trim_ascii()).ok()?;
+    (!text.is_empty()).then(|| base.join(text))
+}
+
+/// The folder a `.git` file's `gitdir:` line names.
+fn read_gitdir_file(dot_git: &Path) -> Option<PathBuf> {
+    let contents = read_git_link_file(dot_git)?;
+    let target = contents.trim_ascii().strip_prefix(b"gitdir:")?;
+    linked_path(dot_git.parent()?, target)
+}
+
+/// A directory that is not reached through a symlink.
+fn is_real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+}
+
+/// The main checkout's root for `cwd`, the second key Codex looks a folder's trust up under: the
+/// nearest folder holding `.git`, and for a linked worktree the repository it belongs to.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security review of PR #877, finding 1: the first version read a `.git` file's `gitdir:` line and cut two path parts off it, checking nothing. A one-line `.git` file naming `<any trusted repository>/.git/worktrees/x` then made its folder count as that repository, so a folder the user never trusted started on workspace-write, and from there Codex marked it trusted and its own `.codex/config.toml` could reach `ghostex-full`. This follows Codex's own check step for step (`resolve_root` in codex-rs/git-utils/src/trust.rs, 0.172): the linked folder must be a real directory under a `worktrees` folder, its `gitdir` file must point back at this checkout's `.git`, its `commondir` must lead to the repository's git folder, and the main checkout must own that git folder. Any step that fails means no repository root, which leaves only the folder's own trust entry.
+fn repository_root(cwd: &Path) -> Option<PathBuf> {
+    let mut base = if cwd.is_dir() { cwd } else { cwd.parent()? };
+    // A `.git` folder without `HEAD` is no repository: keep looking further up, as Codex does.
+    let checkout = loop {
+        let candidate = base.ancestors().find(|dir| dir.join(".git").exists())?;
+        let dot_git = candidate.join(".git");
+        if !dot_git.is_dir() || dot_git.join("HEAD").exists() {
+            break candidate;
+        }
+        base = candidate.parent()?;
     };
-    // `<main>/.git/worktrees/<name>`.
-    let common = git_dir.parent()?.parent()?;
-    (common.file_name()? == ".git")
-        .then(|| common.parent().map(Path::to_path_buf))
-        .flatten()
+    let dot_git = checkout.join(".git");
+    if dot_git.is_dir() {
+        return Some(checkout.to_path_buf());
+    }
+    // A linked worktree: `.git` is a file naming `<main>/.git/worktrees/<name>`.
+    let git_dir = read_gitdir_file(&dot_git)?;
+    if !is_real_dir(&git_dir) {
+        return None;
+    }
+    let real_git_dir = git_dir.canonicalize().ok()?;
+    let worktrees = real_git_dir.parent()?;
+    if worktrees.file_name()? != "worktrees" {
+        return None;
+    }
+    let common_dir = worktrees.parent()?;
+    let registered_dot_git = linked_path(
+        &real_git_dir,
+        &read_git_link_file(&real_git_dir.join("gitdir"))?,
+    )?;
+    if registered_dot_git.file_name()? != ".git" {
+        return None;
+    }
+    let linked_common_dir = linked_path(
+        &real_git_dir,
+        &read_git_link_file(&real_git_dir.join("commondir"))?,
+    )?;
+    // The checkouts are compared, not their `.git` entries, so a swapped `.git` symlink cannot
+    // turn another checkout into the registered one.
+    if registered_dot_git.parent()?.canonicalize().ok()? != checkout.canonicalize().ok()?
+        || linked_common_dir.canonicalize().ok()? != common_dir
+    {
+        return None;
+    }
+    // The main checkout must own that git folder (its `.git` may itself be a link file, for a
+    // repository made with `--separate-git-dir`).
+    let main_root = git_dir.parent()?.parent()?.parent()?;
+    let main_dot_git = main_root.join(".git");
+    let main_git_dir = if main_dot_git.is_dir() {
+        main_dot_git
+    } else {
+        read_gitdir_file(&main_dot_git)?
+    };
+    (main_git_dir.canonicalize().ok()? == common_dir).then(|| main_root.to_path_buf())
 }
 
 /// The `config` a Keep default thread opens with for `sandbox`: the Ghostex profile as tight as

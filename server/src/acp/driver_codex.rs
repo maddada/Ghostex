@@ -78,6 +78,8 @@ struct CodexTransport {
     stdin: Mutex<Option<ChildStdin>>,
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
+    /// Requests whose answers stay out of the spool file (`spool_reply`).
+    unspooled: Mutex<std::collections::HashSet<u64>>,
     spool: Mutex<SpoolWriter>,
 }
 
@@ -87,6 +89,7 @@ impl CodexTransport {
             stdin: Mutex::new(Some(stdin)),
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
+            unspooled: Mutex::new(std::collections::HashSet::new()),
             spool: Mutex::new(SpoolWriter::open(session_id)),
         }
     }
@@ -124,6 +127,12 @@ impl CodexTransport {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(id, tx);
+        if matches!(method, "config/read" | "configRequirements/read") {
+            self.unspooled
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(id);
+        }
         let msg = json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -176,6 +185,31 @@ impl CodexTransport {
             "id": rpc_id,
             "error": { "code": code, "message": message },
         }));
+    }
+
+    /// Spools one message from Codex, without the result of a config read.
+    ///
+    /// CDXC:AgentSandbox 2026-11-30 WHY:
+    /// Security review of PR #877: `config/read` with its layers answers with the user's whole Codex config, the tokens under `[mcp_servers.*.env]` included, twice per start, and every reply went into the chat's spool file. The file is owner-only and nothing reads those answers from it, so they are left out.
+    fn spool_reply(&self, message: &Value) {
+        let config_answer = message
+            .get("id")
+            .and_then(Value::as_u64)
+            .filter(|_| message.get("method").is_none())
+            .is_some_and(|id| {
+                self.unspooled
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&id)
+            });
+        if config_answer && message.get("result").is_some() {
+            self.spool_event(&json!({
+                "id": message.get("id"),
+                "result": "(Codex config: not kept in this log)",
+            }));
+        } else {
+            self.spool_event(message);
+        }
     }
 
     fn spool_event(&self, event: &Value) {
@@ -822,15 +856,25 @@ struct CodexSpawnConfig {
     deny_paths: Vec<String>,
 }
 
-/// Ask Codex for the config it would use in `cwd` and read the sandbox out of it. A failed read
-/// is read-only: the chat still starts, on the tightest profile, and the user can raise it.
+/// Ask Codex for the config it would use in `cwd` and for the managed limits on this computer,
+/// and read the sandbox out of them. A failed read of either is read-only: the chat still starts,
+/// on the tightest profile, and the user can raise it.
 fn read_codex_own_sandbox(transport: &CodexTransport, cwd: &str) -> keep_default::CodexOwnSandbox {
-    match transport.call(
-        "config/read",
-        json!({ "cwd": cwd, "includeLayers": true }),
-        CODEX_RPC_TIMEOUT,
-    ) {
-        Ok(res) => keep_default::codex_own_sandbox(&res, std::path::Path::new(cwd)),
+    let read = transport
+        .call(
+            "config/read",
+            json!({ "cwd": cwd, "includeLayers": true }),
+            CODEX_RPC_TIMEOUT,
+        )
+        .and_then(|config| {
+            transport
+                .call("configRequirements/read", json!({}), CODEX_RPC_TIMEOUT)
+                .map(|requirements| (config, requirements))
+        });
+    match read {
+        Ok((config, requirements)) => {
+            keep_default::codex_own_sandbox(&config, &requirements, std::path::Path::new(cwd))
+        }
         Err(err) => {
             eprintln!(
                 "[Codex Native] Could not read Codex's config for this folder ({err}); starting read-only."
@@ -838,6 +882,44 @@ fn read_codex_own_sandbox(transport: &CodexTransport, cwd: &str) -> keep_default
             keep_default::CodexOwnSandbox::ReadOnly
         }
     }
+}
+
+/// How many times in a row the app-server may start again before one turn.
+const MAX_SETTLE_RESTARTS: usize = 3;
+
+/// [`restart_codex_process`] until the sandbox Codex asks for stops moving.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security review of PR #877, finding 4: a restart reads Codex's config, opens the thread and reads the config again, and that second read can change the answer once more (after a first read that failed and so started read-only: the reload opens on workspace-write, Codex then trusts the folder, and a project layer saying read-only turns on). The turn went ahead after one restart, so that one turn ran on the wider profile. A turn now starts only once a restart's own second read agrees with its first; if it still moves after a few restarts the turn is refused with a message, and the next one tries again.
+#[allow(clippy::too_many_arguments)]
+fn restart_codex_until_settled(
+    proc_opt: &mut Option<CodexProcess>,
+    cfg: &CodexSpawnConfig,
+    state: &Arc<Mutex<CodexState>>,
+    activity: &CodexActivityReporter,
+    child_pid: &Arc<AtomicU32>,
+    active_transport: &Arc<Mutex<Option<Arc<CodexTransport>>>>,
+    process_gen: &Arc<AtomicU64>,
+) -> Result<(), String> {
+    for _ in 0..MAX_SETTLE_RESTARTS {
+        restart_codex_process(
+            proc_opt,
+            cfg,
+            state,
+            activity,
+            child_pid,
+            active_transport,
+            process_gen,
+        )?;
+        if !state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pending_profile_reload
+        {
+            return Ok(());
+        }
+    }
+    Err("Codex's sandbox setting for this folder kept changing while the chat restarted, so the message was not sent. Send it again, or pick a level on the Mode button.".to_string())
 }
 
 /// Build `(approvalPolicy, approvalsReviewer, sandboxPolicy)` for Codex `turn/start` matching
@@ -1995,7 +2077,7 @@ fn spawn_codex_stdout_reader(
                 let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
                     return;
                 };
-                t_out.spool_event(&msg);
+                t_out.spool_reply(&msg);
                 if gen_out.load(Ordering::Acquire) != my_gen {
                     return;
                 }
@@ -3500,7 +3582,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         proc_opt.is_none() || s.pending_profile_reload || s.fatal_error.is_some()
                     };
                     if need_reload {
-                        if let Err(err) = restart_codex_process(
+                        if let Err(err) = restart_codex_until_settled(
                             &mut proc_opt,
                             &spawn_cfg,
                             &state,
@@ -3882,7 +3964,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         proc_opt.is_none() || s.pending_profile_reload || s.fatal_error.is_some()
                     };
                     if need_reload {
-                        if let Err(err) = restart_codex_process(
+                        if let Err(err) = restart_codex_until_settled(
                             &mut proc_opt,
                             &spawn_cfg,
                             &state,

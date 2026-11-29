@@ -4485,11 +4485,15 @@ the terminal: Ghostex sends both to Codex with every message. Plan mode starts o
 a new chat and after the chat restarts, and turning it off leaves the Mode button's
 approval level as it was. From the CLI:
 `ghostex select-session-chat-model <session> --mode plan|default` and `--fast-mode on|off`.
+On a Native Codex chat `--mode default` only turns Plan mode off; it does not change
+what Codex may do. To make the chat ask before edits and commands use `--mode ask`
+(the other levels are `auto-edits`, `auto` and `full-access`).
 With Agent approvals on Keep default, a Native Codex chat runs in the sandbox your own
 Codex config asks for in that folder: `sandbox_mode` or `default_permissions` from your
 `config.toml`, and from a project's `.codex/config.toml` once Codex trusts that project.
 With neither set, Codex gives a folder it has never trusted a read-only sandbox, and so
-does the chat. In No project and gbot chats, where Ghostex also hides your secret
+does the chat. On a managed computer the organization's allowed sandbox modes apply as
+they do in Codex: a mode they do not allow becomes read-only. In No project and gbot chats, where Ghostex also hides your secret
 folders, the chat starts on the matching one of its own profiles (read-only, workspace
 or full), or on your own profile with those folders hidden.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
