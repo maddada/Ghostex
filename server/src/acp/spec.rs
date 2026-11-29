@@ -1127,6 +1127,38 @@ pub fn build_acp_server_argv(
     Some((envs, program, args))
 }
 
+/// Whether a configured `codex` command (from `XSWAP_CODEX_BIN` or xswap's `codex-bin` setting)
+/// would still resolve through Ghostex's session-bin `codex` wrapper.
+fn codex_bin_needs_real_override(value: &std::ffi::OsStr) -> bool {
+    let trimmed = value.to_str().map(str::trim);
+    if trimmed.is_some_and(str::is_empty) {
+        return true;
+    }
+    let path = std::path::Path::new(value);
+    let is_bare_codex = path.components().count() <= 1
+        && trimmed.is_some_and(|s| {
+            s.eq_ignore_ascii_case("codex")
+                || s.eq_ignore_ascii_case("codex.cmd")
+                || s.eq_ignore_ascii_case("codex.bat")
+        });
+    is_bare_codex || crate::zmx::is_codex_wrapper(path)
+}
+
+/// Reads xswap's saved `codex-bin` preference from its registry file (`xswap config path` ->
+/// `<xswap_root>/accounts.json`, `preferences.codexBin`) without spawning a subprocess.
+fn read_xswap_codex_bin_from_registry(path: &std::path::Path) -> Option<String> {
+    let raw = std::fs::read(path).ok()?;
+    let data: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    let prefs = data.get("preferences")?;
+    prefs
+        .get("codexBin")
+        .or_else(|| prefs.get("codex-bin"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 /// Real `codex` executable to hand `xswap` via `XSWAP_CODEX_BIN` for Native Codex sessions.
 ///
 /// CDXC:PlatformSupport 2026-11-29 WHY:
@@ -1137,21 +1169,25 @@ pub fn build_acp_server_argv(
 /// startup with "invalid type: string ..., expected a sequence". Native Codex (`app-server`) never
 /// needs the wrapper, so both direct launches (`windows_batch_program`) and saved-account launches
 /// (`xswap run`) bypass it and start the real `codex` directly. Terminal Codex keeps using the
-/// wrapper. Preserves an explicit `XSWAP_CODEX_BIN` override unless it names bare `codex` or our
-/// own wrapper.
+/// wrapper. Preserves an explicit `XSWAP_CODEX_BIN` env var or xswap `codex-bin` config choice
+/// (read from `<xswap_root>/accounts.json` with no subprocess per launch) unless it names bare
+/// `codex` or our own wrapper.
 fn xswap_real_codex_bin() -> Option<String> {
     if cfg!(test) {
         return None;
     }
-    if let Some(existing) = std::env::var_os("XSWAP_CODEX_BIN").filter(|v| !v.is_empty()) {
-        let existing_path = std::path::Path::new(&existing);
-        let is_bare_codex = existing_path.components().count() <= 1
-            && existing.to_str().is_some_and(|s| {
-                s.eq_ignore_ascii_case("codex")
-                    || s.eq_ignore_ascii_case("codex.cmd")
-                    || s.eq_ignore_ascii_case("codex.bat")
-            });
-        if !is_bare_codex && !crate::zmx::is_codex_wrapper(existing_path) {
+    if let Some(existing) =
+        std::env::var_os("XSWAP_CODEX_BIN").filter(|v| !v.to_string_lossy().trim().is_empty())
+    {
+        if !codex_bin_needs_real_override(&existing) {
+            return None;
+        }
+    } else if let Some(configured) = crate::accounts::launch::home()
+        .ok()
+        .map(|home| crate::accounts::launch::xswap_root(&home).join("accounts.json"))
+        .and_then(|registry| read_xswap_codex_bin_from_registry(&registry))
+    {
+        if !codex_bin_needs_real_override(std::ffi::OsStr::new(&configured)) {
             return None;
         }
     }
