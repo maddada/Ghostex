@@ -3779,21 +3779,19 @@ icon, when the chat box is narrow). Click (or tap) it to preview the draft, then
 choose Use draft to load it into your input, or Dismiss to keep what you have.
 
 **What Ghostex reads** is the first section of Settings > Accounts (and of
-Accounts on the phone). **Your Claude and Codex sign-ins** says in plain words
-what Ghostex reads for them: the sign-in files Claude Code and Codex keep, the
-copies Claude Swap and Codex Swap save and, on a Mac, their Keychain items. It
-uses them to show usage and limits, claim free limit resets, open Claude cloud
-sessions and let voice use your ChatGPT sign-in. Ghostex only reads them, never
-renews or changes them, and never copies them to your other computers. Got it
-folds the explanation to one line (Show opens it again); one OK counts on all
-your computers and the phone, and nothing changes before it. **Read chats from
-outside Ghostex** (on by default) lets Search by Prompt, Import Sessions
-(Quick Access > Sessions > External), session search and the Last 30 days chart
-also read the chats you had with your agents outside Ghostex. Turned off, they
-read only chats started in Ghostex, and chats imported earlier are hidden. Both
-apply to all your computers, even with Settings > Sync off. Settings:
-`agentSignInsOk`, `readChatsOutsideGhostex` (only you can change them, not an
-agent).
+Accounts on the phone). **Claude and Codex sign-ins** asks whether Ghostex may
+read them: it uses them to show your usage and limits, claim free limit
+resets, open Claude cloud sessions and use ChatGPT for voice, and never
+changes them (Details lists the files it reads). **Allow** keeps all of that.
+**Don't allow** turns those four off and hides your accounts and their usage;
+the rest of Ghostex keeps working, and Allow on the same row turns them back
+on. Until you choose, Ghostex reads them as before. **Read chats from outside
+Ghostex** (on by default) lets Search by Prompt, Import Sessions (Quick Access >
+Sessions > External), session search and the Last 30 days chart also use the
+chats you had outside Ghostex. Turned off, they use only chats started in
+Ghostex, and chats imported earlier are hidden. Both choices apply to all your
+computers, even with Settings > Sync off. Settings: `agentSignIns`,
+`readChatsOutsideGhostex` (only you can change them, not an agent).
 
 Settings > Accounts saves Claude and Codex logins, and shows the usage of
 Cursor and Copilot accounts. The left side has one **Add account**

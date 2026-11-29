@@ -15,8 +15,8 @@ pub(crate) fn agent_reads() -> Section {
         "agentReads",
         "What Ghostex reads",
         vec![
-            row("agentSignInsOk", "Your Claude and Codex sign-ins", "What Ghostex reads for Claude and Codex: their sign-in files, the copies Claude Swap and Codex Swap save and, on a Mac, the Keychain items they keep. Used for usage and limits, free limit resets, Claude cloud sessions and ChatGPT voice. Ghostex only reads them, never renews or changes them, and never copies them to your other computers."),
-            row("readChatsOutsideGhostex", "Read chats from outside Ghostex", "Search by Prompt, Import Sessions, session search and the Last 30 days chart also read the chats you had with your agents outside Ghostex. Off: they only read chats started in Ghostex. Applies to all your computers."),
+            row("agentSignIns", "Claude and Codex sign-ins", "Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working."),
+            row("readChatsOutsideGhostex", "Read chats from outside Ghostex", "Search by Prompt, Import Sessions, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex."),
         ],
     )
 }

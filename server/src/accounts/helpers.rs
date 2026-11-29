@@ -538,6 +538,9 @@ pub(crate) fn codex_request<B>(
     method: impl FnOnce(&ureq::Agent, String) -> ureq::RequestBuilder<B>,
     path: &str,
 ) -> Result<ureq::RequestBuilder<B>, String> {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return Err(crate::agent_data_access::SIGN_INS_NOT_ALLOWED.into());
+    }
     let home = PathBuf::from(text(row, "home"));
     if !home.is_absolute() {
         return Err("The saved login's folder can't be found. Reconnect this account.".into());

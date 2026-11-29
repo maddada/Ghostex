@@ -124,8 +124,8 @@ pub(crate) struct AccountsTab {
     /// The machine whose accounts the page shows (the machine picker's pick); `None` is this
     /// computer. Changing it starts the page over on that machine.
     shown_machine: Option<String>,
-    /// The sign-ins explanation is open again after its OK (What Ghostex reads' Show).
-    pub(crate) sign_ins_open: bool,
+    /// The sign-ins row's Details are open (What Ghostex reads).
+    pub(crate) sign_ins_details: bool,
 }
 
 /// Where the page's machine pick stands.
@@ -239,7 +239,7 @@ impl AccountsTab {
             open_menu: None,
             usage_sign_in: None,
             shown_machine: None,
-            sign_ins_open: false,
+            sign_ins_details: false,
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -857,14 +857,18 @@ impl Render for AccountsTab {
         ) {
             blocks.push(PageBlock::section("accounts-machine", picker));
         }
-        if let Some(section) = self.render_accounts_section(cx) {
+        // Don't allow on the sign-ins row: Ghostex reads no account, so the accounts and their
+        // usage are left out instead of showing as empty (CDXC:AgentDataAccess 2026-11-29 in
+        // server/src/agent_data_access.rs).
+        let denied = self.sign_ins_denied(cx);
+        if !denied && let Some(section) = self.render_accounts_section(cx) {
             blocks.push(PageBlock::section("accounts", section));
         }
         blocks.push(PageBlock::section(
             "accounts-cliproxy",
             self.render_cliproxy_card(&p, cx),
         ));
-        if self.client.read(cx).data.is_some() {
+        if !denied && self.client.read(cx).data.is_some() {
             let manager = self.render_manager(&p, window, cx);
             blocks.push(PageBlock::section("accounts-manager", manager));
         }

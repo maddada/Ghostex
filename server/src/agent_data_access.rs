@@ -1,14 +1,20 @@
-//! What Ghostex reads from the agents on this computer: the sign-ins explanation's OK and the Read
-//! chats from outside Ghostex switch, both shown in the What Ghostex reads section of Settings ›
+//! What Ghostex reads from the agents on this computer: the Claude and Codex sign-ins choice and the
+//! Read chats from outside Ghostex switch, both shown in the What Ghostex reads section of Settings ›
 //! Accounts (desktop and phone).
 //!
 //! CDXC:AgentDataAccess 2026-11-29 DECISION:
-//! User (Q5481 "explain only", keep as is, then Q191-Q192 on the mockup page): Settings › Accounts
-//! explains in plain words which Claude and Codex sign-ins Ghostex reads, where from and why, with
-//! one OK. "make that accept work accross all my machines not just 1 machine pls": the OK is one
-//! synced setting (`agentSignInsOk`), so an OK on any computer or the phone counts on all of them.
-//! Before the OK nothing changes: Ghostex keeps reading the sign-ins as before and the explanation
-//! just waits at the top of the page.
+//! User (Q5481, Q191-Q192, then Q227 on the built section): "make it not "got it" make the user
+//! able to not accept this to not use the accounts feature / if he doesn't use the accoutns feature
+//! and doesn't accept ... he can keep using ghostex but without showing him his account usage
+//! numbers", "the text is too long and scary ... let's please make it simpler", and "don't say
+//! "one ok counts on all your computers"". So the row is a short, calm sentence with Allow and
+//! Don't allow (the list of files behind Details). The choice is one synced setting
+//! (`agentSignIns`, "make that accept work accross all my machines not just 1 machine pls"), so it
+//! holds on every computer and the phone, without the page saying so. Don't allow stops every read
+//! of the sign-ins ([`sign_ins_allowed`]): no account usage numbers, no free limit reset claims, no
+//! Claude cloud sessions, no voice through the ChatGPT sign-in; everything else keeps working and
+//! Allow on the same row turns them back on. Before any choice Ghostex reads them as it always has,
+//! so nobody loses their usage numbers on update. Supersedes the one OK of the same day.
 //!
 //! CDXC:AgentDataAccess 2026-11-29 DECISION:
 //! User (Q5482 "one global switch", then Q193-Q194): one switch, Read chats from outside Ghostex
@@ -35,8 +41,8 @@ use serde_json::{json, Value};
 use crate::domain::DomainRepository;
 use crate::paths::GxserverPaths;
 
-/// The sign-ins explanation's OK: `{}` until someone says OK, then `{ "computer", "at" }`.
-pub(crate) const SIGN_INS_OK_SETTING: &str = "agentSignInsOk";
+/// The sign-ins choice: `{}` until someone chooses, then `{ "choice": "allow"|"deny", "computer", "at" }`.
+pub(crate) const SIGN_INS_SETTING: &str = "agentSignIns";
 /// Read chats from outside Ghostex (on by default).
 pub(crate) const OUTSIDE_CHATS_SETTING: &str = "readChatsOutsideGhostex";
 
@@ -48,10 +54,25 @@ pub(crate) fn outside_chats_allowed_in(settings: Option<&Value>) -> bool {
         .unwrap_or(true)
 }
 
-/// Whether this computer's settings let Ghostex read chats from outside Ghostex. Find asks on every
-/// keystroke, so the answer is kept until the settings file changes.
-pub(crate) fn outside_chats_allowed(paths: &GxserverPaths) -> bool {
-    static CACHE: OnceLock<Mutex<Option<(PathBuf, Option<SystemTime>, bool)>>> = OnceLock::new();
+/// Whether a settings object lets Ghostex read the Claude and Codex sign-ins: yes unless someone
+/// chose Don't allow.
+pub(crate) fn sign_ins_allowed_in(settings: Option<&Value>) -> bool {
+    settings
+        .and_then(|settings| settings.pointer(&format!("/{SIGN_INS_SETTING}/choice")))
+        .and_then(Value::as_str)
+        != Some("deny")
+}
+
+/// The two answers, read from this computer's settings file and kept until it changes: Find asks on
+/// every keystroke and the sign-in readers on every usage poll.
+#[derive(Clone, Copy)]
+struct Flags {
+    outside_chats: bool,
+    sign_ins: bool,
+}
+
+fn flags(paths: &GxserverPaths) -> Flags {
+    static CACHE: OnceLock<Mutex<Option<(PathBuf, Option<SystemTime>, Flags)>>> = OnceLock::new();
     let file = paths
         .app_config_dir
         .join(crate::shared_settings_file::SETTINGS_FILE_NAME);
@@ -60,19 +81,41 @@ pub(crate) fn outside_chats_allowed(paths: &GxserverPaths) -> bool {
         .ok();
     let cache = CACHE.get_or_init(Default::default);
     if let Ok(guard) = cache.lock() {
-        if let Some((cached_file, cached_modified, allowed)) = guard.as_ref() {
+        if let Some((cached_file, cached_modified, flags)) = guard.as_ref() {
             if *cached_file == file && *cached_modified == modified && modified.is_some() {
-                return *allowed;
+                return *flags;
             }
         }
     }
     let settings = crate::shared_settings_file::read_shared_settings(paths);
-    let allowed = outside_chats_allowed_in(settings.as_ref());
+    let flags = Flags {
+        outside_chats: outside_chats_allowed_in(settings.as_ref()),
+        sign_ins: sign_ins_allowed_in(settings.as_ref()),
+    };
     if let Ok(mut guard) = cache.lock() {
-        *guard = Some((file, modified, allowed));
+        *guard = Some((file, modified, flags));
     }
-    allowed
+    flags
 }
+
+/// Whether this computer's settings let Ghostex read chats from outside Ghostex.
+pub(crate) fn outside_chats_allowed(paths: &GxserverPaths) -> bool {
+    flags(paths).outside_chats
+}
+
+/// Whether Ghostex may read the Claude and Codex sign-ins (no one chose Don't allow). Every reader of
+/// them asks first: account discovery (accounts/runtime.rs), the Claude token reader that reset
+/// claims and Claude cloud sessions use (accounts/claude_resets.rs), the ChatGPT requests of Codex
+/// accounts (accounts/helpers.rs `codex_request`), a session's login identity
+/// (accounts/session_identity.rs) and voice's ChatGPT sign-in (voice_agent/chatgpt_signin.rs).
+pub(crate) fn sign_ins_allowed() -> bool {
+    static PATHS: OnceLock<GxserverPaths> = OnceLock::new();
+    flags(PATHS.get_or_init(|| crate::paths::get_gxserver_paths(None))).sign_ins
+}
+
+/// What a reader answers when Don't allow is chosen.
+pub(crate) const SIGN_INS_NOT_ALLOWED: &str =
+    "Ghostex isn't allowed to read your Claude and Codex sign-ins. Allow it in Settings > Accounts.";
 
 /// The agent conversation ids of the sessions Ghostex started (current and earlier ones),
 /// lowercase. Conversations imported from outside Ghostex are not among them.
@@ -104,20 +147,25 @@ pub(crate) fn is_imported_session(row: &Value) -> bool {
         == Some(true)
 }
 
-/// `/api/readAgentDataAccess`: the OK and the switch as this computer has them, for the phone's
+/// `/api/readAgentDataAccess`: the choice and the switch as this computer has them, for the phone's
 /// Accounts screen, which changes them with `updateSettingsPatch` like any settings write
 /// (apps/mobile/app/src/accounts/AgentReadsSection.tsx). An older computer answers `notFound`, and
 /// the phone then leaves the section out.
 pub(crate) fn read_endpoint_value(paths: &GxserverPaths) -> Value {
     let settings = crate::shared_settings_file::read_shared_settings(paths);
-    let ok = settings
+    let choice = settings
         .as_ref()
-        .and_then(|settings| settings.get(SIGN_INS_OK_SETTING))
-        .filter(|ok| ok.get("at").and_then(Value::as_str).is_some())
+        .and_then(|settings| settings.get(SIGN_INS_SETTING))
+        .filter(|choice| {
+            matches!(
+                choice.get("choice").and_then(Value::as_str),
+                Some("allow" | "deny")
+            )
+        })
         .cloned()
         .unwrap_or(Value::Null);
     json!({
-        "signInsOk": ok,
+        "signIns": choice,
         "readChatsOutsideGhostex": outside_chats_allowed_in(settings.as_ref()),
     })
 }

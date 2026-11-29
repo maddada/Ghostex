@@ -427,8 +427,8 @@ How to use this file:
 
 ### What Ghostex reads
 
-- **Your Claude and Codex sign-ins** `agentSignInsOk` (structured value; change it in Settings, not with `ghostex settings set`): What Ghostex reads for Claude and Codex: their sign-in files, the copies Claude Swap and Codex Swap save and, on a Mac, the Keychain items they keep. Used for usage and limits, free limit resets, Claude cloud sessions and ChatGPT voice. Ghostex only reads them, never renews or changes them, and never copies them to your other computers.
-- **Read chats from outside Ghostex** `readChatsOutsideGhostex` (boolean, default true) [not agent-writable]: Search by Prompt, Import Sessions, session search and the Last 30 days chart also read the chats you had with your agents outside Ghostex. Off: they only read chats started in Ghostex. Applies to all your computers.
+- **Claude and Codex sign-ins** `agentSignIns` (structured value; change it in Settings, not with `ghostex settings set`): Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working.
+- **Read chats from outside Ghostex** `readChatsOutsideGhostex` (boolean, default true) [not agent-writable]: Search by Prompt, Import Sessions, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.
 ### Configuration
 
 - **Accounts, usage stats and automatic continuation** `accounts` (Settings UI row without a settings key; use `ghostex settings open`): Current CLI login, Claude cswap, Codex xswap, add account, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.

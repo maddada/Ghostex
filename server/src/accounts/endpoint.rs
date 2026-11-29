@@ -1302,6 +1302,12 @@ fn state_value(
             rows.push(row);
         }
     }
+    // Don't allow on Settings › Accounts: no account or meter shows anywhere (the sidebar, the chat's
+    // Accounts & limits, the phone), since none could be read (CDXC:AgentDataAccess 2026-11-29 in
+    // agent_data_access.rs).
+    if !crate::agent_data_access::sign_ins_allowed() {
+        rows.clear();
+    }
     // The saved logins the user hasn't turned off and that are signed in, shown in the sidebar or
     // not: a CLIProxyAPI hub account that is one of them gets no meter of its own (hub/sidebar.rs).
     let swap_logins: Vec<Value> = rows

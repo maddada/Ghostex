@@ -26,7 +26,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerUseVscodeInsidersUserConfig"
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
-        "agentSignInsOk" => SIGN_INS,
+        "agentSignIns" => SIGN_INS,
         "readChatsOutsideGhostex" => OUTSIDE_CHATS,
         // The Size & Zoom page (the Interface page's UI Scale group until 2026-11-18).
         "interfaceScalePercent"
