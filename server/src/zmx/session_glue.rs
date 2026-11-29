@@ -281,6 +281,13 @@ fn get_agent_launch_startup_text_for_session(session: &Value) -> Option<String> 
             session.get("runtimeSettings").and_then(Value::as_object),
             &current,
         );
+        // A Codex profile Ghostex added to the plan runs under a new name on every start, the
+        // one an older Ghostex saved under a fixed name included (agents/home_secret_folders.rs).
+        let current = if agent == "codex" {
+            crate::agents::with_fresh_codex_profile_names(&current)
+        } else {
+            current
+        };
         if current != command {
             return Some(crate::agents::as_atuin_ignored_shell_input(&current));
         }
