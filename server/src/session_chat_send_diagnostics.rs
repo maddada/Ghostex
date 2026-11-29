@@ -235,5 +235,7 @@ fn append(directory: &std::path::Path, entry: &Value) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    writeln!(options.open(path)?, "{line}")
+    let mut file = options.open(&path)?;
+    crate::platform::owner_only::restrict_file(&path);
+    writeln!(file, "{line}")
 }

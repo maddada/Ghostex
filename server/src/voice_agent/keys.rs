@@ -198,6 +198,7 @@ pub(super) fn write_key_reference(
                 options.mode(0o600);
             }
             let mut file = options.open(&temp)?;
+            crate::platform::owner_only::restrict_file(&temp);
             file.write_all(body.as_bytes())?;
             file.sync_all()?;
         }
@@ -317,6 +318,7 @@ pub(super) fn write_key(
                 options.mode(0o600);
             }
             let mut file = options.open(&temp)?;
+            crate::platform::owner_only::restrict_file(&temp);
             file.write_all(sealed.as_bytes())?;
             file.sync_all()?;
         }

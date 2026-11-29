@@ -114,6 +114,9 @@ pub async fn run_gxserver_foreground(
     // A project folder move a crash interrupted is finished or forgotten before anything is served.
     crate::project_folder_move::recover_on_startup(&paths, &identity.server_id);
     let auth = ensure_gxserver_auth_token(&paths)?;
+    // Windows: private files an older gxserver wrote with the folder's inherited access become
+    // this account's only (platform/owner_only.rs).
+    crate::platform::owner_only::restrict_existing_private_files(&paths);
     let logger = Arc::new(GxserverLogger::new(paths.clone()));
     crate::crash_report::report_previous_crash(&paths, &logger, &version);
     crate::crash_report::install(&paths);

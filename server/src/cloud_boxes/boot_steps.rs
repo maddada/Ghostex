@@ -634,7 +634,14 @@ pub(super) fn write_back_logins(
         };
         if box_newer {
             let temporary = path.with_extension("json.ghostex-write-back");
-            std::fs::write(&temporary, item.value.as_bytes()).map_err(|error| error.to_string())?;
+            {
+                use std::io::Write as _;
+                let mut file =
+                    std::fs::File::create(&temporary).map_err(|error| error.to_string())?;
+                crate::platform::owner_only::restrict_file(&temporary);
+                file.write_all(item.value.as_bytes())
+                    .map_err(|error| error.to_string())?;
+            }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

@@ -165,6 +165,7 @@ fn write_store(paths: &GxserverPaths, store: &Store) -> Result<(), String> {
         let mut file = options
             .open(&temporary)
             .map_err(|error| error.to_string())?;
+        crate::platform::owner_only::restrict_file(&temporary);
         file.write_all(&bytes).map_err(|error| error.to_string())?;
         file.sync_all().map_err(|error| error.to_string())?;
     }

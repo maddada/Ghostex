@@ -408,6 +408,7 @@ fn write_private_file(dir: &Path, id: &str, value: &str) -> std::io::Result<Path
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
+    crate::platform::owner_only::restrict_dir(dir);
     sweep_expired_files(dir);
     let file = dir.join(id);
     let partial = dir.join(format!("{id}.partial"));
@@ -421,6 +422,7 @@ fn write_private_file(dir: &Path, id: &str, value: &str) -> std::io::Result<Path
     }
     let written = (|| {
         let mut handle = options.open(&partial)?;
+        crate::platform::owner_only::restrict_file(&partial);
         handle.write_all(value.as_bytes())?;
         handle.sync_all()?;
         fs::rename(&partial, &file)

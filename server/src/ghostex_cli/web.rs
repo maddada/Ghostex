@@ -107,6 +107,7 @@ fn write_browser_launcher(page_url: &str, port: u16) -> CliResult<PathBuf> {
         options.mode(0o600);
     }
     let mut file = options.open(&path)?;
+    crate::platform::owner_only::restrict_file(&path);
     file.write_all(
         format!(
             "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={page_url}\"><title>Ghostex Web</title><a href=\"{page_url}\">Open Ghostex Web</a>"

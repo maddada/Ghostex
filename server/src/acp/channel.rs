@@ -127,6 +127,7 @@ pub(crate) fn write_one_shot_channel_secret_file(
     }
     use std::io::Write as _;
     let mut file = opts.open(&path)?;
+    crate::platform::owner_only::restrict_file(&path);
     file.write_all(secret.as_bytes())?;
     file.flush()?;
     Ok(Some(path))

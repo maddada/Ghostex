@@ -170,6 +170,7 @@ fn write_atomically(path: &std::path::Path, parts: &[&[u8]]) {
             options.mode(0o600);
         }
         let mut file = options.open(&temporary)?;
+        crate::platform::owner_only::restrict_file(&temporary);
         for part in parts {
             file.write_all(part)?;
         }

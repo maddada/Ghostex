@@ -134,6 +134,9 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        fs::write(path, bytes)
+        use std::io::Write;
+        let mut file = fs::File::create(path)?;
+        crate::platform::owner_only::restrict_file(path);
+        file.write_all(bytes)
     }
 }

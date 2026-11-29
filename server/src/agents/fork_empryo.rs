@@ -424,7 +424,9 @@ pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)?.write_all(bytes)
+    let mut file = options.open(path)?;
+    crate::platform::owner_only::restrict_file(path);
+    file.write_all(bytes)
 }
 
 fn io_error(error: std::io::Error) -> DomainStateError {

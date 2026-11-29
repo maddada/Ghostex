@@ -254,9 +254,10 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        options
-            .open(&temp)
-            .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        options.open(&temp).and_then(|mut file| {
+            crate::platform::owner_only::restrict_file(&temp);
+            file.write_all(bytes).and_then(|()| file.sync_all())
+        })
     };
     if written.is_ok() {
         let _ = std::fs::rename(&temp, path);

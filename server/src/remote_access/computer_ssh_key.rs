@@ -47,6 +47,7 @@ pub fn load_or_create_computer_ssh_public_key(paths: &GxserverPaths) -> Result<S
     let _ = std::fs::remove_file(&public_key);
     if let Some(parent) = private_key.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+        crate::platform::owner_only::restrict_dir(parent);
     }
     let output = Command::new(ssh_keygen())
         .args([
@@ -74,6 +75,7 @@ pub fn load_or_create_computer_ssh_public_key(paths: &GxserverPaths) -> Result<S
         // ssh-keygen writes 0600 already; the folder stays the user's own as well.
         let _ = std::fs::set_permissions(&private_key, std::fs::Permissions::from_mode(0o600));
     }
+    crate::platform::owner_only::restrict_file(&private_key);
     read_public_line(&public_key).ok_or_else(|| anyhow!("ssh-keygen made no readable public key"))
 }
 
