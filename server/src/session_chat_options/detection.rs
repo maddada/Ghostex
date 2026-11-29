@@ -1383,6 +1383,15 @@ pub fn detect_session_chat_terminal_state(
     let workflows = crate::session_chat_claude_workflow_cards::read_session_chat_workflows(
         claude_session_path.as_deref(),
     );
+    // A Terminal-based Antigravity chat's helpers get the same cards as a Native one's
+    // (session_chat_antigravity_fleet.rs `read_antigravity_helper_cards`).
+    let workflows = workflows.or_else(|| {
+        (agent == Some(SessionChatOptionAgent::Antigravity))
+            .then(|| repository.get_session(project_id, session_id).ok().flatten())
+            .flatten()
+            .as_ref()
+            .and_then(crate::session_chat_antigravity_fleet::read_antigravity_helper_cards)
+    });
     let mut diff_panel_screen = None;
     // CDXC:AgentScreenDetection 2026-09-26 WHY:
     // Claude paints headings and bold-only title lines in bold and drops their Markdown, so only the VT capture can tell a title from a one-line paragraph. Claude is read as VT once and every detector below gets the plain text it always had; the streamed message alone also reads the styling.
