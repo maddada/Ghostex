@@ -87,6 +87,9 @@ pub fn apply_state_frame(
     if let Some(non_cli) = frame.state.non_cli_mode {
         state.session.non_cli_mode = non_cli;
     }
+    if let Some(pills) = frame.state.quote_pills {
+        state.session.quote_pills = pills;
+    }
     if let Some(queued) = frame.state.switch_to_native_queued {
         state.session.switch_to_native_queued = queued;
         state.session.switch_to_native_wait = frame.state.switch_to_native_wait.clone();
@@ -227,6 +230,7 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
         session.unavailable_modes = Vec::new();
         session.claude_chrome = Default::default();
         session.non_cli_mode = false;
+        session.quote_pills = false;
         session.switch_to_native_queued = false;
         session.switch_to_native_wait = None;
         *session.removed_question_ids = Vec::new();
@@ -712,6 +716,9 @@ pub fn apply_authoritative(
     }
     if let Some(non_cli) = result.state.non_cli_mode {
         state.session.non_cli_mode = non_cli;
+    }
+    if let Some(pills) = result.state.quote_pills {
+        state.session.quote_pills = pills;
     }
     if let Some(queued) = result.state.switch_to_native_queued {
         state.session.switch_to_native_queued = queued;

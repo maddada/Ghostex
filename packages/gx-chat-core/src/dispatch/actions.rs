@@ -54,6 +54,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::RewindCancel
         | ActionKind::RewindSubmit
         | ActionKind::SavePrompt
+        | ActionKind::ExpandSentQuote
         | ActionKind::OpenMarkdownLink
         | ActionKind::ReviewFileChanges
         | ActionKind::OpenAgentSession

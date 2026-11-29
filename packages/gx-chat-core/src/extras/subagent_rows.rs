@@ -47,6 +47,7 @@ fn scope<'a>(
 ) -> ProjectionScope<'a> {
     ProjectionScope {
         messages,
+        expanded_quotes: &view.expanded_quotes,
         working,
         // A subagent transcript is always read in normal mode.
         summary: false,

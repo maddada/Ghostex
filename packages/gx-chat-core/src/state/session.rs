@@ -42,6 +42,10 @@ pub struct SessionState {
     pub claude_chrome: ghostex_gx_protocol::ClaudeChromeSwitch,
     /// True while this session runs through a Non-CLI (ACP) host. Absent means unchanged.
     pub non_cli_mode: bool,
+    /// True when this computer's gxserver turns quote pills into plain quotes for the agent
+    /// (`composer/quote_pills.rs`); only then does the chat put pills in the chat box. False until
+    /// a frame says so, which an older gxserver never does.
+    pub quote_pills: bool,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     pub switch_to_native_queued: bool,
     /// What that queued switch waits on, as gxserver words it (`"reply"`, `"background"`,
@@ -229,6 +233,7 @@ impl Default for SessionState {
             unavailable_modes: Vec::new(),
             claude_chrome: Default::default(),
             non_cli_mode: false,
+            quote_pills: false,
             switch_to_native_queued: false,
             switch_to_native_wait: None,
             native_mode_switch_capable: false,

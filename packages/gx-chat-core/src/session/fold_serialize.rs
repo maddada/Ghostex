@@ -341,6 +341,7 @@ pub(crate) mod tests {
                 failed: Some(tag.into()),
             }),
             non_cli_mode: Some(flag),
+            quote_pills: Some(!flag),
             switch_to_native_queued: Some(!flag),
             switch_to_native_wait: Some(format!("wait {tag}")),
             removed_question_ids: Some(vec![format!("removed {tag}")]),

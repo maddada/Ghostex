@@ -41,7 +41,12 @@ pub fn answer_query(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let question_active = request.get("questionActive") == Some(&Value::Bool(true));
-            to_json(&transcript_menu(href, selection, question_active))
+            to_json(&transcript_menu(
+                href,
+                selection,
+                question_active,
+                state.session.quote_pills,
+            ))
         }
         Query::TranscriptReply => {
             let request = first?;
@@ -52,16 +57,42 @@ pub fn answer_query(
                 field("reply").unwrap_or_default(),
             ))
         }
+        Query::ExpandQuoteInDraft => {
+            let request = first?;
+            let offset = |name: &str| {
+                request
+                    .get(name)
+                    .and_then(Value::as_u64)
+                    .map(|at| at as usize)
+            };
+            let (text, caret) = crate::composer::quote_pills::expand_quote_in_draft(
+                request
+                    .get("draft")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                offset("start")?,
+                offset("end")?,
+            )?;
+            to_json(&serde_json::json!({"text": text, "caret": caret}))
+        }
         // `answerInChatBox({draft, name, tags, settles, reply})`: the chat box after a Reply in
         // chat box (`questions/answer_pills.rs`).
         Query::AnswerInChatBox => {
             let request = first?;
-            let field = |name: &str| request.get(name).and_then(Value::as_str).unwrap_or_default();
+            let field = |name: &str| {
+                request
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+            };
             to_json(&crate::questions::answer_pills::in_chat_box(
                 field("draft"),
                 field("name"),
                 field("tags"),
-                request.get("settles").and_then(Value::as_bool).unwrap_or(true),
+                request
+                    .get("settles")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
                 field("reply"),
             )?)
         }
@@ -207,6 +238,9 @@ pub enum Query {
     TranscriptMenu,
     /// `transcriptReply({draft, quote, reply})`: the chat box after the Reply popover adds a reply.
     TranscriptReply,
+    /// `expandQuoteInDraft({draft, start, end})`: the chat box with the quote pill at UTF-16
+    /// `start..end` turned into its plain quote, as `{text, caret}` (`composer/quote_pills.rs`).
+    ExpandQuoteInDraft,
     AnswerInChatBox,
     /// The toast text for a send the composer refused.
     SendBlockedToast,
@@ -247,6 +281,7 @@ impl Query {
             Self::ReferenceMenu => "referenceMenu",
             Self::TranscriptMenu => "transcriptMenu",
             Self::TranscriptReply => "transcriptReply",
+            Self::ExpandQuoteInDraft => "expandQuoteInDraft",
             Self::AnswerInChatBox => "answerInChatBox",
             Self::SendBlockedToast => "sendBlockedToast",
             Self::InsertAnswerAttachments => "insertAnswerAttachments",
@@ -271,6 +306,7 @@ impl Query {
             "referenceMenu" => Self::ReferenceMenu,
             "transcriptMenu" => Self::TranscriptMenu,
             "transcriptReply" => Self::TranscriptReply,
+            "expandQuoteInDraft" => Self::ExpandQuoteInDraft,
             "answerInChatBox" => Self::AnswerInChatBox,
             "sendBlockedToast" => Self::SendBlockedToast,
             "insertAnswerAttachments" => Self::InsertAnswerAttachments,

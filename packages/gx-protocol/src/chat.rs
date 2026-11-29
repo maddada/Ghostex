@@ -358,6 +358,7 @@ pub struct TurnLifecycle {
 /// | `laterQuestionUntil` | UNCHANGED (a daemon before 2026-11-16 never writes it) |
 /// | `resourceIndex` | UNCHANGED (a daemon before 2026-10-30 never writes it) |
 /// | `agentRestartedAt` | UNCHANGED (a daemon before 2026-11-24 never writes it) |
+/// | `quotePills` | UNCHANGED (a daemon before 2026-11-28 never writes it, so its chats start without) |
 ///
 /// Payload shapes are kept loose (`Value`) until the native chat needs each one typed; every one
 /// has a TypeScript interface in `packages/shared/session-chat.ts`.
@@ -505,6 +506,12 @@ pub struct ChatSideState {
     /// Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub non_cli_mode: Option<bool>,
+    /// True when this gxserver turns quote pills (`ghostex-quote:` links, gx-chat-core
+    /// `composer/quote_pills.rs`) into plain "> " quotes before the agent gets them, so the chat
+    /// may put pills in the chat box. A gxserver before 2026-11-28 never writes it, and its chats
+    /// keep plain quotes. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_pills: Option<bool>,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     /// Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]

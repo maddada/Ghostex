@@ -220,6 +220,24 @@ impl NativeChatView {
             "label":"Copy message","iconPath":"chat-actions/copy",
             "command":{"type":"copyText","text":markdown},
         })];
+        // Reply quotes the whole answer as a quote pill linked to it (a plain quote when this
+        // computer's gxserver does not expand pills), as Reply on selected words does (CDXC:SessionChat 2026-11-28 in gx-chat-core composer/quote_pills.rs). It is off
+        // while a question hides the chat box, as that Reply is.
+        let question_active = self.snapshot["questionCard"]["visible"] == true
+            && self.snapshot["prompt"]["kind"] == "question";
+        if !markdown.trim().is_empty() && !question_active {
+            rows.push(json!({
+                "label":"Reply","iconPath":"titlebar/message-circle.svg",
+                "command":{
+                    "type":"replyToSelection",
+                    "quote":ghostex_gx_chat_core::composer::quote_pills::quote_draft_text(
+                        &markdown,
+                        Some(id.clone()),
+                        self.snapshot["quotePills"] == true,
+                    ),
+                },
+            }));
+        }
         if self.config.app.is_some() && message["actionContent"]["canAnnotate"] == true {
             rows.push(json!({
                 "label":"Reply by Annotating","iconPath":"chat-actions/annotate",
@@ -322,15 +340,16 @@ impl NativeChatView {
                         return;
                     }
                     let at = event.position();
+                    let rows = with_reply_at(rows.clone(), at);
                     // A chat drawn in one of its own windows (the floating chat) keeps the menu there.
                     let in_main = chat
                         .open_main_window(cx)
                         .is_none_or(|main| main == window.window_handle());
                     chat.message_menu = Some(menu_id.clone());
                     if in_main {
-                        chat.show_chat_menu_at(rows.clone(), at, 240.0, window, cx);
+                        chat.show_chat_menu_at(rows, at, 240.0, window, cx);
                     } else {
-                        chat.show_chat_menu_in_window_at(rows.clone(), at, 240.0, window, cx);
+                        chat.show_chat_menu_in_window_at(rows, at, 240.0, window, cx);
                     }
                 }),
             )
@@ -688,4 +707,14 @@ fn footer_time(id: &str, message: &Value, p: &ChatAppearance) -> Option<AnyEleme
             .child(label)
             .into_any_element(),
     )
+}
+
+/// `rows` with each Reply row told where its popover opens: where the menu did.
+pub(super) fn with_reply_at(mut rows: Vec<Value>, at: gpui::Point<gpui::Pixels>) -> Vec<Value> {
+    for row in &mut rows {
+        if row["command"]["type"] == "replyToSelection" {
+            row["command"]["at"] = json!([f32::from(at.x), f32::from(at.y)]);
+        }
+    }
+    rows
 }
