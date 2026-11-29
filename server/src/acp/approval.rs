@@ -289,6 +289,28 @@ pub fn command_widens_agent_reach(cmd: &str) -> bool {
     agent_command_widens_reach(cmd, &[], AgentCommandUse::SavedRow)
 }
 
+/// True when a save by a caller other than the user's own devices would change a row's icon to
+/// or from Claude, Codex, Kiro or OpenClaude. `current` is the row's icon before the save and
+/// `next` the one it would have after it.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// A row's icon is how Ghostex reads which CLI a custom row is, and one of the things that say which list its command is held to (`agent_command_widens_reach`). So the icon of a row of one of the four CLIs is the user's to change: with a new icon in the same request, a command of the icon's CLI would be judged as that CLI's row, and with a new icon alone Ghostex would stop adding the CLI's own words to a command that still runs it, or start adding them to another program. Both save gates ask this whether or not the command changes. A row that does not exist yet has no icon to change.
+/// SEE-ALSO: server/src/sidebar_hud/mutations.rs (the sidebar save), server/src/server/security_gates.rs (a project's agent list).
+pub fn agent_row_icon_change_refused(current: Option<&str>, next: Option<&str>) -> bool {
+    let icon = |icon: Option<&str>| {
+        icon.map(|icon| icon.trim().to_ascii_lowercase())
+            .filter(|icon| !icon.is_empty())
+    };
+    let (current, next) = (icon(current), icon(next));
+    let names_cli = |icon: &Option<String>| {
+        matches!(
+            icon.as_deref(),
+            Some("claude" | "codex" | "kiro" | "openclaude")
+        )
+    };
+    current != next && (names_cli(&current) || names_cli(&next))
+}
+
 /// Where a command named by a caller other than the user's own devices is going.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentCommandUse {

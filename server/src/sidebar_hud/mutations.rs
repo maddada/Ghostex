@@ -35,6 +35,21 @@ pub fn sidebar_hud_mutation_raises_accept_all(
             // Match case-sensitively (`==`) to stay identical to `sidebar_agent_save_mutation`.
             let existing_agent = resolved_agent_id
                 .and_then(|id| stored_agents.iter().find(|agent| agent.agent_id == id));
+            // The icon an existing row has now and the one this save would give it, as
+            // `sidebar_agent_save_mutation` works them out: a row of Claude, Codex, Kiro or
+            // OpenClaude keeps its icon, and no other row takes one of theirs.
+            let default_agent = resolved_agent_id.and_then(default_sidebar_agent_by_id);
+            if existing_agent.is_some() || default_agent.is_some() {
+                let current = existing_agent
+                    .and_then(|agent| agent.icon.as_deref())
+                    .or(default_agent.map(|agent| agent.icon));
+                if crate::acp::approval::agent_row_icon_change_refused(
+                    current,
+                    requested_icon.or(current),
+                ) {
+                    return true;
+                }
+            }
             if let Some(cmd) = optional_trimmed_param(params, "command") {
                 let unchanged = existing_agent.is_some_and(|a| a.command.trim() == cmd);
                 // The row's id and icon say which CLI Ghostex reads it as.
