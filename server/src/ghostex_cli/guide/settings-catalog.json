@@ -2553,6 +2553,18 @@
       "agentWritable": true
     },
     {
+      "key": "showAppIconUnreadBadge",
+      "title": "Unread count on app icon",
+      "subtitle": "Show the unread notification count on the app icon in the Dock or taskbar.",
+      "tab": "notifications",
+      "tabTitle": "Notifications",
+      "section": "sounds",
+      "sectionTitle": "Sounds",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "attentionAlertsFor",
       "title": "Alert me for",
       "subtitle": "A red dot (an approval, a stuck or blocked session) always alerts. All plays the sound and shows the system notification whenever an agent finishes, and for a coordinator only once none of its workers is still working; Needs you only does that only when it asks you something, waits for approval, or ends with Blocked or Needs you. Workers follow the Workers setting instead. The bell keeps a row either way.",

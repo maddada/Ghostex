@@ -43,6 +43,9 @@ straight back to idle. SEE-ALSO: server/src/agents/activity.rs (sets it),
 server/src/session_chat_queue_runtime/scheduler.rs (reads it).
 */
 pub const TURN_COMPLETE_ATTENTION_SOURCE: &str = "turnComplete";
+/// Manual "Mark Unread" from the session menu (Q5425): sets the session's unseen attention dot
+/// without raising a completion sound, system notification, push or bell row.
+pub const MANUAL_UNREAD_ATTENTION_SOURCE: &str = "manualUnread";
 
 pub(super) const CLAUDE_CODE_IDLE_MARKERS: &[char] = &['\u{2733}', '*'];
 pub(super) const CLAUDE_CODE_WORKING_MARKERS: &[char] = &[
@@ -93,6 +96,12 @@ impl ActivityState {
         self.activity == "attention"
             && self.is_acknowledged != Some(true)
             && self.attention_source.as_deref() == Some(TURN_COMPLETE_ATTENTION_SOURCE)
+    }
+
+    pub(super) fn is_unacknowledged_manual_unread_attention(&self) -> bool {
+        self.activity == "attention"
+            && self.is_acknowledged != Some(true)
+            && self.attention_source.as_deref() == Some(MANUAL_UNREAD_ATTENTION_SOURCE)
     }
 
     /// CDXC:SessionStatus 2026-10-31 WHY:
@@ -272,7 +281,7 @@ pub fn compute_activity_update(
     if program_status_activity.is_none()
         && !matches!(
             event.as_deref(),
-            Some("acknowledge" | "escape" | "clearInterrupt")
+            Some("acknowledge" | "escape" | "clearInterrupt" | "markUnread")
         )
     {
         if let (Some(program_state), Some(detected_state)) = (
@@ -344,8 +353,9 @@ fn activity_update_from(
     if stays_in_attention && previous.attention_event_id.is_some() {
         next.attention_event_id = previous.attention_event_id;
     }
+    let manual_unread = next.attention_source.as_deref() == Some(MANUAL_UNREAD_ATTENTION_SOURCE);
     let next_activity = next.activity.as_str();
-    let last_active_at = if matches!(next_activity, "working" | "attention") {
+    let last_active_at = if !manual_unread && matches!(next_activity, "working" | "attention") {
         next.last_changed_at
             .clone()
             .or_else(|| Some(iso_from_ms(now_ms_value)))
@@ -353,7 +363,7 @@ fn activity_update_from(
         read_text_value(session, "lastActiveAt")
     };
     ActivityUpdate {
-        entered_attention: !stays_in_attention && next_activity == "attention",
+        entered_attention: !manual_unread && !stays_in_attention && next_activity == "attention",
         activity: next.to_value(),
         last_active_at,
         previous_activity,

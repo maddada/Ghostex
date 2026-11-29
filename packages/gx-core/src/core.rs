@@ -100,6 +100,10 @@ pub enum Intent {
     TerminalEscape {
         session: SessionKey,
     },
+    /// The user marked an idle session unread from the session or bulk menu (`attention.rs`).
+    MarkSessionUnread {
+        session: SessionKey,
+    },
     /// The manual order of a project's sessions, written locally before `/api/updateSessionOrder`
     /// is awaited so the rows move under the user's finger.
     ReorderProjectSessions {
@@ -792,6 +796,13 @@ impl Core {
                 output,
             ),
             Intent::TerminalEscape { session } => crate::attention::terminal_escape(
+                &mut self.attention,
+                &mut self.presentation,
+                &session,
+                now_ms,
+                output,
+            ),
+            Intent::MarkSessionUnread { session } => crate::attention::mark_unread(
                 &mut self.attention,
                 &mut self.presentation,
                 &session,

@@ -107,6 +107,9 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "tracking",
             "do not track",
         ],
+        "showAppIconUnreadBadge" => &[
+            "badge", "dock", "taskbar", "launcher", "unread", "app icon", "counter",
+        ],
         "needsYouSound" => &[
             "question sound",
             "approval sound",

@@ -53,6 +53,7 @@ pub const ATTENTION_PATCH_TTL_MS: u64 = 60_000;
 pub enum AgentActivityReport {
     Acknowledge,
     Escape,
+    MarkUnread,
 }
 
 impl AgentActivityReport {
@@ -60,6 +61,7 @@ impl AgentActivityReport {
         match self {
             Self::Acknowledge => "acknowledge",
             Self::Escape => "escape",
+            Self::MarkUnread => "markUnread",
         }
     }
 }
@@ -572,6 +574,53 @@ pub(crate) fn terminal_escape(
         session: key.clone(),
         report: AgentActivityReport::Escape,
         agent_name: session.as_ref().and_then(agent_name),
+    });
+}
+
+/// Marks an idle session unread (Q5425): shows its unseen attention dot locally at once and
+/// reports `markUnread` to the session's daemon. Recording the session as already in attention
+/// keeps the confirming daemon delta from playing a completion sound or raising a banner.
+pub(crate) fn mark_unread(
+    tracker: &mut AttentionTracker,
+    store: &mut PresentationStore,
+    key: &SessionKey,
+    now_ms: u64,
+    output: &mut Output,
+) {
+    let Some(session) = effective(store, key) else {
+        return;
+    };
+    if matches!(
+        session.activity,
+        SessionActivity::Working | SessionActivity::Attention
+    ) {
+        return;
+    }
+    let expires_at_ms = now_ms.saturating_add(ATTENTION_PATCH_TTL_MS);
+    let patch = match store
+        .machine(&key.machine)
+        .and_then(|machine| machine.session_patch(&key.project_id, &key.session_id))
+    {
+        Some(existing) => {
+            let mut merged = existing.clone().with_activity(SessionActivity::Attention);
+            merged.expires_at_ms = merged.expires_at_ms.max(expires_at_ms);
+            merged
+        }
+        None => SessionPatch::activity(SessionActivity::Attention, expires_at_ms),
+    };
+    let changes = store.patch_session(key, patch);
+    tracker.armed.remove(key);
+    tracker.entered_at.insert(key.clone(), now_ms);
+    if changes.ignored.is_none() {
+        tracker
+            .activity
+            .insert(key.clone(), SessionActivity::Attention);
+        output.changes.merge(changes);
+    }
+    output.effects.push(Effect::ReportAgentActivity {
+        session: key.clone(),
+        report: AgentActivityReport::MarkUnread,
+        agent_name: agent_name(&session),
     });
 }
 

@@ -201,6 +201,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         toggle("snooze", "Snooze", "alarm", "Unsnooze", "alarm"),
         "snoozeFocusedSession",
     ),
+    row("markUnread", "Mark Unread", "circle-dot"),
     keyed(
         toggle("park", "Park", "archive", "Unpark", "archive"),
         "parkFocusedSession",
@@ -348,6 +349,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
             rows: &[
                 "cleanUpWorktree",
                 "keepWorktree",
+                "markUnread",
                 "snooze",
                 "park",
                 "moveToProject",
@@ -366,6 +368,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
             rows: &[
                 "cleanUpWorktree",
                 "keepWorktree",
+                "markUnread",
                 "snooze",
                 "park",
                 "moveToProject",

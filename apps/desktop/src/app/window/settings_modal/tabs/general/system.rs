@@ -426,6 +426,15 @@ fn sounds_section(
             cx,
         ));
     }
+    rows.extend(page.toggle(
+        g,
+        s,
+        "showAppIconUnreadBadge",
+        "Unread count on app icon",
+        "Show the unread notification count on the app icon in the Dock or taskbar.",
+        false,
+        cx,
+    ));
     // CDXC:Notifications 2026-11-06 WHY: Alert me for sits under the notification switch: it
     // decides which attentions get the finished sound and the system notification
     // (packages/gx-core/src/attention.rs `AttentionAlerts`).
