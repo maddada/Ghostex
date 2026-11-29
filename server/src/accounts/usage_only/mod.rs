@@ -492,20 +492,25 @@ pub(crate) fn handle(
             })));
         }
         "remove" => {
-            let _lock = store::lock();
-            let mut accounts = store::read(paths).map_err(io_error)?;
-            let before = accounts.len();
-            let antigravity = accounts
-                .iter()
-                .any(|account| account.id == id && account.provider == UsageProvider::Antigravity);
-            accounts.retain(|account| account.id != id);
-            store::write(paths, &accounts).map_err(io_error)?;
+            let (removed, antigravity) = {
+                let _lock = store::lock();
+                let mut accounts = store::read(paths).map_err(io_error)?;
+                let before = accounts.len();
+                let antigravity = accounts.iter().any(|account| {
+                    account.id == id && account.provider == UsageProvider::Antigravity
+                });
+                accounts.retain(|account| account.id != id);
+                store::write(paths, &accounts).map_err(io_error)?;
+                (accounts.len() != before, antigravity)
+            };
             forget_reading(id);
-            // Fable's review, item 10: the folder its reads used goes with the entry.
+            // Fable's review, item 10: the folder its reads used goes with the entry. Outside the
+            // store lock: it waits for a read in progress (up to 45 s), and every accounts listing
+            // takes that lock.
             if antigravity {
                 antigravity::forget_folder(paths);
             }
-            Ok(accounts.len() != before)
+            Ok(removed)
         }
         _ => {
             return Err(DomainStateError::bad_request(

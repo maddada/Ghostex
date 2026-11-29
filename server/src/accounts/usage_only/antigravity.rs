@@ -441,9 +441,8 @@ impl Folder {
         }
         make_repository_root(&work).ok()?;
         copy_saved_scope(real_home, &home);
-        let agy_folder = home.join(".gemini").join("antigravity-cli");
         for logs in ["log", "crashes"] {
-            keep_newest(&agy_folder.join(logs), 5);
+            keep_newest(&home, &[".gemini", "antigravity-cli", logs], 5);
         }
         let status = root.join("status.json");
         let exe = std::env::current_exe().ok()?;
@@ -504,10 +503,20 @@ fn copy_saved_scope(real_home: &Path, own_home: &Path) {
     }
 }
 
-/// Keeps the newest `keep` files in `folder` (agy writes a log per start), by name, which starts
-/// with the time.
-fn keep_newest(folder: &Path, keep: usize) {
-    let Ok(entries) = std::fs::read_dir(folder) else {
+/// Keeps the newest `keep` files in `home/<parts>` (agy writes a log per start), by name, which
+/// starts with the time. Prunes nothing while any folder on that path is a link (an earlier build
+/// linked the user's real agy folder in, and the link may not have been removable), so only files
+/// inside the own home are ever deleted.
+fn keep_newest(home: &Path, parts: &[&str], keep: usize) {
+    let mut folder = home.to_path_buf();
+    for part in parts {
+        folder.push(part);
+        match std::fs::symlink_metadata(&folder) {
+            Ok(meta) if meta.is_dir() => {}
+            _ => return,
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(&folder) else {
         return;
     };
     let mut files: Vec<PathBuf> = entries

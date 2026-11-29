@@ -318,7 +318,10 @@ impl Hidden {
 
 impl Drop for Hidden {
     fn drop(&mut self) {
-        let _ = self.killer.kill();
+        // Once the wait thread has reaped the child its pid can be reused, so no signal then.
+        if !self.exited() {
+            let _ = self.killer.kill();
+        }
     }
 }
 

@@ -3798,7 +3798,7 @@ icon, when the chat box is narrow). Click (or tap) it to preview the draft, then
 choose Use draft to load it into your input, or Dismiss to keep what you have.
 
 Settings > Accounts saves Claude and Codex logins, and shows the usage of
-Cursor and Copilot accounts. The left side has one **Add account**
+Cursor, Copilot and Antigravity accounts. The left side has one **Add account**
 button over each provider's accounts, each with a usage bar (or "Sign in
 needed" when a login stopped working: its Reconnect is on the right), and the
 Claude and Codex rules. Within each provider, turned-off accounts (Disabled)
