@@ -84,6 +84,8 @@ pub(crate) fn approval_prompt(permission: &Value) -> SessionChatInteractivePromp
         ),
         tool_use_id: permission["id"].as_str().map(str::to_string),
         reason: None,
+        summary_cut_at: None,
+        summary_omitted_chars: None,
     }
 }
 

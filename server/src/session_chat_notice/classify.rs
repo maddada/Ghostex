@@ -1077,19 +1077,23 @@ pub fn classify_session_chat_terminal_notice(
         }
     }
     if agent == SessionChatOptionAgent::Antigravity {
-        if let Some(picker) =
-            crate::session_chat_antigravity_permission::detect_antigravity_permission_picker(
+        // The request is the card's command too, so a folded card and the dock row name it as
+        // Grok's do.
+        if let Some((picker, command)) =
+            crate::session_chat_antigravity_permission::detect_antigravity_permission_picker_with_command(
                 screen_text,
             )
         {
-            return Some(notice_from_picker(&screen, picker));
+            return Some(notice_from_picker(&screen, picker).with_approval_command_text(command));
         }
     }
     if agent == SessionChatOptionAgent::Copilot {
-        if let Some(picker) =
-            crate::session_chat_copilot_permission::detect_copilot_permission_picker(screen_text)
+        if let Some((picker, command)) =
+            crate::session_chat_copilot_permission::detect_copilot_permission_picker_with_command(
+                screen_text,
+            )
         {
-            return Some(notice_from_picker(&screen, picker));
+            return Some(notice_from_picker(&screen, picker).with_approval_command_text(command));
         }
     }
     if agent == SessionChatOptionAgent::Codex {
@@ -1216,9 +1220,11 @@ pub fn classify_session_chat_terminal_notice(
         if let Some(picker) =
             crate::session_chat_grok_permission::detect_grok_permission_picker(screen_text)
         {
-            return Some(notice_from_picker(&screen, picker).with_approval_command(
-                crate::session_chat_grok_permission::grok_permission_command(screen_text),
-            ));
+            return Some(
+                notice_from_picker(&screen, picker).with_approval_command_text(
+                    crate::session_chat_grok_permission::grok_permission_command(screen_text),
+                ),
+            );
         }
         if let Some(blocking) =
             crate::session_chat_grok_blocking::detect_grok_blocking_screen(screen_text)

@@ -38,7 +38,6 @@ pub struct RelayedApprovalsState {
 const ONLY_YOU: &str = "Only you can answer this";
 /// The report text a waiting thread's report starts with (server/src/coordinators/brief.rs).
 const WAITING_REPORT: &str = "Ghostex thread report: waiting for an answer.";
-const CODE_PREVIEW_LINES: usize = 4;
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -206,6 +205,74 @@ pub(crate) fn choices(card: &Value) -> Vec<Choice> {
     Vec::new()
 }
 
+/// The file path a permission prompt names (`permissionRequest.subject` when it is a path), empty
+/// for commands or non-file approvals.
+pub(crate) fn approval_path(card: &Value) -> String {
+    card.get("notice")
+        .and_then(|notice| notice.get("permissionRequest"))
+        .and_then(|request| crate::questions::permission_card::presentation(request, ""))
+        .and_then(|details| {
+            details
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+/// What gxserver left out of a permission prompt's command ("12 more lines in the terminal") or
+/// of a hook approval's summary, empty when it carried all of it.
+pub(crate) fn approval_code_cut(card: &Value) -> String {
+    card.get("notice")
+        .and_then(|notice| notice.get("permissionRequest"))
+        .and_then(|request| crate::questions::permission_card::presentation(request, ""))
+        .and_then(|details| {
+            details
+                .get("codeCut")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .or_else(|| crate::questions::approval_text::server_cut_note(&approval_server_cut(card)))
+        .unwrap_or_default()
+}
+
+/// Where gxserver cut or wrote into the code [`body`] gives (a permission panel's command, a
+/// picker panel's `approvalCommand` or a hook approval's summary), so its lines are drawn as gaps.
+pub(crate) fn approval_server_cut(card: &Value) -> Vec<crate::questions::approval_text::ServerCut> {
+    use crate::questions::approval_text::ServerCut;
+    let notice = card.get("notice").filter(|notice| notice.is_object());
+    match notice
+        .and_then(|notice| notice.get("permissionRequest"))
+        .filter(|request| request.is_object())
+    {
+        Some(request) => ServerCut::of_permission_content(request)
+            .into_iter()
+            .collect(),
+        // A hook approval's code is its summary only when no screen notice names the command.
+        None => match notice {
+            None => card
+                .get("prompt")
+                .filter(|prompt| text(prompt, "kind") == "approval")
+                .and_then(ServerCut::of_summary)
+                .into_iter()
+                .collect(),
+            // A picker card's code is its `approvalCommand`, trimmed ([`body`]).
+            Some(notice)
+                if notice["dialog"]["body"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .is_empty() =>
+            {
+                let command = text(notice, "approvalCommand");
+                let leading = command.chars().count() - command.trim_start().chars().count();
+                ServerCut::shifted(&ServerCut::of_approval_command(notice), leading)
+            }
+            Some(_) => Vec::new(),
+        },
+    }
+}
+
 /// What the card shows above its buttons: `(header, title, source, code, code label, reason)`.
 pub(crate) fn body(card: &Value) -> (String, String, String, String, String, Value) {
     let kind = text(card, "kind");
@@ -280,12 +347,15 @@ pub(crate) fn body(card: &Value) -> (String, String, String, String, String, Val
                     "Command".to_string(),
                     Value::Null,
                 ),
-                (_, Some(InteractivePrompt::Approval {
-                    tool,
-                    summary,
-                    reason,
-                    ..
-                })) => (
+                (
+                    _,
+                    Some(InteractivePrompt::Approval {
+                        tool,
+                        summary,
+                        reason,
+                        ..
+                    }),
+                ) => (
                     "Permission".to_string(),
                     crate::questions::notice_tone::approval_title(
                         Some(text(card, "agent")).filter(|agent| !agent.is_empty()),
@@ -440,7 +510,49 @@ pub fn project(state: &ChatState) -> Value {
             shown["status"] = json!(status);
             shown["answer"] = json!(answer);
             let (header, title, source, code, code_label, reason) = body(card);
-            let folded = crate::questions::permission_card::fold_code(&code, CODE_PREVIEW_LINES);
+            let path = approval_path(card);
+            // A connector's arguments are never shortened: each field is part of what is asked,
+            // and gxserver already shortens long values field by field
+            // (server/src/connectors/agent/calls.rs `card_input`).
+            let code_display = (!code.is_empty()).then(|| {
+                crate::questions::approval_text::inspect_cut(
+                    &code,
+                    text(card, "kind") != "connector",
+                    &approval_server_cut(card),
+                )
+            });
+            let code_cut = approval_code_cut(card);
+            let path_display =
+                (!path.is_empty()).then(|| crate::questions::approval_text::inspect(&path, false));
+            let title_display = crate::questions::approval_text::inspect_prose(&title);
+            let reason_text = text(&reason, "text");
+            let reason_display = (!reason_text.is_empty())
+                .then(|| crate::questions::approval_text::inspect_prose(reason_text));
+            let code_preview = code_display.as_ref().and_then(|display| {
+                if display.short.is_some() {
+                    Some(display.preview_text.clone())
+                } else if display.has_hidden {
+                    Some(display.full_text.clone())
+                } else {
+                    None
+                }
+            });
+            let code_more = code_display
+                .as_ref()
+                .filter(|display| display.omitted_chars > 0)
+                .map(|display| {
+                    format!(
+                        "{} hidden",
+                        ghostex_gx_protocol::plural(
+                            display.omitted_chars as u64,
+                            "character",
+                            "characters",
+                        )
+                    )
+                });
+            let code_more_rows = code_display
+                .as_ref()
+                .map_or(0, |display| display.omitted_chars);
             let busy = local.calls.values().any(|(pending, _)| pending == key);
             let (settled_tone, settled_lead, settled_text) = if status == "open" {
                 ("", String::new(), String::new())
@@ -451,39 +563,46 @@ pub fn project(state: &ChatState) -> Value {
                 "key": key,
                 "projectId": text(card, "projectId"),
                 "sessionId": text(card, "sessionId"),
-                "threadTitle": text(card, "title"),
+                // Drawn as plain strings (the card's detail line, a tooltip), so their markers
+                // are written into them.
+                "threadTitle": crate::questions::approval_text::plain_visible_prose(text(card, "title")),
                 "globalRef": text(card, "globalRef"),
                 "kind": text(card, "kind"),
                 "status": status,
                 "open": status == "open",
                 "header": header,
                 "title": title,
-                "source": source,
+                "titleDisplay": title_display.has_hidden.then_some(title_display),
+                "source": crate::questions::approval_text::plain_visible(&source),
+                "path": (!path.is_empty()).then_some(path),
+                "pathDisplay": path_display,
                 "code": code,
-                "codePreview": folded.as_ref().map(|(preview, _)| preview.clone()),
-                "codeMore": folded.map(|(_, more)| more),
-                // The wrapped rows `codePreview` holds back, as a count (the board's command block).
-                "codeMoreRows": crate::questions::permission_card::fold_code_rows(&code, CODE_PREVIEW_LINES)
-                    .map_or(0, |(_, rows)| rows),
+                "codeDisplay": code_display,
+                "codePreview": code_preview,
+                "codeMore": code_more,
+                "codeMoreRows": code_more_rows,
+                // gxserver's own cut of the command, said under it whatever the card shortened.
+                "codeCut": (!code_cut.is_empty()).then_some(code_cut),
                 "report": report_look(&status),
                 "codeLabel": code_label,
                 "reason": reason,
+                "reasonDisplay": reason_display.filter(|d| d.has_hidden),
                 // When Claude Code blocks it by itself (server/src/session_chat_claude_permission.rs).
                 "autoBlockAt": card["notice"]["autoBlockAt"].clone(),
                 "choices": choices(card)
                     .into_iter()
                     .map(|choice| json!({
-                        "label": choice.label,
+                        "label": crate::questions::approval_text::plain_visible(&choice.label),
                         "tone": choice.tone,
-                        "tooltip": choice.tooltip,
+                        "tooltip": crate::questions::approval_text::plain_visible(&choice.tooltip),
                     }))
                     .collect::<Vec<_>>(),
                 "note": ONLY_YOU,
                 "busy": busy,
                 "error": local.errors.get(key).cloned().unwrap_or_default(),
                 "settledTone": settled_tone,
-                "settledLead": settled_lead,
-                "settledText": settled_text,
+                "settledLead": crate::questions::approval_text::plain_visible(&settled_lead),
+                "settledText": crate::questions::approval_text::plain_visible(&settled_text),
                 "settledAt": text(card, "settledAt"),
                 "askedAt": text(card, "askedAt"),
                 "anchorId": anchors.get(text(card, "sessionId")).cloned().unwrap_or_default(),
@@ -631,13 +750,14 @@ pub fn audit_lines(state: &ChatState) -> Value {
                     from => from,
                 };
                 let question = text(line, "question");
+                let visible = crate::questions::approval_text::plain_visible;
                 json!({
-                    "text": format!("{verb} from {from}"),
-                    "detail": if question.is_empty() {
+                    "text": visible(&format!("{verb} from {from}")),
+                    "detail": visible(&if question.is_empty() {
                         format!("Picked \"{label}\"")
                     } else {
                         format!("Picked \"{label}\" for: {question}")
-                    },
+                    }),
                     "tone": if denied { "bad" } else { "good" },
                     "at": text(line, "at"),
                 })

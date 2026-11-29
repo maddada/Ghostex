@@ -126,12 +126,15 @@ pub(crate) fn decorate(object: &mut Map<String, Value>, dialog: &TerminalDialog)
             continue;
         };
         fields.insert("number".to_string(), json!(position + 1));
-        fields.insert("title".to_string(), json!(title));
-        fields.insert("suffix".to_string(), json!(suffix));
-        fields.insert("meta".to_string(), json!(meta));
+        // The terminal's own words for a row can hold part of a command, so their markers are
+        // written into them (questions/approval_text.rs). The row answers by its index.
+        let visible = crate::questions::approval_text::plain_visible;
+        fields.insert("title".to_string(), json!(visible(&title)));
+        fields.insert("suffix".to_string(), json!(suffix.as_deref().map(visible)));
+        fields.insert("meta".to_string(), json!(meta.as_deref().map(visible)));
         fields.insert(
             "detail".to_string(),
-            json!(row.and_then(|row| row.description.clone())),
+            json!(row.and_then(|row| row.description.as_deref()).map(visible)),
         );
         fields.insert("ticked".to_string(), json!(ticked));
         fields.insert("highlighted".to_string(), json!(highlighted));
@@ -157,7 +160,10 @@ pub(crate) fn decorate(object: &mut Map<String, Value>, dialog: &TerminalDialog)
     if fold {
         object.insert(
             "more".to_string(),
-            json!({ "label": "More", "detail": folded_titles.join(", ") }),
+            json!({
+                "label": "More",
+                "detail": crate::questions::approval_text::plain_visible(&folded_titles.join(", ")),
+            }),
         );
     } else {
         object.remove("more");

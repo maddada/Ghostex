@@ -446,7 +446,7 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
                         _ => (false, false),
                     };
                     if confirmed && remember_session {
-                        if let PiRequestKind::ToolApproval { ref tool_name } = req.kind {
+                        if let PiRequestKind::ToolApproval { ref tool_name, .. } = req.kind {
                             state
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
