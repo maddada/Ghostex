@@ -49,11 +49,37 @@ struct HeldState {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Hold {
     value: Value,
-    /// What the file said when the hold began (`None`: the setting wasn't in it).
+    /// What the file said when the hold began (`None`: the setting wasn't in it, or was at its
+    /// default).
     was: Option<Value>,
 }
 
 static HELD: Mutex<()> = Mutex::new(());
+
+/// The held values are changed by one reader at a time, in this process (`HELD`) and across
+/// processes (a lock on `held-settings.json.lock`): gxserver and the `ghostex` CLI both read the
+/// settings through here and both rewrite the held file.
+struct OneAtATime {
+    _in_process: std::sync::MutexGuard<'static, ()>,
+    _across_processes: Option<std::fs::File>,
+}
+
+fn one_at_a_time(paths: &GxserverPaths) -> OneAtATime {
+    let in_process = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let lock_path = paths.app_state_dir.join(format!("{HELD_FILE_NAME}.lock"));
+    let _ = std::fs::create_dir_all(&paths.app_state_dir);
+    let across_processes = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path)
+        .ok()
+        .filter(|file| file.lock().is_ok());
+    OneAtATime {
+        _in_process: in_process,
+        _across_processes: across_processes,
+    }
+}
 
 fn held_path(paths: &GxserverPaths) -> PathBuf {
     paths.app_state_dir.join(HELD_FILE_NAME)
@@ -90,9 +116,18 @@ fn store(paths: &GxserverPaths, state: &HeldState) -> Result<(), String> {
         .map_err(|error| format!("Could not save {}: {error}", path.display()))
 }
 
-/// A sign-ins choice made before the held one: the file not having caught up.
+/// A sign-ins choice made before the held one: the file not having caught up. The times are
+/// compared as milliseconds, since the phone writes them with milliseconds and the desktop in
+/// whole seconds, which sort wrong as text.
 fn older_choice(key: &str, file: Option<&Value>, held: &Value) -> bool {
-    let at = |value: &Value| value.get("at").and_then(Value::as_str).map(str::to_string);
+    let at = |value: &Value| {
+        let at = value.get("at").and_then(Value::as_str)?;
+        Some(
+            chrono::DateTime::parse_from_rfc3339(at)
+                .ok()?
+                .timestamp_millis(),
+        )
+    };
     key == SIGN_INS_SETTING
         && match (file.and_then(at), at(held)) {
             (Some(file_at), Some(held_at)) => file_at < held_at,
@@ -100,9 +135,19 @@ fn older_choice(key: &str, file: Option<&Value>, held: &Value) -> bool {
         }
 }
 
+/// A setting as the readers take it: one at its default is the same as one not in the file, so a
+/// file that "went back" is recognized whichever way it says the default.
+fn saved_value(key: &str, value: Option<&Value>) -> Option<Value> {
+    let default = ghostex_settings_catalog::default_value(key)
+        .map(|default| ghostex_settings_catalog::ToJson::to_json(default).to_value());
+    value
+        .filter(|value| Some(*value) != default.as_ref())
+        .cloned()
+}
+
 /// Holds the settings of `patch` that are [`HELD_KEYS`] until the app's file says them.
 pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<(), String> {
-    let _one_at_a_time = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _one_at_a_time = one_at_a_time(paths);
     let file = ghostex_paths::settings_file::read(&settings_path(paths))
         .ok()
         .and_then(|read| read.object);
@@ -112,15 +157,15 @@ pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<
         let Some(value) = patch.get(key) else {
             continue;
         };
-        let in_file = file.as_ref().and_then(|file| file.get(key));
-        if in_file == Some(value) {
+        let in_file = saved_value(key, file.as_ref().and_then(|file| file.get(key)));
+        if in_file == saved_value(key, Some(value)) {
             state.holds.remove(key);
         } else {
             // A hold on top of a hold keeps what the file said before the first one.
             let was = state
                 .holds
                 .get(key)
-                .map_or_else(|| in_file.cloned(), |hold| hold.was.clone());
+                .map_or_else(|| in_file.clone(), |hold| hold.was.clone());
             state.holds.insert(
                 key.to_string(),
                 Hold {
@@ -141,7 +186,7 @@ pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<
 /// the file has caught up with and holding the last answers again when the file was repaired. An
 /// error means the file couldn't be read; the caller keeps what it read last.
 pub(crate) fn read_with_held(paths: &GxserverPaths) -> std::io::Result<Option<Value>> {
-    let _one_at_a_time = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _one_at_a_time = one_at_a_time(paths);
     let path = settings_path(paths);
     let read = ghostex_paths::settings_file::read(&path)?;
     crate::shared_settings_file::log_problems(paths, &read.problems);
@@ -157,29 +202,32 @@ pub(crate) fn read_with_held(paths: &GxserverPaths) -> std::io::Result<Option<Va
     let mut settings = read.object;
     for key in HELD_KEYS {
         let in_file = settings.as_ref().and_then(|file| file.get(key)).cloned();
+        // Compared with a missing setting and its default as one (`saved_value`).
+        let saved = saved_value(key, in_file.as_ref());
         if repaired && !state.holds.contains_key(key) {
             if let Some(known) = state
                 .known
                 .get(key)
-                .filter(|known| Some(*known) != in_file.as_ref())
+                .filter(|known| saved_value(key, Some(*known)) != saved)
             {
                 state.holds.insert(
                     key.to_string(),
                     Hold {
                         value: known.clone(),
-                        was: in_file.clone(),
+                        was: saved.clone(),
                     },
                 );
             }
         }
         let held = state.holds.get(key).cloned();
         let value = match held {
-            Some(hold) if in_file.as_ref() == Some(&hold.value) => {
+            Some(hold) if saved == saved_value(key, Some(&hold.value)) => {
                 state.holds.remove(key);
                 in_file
             }
             Some(hold)
-                if in_file == hold.was || older_choice(key, in_file.as_ref(), &hold.value) =>
+                if saved == saved_value(key, hold.was.as_ref())
+                    || older_choice(key, in_file.as_ref(), &hold.value) =>
             {
                 settings
                     .get_or_insert_with(Map::new)
@@ -229,7 +277,7 @@ pub(crate) fn with_held(paths: &GxserverPaths, settings: Option<Value>) -> Optio
 /// The held values the app's file doesn't say yet, for settings sync to hand to the app.
 pub(crate) fn undelivered(paths: &GxserverPaths) -> Map<String, Value> {
     let _ = read_with_held(paths);
-    let _one_at_a_time = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _one_at_a_time = one_at_a_time(paths);
     load(paths)
         .holds
         .into_iter()
