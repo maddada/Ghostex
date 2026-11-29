@@ -177,7 +177,8 @@ pub fn global_accept_all_enabled_in_shared_settings(paths: &crate::paths::Gxserv
 
 /// True when a shell command or startup text contains flags that bypass approvals or launch ACP
 /// above `Ask` (`--dangerously-skip-permissions`, `--yolo`, `--accept-all`, `--approval-level`
-/// above `ask`, `danger-full-access`, `bypassPermissions`, `--full-auto`, `--ask-for-approval never`).
+/// above `ask`, `danger-full-access`, `bypassPermissions`, `--full-auto`, `--ask-for-approval never`,
+/// Kiro's `--trust-all-tools`).
 pub fn command_has_accept_all_flag(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
     let tokens: Vec<String> = lower
@@ -190,6 +191,17 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
         })
         .filter(|tok| !tok.is_empty())
         .collect();
+    // A Kiro command: Kiro is one of the words before the first flag, so a launcher in front
+    // (`env kiro-cli chat -a`) does not hide it.
+    let is_kiro = tokens
+        .iter()
+        .take_while(|tok| !tok.starts_with('-'))
+        .any(|word| {
+            matches!(
+                word.rsplit(['/', '\\']).next(),
+                Some("kiro-cli" | "kiro-cli.exe" | "kiro" | "kiro.exe")
+            )
+        });
     for (idx, tok) in tokens.iter().enumerate() {
         let next = tokens.get(idx + 1).map(String::as_str);
         if matches!(
@@ -201,8 +213,26 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
                 | "--full-auto"
                 | "--allow-all"
                 | "--bypass-permissions"
+                // Kiro CLI: every tool trusted, nothing asked.
                 | "--trust-all-tools"
         ) {
+            return true;
+        }
+        // Kiro's short form of the same flag, alone or bundled with others (`-ra`). `-a` is
+        // Codex's `--ask-for-approval` elsewhere, so it counts only when the program is Kiro.
+        if is_kiro
+            && tok.len() > 1
+            && tok.starts_with('-')
+            && tok[1..].chars().all(|ch| ch.is_ascii_alphabetic())
+            && tok.contains('a')
+        {
+            return true;
+        }
+        // Codex: `-c approval_policy=never`, with or without quotes around the value.
+        if tok
+            .replace(['"', '\''], "")
+            .contains("approval_policy=never")
+        {
             return true;
         }
         if tok.contains("danger-full-access")
@@ -250,47 +280,131 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
 /// True when an agent command carries anything that widens what its CLI does without asking:
 /// an accept-all flag (`command_has_accept_all_flag`, Kiro's `--trust-all-tools` included), or
 /// `--add-dir`, `--allowedTools`, `--settings`, `--mcp-config`, Kiro's `--trust-tools`, an
-/// `--agent` other than Ghostex's own, a `--permission-mode` other than default or plan, or a
-/// variable set in front of the command.
+/// `--agent` other than Ghostex's own, a `--permission-mode` other than default or plan, a
+/// variable set in front of the command, or anything else `agent_command_widens_reach` refuses.
 ///
 /// CDXC:NativeApprovals 2026-11-30 WHY:
 /// The security review of PR #880 found the save gates refused only accept-all flags, so an agent's own session token could save `claude --add-dir /` (which a Native chat now honors, acp/claude_add_dirs.rs, and which turns off its cards for reads outside the project), and the other flags that pre-approve tools or load other settings (`--allowedTools`, `--settings <file or JSON>`, `--permission-mode acceptEdits`, `--mcp-config`, `ANTHROPIC_BASE_URL=… claude`), which a Terminal-based chat types as written. The gates that decide who may save an agent's command or pass one to a new session ask this instead; only the user's own devices pass. `command_has_accept_all_flag` keeps its meaning, because it also says how a stored session ran.
 /// SEE-ALSO: `guard_create_session_params`, `guard_update_session_params`, server/src/sidebar_hud/mutations.rs, server/src/server/security_gates.rs.
 pub fn command_widens_agent_reach(cmd: &str) -> bool {
+    agent_command_widens_reach(cmd, &[])
+}
+
+/// `command_widens_agent_reach` for a command whose agent is known: `hints` are the agent's id
+/// and icon, which say which CLI Ghostex reads the row as whatever its command says.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : , @ + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. On those words: no accept-all flag; none of the flags that widen what the CLI does without asking; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`; and for a row Ghostex reads as Claude, Codex, Kiro or OpenClaude (by its id, its icon, a word of the command, or the account wrapper it starts with), the program is that CLI by bare name, or the account wrapper (`cswap` for Claude, `xswap` for Codex), so no launcher or path stands in for it. The user's own devices are never asked.
+/// SEE-ALSO: server/src/coordinators/read_only.rs and server/src/agents/launch_plan.rs (what is added to the command).
+pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
+    let cmd = cmd.trim_matches(' ');
+    if cmd.is_empty() {
+        return false;
+    }
+    let words: Vec<&str> = cmd.split(' ').collect();
+    if !words.iter().all(|word| is_plain_word(word)) {
+        return true;
+    }
     if command_has_accept_all_flag(cmd) {
         return true;
     }
-    let tokens = crate::acp::spec::tokenize_cli_command(cmd);
-    let (envs, tokens) = crate::acp::spec::split_leading_env_assignments(tokens);
-    if !envs.is_empty() {
+    // A leading `NAME=value`.
+    if is_env_assignment(&words[0].to_ascii_lowercase()) {
         return true;
     }
-    tokens.iter().enumerate().any(|(index, token)| {
-        let lower = token.to_ascii_lowercase();
+    let names: Vec<String> = words
+        .iter()
+        .map(|word| {
+            let lower = word.to_ascii_lowercase();
+            let name = lower.rsplit('/').next().unwrap_or_default();
+            name.trim_end_matches(".exe")
+                .trim_end_matches(".cmd")
+                .to_string()
+        })
+        .collect();
+    let at = usize::from(words[0] == "command" && words.len() > 1);
+    let program = names[at].as_str();
+    // Which CLI Ghostex reads the row as: its id or icon, a word of the command, or the
+    // account wrapper it starts with.
+    let hinted = |family: &str| {
+        hints
+            .iter()
+            .flatten()
+            .any(|hint| hint.trim().eq_ignore_ascii_case(family))
+    };
+    let named = |binaries: &[&str]| names.iter().any(|name| binaries.contains(&name.as_str()));
+    let is_claude = hinted("claude") || named(&["claude"]) || program == "cswap";
+    let is_codex = hinted("codex") || named(&["codex"]) || program == "xswap";
+    // `kiro` alone only as a bare word: a folder of that name in a path is not the program.
+    let is_kiro = hinted("kiro")
+        || named(&["kiro-cli"])
+        || words.iter().any(|word| word.eq_ignore_ascii_case("kiro"));
+    let is_openclaude = hinted("openclaude") || named(&["openclaude"]);
+    if is_claude || is_codex || is_kiro || is_openclaude {
+        let own_program = !words[at].contains('/')
+            && ((is_claude && matches!(program, "claude" | "cswap"))
+                || (is_codex && matches!(program, "codex" | "xswap"))
+                || (is_kiro && matches!(program, "kiro-cli" | "kiro"))
+                || (is_openclaude && program == "openclaude"));
+        if !own_program {
+            return true;
+        }
+    }
+    words.iter().enumerate().any(|(index, word)| {
+        let lower = word.to_ascii_lowercase();
         let (flag, value) = match lower.split_once('=') {
             Some((flag, value)) => (flag, Some(value.to_string())),
             None => (lower.as_str(), None),
         };
         match flag {
+            // `--trust-tools` is Kiro's list of tools it runs without asking.
             "--add-dir" | "--allowedtools" | "--allowed-tools" | "--settings" | "--mcp-config"
             | "--trust-tools" => true,
             // A named agent (Kiro's `--agent`, Claude's) brings its own trusted tools, hooks and
             // MCP servers; Ghostex's own hooks agent is the one that may be passed.
             // Compared as typed, as the Native Kiro reader does: `GHOSTEX` is another agent.
             "--agent" => {
-                let typed = token
+                let typed = word
                     .split_once('=')
                     .map(|(_, value)| value)
-                    .or_else(|| tokens.get(index + 1).map(String::as_str));
+                    .or_else(|| words.get(index + 1).copied());
                 typed != Some("ghostex")
             }
             "--permission-mode" => {
                 let value =
-                    value.or_else(|| tokens.get(index + 1).map(|next| next.to_ascii_lowercase()));
+                    value.or_else(|| words.get(index + 1).map(|next| next.to_ascii_lowercase()));
                 !matches!(value.as_deref(), Some("default" | "plan"))
+            }
+            "--config" | "--profile" | "--sandbox" if is_codex => true,
+            // Codex's short forms; other CLIs use the same letters for other things. The value
+            // may be glued on (`-cfoo=bar`), and the flag keeps its case (`-C` is `--cd`).
+            _ if is_codex
+                && (word.starts_with("-c") || word.starts_with("-p") || word.starts_with("-s"))
+                && !word.starts_with("--") =>
+            {
+                true
             }
             _ => false,
         }
+    })
+}
+
+/// A word no shell changes: letters, digits and `_ . / = : , @ + % -`.
+fn is_plain_word(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_./=:,@+%-".contains(&byte))
+}
+
+/// A leading `NAME=value` word of a lowercased command.
+fn is_env_assignment(token: &str) -> bool {
+    token.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty()
+            && !name.starts_with(|ch: char| ch.is_ascii_digit() || ch == '-')
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
     })
 }
 
@@ -300,9 +414,25 @@ pub fn refused_agent_command_message(cmd: &str) -> &'static str {
     if command_has_accept_all_flag(cmd) {
         "Only your own devices can pass accept-all flags in an agent command."
     } else {
-        "Only your own devices can save an agent command that adds folders, allowed tools, settings, an agent, a permission mode or variables."
+        "Only your own devices can save an agent command that adds folders, allowed tools, settings, an agent, a permission mode, a sandbox or profile, variables, quotes or shell characters, or another program."
     }
 }
+
+/// The `runtimeSettings` keys that hold the command a session wakes and forks with
+/// (`agentCommand`, the account's `accountCommand` and its `accountBaseCommand`) and the marks
+/// that start a Terminal-based Claude in bypass mode. gxserver writes them itself at launch, on
+/// an account switch and when the user picks Restart in Full permissions; no client sends them.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// A wake and a fork of a Terminal-based session build their command from these stored keys (agents/resume_plan.rs), not from the launch settings the other checks read, and an update replaces the stored runtime settings with what the request sent. So for a caller that is not one of the user's own devices a create drops them and an update keeps their stored values, in the same place and way the Native keys and the approval level are kept. That also holds when the request is about another chat of the same project.
+/// SEE-ALSO: server/src/session_chat_mode_restart.rs (the marks), server/src/previous_session_restore.rs (a restore carries the commands over and checks them).
+const LAUNCH_RUNTIME_KEYS: &[&str] = &[
+    "agentCommand",
+    "accountCommand",
+    "accountBaseCommand",
+    crate::session_chat_mode_restart::START_IN_BYPASS_KEY,
+    crate::session_chat_mode_restart::RESTART_KEY,
+];
 
 fn value_has_non_empty_text(val: Option<&Value>) -> bool {
     val.and_then(Value::as_str)
@@ -343,8 +473,16 @@ pub fn guard_create_session_params(
                 });
             }
         }
+        // The agent the request names, by its id and icon: what Ghostex reads its command as.
+        let hints = [
+            cleaned.get("agentId").and_then(Value::as_str),
+            cleaned
+                .get("launchSettings")
+                .and_then(|launch| launch.get("icon"))
+                .and_then(Value::as_str),
+        ];
         if let Some(cmd) = cleaned.get("agentCommand").and_then(Value::as_str) {
-            if command_widens_agent_reach(cmd) {
+            if agent_command_widens_reach(cmd, &hints) {
                 return Err(DomainStateError {
                     code: "forbidden",
                     message: refused_agent_command_message(cmd).to_string(),
@@ -363,7 +501,7 @@ pub fn guard_create_session_params(
                 });
             }
             if let Some(cmd) = launch.get("agentCommand").and_then(Value::as_str) {
-                if command_widens_agent_reach(cmd) {
+                if agent_command_widens_reach(cmd, &hints) {
                     return Err(DomainStateError {
                         code: "forbidden",
                         message: refused_agent_command_message(cmd).to_string(),
@@ -397,6 +535,11 @@ pub fn guard_create_session_params(
             // Nor Autopilot's supervisor mark, which starts the agent without asking
             // (`crate::autopilot::starts_without_asking`).
             runtime.remove(crate::autopilot::SUPERVISOR_LAUNCH_KEY);
+            // Nor the commands and marks a wake or fork starts the agent with: gxserver
+            // writes them itself.
+            for key in LAUNCH_RUNTIME_KEYS {
+                runtime.remove(*key);
+            }
         }
     }
     if !is_user_device {
@@ -409,6 +552,15 @@ pub fn guard_create_session_params(
             }
             launch.remove("startupText");
         }
+    }
+    // From any caller: launch settings name their command as `agentCommand`, the key the checks
+    // above read. Nothing reads a `command` there (CDXC:Security 2026-11-30 in
+    // agents/launch_plan.rs `resolve_project_agent_config`), so none is stored.
+    if let Some(launch) = cleaned
+        .get_mut("launchSettings")
+        .and_then(Value::as_object_mut)
+    {
+        launch.remove("command");
     }
     Ok(cleaned)
 }
@@ -533,6 +685,17 @@ pub fn guard_update_session_params(
                         Value::Bool(true),
                     );
                 }
+                // The commands and marks a wake or fork starts the agent with stay as stored.
+                for key in LAUNCH_RUNTIME_KEYS {
+                    match stored_runtime.and_then(|m| m.get(*key)) {
+                        Some(val) => {
+                            incoming_runtime.insert((*key).to_string(), val.clone());
+                        }
+                        None => {
+                            incoming_runtime.remove(*key);
+                        }
+                    }
+                }
             }
             // Always keep the stored `acpApprovalLevel` (and whether the user picked it) so
             // `/api/updateSession` cannot diverge from `acp::channel::set_approval_level`.
@@ -598,7 +761,18 @@ pub fn guard_update_session_params(
                 .and_then(|m| m.get("agentCommand"))
                 .and_then(Value::as_str);
             if let Some(incoming_cmd) = launch.get("agentCommand").and_then(Value::as_str) {
-                if stored_cmd != Some(incoming_cmd) && command_widens_agent_reach(incoming_cmd) {
+                let hints = [
+                    current_session
+                        .and_then(|s| s.get("agentId"))
+                        .and_then(Value::as_str),
+                    launch.get("icon").and_then(Value::as_str),
+                    stored_launch
+                        .and_then(|m| m.get("icon"))
+                        .and_then(Value::as_str),
+                ];
+                if stored_cmd != Some(incoming_cmd)
+                    && agent_command_widens_reach(incoming_cmd, &hints)
+                {
                     return Err(DomainStateError {
                         code: "forbidden",
                         message: refused_agent_command_message(incoming_cmd).to_string(),
@@ -606,6 +780,13 @@ pub fn guard_update_session_params(
                 }
             }
         }
+    }
+    // From any caller: never a command beside `agentCommand` (see `guard_create_session_params`).
+    if let Some(launch) = cleaned
+        .get_mut("launchSettings")
+        .and_then(Value::as_object_mut)
+    {
+        launch.remove("command");
     }
 
     Ok(cleaned)

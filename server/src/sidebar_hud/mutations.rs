@@ -37,7 +37,13 @@ pub fn sidebar_hud_mutation_raises_accept_all(
                 .and_then(|id| stored_agents.iter().find(|agent| agent.agent_id == id));
             if let Some(cmd) = optional_trimmed_param(params, "command") {
                 let unchanged = existing_agent.is_some_and(|a| a.command.trim() == cmd);
-                if !unchanged && crate::acp::approval::command_widens_agent_reach(&cmd) {
+                // The row's id and icon say which CLI Ghostex reads it as.
+                let hints = [
+                    resolved_agent_id,
+                    params.get("icon").and_then(Value::as_str),
+                    existing_agent.and_then(|agent| agent.icon.as_deref()),
+                ];
+                if !unchanged && crate::acp::approval::agent_command_widens_reach(&cmd, &hints) {
                     return true;
                 }
             }

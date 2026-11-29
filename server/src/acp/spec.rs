@@ -1733,6 +1733,9 @@ pub fn build_cli_switch_argv_with_options(
                 ),
             )
         };
+        // Under a name of its own for this launch, so no config file can add to the profile
+        // (`codex_profile_run_name` in server/src/agents/home_secret_folders.rs).
+        let prof_name = crate::agents::codex_profile_run_name(prof_name);
         inner_args.push("-c".to_string());
         inner_args.push(format!("permissions.{prof_name}={prof_val}"));
         inner_args.push("-c".to_string());
