@@ -164,11 +164,15 @@ impl GhostexGpuiApp {
         // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): each computer's Ghostex AI row under the
         // Ghostex AI header reads that computer's name (gx-core `name_home_chief_rows`) and draws
         // that computer's icon, like an unfolded other-computer row; the header keeps the flower.
-        let chief_machine = (machine_fold_child.is_none() && session.is_chief).then(|| {
-            ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
-                .and_then(|key| key.machine.remote_id().map(str::to_string))
-                .unwrap_or_else(|| ghostex_gx_core::LOCAL_MACHINE_ID.to_string())
-        });
+        // Each computer's named Autopilot supervisor row does the same (CDXC:Chief 2026-11-29 at
+        // gx-core `order_home_machine_rows`).
+        let chief_machine = (machine_fold_child.is_none()
+            && (session.is_chief || session.named_by_computer))
+            .then(|| {
+                ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
+                    .and_then(|key| key.machine.remote_id().map(str::to_string))
+                    .unwrap_or_else(|| ghostex_gx_core::LOCAL_MACHINE_ID.to_string())
+            });
         let icon_machine = machine_fold_child
             .as_ref()
             .map(|(_, machine_id)| machine_id.clone())
@@ -327,8 +331,12 @@ impl GhostexGpuiApp {
             .to_owned();
         let hide_computer_icon = super::computer_mark::hide_computer_icon_until_hover(hud);
         let merged_offer = super::work_chips::row_merged_offer(session);
+        // CDXC:Chief 2026-11-29 DECISION: User (Q242 "hide"): with several computers, a Ghostex AI or
+        // Autopilot row that already starts with its computer's icon (`icon_machine`) draws no
+        // computer icon at its end, so the computer shows once, as on the phone.
         let computer_badge = (machine_fold_child.is_none()
             && machine_fold_lead.is_none()
+            && icon_machine.is_none()
             && (!buttons_shown || hide_computer_icon))
             .then(|| {
                 self.session_computer_badge(session, appearance, !hide_computer_icon || hovered)
@@ -339,6 +347,7 @@ impl GhostexGpuiApp {
         let has_computer_badge = !buttons_shown
             && machine_fold_child.is_none()
             && machine_fold_lead.is_none()
+            && icon_machine.is_none()
             && (computer_badge.is_some()
                 || self
                     .session_computer_badge(session, appearance, true)

@@ -1062,6 +1062,7 @@ fn build_session(
     NativeSidebarSession {
         session_id: row.sidebar_session_id.clone(),
         is_chief: row.is_chief,
+        named_by_computer: row.named_by_computer,
         is_coordinator_thread: row.coordinator_parent.is_some() && !row.lead_linked,
         display_title: Some(row.display_title.clone()),
         alias: row.alias.clone(),
