@@ -30,9 +30,17 @@ pub fn is_mode_button(descriptor: &OptionDescriptor) -> bool {
             || descriptor.id == CODEX_PERMISSIONS_ID)
 }
 
+/// The id of Codex's Plan mode row in a Native chat.
+///
+/// CDXC:SessionChat 2026-11-29 DECISION:
+/// User (agent GUI picks, item 1): "Fast and Plan work ... Plan off must no longer become Ask." In a Native Codex chat the Plan mode row and the Mode button's approval levels both had the id `mode`, so they shared one stored value: the row never showed Plan on (the value was the approval level), and a pick on either was looked up as the other. The row has its own id there, and gxserver reports Plan in a field of its own (`plan`). What the row sends is unchanged (`mode: plan` or `default`), so a gxserver or a phone from before this still understands it. A Codex terminal chat keeps the id `mode`: its Mode button is `permissions`.
+/// SEE-ALSO: `native_codex_plan_mode` in server/src/session_chat_model_selection.rs.
+pub const NATIVE_PLAN_MODE_ID: &str = "planMode";
+
 /// `isCodexPlanModeToggle`.
 pub fn is_codex_plan_mode_toggle(descriptor: &OptionDescriptor) -> bool {
-    descriptor.id == "mode" && matches!(descriptor.dispatch, OptionDispatch::ToggleCommand { .. })
+    matches!(descriptor.id.as_str(), "mode" | NATIVE_PLAN_MODE_ID)
+        && matches!(descriptor.dispatch, OptionDispatch::ToggleCommand { .. })
 }
 
 /// One run of descriptors that share a heading.
@@ -159,7 +167,7 @@ pub fn option_rows(
         };
     }
     if is_codex_plan_mode_toggle(descriptor) {
-        let checked = state.get("mode").map(|entry| entry.value.as_str()) == Some("plan");
+        let checked = state.get(&descriptor.id).map(|entry| entry.value.as_str()) == Some("plan");
         return OptionRows::Toggle {
             label,
             checked,

@@ -160,6 +160,9 @@ pub struct SessionChatDetectedSelection {
     /// Cursor or Codex's terminal-reported Fast modifier, or Claude's
     /// statusline-reported fast mode.
     pub fast: Option<bool>,
+    /// Whether a Native Codex chat is in Plan mode. A Native chat's `mode` is its approval
+    /// level, so Plan has a field of its own there; a Codex terminal reports Plan in `mode`.
+    pub plan: Option<bool>,
     /// Claude's statusline-reported context window usage.
     pub context_usage: Option<SessionChatContextUsage>,
     /// The rest of Claude's statusline payload the chat surface can show
@@ -256,6 +259,9 @@ impl SessionChatDetectedOptions {
         }
         if let Some(fast) = self.selection.fast {
             map.insert("fast".to_string(), json!(fast));
+        }
+        if let Some(plan) = self.selection.plan {
+            map.insert("plan".to_string(), json!(plan));
         }
         if let Some(context_usage) = self.selection.context_usage.as_ref() {
             map.insert("contextUsage".to_string(), context_usage.to_value());
