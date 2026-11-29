@@ -472,7 +472,8 @@ impl Render for NativeChatView {
             )
             .when_some(account_switch_card, |this, card| this.child(card))
             // The subagent transcript is a modal over the whole pane, like the account-switch card.
-            .when_some(subagent_viewer, |this, viewer| this.child(viewer));
+            .when_some(subagent_viewer, |this, viewer| this.child(viewer))
+            .child(self.render_live_announcement());
         // The Session details panel docks beside the chat as its own column (session_details/).
         div()
             .id("native-session-chat-pane")

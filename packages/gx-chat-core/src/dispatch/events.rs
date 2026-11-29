@@ -130,6 +130,10 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             state.core.hidden = !shown;
             Vec::new()
         }
+        Event::Focus { focused } => {
+            state.core.focused = Some(*focused);
+            Vec::new()
+        }
         Event::SessionDirectoryChanged { sessions } => {
             let view = &mut state.transcript_view;
             // The `+` picker's live fields (activity, recency) change all the time; only a change

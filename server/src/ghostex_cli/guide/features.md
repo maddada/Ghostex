@@ -3322,7 +3322,14 @@ each finished turn's "Worked for" log; close
 one with a click and it stays closed. A tool call the agent described (for
 example "Search for config files") is named by that description in every mode,
 in the reply's own font and a slightly dimmer colour, instead of the tool's name
-and its command; click the row to see the full command and its result. File writes and code
+and its command; click the row to see the full command and its result. An opened
+web search lists its results instead of the raw output: one row per result with its
+title and site; click a row to see the result's description, when the search gave
+one, and its link, which opens the page. An opened file search ("Searched for",
+"Found files") lists the files it found, with how many lines matched when the
+search counted them; click a file to open it at its first match, or right-click it
+(hold it on the phone) for its file menu. A long list shows its first 20 and a Show
+all button. File writes and code
 edits appear outside the tool groups while the agent works. As soon as the agent
 finishes a turn, its tool work folds away under "Worked for Xs" above the final
 reply (open by default in Detailed view); click that
