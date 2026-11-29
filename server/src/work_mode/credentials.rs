@@ -29,7 +29,7 @@ const SOURCE_CREDENTIALS_KEY: &str = "workspaceSourceCredentials";
 /// `teamSync.<workspaceId>`: crate::team_sync's connections.
 pub(crate) const TEAM_CONNECTIONS_KEY: &str = "teamSync";
 
-fn credentials_path(paths: &GxserverPaths) -> PathBuf {
+pub(super) fn credentials_path(paths: &GxserverPaths) -> PathBuf {
     paths.auth_dir.join(CREDENTIALS_FILE_NAME)
 }
 
@@ -138,12 +138,12 @@ pub(crate) fn mutate_credentials_when<T>(
 }
 
 /// The one lock every writer of the file holds across read, change, write and rename.
-fn credentials_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn credentials_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn write_credentials(
+pub(super) fn write_credentials(
     paths: &GxserverPaths,
     credentials: &Map<String, Value>,
 ) -> std::io::Result<()> {
@@ -198,11 +198,13 @@ pub(crate) fn linear_api_key(
     WorkCredentials::new(paths).linear_api_key(project_id, workspace_id)
 }
 
-/// Where each ticket source looks up its own credentials: the private file, read on the first
-/// lookup and kept for the request or pass that made it. A source that needs none never opens it.
+/// Where each ticket source looks up its own credentials: the private file and the vaulted Linear
+/// keys file, each read on first lookup and kept for the request or pass that made it. A source
+/// that needs none never opens either.
 pub(crate) struct WorkCredentials {
     paths: GxserverPaths,
     file: OnceLock<Map<String, Value>>,
+    linear_vault: OnceLock<super::linear_vault::LinearVaultFile>,
 }
 
 impl WorkCredentials {
@@ -210,6 +212,7 @@ impl WorkCredentials {
         Self {
             paths: paths.clone(),
             file: OnceLock::new(),
+            linear_vault: OnceLock::new(),
         }
     }
 
@@ -232,11 +235,17 @@ impl WorkCredentials {
         Self {
             paths: crate::paths::get_gxserver_paths(Some(PathBuf::from("/gx-char/credentials"))),
             file: OnceLock::from(file),
+            linear_vault: OnceLock::from(super::linear_vault::LinearVaultFile::default()),
         }
     }
 
     fn file(&self) -> &Map<String, Value> {
         self.file.get_or_init(|| read_credentials(&self.paths))
+    }
+
+    fn linear_vault(&self) -> &super::linear_vault::LinearVaultFile {
+        self.linear_vault
+            .get_or_init(|| super::linear_vault::read_vault_lenient(&self.paths))
     }
 
     /// Whether the workspace is connected to a team, read from the same folder.
@@ -264,6 +273,14 @@ impl WorkCredentials {
         project_id: Option<&str>,
         workspace_id: Option<&str>,
     ) -> bool {
+        let vault = self.linear_vault();
+        if project_id.and_then(|id| vault.project_sealed(id)).is_some()
+            || workspace_id
+                .and_then(|id| vault.workspace_sealed(id))
+                .is_some()
+        {
+            return true;
+        }
         let credentials = self.file();
         let scoped = |field: &str, id: Option<&str>| {
             id.and_then(|id| non_empty(credentials.get(field).and_then(|keys| keys.get(id))))
@@ -273,19 +290,37 @@ impl WorkCredentials {
     }
 
     /// The key a project's Linear calls use: its own override, else its workspace's key, else the
-    /// shared key.
+    /// shared key. Checks vaulted keys first and falls back to any unmigrated plain key in the
+    /// same scope so a temporarily unavailable vault never loses access, and an unreadable
+    /// project/workspace override never silently falls through to a wider scope's key.
     pub(crate) fn linear_api_key(
         &self,
         project_id: Option<&str>,
         workspace_id: Option<&str>,
     ) -> Option<String> {
-        let credentials = self.file();
-        let scoped = |field: &str, id: Option<&str>| {
-            id.and_then(|id| non_empty(credentials.get(field).and_then(|keys| keys.get(id))))
+        let vault = self.linear_vault();
+        let legacy_scoped = |field: &str, id: Option<&str>| {
+            id.and_then(|id| non_empty(self.file().get(field).and_then(|keys| keys.get(id))))
         };
-        scoped("projectLinearApiKeys", project_id)
-            .or_else(|| scoped("workspaceLinearApiKeys", workspace_id))
-            .or_else(|| non_empty(credentials.get("linearApiKey")))
+        if let Some(sealed) = project_id.and_then(|id| vault.project_sealed(id)) {
+            return super::linear_vault::unseal_key(&self.paths, sealed)
+                .or_else(|| legacy_scoped("projectLinearApiKeys", project_id));
+        }
+        if let Some(key) = legacy_scoped("projectLinearApiKeys", project_id) {
+            return Some(key);
+        }
+        if let Some(sealed) = workspace_id.and_then(|id| vault.workspace_sealed(id)) {
+            return super::linear_vault::unseal_key(&self.paths, sealed)
+                .or_else(|| legacy_scoped("workspaceLinearApiKeys", workspace_id));
+        }
+        if let Some(key) = legacy_scoped("workspaceLinearApiKeys", workspace_id) {
+            return Some(key);
+        }
+        if let Some(sealed) = vault.shared_sealed() {
+            return super::linear_vault::unseal_key(&self.paths, sealed)
+                .or_else(|| non_empty(self.file().get("linearApiKey")));
+        }
+        non_empty(self.file().get("linearApiKey"))
     }
 }
 
@@ -293,59 +328,6 @@ impl WorkCredentials {
 impl std::fmt::Debug for WorkCredentials {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("WorkCredentials { .. }")
-    }
-}
-
-/// Stores (or, with `None`, removes) the shared key, one workspace's key, or one project's
-/// override.
-pub(crate) fn store_linear_api_key(
-    paths: &GxserverPaths,
-    scope: LinearKeyScope<'_>,
-    api_key: Option<&str>,
-) -> std::io::Result<()> {
-    mutate_credentials(paths, |credentials| {
-        store_linear_api_key_in(credentials, scope, api_key)
-    })
-}
-
-fn store_linear_api_key_in(
-    credentials: &mut Map<String, Value>,
-    scope: LinearKeyScope<'_>,
-    api_key: Option<&str>,
-) {
-    let api_key = api_key.map(str::trim).filter(|key| !key.is_empty());
-    let scoped = match scope {
-        LinearKeyScope::Project(id) => Some(("projectLinearApiKeys", id)),
-        LinearKeyScope::Workspace(id) if id != crate::workspaces::DEFAULT_WORKSPACE_ID => {
-            Some(("workspaceLinearApiKeys", id))
-        }
-        LinearKeyScope::Workspace(_) | LinearKeyScope::Shared => None,
-    };
-    match scoped {
-        Some((field, id)) => {
-            let mut keys = credentials
-                .get(field)
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
-            match api_key {
-                Some(key) => {
-                    keys.insert(id.to_string(), json!(key));
-                }
-                None => {
-                    keys.remove(id);
-                }
-            }
-            credentials.insert(field.to_string(), Value::Object(keys));
-        }
-        None => match api_key {
-            Some(key) => {
-                credentials.insert("linearApiKey".to_string(), json!(key));
-            }
-            None => {
-                credentials.remove("linearApiKey");
-            }
-        },
     }
 }
 
@@ -492,34 +474,4 @@ pub(crate) fn restore_workspace_source_credentials(
     if let Some(workspaces) = workspaces.as_object_mut() {
         workspaces.insert(workspace_id.to_string(), removed);
     }
-}
-
-/// Which keys exist, without their values.
-pub(crate) fn linear_api_key_summary(paths: &GxserverPaths) -> Value {
-    let credentials = read_credentials(paths);
-    let project_overrides: Vec<String> = credentials
-        .get("projectLinearApiKeys")
-        .and_then(Value::as_object)
-        .map(|keys| {
-            keys.iter()
-                .filter(|(_, key)| non_empty(Some(key)).is_some())
-                .map(|(project_id, _)| project_id.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    let workspaces: Vec<String> = credentials
-        .get("workspaceLinearApiKeys")
-        .and_then(Value::as_object)
-        .map(|keys| {
-            keys.iter()
-                .filter(|(_, key)| non_empty(Some(key)).is_some())
-                .map(|(workspace_id, _)| workspace_id.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    json!({
-        "shared": non_empty(credentials.get("linearApiKey")).is_some(),
-        "projectOverrides": project_overrides,
-        "workspaces": workspaces,
-    })
 }

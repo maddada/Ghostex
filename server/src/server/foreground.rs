@@ -528,6 +528,8 @@ pub async fn run_gxserver_foreground(
     // The config folder's project in the home project's workspace before placement is read.
     crate::workspaces::config_project_follows_home_at_startup(&paths, &metadata.server_id);
     crate::work_mode::replace_project_workspaces_at_startup(&paths, &metadata.server_id);
+    // Migrate any legacy plain-text Linear API keys into the vault before the baseline reads them.
+    crate::work_mode::migrate_linear_keys_to_vault_at_startup(&paths, &logger);
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
     startup_gate.step("starting its background runtimes");
@@ -553,6 +555,7 @@ pub async fn run_gxserver_foreground(
     crate::accounts::usage_warning::start(state.clone());
     crate::accounts::claude_swap_switch::start(state.clone());
     crate::accounts::usage_only::retire_usage_accounts(&state);
+    crate::accounts::usage_only::migrate_usage_accounts_to_vault_at_startup(&paths, &logger);
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
     session_native_release_sweep::start_session_native_release_sweep(state.clone());
     crate::chief::start_chief_sweep(state.clone());

@@ -14,6 +14,7 @@ mod signin;
 mod store;
 
 pub(crate) use retire::retire_usage_accounts;
+pub(crate) use store::migrate_usage_accounts_to_vault_at_startup;
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -157,7 +158,7 @@ const FRESH_FOR: Duration = Duration::from_secs(120);
 
 /// A provider's usage reader.
 pub(crate) type Reader =
-    fn(&store::UsageAccount) -> Result<(Reading, Option<store::Credential>), http::Failure>;
+    fn(&store::Credential) -> Result<(Reading, Option<store::Credential>), http::Failure>;
 
 /// The usage reader of `provider`, or `None` for a retired one (Gemini, Antigravity), which is never
 /// read: Antigravity offers other apps only ACP, which has no usage yet (retire.rs).
@@ -179,14 +180,17 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
         return;
     }
     let result = match reader(account.provider) {
-        Some(read) => read(account),
+        Some(read) => store::open_credential(paths, &account.credential)
+            .and_then(|credential| read(&credential)),
         None => Err(http::Failure::Unavailable(retire::RETIRED.to_string())),
     };
     let previous = reading(&account.id);
     let cached = match result {
         Ok((reading, renewed)) => {
             if let Some(credential) = renewed {
-                let _ = store::update(paths, &account.id, |saved| saved.credential = credential);
+                if let Ok(sealed) = store::seal_credential(paths, &credential) {
+                    let _ = store::update(paths, &account.id, |saved| saved.credential = sealed);
+                }
             }
             Cached {
                 status: "ready",

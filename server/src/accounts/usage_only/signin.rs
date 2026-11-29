@@ -167,9 +167,11 @@ fn save(
             ));
         }
     }
+    let sealed =
+        store::seal_credential(paths, &signed_in.credential).map_err(Failure::Unavailable)?;
     match accounts.iter_mut().find(|account| account.id == id) {
         Some(account) => {
-            account.credential = signed_in.credential;
+            account.credential = sealed;
             if !signed_in.email.is_empty() {
                 account.email = signed_in.email;
             }
@@ -182,7 +184,7 @@ fn save(
             email: signed_in.email,
             show_in_titlebar: true,
             user_disabled: false,
-            credential: signed_in.credential,
+            credential: sealed,
         }),
     }
     store::write(paths, &accounts).map_err(|e| Failure::Unavailable(e.to_string()))?;

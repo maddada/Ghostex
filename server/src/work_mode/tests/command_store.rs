@@ -888,7 +888,11 @@ fn a_damaged_credentials_file_is_never_written_over() {
     std::fs::remove_file(&file).expect("remove");
     store_linear_api_key(&store.paths, LinearKeyScope::Shared, Some("lin_api_k"))
         .expect("a missing file is created");
-    assert!(store.credentials().contains_key("linearApiKey"));
+    assert_eq!(
+        linear_api_key(&store.paths, None, None).as_deref(),
+        Some("lin_api_k")
+    );
+    assert!(!store.credentials().contains_key("linearApiKey"));
 }
 
 /// A file whose root is an object but which holds a container a change writes into that isn't

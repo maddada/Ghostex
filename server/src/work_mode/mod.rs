@@ -33,6 +33,7 @@ mod item_details;
 mod items;
 mod linear;
 mod linear_tickets;
+mod linear_vault;
 mod link_add;
 mod links;
 mod notices;
@@ -69,6 +70,9 @@ pub(crate) use item_details::*;
 pub(crate) use items::*;
 pub(crate) use linear::*;
 pub(crate) use linear_tickets::*;
+pub(crate) use linear_vault::{
+    linear_api_key_summary, migrate_linear_keys_to_vault_at_startup, store_linear_api_key,
+};
 pub(crate) use link_add::*;
 pub(crate) use links::*;
 pub(crate) use notices::*;

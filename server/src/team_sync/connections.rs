@@ -218,9 +218,11 @@ mod tests {
                 serde_json::json!(format!("v{round}"))
             );
             assert_eq!(
-                credentials["projectLinearApiKeys"][format!("P{round}")],
-                serde_json::json!(format!("lin_api_{round}"))
+                crate::work_mode::linear_api_key(&paths, Some(&format!("P{round}")), None)
+                    .as_deref(),
+                Some(format!("lin_api_{round}").as_str())
             );
+            assert!(!credentials.contains_key("projectLinearApiKeys"));
             assert!(read_team_connection(&paths, &format!("ws-team-{round}")).is_some());
         }
     }

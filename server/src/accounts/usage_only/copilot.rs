@@ -3,7 +3,7 @@
 
 use super::http::{self, agent, answer, Failure};
 use super::signin::{Progress, SignedIn};
-use super::store::{Credential, UsageAccount};
+use super::store::Credential;
 use super::{Detail, Reading};
 use crate::accounts::model::UsageWindow;
 
@@ -91,13 +91,13 @@ pub(crate) fn sign_in(progress: &Progress) -> Result<SignedIn, Failure> {
     })
 }
 
-pub(crate) fn read(account: &UsageAccount) -> Result<(Reading, Option<Credential>), Failure> {
+pub(crate) fn read(credential: &Credential) -> Result<(Reading, Option<Credential>), Failure> {
     let reply = answer(
         agent()
             .get("https://api.github.com/copilot_internal/user")
             .header(
                 "Authorization",
-                &format!("token {}", account.credential.access_token),
+                &format!("token {}", credential.access_token),
             )
             .header("Accept", "application/json")
             .header("Editor-Version", "vscode/1.96.2")
