@@ -142,6 +142,7 @@ fn forked_from_row(source: &ForkedFrom) -> ChatRow {
         message_number: None,
         message_ref: None,
         held_notes: None,
+        compaction: None,
     })
 }
 
