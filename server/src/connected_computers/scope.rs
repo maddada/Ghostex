@@ -88,6 +88,11 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // the project (id, folder or current name) and the new name, nothing that reaches a command
     // line; the folder and everything kept under the project id stay (route_http/projects.rs).
     "/api/renameProject",
+    // CDXC:Coordinators 2026-11-29: a coordinator here shows its thread's Live page there in its
+    // own chat (the report checker reads the page by id) and `ghostex show --computer <name>
+    // <path>` publishes a page file there (visual_pages/forward.rs). Reads only: a stored page, or
+    // an absolute `.html` file prepared as `ghostex show` does.
+    "/api/readVisualPage",
 ];
 
 pub(crate) fn is_peer_allowed(path: &str) -> bool {
