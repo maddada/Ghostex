@@ -797,6 +797,22 @@ pub(super) async fn route_sessions_http(
                 },
             )
         }
+        // What a coordinator hands its own thread to read (coordinators/read_grants.rs): the
+        // caller decides, so it goes in.
+        crate::coordinators::SESSION_READ_GRANTS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    crate::coordinators::handle_read_grants_endpoint(
+                        &caller, repository, db, params,
+                    )
+                },
+            )
+        }
         // Lead links (agents/lead_links): a session may only make itself a lead, so the caller
         // goes in.
         crate::agents::lead_links::LEAD_LINKS_ENDPOINT => {

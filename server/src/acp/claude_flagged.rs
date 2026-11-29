@@ -1,0 +1,425 @@
+//! What a Native Claude chat does with a permission request Claude Code itself flagged.
+//!
+//! CDXC:NativeApprovals 2026-11-29 DECISION:
+//! User, on the page comparing Native chats with another open source agent GUI (pick 4, "Requests Claude itself flags (reads outside the project, dangerous removals)"): "do what [the other agent GUI] does. Autopilot can approve those anyways." That GUI runs Full access as Claude's own bypass mode and treats whatever Claude still sends it there as something bypass refused: a dangerous removal is refused without asking, anything else (an ask rule of the user's, another safety check) is asked; below Full access it asks on everything Claude sends, reads outside the project included. Ghostex keeps Claude in its default mode and decides here, so it reads why Claude asked from the request itself. Supersedes the rule that a read was never asked and that Full permissions approved everything: before this, a Native chat approved `rm -rf ~` at Full permissions and read any file on the computer at every level without a card. The cards are ordinary approval cards, so Autopilot settles them like any other.
+//! WHY the request's own fields: Claude Code 2.1.332 was run against a stand-in API in each permission mode and every request written down. Bypass mode still sends its host exactly the requests carrying `classifier_approvable: false` (a safety check a person must pass: `rm -rf ~`, `rm -rf .`, also inside `cd x && …` and `sh -c`) or a matched ask rule (`decision_reason_type: "rule"`, or `matched_ask_rule` when the rule sits inside a compound command). It runs a read or write outside the project (`workingDir`) and a write to `.git/config`, `.claude/settings.json` or `~/.bashrc` (`safetyCheck` with `classifier_approvable: true`) without asking, where accept-edits mode asks on all three.
+//! CDXC:NativeApprovals 2026-11-30 WHY (security review of PR #880): three things the fields alone got wrong at Full permissions. A removal with an ask rule on any command of the same line arrives with the warning and the rule together, so the removal is tested first and refused whatever rule matched. A removal behind `cd` with an ask rule on `rm` arrives with no warning at all, so Ghostex also reads the command itself (acp/claude_removal.rs) and refuses a removal of a whole home, system or project folder. And a bare compound command may hide an ask rule that bypass mode would have asked about, so Ghostex asks Claude which ask rules are in force (`get_settings`) and, with a shell ask rule, shows a card for each bare compound; people without ask rules see no change.
+//! WHY not Claude's own bypass mode for Full permissions, which would make the set of asked requests exact: bypass can only be entered by a Claude launched with `--allow-dangerously-skip-permissions` (measured: `set_permission_mode` fails otherwise), Claude refuses that as root, an administrator can switch it off, and a chat raised to Full permissions later would need a restart. Each of those falls back to this file's reading of a default-mode request, so that reading has to be safe on its own first; and even in bypass mode the bare compound carries no warning, so the refusal would still need Ghostex's own look at the command. Running Full permissions as bypass stays a separate change.
+//! SEE-ALSO: server/src/acp/driver_claude.rs (the `can_use_tool` reader, `refresh_claude_ask_rules`), server/src/acp/claude_removal.rs (Ghostex's own reading of a removal), server/src/acp/claude_add_dirs.rs (the folders Claude does not flag), server/src/acp/approval.rs `evaluate_permission` (the levels' own rules), server/src/server/autopilot_answers.rs (Autopilot's answers).
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::approval::{resolve_path_with_symlinks, AcpApprovalLevel};
+
+/// The longest reason text a card's note carries.
+const NOTE_REASON_MAX_CHARS: usize = 400;
+
+/// Why Claude asked, read from one `can_use_tool` request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClaudeFlag {
+    /// Only the permission mode asked: an ordinary command or edit.
+    None,
+    /// A path outside the project folder and the chat's extra folders.
+    OutsideFolders,
+    /// A safety check Claude's bypass mode passes by itself and its accept-edits mode asks about:
+    /// a write to a sensitive file (`.git/config`, `.claude/settings.json`, a shell profile).
+    SensitiveFile,
+    /// A safety check Claude takes to a person in every mode, bypass included.
+    SafetyCheck,
+    /// A removal that safety check called dangerous (`rm -rf ~`, `rm -rf .`).
+    DangerousRemoval,
+    /// One of the user's own ask rules matches.
+    AskRule,
+    /// A hook asked, or Claude says only a person may answer.
+    PersonOnly,
+}
+
+impl ClaudeFlag {
+    /// Whether Claude's own bypass mode would still have asked.
+    fn survives_bypass(self) -> bool {
+        matches!(
+            self,
+            Self::SafetyCheck | Self::DangerousRemoval | Self::AskRule | Self::PersonOnly
+        )
+    }
+}
+
+/// The fields of a `can_use_tool` request that say why Claude asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ClaudeAsk {
+    reason_type: Option<String>,
+    /// Claude's own sentence, with control characters removed.
+    reason: String,
+    classifier_approvable: Option<bool>,
+    matched_ask_rule: bool,
+    requires_user_interaction: bool,
+}
+
+impl ClaudeAsk {
+    pub(super) fn from_request(req: &Value) -> Self {
+        Self {
+            reason_type: req
+                .get("decision_reason_type")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            reason: plain_text(
+                req.get("decision_reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            ),
+            classifier_approvable: req.get("classifier_approvable").and_then(Value::as_bool),
+            matched_ask_rule: req.get("matched_ask_rule").is_some_and(|v| !v.is_null()),
+            requires_user_interaction: req
+                .get("requires_user_interaction")
+                .and_then(Value::as_bool)
+                == Some(true),
+        }
+    }
+
+    /// `is_shell` is a tool that runs a command (Bash, and PowerShell on Windows).
+    pub(super) fn flag(&self, is_shell: bool) -> ClaudeFlag {
+        let reason_type = self.reason_type.as_deref().unwrap_or_default();
+        let ask_rule = self.matched_ask_rule || reason_type == "rule";
+        // The warning text is the only thing that tells a removal from the other safety checks,
+        // and all an older Claude Code sends. It is tested before the ask rule: with a rule on
+        // any command of the line (`git push origin main; rm -rf ~` and a rule on `git push`),
+        // Claude Code 2.1.332 sends the warning and the rule together, and a removal its safety
+        // check stops is one whether or not a rule matched too (security review of PR #880).
+        if is_shell && self.classifier_approvable != Some(true) && is_removal_warning(&self.reason)
+        {
+            return ClaudeFlag::DangerousRemoval;
+        }
+        if self.classifier_approvable == Some(false) {
+            return ClaudeFlag::SafetyCheck;
+        }
+        if ask_rule {
+            return ClaudeFlag::AskRule;
+        }
+        if reason_type == "hook" || self.requires_user_interaction {
+            return ClaudeFlag::PersonOnly;
+        }
+        if self.classifier_approvable == Some(true) {
+            return ClaudeFlag::SensitiveFile;
+        }
+        match reason_type {
+            // A safety check that does not say a mode may pass it is one a person passes.
+            "safetyCheck" => ClaudeFlag::SafetyCheck,
+            "workingDir" => ClaudeFlag::OutsideFolders,
+            _ => ClaudeFlag::None,
+        }
+    }
+}
+
+impl ClaudeAsk {
+    /// A compound command (`cd x && …`) Claude sent with nothing but its kind: no warning, no
+    /// verdict of a safety check, no matched rule. Bypass mode runs most of these by itself, but
+    /// sends the same bare request when an ask rule matches one of the commands inside.
+    fn is_bare_compound(&self) -> bool {
+        self.reason_type.as_deref() == Some("subcommandResults")
+            && self.classifier_approvable.is_none()
+            && !self.matched_ask_rule
+    }
+}
+
+/// What Ghostex itself knows about a shell command.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ShellFacts {
+    /// Ghostex's own reading of the command for removals (acp/claude_removal.rs).
+    pub(super) removal: super::claude_removal::RemovalScan,
+    /// Whether a Claude ask rule for shell commands is in force, as Claude's `get_settings`
+    /// said; `None` when it did not answer.
+    pub(super) ask_rules: Option<bool>,
+}
+
+/// Claude Code's warnings for a removal its safety check stops (2.1.332: "Dangerous rm operation
+/// on critical path: …", "Dangerous rm operation on working directory or its ancestor: …",
+/// "Dangerous rmdir operation on critical path: …", and the two `sh -c` sentences).
+fn is_removal_warning(reason: &str) -> bool {
+    let lower = reason.trim().to_ascii_lowercase();
+    let after = |prefix: &str| {
+        lower.strip_prefix(prefix).is_some_and(|rest| {
+            !rest.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_')
+        })
+    };
+    after("dangerous rm")
+        || after("dangerous rmdir")
+        || lower.contains("dangerous removal")
+        || lower == "this shell -c script runs rm and could not be checked"
+        || lower == "a permission rule denies a command in this shell -c script"
+}
+
+/// One line of plain text: escape sequences and control characters out, runs of spaces folded.
+fn plain_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            // CSI (`ESC [ … final`) and OSC (`ESC ] … BEL` or `ESC \`), else the one byte after ESC.
+            match chars.next() {
+                Some('[') => {
+                    for next in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    while let Some(next) = chars.next() {
+                        if next == '\u{7}' {
+                            break;
+                        }
+                        if next == '\u{1b}' {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if ch.is_control() {
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn cut(text: &str) -> String {
+    if text.chars().count() <= NOTE_REASON_MAX_CHARS {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(NOTE_REASON_MAX_CHARS).collect();
+    format!("{} …", kept.trim_end())
+}
+
+/// What one request gets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ClaudeAskDecision {
+    /// Allow it once, without a card.
+    Approve,
+    /// Show the approval card, with this note on it.
+    Ask { note: Option<String> },
+    /// Deny it without a card, with this message for Claude.
+    Refuse { message: String },
+}
+
+/// What the chat's level makes of one request.
+///
+/// `native_bypass` is Claude itself running in bypass mode (Keep default with the user's own
+/// `permissions.defaultMode`): whatever it still sends was refused by bypass. `level_approves` is
+/// what the level alone says (`evaluate_permission`: an edit inside the project at Auto-edits,
+/// everything at Full permissions). `is_read` is a tool that only reads, and `ghostex_file` a read
+/// of a file Ghostex itself gave this chat: one the user attached, or one its coordinator handed
+/// it with its brief.
+pub(super) fn decide(
+    level: AcpApprovalLevel,
+    native_bypass: bool,
+    flag: ClaudeFlag,
+    ask: &ClaudeAsk,
+    is_read: bool,
+    ghostex_file: bool,
+    level_approves: bool,
+    shell: Option<&ShellFacts>,
+) -> ClaudeAskDecision {
+    let full_access = level == AcpApprovalLevel::FullAccess;
+    let own_removal = shell.and_then(|shell| shell.removal.critical.as_deref());
+    if full_access || native_bypass {
+        if flag == ClaudeFlag::DangerousRemoval {
+            return ClaudeAskDecision::Refuse {
+                message: removal_refusal(&ask.reason),
+            };
+        }
+        // Claude's own words are not always there (claude_removal.rs), so Ghostex's reading of
+        // the command refuses too.
+        if let Some(target) = own_removal {
+            return ClaudeAskDecision::Refuse {
+                message: own_removal_refusal(target),
+            };
+        }
+    }
+    if flag.survives_bypass() || native_bypass {
+        return ClaudeAskDecision::Ask {
+            note: note(flag, ask, full_access || native_bypass, own_removal),
+        };
+    }
+    if full_access {
+        // A bare compound command may hide one of the user's ask rules, which Claude's bypass
+        // mode would have asked about. Ghostex cannot see which, so with a shell ask rule in
+        // force it asks about each; when Claude did not say what rules there are, about those
+        // that remove files.
+        if let Some(shell) = shell.filter(|_| ask.is_bare_compound()) {
+            let note = match shell.ask_rules {
+                Some(true) => Some("Full permissions didn't approve this automatically because one of your Claude ask rules may match a part of this command."),
+                None if shell.removal.names_removal => Some("Full permissions didn't approve this automatically because it removes files inside a longer command, and Claude did not say whether one of your ask rules matches it."),
+                _ => None,
+            };
+            if let Some(note) = note {
+                return ClaudeAskDecision::Ask {
+                    note: Some(note.to_string()),
+                };
+            }
+        }
+        return if level_approves {
+            ClaudeAskDecision::Approve
+        } else {
+            ClaudeAskDecision::Ask { note: None }
+        };
+    }
+    // Below Full permissions Claude sends a read only when it flags it, and a sensitive file is
+    // asked even where the level approves edits.
+    if is_read {
+        return if ghostex_file && flag == ClaudeFlag::OutsideFolders {
+            ClaudeAskDecision::Approve
+        } else {
+            ClaudeAskDecision::Ask {
+                note: note(flag, ask, false, None),
+            }
+        };
+    }
+    if flag == ClaudeFlag::None && level_approves && own_removal.is_none() {
+        return ClaudeAskDecision::Approve;
+    }
+    ClaudeAskDecision::Ask {
+        note: note(flag, ask, false, own_removal),
+    }
+}
+
+/// The note on a flagged request's card. `own_removal` is the target Ghostex's own reading of
+/// the command called dangerous. A removal's note starts with
+/// [`super::CLAUDE_FLAGGED_REMOVAL_NOTE`], which is how Autopilot knows the card.
+fn note(
+    flag: ClaudeFlag,
+    ask: &ClaudeAsk,
+    full_access: bool,
+    own_removal: Option<&str>,
+) -> Option<String> {
+    let safety = || {
+        if ask.reason.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", cut(&ask.reason))
+        }
+    };
+    if flag == ClaudeFlag::DangerousRemoval {
+        let detail = safety();
+        return Some(if detail.is_empty() {
+            super::CLAUDE_FLAGGED_REMOVAL_NOTE.to_string()
+        } else {
+            format!(
+                "{} Claude's own safety check says{detail}",
+                super::CLAUDE_FLAGGED_REMOVAL_NOTE
+            )
+        });
+    }
+    if let Some(target) = own_removal {
+        return Some(format!(
+            "{} {} could be a whole home, system or project folder.",
+            super::CLAUDE_FLAGGED_REMOVAL_NOTE,
+            cut(target)
+        ));
+    }
+    if full_access {
+        let why = match flag {
+            ClaudeFlag::None => "Claude asks about it in every mode.".to_string(),
+            ClaudeFlag::OutsideFolders => "it is outside the project folder.".to_string(),
+            ClaudeFlag::AskRule => "one of your Claude ask rules matches it.".to_string(),
+            ClaudeFlag::PersonOnly => "it needs your own answer.".to_string(),
+            ClaudeFlag::SensitiveFile | ClaudeFlag::SafetyCheck | ClaudeFlag::DangerousRemoval => {
+                let detail = safety();
+                if detail.is_empty() {
+                    "Claude's own safety check flagged it.".to_string()
+                } else {
+                    format!("Claude's own safety check flagged it{detail}")
+                }
+            }
+        };
+        return Some(format!(
+            "Full permissions didn't approve this automatically because {why}"
+        ));
+    }
+    match flag {
+        ClaudeFlag::None => None,
+        ClaudeFlag::OutsideFolders => {
+            Some("Claude asked because this is outside the project folder.".to_string())
+        }
+        ClaudeFlag::AskRule => {
+            Some("Claude asked because one of your Claude ask rules matches this.".to_string())
+        }
+        ClaudeFlag::PersonOnly => {
+            Some("Claude asked because this needs your own answer.".to_string())
+        }
+        ClaudeFlag::SensitiveFile | ClaudeFlag::SafetyCheck | ClaudeFlag::DangerousRemoval => {
+            let detail = safety();
+            Some(if detail.is_empty() {
+                "Claude's own safety check flagged this.".to_string()
+            } else {
+                format!("Claude's own safety check flagged this{detail}")
+            })
+        }
+    }
+}
+
+/// What Claude is told when Ghostex's own reading of a command stops a removal at Full
+/// permissions.
+fn own_removal_refusal(target: &str) -> String {
+    format!(
+        "Ghostex stopped this removal: {} could be a whole home, system or project folder. The user did not reject it: this chat runs with full permissions, so nobody was asked. The command did not run. Do not try the removal another way (in parts, from a script, or with another tool or shell). If you meant one folder inside it, run the removal again with that folder's exact path, without a variable or a wildcard at the top of the path, and it is checked again. Otherwise go on with the rest of the task without the removal, and tell the user what you wanted to delete and why.",
+        cut(target)
+    )
+}
+
+/// What Claude is told when a flagged removal is refused at Full permissions.
+fn removal_refusal(reason: &str) -> String {
+    let warning = if reason.is_empty() {
+        String::new()
+    } else {
+        format!(" Warning: {}", cut(reason))
+    };
+    format!(
+        "Claude Code's own safety check stopped this removal. The user did not reject it: this chat runs with full permissions, so nobody was asked. The command did not run. Do not try the removal another way (in parts, from a script, or with another tool or shell). If the warning names a safer command, use that one and let the same check judge it. Otherwise go on with the rest of the task without the removal, and tell the user what you wanted to delete and why.{warning}"
+    )
+}
+
+/// True when every file this read names is one of `files` or inside one of `folders`, with
+/// symlinks resolved on both sides. A read that names no file is not.
+///
+/// The folders are Ghostex's own attachment folders, and what this chat's coordinator handed it
+/// (coordinators/read_grants.rs): the file its brief came from and that file's folder. Only a
+/// read is ever let through this way, and only one Claude flagged for being outside the project.
+pub(super) fn read_stays_inside(
+    input: &Value,
+    cwd: &Path,
+    folders: &[PathBuf],
+    files: &[PathBuf],
+) -> bool {
+    if folders.is_empty() && files.is_empty() {
+        return false;
+    }
+    let mut named = 0;
+    for key in ["file_path", "path", "notebook_path"] {
+        let Some(raw) = input
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        named += 1;
+        let Some(resolved) = resolve_path_with_symlinks(Path::new(raw), cwd) else {
+            return false;
+        };
+        if !folders.iter().any(|folder| resolved.starts_with(folder)) && !files.contains(&resolved)
+        {
+            return false;
+        }
+    }
+    named > 0
+}

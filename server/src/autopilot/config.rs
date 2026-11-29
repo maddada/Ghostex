@@ -179,6 +179,14 @@ pub struct AutopilotConfig {
     /// CDXC:Autopilot 2026-11-18 DECISION:
     /// User: read-only threads must not get stuck on an approval ("agent is getting stuck on this which i dont want to happen", "we need to fix this"), and "yes do this but add a toggle for it in settings that ppl can toggle on if they want". Off (the default), Autopilot never takes a read-only thread out of read-only and never leaves it waiting either: it approves what only reads, answers a plan exit with "No, keep planning" and a note, and declines edits and commands (server/src/server/autopilot_answers.rs). On, it approves the plan exit with the Yes that fits the tier, and the thread's later cards are judged like any thread's.
     pub read_only_leave_plan: bool,
+    /// Leave a removal that Claude's safety check (or Ghostex's own reading of the command)
+    /// called dangerous to the user, at every level, instead of approving its card like any
+    /// other. On by default, with no row in Settings yet.
+    ///
+    /// CDXC:Autopilot 2026-11-30 WHY:
+    /// The security review of PR #880 found that Autopilot approves a Native Claude card for `rm -rf .`, `rm -rf *` or `rm -rf "$PWD"` after its minute (they are inside the project, so no hard limit), while a chat at Full permissions refuses the same command. The user's rule for flagged cards was "Autopilot can approve those anyways"; whether that covers such removals is their call (question Q248). Until they answer, the safe state is the default: Autopilot leaves these cards, and `{"op":"set","patch":{"leaveFlaggedRemovals":false}}` on `/api/autopilot` gives the old behaviour back. Only an approval becomes a wait: a card Autopilot declines anyway (a hard limit, a read-only thread) is still declined, so a read-only thread is not left waiting on it.
+    /// SEE-ALSO: server/src/server/autopilot_answers.rs (the verdict), server/src/acp/mod.rs `is_claude_flagged_removal`, server/src/server/autopilot_http.rs (turning it off counts as widening).
+    pub leave_flagged_removals: bool,
     /// "Use a limit reset when an account hits its limit": while Autopilot is on, a Claude account
     /// that a session Autopilot covers waits on, with no other account that has room, uses one of
     /// its banked limit resets (server/src/accounts/autopilot_reset.rs). Off by default, and only
@@ -223,6 +231,7 @@ impl Default for AutopilotConfig {
             answer_approvals: true,
             answer_approvals_set: false,
             read_only_leave_plan: false,
+            leave_flagged_removals: true,
             use_limit_resets: false,
             supervisor: SupervisorModel::OpusMedium,
             supervisor_pick: None,

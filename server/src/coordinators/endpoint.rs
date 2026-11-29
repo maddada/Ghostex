@@ -403,6 +403,8 @@ pub fn handle_coordinator_endpoint(
                 ));
             }
             unlink_thread(db, &thread_key.0, &thread_key.1)?;
+            // What its coordinator handed it to read goes with the link (read_grants.rs).
+            super::clear_read_grants(db, &thread_key.0, &thread_key.1);
             // Now the user's own session: no longer a lean Codex worker (agents/codex_lean.rs), nor
             // the coordinator's work.
             db.execute(

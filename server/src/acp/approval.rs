@@ -246,6 +246,53 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
     false
 }
 
+/// True when an agent command carries anything that widens what its CLI does without asking:
+/// an accept-all flag (`command_has_accept_all_flag`), or `--add-dir`, `--allowedTools`,
+/// `--settings`, `--mcp-config`, a `--permission-mode` other than default or plan, or a variable
+/// set in front of the command.
+///
+/// CDXC:NativeApprovals 2026-11-30 WHY:
+/// The security review of PR #880 found the save gates refused only accept-all flags, so an agent's own session token could save `claude --add-dir /` (which a Native chat now honors, acp/claude_add_dirs.rs, and which turns off its cards for reads outside the project), and the other flags that pre-approve tools or load other settings (`--allowedTools`, `--settings <file or JSON>`, `--permission-mode acceptEdits`, `--mcp-config`, `ANTHROPIC_BASE_URL=… claude`), which a Terminal-based chat types as written. The gates that decide who may save an agent's command or pass one to a new session ask this instead; only the user's own devices pass. `command_has_accept_all_flag` keeps its meaning, because it also says how a stored session ran.
+/// SEE-ALSO: `guard_create_session_params`, `guard_update_session_params`, server/src/sidebar_hud/mutations.rs, server/src/server/security_gates.rs.
+pub fn command_widens_agent_reach(cmd: &str) -> bool {
+    if command_has_accept_all_flag(cmd) {
+        return true;
+    }
+    let tokens = crate::acp::spec::tokenize_cli_command(cmd);
+    let (envs, tokens) = crate::acp::spec::split_leading_env_assignments(tokens);
+    if !envs.is_empty() {
+        return true;
+    }
+    tokens.iter().enumerate().any(|(index, token)| {
+        let lower = token.to_ascii_lowercase();
+        let (flag, value) = match lower.split_once('=') {
+            Some((flag, value)) => (flag, Some(value.to_string())),
+            None => (lower.as_str(), None),
+        };
+        match flag {
+            "--add-dir" | "--allowedtools" | "--allowed-tools" | "--settings" | "--mcp-config" => {
+                true
+            }
+            "--permission-mode" => {
+                let value =
+                    value.or_else(|| tokens.get(index + 1).map(|next| next.to_ascii_lowercase()));
+                !matches!(value.as_deref(), Some("default" | "plan"))
+            }
+            _ => false,
+        }
+    })
+}
+
+/// What a caller that is not one of the user's own devices is told when its agent command is
+/// refused.
+pub fn refused_agent_command_message(cmd: &str) -> &'static str {
+    if command_has_accept_all_flag(cmd) {
+        "Only your own devices can pass accept-all flags in an agent command."
+    } else {
+        "Only your own devices can save an agent command that adds folders, allowed tools, settings, a permission mode or variables."
+    }
+}
+
 fn value_has_non_empty_text(val: Option<&Value>) -> bool {
     val.and_then(Value::as_str)
         .is_some_and(|s| !s.trim().is_empty())
@@ -286,11 +333,10 @@ pub fn guard_create_session_params(
             }
         }
         if let Some(cmd) = cleaned.get("agentCommand").and_then(Value::as_str) {
-            if command_has_accept_all_flag(cmd) {
+            if command_widens_agent_reach(cmd) {
                 return Err(DomainStateError {
                     code: "forbidden",
-                    message: "Only your own devices can pass accept-all flags in an agent command."
-                        .to_string(),
+                    message: refused_agent_command_message(cmd).to_string(),
                 });
             }
         }
@@ -306,12 +352,10 @@ pub fn guard_create_session_params(
                 });
             }
             if let Some(cmd) = launch.get("agentCommand").and_then(Value::as_str) {
-                if command_has_accept_all_flag(cmd) {
+                if command_widens_agent_reach(cmd) {
                     return Err(DomainStateError {
                         code: "forbidden",
-                        message:
-                            "Only your own devices can pass accept-all flags in an agent command."
-                                .to_string(),
+                        message: refused_agent_command_message(cmd).to_string(),
                     });
                 }
             }
@@ -543,12 +587,10 @@ pub fn guard_update_session_params(
                 .and_then(|m| m.get("agentCommand"))
                 .and_then(Value::as_str);
             if let Some(incoming_cmd) = launch.get("agentCommand").and_then(Value::as_str) {
-                if stored_cmd != Some(incoming_cmd) && command_has_accept_all_flag(incoming_cmd) {
+                if stored_cmd != Some(incoming_cmd) && command_widens_agent_reach(incoming_cmd) {
                     return Err(DomainStateError {
                         code: "forbidden",
-                        message:
-                            "Only your own devices can pass accept-all flags in an agent command."
-                                .to_string(),
+                        message: refused_agent_command_message(incoming_cmd).to_string(),
                     });
                 }
             }
