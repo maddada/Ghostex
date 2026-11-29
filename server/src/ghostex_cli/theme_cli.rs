@@ -380,7 +380,8 @@ fn community_list(flags: &Flags) -> CliResult<()> {
 /// case). gxserver applies by id only, so a theme titled like another's id can't stand in for it.
 fn community_theme_id(wanted: &str, flags: &Flags) -> CliResult<String> {
     let wanted = wanted.trim();
-    let answer = theme(json!({ "op": "communityList" }), flags)?;
+    // Only the names and ids: no picture is downloaded for this.
+    let answer = theme(json!({ "op": "communityList", "pictures": false }), flags)?;
     let themes = answer["themes"].as_array().cloned().unwrap_or_default();
     if themes.iter().any(|theme| text(theme, "id") == wanted) {
         return Ok(wanted.to_string());

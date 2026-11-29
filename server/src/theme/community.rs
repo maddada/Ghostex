@@ -115,7 +115,8 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 /// `communityList`: every community theme as a card (`refresh` fetches the catalog now; `inline`
-/// adds each picture's bytes, for a client that can't read this computer's files).
+/// adds each picture's bytes, for a client that can't read this computer's files; `pictures:
+/// false` leaves the pictures out and downloads none).
 pub(crate) async fn list(
     state: &AppState,
     params: &Map<String, Value>,
@@ -123,8 +124,15 @@ pub(crate) async fn list(
     let inline = flag(params, "inline");
     let catalog = load_catalog(state, flag(params, "refresh")).await?;
     let settings = read_settings(state)?;
+    // `pictures: false`: the cards without their pictures (`previewPath: null`), for a caller that
+    // only wants the names and ids, such as `ghostex theme community apply <name>`.
+    let wants_pictures = params.get("pictures").and_then(Value::as_bool) != Some(false);
     let (catalog, pictures) = tokio::task::spawn_blocking(move || {
-        let pictures = community_fetch::ensure_previews(&catalog, inline);
+        let pictures = if wants_pictures {
+            community_fetch::ensure_previews(&catalog, inline)
+        } else {
+            catalog.themes.iter().map(|_| None).collect()
+        };
         (catalog, pictures)
     })
     .await
@@ -195,7 +203,7 @@ pub(crate) async fn file(
     let theme = find(&catalog, text(params, "theme"))?.clone();
     let url = catalog.url.clone();
     let (path, bytes) =
-        tokio::task::spawn_blocking(move || community_fetch::ensure_file(&url, &theme, kind))
+        tokio::task::spawn_blocking(move || community_fetch::ensure_file(&url, &theme, kind, None))
             .await
             .map_err(|join| error("internalError", join.to_string()))?
             .map_err(fetch_error)?;
@@ -221,7 +229,7 @@ pub(crate) async fn apply(
         let url = catalog.url.clone();
         let wanted = theme.clone();
         let (path, _) = tokio::task::spawn_blocking(move || {
-            community_fetch::ensure_file(&url, &wanted, FileKind::Artwork)
+            community_fetch::ensure_file(&url, &wanted, FileKind::Artwork, None)
         })
         .await
         .map_err(|join| error("internalError", join.to_string()))?
