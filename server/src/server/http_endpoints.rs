@@ -503,6 +503,14 @@ fn plain_error_message(message: &str) -> Option<&'static str> {
     {
         return Some(plain);
     }
+    // CDXC:Notices 2026-11-29 WHY: A busy database reached people under the other SQLite families too ("SQLite domain-state error: database is locked" when opening a session from another computer, the phone or the CLI). Nothing is wrong with their setup and trying again works, so those say so as well.
+    if message.starts_with("SQLite ")
+        && (message.ends_with("database is locked")
+            || message.ends_with("database table is locked")
+            || message.ends_with("database is busy"))
+    {
+        return Some("Ghostex was busy and couldn't finish that. Try again in a moment.");
+    }
     // "Session P3lv0/G1c0r does not exist." and its siblings name the chat by its ids.
     let closed = (message.starts_with("Session ") && message.ends_with(" does not exist."))
         || matches!(

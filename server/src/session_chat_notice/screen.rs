@@ -394,7 +394,7 @@ fn is_decoration_char(ch: char) -> bool {
 
 /// A separator row: non-empty, and every non-whitespace character is
 /// decoration. `──── session ──` mixes in real text, so it is not one.
-fn is_decoration_line(line: &str) -> bool {
+pub(super) fn is_decoration_line(line: &str) -> bool {
     let mut saw_decoration = false;
     for ch in line.chars() {
         if ch.is_whitespace() {
