@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use super::ProcessRow;
 
 /// Bounds the walk: a session tree deeper or wider than this is not one the resolver can use.
-const MAX_TREE_PROCESSES: usize = 4096;
+pub(crate) const MAX_TREE_PROCESSES: usize = 4096;
 
 /// Every process at or below `root_pids`, roots included, as `ps -axo pid,ppid,tty,command` rows.
 pub(crate) fn process_tree_rows(root_pids: &[i64]) -> Vec<ProcessRow> {
@@ -127,7 +127,7 @@ pub(crate) fn process_terminal_name(pid: i64) -> Option<String> {
     terminal_name(bsd_info(i32::try_from(pid).ok()?)?.e_tdev)
 }
 
-fn all_pids() -> Vec<i32> {
+pub(crate) fn all_pids() -> Vec<i32> {
     let mut pids = vec![0 as libc::pid_t; 4096];
     loop {
         let size = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;

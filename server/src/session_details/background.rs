@@ -4,6 +4,8 @@
 //! CDXC:SessionDetails 2026-10-25 DECISION:
 //! User (Q11): background tasks get stop buttons like Claude Desktop's, with the finished ones under a fold. Claude has no way to be asked from outside, so the stop ends the command's own processes: the shell under the session's Claude whose output file is the task's (`…/tasks/<task id>.output`, which Claude opens as the shell's output), and everything that shell started. Tested 2026-10-25: Claude then reports "Background command … failed with exit code 143" and takes a short turn to react, as when a command ends by itself. Only processes under the session's own Claude are ever touched.
 
+#![cfg_attr(not(unix), allow(dead_code))]
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -54,22 +56,23 @@ pub(crate) fn latest_activity_from_text(text: &str) -> Option<String> {
 /// The latest output line of background task `task_id`, read from the output file `path` names.
 ///
 /// CDXC:SessionDetails 2026-11-29 WHY:
-/// The path can come from the transcript (the launch's result text, which for a command that went to the background late also holds what the command printed), so it is read only when it is that task's own `…/tasks/<task id>.output` and a regular file: any other path would show the last line of a file the task never wrote, and opening a named pipe waits for a writer and never returns. The file is opened without waiting and the check is made on the opened file, so a path swapped for a pipe between a check and the open cannot hold the read either (review of GitHub #824).
-pub(crate) fn read_task_latest_activity(path: &Path, task_id: &str) -> Option<String> {
+/// The path can come from the transcript (the launch's result text, which for a command that went to the background late also holds what the command printed), so it is read only when it is that task's own `…/tasks/<task id>.output` and a regular file: any other path would show the last line of a file the task never wrote, and opening a named pipe waits for a writer and never returns. The file is opened without waiting and the check is made on the opened file, so a path swapped for a pipe between a check and the open cannot hold the read either. The open does not follow a link in the file's place, and a transcript's path is read only from a folder the agent's own processes keep task files in (`confined_transcript_path`): a command could print "Output is being written to: /x/tasks/<its id>.output" with a link there to any file, and its last line showed in the chat (reviews of GitHub #824).
+fn read_task_latest_activity(path: &Path, task_id: &str) -> Option<String> {
     if !is_task_output(path, task_id) {
         return None;
     }
     read_latest_activity_from_file(path)
 }
 
-/// Opens `path` for reading when it is a regular file, without ever waiting on a pipe or a device.
+/// Opens `path` for reading when it is a regular file, never through a link in the file's place
+/// and without ever waiting on a pipe or a device.
 fn open_regular_file(path: &Path) -> Option<File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_NOFOLLOW);
     }
     let file = options.open(path).ok()?;
     file.metadata().ok()?.is_file().then_some(file)
@@ -254,6 +257,7 @@ fn open_task_outputs(
     let paths = agent_pid_for_session(home, project_id, session_id, session)
         .map(find_task_output_paths)
         .unwrap_or_default();
+    remember_task_folders(&key, &paths);
     if let Ok(mut cache) = cache.lock() {
         cache.retain(|_, (read_at, _)| read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR);
         cache.insert(key, (Instant::now(), paths.clone()));
@@ -261,8 +265,63 @@ fn open_task_outputs(
     paths
 }
 
-/// Fills missing `latest_activity` lines on running Claude background tasks by locating open
-/// `…/tasks/<task_id>.output` files under the session's live Claude process.
+type SessionKey = (String, String);
+
+/// How many sessions' task folders are remembered before the oldest knowledge is dropped.
+const TASK_FOLDER_SESSIONS: usize = 512;
+
+/// The folders each session's agent keeps its task output files in, as the kernel named them: the
+/// folders of the files its processes held open. A transcript's path is only read inside one.
+fn task_folders() -> &'static Mutex<HashMap<SessionKey, Vec<PathBuf>>> {
+    static FOLDERS: OnceLock<Mutex<HashMap<SessionKey, Vec<PathBuf>>>> = OnceLock::new();
+    FOLDERS.get_or_init(Mutex::default)
+}
+
+fn remember_task_folders(key: &SessionKey, open_paths: &HashMap<String, PathBuf>) {
+    let Ok(mut folders) = task_folders().lock() else {
+        return;
+    };
+    for folder in open_paths.values().filter_map(|path| path.parent()) {
+        if folders.len() >= TASK_FOLDER_SESSIONS && !folders.contains_key(key) {
+            folders.clear();
+        }
+        let known = folders.entry(key.clone()).or_default();
+        if !known.iter().any(|at| at == folder) {
+            known.push(folder.to_path_buf());
+        }
+    }
+}
+
+fn known_task_folders(key: &SessionKey) -> Vec<PathBuf> {
+    task_folders()
+        .lock()
+        .ok()
+        .and_then(|folders| folders.get(key).cloned())
+        .unwrap_or_default()
+}
+
+/// The file the transcript names for `task`, when it is the task's own output file inside one of
+/// `folders`: the path to open, through the folder's real location so that a link on the way
+/// cannot lead elsewhere.
+fn confined_transcript_path(
+    task: &SessionChatBackgroundTask,
+    folders: &[PathBuf],
+) -> Option<PathBuf> {
+    let path = Path::new(task.output_file.as_deref()?);
+    if folders.is_empty() || !path.is_absolute() || !is_task_output(path, &task.id) {
+        return None;
+    }
+    let folder = std::fs::canonicalize(path.parent()?).ok()?;
+    folders
+        .contains(&folder)
+        .then(|| folder.join(path.file_name().unwrap_or_default()))
+}
+
+/// Fills the `latest_activity` line of each running Claude background task that has none, from
+/// the task's `…/tasks/<task_id>.output` file.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// The file read is always one inside the agent's own tasks folder: the path its processes hold open, or the transcript's path when it is in a folder those processes were seen to use. The transcript's path is tried first because it costs no look at the process table once the folder is known; a task with no line yet, or a folder not seen before, asks the kernel (a few seconds apart at most, `open_task_outputs`). Windows has no such list of open files, so there the transcript's path is read as before, when it is the task's own file name and a regular file.
 pub(crate) fn enrich_claude_tasks_latest_activity(
     tasks: &mut [SessionChatBackgroundTask],
     home: &Path,
@@ -270,18 +329,54 @@ pub(crate) fn enrich_claude_tasks_latest_activity(
     session_id: &str,
     session: &Value,
 ) {
-    if !tasks.iter().any(|task| task.latest_activity.is_none()) {
+    let missing = |tasks: &[SessionChatBackgroundTask]| {
+        tasks.iter().any(|task| task.latest_activity.is_none())
+    };
+    if !missing(tasks) {
         return;
     }
-    let open_paths = open_task_outputs(home, project_id, session_id, session);
-    if open_paths.is_empty() {
-        return;
+    #[cfg(not(unix))]
+    {
+        let _ = (home, project_id, session_id, session);
+        for task in tasks
+            .iter_mut()
+            .filter(|task| task.latest_activity.is_none())
+        {
+            if let Some(path) = task.output_file.clone() {
+                task.latest_activity = read_task_latest_activity(Path::new(&path), &task.id);
+            }
+        }
     }
-    for task in tasks.iter_mut() {
-        if task.latest_activity.is_none() {
+    #[cfg(unix)]
+    {
+        let key = (project_id.to_string(), session_id.to_string());
+        let read_confined = |tasks: &mut [SessionChatBackgroundTask], folders: &[PathBuf]| {
+            for task in tasks
+                .iter_mut()
+                .filter(|task| task.latest_activity.is_none())
+            {
+                if let Some(path) = confined_transcript_path(task, folders) {
+                    task.latest_activity = read_task_latest_activity(&path, &task.id);
+                }
+            }
+        };
+        let folders = known_task_folders(&key);
+        read_confined(tasks, &folders);
+        if !missing(tasks) {
+            return;
+        }
+        let open_paths = open_task_outputs(home, project_id, session_id, session);
+        for task in tasks
+            .iter_mut()
+            .filter(|task| task.latest_activity.is_none())
+        {
             if let Some(path) = open_paths.get(&task.id) {
                 task.latest_activity = read_task_latest_activity(path, &task.id);
             }
+        }
+        let now_known = known_task_folders(&key);
+        if now_known != folders {
+            read_confined(tasks, &now_known);
         }
     }
 }

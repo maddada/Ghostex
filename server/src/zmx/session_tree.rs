@@ -92,6 +92,33 @@ pub(crate) fn process_tree_rows_below(roots: &[i64]) -> Vec<ProcessRow> {
     return platform::process_tree_rows(roots);
 }
 
+/// The most rows `process_tree_rows_below` gives: a reply this long may have been cut short, so a
+/// caller that must not miss a process cannot take it as the whole tree.
+#[cfg(unix)]
+pub(crate) fn process_tree_rows_limit() -> usize {
+    #[cfg(target_os = "macos")]
+    return crate::zmx::process_table_macos::MAX_TREE_PROCESSES;
+    #[cfg(not(target_os = "macos"))]
+    return MAX_TREE_PROCESSES;
+}
+
+/// The pid of every process on this computer, for a caller that looks at each one itself.
+#[cfg(unix)]
+pub(crate) fn all_process_ids() -> Vec<i64> {
+    #[cfg(target_os = "macos")]
+    return crate::zmx::process_table_macos::all_pids()
+        .into_iter()
+        .map(i64::from)
+        .collect();
+    #[cfg(not(target_os = "macos"))]
+    return std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<i64>().ok())
+        .collect();
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;

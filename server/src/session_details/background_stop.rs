@@ -1,9 +1,9 @@
 //! Ending the processes of a session's background commands.
 //!
 //! CDXC:SessionDetails 2026-11-29 WHY:
-//! Reviews of GitHub #824. The stop used to send SIGTERM to whatever a second and third `ps` listed and answer "stopped" without looking: a command that ignores SIGTERM kept running under a row that said Stopping for good, a pid could have gone to another process between the list and the signal, Ghostex's own processes had no protection if a command had started them (`cargo xtask start` from a background shell holds the app as its child until the start exits), and whatever the command started between the list and the signal lived on under an answer that said stopped (a shell that starts a child every 2 ms left 12 behind). So the stop works in this order. The command's shell is the process below the agent whose own output (descriptor 1 or 2) is the task's file, never one that merely has the file open (a `tail -f` of it in another command). The shell and everything below it are stopped in place (SIGSTOP) and the process list is read again until a read made after all of them had stopped shows nothing new: a stopped process starts nothing, so the set is whole. Then SIGTERM and SIGCONT, two seconds, and the same again with SIGKILL for what is left. Before every signal the pid must still be that same process (its start time, since a process's parent changes to init as soon as the shell above it ends) and none of Ghostex's own. Nothing is ever left stopped: whatever is still there at the end is resumed. The answer names the commands that ended and the ones still running, and a command counts as still running while anything it started is: a process the stop could not end, or one it would not touch because it is named like one of Ghostex's programs.
-//! What a command starts while it ends itself after SIGTERM (a `trap` that runs a cleanup) and leaves behind is not followed: its parent is gone by then, and it is the command's own way of ending.
-//! SEE-ALSO: server/src/session_details/http.rs (which commands are asked for, and the answer's `stoppedCount` and `stillRunningCount`), packages/gx-chat-core/src/extras/session_details/settle.rs (what the chat says).
+//! Reviews of GitHub #824. The stop used to send SIGTERM to whatever a second and third `ps` listed and answer "stopped" without looking: a command that ignores SIGTERM kept running under a row that said Stopping for good, a pid could have gone to another process between the list and the signal, Ghostex's own processes had no protection if a command had started them (`cargo xtask start` from a background shell holds the app as its child until the start exits), and whatever the command started between the list and the signal lived on under an answer that said stopped (a shell that starts a child every 2 ms left 12 behind). So the stop works in this order. The command's shell is the process below the agent whose own output (descriptor 1 or 2) is the task's file, never one that merely has the file open (a `tail -f` of it in another command). The shell and everything below it are stopped in place (SIGSTOP) and the process list is read again until a read made after all of them had stopped shows nothing new: a stopped process starts nothing, so the set is whole. Then SIGTERM and SIGCONT, two seconds, and the same again with SIGKILL for what is left. Before every signal the pid must still be that same process (its start time, since a process's parent changes to init as soon as the shell above it ends) and none of Ghostex's own. Nothing is ever left stopped: whatever is still there at the end is resumed. The answer names the commands that ended and the ones still running, and a command counts as still running while anything it started is: a process the stop could not end, one it would not touch because it is named like one of Ghostex's programs, or one it never saw that still writes to the command's file (it left the command's shell with `setsid` or a second fork, which takes it out of the list below the agent). The last two are told apart in the answer (`left_running`), because pressing Stop again does nothing more for them. A process list as long as it can get (4096 rows) may be missing processes, so every command of that stop counts as still running.
+//! What a command starts while it ends itself after SIGTERM (a `trap` that runs a cleanup) and leaves behind is not followed: its parent is gone by then, and it is the command's own way of ending. It is not signalled, but it is counted while it still writes to the command's file half a second after the rest is gone.
+//! SEE-ALSO: server/src/session_details/http.rs (which commands are asked for, and the answer's `stoppedCount`, `stillRunningCount` and `cannotStopCount`), packages/gx-chat-core/src/extras/session_details/settle.rs (what the chat says).
 
 #![cfg_attr(not(unix), allow(unused_imports, dead_code))]
 
@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 const TERM_GRACE: Duration = Duration::from_secs(2);
 /// How long the kernel gets to take a process away after SIGKILL.
 const KILL_GRACE: Duration = Duration::from_millis(500);
+/// How long a process the stop does not signal gets to end by itself (a command's own cleanup)
+/// before the command counts as still running for it.
+const WRITER_GRACE: Duration = Duration::from_millis(500);
 /// How long newly found processes get to come to a stop after SIGSTOP before the list is read again.
 const STOP_GRACE: Duration = Duration::from_millis(250);
 /// How many times the list is read again for processes started before their parent had stopped.
@@ -36,11 +39,17 @@ const GHOSTEX_PROGRAMS: &[&str] = &[
 /// (`ghostex web`, `zmx history`): never Ghostex itself, so a stop ends them like any other program.
 const GHOSTEX_TOOLS: &[&str] = &["ghostex", "gx", "zmx", "tailcat"];
 
-/// Which of the asked background commands ended and which are still running, by task id.
+/// Which of the asked background commands ended and which are still running, by task id. Each
+/// command is in one list.
 #[derive(Debug, Default)]
 pub(super) struct StopOutcome {
     pub(super) stopped: Vec<String>,
+    /// Still there after SIGKILL, or the process list was too long to be sure: a second stop may
+    /// end it.
     pub(super) still_running: Vec<String>,
+    /// Still running in a process a stop never ends: one named like Ghostex's own programs, or one
+    /// that left the command's shell and still writes to its file. A second stop does no more.
+    pub(super) left_running: Vec<String>,
 }
 
 /// The session's `…/tasks/<task id>.output` file name, as the kernel names an open file. Linux
@@ -70,6 +79,8 @@ pub(super) struct ProcessTree {
     /// Parent and command line by pid.
     rows: HashMap<i64, (i64, String)>,
     children: HashMap<i64, Vec<i64>>,
+    /// The list was as long as it can get, so processes may be missing from it.
+    capped: bool,
 }
 
 #[cfg(unix)]
@@ -77,11 +88,17 @@ impl ProcessTree {
     pub(super) fn read(roots: &[i64]) -> Self {
         let mut rows = HashMap::new();
         let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
-        for row in crate::zmx::process_tree_rows_below(roots) {
+        let listed = crate::zmx::process_tree_rows_below(roots);
+        let capped = listed.len() >= crate::zmx::process_tree_rows_limit();
+        for row in listed {
             children.entry(row.ppid()).or_default().push(row.pid());
             rows.insert(row.pid(), (row.ppid(), row.command().to_string()));
         }
-        Self { rows, children }
+        Self {
+            rows,
+            children,
+            capped,
+        }
     }
 
     pub(super) fn contains(&self, pid: i64) -> bool {
@@ -134,7 +151,7 @@ enum Standing {
 /// Tells Ghostex's own processes from a command's.
 ///
 /// CDXC:SessionDetails 2026-11-29 WHY:
-/// The program is told by the first word of its command line, not by its executable file: `ghostex` is a link to the gxserver file (CDXC:Release 2026-10-23 in server/src/main.rs), so by file every `ghostex web` a command runs would read as gxserver and never be stopped. A process named like Ghostex's but outside this install is left alone all the same and reported: answering "stopped" while a development gxserver a command started lives on was the dishonest half of the first version.
+/// The program is told by the first word of its command line, not by its executable file: `ghostex` is a link to the gxserver file (CDXC:Release 2026-10-23 in server/src/main.rs), so by file every `ghostex web` a command runs would read as gxserver and never be stopped. A process named like Ghostex's but outside this install is left alone all the same and reported: answering "stopped" while a development gxserver a command started lives on was the dishonest half of the first version. A program started from inside the installed app's folder (its command-line tools aside) is skipped on purpose and not reported either, whatever started it: it is the user's own Ghostex, which a command such as `cargo xtask start` holds as its child, and the command is over once its own processes are.
 #[cfg(unix)]
 struct GhostexProcesses {
     own: i64,
@@ -204,6 +221,26 @@ impl GhostexProcesses {
         } else {
             Standing::Ordinary
         }
+    }
+
+    /// Whether `pid` is one of Ghostex's own processes or runs below one (what this gxserver or
+    /// the app started), read from the kernel now.
+    fn owns(&self, pid: i64) -> bool {
+        let mut at = pid;
+        for _ in 0..64 {
+            if at <= 1 {
+                return false;
+            }
+            let command = command_now(at).unwrap_or_default();
+            if self.standing(at, &command) == Standing::Ghostex {
+                return true;
+            }
+            match facts(at) {
+                Some(facts) => at = facts.parent,
+                None => return false,
+            }
+        }
+        false
     }
 }
 
@@ -338,6 +375,8 @@ struct Frozen {
     /// Processes found below a command that the stop does not touch for their name, with the
     /// start time that tells whether each is still there.
     lookalikes: Vec<Target>,
+    /// A process list read for this stop was as long as it can get: processes may have been missed.
+    capped: bool,
 }
 
 #[cfg(unix)]
@@ -359,13 +398,12 @@ impl Frozen {
     fn freeze(&mut self, seeds: Vec<Target>, ghostex: &GhostexProcesses) {
         let mut fresh = seeds;
         for _ in 0..FREEZE_ROUNDS {
-            for target in &fresh {
-                target.signal(libc::SIGSTOP, ghostex);
-            }
+            // Recorded first, so nothing is ever stopped that the end of the stop would not resume.
             for target in fresh.drain(..) {
                 if !self.knows(target.pid) {
                     self.targets.push(target);
                 }
+                target.signal(libc::SIGSTOP, ghostex);
             }
             let deadline = Instant::now() + STOP_GRACE;
             while self.targets.iter().any(|target| target.running()) && Instant::now() < deadline {
@@ -379,6 +417,7 @@ impl Frozen {
                 .collect();
             let roots: Vec<i64> = live.iter().map(|target| target.pid).collect();
             let tree = ProcessTree::read(&roots);
+            self.capped |= tree.capped;
             for above in live {
                 let mut lookalikes = Vec::new();
                 let below = tree.below(above.pid, |pid, command| {
@@ -461,9 +500,48 @@ impl Frozen {
     }
 }
 
+/// The tasks of `files` (a task id and the folder its output file is in) that a process outside
+/// `known` still writes to: its own output, descriptor 1 or 2, is the task's file. Ghostex's own
+/// processes and what they started are left out. Only this user's processes answer, since the
+/// kernel shows nobody else's descriptors. Nothing is signalled.
+#[cfg(unix)]
+fn tasks_still_written_to(
+    files: &[(String, std::path::PathBuf)],
+    known: &[Target],
+    ghostex: &GhostexProcesses,
+) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for pid in crate::zmx::all_process_ids() {
+        if pid <= 1 || known.iter().any(|target| target.pid == pid) {
+            continue;
+        }
+        let written: Vec<&String> = crate::zmx::process_identity::process_output_file_paths(pid)
+            .iter()
+            .filter_map(|path| {
+                let id = task_id_from_output_path(path)?;
+                files
+                    .iter()
+                    .find(|(known, folder)| known == id && path.parent() == Some(folder))
+                    .map(|(id, _)| id)
+            })
+            .filter(|id| !ids.contains(id))
+            .collect();
+        // A zombie holds no file; the check stays for a pid that ended since its files were read.
+        if written.is_empty() || facts(pid).is_none() || ghostex.owns(pid) {
+            continue;
+        }
+        for id in written {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+    }
+    ids
+}
+
 /// Ends the background commands `wanted` (Claude task ids) running under `agent_pid`: each shell
 /// whose own output is a wanted `…/tasks/<id>.output` and everything it started. `Ok(None)` when
-/// no process writes to one, which is a command that already ended.
+/// no process below the agent writes to one: the command ended, or its processes cannot be found.
 #[cfg(unix)]
 pub(super) fn stop_background_tasks(
     agent_pid: i64,
@@ -474,12 +552,19 @@ pub(super) fn stop_background_tasks(
     if !tree.contains(agent_pid) {
         return Err("The session's agent isn't running.".to_string());
     }
-    let task_of = |pid: i64| -> Vec<String> {
+    // Each wanted task's id and the folder its output file is in, as the kernel names it.
+    let mut files: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let mut task_of = |pid: i64| -> Vec<String> {
         let mut ids: Vec<String> = Vec::new();
         for path in crate::zmx::process_identity::process_output_file_paths(pid) {
             if let Some(id) = task_id_from_output_path(&path).filter(|id| wanted.contains(*id)) {
                 if !ids.iter().any(|known| known == id) {
                     ids.push(id.to_string());
+                }
+                if let Some(folder) = path.parent() {
+                    if !files.iter().any(|(known, at)| known == id && at == folder) {
+                        files.push((id.to_string(), folder.to_path_buf()));
+                    }
                 }
             }
         }
@@ -525,6 +610,7 @@ pub(super) fn stop_background_tasks(
         }
     }
     let mut frozen = Frozen::default();
+    frozen.capped = tree.capped;
     frozen.freeze(seeds, &ghostex);
     // SIGTERM waits on a stopped process until SIGCONT lets it run.
     frozen.signal_all(libc::SIGTERM, &ghostex);
@@ -535,14 +621,23 @@ pub(super) fn stop_background_tasks(
         frozen.freeze(left, &ghostex);
         frozen.signal_all(libc::SIGKILL, &ghostex);
     }
-    let mut left = frozen.wait_until_gone(KILL_GRACE);
-    left.extend(
-        frozen
-            .lookalikes
-            .iter()
-            .copied()
-            .filter(|target| target.alive()),
-    );
+    let left = frozen.wait_until_gone(KILL_GRACE);
+    let lookalikes_left: Vec<Target> = frozen
+        .lookalikes
+        .iter()
+        .copied()
+        .filter(|target| target.alive())
+        .collect();
+    // What the stop never signalled and still writes to a command's file: a process that left the
+    // command's shell, or one the lists missed. A command's own cleanup gets a moment to end.
+    let deadline = Instant::now() + WRITER_GRACE;
+    let written = loop {
+        let written = tasks_still_written_to(&files, &frozen.targets, &ghostex);
+        if written.is_empty() || Instant::now() >= deadline {
+            break written;
+        }
+        std::thread::sleep(POLL);
+    };
     let mut outcome = StopOutcome::default();
     let mut ids: Vec<&String> = Vec::new();
     for id in holders.iter().map(|(id, _)| id).chain(&untouched) {
@@ -551,13 +646,17 @@ pub(super) fn stop_background_tasks(
         }
     }
     for id in ids {
-        let still_running = untouched.contains(id)
-            || left.iter().any(|target| {
-                holders
-                    .iter()
-                    .any(|(known, holder)| known == id && *holder == target.holder)
-            });
-        if still_running {
+        let under_command = |target: &Target| {
+            holders
+                .iter()
+                .any(|(known, holder)| known == id && *holder == target.holder)
+        };
+        if untouched.contains(id)
+            || written.contains(id)
+            || lookalikes_left.iter().any(under_command)
+        {
+            outcome.left_running.push(id.clone());
+        } else if frozen.capped || left.iter().any(under_command) {
             outcome.still_running.push(id.clone());
         } else {
             outcome.stopped.push(id.clone());

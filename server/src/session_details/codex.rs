@@ -404,6 +404,7 @@ pub(crate) fn read_codex_running_background_tasks(
                     .unwrap_or_default()
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 latest_activity: run.latest_activity,
+                output_file: None,
             },
         )
         .collect()

@@ -5,7 +5,6 @@
 //! packages/gx-chat-core/src/extras/background_tasks.rs words the rows; apps/desktop/src/app/native_chat/working_strip.rs and apps/mobile/app/src/chat/native/cards/WorkingStrip.tsx draw them.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use serde_json::Value;
 
@@ -200,9 +199,6 @@ impl ClaudeBackgroundLaunches {
         tasks
             .into_iter()
             .map(|(id, launch)| {
-                let latest_activity = launch.output_file.as_deref().and_then(|path| {
-                    crate::session_details::read_task_latest_activity(Path::new(path), id)
-                });
                 SessionChatBackgroundTask {
                     id: id.clone(),
                     kind: launch.kind,
@@ -211,7 +207,10 @@ impl ClaudeBackgroundLaunches {
                     started_at: chrono::DateTime::from_timestamp_millis(launch.at)
                         .unwrap_or_default()
                         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    latest_activity,
+                    // Read by the caller that knows the session, from inside the agent's own
+                    // tasks folder only (session_details/background.rs).
+                    latest_activity: None,
+                    output_file: launch.output_file.clone(),
                 }
             })
             .collect()

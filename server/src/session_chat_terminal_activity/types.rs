@@ -130,6 +130,10 @@ pub struct SessionChatBackgroundTask {
     pub started_at: String,
     /// Most recent non-empty output line from the task, stripped of ANSI escapes, when readable.
     pub latest_activity: Option<String>,
+    /// The output file the agent's transcript names for the task. Never sent to a client: the
+    /// latest line may be read from it, and only when it is inside the agent's own tasks folder
+    /// (session_details/background.rs).
+    pub output_file: Option<String>,
 }
 
 impl SessionChatBackgroundWork {

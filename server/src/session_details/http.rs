@@ -493,7 +493,9 @@ fn read_claude_sections(
 
 /// `/api/stopSessionBackgroundTask`: ends one background command (`taskId`), or all background
 /// work (`all: true`), of a Claude or OpenCode session. It answers once the commands are gone or
-/// could not be ended, with `stoppedCount` and `stillRunningCount`. For Claude only a command the
+/// could not be ended, with `stoppedCount`, `stillRunningCount` and `cannotStopCount` (how many of
+/// the still running ones a second stop would not end either: part of the command runs in a
+/// process Ghostex does not stop). For Claude only a command the
 /// chat lists as background work is ended, and never a watch, which Ghostex cannot stop. Agents
 /// with no safe external stop mechanism (Codex, Grok, Pi, OMP, Antigravity, Cursor, Hermes,
 /// Empryo, Gemini, Copilot, etc.) do nothing and return an `unsupported` error explaining why.
@@ -610,33 +612,49 @@ pub(crate) async fn handle_stop_session_background_task_http(
                     None => return Err("That command has already ended.".to_string()),
                 }
             };
+            let asked = wanted.len();
             super::background_stop::stop_background_tasks(agent_pid, &wanted)
+                .map(|outcome| (outcome, asked))
         })
         .await
         .map_err(|error| failure("internalError", error.to_string()))?
         .map_err(|message| failure("failed", message))?;
+        let (outcome, asked) = outcome;
         let Some(outcome) = outcome else {
+            // The chat still lists what was asked for, so "already ended" would be a guess: no
+            // process below the agent writes to the command's file (a script that sent its own
+            // output elsewhere, or a transcript a moment behind).
             return Err(failure(
                 "failed",
-                if stop_all {
+                if asked == 0 {
                     "No running background commands were found."
+                } else if stop_all {
+                    "Ghostex couldn't find the background commands' processes. Ask Claude to stop them."
                 } else {
-                    "That command has already ended."
+                    "Ghostex couldn't find that command's processes. Ask Claude to stop it."
                 },
             ));
         };
         // One command that is still there is a failed stop for every client, also the ones that
         // read no counts (the phones that only know the per-command stop).
+        if !stop_all && !outcome.left_running.is_empty() {
+            return Err(failure(
+                "failed",
+                "Part of that command is still running, and Ghostex can't stop it. Ask Claude to stop it.",
+            ));
+        }
         if !stop_all && !outcome.still_running.is_empty() {
             return Err(failure(
                 "failed",
                 "That command is still running. Try stopping it again.",
             ));
         }
+        // `stillRunningCount` holds both kinds for a chat that reads no `cannotStopCount`.
         Ok(json!({
             "stopped": !outcome.stopped.is_empty(),
             "stoppedCount": outcome.stopped.len(),
-            "stillRunningCount": outcome.still_running.len(),
+            "stillRunningCount": outcome.still_running.len() + outcome.left_running.len(),
+            "cannotStopCount": outcome.left_running.len(),
         }))
     }
     .await;
