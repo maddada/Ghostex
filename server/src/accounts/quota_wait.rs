@@ -29,7 +29,7 @@ use crate::{
     logging::{GxserverLogInput, LogLevel},
     server::AppState,
     session_chat_notice::{
-        parse_notice_reset, NoticeResetKind, SessionChatTerminalNotice,
+        parse_notice_reset_at, NoticeResetKind, SessionChatTerminalNotice,
         SessionChatTerminalNoticeAction, SessionChatTerminalNoticeActionKind,
         SESSION_CHAT_NOTICE_USAGE_LIMIT,
     },
@@ -204,7 +204,9 @@ pub(crate) fn observe(
         .ok()
         .map(|t| t.with_timezone(&Utc))
         .unwrap_or(now);
-    let parsed_reset = parse_notice_reset(n, anchor);
+    let transcript_limit_at =
+        crate::session_chat_notice_progress::usage_limit_error_at(project_id, session_id);
+    let parsed_reset = parse_notice_reset_at(n, transcript_limit_at, anchor);
     let resets_at = parsed_reset.map(|reset| reset.at);
     let resume_at = parsed_reset.map(|reset| {
         let buffer = match reset.kind {
@@ -429,9 +431,11 @@ pub(crate) async fn answer_wait_for_reset(
                 let notice = crate::session_chat_options::cached_session_chat_terminal_notice(
                     &state_bg, &pid_bg, &sid_bg,
                 );
+                let transcript_limit_at =
+                    crate::session_chat_notice_progress::usage_limit_error_at(&pid_bg, &sid_bg);
                 let resets_at = notice
                     .as_ref()
-                    .and_then(|notice| parse_notice_reset(notice, now))
+                    .and_then(|notice| parse_notice_reset_at(notice, transcript_limit_at, now))
                     .map(|reset| reset.at);
                 json!({
                     "detectedAt": notice.as_ref().map(|n| n.detected_at.clone()).unwrap_or_else(|| now.to_rfc3339()),

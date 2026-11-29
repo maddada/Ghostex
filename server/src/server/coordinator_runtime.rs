@@ -338,7 +338,7 @@ pub(crate) fn note_thread_resumed_after_limit(
 fn format_limit_resume_line(threads: &[ResumedThreadNotice]) -> String {
     match threads {
         [only] => format!(
-            "Ghostex: the usage limit reset, so your thread \"{}\" ({}) resumed automatically and is working again. Its report will arrive when it finishes.",
+            "Ghostex: your thread \"{}\" ({}) resumed after the usage-limit reset and is working again. Its report will arrive when it finishes.",
             only.title, only.global_ref,
         ),
         many => {
@@ -348,7 +348,7 @@ fn format_limit_resume_line(threads: &[ResumedThreadNotice]) -> String {
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "Ghostex: the usage limit reset, so {} of your threads resumed automatically and are working again: {}. Their reports will arrive when they finish.",
+                "Ghostex: {} of your threads resumed after the usage-limit reset and are working again: {}. Their reports will arrive when they finish.",
                 many.len(),
                 list,
             )

@@ -389,8 +389,17 @@ async fn wake(
                     .as_ref()
                     .and_then(|notice| {
                         let now_utc = chrono::Utc::now();
-                        crate::session_chat_notice::parse_notice_reset(notice, now_utc)
-                            .map(|reset| reset.at - now_utc)
+                        let transcript_limit_at =
+                            crate::session_chat_notice_progress::usage_limit_error_at(
+                                &record.project_id,
+                                &record.session_id,
+                            );
+                        crate::session_chat_notice::parse_notice_reset_at(
+                            notice,
+                            transcript_limit_at,
+                            now_utc,
+                        )
+                        .map(|reset| reset.at - now_utc)
                     }),
                     now,
                 );

@@ -203,36 +203,132 @@ pub(crate) struct NoticeReset {
     pub(crate) kind: NoticeResetKind,
 }
 
+/// Lines immediately after a matched usage-limit line that can carry a wrapped reset clause or
+/// `(Timezone)` on a narrow terminal, without scanning unrelated status bars or scrollback.
+const LIMIT_WRAP_CONTINUATION_LINES: usize = 3;
+
+fn is_limit_continuation_stop(trimmed: &str) -> bool {
+    trimmed.is_empty()
+        || is_decoration_line(trimmed)
+        || trimmed.starts_with('❯')
+        || trimmed.starts_with('›')
+        || trimmed.starts_with('⏺')
+        || trimmed.starts_with('●')
+        || trimmed.starts_with('•')
+        || trimmed.starts_with('⎿')
+        || trimmed.starts_with("? for ")
+}
+
+fn is_limit_error_line(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    crate::session_chat_notice_progress::usage_limit_error_message(&lower)
+        || lower.contains("exhausted your capacity")
+        || lower.contains("quota exceeded")
+        || lower.contains("quota will reset")
+        || lower.contains("rate limit")
+        || lower.contains("rate_limit")
+        || lower.contains("too many requests")
+        || lower.contains("out of extra usage")
+        || lower.contains("credit balance")
+        || lower.contains("out of credits")
+}
+
+fn slice_from_matched_line(lines: &[&str], idx: usize) -> String {
+    let mut parts = vec![lines[idx].trim()];
+    for line in lines
+        .iter()
+        .skip(idx + 1)
+        .take(LIMIT_WRAP_CONTINUATION_LINES)
+    {
+        let trimmed = line.trim();
+        if is_limit_continuation_stop(trimmed) {
+            break;
+        }
+        parts.push(trimmed);
+    }
+    parts.join(" ")
+}
+
+/// The matched limit line plus at most [`LIMIT_WRAP_CONTINUATION_LINES`] immediately following
+/// non-blank continuation lines (for a wrapped reset time or timezone). Never reads unrelated
+/// status bars, Codex `/status`, or earlier agent output from the rest of the 40-line screen tail.
+fn matched_limit_snippet(notice: &SessionChatTerminalNotice) -> Option<String> {
+    if let Some(details) = notice
+        .details
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(tail) = notice.screen_tail.as_deref() {
+            let lines: Vec<&str> = tail.lines().collect();
+            let matched_idx = lines
+                .iter()
+                .rposition(|line| line.trim() == details)
+                .or_else(|| {
+                    lines.iter().rposition(|line| {
+                        let t = line.trim();
+                        !t.is_empty()
+                            && (t.contains(details) || (details.len() >= 16 && details.contains(t)))
+                    })
+                });
+            if let Some(idx) = matched_idx {
+                return Some(slice_from_matched_line(&lines, idx));
+            }
+        }
+        return Some(details.to_string());
+    }
+    let tail = notice.screen_tail.as_deref()?;
+    let lines: Vec<&str> = tail.lines().collect();
+    let idx = lines.iter().rposition(|line| is_limit_error_line(line))?;
+    Some(slice_from_matched_line(&lines, idx))
+}
+
 /// Parses a relative reset or retry duration from a usage-limit notice (`Resets in 3h16m25s`,
 /// `Resets in 1h 23m`, `Resets in 30 seconds`, `retry in 30s`, `try again in 15 minutes`, etc.)
-/// using the shared Go duration parser and spaced-unit accumulation.
+/// using the shared Go duration parser and spaced-unit accumulation. Reads only the matched limit
+/// line (plus wrapped continuation lines) and the notice summary, never unrelated screen scrollback.
 pub(crate) fn parse_notice_reset_duration(
     notice: &SessionChatTerminalNotice,
 ) -> Option<chrono::Duration> {
-    let tail = notice.screen_tail.as_deref().unwrap_or_default();
-    let texts = [
-        notice.details.clone().unwrap_or_default(),
-        notice.detail.clone().unwrap_or_default(),
-        tail.lines().map(str::trim).collect::<Vec<_>>().join(" "),
-    ];
-    texts
-        .iter()
-        .find_map(|text| parse_reset_duration_text(text))
+    let snippet = matched_limit_snippet(notice);
+    let found = [
+        notice.details.as_deref(),
+        snippet.as_deref(),
+        notice.detail.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(parse_reset_duration_text);
+    found
 }
 
 /// Parses the reset instant from a usage-limit notice, supporting both relative durations
 /// (`resets in 3h16m25s`, `retry in 30s`, `try again in 15m`) and clock times (`resets 3pm`,
 /// `resets 3pm (Europe/Berlin)`, `resets Nov 30 at 7am (Asia/Dubai)`, `try again at 3:45 PM`).
 ///
-/// Anchors on `notice.detected_at` (falling back to `now`) so repeated probes of the same banner
-/// do not push the reset time forward or roll a just-passed clock time to tomorrow.
+/// Anchors on `notice.detected_at` (falling back to `now`); callers with a transcript timestamp
+/// for the limit error should prefer [`parse_notice_reset_at`].
 pub(crate) fn parse_notice_reset(
     notice: &SessionChatTerminalNotice,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<NoticeReset> {
-    let anchor = chrono::DateTime::parse_from_rfc3339(&notice.detected_at)
-        .ok()
-        .map(|dt| dt.with_timezone(&chrono::Utc))
+    parse_notice_reset_at(notice, None, now)
+}
+
+/// Like [`parse_notice_reset`], anchoring on `anchor_override` (typically the limit error's
+/// timestamp from the session transcript) when available, then `notice.detected_at`, then `now`,
+/// so a dateless clock time that already passed does not roll to tomorrow after a gxserver restart.
+pub(crate) fn parse_notice_reset_at(
+    notice: &SessionChatTerminalNotice,
+    anchor_override: Option<chrono::DateTime<chrono::Utc>>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<NoticeReset> {
+    let anchor = anchor_override
+        .or_else(|| {
+            chrono::DateTime::parse_from_rfc3339(&notice.detected_at)
+                .ok()
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+        })
         .unwrap_or(now);
     if let Some(duration) = parse_notice_reset_duration(notice) {
         return Some(NoticeReset {
@@ -240,11 +336,6 @@ pub(crate) fn parse_notice_reset(
             kind: NoticeResetKind::Duration,
         });
     }
-    let tail = notice
-        .screen_tail
-        .as_deref()
-        .map(|text| text.lines().map(str::trim).collect::<Vec<_>>().join(" "))
-        .unwrap_or_default();
     let details_match = notice
         .details
         .as_deref()
@@ -255,18 +346,18 @@ pub(crate) fn parse_notice_reset(
             kind: NoticeResetKind::Clock,
         });
     }
-    // A narrow terminal can wrap "(Europe/Berlin)" onto the next line below `details`; prefer an
-    // explicit-timezone clock reading from the joined screen tail when `details` had no zone.
-    let tail_match = (!tail.is_empty())
-        .then(|| parse_reset_clock_text_with_zone(&tail, anchor))
-        .flatten();
-    if let Some((at, true)) = tail_match {
+    // A narrow terminal can wrap "(Europe/Berlin)" onto the next line right after the matched
+    // limit line; read only the matched line plus its immediate wrapped continuation lines.
+    let snippet_match = matched_limit_snippet(notice)
+        .as_deref()
+        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor));
+    if let Some((at, true)) = snippet_match {
         return Some(NoticeReset {
             at,
             kind: NoticeResetKind::Clock,
         });
     }
-    if let Some((at, _)) = details_match.or(tail_match) {
+    if let Some((at, _)) = details_match.or(snippet_match) {
         return Some(NoticeReset {
             at,
             kind: NoticeResetKind::Clock,
@@ -503,7 +594,11 @@ fn parse_clock_clause(
         }
         None => {
             let today_at = to_instant(today)?;
-            if today_at < anchor_ts {
+            // Only roll a dateless clock time to tomorrow when it is more than 12 hours in the
+            // past (e.g. "resets 3am" read at 11pm -> tomorrow 3am). A time that passed within
+            // the last 12 hours (e.g. "resets 2:50pm" still on screen when gxserver restarts at
+            // 4pm) already happened today, so callers continue right away via `at.max(now)`.
+            if anchor_ts.as_second() - today_at.as_second() > 12 * 3600 {
                 to_instant(today.tomorrow().ok()?)?
             } else {
                 today_at

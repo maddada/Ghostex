@@ -98,7 +98,7 @@ const CONTINUE: &str = "Continue the unfinished task from the last confirmed pro
 /// CDXC:AgentProviders 2026-11-14 DECISION:
 /// GitHub #608: a user with no saved accounts left Ghostex closed overnight, and on launch account recovery restarted their orchestrator and typed the Continue prompt, about 10% of their usage, with nothing in the app saying so. From the decision page (i608-fix), the user picked: with no saved account recovery does nothing at a usage limit, so the session stays at the agent's own limit notice (Q3227 "stay stopped"; "Wait for reset", picked on purpose, still waits); a limit wait left from before a gxserver restart never sends on its own, the limit card asks instead (Q3228 "ask first"); every wait shows on the limit card with Stop, and the prompt Ghostex types says Ghostex sent it (Q3229 "card and line"); Switch accounts stays the default (Q3230).
 /// CDXC:AgentProviders 2026-11-29 DECISION:
-/// GitHub #812: extends #608 for sessions covered by Autopilot. When Autopilot is on and no saved account can take over, Ghostex reads the reset time from the agent's own limit message ("resets in ..." or clock time with timezone like "resets 3pm (Europe/Berlin)"), schedules one carry-on right after that reset (+ small margin), sends the usual Continue message, and tells the coordinator its threads resumed. When Autopilot is off, Q3227 stays unchanged: nothing is scheduled or sent, and "I reset it, continue" stays the way.
+/// GitHub #812: extends #608 for sessions covered by Autopilot. When Autopilot is on, the account policy is enabled (not explicitly set to "Do nothing"), and no saved account can take over, Ghostex reads the reset time from the agent's own limit message ("resets in ..." or clock time with timezone like "resets 3pm (Europe/Berlin)"), schedules one carry-on right after that reset (+ small margin), sends the usual Continue message, and tells the coordinator its threads resumed. When Autopilot is off (on Switch accounts) or the policy is explicitly set to "Do nothing", Q3227 stays unchanged: nothing is scheduled or sent, and "I reset it, continue" stays the way.
 /// SEE-ALSO: server/src/accounts/limit_wait.rs (the card's facts), packages/gx-chat-core/src/questions/account_wait.rs (its words and buttons), server/src/session_chat_send/answer_http.rs (Continue, Not now and Stop), server/src/session_chat_notice/classify.rs (`parse_notice_reset`), server/src/server/coordinator_runtime.rs (`note_thread_resumed_after_limit`).
 pub(crate) const PAUSED_AFTER_RESTART: &str =
     "Ghostex restarted while this session waited for its usage limit.";
@@ -463,10 +463,10 @@ pub(crate) fn collect(
             ),
         }
     }
-    // A provider with nothing saved follows `Policy::default`, which is on. Autopilot-covered
-    // sessions can also wait for and continue at the reset time named in their limit message.
+    // A provider with nothing saved follows `Policy::default`, which is on. Explicit "Do nothing"
+    // (!policy.enabled) wins over Autopilot, though any active wait still settles first.
     if registry.accounts.is_empty()
-        && !crate::autopilot::read_config(&state.paths).enabled
+        && super::limit_wait::waiting_sessions().is_empty()
         && [Provider::Claude, Provider::Codex]
             .into_iter()
             .all(|provider| {
@@ -716,8 +716,8 @@ fn restore_session(
                 let policy = launch::effective_policy(registry, provider, &session);
                 let covered = autopilot_covers_session(state, &project, &session);
                 Some(
-                    (stays_stopped_at_limit(registry, provider, &policy) || !policy.enabled)
-                        && !covered,
+                    !policy.enabled
+                        || (stays_stopped_at_limit(registry, provider, &policy) && !covered),
                 )
             })
             .unwrap_or(false);
@@ -829,14 +829,36 @@ pub(crate) fn plan_session(
     if super::disabled::recover(state, db, repo, snapshot, &project, old, provider)? {
         return Ok(None);
     }
-    let autopilot_covered = autopilot_covers_session(state, &project, old);
     let policy = launch::effective_policy(registry, provider, old);
-    if (!policy.enabled && !autopilot_covered)
+    if !policy.enabled
         || old
             .pointer("/runtimeSettings/accountRecoverySuppressed")
             .and_then(Value::as_bool)
             == Some(true)
     {
+        // Explicit "Do nothing" (!policy.enabled) wins over Autopilot (including hub sessions):
+        // clear any stale usage-limit wait left from before the policy was turned off.
+        if !policy.enabled
+            && old
+                .pointer("/runtimeSettings/accountRecovery/trigger")
+                .and_then(Value::as_str)
+                == Some("usageLimit")
+            && matches!(
+                old.pointer("/runtimeSettings/accountRecovery/status")
+                    .and_then(Value::as_str),
+                Some("waiting" | "paused")
+            )
+        {
+            let _gate = state.accounts.mutation_gate();
+            if let Some(session) = repo.get_session(pid, sid)? {
+                let current_policy =
+                    launch::effective_policy(&store::read(db)?, provider, &session);
+                if !current_policy.enabled {
+                    super::limit_wait::forget(state, repo, &session);
+                    save(state, repo, &session, Value::Null)?;
+                }
+            }
+        }
         return Ok(None);
     }
     let detection = detector.detect_blocking(pid, sid, Some(provider.id()), false);
@@ -858,7 +880,21 @@ pub(crate) fn plan_session(
     let registry = store::read(db)?;
     let autopilot_covered = autopilot_covers_session(state, &project, &session);
     let policy = launch::effective_policy(&registry, provider, &session);
-    if !policy.enabled && !autopilot_covered {
+    if !policy.enabled {
+        if session
+            .pointer("/runtimeSettings/accountRecovery/trigger")
+            .and_then(Value::as_str)
+            == Some("usageLimit")
+            && matches!(
+                session
+                    .pointer("/runtimeSettings/accountRecovery/status")
+                    .and_then(Value::as_str),
+                Some("waiting" | "paused")
+            )
+        {
+            super::limit_wait::forget(state, repo, &session);
+            save(state, repo, &session, Value::Null)?;
+        }
         return Ok(None);
     }
     let mut recovery = session
@@ -989,7 +1025,6 @@ pub(crate) fn plan_session(
     // A disabled account that disabled.rs did not act on is not retried here: the same login refuses every continuation.
     if !retryable(&notice)
         || notice.account_disabled()
-        || (!policy.enabled && notice.kind != "usageLimit")
         || (notice.kind != "usageLimit" && !policy.retry_errors)
     {
         if !recovery.is_null() && recovery["status"].as_str() == Some("waiting") {
@@ -1011,10 +1046,11 @@ pub(crate) fn plan_session(
         }
         return Ok(None);
     }
-    // Q3227 & GitHub #812: with no saved account (or policy off), Autopilot-off stays stopped at
-    // the agent's own limit notice (and clears any wait left from before Autopilot turned off).
+    // Q3227 & GitHub #812: with no saved account on Switch accounts, Autopilot-off stays stopped
+    // at the agent's own limit notice (and clears any wait left from before Autopilot turned off).
     // When Autopilot covers this session and the limit message names a reset time, schedule a
-    // carry-on right after that reset (+ small margin).
+    // carry-on right after that reset (+ small margin). Explicit "Do nothing" (!policy.enabled)
+    // already returned above so it always wins over Autopilot.
     // A session on a CLIProxyAPI hub (accounts/hub/) waits for the hub whatever accounts are saved.
     let hub_id = old
         .pointer(&format!(
@@ -1022,21 +1058,21 @@ pub(crate) fn plan_session(
             super::hub::launch::RUNTIME_KEY
         ))
         .and_then(Value::as_str);
+    let transcript_limit_at = crate::session_chat_notice_progress::usage_limit_error_at(pid, sid);
     let notice_reset = (notice.kind == "usageLimit")
-        .then(|| crate::session_chat_notice::parse_notice_reset(&notice, now))
+        .then(|| {
+            crate::session_chat_notice::parse_notice_reset_at(&notice, transcript_limit_at, now)
+        })
         .flatten();
     let stays_stopped = stays_stopped_at_limit(&registry, provider, &policy);
     let autopilot_reset_wait = notice.kind == "usageLimit"
         && hub_id.is_none()
         && autopilot_covered
         && notice_reset.is_some()
-        && (stays_stopped || !policy.enabled);
-    if notice.kind == "usageLimit"
-        && hub_id.is_none()
-        && (stays_stopped || !policy.enabled)
-        && !autopilot_reset_wait
-    {
+        && stays_stopped;
+    if notice.kind == "usageLimit" && hub_id.is_none() && stays_stopped && !autopilot_reset_wait {
         if recovery["trigger"].as_str() == Some("usageLimit") {
+            super::limit_wait::forget(state, repo, &session);
             save(state, repo, &session, Value::Null)?;
         }
         return Ok(None);
@@ -1137,24 +1173,6 @@ pub(crate) fn plan_session(
         SwitchTarget::Move(id) => Some(id.clone()),
         _ => None,
     };
-    // When policy is off ("Do nothing") and Autopilot is on, another saved account with room is
-    // switched by `autopilot_runtime` (`Act::Switch`) rather than waiting out the full login here.
-    if !policy.enabled
-        && autopilot_reset_wait
-        && !launch::session_uses_own_login(provider, &session)
-        && !ranked_in_pool(
-            &registry,
-            snapshot,
-            provider,
-            current_id.as_deref(),
-            &model,
-            policy.priority,
-            workspace_pool.as_deref(),
-        )
-        .is_empty()
-    {
-        return Ok(None);
-    }
     // No account has room for the session's Fable: the strongest Opus on an account with room for
     // it, which the session continues on by itself when the setting allows and the card offers as
     // its button otherwise (model_fallback.rs). A model change already waiting is that same step
@@ -1206,7 +1224,9 @@ pub(crate) fn plan_session(
         .unwrap_or_else(|| now + delay);
     let same_waiting_notice = recovery["status"].as_str() == Some("waiting")
         && (message_resume_at.is_none()
-            || recovery["noticeDetectedAt"].as_str() == Some(notice.detected_at.as_str()));
+            || recovery["noticeDetectedAt"].as_str() == Some(notice.detected_at.as_str())
+            || (notice.details.is_some()
+                && recovery["noticeEvidence"].as_str() == notice.details.as_deref()));
     if recovery.is_null() || !same_waiting_notice {
         let last_attempt_at = recovery["lastAttemptAt"].clone();
         recovery = json!({"status":"waiting","reason":notice.title,"trigger":notice.kind,"attempt":attempts,"nextAttemptAt":exact_next_at.to_rfc3339(),"updatedAt":now.to_rfc3339(),"lastAttemptAt":last_attempt_at,"errorText":notice.detail});
@@ -1428,7 +1448,7 @@ pub(crate) fn plan_session(
                 .unwrap_or(now + backoff(attempts))
                 .to_rfc3339());
             // An untracked default login has no trustworthy quota reading. Retry it conservatively rather than inventing an available percentage.
-            if current_id.is_some() && policy.enabled {
+            if current_id.is_some() {
                 // Not the every-account-full card: an account has room, it only needs a newer reading.
                 if policy.at_limit == LimitAction::Switch && held_back.is_none() {
                     let wait = super::limit_wait::describe_in_pool(
