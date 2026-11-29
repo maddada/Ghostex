@@ -236,6 +236,22 @@ pub fn insert_path_references(
     edit
 }
 
+/// The space after something a picker put in the chat box, given the text that follows it: one
+/// space, or none when a space is already right there. Answers the space to write and how far
+/// past the written text the caret goes (over the space that was already there).
+///
+/// CDXC:SessionChat 2026-11-29 DECISION: User: "Put a space after the reference also pls". Every
+/// insert from a picker (a session tag, an `@` file, a `/` or `$` skill, a Boost, an attachment, a
+/// board item) ends with one space and then the caret, unless a space is already right there, in
+/// which case the caret goes after that one: never two spaces, never the caret before the space.
+pub fn space_after_insert(after: &str) -> (&'static str, usize) {
+    if after.starts_with(' ') {
+        ("", 1)
+    } else {
+        (" ", 0)
+    }
+}
+
 /// Inserts `reference` at `[start, end)`, adding the spaces the sentence around it needs.
 pub fn insert_reference(current: &str, reference: &str, start: usize, end: usize) -> ComposerEdit {
     let indexed = Utf16Text::new(current);
@@ -243,14 +259,15 @@ pub fn insert_reference(current: &str, reference: &str, start: usize, end: usize
     let end_index = indexed.index_of_offset(end);
     let needs_leading_space =
         start_index > 0 && !indexed.at(start_index - 1).is_some_and(is_js_whitespace);
-    let inserted = format!("{}{reference} ", if needs_leading_space { " " } else { "" });
+    let after = indexed.slice(end_index, indexed.len());
+    let (trail, past) = space_after_insert(&after);
+    let inserted = format!(
+        "{}{reference}{trail}",
+        if needs_leading_space { " " } else { "" }
+    );
     ComposerEdit {
-        text: format!(
-            "{}{inserted}{}",
-            indexed.slice(0, start_index),
-            indexed.slice(end_index, indexed.len())
-        ),
-        caret: start + inserted.encode_utf16().count(),
+        text: format!("{}{inserted}{after}", indexed.slice(0, start_index)),
+        caret: start + inserted.encode_utf16().count() + past,
     }
 }
 
