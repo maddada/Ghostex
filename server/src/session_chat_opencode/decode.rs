@@ -20,6 +20,7 @@ fn row(
         async_questions: None,
         api_error: None,
         custom_message: None,
+        compaction: None,
     }
 }
 
@@ -222,13 +223,25 @@ pub(crate) fn decode_messages(messages: &[Value]) -> Vec<SessionChatMessage> {
                     ));
                 }
             }
-            "compaction" if message["status"] == "completed" => result.push(row(
-                id.into(),
-                SessionChatRole::System,
-                text_block(CONTEXT_COMPACTED_STATUS_TEXT),
-                timestamp,
-                turn.as_deref(),
-            )),
+            "compaction" if message["status"] == "completed" => {
+                let tokens_before = message
+                    .get("tokensBefore")
+                    .or_else(|| message.get("preTokens"))
+                    .and_then(Value::as_u64);
+                let tokens_after = message
+                    .get("tokensAfter")
+                    .or_else(|| message.get("postTokens"))
+                    .and_then(Value::as_u64);
+                let mut item = row(
+                    id.into(),
+                    SessionChatRole::System,
+                    text_block(CONTEXT_COMPACTED_STATUS_TEXT),
+                    timestamp,
+                    turn.as_deref(),
+                );
+                item.compaction = SessionChatCompaction::from_counts(tokens_before, tokens_after);
+                result.push(item);
+            }
             "system" => result.push(row(
                 id.into(),
                 SessionChatRole::System,

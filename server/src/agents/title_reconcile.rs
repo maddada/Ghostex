@@ -107,10 +107,14 @@ pub(crate) fn reconcile_agent_metadata_title(
 ) -> Result<AgentTitleReconcileResult, DomainStateError> {
     let _identity_source =
         crate::session_identity_log::identity_write_source("titleMetadataReconcile");
-    // Warm any live Native host's cached sessionTitle before opening the SQLite write transaction,
-    // so metadata reads inside the transaction never block on channel IPC.
-    let _ = crate::acp::channel::session_title(&lifecycle.project_id, &lifecycle.session_id);
     let db = repository.connection();
+    // Warm any live Native host's cached sessionTitle before opening the SQLite write transaction,
+    // so metadata reads inside the transaction never block on channel IPC. A caller already inside
+    // a write transaction warmed it before opening that one (agents/endpoint.rs); asking the host
+    // here would hold the database's write lock for the whole round trip.
+    if db.is_autocommit() {
+        let _ = crate::acp::channel::session_title(&lifecycle.project_id, &lifecycle.session_id);
+    }
     let transaction = db
         .is_autocommit()
         .then(|| rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate))

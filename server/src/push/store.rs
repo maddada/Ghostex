@@ -13,6 +13,9 @@ use crate::paths::GxserverPaths;
 
 use super::limiter::PhoneBudget;
 use super::registration::{is_expo_push_token, is_printable_id, DEVICE_ID_MAX, MACHINE_ID_MAX};
+use super::sounds::{
+    push_sounds_bytes, read_push_sounds, PushSounds, SOUNDS_FILE_NAME, SOUNDS_TEMP_FILE_NAME,
+};
 
 const STORE_FILE_NAME: &str = "push-registrations.json";
 const STORE_TEMP_FILE_NAME: &str = "push-registrations.json.tmp";
@@ -101,12 +104,15 @@ pub(crate) struct PendingReceipt {
 }
 
 /// Everything the private file holds: the registrations, each phone's send budget, and the
-/// receipts still to read.
+/// receipts still to read; and, from its own file (`push-sounds.json`, see push/sounds.rs), the
+/// sound each phone chose for its pushes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PushStoreData {
     pub(crate) registrations: Vec<PushRegistration>,
     pub(crate) budgets: BTreeMap<String, PhoneBudget>,
     pub(crate) receipts: Vec<PendingReceipt>,
+    /// By computer id; only phones that sent `sounds`.
+    pub(crate) sounds: BTreeMap<String, PushSounds>,
 }
 
 impl PushStoreData {
@@ -204,6 +210,8 @@ pub(crate) struct PushRegistrationStore {
     directory: PathBuf,
     file: PathBuf,
     temp_file: PathBuf,
+    sounds_file: PathBuf,
+    sounds_temp_file: PathBuf,
     _guard: MutexGuard<'static, ()>,
 }
 
@@ -215,6 +223,8 @@ impl PushRegistrationStore {
             directory: paths.auth_dir.clone(),
             file: paths.auth_dir.join(STORE_FILE_NAME),
             temp_file: paths.auth_dir.join(STORE_TEMP_FILE_NAME),
+            sounds_file: paths.auth_dir.join(SOUNDS_FILE_NAME),
+            sounds_temp_file: paths.auth_dir.join(SOUNDS_TEMP_FILE_NAME),
             _guard: guard,
         }
     }
@@ -223,7 +233,10 @@ impl PushRegistrationStore {
         let bytes = match fs::read(&self.file) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(PushStoreData::default())
+                return Ok(PushStoreData {
+                    sounds: read_push_sounds(&self.sounds_file),
+                    ..PushStoreData::default()
+                })
             }
             Err(error) => return Err(PushStoreError::Unreadable(error)),
         };
@@ -242,6 +255,7 @@ impl PushRegistrationStore {
             registrations: store.registrations,
             budgets: store.budgets,
             receipts: store.receipts,
+            sounds: read_push_sounds(&self.sounds_file),
         })
     }
 
@@ -253,16 +267,45 @@ impl PushRegistrationStore {
             receipts: &data.receipts,
         })
         .map_err(|error| PushStoreError::WriteFailed(error.into()))?;
-        let result = self.replace_file(&bytes);
+        self.write_sounds(data)
+            .map_err(PushStoreError::WriteFailed)?;
+        let result = self.replace_file(&self.file, &self.temp_file, &bytes);
         if result.is_err() {
             let _ = fs::remove_file(&self.temp_file);
         }
         result.map_err(PushStoreError::WriteFailed)
     }
 
-    fn replace_file(&self, bytes: &[u8]) -> io::Result<()> {
+    /// Writes the sound choices of the registered phones to their own file, only when they
+    /// changed (the sender writes the store at every push), and removes it when none is left.
+    fn write_sounds(&self, data: &PushStoreData) -> io::Result<()> {
+        let sounds: BTreeMap<String, PushSounds> = data
+            .sounds
+            .iter()
+            .filter(|(machine_id, _)| data.registration(machine_id).is_some())
+            .map(|(machine_id, sounds)| (machine_id.clone(), sounds.clone()))
+            .collect();
+        if sounds == read_push_sounds(&self.sounds_file) {
+            return Ok(());
+        }
+        match push_sounds_bytes(&sounds)? {
+            None => match fs::remove_file(&self.sounds_file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+            Some(bytes) => {
+                let result = self.replace_file(&self.sounds_file, &self.sounds_temp_file, &bytes);
+                if result.is_err() {
+                    let _ = fs::remove_file(&self.sounds_temp_file);
+                }
+                result
+            }
+        }
+    }
+
+    fn replace_file(&self, file: &Path, temp_file: &Path, bytes: &[u8]) -> io::Result<()> {
         create_private_dir(&self.directory)?;
-        match fs::remove_file(&self.temp_file) {
+        match fs::remove_file(temp_file) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
@@ -275,11 +318,11 @@ impl PushRegistrationStore {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
-            let mut file = options.open(&self.temp_file)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
+            let mut handle = options.open(temp_file)?;
+            handle.write_all(bytes)?;
+            handle.sync_all()?;
         }
-        fs::rename(&self.temp_file, &self.file)?;
+        fs::rename(temp_file, file)?;
         sync_directory(&self.directory)
     }
 }

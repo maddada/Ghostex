@@ -39,18 +39,30 @@ impl GhostexGpuiApp {
                 let Some(session_id) = text("sessionId") else {
                     return;
                 };
+                let chat_search_query = text("chatSearchQuery")
+                    .map(|query| query.trim().to_string())
+                    .filter(|query| !query.is_empty());
                 let session = self
                     .gx_store
                     .session_key_for_row(&session_id)
                     .or_else(|| SessionKey::parse_sidebar_session_id(&session_id));
                 if let Some(session) = session {
                     self.close_gpui_quick_access_window(cx);
-                    let preferred = match self.show_terminal {
-                        true => crate::app::model::GpuiPreferredAgentInterface::Terminal,
-                        false => crate::app::model::GpuiPreferredAgentInterface::Chat,
+                    let preferred = if chat_search_query.is_some() {
+                        crate::app::model::GpuiPreferredAgentInterface::Chat
+                    } else if self.show_terminal {
+                        crate::app::model::GpuiPreferredAgentInterface::Terminal
+                    } else {
+                        crate::app::model::GpuiPreferredAgentInterface::Chat
                     };
                     let terminal = self.web_surface_is_terminal(&session, preferred);
-                    self.web_open_session_in_work_area(session, terminal, cx);
+                    self.web_open_session_in_work_area(session.clone(), terminal, cx);
+                    if !terminal
+                        && let Some(query) = chat_search_query
+                        && let Some((_, view)) = self.native_chats.get(&session).cloned()
+                    {
+                        view.update(cx, |view, cx| view.open_search_with_query(&query, cx));
+                    }
                 }
             }
             "focusRecentProject" => {

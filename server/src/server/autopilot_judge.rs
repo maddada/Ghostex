@@ -387,7 +387,20 @@ async fn wake(
                         &record.session_id,
                     )
                     .as_ref()
-                    .and_then(crate::session_chat_notice::parse_notice_reset_duration),
+                    .and_then(|notice| {
+                        let now_utc = chrono::Utc::now();
+                        let transcript_limit_at =
+                            crate::session_chat_notice_progress::usage_limit_error_at(
+                                &record.project_id,
+                                &record.session_id,
+                            );
+                        crate::session_chat_notice::parse_notice_reset_at(
+                            notice,
+                            transcript_limit_at,
+                            now_utc,
+                        )
+                        .map(|reset| reset.at - now_utc)
+                    }),
                     now,
                 );
             let provider_has_room = !noted_limit

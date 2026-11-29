@@ -857,12 +857,13 @@ pub const WINDOW_GLASS_OPTIONS: &[Opt] = &[
     opt("Off", "opaque"),
 ];
 
-/// `windowArt`: the artwork an art theme paints behind the sidebar and the work area
-/// (apps/desktop/assets/themes/art/<value>.webp), or none.
+/// `windowArt` and `windowArtLight`: the artwork painted behind the sidebar and the work area
+/// (`ARTWORKS` in themes.rs, downloaded on demand), or none.
 pub const WINDOW_ART_OPTIONS: &[Opt] = &[
     opt("None", "none"),
     opt("Moonwater", "moonwater"),
-    opt("Polar Night", "polar-night"),
+    opt("Aurora Fjord", "polar-night"),
+    opt("Polar Night", "polar-floe"),
     opt("Glasshouse", "glasshouse"),
     opt("Red Earth", "red-earth"),
     opt("Deep Current", "deep-current"),
@@ -873,26 +874,11 @@ pub const WINDOW_ART_OPTIONS: &[Opt] = &[
     opt("Ember Forge", "ember-forge"),
     opt("Synthwave '84", "synthwave-84"),
     opt("Orchid Dusk", "orchid-dusk"),
-    opt("Catppuccin Mocha", "mocha"),
-    opt("Catppuccin Macchiato", "macchiato"),
-    opt("Catppuccin Frappé", "frappe"),
-    opt("Catppuccin Latte", "latte"),
-    opt("Dracula", "dracula"),
-    opt("Alucard", "alucard"),
-    opt("Solarized Dark", "sol-dark"),
-    opt("Solarized Light", "sol-light"),
-    opt("Tokyo Night", "tn-night"),
-    opt("Tokyo Night Storm", "tn-storm"),
-    opt("Tokyo Night Moon", "tn-moon"),
-    opt("Tokyo Night Day", "tn-day"),
-    opt("Nord", "nord"),
-    opt("Kanagawa Wave", "kg-wave"),
-    opt("Kanagawa Dragon", "kg-dragon"),
-    opt("Kanagawa Lotus", "kg-lotus"),
-    opt("Everforest Dark", "ef-dark"),
-    opt("Everforest Light", "ef-light"),
-    opt("Gruvbox Material Dark", "gm-dark"),
-    opt("Gruvbox Material Light", "gm-light"),
+    opt("Morning Tide", "morning-tide"),
+    opt("Sage Hill", "sage-hill"),
+    opt("Lilac Hour", "lilac-hour"),
+    opt("Rice Paper", "rice-paper"),
+    opt("Hillside Farm", "gm-light"),
     opt("Your image", "yourImage"),
 ];
 

@@ -192,6 +192,8 @@ pub(crate) fn gpui_focused_chat_hotkey_action_id(action_id: &str) -> bool {
             | "toggleChatSummaryMode"
             | "toggleChatComposerMaximized"
             | "toggleChatFilesLinks"
+            | "previousChatPrompt"
+            | "nextChatPrompt"
             | "toggleDictation"
             | "readAloudLastReply"
     )
@@ -329,6 +331,8 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("toggleChatSummaryMode", "ctrl+alt+s"),
     ("toggleChatComposerMaximized", "ctrl+alt+m"),
     ("toggleChatFilesLinks", "ctrl+alt+l"),
+    ("previousChatPrompt", ""),
+    ("nextChatPrompt", ""),
     ("newChatPickProject", "alt+o"),
     ("newChatPickComputer", "alt+m"),
     ("newChatPickWhere", "alt+w"),

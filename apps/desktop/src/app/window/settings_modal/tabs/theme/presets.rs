@@ -1,25 +1,13 @@
-//! The presets of the Themes page's Themes group: twenty theme presets (Catppuccin, Dracula, Solarized,
-//! Tokyo Night, Nord, Kanagawa, Everforest, Gruvbox Material) above the colours. A preset writes
-//! the existing colour settings in one save; it is not a stored choice, so the card that matches
-//! the current settings shows as selected and any later edit simply leaves no card selected. The
-//! row's tile (`theme_tile`) also draws the agent-made looks that lead the row (prompt_gallery.rs).
+//! The Themes page's themes row: Default, the art themes and the agent-made looks
+//! (prompt_gallery.rs) as one sideways row of tiles (`theme_tile`, also drawn by the Artwork strip
+//! and Your themes). A press applies a theme through `/api/theme`.
 //!
-//! CDXC:Theming 2026-11-01 WHY:
-//! A preset sets its own appearance's colour to the custom colour Colourfulness Full paints as the
-//! theme's background, that appearance's terminal palette, Colourfulness Full for both areas, the
-//! terminal background to Follow theme, and the app's appearance to the preset's. The other
-//! appearance takes the family's partner the same way the colour squares pair: a light preset
-//! always brings its dark partner along, a dark preset brings its light partner only while light
-//! mode was not picked on purpose on this page. Chat theme, terminal theme, transparency, the
-//! outline, fonts and text strength stay as they are. The table is `THEME_PRESETS` in
-//! packages/settings-catalog/src/data/theme_presets.rs.
+//! CDXC:Theming 2026-11-28 DECISION: User: "Remove all the 'Presets' themes, no need for those they aren't best." The twenty named presets that followed the looks in this row are gone (packages/settings-catalog/src/data/themes.rs); the row keeps its tiles, scrolling and fades.
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{settings_icon, tooltip_text};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
 use super::ThemeTab;
-use super::colours::{COLOURFULNESS_LAST_POSITION, Rgb, colourfulness_patch};
 use super::controls::{CARD_INSET_X, CARD_INSET_Y};
 use super::controls::{ICON_DARK, ICON_LIGHT};
 use gpui::prelude::FluentBuilder as _;
@@ -29,197 +17,32 @@ use gpui::{
     px,
 };
 use gpui_component::{h_flex, v_flex};
-use serde_json::{Map, Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// One row of `THEME_PRESETS`.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ThemePreset {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) family: String,
-    pub(crate) label: String,
-    pub(crate) dark: bool,
-    pub(crate) partner: Option<String>,
-    pub(crate) tint: String,
-    pub(crate) palette: String,
-    pub(crate) swatch: Vec<String>,
-}
-
-/// The presets in the catalog's order.
-pub(crate) fn theme_presets() -> Vec<ThemePreset> {
-    let text = |entry: &Value, key: &str| {
-        entry
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string()
-    };
-    settings_catalog()
-        .module_value(module::SETTINGS, "THEME_PRESETS")
-        .and_then(Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|entry| ThemePreset {
-                    id: text(entry, "id"),
-                    name: text(entry, "name"),
-                    family: text(entry, "family"),
-                    label: text(entry, "label"),
-                    dark: text(entry, "mode") == "dark",
-                    partner: entry
-                        .get("partner")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    tint: text(entry, "tintColor"),
-                    palette: text(entry, "terminalPalette"),
-                    swatch: entry
-                        .get("swatch")
-                        .and_then(Value::as_array)
-                        .map(|colours| {
-                            colours
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_string)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The settings one appearance's colour, custom tint and terminal palette are saved under.
-fn mode_keys(dark: bool) -> (&'static str, &'static str, &'static str) {
-    if dark {
-        (
-            "darkThemePreset",
-            "customSidebarTitlebarBackgroundTintColor",
-            "terminalGhosttyTheme",
-        )
-    } else {
-        (
-            "lightThemePreset",
-            "customSidebarTitlebarLightBackgroundTintColor",
-            "terminalGhosttyLightTheme",
-        )
-    }
-}
-
-fn appearance_value(dark: bool) -> &'static str {
-    if dark { "dark-2" } else { "plain-light" }
-}
-
-/// Everything one preset writes, in one patch. `partner` is the other appearance's preset when it
-/// follows along (the caller decides; see the module comment), or `None` to leave that
-/// appearance's colour and palette as they are.
-pub(crate) fn theme_preset_patch(
-    preset: &ThemePreset,
-    partner: Option<&ThemePreset>,
-) -> Map<String, Value> {
-    let mut patch = Map::new();
-    patch.insert("sidebarTheme".into(), json!(appearance_value(preset.dark)));
-    for mode in std::iter::once(preset).chain(partner) {
-        let (colour_key, tint_key, palette_key) = mode_keys(mode.dark);
-        patch.insert(colour_key.into(), json!("custom"));
-        patch.insert(tint_key.into(), json!(mode.tint));
-        patch.insert(palette_key.into(), json!(mode.palette));
-    }
-    patch.extend(colourfulness_patch(COLOURFULNESS_LAST_POSITION));
-    patch.insert("terminalBackgroundMode".into(), json!("theme"));
-    patch
-}
-
-/// Whether the current settings still hold everything `preset` always writes: the appearance, its
-/// own appearance's colour, tint and palette, Colourfulness Full with both depths, and the theme
-/// terminal background. The partner's keys are left out, because a preset does not always write
-/// them.
-pub(crate) fn theme_preset_matches(values: &SettingsValues, preset: &ThemePreset) -> bool {
-    let (colour_key, tint_key, palette_key) = mode_keys(preset.dark);
-    values.string("sidebarTheme") == appearance_value(preset.dark)
-        && values.string(colour_key) == "custom"
-        && values
-            .string(tint_key)
-            .trim()
-            .eq_ignore_ascii_case(&preset.tint)
-        && values.string(palette_key) == preset.palette
-        && values.string("terminalBackgroundMode") == "theme"
-        && colourfulness_patch(COLOURFULNESS_LAST_POSITION)
-            .iter()
-            .all(|(key, value)| value.as_f64() == Some(values.f64(key)))
-}
-
-/// The patch picking preset `id` saves, and whether it is a dark preset. `light_picked`: light
-/// mode's colour was picked on purpose on this page, so a dark preset leaves it alone.
-pub(crate) fn theme_preset_choice(
-    id: &str,
-    light_picked: bool,
-) -> Option<(bool, Map<String, Value>)> {
-    let presets = theme_presets();
-    let preset = presets.iter().find(|preset| preset.id == id)?;
-    let partner = preset
-        .partner
-        .as_deref()
-        .and_then(|partner| presets.iter().find(|other| other.id == partner))
-        .filter(|_| !preset.dark || !light_picked);
-    Some((preset.dark, theme_preset_patch(preset, partner)))
-}
-
 impl ThemeTab {
-    /// Applies one preset as a single settings save and records its appearance as picked on
-    /// purpose, the way picking a colour square does.
-    pub(super) fn apply_theme_preset(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some((dark, patch)) = theme_preset_choice(id, self.picked_light) else {
-            return;
-        };
-        if dark {
-            self.picked_dark = true;
-        } else {
-            self.picked_light = true;
-        }
-        self.save_patch(patch, cx);
-    }
-
-    /// The Presets group: the heading, then every preset in one row that scrolls sideways.
+    /// The themes row: every theme in one row that scrolls sideways.
     ///
     /// CDXC:Theming 2026-11-08 DECISION:
     /// User, of the preset panel: "Please make these a scrollable sideways (1 line) list and make each one 1 word max. it's ugly now please make it nicer area. also takes too much space". The presets sit in one row under the heading, about a card and its label tall. (2026-11-08, User: "presets works well but please put them in a card like the ones below have": the row sits in the same section card as Colours and Transparency and scrolls inside it, its cards passing under the card's edges, where the fades sit in the card's fill.) Labels are one word (the family's own word plus the moon or sun where a family is only Dark and Light). A thin hairline separates families, and a small quiet caption names a family above its first card only where no card says it (Catppuccin, Tokyo Night, Kanagawa): a caption over "Solarized" would say it twice. The row scrolls with a sideways swipe, Shift and the wheel, or a finger; a vertical swipe or wheel turn still scrolls the page. Like the chat box's pills (pills_strip.rs), an edge that hides more fades into the card and dims the cards it cuts, so nothing paints a dark band on glass. On open the row brings the picked card into view.
     /// The themes' sideways row, drawn inside the Themes group (CDXC:Settings 2026-11-18 in
-    /// model.rs): the agent-made looks, then the presets, as tiles of one kind.
+    /// model.rs): Default, the art themes and the agent-made looks, as tiles of one kind.
     pub(super) fn presets_strip(
         &mut self,
         p: &SettingsPalette,
         values: &SettingsValues,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let presets = theme_presets();
-        if presets.is_empty() {
-            return None;
-        }
         let row = &self.presets_row;
         let scroll = row.scroll.clone();
         let cut = row.cut.get();
         let (fade_left, fade_right) = row.fades.get();
-        // The scroller's children: the agent-made looks first (prompt_gallery.rs), then the
-        // presets, with a hairline before each family but the first. `slots[i]` is tile i's child
-        // index, for measuring and scrolling to it.
-        let mut items: Vec<AnyElement> = Vec::with_capacity(presets.len() + 16);
-        let mut slots: Vec<usize> = Vec::with_capacity(presets.len() + 8);
-        let mut selected_slot = None;
-        let hairline = hsla(p.hairline);
-        let family_rule = || {
-            div()
-                .flex_shrink_0()
-                .mx(px(FAMILY_GAP / 2.0))
-                .mt(px(CAPTION_HEIGHT + CARD_TOP))
-                .w(px(1.0))
-                .h(px(PREVIEW_HEIGHT))
-                .bg(hairline)
-                .into_any_element()
-        };
+        // The scroller's children, one per theme. `slots[i]` is tile i's child index, for
+        // measuring and scrolling to it.
         let looks = self.look_tiles(p, values, cut, cx);
+        let mut items: Vec<AnyElement> = Vec::with_capacity(looks.len());
+        let mut slots: Vec<usize> = Vec::with_capacity(looks.len());
+        let mut selected_slot = None;
         for (selected, tile) in looks {
             let slot = items.len();
             if selected && selected_slot.is_none() {
@@ -227,39 +50,6 @@ impl ThemeTab {
             }
             slots.push(slot);
             items.push(tile);
-        }
-        let first_preset = slots.len();
-        for (index, preset) in presets.iter().enumerate() {
-            let first_of_family = index == 0 || presets[index - 1].family != preset.family;
-            if first_of_family && !items.is_empty() {
-                items.push(family_rule());
-            }
-            let caption = (first_of_family
-                && !presets
-                    .iter()
-                    .filter(|other| other.family == preset.family)
-                    .any(|other| preset.family.starts_with(other.label.as_str())))
-            .then(|| preset.family.clone());
-            let selected = theme_preset_matches(values, preset);
-            let preview = self
-                .gallery_picture(&preset.id)
-                .map(|picture| super::prompt_gallery::screenshot_preview(picture, false))
-                .into_iter()
-                .collect();
-            let slot = items.len();
-            if selected && selected_slot.is_none() {
-                selected_slot = Some(slot);
-            }
-            slots.push(slot);
-            items.push(preset_card(
-                p,
-                preset,
-                caption,
-                selected,
-                cut & (1 << (first_preset + index)) != 0,
-                preview,
-                cx,
-            ));
         }
         // The settings arrive after the first render, so this waits for a picked card.
         if !self.presets_row.revealed
@@ -550,232 +340,4 @@ pub(super) fn theme_tile(
                 ),
         )
         .into_any_element()
-}
-
-/// One preset's tile: its screenshot (prompt_gallery.rs), its one-word label with a moon or sun.
-/// A press applies it with its palette's theme colours as one theme change (Undo under the row).
-fn preset_card(
-    p: &SettingsPalette,
-    preset: &ThemePreset,
-    caption: Option<String>,
-    selected: bool,
-    cut: bool,
-    preview: Vec<AnyElement>,
-    cx: &mut Context<ThemeTab>,
-) -> AnyElement {
-    let id = preset.id.clone();
-    theme_tile(
-        p,
-        TileSpec {
-            id: SharedString::from(format!("theme-preset-{}", preset.id)),
-            name: preset.name.clone().into(),
-            label: preset.label.clone().into(),
-            dark: preset.dark,
-            caption,
-            selected,
-            cut,
-        },
-        preview,
-        None,
-        move |page, _window, cx| page.apply_gallery_theme(&id, cx),
-        cx,
-    )
-}
-
-/// A `#rrggbb` colour from the catalog.
-fn colour_of(hex: &str) -> Rgb {
-    let channel = |start: usize| {
-        hex.get(start..start + 2)
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-            .map_or(0.0, f64::from)
-    };
-    Rgb([channel(1), channel(3), channel(5)])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::colours::{hex_of, preview_colours, preview_scheme_dark};
-    use super::*;
-
-    /// The work area each preset paints at Full: the preset's subtle-capped theme background.
-    const WORK_AREA: [(&str, &str); 20] = [
-        ("mocha", "#1a1b23"),
-        ("macchiato", "#1a1c25"),
-        ("frappe", "#1c1d24"),
-        ("latte", "#eff1f5"),
-        ("dracula", "#1b1c24"),
-        ("alucard", "#fefbf0"),
-        ("sol-dark", "#141f22"),
-        ("sol-light", "#faf6ec"),
-        ("tn-night", "#191a22"),
-        ("tn-storm", "#191c25"),
-        ("tn-moon", "#1a1c24"),
-        ("tn-day", "#e1e2e7"),
-        ("nord", "#191d25"),
-        ("kg-wave", "#1c1c24"),
-        ("kg-dragon", "#181616"),
-        ("kg-lotus", "#ecebe0"),
-        ("ef-dark", "#161e23"),
-        ("ef-light", "#faf6ec"),
-        ("gm-dark", "#1c1c1c"),
-        ("gm-light", "#f3f1e6"),
-    ];
-
-    fn apply(start: &[(&str, Value)], id: &str, light_picked: bool) -> SettingsValues {
-        let mut map: Map<String, Value> = start
-            .iter()
-            .map(|(key, value)| (key.to_string(), value.clone()))
-            .collect();
-        map.extend(theme_preset_choice(id, light_picked).unwrap().1);
-        SettingsValues::from_map(map)
-    }
-
-    #[test]
-    fn every_preset_previews_its_theme_background() {
-        let presets = theme_presets();
-        assert_eq!(presets.len(), WORK_AREA.len());
-        for (id, background) in WORK_AREA {
-            let preset = presets.iter().find(|preset| preset.id == id).unwrap();
-            let values = SettingsValues::from_map(theme_preset_patch(preset, None));
-            let (sidebar, work, _) = preview_colours(&values, preset.dark);
-            // The sidebar is the picked colour itself, the work area the theme's background.
-            assert_eq!(hex_of(sidebar), preset.tint, "{id}");
-            assert_eq!(hex_of(work), background, "{id}");
-        }
-    }
-
-    #[test]
-    fn a_preset_writes_its_appearance_colours_full_and_the_theme_terminal_background() {
-        let (dark, patch) = theme_preset_choice("mocha", false).unwrap();
-        assert!(dark);
-        let expected = json!({
-            "sidebarTheme": "dark-2",
-            "darkThemePreset": "custom",
-            "customSidebarTitlebarBackgroundTintColor": "#181921",
-            "terminalGhosttyTheme": "Ghostex Catppuccin Mocha",
-            "lightThemePreset": "custom",
-            "customSidebarTitlebarLightBackgroundTintColor": "#eaecf2",
-            "terminalGhosttyLightTheme": "Ghostex Catppuccin Latte",
-            "themeSidebarContrast": -24,
-            "themeWorkAreaContrast": -24,
-            "customSidebarTitlebarBackgroundDarknessPercent": 85,
-            "customSidebarTitlebarLightBackgroundLightnessPercent": 84,
-            "terminalBackgroundMode": "theme",
-        });
-        assert_eq!(Value::Object(patch), expected);
-    }
-
-    #[test]
-    fn the_other_appearance_follows_like_the_colour_squares() {
-        let has_light = |id, light_picked| {
-            theme_preset_choice(id, light_picked)
-                .unwrap()
-                .1
-                .contains_key("lightThemePreset")
-        };
-        let has_dark = |id, light_picked| {
-            theme_preset_choice(id, light_picked)
-                .unwrap()
-                .1
-                .contains_key("darkThemePreset")
-        };
-        // A dark preset brings its light partner until light mode is picked on purpose.
-        assert!(has_light("mocha", false));
-        assert!(!has_light("mocha", true));
-        // A light preset always brings its dark partner.
-        assert!(has_dark("latte", true));
-        assert!(has_dark("latte", false));
-        // Nord has no light partner, so light mode keeps what it had.
-        assert!(!has_light("nord", false));
-        let patch = theme_preset_choice("nord", false).unwrap().1;
-        assert!(!patch.contains_key("terminalGhosttyLightTheme"));
-        assert!(!patch.contains_key("customSidebarTitlebarLightBackgroundTintColor"));
-        // Full and both depths are written either way.
-        assert_eq!(
-            patch["customSidebarTitlebarLightBackgroundLightnessPercent"],
-            json!(84)
-        );
-        assert!(theme_preset_choice("no-such-preset", false).is_none());
-    }
-
-    #[test]
-    fn a_preset_keeps_other_settings_and_shows_as_picked_until_edited() {
-        let start = [
-            ("sessionChatTheme", json!("light")),
-            ("terminalColorScheme", json!("dark")),
-            ("windowGlass", json!("frosted")),
-            ("sessionChatTextStrengthPercent", json!(40)),
-            ("lightThemePreset", json!("slate")),
-        ];
-        let values = apply(&start, "kg-wave", true);
-        for (key, value) in &start[..4] {
-            assert_eq!(&values.map()[*key], value, "{key}");
-        }
-        // Light mode was picked on purpose, so it keeps Slate.
-        assert_eq!(values.string("lightThemePreset"), "slate");
-        let presets = theme_presets();
-        let picked: Vec<&str> = presets
-            .iter()
-            .filter(|preset| theme_preset_matches(&values, preset))
-            .map(|preset| preset.id.as_str())
-            .collect();
-        assert_eq!(picked, ["kg-wave"]);
-        // A hand edit afterwards leaves no card picked.
-        let mut edited = values.map().clone();
-        edited.insert("themeWorkAreaContrast".into(), json!(-20));
-        let edited = SettingsValues::from_map(edited);
-        assert!(
-            !presets
-                .iter()
-                .any(|preset| theme_preset_matches(&edited, preset))
-        );
-    }
-
-    #[test]
-    fn any_change_to_what_a_preset_always_writes_unpicks_it() {
-        let presets = theme_presets();
-        for preset in &presets {
-            let patch = theme_preset_patch(preset, None);
-            assert!(
-                theme_preset_matches(&SettingsValues::from_map(patch.clone()), preset),
-                "{}",
-                preset.id
-            );
-            for key in patch.keys() {
-                let mut edited = patch.clone();
-                let changed = match key.as_str() {
-                    "terminalBackgroundMode" => json!("pure"),
-                    "sidebarTheme" => json!("system"),
-                    "darkThemePreset" | "lightThemePreset" => json!("gray"),
-                    "themeSidebarContrast" | "themeWorkAreaContrast" => json!(-23.5),
-                    "customSidebarTitlebarBackgroundDarknessPercent" => json!(90),
-                    "customSidebarTitlebarLightBackgroundLightnessPercent" => json!(90),
-                    _ => json!("#123456"),
-                };
-                edited.insert(key.clone(), changed);
-                assert!(
-                    !theme_preset_matches(&SettingsValues::from_map(edited), preset),
-                    "{}: {key}",
-                    preset.id
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_colourfulness_preview_follows_the_appearance_a_preset_sets() {
-        // The page opened in dark mode (window dark, Appearance Dark), then Latte was picked.
-        let values = apply(&[("sidebarTheme", json!("dark-2"))], "latte", false);
-        let dark = preview_scheme_dark(&values.string("sidebarTheme"), true);
-        assert!(!dark);
-        let (sidebar, work, _) = preview_colours(&values, dark);
-        assert_eq!(hex_of(sidebar), "#eaecf2");
-        assert_eq!(hex_of(work), "#eff1f5");
-        // And back to a dark preset from a light window.
-        let values = apply(&[("sidebarTheme", json!("plain-light"))], "mocha", true);
-        assert!(preview_scheme_dark(&values.string("sidebarTheme"), false));
-        // System still shows the window's own appearance.
-        assert!(preview_scheme_dark("system", true));
-        assert!(!preview_scheme_dark("system", false));
-    }
 }

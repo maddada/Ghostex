@@ -249,6 +249,11 @@ impl NativeChatView {
                         display_id,
                         titlebar: None,
                         kind: gpui::WindowKind::PopUp,
+                        // Without an owner X11 cannot move the list in place, so it was closed and
+                        // opened again on every step (CDXC:PlatformSupport 2026-11-29 in
+                        // frosted_overlay_window.rs).
+                        #[cfg(target_os = "linux")]
+                        x11_parent: Some(source),
                         focus: false,
                         show: true,
                         is_movable: false,

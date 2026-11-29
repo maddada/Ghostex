@@ -137,6 +137,28 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("toggleChatFilesLinks")), ("kind", J::Str("focusedChatAction"))]),
     },
+    // CDXC:SessionChat 2026-11-28 DECISION:
+    // User (Q134 "No keys by default"): the minimap's previous and next prompt arrows have hotkeys with no key until one is set here (apps/desktop/src/app/native_chat/minimap.rs).
+    HotkeyDefinition {
+        id: "previousChatPrompt",
+        title: "Previous Prompt",
+        description: "Scroll the chat you are in up to the prompt before the one in view, like the arrow above the chat's minimap.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("previousChatPrompt")), ("kind", J::Str("focusedChatAction"))]),
+    },
+    HotkeyDefinition {
+        id: "nextChatPrompt",
+        title: "Next Prompt",
+        description: "Scroll the chat you are in down to the next prompt, like the arrow below the chat's minimap.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("nextChatPrompt")), ("kind", J::Str("focusedChatAction"))]),
+    },
     // CDXC:Worktrees 2026-11-04 DECISION:
     // User (Q1228 "Set 1"): Option+O, Option+M, Option+W and Option+B change the new chat's bar (project, computer, where it runs, and the branch or worktree), the way Option+P opens the model picker. They act only while a new chat's message box has focus and its bar shows; anywhere else the key types as usual. On a Mac they take those Option letters from the message box, which the descriptions say, so a keyboard that types a real letter with one can rebind it.
     // SEE-ALSO: apps/desktop/src/app/native_chat/tray_hotkeys.rs, apps/desktop/src/app/hotkeys.rs (`gpui_chat_owned_hotkey_action_id`).

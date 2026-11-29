@@ -177,6 +177,7 @@ impl NativeChatView {
                 cards_as_rows
                     || (tools[*index]["exchange"] != true
                         && tools[*index]["sentMessage"] != true
+                        && tools[*index]["plan"] != true
                         && !self.has_workflow_card(&tools[*index]))
             })
             .collect();
@@ -713,6 +714,7 @@ impl NativeChatView {
                 cards_as_rows
                     || (tools[*index]["exchange"] != true
                         && tools[*index]["sentMessage"] != true
+                        && tools[*index]["plan"] != true
                         && !self.has_workflow_card(&tools[*index]))
             })
             .collect();
