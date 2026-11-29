@@ -276,7 +276,6 @@ pub(crate) fn theme_role_over_work_area(
 #[cfg(test)]
 mod full_colour_tests {
     use super::*;
-    use crate::app::helpers::gpui_settings_hex_rgb;
     use serde_json::{Map, Value, json};
 
     fn settings(preset: &str, tint: &str, darkness: f64, points: f64) -> Map<String, Value> {
@@ -607,66 +606,5 @@ mod full_colour_tests {
                 sidebar_titlebar_light_background_for_lightness(63.0, 0x336699)
             )
         );
-    }
-
-    /// The subtle-capped theme background each preset's work area paints.
-    const PRESET_WORK_AREA: [(&str, u32); 20] = [
-        ("mocha", 0x1a1b23),
-        ("macchiato", 0x1a1c25),
-        ("frappe", 0x1c1d24),
-        ("latte", 0xeff1f5),
-        ("dracula", 0x1b1c24),
-        ("alucard", 0xfefbf0),
-        ("sol-dark", 0x141f22),
-        ("sol-light", 0xfaf6ec),
-        ("tn-night", 0x191a22),
-        ("tn-storm", 0x191c25),
-        ("tn-moon", 0x1a1c24),
-        ("tn-day", 0xe1e2e7),
-        ("nord", 0x191d25),
-        ("kg-wave", 0x1c1c24),
-        ("kg-dragon", 0x181616),
-        ("kg-lotus", 0xecebe0),
-        ("ef-dark", 0x161e23),
-        ("ef-light", 0xfaf6ec),
-        ("gm-dark", 0x1c1c1c),
-        ("gm-light", 0xf3f1e6),
-    ];
-
-    #[test]
-    fn every_theme_preset_paints_its_theme_background() {
-        use crate::app::window::settings_modal::tabs::theme::presets::{
-            theme_preset_patch, theme_presets,
-        };
-        let presets = theme_presets();
-        assert_eq!(presets.len(), PRESET_WORK_AREA.len());
-        for (id, background) in PRESET_WORK_AREA {
-            let preset = presets.iter().find(|preset| preset.id == id).unwrap();
-            let object = theme_preset_patch(preset, None);
-            let light = !preset.dark;
-            let pick = gpui_settings_hex_rgb(Some(&json!(preset.tint))).unwrap();
-            let sidebar = resolved_custom_sidebar_titlebar_background_for_variant(&object, light);
-            // Full paints the picked colour itself in both areas, and the work area's step
-            // toward white lands on the theme's background.
-            assert_eq!(sidebar, pick, "{id}");
-            assert_eq!(
-                resolved_work_area_chrome_for_variant(&object, light),
-                pick,
-                "{id}"
-            );
-            assert_eq!(
-                work_area_background_for_variant(&object, light),
-                background,
-                "{id}: {:06x}",
-                work_area_background_for_variant(&object, light)
-            );
-            if preset.dark {
-                assert_eq!(
-                    sidebar_titlebar_gradient_stops_toward_full(sidebar, 1.0),
-                    (sidebar, sidebar),
-                    "{id}"
-                );
-            }
-        }
     }
 }

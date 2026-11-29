@@ -81,8 +81,9 @@ static ART_WORK_AREA_PERCENT: AtomicU8 = AtomicU8::new(88);
 struct ReadyArt {
     key: ArtKey,
     image: Arc<RenderImage>,
-    /// The same artwork blurred, grained and at half size, for glass surfaces over it
-    /// (`window_art_frosted`); only ASCII and Dither use it, so a Picture has none.
+    /// The same artwork blurred, grained and at half size, for glass surfaces over it: the
+    /// ASCII and Dither surfaces (`window_art_frosted`) and, over every style, the pieces that
+    /// float inside the window (`window_art_floating_frost`).
     frosted: Option<Arc<RenderImage>>,
 }
 
@@ -248,8 +249,8 @@ fn decode_artwork(
     tone: ArtTone,
     light: bool,
 ) -> Option<DecodedArtwork> {
-    let frost = tone.style != ArtStyle::Picture;
-    let mut rgba = if !frost && blur >= HALF_SIZE_BLUR {
+    let picture = tone.style == ArtStyle::Picture;
+    let mut rgba = if picture && blur >= HALF_SIZE_BLUR {
         let half = image::imageops::resize(
             source,
             (source.width() / 2).max(1),
@@ -261,9 +262,10 @@ fn decode_artwork(
         blur_artwork(source, blur)
     };
     stylise_artwork(&mut rgba, tone, light);
-    // The frosted copy starts from the artwork laid on the work area colour. Only ASCII and Dither
-    // draw it (`window_art_frosted`).
-    let frosted = frost.then(|| {
+    // The frosted copy starts from the artwork laid on the work area colour. ASCII and Dither draw
+    // it behind their glass surfaces (`window_art_frosted`); every style draws it behind the pieces
+    // that float inside the window (`window_art_floating_frost`).
+    let frosted = Some({
         let mut flat = rgba.clone();
         let base = [
             (tone.base >> 16) as u8,
@@ -336,6 +338,33 @@ pub(crate) fn window_art_frosted() -> Option<FrostedArt> {
         image: ready.frosted.clone()?,
         dim: f32::from(choice.dim) / 100.0,
     })
+}
+
+/// The frosted copy of the artwork on screen in any style, Picture included, its dimming and the
+/// colour it dims toward (the same wash `window_art_backdrop` lays over the artwork itself), for
+/// the pieces that float inside the window over it (`floating_glass_backdrop` in
+/// helpers/floating_glass.rs), or `None` without an artwork or while it loads.
+pub(crate) fn window_art_floating_frost() -> Option<(FrostedArt, gpui::Hsla)> {
+    if !window_art_active() {
+        return None;
+    }
+    let choice = (*WINDOW_ART.lock().ok()?)?;
+    let decoded = DECODED.lock().ok()?;
+    let ready = on_screen(&decoded, choice.key())?;
+    let wash = match choice.tone.style {
+        ArtStyle::Picture if choice.light => gpui::white(),
+        ArtStyle::Picture => gpui::black(),
+        ArtStyle::Ascii | ArtStyle::Dither => {
+            crate::app::helpers::workspace_background_color().opacity(1.0)
+        }
+    };
+    Some((
+        FrostedArt {
+            image: ready.frosted.clone()?,
+            dim: f32::from(choice.dim) / 100.0,
+        },
+        wash,
+    ))
 }
 
 /// A dark, blurred glass backdrop for a surface over the artwork, rounded by `radius`: the frosted

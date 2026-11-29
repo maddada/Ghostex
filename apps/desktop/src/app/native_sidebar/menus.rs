@@ -1170,6 +1170,22 @@ impl GhostexGpuiApp {
             } else {
                 background
             };
+            // Inside the window over an art theme the panel shows the blurred artwork under its
+            // colour (helpers/floating_glass.rs).
+            let backdrop = (!frosted)
+                .then(|| {
+                    crate::app::helpers::floating_glass_backdrop(
+                        gpui::Corners::all(px(8.0 * scale)),
+                        surface,
+                        light,
+                    )
+                })
+                .flatten();
+            let surface = if backdrop.is_some() {
+                gpui::transparent_black()
+            } else {
+                surface
+            };
             let search_height = panel
                 .search
                 .as_ref()
@@ -1770,11 +1786,13 @@ impl GhostexGpuiApp {
                                     }
                                 })
                                 .occlude()
+                                .relative()
                                 .rounded(px(8.0 * scale))
                                 .border_1()
                                 .border_color(titlebar_popup_menu_border_color())
                                 .bg(surface)
                                 .overflow_hidden()
+                                .children(backdrop)
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                                 .child(
@@ -1810,7 +1828,7 @@ impl GhostexGpuiApp {
                                         .child(scrollbar),
                                 ),
                         ),
-                        None => layer.child(content).child(scrollbar),
+                        None => layer.children(backdrop).child(content).child(scrollbar),
                     }),
             );
         }

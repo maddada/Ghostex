@@ -1,6 +1,6 @@
-//! The looks of the Themes page's Themes group and the way to ask an agent for one: Default, the six
-//! art themes and the six agent-made looks (`theme_gallery` in
-//! packages/settings-catalog/src/data/theme_gallery.rs) lead the themes row as tiles of the presets' own kind (`theme_tile` in presets.rs): a press applies
+//! The looks of the Themes page's Themes group and the way to ask an agent for one: Default, the
+//! art themes (dark, then light) and the agent-made looks (`theme_gallery` in
+//! packages/settings-catalog/src/data/theme_gallery.rs) make up the themes row (`theme_tile` in presets.rs): a press applies
 //! one, and its hover button, Make it your own, opens a Help chat with its prompt as the draft.
 //! Under the row, the applied look's line (Undo, Change them) and Describe a look, whose Ask an
 //! agent opens a Help chat with a starter prompt as its draft.
@@ -60,6 +60,7 @@ fn has_codex_account(state: &Value) -> bool {
 /// The captions over the first art theme and the first agent-made look in the themes row.
 const ART_CAPTION: &str = "Art";
 const LOOKS_CAPTION: &str = "Agent-made";
+const LIGHT_CAPTION: &str = "Light";
 const THEME_ENDPOINT: &str = "/api/theme";
 /// `/api/theme` waits up to 15s for the app to save, then 3s for the file to show it.
 const THEME_TIMEOUT: Duration = Duration::from_secs(20);
@@ -72,40 +73,41 @@ pub(crate) struct GalleryTheme {
     pub(crate) prompt: String,
     /// The word under its tile, when it is not the name's first word.
     pub(crate) label: Option<String>,
-    /// `default`, `art`, `look` or `preset`.
+    /// `default`, `art` or `look`.
     pub(crate) kind: String,
     /// An art theme: its own artwork is its first background.
     pub(crate) art: bool,
     pub(crate) dark: bool,
     pub(crate) changes: Map<String, Value>,
-    /// A preset's other appearance, added when it follows (presets.rs).
-    pub(crate) partner_changes: Map<String, Value>,
     /// The backgrounds it offers (art, live, transparent, solid) and the one it starts with.
     pub(crate) backgrounds: Vec<String>,
     pub(crate) default_background: Option<String>,
     pub(crate) background_changes: Map<String, Value>,
-    pub(crate) partner_background_changes: Map<String, Value>,
 }
 
 impl GalleryTheme {
-    /// What `background` changes, with the partner's when `partner` follows.
-    pub(crate) fn background_patch(&self, background: &str, partner: bool) -> Map<String, Value> {
-        let mut changes = Map::new();
-        let mut add = |from: &Map<String, Value>| {
-            if let Some(from) = from.get(background).and_then(Value::as_object) {
-                changes.extend(from.clone());
-            }
-        };
-        add(&self.background_changes);
-        if partner {
-            add(&self.partner_background_changes);
+    /// What `background` changes.
+    pub(crate) fn background_patch(&self, background: &str) -> Map<String, Value> {
+        self.background_changes
+            .get(background)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Everything applying it with the background it starts with changes. A light theme's own
+    /// changes switch the app to Light; a dark theme leaves that to the caller.
+    pub(crate) fn apply_changes(&self) -> Map<String, Value> {
+        let mut changes = self.changes.clone();
+        if let Some(background) = &self.default_background {
+            changes.extend(self.background_patch(background));
         }
         changes
     }
 }
 
-/// The row's themes in the catalog's order: Default, the art themes, the agent-made looks, the
-/// presets.
+/// The row's themes in the catalog's order: Default, the art themes (dark, then light), then the
+/// agent-made looks.
 pub(crate) fn gallery_themes() -> Vec<GalleryTheme> {
     let text = |entry: &Value, key: &str| {
         entry
@@ -139,7 +141,6 @@ pub(crate) fn gallery_themes() -> Vec<GalleryTheme> {
                     art: entry.get("art").and_then(Value::as_bool) == Some(true),
                     dark: text(entry, "mode") != "light",
                     changes: object(entry, "changes"),
-                    partner_changes: object(entry, "partnerChanges"),
                     backgrounds: entry
                         .get("backgrounds")
                         .and_then(Value::as_array)
@@ -155,7 +156,6 @@ pub(crate) fn gallery_themes() -> Vec<GalleryTheme> {
                         .and_then(Value::as_str)
                         .map(str::to_string),
                     background_changes: object(entry, "backgroundChanges"),
-                    partner_background_changes: object(entry, "partnerBackgroundChanges"),
                 })
                 .collect()
         })
@@ -194,9 +194,7 @@ pub(crate) fn preview_bytes(id: &str) -> Option<&'static [u8]> {
     let table = bundled_table!("theme-previews";
         "default", "moonwater", "glasshouse", "red-earth", "deep-current", "night-garden",
         "nocturne-canyon", "firefly-forest", "ember-forge", "synthwave-84", "polar-night",
-        "inkstone", "orchid-dusk", "mocha", "macchiato", "frappe", "latte", "dracula", "alucard",
-        "sol-dark", "sol-light", "tn-night", "tn-storm", "tn-moon", "tn-day", "nord", "kg-wave",
-        "kg-dragon", "kg-lotus", "ef-dark", "ef-light", "gm-dark", "gm-light",
+        "inkstone", "orchid-dusk", "morning-tide", "sage-hill", "lilac-hour", "rice-paper",
     );
     table(id)
 }
@@ -206,10 +204,8 @@ pub(crate) fn preview_bytes(id: &str) -> Option<&'static [u8]> {
 pub(crate) fn artwork_thumbnail_bytes(id: &str) -> Option<&'static [u8]> {
     let table = bundled_table!("theme-art";
         "moonwater", "glasshouse", "red-earth", "deep-current", "night-garden", "nocturne-canyon",
-        "inkstone", "firefly-forest", "ember-forge", "synthwave-84", "polar-night", "orchid-dusk",
-        "mocha", "macchiato", "frappe", "latte", "dracula", "alucard", "sol-dark", "sol-light",
-        "tn-night", "tn-storm", "tn-moon", "tn-day", "nord", "kg-wave", "kg-dragon", "kg-lotus",
-        "ef-dark", "ef-light", "gm-dark", "gm-light",
+        "inkstone", "firefly-forest", "ember-forge", "synthwave-84", "polar-night", "polar-floe",
+        "orchid-dusk", "morning-tide", "sage-hill", "lilac-hour", "rice-paper", "gm-light",
     );
     table(id)
 }
@@ -248,9 +244,7 @@ fn short_reason(message: &str) -> String {
 
 /// The theme whose colours are the ones set now (every theme colour it sets, "default" meaning
 /// none saved), with how many it sets and whether Your messages is one. Of the themes that match,
-/// the one most of whose other settings still hold wins (Default and Inkstone share colours). The
-/// presets are left to `theme_preset_matches` (presets.rs), which also knows presets applied before
-/// they set colours.
+/// the one most of whose other settings still hold wins (Default and Inkstone share colours).
 pub(crate) fn applied_theme<'a>(
     themes: &'a [GalleryTheme],
     values: &SettingsValues,
@@ -266,7 +260,7 @@ pub(crate) fn applied_theme<'a>(
         (None, _) => false,
     };
     let mut best: Option<(usize, (&GalleryTheme, usize, bool))> = None;
-    for theme in themes.iter().filter(|theme| theme.kind != "preset") {
+    for theme in themes {
         let mut colours = 0;
         let mut mine = false;
         let mut others = 0;
@@ -416,30 +410,18 @@ impl ThemeTab {
         store.update(cx, |store, cx| store.close(cx));
     }
 
-    /// Applies theme `id` as one theme change, with the background it starts with (a preset's is
-    /// the one showing now). A dark theme that is not a preset switches an app showing light mode
-    /// to Dark; a preset sets its own appearance and brings its partner along the way presets.rs
-    /// says.
+    /// Applies theme `id` as one theme change, with the background it starts with. A dark theme
+    /// switches an app showing light mode to Dark; a light theme switches it to Light (its own
+    /// changes) and counts as light mode's colour picked on purpose.
     pub(super) fn apply_gallery_theme(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(theme) = gallery_themes().into_iter().find(|theme| theme.id == id) else {
             return;
         };
         // No theme names a font (CDXC:Theming 2026-11-21 in theme_gallery.rs): the user's fonts stay.
-        let mut changes = theme.changes.clone();
+        let mut changes = theme.apply_changes();
         let values = self.store.read(cx).values();
-        let partner = theme.kind == "preset" && (!theme.dark || !self.picked_light);
-        if partner {
-            changes.extend(theme.partner_changes.clone());
-        }
-        if let Some(background) = &theme.default_background {
-            changes.extend(theme.background_patch(background, partner));
-        }
-        if theme.kind == "preset" {
-            if theme.dark {
-                self.picked_dark = true;
-            } else {
-                self.picked_light = true;
-            }
+        if !theme.dark {
+            self.picked_light = true;
         } else if !preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark) {
             changes.insert("sidebarTheme".into(), json!("dark-2"));
         }
@@ -546,26 +528,26 @@ impl ThemeTab {
         cut: u64,
         cx: &mut Context<Self>,
     ) -> Vec<(bool, AnyElement)> {
-        let themes: Vec<GalleryTheme> = gallery_themes()
-            .into_iter()
-            .filter(|theme| theme.kind != "preset")
-            .collect();
+        let themes: Vec<GalleryTheme> = gallery_themes();
         let applied = applied_theme(&themes, values).map(|(theme, _, _)| theme.id.clone());
         themes
             .iter()
             .enumerate()
             .map(|(index, theme)| {
                 let selected = applied.as_deref() == Some(theme.id.as_str());
-                // Default leads the row on its own; the art themes and the agent-made looks each
-                // get a caption over their first tile.
+                // Default leads the row on its own; the art themes, the light ones and the
+                // agent-made looks each get a caption over their first tile.
                 let previous = index.checked_sub(1).map(|previous| &themes[previous]);
                 let first_of_kind = theme.id != ghostex_settings_catalog::DEFAULT_LOOK_ID
                     && previous.is_none_or(|previous| {
                         previous.art != theme.art
+                            || previous.dark != theme.dark
                             || previous.id == ghostex_settings_catalog::DEFAULT_LOOK_ID
                     });
                 let caption = first_of_kind.then(|| {
-                    if theme.art {
+                    if !theme.dark {
+                        LIGHT_CAPTION
+                    } else if theme.art {
                         ART_CAPTION
                     } else {
                         LOOKS_CAPTION
@@ -630,7 +612,7 @@ impl ThemeTab {
                             .to_string()
                     })
                     .into(),
-                dark: true,
+                dark: theme.dark,
                 caption,
                 selected,
                 cut,
