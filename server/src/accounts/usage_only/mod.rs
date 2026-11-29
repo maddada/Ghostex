@@ -14,7 +14,6 @@ mod retire;
 mod signin;
 mod store;
 
-pub(crate) use antigravity::note_chat as note_antigravity_chat;
 pub(crate) use antigravity::run_status_line_hook as run_antigravity_status_line_hook;
 pub(crate) use antigravity::STATUS_LINE_COMMAND as ANTIGRAVITY_STATUS_LINE_COMMAND;
 pub(crate) use retire::retire_usage_accounts;
@@ -147,6 +146,23 @@ fn reading(id: &str) -> Option<Cached> {
         .cloned()
 }
 
+/// Keeps `reading` as the account's fresh reading, read just now by its sign-in.
+fn keep_reading(id: &str, reading: Reading) {
+    let cached = Cached {
+        status: "ready",
+        usage: reading.usage,
+        plan: reading.plan,
+        details: reading.details,
+        error: None,
+        updated_at: Some(chrono::Utc::now().to_rfc3339()),
+        fetched_at: Instant::now(),
+    };
+    readings()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_string(), cached);
+}
+
 fn forget_reading(id: &str) {
     readings()
         .lock()
@@ -169,11 +185,26 @@ fn fresh_for(provider: UsageProvider) -> Duration {
     }
 }
 
-/// Whether an account may be read again right now even when asked (Refresh): agy at most once a
-/// minute.
-fn may_read_again(provider: UsageProvider, cached: &Cached) -> bool {
-    provider != UsageProvider::Antigravity
-        || cached.fetched_at.elapsed() >= antigravity::AT_MOST_EVERY
+/// The flag `/api/agentAccounts` sets on every request (server/src/server/accounts_http.rs): true
+/// when one of the user's own devices asked, false for an agent's token. Whatever a client sends
+/// under this key is overwritten there.
+pub(crate) const USER_ASKED: &str = "gxUserAsked";
+
+/// Whether an account may be read again right now when asked (Refresh): agy at most once a
+/// minute when the user asked, and on its normal 15 or 60 minutes when an agent did.
+///
+/// CDXC:AgentProviders 2026-11-29 DECISION:
+/// The Arch PM, for the user, on Fable's security review (item 7): reads started by agents (`ghostex accounts --refresh`, `readUsageNow` from an agent's token) keep the normal freshness for Antigravity; only the user's own Refresh reads at once. Frequent automated agy starts are what Google may flag.
+fn may_read_again(provider: UsageProvider, cached: &Cached, user_asked: bool) -> bool {
+    if provider != UsageProvider::Antigravity {
+        return true;
+    }
+    let floor = if user_asked {
+        antigravity::AT_MOST_EVERY
+    } else {
+        fresh_for(provider)
+    };
+    cached.fetched_at.elapsed() >= floor
 }
 
 /// Reads one account's usage, saves renewed tokens and keeps the result.
@@ -256,7 +287,12 @@ pub(crate) enum Wait {
 }
 
 /// The rows for `usageAccounts`. `sidebar_only` keeps the accounts shown in the sidebar.
-pub(crate) fn rows(paths: &GxserverPaths, sidebar_only: bool, wait: Wait) -> Vec<Value> {
+pub(crate) fn rows(
+    paths: &GxserverPaths,
+    sidebar_only: bool,
+    wait: Wait,
+    user_asked: bool,
+) -> Vec<Value> {
     let accounts = {
         let _lock = store::lock();
         store::read(paths).unwrap_or_default()
@@ -264,6 +300,9 @@ pub(crate) fn rows(paths: &GxserverPaths, sidebar_only: bool, wait: Wait) -> Vec
     let accounts: Vec<_> = accounts
         .into_iter()
         .filter(|account| !retire::is_retired(account.provider))
+        .filter(|account| {
+            account.provider != UsageProvider::Antigravity || antigravity::supported_here()
+        })
         .collect();
     let active: Vec<_> = accounts
         .iter()
@@ -275,7 +314,10 @@ pub(crate) fn rows(paths: &GxserverPaths, sidebar_only: bool, wait: Wait) -> Vec
     for account in active {
         match reading(&account.id) {
             None if wait != Wait::Never => now.push(account),
-            Some(cached) if wait == Wait::Always && may_read_again(account.provider, &cached) => {
+            Some(cached)
+                if wait == Wait::Always
+                    && may_read_again(account.provider, &cached, user_asked) =>
+            {
                 now.push(account)
             }
             Some(cached) if cached.fetched_at.elapsed() < fresh_for(account.provider) => {}
@@ -377,6 +419,13 @@ pub(crate) fn handle(
         )?;
         return Ok(Handled::Answer(json!({ "usageSignIn": job })));
     }
+    // Only an Antigravity entry that exists may be switched: any other id (a Cursor or Claude one,
+    // or one that was never saved) is refused here instead of reaching another handler.
+    if matches!(operation, "switchAntigravityAccount" | "signInAntigravity") {
+        let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+        antigravity::switch_account(paths, id, operation == "switchAntigravityAccount")?;
+        return Ok(Handled::Answer(json!({ "ok": true })));
+    }
     let Some(id) = params
         .get("id")
         .and_then(Value::as_str)
@@ -423,8 +472,9 @@ pub(crate) fn handle(
             let Some(account) = account else {
                 return Err(DomainStateError::not_found("Account not found."));
             };
-            let again =
-                reading(&account.id).is_none_or(|cached| may_read_again(account.provider, &cached));
+            let user_asked = params.get(USER_ASKED).and_then(Value::as_bool) == Some(true);
+            let again = reading(&account.id)
+                .is_none_or(|cached| may_read_again(account.provider, &cached, user_asked));
             if again && !account.user_disabled && !retire::is_retired(account.provider) {
                 refresh(paths, &account);
             }
@@ -435,17 +485,20 @@ pub(crate) fn handle(
                 "message": message,
             })));
         }
-        "switchAntigravityAccount" => {
-            antigravity::switch_account(paths, id).map_err(DomainStateError::bad_request)?;
-            Ok(true)
-        }
         "remove" => {
             let _lock = store::lock();
             let mut accounts = store::read(paths).map_err(io_error)?;
             let before = accounts.len();
+            let antigravity = accounts
+                .iter()
+                .any(|account| account.id == id && account.provider == UsageProvider::Antigravity);
             accounts.retain(|account| account.id != id);
             store::write(paths, &accounts).map_err(io_error)?;
             forget_reading(id);
+            // Fable's review, item 10: the folder its reads used goes with the entry.
+            if antigravity {
+                antigravity::forget_folder(paths);
+            }
             Ok(accounts.len() != before)
         }
         _ => {

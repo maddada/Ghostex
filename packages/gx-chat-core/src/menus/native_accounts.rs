@@ -456,6 +456,9 @@ pub fn native_account_panel(
         .unwrap_or_default()
         .iter()
         .filter(|account| !account.user_disabled)
+        // Only providers Ghostex reads: a retired one an older computer still sends (Gemini) is
+        // left out.
+        .filter(|account| !usage_provider_label(account.provider.as_deref()).is_empty())
         .map(|account| PanelOtherUsage {
             identity: identity(account),
             id: account.id.clone(),

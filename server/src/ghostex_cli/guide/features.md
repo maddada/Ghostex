@@ -3844,17 +3844,19 @@ switches a session on them. Cursor signs in in the browser; Copilot
 shows a code to type on GitHub's page. They show their plan's use
 of the billing month, labelled Mo (with Cursor's Auto and API split and extra
 usage spend, and Copilot's chat and premium requests, on the account's page).
-**Antigravity** (Add account > Antigravity) shows the 5-hour and weekly limits of
-the Antigravity CLI (`agy` 1.5.8 or newer) signed in on this computer, for Gemini
-and for Claude and GPT. Ghostex never signs in to Google or reads a token for it:
-now and then it starts agy in the background, with none of your MCP servers, and
-keeps the numbers agy shows its own status line. It reads every 15 minutes while
-you use Antigravity chats and hourly otherwise, and Refresh in the usage popup
-reads again at once (at most once a minute). Its ⋯ menu has **Switch Google
+**Antigravity** (Add account > Antigravity, on Mac and Linux; not on Windows
+yet) shows the 5-hour and weekly limits of the Antigravity CLI (`agy` 1.5.8 or
+newer) signed in on this computer, for Gemini and for Claude and GPT. Ghostex
+never signs in to Google or reads a token for it: about once an hour, while the
+meter shows, it starts agy in the background with none of your MCP servers,
+plugins or skills, and keeps the numbers agy shows its own status line. Refresh
+in the usage popup or on the phone reads again at once (at most once a minute);
+an agent's refresh waits for the hourly read. Its ⋯ menu has **Switch Google
 account**: agy signs out and opens its Google sign-in in your browser, so you
-can use another account; Antigravity chats use the new one too, and the entry
-checks every minute for the next ten minutes so it shows the new account soon
-after you finish. The phone's Usage page lists the entry too. Ghostex never
+can use another account; Antigravity chats use the new one too. A signed-out
+entry shows **Sign in**, which only opens the sign-in. After either, the entry
+checks every minute for ten minutes so it shows the account soon after you
+finish. The phone's Usage page lists the entry too. Ghostex never
 switches accounts by itself. Updating removed a saved Gemini account (with its
 sign-in; the bell said so once). Their usage shows in
 the sidebar, on the account's page, and under Other usage in a chat's Accounts &

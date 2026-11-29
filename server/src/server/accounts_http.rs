@@ -8,11 +8,29 @@ const HUB_ONLY_YOU: &str = "Only the user can manage CLIProxyAPI hubs and their 
 
 const ACCOUNTS_ONLY_YOU: &str = "Only the user can change accounts, sign in, or manage account helpers: in Settings > Accounts, on their phone, or from a terminal outside Ghostex.";
 
+const SWITCH_ONLY_HERE: &str = "Only the user can switch the Google account the Antigravity CLI uses, in Settings > Accounts on the computer it runs on.";
+
+/// The operations that run this computer's Antigravity CLI sign-in: Switch Google account (agy
+/// signs out first) and the signed-out card's Sign in (agy's sign-in only).
+const ANTIGRAVITY_SIGN_IN_OPS: [&str; 2] = ["switchAntigravityAccount", "signInAntigravity"];
+
+/// The security log's title for an Antigravity sign-in operation.
+fn antigravity_summary(operation: &str) -> &'static str {
+    if operation == "switchAntigravityAccount" {
+        "Switch the Antigravity CLI's Google account"
+    } else {
+        "Sign in the Antigravity CLI"
+    }
+}
+
 /// Operations on `/api/agentAccounts` restricted to the user's own devices (owner session,
 /// paired phone, or the token file from a terminal outside a Ghostex session).
 fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
     if operation == "redeemReset" {
         return Some(("Use a limit reset", REDEEM_ONLY_YOU));
+    }
+    if ANTIGRAVITY_SIGN_IN_OPS.contains(&operation) {
+        return Some((antigravity_summary(operation), SWITCH_ONLY_HERE));
     }
     if operation.starts_with("hub") {
         return Some(("Manage a CLIProxyAPI hub", HUB_ONLY_YOU));
@@ -36,6 +54,16 @@ fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
         return Some(("Manage Ghostex accounts", ACCOUNTS_ONLY_YOU));
     }
     None
+}
+
+/// One of the user's own devices: the desktop app, a paired phone, or the token file from a
+/// terminal outside a Ghostex session. The token file from a Ghostex session pane is an agent that
+/// dropped its session token (`env -u GHOSTEX_SESSION_TOKEN …`, Fable's re-check), as
+/// autopilot_http.rs `is_user` reads it.
+fn caller_is_user(caller: &crate::security::Principal) -> bool {
+    caller.is_owner_device()
+        && !(matches!(caller, crate::security::Principal::LocalAgent)
+            && crate::audit::token_file_names_session())
 }
 
 /// Safe, non-secret target identifier for security-log entries (never includes keys or inputs).
@@ -62,12 +90,11 @@ pub(crate) fn refuse_non_user_account_op(
     params: &Map<String, Value>,
 ) -> Option<DomainStateError> {
     let (summary, message) = user_only_gate(operation)?;
-    // The token file from a Ghostex session pane is an agent that dropped its session token
-    // (`env -u GHOSTEX_SESSION_TOKEN …`, Fable's re-check), as autopilot_http.rs `is_user` reads it.
-    let user = caller.is_owner_device()
-        && !(matches!(caller, crate::security::Principal::LocalAgent)
-            && crate::audit::token_file_names_session());
-    if user {
+    let user = caller_is_user(caller);
+    // CDXC:AgentProviders 2026-11-29 WHY:
+    // Fable's security review of the Antigravity usage reader (must-fix 1): Switch Google account signs agy out and opens its sign-in in a browser on this computer, so like `/api/agentSignIn` it is never reachable from another device. A paired phone (`Device`) or another computer is refused; only the desktop app's owner session and the token file from a terminal outside Ghostex may run it, and every run goes to the security log.
+    let here = !matches!(caller, crate::security::Principal::Device { .. });
+    if user && (!ANTIGRAVITY_SIGN_IN_OPS.contains(&operation) || here) {
         return None;
     }
     crate::audit::record(
@@ -90,19 +117,49 @@ pub(crate) async fn handle_accounts_http(
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
-    let params = match read_domain_rpc_params(body) {
+    let mut params = match read_domain_rpc_params(body) {
         Ok(p) => p,
         Err(e) => return domain_error_response(endpoint_path, request_id, e),
     };
-    if let Some(operation) = params.get("operation").and_then(Value::as_str) {
-        if let Some(error) = refuse_non_user_account_op(caller, operation, &params) {
-            return domain_error_response(endpoint_path, request_id, error);
-        }
+    // Whether the user asked (their Refresh reads Antigravity at once) or an agent did (its normal
+    // freshness): set here for every request, over anything the client sent under the same key.
+    params.insert(
+        crate::accounts::usage_only::USER_ASKED.to_string(),
+        Value::Bool(caller_is_user(caller)),
+    );
+    let operation = params
+        .get("operation")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if let Some(error) = refuse_non_user_account_op(caller, operation, &params) {
+        return domain_error_response(endpoint_path, request_id, error);
     }
+    let switch = ANTIGRAVITY_SIGN_IN_OPS
+        .contains(&operation)
+        .then(|| (operation.to_string(), audit_target(&params)));
     let owned = state.clone();
-    match tokio::task::spawn_blocking(move || crate::accounts::endpoint::dispatch(&owned, &params))
-        .await
-    {
+    let answer =
+        tokio::task::spawn_blocking(move || crate::accounts::endpoint::dispatch(&owned, &params))
+            .await;
+    // Every Antigravity sign-in the gate let through goes to the security log with how it ended.
+    if let Some((operation, target)) = switch {
+        let outcome = match &answer {
+            Ok(Ok(_)) => crate::audit::Outcome::Done,
+            Ok(Err(error)) => crate::audit::Outcome::Failed(error.message.clone()),
+            Err(error) => crate::audit::Outcome::Failed(error.to_string()),
+        };
+        crate::audit::record(
+            crate::audit::Action::new(
+                format!("accounts.{operation}"),
+                antigravity_summary(&operation),
+            )
+            .target(target),
+            crate::audit::Actor::current(),
+            outcome,
+            None,
+        );
+    }
+    match answer {
         Ok(Ok(result)) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,

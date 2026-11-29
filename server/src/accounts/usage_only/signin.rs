@@ -130,7 +130,12 @@ pub(crate) fn start(
             UsageProvider::Antigravity => super::antigravity::sign_in(&paths, &progress),
             UsageProvider::Gemini => Err(Failure::Unavailable(super::retire::RETIRED.to_string())),
         }
-        .and_then(|signed_in| save(&paths, provider, account_id, signed_in));
+        .and_then(|signed_in| save(&paths, provider, account_id, signed_in))
+        .inspect(|id| {
+            if provider == UsageProvider::Antigravity {
+                super::antigravity::keep_first_reading(id);
+            }
+        });
         progress.change(|view| match result {
             Ok(id) => {
                 view["status"] = json!("complete");

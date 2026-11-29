@@ -53,22 +53,32 @@ fn job_active(job: &Value) -> bool {
 }
 
 impl AccountsTab {
-    /// The Antigravity entry's Switch Google account (and its signed-out card's Sign in): agy signs
-    /// out and opens its own Google sign-in in the browser (gxserver's `switchAntigravityAccount`).
-    pub(crate) fn switch_antigravity_account(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// The Antigravity entry's sign-in, in agy's own browser sign-in. `switch` is Switch Google
+    /// account, which signs agy out first (gxserver's `switchAntigravityAccount`); the signed-out
+    /// card's Sign in only starts the sign-in (`signInAntigravity`).
+    pub(crate) fn sign_in_antigravity(&mut self, id: &str, switch: bool, cx: &mut Context<Self>) {
         let store = self.store.clone();
+        let operation = if switch {
+            "switchAntigravityAccount"
+        } else {
+            "signInAntigravity"
+        };
         self.account_request(
-            json!({ "operation": "switchAntigravityAccount", "id": id }),
+            json!({ "operation": operation, "id": id }),
             Some(Box::new(move |ok, cx| {
                 if ok {
-                    store.update(cx, |store, cx| {
-                        store.toast(
-                            "info",
+                    let (title, body) = if switch {
+                        (
                             "Antigravity signed out",
                             "Sign in with the Google account you want in the browser that opened. Antigravity chats use it too.",
-                            cx,
                         )
-                    });
+                    } else {
+                        (
+                            "Sign in to Antigravity",
+                            "Finish signing in with Google in the browser that opened.",
+                        )
+                    };
+                    store.update(cx, |store, cx| store.toast("info", title, body, cx));
                 }
             })),
             cx,
@@ -632,7 +642,7 @@ impl AccountsTab {
             let switch_id = id.clone();
             menu.push(
                 MenuRow::action("Switch Google account", move |page, cx| {
-                    page.switch_antigravity_account(&switch_id, cx)
+                    page.sign_in_antigravity(&switch_id, true, cx)
                 })
                 .detail(
                     "Sign out of Antigravity, then sign in with another account in your browser.",
@@ -790,7 +800,7 @@ impl AccountsTab {
                         None,
                         move |page: &mut Self, _window, cx| {
                             if again_provider == "antigravity" {
-                                page.switch_antigravity_account(&again_id, cx)
+                                page.sign_in_antigravity(&again_id, false, cx)
                             } else {
                                 page.start_usage_sign_in(
                                     &again_provider,

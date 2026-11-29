@@ -16,7 +16,8 @@ with no usage reading says so, noUsageReading in --json, and may be at its limit
 per window with reset times, available limit resets with their expiry times, which account new
 sessions use (default), and its running and sleeping sessions, with a count of stopped ones (--all
 lists those too). The same reading Settings > Accounts shows; --refresh reads usage again instead
-of using a reading up to two minutes old.
+of using a reading up to two minutes old. Antigravity is read about once an hour; --refresh from
+an agent's session doesn't read it sooner (only the user's own Refresh does).
 
 `accounts status` prints one line per account with its 5h/7d window reset times, any available
 limit resets and when each expires (local time), and whether an agent may switch a thread to it.

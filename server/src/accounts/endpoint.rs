@@ -795,7 +795,7 @@ pub(crate) fn dispatch(
             params.get("allSessions").and_then(Value::as_bool) == Some(true),
         )?;
     }
-    // The Cursor, Gemini and Copilot accounts, which only show usage (accounts/usage_only/).
+    // The Antigravity, Cursor and Copilot accounts, which only show usage (accounts/usage_only/).
     // CDXC:Coordinators 2026-11-22 DECISION:
     // User: "coordinators must never burn all the user's usage and get stuck" after every Claude
     // account hit its weekly limit while Antigravity sat at 0% used. `roster` (`ghostex accounts`,
@@ -808,10 +808,15 @@ pub(crate) fn dispatch(
             ("roster", _) if !cached_roster => super::usage_only::Wait::FirstRead,
             _ => super::usage_only::Wait::Never,
         };
+        let user_asked = params
+            .get(super::usage_only::USER_ASKED)
+            .and_then(Value::as_bool)
+            == Some(true);
         value["usageAccounts"] = json!(super::usage_only::rows(
             &state.paths,
             operation == "titlebar",
-            wait
+            wait,
+            user_asked
         ));
         // CLIProxyAPI hubs and the accounts each pools (accounts/hub/), only while its extension is
         // on (the key is left out while it is off): Settings lists them and the New Thread picker

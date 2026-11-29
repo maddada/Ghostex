@@ -4,11 +4,11 @@
 //! sign-in, as itself, and Ghostex only keeps the numbers it prints to its status line.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
-//! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come every 15 minutes while an Antigravity chat ran in the last two hours and hourly otherwise, only while something shows the meter; Refresh reads at once, at most once a minute.
+//! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux and macOS only for now (`supported_here`).
 //!
 //! CDXC:AgentProviders 2026-11-29 WHY:
-//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/` holds an empty `mcp_config.json` (no plugins, hooks or skills either), while `.gemini/antigravity-cli` links to the user's real one so agy finds its settings and sign-in; the system keychain sign-in does not depend on the home folder. The user's agy settings are never edited.
-//! SEE-ALSO: server/src/accounts/usage_only/retire.rs (the 2026-11-27 rule this replaced), server/src/cli.rs (`antigravity-usage-status-line`), server/src/acp/host.rs (`note_antigravity_chat`).
+//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. `--cli_dir_name` alone does not help: agy's help calls it "Subdirectory under app_data_dir for CLI settings and logs", while the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever it names. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds no plugins, hooks, skills or rules, with `--cli_dir_name ghostex-usage` for its own settings and logs, in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS), not in its folders; a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
+//! SEE-ALSO: server/src/accounts/usage_only/retire.rs (the 2026-11-27 rule this replaced), server/src/cli.rs (`antigravity-usage-status-line`), server/src/server/accounts_http.rs (who may switch or refresh).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -22,18 +22,16 @@ use serde_json::{json, Value};
 use super::http::{self, Failure};
 use super::signin::{Progress, SignedIn};
 use super::store::{Credential, UsageAccount};
-use super::Reading;
+use super::{Reading, UsageProvider};
 use crate::accounts::model::UsageWindow;
 use crate::agent_model_pickers::Hidden;
+use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 
 /// The least time between two reads, even for Refresh.
 pub(super) const AT_MOST_EVERY: Duration = Duration::from_secs(60);
-/// How long a reading is kept while an Antigravity chat ran in the last [`RECENT_CHAT`].
-const BUSY_EVERY: Duration = Duration::from_secs(15 * 60);
-/// How long a reading is kept otherwise.
-const QUIET_EVERY: Duration = Duration::from_secs(60 * 60);
-const RECENT_CHAT: Duration = Duration::from_secs(2 * 60 * 60);
+/// How long a reading is kept before agy is started again.
+const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long after Switch Google account reads come every minute, so the entry shows the new
 /// account soon after the browser sign-in ends.
 const AFTER_SWITCH: Duration = Duration::from_secs(10 * 60);
@@ -54,9 +52,20 @@ const SIGNED_OUT: &str =
     "The Antigravity CLI on this computer is signed out. Sign in to Antigravity, then try again.";
 const NO_USAGE: &str = "The Antigravity CLI didn't report its usage. Ghostex tries again later.";
 const NO_FOLDER: &str = "Ghostex couldn't prepare the folder it reads Antigravity usage in.";
+const NOT_ON_WINDOWS: &str =
+    "Antigravity usage isn't available on Windows yet. Use it on a Mac or Linux computer.";
+/// agy's folder for this read's own settings and logs (`--cli_dir_name`, "Subdirectory under
+/// app_data_dir for CLI settings and logs"), so it never writes into the user's `antigravity-cli`.
+const CLI_DIR_NAME: &str = "ghostex-usage";
 
-/// When an Antigravity chat last sent a message, in seconds since the epoch (0: never).
-static LAST_CHAT: AtomicU64 = AtomicU64::new(0);
+/// Whether this computer reads Antigravity usage at all.
+///
+/// CDXC:AgentProviders 2026-11-29 WHY:
+/// Not on native Windows for 12.6.0 (the Arch PM, for the user, on Fable's security review item 5): the read is unverified there and no Windows computer was available to try it. What is untried: agy starting with a changed home folder (`HOME` without `USERPROFILE`, so agy may still use the real profile's MCP servers and skills), the status line command's quoting under cmd.exe, and agy's Credential Manager sign-in from a hidden terminal. The entry is hidden, and Add account and Switch Google account refuse, until a Windows run proves those.
+pub(crate) fn supported_here() -> bool {
+    !cfg!(windows)
+}
+
 /// When Switch Google account last ran, in seconds since the epoch (0: never).
 static SWITCHED: AtomicU64 = AtomicU64::new(0);
 /// One hidden agy per computer at a time.
@@ -68,11 +77,6 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// An Antigravity chat sent a message: reads come every 15 minutes for the next two hours.
-pub(crate) fn note_chat() {
-    LAST_CHAT.store(now_secs(), Ordering::Relaxed);
-}
-
 /// Whether `at` (seconds since the epoch, 0 for never) lies within `span` of now.
 fn within(at: u64, span: Duration) -> bool {
     at > 0 && now_secs().saturating_sub(at) < span.as_secs()
@@ -82,17 +86,22 @@ fn within(at: u64, span: Duration) -> bool {
 pub(super) fn fresh_for() -> Duration {
     if within(SWITCHED.load(Ordering::Relaxed), AFTER_SWITCH) {
         AT_MOST_EVERY
-    } else if within(LAST_CHAT.load(Ordering::Relaxed), RECENT_CHAT) {
-        BUSY_EVERY
     } else {
-        QUIET_EVERY
+        EVERY
     }
 }
 
+/// What the sign-in read, kept for the entry it saves so adding it starts agy once.
+static FIRST_READ: Mutex<Option<Value>> = Mutex::new(None);
+
 /// Adding Antigravity in Settings > Accounts: no browser and no token, only a first read from agy.
 pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<SignedIn, Failure> {
+    if !supported_here() {
+        return Err(Failure::Unavailable(NOT_ON_WINDOWS.into()));
+    }
     progress.saving();
     let status = read_status(paths)?;
+    *FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(status.clone());
     let email = status["email"].as_str().unwrap_or_default().to_string();
     Ok(SignedIn {
         identity: IDENTITY.into(),
@@ -100,6 +109,14 @@ pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<Sign
         email,
         credential: Credential::default(),
     })
+}
+
+/// The saved entry's first reading is the one its sign-in made (Fable's review, item 9: adding it
+/// started agy twice).
+pub(super) fn keep_first_reading(id: &str) {
+    if let Some(status) = FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        super::keep_reading(id, map(&status));
+    }
 }
 
 pub(crate) fn read(
@@ -124,15 +141,39 @@ pub(crate) fn read(
 /// signed in with, through agy's own sign-out and sign-in, only when the user asks. No side-by-side
 /// sign-ins, no private agy folders per account, no undocumented switches, and never an automatic
 /// switch (Google's FAQ says automating account rotation is not supported on consumer plans).
-pub(crate) fn switch_account(paths: &GxserverPaths, id: &str) -> Result<(), String> {
+///
+/// `sign_out` is false for the signed-out card's Sign in, which only starts agy's sign-in (Fable's
+/// review, must-fix 3: only Switch Google account signs agy out).
+pub(crate) fn switch_account(
+    paths: &GxserverPaths,
+    id: &str,
+    sign_out: bool,
+) -> Result<(), DomainStateError> {
+    let saved = {
+        let _lock = super::store::lock();
+        super::store::read(paths).unwrap_or_default()
+    };
+    let known = saved
+        .iter()
+        .any(|account| account.id == id && account.provider == UsageProvider::Antigravity);
+    if !known {
+        return Err(DomainStateError::bad_request(
+            "There is no Antigravity entry with that id in Settings > Accounts.",
+        ));
+    }
+    if !supported_here() {
+        return Err(DomainStateError::bad_request(NOT_ON_WINDOWS));
+    }
     let home = crate::resume_lookup::home_dir();
     let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
-        .ok_or_else(|| NOT_INSTALLED.to_string())?;
-    acp_logout(&program, &home)?;
+        .ok_or_else(|| DomainStateError::bad_request(NOT_INSTALLED))?;
+    if sign_out {
+        acp_logout(&program, &home).map_err(DomainStateError::bad_request)?;
+    }
     SWITCHED.store(now_secs(), Ordering::Relaxed);
     super::forget_reading(id);
     let _ = super::store::update(paths, id, |saved| saved.email.clear());
-    crate::agent_sign_in::start_antigravity_sign_in(&home)
+    crate::agent_sign_in::start_antigravity_sign_in(&home).map_err(DomainStateError::bad_request)
 }
 
 /// Runs `agy acp` as Native chats do and asks it to sign out.
@@ -190,6 +231,9 @@ fn acp_logout(program: &str, home: &Path) -> Result<(), String> {
 
 /// What agy handed its status line once it knew its quota, or why there is none.
 fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
+    if !supported_here() {
+        return Err(Failure::Unavailable(NOT_ON_WINDOWS.into()));
+    }
     let _one = ONE_AGY.lock().unwrap_or_else(|e| e.into_inner());
     let home = crate::resume_lookup::home_dir();
     let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
@@ -200,16 +244,15 @@ fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
     {
         return Err(Failure::Unavailable(message));
     }
-    let folder =
-        Folder::prepare(paths, &home).ok_or_else(|| Failure::Unavailable(NO_FOLDER.into()))?;
+    let folder = Folder::prepare(paths).ok_or_else(|| Failure::Unavailable(NO_FOLDER.into()))?;
     let _ = std::fs::remove_file(&folder.status);
     let mut command = CommandBuilder::new(program);
     command.arg("--settings");
     command.arg(&folder.settings);
+    command.arg("--cli_dir_name");
+    command.arg(CLI_DIR_NAME);
     command.cwd(&folder.work);
     command.env("HOME", &folder.home);
-    #[cfg(windows)]
-    command.env("USERPROFILE", &folder.home);
     command.env(
         "PATH",
         crate::agent_hooks::probing::normalize_gxserver_process_path(
@@ -220,9 +263,22 @@ fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
     command.env("NO_COLOR", "1");
     let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
     command.env(key, value);
-    // The plan's own sign-in, never an API key gxserver was started with (which has no quota).
-    for key in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
+    // The plan's own sign-in, never an API key gxserver was started with (which has no quota), and
+    // agy's own folders, never ones a variable points elsewhere (the user's real ones).
+    for key in [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "ANTIGRAVITY_GEMINI_DIR",
+        "ANTIGRAVITY_APP_DATA_DIR",
+        "ANTIGRAVITY_CONFIG_REL_DIR",
+    ] {
         command.env_remove(key);
+    }
+    // Nothing of Ghostex's own (its server, session or token variables) reaches agy.
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GHOSTEX_") {
+            command.env_remove(key);
+        }
     }
     let agy =
         Hidden::spawn_command(command).ok_or_else(|| Failure::Unavailable(NOT_INSTALLED.into()))?;
@@ -272,24 +328,23 @@ struct Folder {
 }
 
 impl Folder {
-    fn prepare(paths: &GxserverPaths, real_home: &Path) -> Option<Self> {
-        let root = paths.app_cache_dir.join(FOLDER);
+    fn prepare(paths: &GxserverPaths) -> Option<Self> {
+        let root = folder_root(paths);
         let home = root.join("home");
         let work = root.join("work");
         let config = home.join(".gemini").join("config");
         std::fs::create_dir_all(&config).ok()?;
         std::fs::create_dir_all(&work).ok()?;
-        // No MCP servers, plugins, hooks or skills: only an empty server list.
+        // No MCP servers: only an empty server list. The home has no plugins, hooks, skills or
+        // rules either, since nothing else is ever written into it.
         std::fs::write(config.join("mcp_config.json"), "{\"mcpServers\":{}}\n").ok()?;
-        let cli = home.join(".gemini").join("antigravity-cli");
-        let real_cli = real_home.join(".gemini").join("antigravity-cli");
-        if real_cli.is_dir() && std::fs::read_link(&cli).ok().as_deref() != Some(real_cli.as_path())
-        {
-            if std::fs::symlink_metadata(&cli).is_ok() {
-                remove_link_or_folder(&cli).ok()?;
-            }
-            link_folder(&real_cli, &cli).ok()?;
+        // An earlier build linked the user's real agy folder in here; drop the link (never what it
+        // points at), so nothing agy writes can reach the real folder.
+        let old_link = home.join(".gemini").join("antigravity-cli");
+        if std::fs::symlink_metadata(&old_link).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            let _ = std::fs::remove_file(&old_link).or_else(|_| std::fs::remove_dir(&old_link));
         }
+        make_repository_root(&work).ok()?;
         let status = root.join("status.json");
         let exe = std::env::current_exe().ok()?;
         let settings = root.join("settings.json");
@@ -311,6 +366,34 @@ impl Folder {
     }
 }
 
+/// `<gxserver cache>/antigravity-usage/`, everything the hidden read uses.
+fn folder_root(paths: &GxserverPaths) -> PathBuf {
+    paths.app_cache_dir.join(FOLDER)
+}
+
+/// Makes `work` a repository root of its own (`.git` with a `HEAD`), so agy's walk up to the
+/// repository root stops there and never loads a `.agents` folder above it (the home folder's,
+/// or a repository's the cache folder sits in).
+fn make_repository_root(work: &Path) -> std::io::Result<()> {
+    let git = work.join(".git");
+    for folder in ["objects", "refs/heads"] {
+        std::fs::create_dir_all(git.join(folder))?;
+    }
+    let head = git.join("HEAD");
+    if !head.is_file() {
+        std::fs::write(head, "ref: refs/heads/main\n")?;
+    }
+    Ok(())
+}
+
+/// Removing the Antigravity entry removes the folder its reads used.
+pub(crate) fn forget_folder(paths: &GxserverPaths) {
+    let root = folder_root(paths);
+    if std::fs::symlink_metadata(&root).is_ok_and(|meta| meta.is_dir()) {
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
 /// The status line command: gxserver itself, which keeps the payload in `status`.
 fn status_line_command(exe: &Path, status: &Path) -> String {
     #[cfg(windows)]
@@ -329,28 +412,6 @@ fn status_line_command(exe: &Path, status: &Path) -> String {
             quote(&exe.to_string_lossy()),
             quote(&status.to_string_lossy())
         )
-    }
-}
-
-#[cfg(unix)]
-fn link_folder(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-#[cfg(windows)]
-fn link_folder(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(target, link)
-}
-
-/// Removes a stale link (never what it points at) or a folder agy made before the link existed.
-fn remove_link_or_folder(path: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
-        std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
-    } else if meta.is_dir() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
     }
 }
 
