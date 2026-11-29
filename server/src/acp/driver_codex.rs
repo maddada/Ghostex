@@ -1090,9 +1090,16 @@ fn spawn_and_init_codex(
 ) -> Result<CodexProcess, String> {
     // Ghostex's profiles get new names for every start of the app-server (driver_codex_keep_default.rs).
     let profile_suffix = keep_default::fresh_profile_suffix();
-    let mut child = super::child_lifetime::end_with_host(&mut Command::new(&cfg.prog))
+    let mut command = Command::new(&cfg.prog);
+    command
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
-        .envs(cfg.acp_envs.iter().cloned())
+        .envs(cfg.acp_envs.iter().cloned());
+    // CDXC:AgentSandbox 2026-11-30 WHY:
+    // Security review of PR #896, finding 1: Codex resolves a profile's `":tmpdir"` entry from the `TMPDIR` it runs with, each time it builds a command's sandbox. A `TMPDIR` inside the home folder is a path the chat's own commands can rename or re-link, and one that then led into a denied folder opened it (measured, codex-cli 0.172.0; inside `/tmp` it stayed closed). On Linux a chat on a deny profile therefore starts Codex without `TMPDIR`: the entry names nothing, temporary files go to `/tmp`, and Codex reports `excludeTmpdirEnvVar` true on every shape of the full-access profile, so the reply check compares that flag strictly (`check_thread_reply`).
+    if cfg!(target_os = "linux") && !cfg.profile_defs.is_empty() {
+        command.env_remove("TMPDIR");
+    }
+    let mut child = super::child_lifetime::end_with_host(&mut command)
         .args(&cfg.argv)
         .args(cfg.profile_flags(&profile_suffix))
         .current_dir(&cfg.cwd)
@@ -1448,10 +1455,6 @@ fn spawn_and_init_codex(
             &thread_res,
             chat_root.as_deref().map(std::path::Path::new),
             crate::accounts::launch::home().ok().as_deref(),
-            // The app-server runs with gxserver's own `TMPDIR`.
-            std::env::var_os("TMPDIR")
-                .map(std::path::PathBuf::from)
-                .as_deref(),
         ) {
             keep_default::ThreadReplyCheck::AsAsked => {}
             keep_default::ThreadReplyCheck::NotChecked(why) => {
