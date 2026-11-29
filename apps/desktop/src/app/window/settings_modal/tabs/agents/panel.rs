@@ -503,7 +503,9 @@ impl AgentsTab {
                 children.push(panel_child(session_mode_row));
                 // Antigravity's private profile, on the computers gxserver runs it on (Linux:
                 // server/src/acp/antigravity_profile.rs `supported_here`).
-                if family == "antigravity" && cfg!(target_os = "linux") {
+                // It applies to Native chats only, so it shows only while Session mode is Native.
+                if family == "antigravity" && current_mode == "non-cli" && cfg!(target_os = "linux")
+                {
                     for row in self.antigravity_profile_rows(p, cx) {
                         children.push(panel_child(row));
                     }

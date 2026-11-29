@@ -11,7 +11,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::AgentsTab;
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div};
+use gpui::{AnyElement, Context, IntoElement as _, div};
 use serde_json::{Value, json};
 use std::rc::Rc;
 use std::time::Duration;
@@ -52,7 +52,11 @@ impl AgentsTab {
             self,
             p,
             PRIVATE_PROFILE,
-            RowSpec::new("Private profile").description(DESCRIPTION),
+            // It applies to Native chats only, so it sits under Session mode as its dependent row
+            // (the caller shows it only while Session mode is Native).
+            RowSpec::new("Private profile")
+                .description(DESCRIPTION)
+                .dependent(),
             on,
             cx,
         )];
@@ -74,24 +78,41 @@ impl AgentsTab {
             .and_then(Value::as_str);
         let signing_in = flag("signingIn") == Some(true);
         let signed_in = flag("signedIn");
-        let state = if let Some(error) = account.error.as_deref() {
-            error.to_string()
+        // Rows draw no text under their name (CDXC:Settings 2026-09-09), so the state is the short
+        // muted word after the row's name and the full sentence is behind the info icon.
+        let (short, state) = if let Some(error) = account.error.as_deref() {
+            ("Didn't work", error.to_string())
         } else if let Some(update) = needs_update {
-            update.to_string()
+            ("Needs an update", update.to_string())
         } else if signing_in {
-            "Finish signing in to Google in your browser.".to_string()
+            (
+                "Signing in\u{2026}",
+                "Finish signing in to Google in your browser.".to_string(),
+            )
         } else if flag("signInFailed") == Some(true) {
-            "The sign-in didn't finish. Try again.".to_string()
+            (
+                "Sign-in didn't finish",
+                "The sign-in didn't finish. Try again.".to_string(),
+            )
         } else {
             match signed_in {
-                Some(true) => "Signed in.".to_string(),
-                Some(false) => "Not signed in. Sign in before you start a chat.".to_string(),
-                None if status.is_none() => "Checking\u{2026}".to_string(),
-                None => "Ghostex couldn't check this profile's sign-in.".to_string(),
+                Some(true) => ("Signed in", "Signed in.".to_string()),
+                Some(false) => (
+                    "Not signed in",
+                    "Not signed in. Sign in before you start a chat.".to_string(),
+                ),
+                None if status.is_none() => ("Checking\u{2026}", "Checking\u{2026}".to_string()),
+                None => (
+                    "Couldn't check",
+                    "Ghostex couldn't check this profile's sign-in.".to_string(),
+                ),
             }
         };
         let spec = RowSpec::new("Profile account")
-            .description(state)
+            .readout(short)
+            .description(format!(
+                "{state} This is the Google account Native Antigravity uses in its private profile, separate from the one your own Antigravity is signed in with."
+            ))
             .dependent();
         let call = |operation: &'static str| -> PageAction<Self> {
             Rc::new(move |page: &mut Self, _window, cx| page.ask_antigravity_profile(operation, cx))
