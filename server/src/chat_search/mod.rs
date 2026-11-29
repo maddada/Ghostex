@@ -146,6 +146,7 @@ pub(crate) fn search(
         text,
         project_id,
         limit,
+        outside_chats: crate::agent_data_access::outside_chats_allowed(&state.paths),
     };
     let results = match reader(state).lock() {
         Ok(slot) => slot
@@ -193,6 +194,7 @@ pub(crate) fn matches_for_sessions_list(
             .filter(|value| !value.is_empty())
             .map(str::to_string),
         limit: query::MAX_LIMIT,
+        outside_chats: crate::agent_data_access::outside_chats_allowed(&state.paths),
     };
     let Ok(slot) = reader(state).lock() else {
         return Vec::new();

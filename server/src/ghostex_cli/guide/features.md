@@ -3778,6 +3778,23 @@ start of the pill strip above the chat box (it shortens to Draft, or just its
 icon, when the chat box is narrow). Click (or tap) it to preview the draft, then
 choose Use draft to load it into your input, or Dismiss to keep what you have.
 
+**What Ghostex reads** is the first section of Settings > Accounts (and of
+Accounts on the phone). **Your Claude and Codex sign-ins** says in plain words
+what Ghostex reads for them: the sign-in files Claude Code and Codex keep, the
+copies Claude Swap and Codex Swap save and, on a Mac, their Keychain items. It
+uses them to show usage and limits, claim free limit resets, open Claude cloud
+sessions and let voice use your ChatGPT sign-in. Ghostex only reads them, never
+renews or changes them, and never copies them to your other computers. Got it
+folds the explanation to one line (Show opens it again); one OK counts on all
+your computers and the phone, and nothing changes before it. **Read chats from
+outside Ghostex** (on by default) lets Search by Prompt, Import Sessions
+(Quick Access > Sessions > External), session search and the Last 30 days chart
+also read the chats you had with your agents outside Ghostex. Turned off, they
+read only chats started in Ghostex, and chats imported earlier are hidden. Both
+apply to all your computers, even with Settings > Sync off. Settings:
+`agentSignInsOk`, `readChatsOutsideGhostex` (only you can change them, not an
+agent).
+
 Settings > Accounts saves Claude and Codex logins, and shows the usage of
 Cursor and Copilot accounts. The left side has one **Add account**
 button over each provider's accounts, each with a usage bar (or "Sign in

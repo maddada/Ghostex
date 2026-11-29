@@ -144,8 +144,12 @@ pub(crate) fn dispatch(
     } else {
         true
     };
-    let usage_history = (operation == "titlebar" && titlebar_has_accounts)
-        .then(|| state.accounts.history.snapshot());
+    let usage_history = (operation == "titlebar" && titlebar_has_accounts).then(|| {
+        state
+            .accounts
+            .history
+            .snapshot(crate::agent_data_access::session_scope(&state.paths))
+    });
     // CDXC:AgentProviders 2026-09-07 WHY:
     // A manual switch already has a selected saved login and validates its identity locally in launch::command. Polling both providers' usage first could delay the restart by an unrelated network timeout.
     // CDXC:AgentProviders 2026-09-09 WHY:
@@ -819,7 +823,10 @@ pub(crate) fn dispatch(
         }
     }
     if usage_history.is_some() {
-        value["usageHistory"] = state.accounts.history.snapshot();
+        value["usageHistory"] = state
+            .accounts
+            .history
+            .snapshot(crate::agent_data_access::session_scope(&state.paths));
         value["accountCounts"] = json!({
             "claude": registry.accounts.iter().filter(|a| a.provider == Provider::Claude).count(),
             "codex": registry.accounts.iter().filter(|a| a.provider == Provider::Codex).count(),

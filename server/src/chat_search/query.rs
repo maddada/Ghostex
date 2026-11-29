@@ -30,6 +30,9 @@ pub(super) struct Query {
     pub text: String,
     pub project_id: Option<String>,
     pub limit: usize,
+    /// Read chats from outside Ghostex is on: conversations imported from outside Ghostex may be
+    /// results (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
+    pub outside_chats: bool,
 }
 
 /// The words a query looks for, lowercased, apostrophes as iPhone keyboards type them folded.
@@ -244,7 +247,8 @@ fn shown_session(
     let mut lookup = domain
         .prepare_cached(
             "SELECT title, lifecycleState, agentId, updatedAt FROM sessions
-             WHERE projectId = ?1 AND sessionId = ?2",
+             WHERE projectId = ?1 AND sessionId = ?2
+               AND (?3 OR json_type(runtimeSettingsJson, '$.externalSession') IS NOT 'true')",
         )
         .ok()?;
     for (project_id, session_id) in candidates {
@@ -256,14 +260,17 @@ fn shown_session(
             continue;
         }
         let found = lookup
-            .query_row([&project_id, &session_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            })
+            .query_row(
+                rusqlite::params![&project_id, &session_id, query.outside_chats],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
             .optional()
             .ok()
             .flatten();

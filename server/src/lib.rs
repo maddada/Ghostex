@@ -1,6 +1,7 @@
 pub(crate) mod accounts;
 pub mod acp;
 pub(crate) mod agent_cli;
+pub(crate) mod agent_data_access;
 pub mod agent_folder_trust;
 pub mod agent_hooks;
 pub mod agent_message_deliveries;

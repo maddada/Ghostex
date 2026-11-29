@@ -4,8 +4,21 @@ pub(crate) fn page() -> Page {
     Page {
         id: "accounts",
         title: "Accounts",
-        sections: vec![accounts()],
+        sections: vec![agent_reads(), accounts()],
     }
+}
+
+/// "What Ghostex reads", the first section of the Accounts page (CDXC:AgentDataAccess 2026-11-29
+/// in server/src/agent_data_access.rs).
+pub(crate) fn agent_reads() -> Section {
+    section(
+        "agentReads",
+        "What Ghostex reads",
+        vec![
+            row("agentSignInsOk", "Your Claude and Codex sign-ins", "What Ghostex reads for Claude and Codex: their sign-in files, the copies Claude Swap and Codex Swap save and, on a Mac, the Keychain items they keep. Used for usage and limits, free limit resets, Claude cloud sessions and ChatGPT voice. Ghostex only reads them, never renews or changes them, and never copies them to your other computers."),
+            row("readChatsOutsideGhostex", "Read chats from outside Ghostex", "Search by Prompt, Import Sessions, session search and the Last 30 days chart also read the chats you had with your agents outside Ghostex. Off: they only read chats started in Ghostex. Applies to all your computers."),
+        ],
+    )
 }
 
 pub(crate) fn accounts() -> Section {
