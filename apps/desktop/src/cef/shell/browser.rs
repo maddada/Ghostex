@@ -604,6 +604,10 @@ impl CefBrowser {
     /// after (`app/element/page_cover.rs`; the picture standing in for it is GPUI's). Unlike
     /// `set_visible(false)` the page is neither blurred nor counted as hidden: it stays the page
     /// on screen, only out of the way.
+    pub fn is_covered(&self) -> bool {
+        self.covered.get()
+    }
+
     pub fn set_covered(&self, covered: bool) {
         if self.covered.get() == covered {
             return;

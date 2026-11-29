@@ -3,11 +3,11 @@
 //! for one, and drawn by GPUI in the page's place until the cover goes.
 //!
 //! CDXC:CefRuntime 2026-11-29 WHY:
-//! Pictures are taken ahead of time, because an overlay opening must not wait for a capture: a few hundred milliseconds after the page first shows, every few seconds while it stays on screen and uncovered, and at most once a second while the pointer moves over the window outside the page (it usually leaves the page to open a menu). Each is the page's own view at its own scale (DevTools `Page.captureScreenshot`), decoded off the main thread. The page goes off screen only after the frame with the picture and the cover is on screen, and the picture stays under the page for a moment after it comes back, so neither edge shows an empty area. Live content (video, animation) stands still under a cover; the user chose this knowing (Q229).
+//! Pictures are taken ahead of time, because an overlay opening must not wait for a capture: a few hundred milliseconds after the page first shows, every few seconds while it stays on screen and uncovered, and at most once a second while the pointer moves over the window outside the page (it usually leaves the page to open a menu). Each is the page's own view at its own scale (DevTools `Page.captureScreenshot`), decoded off the main thread. The page goes off screen only after the frame with the picture and the cover is on screen, and the picture stays under the page for a moment after it comes back, so neither edge shows an empty area. Live content (video, animation) stands still under a cover; the user chose this knowing (Q229). A picture is drawn only when its size and scale still match the page's (within a pixel); otherwise the page's own background shows under the cover, never a squeezed picture. Hiding a view drops the keyboard on every system, so a page that had it when a cover came gets it back when the cover goes, unless GPUI focused something else meanwhile.
 use super::CefSurface;
 use crate::app::element::page_cover;
 use crate::cef::CefBrowser;
-use gpui::{App, AppContext as _, Bounds, Context, Pixels, RenderImage, Task, Window, px, size};
+use gpui::{App, AppContext as _, Bounds, Context, FocusHandle, Pixels, RenderImage, Task, Window};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,6 +37,9 @@ pub(crate) struct PagePicture {
     /// A cover overlapped the page on its last paint.
     covered: bool,
     uncovered_at: Option<Instant>,
+    /// The page had the keyboard when a cover came: what GPUI had focused then, so the page gets
+    /// the keyboard back when the cover goes unless something else took it meanwhile.
+    focus_restore: Option<Option<FocusHandle>>,
     refresh: Option<Task<()>>,
 }
 
@@ -52,6 +55,7 @@ impl PagePicture {
             self.retired.push(image);
         }
         self.taken_at = None;
+        self.focus_restore = None;
     }
 
     fn due(&self, every: Duration) -> bool {
@@ -131,6 +135,32 @@ fn decode(data: &str) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
 }
 
+/// Once the frame that shows the page again is drawn, gives it the keyboard back, unless GPUI
+/// focused something else while it was covered (a dialog's field the menu opened, a field the
+/// user clicked): GPUI focus is then neither what it was when the cover came, nor gone (the
+/// cover's own focus closed with it), nor the page's.
+fn give_focus_back(
+    surface: &gpui::Entity<CefSurface>,
+    browser: &Rc<CefBrowser>,
+    focused_at_cover: Option<FocusHandle>,
+    window: &Window,
+) {
+    let surface = surface.downgrade();
+    let browser = browser.clone();
+    window.on_next_frame(move |window, cx| {
+        let Ok(page) = surface.read_with(cx, |surface, _| surface.focus_handle.clone()) else {
+            return;
+        };
+        let focused = window.focused(cx);
+        let unchanged =
+            focused.is_none() || focused == focused_at_cover || focused.as_ref() == Some(&page);
+        if unchanged && browser.is_shown() && !browser.is_covered() {
+            page.focus(window, cx);
+            browser.focus();
+        }
+    });
+}
+
 /// The page's paint: hides it behind its picture while a cover overlaps it, brings it back after,
 /// and keeps the picture fresh while the pointer moves over the window outside it.
 pub(super) fn paint_page_picture(
@@ -153,6 +183,9 @@ pub(super) fn paint_page_picture(
         state.covered = covered;
         if covered {
             state.uncovered_at = None;
+            // Hiding a view drops the keyboard on every system (AppKit moves the first responder,
+            // X11 reverts the focus of an unmapped window, Win32 of a hidden one).
+            state.focus_restore = browser.owns_native_focus().then(|| window.focused(cx));
             // Off screen once this frame (the picture and the cover) is on screen.
             let browser = browser.clone();
             let picture = picture.clone();
@@ -164,6 +197,9 @@ pub(super) fn paint_page_picture(
         } else {
             browser.set_covered(false);
             state.uncovered_at = Some(Instant::now());
+            if let Some(focused_at_cover) = state.focus_restore.take() {
+                give_focus_back(surface, browser, focused_at_cover, window);
+            }
         }
     }
     let holding = state
@@ -174,26 +210,32 @@ pub(super) fn paint_page_picture(
     } else {
         state.uncovered_at = None;
     }
-    if (state.covered || holding)
-        && let Some(image) = state.image.clone()
-    {
-        let scale = window.scale_factor();
+    // A picture taken at another size or scale (before a resize, on another screen) would show
+    // the page squeezed or shifted: under a cover the page's own background shows instead, and
+    // an uncovered page is pictured again.
+    let scale = window.scale_factor();
+    let fitting = state.image.clone().filter(|image| {
         let natural = image.size(0);
-        let image_bounds = Bounds::new(
-            bounds.origin,
-            size(
-                px(natural.width.0 as f32 / scale),
-                px(natural.height.0 as f32 / scale),
-            ),
-        );
+        (natural.width.0 as f32 / scale - bounds.size.width.as_f32()).abs() <= 1.0
+            && (natural.height.0 as f32 / scale - bounds.size.height.as_f32()).abs() <= 1.0
+    });
+    let picture_out_of_date = state.image.is_some() && fitting.is_none() && !state.covered;
+    if (state.covered || holding)
+        && let Some(image) = fitting
+    {
         state.on_atlas = true;
         let corners =
             crate::app::element::work_area_frame_corner_radii(bounds, window).unwrap_or_default();
         window
-            .paint_image(bounds, image_bounds, corners, image, 0, false)
+            .paint_image(bounds, bounds, corners, image, 0, false)
             .ok();
     }
     drop(state);
+    if picture_out_of_date {
+        surface.update(cx, |surface, cx| {
+            surface.take_picture_if_due(Duration::ZERO, cx)
+        });
+    }
     let surface = surface.downgrade();
     window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
         if phase.bubble()
