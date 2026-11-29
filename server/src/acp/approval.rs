@@ -191,13 +191,14 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
         })
         .filter(|tok| !tok.is_empty())
         .collect();
-    // The program the command runs: its first word after leading variables and `command`.
+    // A Kiro command: Kiro is one of the words before the first flag, so a launcher in front
+    // (`env kiro-cli chat -a`) does not hide it.
     let is_kiro = tokens
         .iter()
-        .find(|tok| tok.as_str() != "command" && !is_env_assignment(tok))
-        .is_some_and(|program| {
+        .take_while(|tok| !tok.starts_with('-'))
+        .any(|word| {
             matches!(
-                program.rsplit(['/', '\\']).next(),
+                word.rsplit(['/', '\\']).next(),
                 Some("kiro-cli" | "kiro-cli.exe" | "kiro" | "kiro.exe")
             )
         });
@@ -279,7 +280,7 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
 /// True when an agent command carries anything that widens what its CLI does without asking:
 /// an accept-all flag (`command_has_accept_all_flag`), or `--add-dir`, `--allowedTools`,
 /// `--settings`, `--mcp-config`, a `--permission-mode` other than default or plan, a variable
-/// set in front of the command, or what `agent_command_widens_reach` adds.
+/// set in front of the command, or anything else `agent_command_widens_reach` refuses.
 ///
 /// CDXC:NativeApprovals 2026-11-30 WHY:
 /// The security review of PR #880 found the save gates refused only accept-all flags, so an agent's own session token could save `claude --add-dir /` (which a Native chat now honors, acp/claude_add_dirs.rs, and which turns off its cards for reads outside the project), and the other flags that pre-approve tools or load other settings (`--allowedTools`, `--settings <file or JSON>`, `--permission-mode acceptEdits`, `--mcp-config`, `ANTHROPIC_BASE_URL=… claude`), which a Terminal-based chat types as written. The gates that decide who may save an agent's command or pass one to a new session ask this instead; only the user's own devices pass. `command_has_accept_all_flag` keeps its meaning, because it also says how a stored session ran.
@@ -292,48 +293,64 @@ pub fn command_widens_agent_reach(cmd: &str) -> bool {
 /// and icon, which say which CLI Ghostex reads the row as whatever its command says.
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// A Terminal-based chat types the command into a shell, and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). So for callers that are not the user's own devices, a command must be one program with plain arguments: no shell control character outside single quotes (`;`, `&`, `|`, `<`, `>`, `#`, a backtick, `$(`, a newline), which would end the command before what Ghostex adds; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`, which set its approval policy and sandbox by another name; and for an agent Ghostex reads as Claude or Codex (by its id, its icon or a word of the command), the program itself must be `claude` or `codex` by bare name, or Ghostex's account wrapper (`cswap`, `xswap`), so `sh -c codex` or `/tmp/x/claude` cannot stand in for it. The same characters end a command in PowerShell, where sessions run on Windows.
+/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : , @ + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. On those words: no accept-all flag; none of the flags that widen what the CLI does without asking; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`; and for a row Ghostex reads as Claude, Codex, Kiro or OpenClaude (by its id, its icon, a word of the command, or the account wrapper it starts with), the program is that CLI by bare name, or the account wrapper (`cswap` for Claude, `xswap` for Codex), so no launcher or path stands in for it. The user's own devices are never asked.
 /// SEE-ALSO: server/src/coordinators/read_only.rs and server/src/agents/launch_plan.rs (what is added to the command).
 pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
-    if command_has_accept_all_flag(cmd) || has_shell_control(cmd) {
+    let cmd = cmd.trim_matches(' ');
+    if cmd.is_empty() {
+        return false;
+    }
+    let words: Vec<&str> = cmd.split(' ').collect();
+    if !words.iter().all(|word| is_plain_word(word)) {
         return true;
     }
-    let tokens = crate::acp::spec::tokenize_cli_command(cmd);
-    let (envs, tokens) = crate::acp::spec::split_leading_env_assignments(tokens);
-    if !envs.is_empty() {
+    if command_has_accept_all_flag(cmd) {
         return true;
     }
-    let file_name = |token: &str| {
-        let lower = token.to_ascii_lowercase();
-        let name = lower.rsplit(['/', '\\']).next().unwrap_or_default();
-        name.trim_end_matches(".exe")
-            .trim_end_matches(".cmd")
-            .to_string()
-    };
-    let is_family = |name: &str| matches!(name, "claude" | "codex");
-    let names: Vec<String> = tokens.iter().map(|token| file_name(token)).collect();
-    let reads_as_family = names.iter().any(|name| is_family(name))
-        || hints
+    // A leading `NAME=value`.
+    if is_env_assignment(&words[0].to_ascii_lowercase()) {
+        return true;
+    }
+    let names: Vec<String> = words
+        .iter()
+        .map(|word| {
+            let lower = word.to_ascii_lowercase();
+            let name = lower.rsplit('/').next().unwrap_or_default();
+            name.trim_end_matches(".exe")
+                .trim_end_matches(".cmd")
+                .to_string()
+        })
+        .collect();
+    let at = usize::from(words[0] == "command" && words.len() > 1);
+    let program = names[at].as_str();
+    // Which CLI Ghostex reads the row as: its id or icon, a word of the command, or the
+    // account wrapper it starts with.
+    let hinted = |family: &str| {
+        hints
             .iter()
             .flatten()
-            .any(|hint| is_family(hint.trim().to_ascii_lowercase().as_str()));
-    if reads_as_family {
-        let at = usize::from(tokens.first().is_some_and(|first| first == "command"));
-        let program_ok = tokens.get(at).is_some_and(|program| {
-            !program.contains(['/', '\\'])
-                && matches!(names[at].as_str(), "claude" | "codex" | "cswap" | "xswap")
-        });
-        if !program_ok {
+            .any(|hint| hint.trim().eq_ignore_ascii_case(family))
+    };
+    let named = |binaries: &[&str]| names.iter().any(|name| binaries.contains(&name.as_str()));
+    let is_claude = hinted("claude") || named(&["claude"]) || program == "cswap";
+    let is_codex = hinted("codex") || named(&["codex"]) || program == "xswap";
+    // `kiro` alone only as a bare word: a folder of that name in a path is not the program.
+    let is_kiro = hinted("kiro")
+        || named(&["kiro-cli"])
+        || words.iter().any(|word| word.eq_ignore_ascii_case("kiro"));
+    let is_openclaude = hinted("openclaude") || named(&["openclaude"]);
+    if is_claude || is_codex || is_kiro || is_openclaude {
+        let own_program = !words[at].contains('/')
+            && ((is_claude && matches!(program, "claude" | "cswap"))
+                || (is_codex && matches!(program, "codex" | "xswap"))
+                || (is_kiro && matches!(program, "kiro-cli" | "kiro"))
+                || (is_openclaude && program == "openclaude"));
+        if !own_program {
             return true;
         }
     }
-    let is_codex = names.iter().any(|name| name == "codex")
-        || hints
-            .iter()
-            .flatten()
-            .any(|hint| hint.trim().eq_ignore_ascii_case("codex"));
-    tokens.iter().enumerate().any(|(index, token)| {
-        let lower = token.to_ascii_lowercase();
+    words.iter().enumerate().any(|(index, word)| {
+        let lower = word.to_ascii_lowercase();
         let (flag, value) = match lower.split_once('=') {
             Some((flag, value)) => (flag, Some(value.to_string())),
             None => (lower.as_str(), None),
@@ -344,23 +361,29 @@ pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
             | "--trust-tools" => true,
             "--permission-mode" => {
                 let value =
-                    value.or_else(|| tokens.get(index + 1).map(|next| next.to_ascii_lowercase()));
+                    value.or_else(|| words.get(index + 1).map(|next| next.to_ascii_lowercase()));
                 !matches!(value.as_deref(), Some("default" | "plan"))
             }
             "--config" | "--profile" | "--sandbox" if is_codex => true,
             // Codex's short forms; other CLIs use the same letters for other things. The value
             // may be glued on (`-cfoo=bar`), and the flag keeps its case (`-C` is `--cd`).
             _ if is_codex
-                && (token.starts_with("-c")
-                    || token.starts_with("-p")
-                    || token.starts_with("-s"))
-                && !token.starts_with("--") =>
+                && (word.starts_with("-c") || word.starts_with("-p") || word.starts_with("-s"))
+                && !word.starts_with("--") =>
             {
                 true
             }
             _ => false,
         }
     })
+}
+
+/// A word no shell changes: letters, digits and `_ . / = : , @ + % -`.
+fn is_plain_word(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_./=:,@+%-".contains(&byte))
 }
 
 /// A leading `NAME=value` word of a lowercased command.
@@ -374,33 +397,13 @@ fn is_env_assignment(token: &str) -> bool {
     })
 }
 
-/// A character that ends a command or starts another in a POSIX shell or PowerShell, outside
-/// single quotes. Inside double quotes only a backtick and `$(` still count. Quotes left open
-/// count too.
-fn has_shell_control(cmd: &str) -> bool {
-    let (mut single, mut double) = (false, false);
-    let mut chars = cmd.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\'' if !double => single = !single,
-            '"' if !single => double = !double,
-            _ if single => {}
-            '`' | '\n' | '\r' => return true,
-            '$' if chars.peek() == Some(&'(') => return true,
-            ';' | '&' | '|' | '<' | '>' | '#' if !double => return true,
-            _ => {}
-        }
-    }
-    single || double
-}
-
 /// What a caller that is not one of the user's own devices is told when its agent command is
 /// refused.
 pub fn refused_agent_command_message(cmd: &str) -> &'static str {
     if command_has_accept_all_flag(cmd) {
         "Only your own devices can pass accept-all flags in an agent command."
     } else {
-        "Only your own devices can save an agent command that adds folders, allowed tools, settings, a permission mode, a sandbox or profile, variables, shell operators or another program."
+        "Only your own devices can save an agent command that adds folders, allowed tools, settings, a permission mode, a sandbox or profile, variables, quotes or shell characters, or another program."
     }
 }
 
