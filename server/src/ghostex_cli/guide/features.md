@@ -9321,7 +9321,7 @@ coastline in sea glass blue and sand), Sage (Sage Hill, soft meadows in sage and
 on warm paper with a cinnabar accent); applying one switches Appearance to Light and sets light
 mode's colours and artwork, leaving dark mode as it was. Then come five **Agent-made** looks
 (Firefly, Ember, Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84,
-Inkstone and Orchid Dusk). Every tile is a screenshot of Ghostex in that theme.
+Inkstone and Orchid Dusk). Every card shows a screenshot of Ghostex in that theme.
 **Community themes** come from the Ghostex extensions repository on GitHub, each credited to its
 author ("by Cagatay Ünlü"): Catppuccin Mocha, Latte, Macchiato and Frappé, Tokyo Night (Night,
 Storm, Moon and Day), Solarized Dark and Light, and Nord to start with, each with its picture, its
@@ -9329,24 +9329,27 @@ artwork and a matching terminal palette (a card also says where its colours come
 the Catppuccin project). The list loads from GitHub when you open the tab, so a newly accepted
 theme shows up without a Ghostex update; offline you see the list as it last loaded. **Apply**
 downloads the theme, checks it and applies it as one theme change, with **Undo** on the line
-under the tabs. A community theme can only set colours and a few look choices of the Themes
+under the cards. A community theme can only set colours and a few look choices of the Themes
 page (never a font, a size, a file on your computer or anything outside Themes), and a dark
 theme leaves light mode alone. Its artwork is kept as this computer's **Your image** picture, so
 Artwork below shows Your image picked, and like any Your image picture it stays on this computer
 when settings sync. To share one of yours, save it under Your themes, open its … menu and choose
 **Submit to Community themes…**: give it a name, your name as the card should show it and one
 line about it, and Ghostex opens a filled-in "Community theme" issue in the Ghostex extensions
-repository on GitHub with the theme's values. Paste the screenshot of your window Ghostex copied
-for you into the issue's Screenshot box and press Create; the screenshot only lets the reviewer
+repository on GitHub with the theme's values. Ghostex copies a picture of your window when it
+can: paste it into the issue's Screenshot box (or add one yourself) and press Create; the screenshot only lets the reviewer
 see it, and once the theme is accepted it appears under Community themes for everyone. From a
 terminal: `ghostex theme community` lists them, `ghostex theme community apply <theme>` applies
 one, and `ghostex theme submit "<saved theme>" --name <name> --author <you>` prints the link.
+The phone's Settings > Themes has the same two tabs (Community themes once a computer is
+connected); Apply there changes the phone's own look, and a community theme's artwork doesn't show
+on the phone.
 A theme starts with its own backdrop: its still artwork for Default, every Art theme and every Agent-made look
-(you can still switch any of them to Animated in Artwork below). **Your themes**, under the tabs, keeps
+(you can still switch any of them to Animated in Artwork below). **Your themes**, under the cards, keeps
 looks you save: **Save current theme** names the look on screen (its colours, artwork and
 transparency) and adds it as a tile showing a small Ghostex window in its colours, with its
 artwork behind; clicking one switches to it (with **Undo** until the next switch), and its …
-button renames it, updates it to the current look or deletes it. Saved themes sync with
+button renames it, updates it to the current look, deletes it or submits it to Community themes. Saved themes sync with
 Appearance (`savedThemes`). **Artwork**, under it, is what is painted behind the sidebar and the
 work area in the appearance on screen, with any theme: None, every theme's artwork, **Your
 image…** (any picture you choose; Ghostex keeps a copy on this computer, and it stays on this
