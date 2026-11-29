@@ -22,7 +22,8 @@ const NOTIFICATION_PANEL_CHECK_ICON: &str = "titlebar/check.svg";
 const NOTIFICATION_CARD_CHECK_SIZE: f32 = 22.0;
 /// Title line height, so the line keeps one height whether or not it is hovered.
 const NOTIFICATION_CARD_TITLE_LINE_HEIGHT: f32 = 18.0;
-const NOTIFICATION_PANEL_CLEAR_ICON: &str = "titlebar/trash.svg";
+/// Clear all's icon; the phone's Notifications list uses the same (`CLEAR_ALL_GLYPH` in apps/mobile/app AttentionList.tsx).
+const NOTIFICATION_PANEL_CLEAR_ICON: &str = "files-view/l-list-x-2.svg";
 /// The sidebar row's computer icon size (native_sidebar/computer_mark.rs).
 const NOTIFICATION_COMPUTER_ICON_SIZE: f32 = 12.0;
 
@@ -394,7 +395,7 @@ impl GpuiTitlebarReadingPanel {
     /// User: "move the notification title at the top 4px to the right (add more margin from the word's left)".
     ///
     /// CDXC:Notifications 2026-11-29 DECISION:
-    /// User, of the "..." menu holding Mark all read and Clear all: "pls move these 2 menu items here to be 2 icon buttons on the top right of notitifcations instead of inside dropdown so we save a click", and "also when i dismiss all please close it right away". Each is a header cell like the Resources dropdown's, with its name as a tooltip, dimmed while there is nothing to act on. Clear all takes a trash can rather than the menu's x: the dropdown has no close button, so an x in its top right corner would read as "close" and hide that it clears everything. Supersedes the "..." menu (Q2734 C, 2026-11-12) and its frosted menu window (2026-11-18).
+    /// User, of the "..." menu holding Mark all read and Clear all: "pls move these 2 menu items here to be 2 icon buttons on the top right of notitifcations instead of inside dropdown so we save a click", and "also when i dismiss all please close it right away". Each is a header cell like the Resources dropdown's, with its name as a tooltip, dimmed while there is nothing to act on. Clear all is not the menu's x (the dropdown has no close button, so an x in its top right corner would read as "close" and hide that it clears everything) and, the user said of the first version, "change the clear all icon to something else pls", not a trash can (Q224); its icon is `NOTIFICATION_PANEL_CLEAR_ICON`, the same as the phone's `CLEAR_ALL_GLYPH`. Supersedes the "..." menu (Q2734 C, 2026-11-12) and its frosted menu window (2026-11-18).
     fn render_notifications_header(
         &self,
         feed: &GpuiNotificationFeedState,

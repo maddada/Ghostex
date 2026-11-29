@@ -7540,7 +7540,7 @@ turn, needs your input or failed, with the last thing it said. A Not sent row st
 until you deal with it, so a session can also show a newer row next to it (for
 example Not sent and Failed). Click a row to jump to
 that session and mark it read; hover a row to dismiss it. The two buttons at the
-top right of the panel are Mark all read (the check) and Clear all (the trash can);
+top right of the panel are Mark all read and Clear all (hover one for its name);
 Clear all also closes the panel. Hotkeys: Cmd+I opens the panel,
 Cmd+Shift+U jumps to the latest unread notification, and Cmd+Ctrl+U pushes the
 current session to the back of the unread queue and jumps to the next one.
@@ -7591,8 +7591,8 @@ Done**. A question opens the chat at its question card when that session has
 Chat. A Done or Failed row reads **Ended** when its computer confirms the
 session has closed. Tap it for **Remove**, which takes it off this phone's list
 only, or **Restore** when the computer can restore it; Restore brings it back as
-a new session. The ⋯ menu has **Clear Done**, which marks the Done rows read on
-their computers. A computer that is offline keeps its last known rows;
+a new session. The two buttons at the top right are **Mark all read** and **Clear
+all**; Clear all also goes back out of the list. A computer that is offline keeps its last known rows;
 one that needs an update says so. iPhone and Android show the same list. On
 Android the ongoing notification lists your sessions in the same order (Needs
 you, then Done and Failed, then working ones), counts the ones that need you as
