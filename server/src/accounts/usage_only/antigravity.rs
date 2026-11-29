@@ -4,7 +4,7 @@
 //! sign-in, as itself, and Ghostex only keeps the numbers it prints to its status line.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
-//! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux and macOS only for now (`supported_here`).
+//! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux only for now (`supported_here`).
 //!
 //! CDXC:AgentProviders 2026-11-29 WHY:
 //! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and agy 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds none of the user's plugins, hooks, skills or rules (agy's own settings, logs and built-in skills land in that home's `.gemini/antigravity-cli`; the read keeps its newest five logs), in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
@@ -53,15 +53,14 @@ const SIGNED_OUT: &str =
 const NO_USAGE: &str = "The Antigravity CLI didn't report its usage. Ghostex tries again later.";
 const STOPPED: &str = "The Antigravity CLI stopped as soon as it started. Ghostex tries again later; Details shows what it said.";
 const NO_FOLDER: &str = "Ghostex couldn't prepare the folder it reads Antigravity usage in.";
-const NOT_ON_WINDOWS: &str =
-    "Antigravity usage isn't available on Windows yet. Use it on a Mac or Linux computer.";
+const NOT_HERE: &str = "Antigravity usage works only on Linux computers for now.";
 
 /// Whether this computer reads Antigravity usage at all.
 ///
 /// CDXC:AgentProviders 2026-11-29 WHY:
-/// Not on native Windows for 12.6.0 (the Arch PM, for the user, on Fable's security review item 5): the read is unverified there and no Windows computer was available to try it. What is untried: agy starting with a changed home folder (`HOME` without `USERPROFILE`, so agy may still use the real profile's MCP servers and skills), the status line command's quoting under cmd.exe, and agy's Credential Manager sign-in from a hidden terminal. The entry is hidden, and Add account and Switch Google account refuse, until a Windows run proves those.
+/// Linux only. Not on native Windows (the Arch PM, for the user, on Fable's security review item 5): the read is unverified there and no Windows computer was available to try it. What is untried: agy starting with a changed home folder (`HOME` without `USERPROFILE`, so agy may still use the real profile's MCP servers and skills), the status line command's quoting under cmd.exe, and agy's Credential Manager sign-in from a hidden terminal. Not on macOS (the Mac run of 2026-11-29): with `HOME` set to the read's own folder, `/usr/bin/security` finds no keychain ("A default keychain could not be found"), so agy always reads as signed out. Linking `~/Library/Keychains` into the read's home was parked: it needs its own review and the user's OK. The entry is hidden, and Add account and Switch Google account refuse, until a run on that system proves a read that works.
 pub(crate) fn supported_here() -> bool {
-    !cfg!(windows)
+    cfg!(target_os = "linux")
 }
 
 /// When Switch Google account last ran, in seconds since the epoch (0: never).
@@ -95,7 +94,7 @@ static FIRST_READ: Mutex<Option<Value>> = Mutex::new(None);
 /// Adding Antigravity in Settings > Accounts: no browser and no token, only a first read from agy.
 pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<SignedIn, Failure> {
     if !supported_here() {
-        return Err(Failure::Unavailable(NOT_ON_WINDOWS.into()));
+        return Err(Failure::Unavailable(NOT_HERE.into()));
     }
     progress.saving();
     let status = read_status(paths)?;
@@ -160,7 +159,7 @@ pub(crate) fn switch_account(
         ));
     }
     if !supported_here() {
-        return Err(DomainStateError::bad_request(NOT_ON_WINDOWS));
+        return Err(DomainStateError::bad_request(NOT_HERE));
     }
     let home = crate::resume_lookup::home_dir();
     let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
@@ -295,7 +294,7 @@ fn usage_agy_version(program: &str, home: &Path) -> Option<String> {
 /// What agy handed its status line once it knew its quota, or why there is none.
 fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
     if !supported_here() {
-        return Err(Failure::Unavailable(NOT_ON_WINDOWS.into()));
+        return Err(Failure::Unavailable(NOT_HERE.into()));
     }
     let _one = ONE_AGY.lock().unwrap_or_else(|e| e.into_inner());
     let home = crate::resume_lookup::home_dir();

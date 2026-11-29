@@ -3892,8 +3892,7 @@ switches a session on them. Cursor signs in in the browser; Copilot
 shows a code to type on GitHub's page. They show their plan's use
 of the billing month, labelled Mo (with Cursor's Auto and API split and extra
 usage spend, and Copilot's chat and premium requests, on the account's page).
-**Antigravity** (Add account > Antigravity, on Mac and Linux; not on Windows
-yet) shows the 5-hour and weekly limits of the Antigravity CLI (`agy` 1.5.8 or
+**Antigravity** (Add account > Antigravity, on Linux only for now) shows the 5-hour and weekly limits of the Antigravity CLI (`agy` 1.5.8 or
 newer) signed in on this computer, for Gemini and for Claude and GPT. Ghostex
 never signs in to Google or reads a token for it: about once an hour, while the
 meter shows, it starts agy in the background with none of your MCP servers,

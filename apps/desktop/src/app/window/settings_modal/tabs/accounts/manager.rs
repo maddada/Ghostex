@@ -340,13 +340,13 @@ impl AccountsTab {
         // Cursor and Copilot sign in through this computer's browser profiles and Antigravity reads
         // this computer's agy, so another computer offers only Claude and Codex.
         let machine_name = self.shown_machine_name(cx);
-        // Antigravity is not offered on Windows yet (gxserver's `antigravity::supported_here`).
+        // Antigravity is offered on Linux only for now (gxserver's `antigravity::supported_here`).
         let usage_providers: Vec<&'static str> = if machine_name.is_some() {
             Vec::new()
         } else {
             super::data::USAGE_PROVIDERS
                 .into_iter()
-                .filter(|provider| *provider != "antigravity" || !cfg!(windows))
+                .filter(|provider| *provider != "antigravity" || cfg!(target_os = "linux"))
                 .collect()
         };
         for provider in super::data::PROVIDERS
