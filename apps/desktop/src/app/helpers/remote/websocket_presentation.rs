@@ -20,11 +20,20 @@ use futures::channel::mpsc;
 use crate::app::helpers::*;
 use crate::*;
 
-/// What a remote request says when the other computer's gxserver answered with a server error.
+/// What a remote request says when the other computer's gxserver answered that its database was busy.
 ///
-/// CDXC:RemoteMachines 2026-11-29 WHY: A 5xx means gxserver there is running and reachable but could not finish (most often its database was busy under many working agents), yet opening a session then said "didn't let Ghostex open it. Check that Ghostex is running and up to date there", blaming the user's setup. Callers that only check the "Remote gxserver request failed" prefix keep working.
+/// CDXC:RemoteMachines 2026-11-29 WHY: gxserver there was running and reachable but its database stayed locked under many working agents, yet opening a session said "didn't let Ghostex open it. Check that Ghostex is running and up to date there", blaming the user's setup. Only a busy answer gets this (gxserver's plain "Ghostex was busy…" sentence, or the raw "database is locked" an older gxserver sends), the same rule as the phone's `classifyFailure` (apps/mobile/app/src/inventory/client.ts); any other server error keeps the generic failure. Callers that only check the "Remote gxserver request failed" prefix keep working.
 pub(crate) const GPUI_REMOTE_GXSERVER_BUSY: &str =
     "Remote gxserver request failed: the remote computer was busy.";
+
+/// Whether a failed answer's body says gxserver's database was busy.
+fn gpui_remote_gxserver_answer_is_busy(body: &str) -> bool {
+    let body = body.to_ascii_lowercase();
+    body.contains("ghostex was busy and couldn't finish that")
+        || body.contains("database is locked")
+        || body.contains("database table is locked")
+        || body.contains("database is busy")
+}
 
 pub(crate) fn gpui_remote_gxserver_rpc_result(
     target: &GpuiRemoteGxserverRequestTarget,
@@ -34,7 +43,7 @@ pub(crate) fn gpui_remote_gxserver_rpc_result(
 ) -> Result<serde_json::Value, String> {
     let (status_code, body) =
         gpui_remote_gxserver_post_typed_operation(target, path, params, timeout)?;
-    if status_code >= 500 {
+    if !(200..300).contains(&status_code) && gpui_remote_gxserver_answer_is_busy(&body) {
         return Err(GPUI_REMOTE_GXSERVER_BUSY.to_string());
     }
     if !(200..300).contains(&status_code) {
