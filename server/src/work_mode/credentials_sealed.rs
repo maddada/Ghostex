@@ -18,7 +18,7 @@ use super::credentials::{
     credentials_lock, credentials_path, read_credentials_strictly, TEAM_CONNECTIONS_KEY,
 };
 use super::JIRA_CREDENTIALS_KEY;
-use crate::logging::{GxserverLogInput, GxserverLogger, LogLevel};
+use crate::logging::GxserverLogger;
 use crate::paths::GxserverPaths;
 use crate::sealed_copy;
 
@@ -138,11 +138,22 @@ fn refresh(paths: &GxserverPaths) -> Result<(), String> {
     )
 }
 
-/// After a save (the caller still holds `credentials_lock`): remakes the copy on its own thread.
+/// After a save, called under `credentials_lock`: deletes the old copy now, so a removed token can't
+/// outlive the save (a thread that never starts, a gxserver killed mid-seal), then remakes it on
+/// its own thread.
 pub(super) fn refresh_after_save(paths: &GxserverPaths) {
+    if let Err(error) = sealed_copy::remove(&path(paths)) {
+        // The error's kind only: never the path or anything read from the file.
+        let logger = GxserverLogger::new(paths.clone());
+        let reason = format!("Couldn't delete the old sealed copy ({}).", error.kind());
+        sealed_copy::log_deferred(&logger, "workModeKeysSealedCopyDeferred", reason);
+    }
     let paths = paths.clone();
     sealed_copy::refresh_soon(path(&paths), move || {
-        let _ = refresh(&paths);
+        if let Err(reason) = refresh(&paths) {
+            let logger = GxserverLogger::new(paths.clone());
+            sealed_copy::log_deferred(&logger, "workModeKeysSealedCopyDeferred", reason);
+        }
     });
 }
 
@@ -154,15 +165,6 @@ pub(crate) fn sync_sealed_work_credentials_at_startup(
     logger: &GxserverLogger,
 ) {
     if let Err(reason) = refresh(paths) {
-        let _ = logger.log(GxserverLogInput {
-            level: LogLevel::Warn,
-            event: "workCredentialsSealedCopyDeferred".to_string(),
-            server_id: None,
-            request_id: None,
-            client: None,
-            duration_ms: None,
-            error: Some(reason),
-            details: None,
-        });
+        sealed_copy::log_deferred(logger, "workModeKeysSealedCopyDeferred", reason);
     }
 }

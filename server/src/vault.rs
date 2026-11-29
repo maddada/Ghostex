@@ -366,13 +366,44 @@ fn read_key_file(file: &Path) -> Result<[u8; 32], String> {
     parse_hex_key(text.trim()).ok_or_else(|| "The vault key file is damaged.".to_string())
 }
 
+/// Creates the key file whole: the key is written and synced to a temporary file first, then
+/// linked into place, which fails when the file is already there (another thread or process made
+/// it first), so nobody ever reads a half-written key and an existing key is never replaced. A
+/// drive without hard links (FAT32 or exFAT, some VM shared folders) gets the key written straight
+/// into a new file instead, which still never replaces one. Temporary files a crash left behind are
+/// swept first.
 fn create_key_file(file: &Path) -> Result<[u8; 32], String> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("Couldn't create the vault folder: {error}"))?;
     }
+    sweep_stale_key_temps(file);
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
+    let hex = hex_encode(&bytes);
+    let temp = file.with_extension(format!(
+        "key.{}.{:016x}.tmp",
+        std::process::id(),
+        rand::random::<u64>()
+    ));
+    let linked = write_new_key_file(&temp, &hex).and_then(|()| std::fs::hard_link(&temp, file));
+    let _ = std::fs::remove_file(&temp);
+    let created = match linked {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            write_new_key_file(file, &hex)
+        }
+        result => result,
+    };
+    match created {
+        Ok(()) => Ok(bytes),
+        // Another thread or process created it first: use theirs.
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => read_key_file(file),
+        Err(error) => Err(format!("Couldn't create the vault key file: {error}")),
+    }
+}
+
+/// Writes `hex` into a new 0600 file at `path` and syncs it; fails when `path` exists.
+fn write_new_key_file(path: &Path, hex: &str) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -380,17 +411,41 @@ fn create_key_file(file: &Path) -> Result<[u8; 32], String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    match options.open(file) {
-        Ok(mut handle) => {
-            crate::platform::owner_only::restrict_file(file);
-            handle
-                .write_all(hex_encode(&bytes).as_bytes())
-                .map_err(|error| format!("Couldn't write the vault key file: {error}"))?;
-            Ok(bytes)
+    let mut handle = options.open(path)?;
+    crate::platform::owner_only::restrict_file(path);
+    handle.write_all(hex.as_bytes())?;
+    handle.sync_all()
+}
+
+/// Deletes `vault.key.<pid>.<random>.tmp` files older than ten minutes: a crash between writing
+/// and linking leaves one, and a younger one may be another process's key in the making.
+fn sweep_stale_key_temps(file: &Path) {
+    const STALE: Duration = Duration::from_secs(600);
+    let (Some(parent), Some(name)) = (file.parent(), file.file_name().and_then(|n| n.to_str()))
+    else {
+        return;
+    };
+    let prefix = format!("{name}.");
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let entry_name = entry.file_name();
+        let Some(entry_name) = entry_name.to_str() else {
+            continue;
+        };
+        if !(entry_name.starts_with(&prefix) && entry_name.ends_with(".tmp")) {
+            continue;
         }
-        // Another thread or process created it first: use theirs.
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => read_key_file(file),
-        Err(error) => Err(format!("Couldn't create the vault key file: {error}")),
+        let stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 

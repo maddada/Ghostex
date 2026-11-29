@@ -5,7 +5,7 @@
 //! file it was made from.
 //!
 //! CDXC:Security 2026-11-29 WHY:
-//! People can go back to the version they had (user decision 2026-11-17, ai/database-rules.md), and an older gxserver reads these tokens only from the plain files. So moving them into the vault takes two releases: this one (the first after 12.6.0) keeps every plain file exactly as before (written on every save, emptied on every remove, and still what reads use) and keeps a sealed copy in step with it. Remove the plain files only in a later release whose `noGoBackBelow` (release-go-back.json) is this release or newer, so no version people can go back to needs them: that release seals what the plain files hold one last time (they win, as below), then reads only the sealed copy, answers "can't open the vault now" apart from "no token" (a locked Keychain must not read as signed out, flip the tracker or remove the team's copy of a key) and deletes the plain files. Until then the plain file is the one truth: every Ghostex writes it, an older one writes only it, so when the two disagree (a sign-in an older Ghostex changed after going back, a save while the Keychain was locked) the plain file wins and the sealed copy is made again from it. A sealed copy whose stamp no longer matches its plain file is out of date and is never read; it is remade on the next save or start, and deleted whenever it can't be remade, so a token removed from the plain file never lingers in it. Making it never holds up a save or gxserver's start: it is sealed on its own thread with the file's lock released (sealing may wait up to ten seconds on the macOS Keychain), then written only if the plain file is still the version it sealed.
+//! People can go back to the version they had (user decision 2026-11-17, ai/database-rules.md), and an older gxserver reads these tokens only from the plain files. So moving them into the vault takes two releases: this one (the first after 12.6.0) keeps every plain file exactly as before (written on every save, emptied on every remove, and still what reads use) and keeps a sealed copy in step with it. Remove the plain files only in a later release whose `noGoBackBelow` (release-go-back.json) is this release or newer, so no version people can go back to needs them: that release seals what the plain files hold one last time (they win, as below), then reads only the sealed copy, answers "can't open the vault now" apart from "no token" (a locked Keychain must not read as signed out, flip the tracker or remove the team's copy of a key) and deletes the plain files. Until then the plain file is the one truth: every Ghostex writes it, an older one writes only it, so when the two disagree (a sign-in an older Ghostex changed after going back, a save while the Keychain was locked) the plain file wins and the sealed copy is made again from it. A sealed copy whose stamp no longer matches its plain file is out of date and is never read; it is remade on the next save or start, and deleted whenever it can't be remade, so a token removed from the plain file never lingers in it. Making it never holds up a save or gxserver's start: every save deletes the old copy under the file's lock, then the copy is sealed on its own thread with the lock released and written only if the plain file is still the version it sealed. Sealing may wait on the macOS Keychain: the first key can take three `security` calls (look up, add, read back), each with its own ten-second limit, so up to thirty seconds; later seals use the cached key.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,25 +13,17 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-/// What identifies one version of a plain file (size, modification time and, on Unix, its inode,
-/// which every save replaces through a rename). `None` when it isn't there. The device number is
-/// left out: it can change across reboots (btrfs, APFS), which would remake every copy for nothing.
+use crate::logging::{GxserverLogInput, GxserverLogger, LogLevel};
+
+/// What identifies one version of a plain file: a SHA-256 digest of its bytes. `None` when it
+/// isn't there (or can't be read).
+///
+/// CDXC:Security 2026-11-29 WHY:
+/// The stamp was size, modification time and inode, and a repeat of it was trusted: two same-size saves inside one file-time tick (Copilot and Cursor tokens renewed back to back on Windows, or three on ext4 with the inode reused) left an older token in a copy that read as in step. Only the bytes tell two versions apart. The digest is of a file that sits 0600 beside the copy and holds high-entropy tokens, so it gives nothing away the plain file doesn't.
 pub(crate) fn plain_stamp(path: &Path) -> Option<String> {
-    let metadata = fs::metadata(path).ok()?;
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|since| since.as_nanos())
-        .unwrap_or_default();
-    #[cfg(unix)]
-    let file = {
-        use std::os::unix::fs::MetadataExt as _;
-        metadata.ino().to_string()
-    };
-    #[cfg(not(unix))]
-    let file = String::new();
-    Some(format!("{}:{modified}:{file}", metadata.len()))
+    use sha2::{Digest as _, Sha256};
+    let bytes = fs::read(path).ok()?;
+    Some(format!("sha256:{}", hex::encode(Sha256::digest(&bytes))))
 }
 
 /// The stamp a sealed copy was made from, without opening any secret in it.
@@ -142,11 +134,20 @@ pub(crate) fn refresh<T>(
 /// copy whose job is still running are folded into one more run after it.
 pub(crate) fn refresh_soon(sealed: PathBuf, job: impl Fn() + Send + 'static) {
     static RUNNING: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
-    let running = || {
+    fn running() -> MutexGuard<'static, BTreeMap<PathBuf, bool>> {
         RUNNING
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-    };
+    }
+    /// Frees the copy's entry if its job panics, so later saves start a new run.
+    struct Entry(Option<PathBuf>);
+    impl Drop for Entry {
+        fn drop(&mut self) {
+            if let Some(key) = self.0.take() {
+                running().remove(&key);
+            }
+        }
+    }
     {
         let mut running = running();
         if let Some(again) = running.get_mut(&sealed) {
@@ -155,21 +156,40 @@ pub(crate) fn refresh_soon(sealed: PathBuf, job: impl Fn() + Send + 'static) {
         }
         running.insert(sealed.clone(), false);
     }
-    let key = sealed.clone();
+    let mut entry = Entry(Some(sealed.clone()));
     let spawned = std::thread::Builder::new()
         .name("gx-sealed-copy".to_string())
         .spawn(move || loop {
             job();
             let mut running = running();
-            match running.get_mut(&key) {
-                Some(again) if *again => *again = false,
-                _ => {
+            let again = entry
+                .0
+                .as_ref()
+                .and_then(|key| running.get_mut(key))
+                .is_some_and(|again| std::mem::take(again));
+            if !again {
+                // Removed while holding the map's lock, so no request lands in between.
+                if let Some(key) = entry.0.take() {
                     running.remove(&key);
-                    break;
                 }
+                break;
             }
         });
-    if spawned.is_err() {
-        running().remove(&sealed);
-    }
+    // A thread that never starts drops `job` and its `Entry`, which frees the copy's entry.
+    let _ = spawned;
+}
+
+/// Logs why a sealed copy couldn't be made. The reasons are fixed words, file positions and vault
+/// messages, never a file's text.
+pub(crate) fn log_deferred(logger: &GxserverLogger, event: &str, reason: String) {
+    let _ = logger.log(GxserverLogInput {
+        level: LogLevel::Warn,
+        event: event.to_string(),
+        server_id: None,
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: Some(reason),
+        details: None,
+    });
 }
