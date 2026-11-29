@@ -1,15 +1,18 @@
 //! The secret vault: AES-256-GCM sealing with a master key in the macOS Keychain (a 0600 key file
-//! elsewhere), ported from Open Dot's `vault.ts`. Connectors seal their sign-ins with it (the
-//! Composio tokens of each workspace); plaintext only leaves this module to call that provider.
-//! Nothing here logs, and no error message carries a secret.
+//! elsewhere, and on a test server), ported from Open Dot's `vault.ts`. Connectors seal their
+//! sign-ins with it (the Composio tokens of each workspace), and Ghostex's own Copilot, Cursor,
+//! Linear and Jira tokens get a sealed copy beside their plain files (crate::sealed_copy).
+//! Plaintext only leaves this module to call a provider. Nothing here logs, and no error message
+//! carries a secret.
 //!
 //! CDXC:Connectors 2026-10-15 WHY:
-//! A Composio sign-in reaches the user's mail, chat and files, so it is sealed with a Keychain key instead of sitting in a plain 0600 file the way the Linear key does.
+//! A Composio sign-in reaches the user's mail, chat and files, so it is sealed with a Keychain key instead of sitting in a plain 0600 file.
 
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::Aes256Gcm;
@@ -25,6 +28,11 @@ const KEYCHAIN_ACCOUNT: &str = "master";
 const SECURITY_TOOL: &str = "/usr/bin/security";
 /// `security` exits with errSecItemNotFound's code when the item does not exist yet.
 const SECURITY_ITEM_NOT_FOUND_EXIT: i32 = 44;
+/// How long one `security` call may take before the vault gives up on the Keychain for now.
+const SECURITY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a failed key load is remembered, so a locked Keychain costs one `security` call, not
+/// one per secret.
+const FAILURE_REMEMBERED_FOR: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy)]
 struct MasterKey {
@@ -36,6 +44,21 @@ struct MasterKey {
 fn key_cache() -> &'static Mutex<HashMap<PathBuf, MasterKey>> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, MasterKey>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The last failed key load per gxserver root, and when it happened.
+fn failure_cache() -> &'static Mutex<HashMap<PathBuf, (Instant, String)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, String)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Whether this gxserver keeps its vault key in a file even on macOS: a test server
+/// (`GHOSTEX_OWNER_KEYS_STORE=file` with its own absolute `GHOSTEX_HOME`).
+///
+/// CDXC:Security 2026-11-29 WHY:
+/// Test servers never touch the login Keychain (the owner-key store's rule, packages/owner-keys/src/store.rs), and the vault's one Keychain item ("ghostex-vault", "master") is shared by every gxserver of the user, so a test server would read and use the real server's master key. With the variable each test server makes its own 0600 `vault.key` in its own auth folder. A real install's gxserver has no GHOSTEX_HOME, so the variable alone never moves it off the Keychain.
+fn uses_key_file_only() -> bool {
+    cfg!(test) || ghostex_owner_keys::opted_in_to_file_store()
 }
 
 fn key_file(paths: &GxserverPaths) -> PathBuf {
@@ -53,7 +76,7 @@ pub(crate) fn vault_backend(paths: &GxserverPaths) -> &'static str {
     }
     // Not loaded yet: report where `master_key` will look first, without creating anything
     // (Settings polls this, and it must not spawn `security` every few seconds).
-    if key_file(paths).is_file() || !cfg!(target_os = "macos") {
+    if key_file(paths).is_file() || !cfg!(target_os = "macos") || uses_key_file_only() {
         "file"
     } else {
         "keychain"
@@ -128,31 +151,60 @@ fn master_key(paths: &GxserverPaths) -> Result<MasterKey, String> {
     if let Some(key) = cache.get(&paths.root_dir) {
         return Ok(*key);
     }
+    if let Some(message) = remembered_failure(paths) {
+        return Err(message);
+    }
     let file = key_file(paths);
-    let key = if file.is_file() {
-        MasterKey {
-            bytes: read_key_file(&file)?,
+    let loaded = if file.is_file() {
+        read_key_file(&file).map(|bytes| MasterKey {
+            bytes,
             backend: "file",
-        }
-    } else if cfg!(target_os = "macos") {
-        match keychain_master_key()? {
-            Some(bytes) => MasterKey {
+        })
+    } else if cfg!(target_os = "macos") && !uses_key_file_only() {
+        keychain_master_key().and_then(|found| match found {
+            Some(bytes) => Ok(MasterKey {
                 bytes,
                 backend: "keychain",
-            },
-            None => MasterKey {
-                bytes: create_key_file(&file)?,
+            }),
+            None => create_key_file(&file).map(|bytes| MasterKey {
+                bytes,
                 backend: "file",
-            },
-        }
+            }),
+        })
     } else {
-        MasterKey {
-            bytes: create_key_file(&file)?,
+        create_key_file(&file).map(|bytes| MasterKey {
+            bytes,
             backend: "file",
-        }
+        })
     };
-    cache.insert(paths.root_dir.clone(), key);
-    Ok(key)
+    match loaded {
+        Ok(key) => {
+            cache.insert(paths.root_dir.clone(), key);
+            Ok(key)
+        }
+        Err(message) => {
+            failure_cache()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(paths.root_dir.clone(), (Instant::now(), message.clone()));
+            Err(message)
+        }
+    }
+}
+
+/// The message of a key load that failed less than [`FAILURE_REMEMBERED_FOR`] ago.
+fn remembered_failure(paths: &GxserverPaths) -> Option<String> {
+    let mut failures = failure_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match failures.get(&paths.root_dir) {
+        Some((at, message)) if at.elapsed() < FAILURE_REMEMBERED_FOR => Some(message.clone()),
+        Some(_) => {
+            failures.remove(&paths.root_dir);
+            None
+        }
+        None => None,
+    }
 }
 
 /// The Keychain key: read it, or create it when it does not exist. `Ok(None)` means the Keychain
@@ -184,18 +236,17 @@ enum KeychainLookup {
 }
 
 fn keychain_find() -> Result<KeychainLookup, String> {
-    let output = std::process::Command::new(SECURITY_TOOL)
-        .args([
+    let output = run_security(
+        &[
             "find-generic-password",
             "-s",
             KEYCHAIN_SERVICE,
             "-a",
             KEYCHAIN_ACCOUNT,
             "-w",
-        ])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| format!("Couldn't reach the Keychain: {error}"))?;
+        ],
+        None,
+    )?;
     if output.status.success() {
         return Ok(KeychainLookup::Found(
             String::from_utf8_lossy(&output.stdout).trim().to_string(),
@@ -208,6 +259,70 @@ fn keychain_find() -> Result<KeychainLookup, String> {
         "Couldn't read the Ghostex vault key from the Keychain ({}). Unlock the Keychain and try again.",
         security_failure_detail(&output.status, &output.stderr)
     ))
+}
+
+/// Runs `security` with `stdin` (or none), ended after [`SECURITY_TIMEOUT`].
+///
+/// CDXC:Security 2026-11-29 WHY:
+/// gxserver's start seals tokens, and a `security` that never answers (a Keychain waiting on a dialog nobody sees, a session that ended) would hold the vault's lock and every secret behind it forever. The call is ended after ten seconds and the failure remembered for a minute (`master_key`), so a locked Keychain costs one wait, not one per secret.
+fn run_security(args: &[&str], stdin: Option<&str>) -> Result<std::process::Output, String> {
+    use std::io::Read as _;
+    let mut child = std::process::Command::new(SECURITY_TOOL)
+        .args(args)
+        .stdin(if stdin.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Couldn't reach the Keychain: {error}"))?;
+    if let Some(text) = stdin {
+        let wrote = child
+            .stdin
+            .take()
+            .map(|mut pipe| pipe.write_all(text.as_bytes()).is_ok())
+            .unwrap_or(false);
+        if !wrote {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Couldn't reach the Keychain.".to_string());
+        }
+    }
+    let deadline = Instant::now() + SECURITY_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "The Keychain didn't answer within {} seconds. Unlock the Keychain and try again.",
+                    SECURITY_TIMEOUT.as_secs()
+                ));
+            }
+            Err(error) => return Err(format!("Couldn't reach the Keychain: {error}")),
+        }
+    };
+    // `security` prints a key or a line of error, far below a pipe's buffer, so reading after it
+    // ended never blocks.
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        let _ = pipe.read_to_end(&mut stdout);
+    }
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_end(&mut stderr);
+    }
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// CDXC:ServerDaemon 2026-10-25 WHY:
@@ -240,24 +355,9 @@ fn security_failure_detail(status: &std::process::ExitStatus, stderr: &[u8]) -> 
 /// Adds the key through `security -i` so the hex key goes over stdin instead of the command line,
 /// where any process listing could read it.
 fn keychain_add(hex: &str) -> bool {
-    let Ok(mut child) = std::process::Command::new(SECURITY_TOOL)
-        .arg("-i")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
     let command =
         format!("add-generic-password -U -s {KEYCHAIN_SERVICE} -a {KEYCHAIN_ACCOUNT} -w {hex}\n");
-    let wrote = child
-        .stdin
-        .take()
-        .map(|mut stdin| stdin.write_all(command.as_bytes()).is_ok())
-        .unwrap_or(false);
-    let exited = child.wait().map(|status| status.success()).unwrap_or(false);
-    wrote && exited
+    run_security(&["-i"], Some(&command)).is_ok_and(|output| output.status.success())
 }
 
 fn read_key_file(file: &Path) -> Result<[u8; 32], String> {

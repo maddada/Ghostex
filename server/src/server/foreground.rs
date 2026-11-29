@@ -548,6 +548,18 @@ pub async fn run_gxserver_foreground(
     crate::accounts::usage_warning::start(state.clone());
     crate::accounts::claude_swap_switch::start(state.clone());
     crate::accounts::usage_only::retire_usage_accounts(&state);
+    // The sealed copies of the plain-text tokens (crate::sealed_copy), remade on their own thread:
+    // the vault key may wait on the Keychain, which must never hold up the start.
+    {
+        let paths = paths.clone();
+        let logger = logger.clone();
+        let _ = std::thread::Builder::new()
+            .name("gx-sealed-copies".to_string())
+            .spawn(move || {
+                crate::accounts::usage_only::sync_sealed_usage_accounts_at_startup(&paths, &logger);
+                crate::work_mode::sync_sealed_work_credentials_at_startup(&paths, &logger);
+            });
+    }
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
     session_native_release_sweep::start_session_native_release_sweep(state.clone());
     crate::chief::start_chief_sweep(state.clone());

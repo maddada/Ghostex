@@ -4,7 +4,8 @@
 //! These logins are Ghostex's own (no helper keeps them), and gxserver has no OS credential store it
 //! can use on every platform, so they live like the Work Mode credentials
 //! (work_mode/credentials.rs): one file in the 0700 auth folder, written 0600 through a rename. No
-//! endpoint ever returns a token.
+//! endpoint ever returns a token. Every save also remakes the sealed copy beside it
+//! (sealed.rs, CDXC:Security 2026-11-29 in crate::sealed_copy); the plain file stays the one read.
 
 use std::fs;
 use std::io::Write;
@@ -57,7 +58,7 @@ struct File {
     accounts: Vec<UsageAccount>,
 }
 
-fn path(paths: &GxserverPaths) -> PathBuf {
+pub(super) fn path(paths: &GxserverPaths) -> PathBuf {
     paths.auth_dir.join(FILE_NAME)
 }
 
@@ -76,7 +77,10 @@ pub(crate) fn read(paths: &GxserverPaths) -> std::io::Result<Vec<UsageAccount>> 
             .map_err(|error| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    format!("{FILE_NAME} can't be read ({error})"),
+                    format!(
+                        "{FILE_NAME} can't be read ({})",
+                        crate::sealed_copy::parse_error_position(&error)
+                    ),
                 )
             }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -105,7 +109,11 @@ pub(crate) fn write(paths: &GxserverPaths, accounts: &[UsageAccount]) -> std::io
         file.write_all(&body)?;
         file.sync_all()?;
     }
-    fs::rename(&temp, &target)
+    fs::rename(&temp, &target)?;
+    // The plain file is saved; a sealed copy that can't be made now is remade on the next save or
+    // start, so its failure never fails the save (a renewed token is never dropped).
+    let _ = super::sealed::sync(paths, accounts);
+    Ok(())
 }
 
 /// Changes one account under the lock and saves the file; `false` when it is no longer saved.
