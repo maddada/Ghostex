@@ -79,27 +79,55 @@ fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) 
         return;
     }
     let hub = state.event_hub.clone();
+    let paths = state.paths.clone();
     // CDXC:SettingsSync 2026-11-12 WHY: a desktop app older than the sidebar's list settings
     // refuses a whole patch that carries one, so the lists travel in patches of their own and the
-    // rest still lands there.
+    // rest still lands there. The two data-access settings travel alone for the same reason.
+    let (own, patch): (Vec<(String, Value)>, Vec<(String, Value)>) = patch
+        .into_iter()
+        .partition(|(key, _)| GXSERVER_APPLIES.contains(&key.as_str()));
     let (lists, values): (Vec<(String, Value)>, Vec<(String, Value)>) =
         patch.into_iter().partition(|(_, value)| value.is_array());
+    let own: serde_json::Map<String, Value> = own.into_iter().collect();
     let patches: Vec<serde_json::Map<String, Value>> = values
         .chunks(ghostex_gx_core::SETTINGS_PATCH_MAX_KEYS)
         .chain(lists.chunks(1))
         .map(|chunk| chunk.iter().cloned().collect())
+        .chain((!own.is_empty()).then_some(own))
         .collect();
     tokio::spawn(async move {
         for patch in patches {
+            let applies_here = patch
+                .keys()
+                .all(|key| GXSERVER_APPLIES.contains(&key.as_str()));
             let mut payload = serde_json::Map::new();
-            payload.insert("patch".to_string(), Value::Object(patch));
+            payload.insert("patch".to_string(), Value::Object(patch.clone()));
             payload.insert("source".to_string(), json!("settingsSync"));
-            let _ = hub
+            let sent = hub
                 .dispatch_renderer_command("updateSettingsPatch".to_string(), payload, 10_000)
                 .await;
+            if applies_here && sent.is_err_and(|error| error.code == "dependencyUnavailable") {
+                let paths = paths.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::headless_settings::save_synced_data_access(&paths, &patch)
+                })
+                .await;
+            }
         }
     });
 }
+
+/// Settings gxserver saves itself when no desktop app is open to take them, so the sign-ins
+/// choice and the outside-chats switch reach a computer whose app is closed or that has none.
+///
+/// CDXC:AgentDataAccess 2026-11-29 DECISION: Coordinator, on the user's behalf (review of #841,
+/// M3): Allow / Don't allow and Read chats from outside Ghostex must reach every computer on this
+/// version, also one without the desktop app running, since gxserver itself is what reads the
+/// sign-ins and the outside chats there. Other synced settings still wait for the app.
+pub(super) const GXSERVER_APPLIES: [&str; 2] = [
+    crate::agent_data_access::SIGN_INS_SETTING,
+    crate::agent_data_access::OUTSIDE_CHATS_SETTING,
+];
 
 fn lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();

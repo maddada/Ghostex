@@ -3780,17 +3780,19 @@ choose Use draft to load it into your input, or Dismiss to keep what you have.
 
 **What Ghostex reads** is the first section of Settings > Accounts (and of
 Accounts on the phone). **Claude and Codex sign-ins** asks whether Ghostex may
-read them: it uses them to show your usage and limits, claim free limit
-resets, open Claude cloud sessions and use ChatGPT for voice, and never
-changes them (Details lists the files it reads). **Allow** keeps all of that.
-**Don't allow** turns those four off and hides your accounts and their usage;
-the rest of Ghostex keeps working, and Allow on the same row turns them back
-on. Until you choose, Ghostex reads them as before. **Read chats from outside
+read them: it uses them to show your usage and limits, switch accounts when one
+hits its limit, claim free limit resets, open Claude cloud sessions and use
+ChatGPT for voice (Details lists the files it reads). **Allow** keeps all of
+that. **Don't allow** turns all of that off, along with the account badges on
+sessions and your Codex sign-in on cloud boxes, and hides your Claude and Codex
+accounts (Cursor and Copilot stay); the rest of Ghostex keeps working, and Allow
+on the same row turns them back on. Until you choose, Ghostex reads them as
+before. **Read chats from outside
 Ghostex** (on by default) lets Search by Prompt, Import Sessions (Quick Access >
 Sessions > External), session search and the Last 30 days chart also use the
 chats you had outside Ghostex. Turned off, they use only chats started in
-Ghostex, and chats imported earlier are hidden. Both choices apply to all your
-computers, even with Settings > Sync off. Settings: `agentSignIns`,
+Ghostex, and chats imported earlier are hidden. Both reach your other computers
+on this version, even with Settings > Sync off. Settings: `agentSignIns`,
 `readChatsOutsideGhostex` (only you can change them, not an agent).
 
 Settings > Accounts saves Claude and Codex logins, and shows the usage of

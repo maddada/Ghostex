@@ -104,7 +104,9 @@ fn roots(provider: Provider) -> (Vec<PathBuf>, bool) {
     }
     let mut homes = crate::resume_lookup::codex_homes();
     let mut partial = false;
-    if helpers::executable(&home, "xswap").is_some() {
+    // Don't allow: the chart reads the Codex home alone, not the saved accounts' (agent_data_access.rs).
+    if crate::agent_data_access::sign_ins_allowed() && helpers::executable(&home, "xswap").is_some()
+    {
         match helpers::json_command(&home, "xswap", &["list", "--json"]) {
             Ok(value) => {
                 for row in value["accounts"].as_array().into_iter().flatten() {

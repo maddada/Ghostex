@@ -79,15 +79,48 @@ pub(crate) fn settings_file_path(paths: &GxserverPaths) -> PathBuf {
     settings_path(paths)
 }
 
+/// One save at a time: each reads the file, changes it and writes it back with its hash, so two
+/// at once would drop one's change or leave a hash that is not the file's.
+static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Saves the sign-ins choice and the outside-chats switch that settings sync brought while no
+/// desktop app is open to take them (settings_sync/engine.rs `GXSERVER_APPLIES`): as any headless
+/// save where gxserver owns the file, else into the app's own file, only these keys, which the
+/// app reads when it opens.
+///
+/// CDXC:AgentDataAccess 2026-11-29 WHY: the app is the one writer of its settings file
+/// (CDXC:Settings 2026-11-07 above), but these two decide what gxserver itself reads, so a
+/// computer whose app is closed must not keep reading the sign-ins after Don't allow elsewhere.
+pub(crate) fn save_synced_data_access(
+    paths: &GxserverPaths,
+    patch: &Map<String, Value>,
+) -> Result<(), String> {
+    if save_settings_patch(paths, patch)?.is_some() {
+        return Ok(());
+    }
+    let _one_at_a_time = SAVING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = settings_path(paths);
+    let read = ghostex_paths::settings_file::read(&path)
+        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    let mut settings = read.object.unwrap_or_default();
+    for (key, value) in patch {
+        settings.insert(key.clone(), value.clone());
+    }
+    let bytes = serde_json::to_vec_pretty(&Value::Object(settings))
+        .map_err(|error| format!("Could not encode the settings: {error}"))?;
+    ghostex_paths::settings_file::save(&path, &bytes)
+        .map_err(|error| format!("Could not save {}: {error}", path.display()))?;
+    Ok(())
+}
+
 /// Saves an `updateSettingsPatch` patch when gxserver owns the settings file here (a `null`
 /// value removes the key). `Ok(None)` when it does not, so the caller answers as before.
 pub(crate) fn save_settings_patch(
     paths: &GxserverPaths,
     patch: &Map<String, Value>,
 ) -> Result<Option<Value>, String> {
-    // One save at a time: each reads the file, changes it and writes it back with its hash, so two
-    // at once would drop one's change or leave a hash that is not the file's.
-    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one_at_a_time = SAVING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

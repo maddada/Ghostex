@@ -606,13 +606,14 @@ impl AccountsTab {
 
     /// The pane shown: the chosen one while it still exists, else the top account of the list, else
     /// the first provider's Add account setup.
-    pub(crate) fn effective_pane(&self, data: &data::AccountsState) -> Pane {
+    pub(crate) fn effective_pane(&self, data: &data::AccountsState, providers: &[&str]) -> Pane {
         let exists = |pane: &Pane| match pane {
             Pane::Account(id) => data
                 .accounts()
                 .iter()
                 .any(|account| account.id() == *id && account.registered()),
-            Pane::Rules(_) | Pane::Add(_) | Pane::AddPick | Pane::AddUsage(_) => true,
+            Pane::Rules(provider) | Pane::Add(provider) => providers.contains(provider),
+            Pane::AddPick | Pane::AddUsage(_) => true,
             Pane::AddHub => data.hubs().is_some(),
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
@@ -620,7 +621,7 @@ impl AccountsTab {
         if let Some(pane) = self.pane.clone().filter(exists) {
             return pane;
         }
-        data::PROVIDERS
+        providers
             .iter()
             .find_map(|provider| data.listed(provider).first().map(|account| account.id()))
             .map(Pane::Account)
@@ -857,9 +858,9 @@ impl Render for AccountsTab {
         ) {
             blocks.push(PageBlock::section("accounts-machine", picker));
         }
-        // Don't allow on the sign-ins row: Ghostex reads no account, so the accounts and their
-        // usage are left out instead of showing as empty (CDXC:AgentDataAccess 2026-11-29 in
-        // server/src/agent_data_access.rs).
+        // Don't allow on the sign-ins row: Ghostex reads no Claude or Codex account, so their
+        // settings and accounts are left out instead of showing as empty; Cursor and Copilot stay
+        // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
         let denied = self.sign_ins_denied(cx);
         if !denied && let Some(section) = self.render_accounts_section(cx) {
             blocks.push(PageBlock::section("accounts", section));
@@ -868,7 +869,7 @@ impl Render for AccountsTab {
             "accounts-cliproxy",
             self.render_cliproxy_card(&p, cx),
         ));
-        if !denied && self.client.read(cx).data.is_some() {
+        if self.client.read(cx).data.is_some() {
             let manager = self.render_manager(&p, window, cx);
             blocks.push(PageBlock::section("accounts-manager", manager));
         }

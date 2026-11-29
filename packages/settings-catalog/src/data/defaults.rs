@@ -379,7 +379,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // default, and in no Settings > Sync category, so it stays on this computer.
     ("screenshotMode", J::Bool(false)),
     // CDXC:AgentDataAccess 2026-11-29 DECISION in server/src/agent_data_access.rs: the sign-ins
-    // explanation's OK (`{}` until someone says OK, then the computer's name and the day) and the
+    // choice (`{}` until someone picks Allow or Don't allow, then `{choice, computer, at}`) and the
     // Read chats from outside Ghostex switch, on by default; both sync to every computer.
     ("agentSignIns", J::Obj(&[])),
     ("readChatsOutsideGhostex", J::Bool(true)),

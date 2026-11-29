@@ -17,6 +17,19 @@
 //! so nobody loses their usage numbers on update. Supersedes the one OK of the same day.
 //!
 //! CDXC:AgentDataAccess 2026-11-29 DECISION:
+//! Coordinator, on the user's behalf (security review of #841): the choice must really hold
+//! everywhere. Settings sync carries `agentSignIns` (gx-core `settings_patch_value_allowed`), a
+//! computer that updates takes the two settings in as seeds so it never overrides a choice made
+//! elsewhere (settings_sync/categories.rs), and gxserver saves them itself when no desktop app is
+//! open (settings_sync/engine.rs `GXSERVER_APPLIES`). Don't allow also stops every `cswap list` /
+//! `xswap list` run (accounts/helpers.rs), the automatic login restore (accounts/restore.rs), the
+//! default-login checks before `cswap run` (accounts/default_login.rs), the Codex sign-in on cloud
+//! boxes, copied in and written back (cloud_boxes/boot_steps.rs, agent_logins.rs), and the
+//! agentbox status look at `~/.codex/auth.json`; with no accounts read, switching accounts at a
+//! limit and account badges stop too. Cursor and Copilot stay. A settings file that can't be read
+//! keeps the last answer, or reads nothing until it can be read.
+//!
+//! CDXC:AgentDataAccess 2026-11-29 DECISION:
 //! User (Q5482 "one global switch", then Q193-Q194): one switch, Read chats from outside Ghostex
 //! (`readChatsOutsideGhostex`), on by default, never asked about, synced to every computer, on
 //! Settings › Accounts. Off means "only chats Ghostex started": Search by Prompt, Import Sessions
@@ -71,31 +84,61 @@ struct Flags {
     sign_ins: bool,
 }
 
+/// What the cached answers were read from: the file, its time and its size (a save within the
+/// clock's resolution keeps the time but rarely the size).
+type Stamp = (PathBuf, Option<(SystemTime, u64)>);
+
+/// The answers when nothing could be read and nothing was read before: nothing is read until the
+/// file can be.
+const CLOSED: Flags = Flags {
+    outside_chats: false,
+    sign_ins: false,
+};
+
 fn flags(paths: &GxserverPaths) -> Flags {
-    static CACHE: OnceLock<Mutex<Option<(PathBuf, Option<SystemTime>, Flags)>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<Option<(Stamp, Flags)>>> = OnceLock::new();
     let file = paths
         .app_config_dir
         .join(crate::shared_settings_file::SETTINGS_FILE_NAME);
-    let modified = std::fs::metadata(&file)
-        .and_then(|meta| meta.modified())
-        .ok();
+    let stamp: Stamp = (
+        file.clone(),
+        std::fs::metadata(&file)
+            .ok()
+            .and_then(|meta| Some((meta.modified().ok()?, meta.len()))),
+    );
     let cache = CACHE.get_or_init(Default::default);
-    if let Ok(guard) = cache.lock() {
-        if let Some((cached_file, cached_modified, flags)) = guard.as_ref() {
-            if *cached_file == file && *cached_modified == modified && modified.is_some() {
-                return *flags;
-            }
+    let last = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    if let Some((cached, flags)) = &last {
+        if *cached == stamp && stamp.1.is_some() {
+            return *flags;
         }
     }
-    let settings = crate::shared_settings_file::read_shared_settings(paths);
-    let flags = Flags {
-        outside_chats: outside_chats_allowed_in(settings.as_ref()),
-        sign_ins: sign_ins_allowed_in(settings.as_ref()),
+    // A file that is there but can't be read keeps the last answer (or reads nothing), never
+    // the defaults, so a broken read can't turn Don't allow back into reading
+    // (CDXC:AgentDataAccess 2026-11-29 in this file).
+    let flags = match crate::shared_settings_file::read_shared_settings_checked(paths) {
+        Ok(settings) => Flags {
+            outside_chats: outside_chats_allowed_in(settings.as_ref()),
+            sign_ins: sign_ins_allowed_in(settings.as_ref()),
+        },
+        Err(_) => return last.map_or(CLOSED, |(_, flags)| flags),
     };
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((file, modified, flags));
+    // Allow or Don't allow: the accounts are read again at once, not from a reading made before.
+    if last.is_some_and(|(_, before)| before.sign_ins != flags.sign_ins) {
+        crate::accounts::runtime::invalidate_snapshot();
     }
+    *cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((stamp, flags));
     flags
+}
+
+/// [`sign_ins_allowed`] for the computer whose files are at `paths` (voice reads it this way).
+pub(crate) fn sign_ins_allowed_at(paths: &GxserverPaths) -> bool {
+    flags(paths).sign_ins
 }
 
 /// Whether this computer's settings let Ghostex read chats from outside Ghostex.
@@ -104,10 +147,13 @@ pub(crate) fn outside_chats_allowed(paths: &GxserverPaths) -> bool {
 }
 
 /// Whether Ghostex may read the Claude and Codex sign-ins (no one chose Don't allow). Every reader of
-/// them asks first: account discovery (accounts/runtime.rs), the Claude token reader that reset
-/// claims and Claude cloud sessions use (accounts/claude_resets.rs), the ChatGPT requests of Codex
-/// accounts (accounts/helpers.rs `codex_request`), a session's login identity
-/// (accounts/session_identity.rs) and voice's ChatGPT sign-in (voice_agent/chatgpt_signin.rs).
+/// them asks first: account discovery (accounts/runtime.rs), every `cswap list` / `xswap list`
+/// (accounts/helpers.rs `json_command_env`), the Claude token reader that reset claims and Claude
+/// cloud sessions use (accounts/claude_resets.rs), the ChatGPT requests of Codex accounts
+/// (accounts/helpers.rs `codex_request`), a session's login identity
+/// (accounts/session_identity.rs), the login restore and default-login checks
+/// (accounts/restore.rs, accounts/default_login.rs), cloud boxes' Codex sign-in
+/// (cloud_boxes/boot_steps.rs) and voice's ChatGPT sign-in (voice_agent/chatgpt_signin.rs).
 pub(crate) fn sign_ins_allowed() -> bool {
     static PATHS: OnceLock<GxserverPaths> = OnceLock::new();
     flags(PATHS.get_or_init(|| crate::paths::get_gxserver_paths(None))).sign_ins

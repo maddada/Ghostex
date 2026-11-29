@@ -10453,7 +10453,7 @@
     {
       "key": "agentSignIns",
       "title": "Claude and Codex sign-ins",
-      "subtitle": "Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working.",
+      "subtitle": "Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, switch accounts at a limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "agentReads",
