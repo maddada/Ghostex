@@ -181,10 +181,20 @@ pub(crate) fn item_pr(link: &str) -> Option<Value> {
     pr_tag(&pr)
 }
 
-/// Where an open PR puts a thread that is not working or waiting: failing checks or requested
-/// changes are To do (work for the coordinator, not the user: the 2026-11-06 meaning of Blocked on
-/// `BOARD_GROUPS`), running checks keep it moving, and green checks or a review to give put it with
-/// the user.
+/// Where an open PR puts a thread that is not working or waiting: running checks keep it moving,
+/// and everything else is To do, because a thread's PR is the coordinator's to fix, to review, and
+/// to merge when the user allows it (failing checks, requested changes, green checks to review, an
+/// approval to merge).
+///
+/// CDXC:Coordinators 2026-11-29 DECISION:
+/// User, of a coordinator's Work panel showing "3 pings" that were three threads' open PRs ("PR #N
+/// waiting on your review"): "Why i see these 3 pings. They're not really pings." A thread's PR is
+/// the coordinator's to review, and to merge when the user allows it (this user lets coordinators
+/// merge their own PRs; the playbook's Safety rule still asks first otherwise), so green
+/// or approved checks put the thread under To do as "PR #N ready for review" or "PR #N approved,
+/// ready to merge", never under Needs you. Needs you is only what the user has to do or decide (an
+/// item's ask, a needs-you to-do, a page or form question, a thread waiting on them). Supersedes the
+/// earlier rule that green or approved PRs were Needs you.
 fn pr_group(pr: &Value) -> Option<(&'static str, String)> {
     let state = text(pr, "state");
     if !matches!(state.as_str(), "open" | "draft" | "") {
@@ -197,8 +207,8 @@ fn pr_group(pr: &Value) -> Option<(&'static str, String)> {
             ("pending", _) => ("moving", format!("CI running on PR #{number}")),
             (_, "changesRequested") => ("later", format!("Changes asked on PR #{number}")),
             _ if state == "draft" => return None,
-            (_, "approved") => ("needs", format!("PR #{number} approved, ready to merge")),
-            _ => ("needs", format!("PR #{number} waiting on your review")),
+            (_, "approved") => ("later", format!("PR #{number} approved, ready to merge")),
+            _ => ("later", format!("PR #{number} ready for review")),
         },
     )
 }
@@ -1169,7 +1179,8 @@ mod tests {
     }
 
     /// A finished thread's open PR places it: failing checks are To do (work for the coordinator,
-    /// not Blocked), running checks move it, green checks put it with the user; a stuck thread stays
+    /// not Blocked), running checks move it, green checks are To do too (the coordinator's to
+    /// review, and to merge when the user allows it, never Needs you); a stuck thread stays
     /// In progress; an item goes On hold.
     #[test]
     fn a_threads_pr_places_it() {
@@ -1188,13 +1199,22 @@ mod tests {
             None,
             now(),
         );
-        assert_eq!(refs(&board, "later"), vec!["Gred"]);
-        assert_eq!(
-            group_of(&board, "later")["rows"][0]["detail"],
-            "CI failing on PR #12"
-        );
+        let mut later = refs(&board, "later");
+        later.sort();
+        assert_eq!(later, vec!["Ggreen", "Gred"]);
+        let detail_of = |id: &str| {
+            group_of(&board, "later")["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["ref"] == id)
+                .map(|row| text(row, "detail"))
+                .unwrap()
+        };
+        assert_eq!(detail_of("Gred"), "CI failing on PR #12");
+        assert_eq!(detail_of("Ggreen"), "PR #12 ready for review");
         assert_eq!(refs(&board, "moving"), vec!["Gamber"]);
-        assert_eq!(refs(&board, "needs"), vec!["Ggreen"]);
+        assert!(refs(&board, "needs").is_empty());
         let mut stuck = thread("Gstuck", "working", 0);
         stuck["stuck"] = json!(true);
         let board = board_value(&[stuck], &[], None, now());

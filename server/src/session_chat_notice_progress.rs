@@ -17,6 +17,25 @@ fn cleared() -> &'static Mutex<HashMap<String, ClearedNotice>> {
     CLEARED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn usage_limit_errors() -> &'static Mutex<HashMap<String, i64>> {
+    static USAGE_LIMIT_ERRORS: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    USAGE_LIMIT_ERRORS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// When the session's transcript last recorded an open usage-limit error (at or after the latest
+/// assistant reply), if `refresh` has observed one. Anchors dateless clock reset times such as
+/// `"resets 2:50pm (Europe/Berlin)"` across a gxserver restart.
+pub(crate) fn usage_limit_error_at(
+    project: &str,
+    session: &str,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let ms = usage_limit_errors()
+        .lock()
+        .ok()
+        .and_then(|entries| entries.get(&key(project, session)).copied())?;
+    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms)
+}
+
 fn key(project: &str, session: &str) -> String {
     crate::server::session_observer_key(project, session)
 }
@@ -126,6 +145,15 @@ pub(crate) fn refresh(
     // A limit the transcript records after the account switch is the new login running out, whatever the screen says: the resumed CLI repaints the old limit with other glyphs and wording, so the screen text cannot tell old from new. Only a transcript error written after the switch time lifts the suppression, in memory and in the row, so the notice can show and the switch pass can act on it.
     if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT {
         lift_switch_suppression_after(repository, &row, project, session, usage_limit_error_at);
+        if let Ok(mut entries) = usage_limit_errors().lock() {
+            let open_limit_at = usage_limit_error_at
+                .filter(|at| response_at.is_none_or(|response| *at >= response));
+            if let Some(at) = open_limit_at {
+                entries.insert(key(project, session), at);
+            } else {
+                entries.remove(&key(project, session));
+            }
+        }
     }
     // A disabled account's error repainted after a switch is the previous login's; one the transcript records after the switch is the new login refusing too, so it lifts the suppression the same way a new usage limit does and the recovery pass can move on to the next account.
     if notice.account_disabled() {

@@ -95,6 +95,7 @@ pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResul
     if actions_on {
         insert_global_quick_actions_capability(&mut merged);
     }
+    insert_pinned_sidebar_order_capability(&mut merged);
     insert_built_in_features(&mut merged);
     Ok(Value::Object(merged))
 }
@@ -177,6 +178,16 @@ fn insert_global_quick_actions_capability(summary: &mut Map<String, Value>) {
     if let Value::Object(capabilities) = summary.entry("capabilities").or_insert_with(|| json!({}))
     {
         capabilities.insert("globalQuickActions".to_string(), json!(true));
+    }
+}
+
+/// `capabilities.pinnedSidebarOrder`: this `ghostex` reads `pin-session --sidebar-order` (actions/dispatch.rs
+/// `pinned_sidebar_order`), so the phone offers Move to Top, Move Up, Move Down and Move to Bottom on pinned sessions.
+/// The CLI sets it for the same reason as `globalQuickActions` above: only this binary knows it reads the flag.
+fn insert_pinned_sidebar_order_capability(summary: &mut Map<String, Value>) {
+    if let Value::Object(capabilities) = summary.entry("capabilities").or_insert_with(|| json!({}))
+    {
+        capabilities.insert("pinnedSidebarOrder".to_string(), json!(true));
     }
 }
 
