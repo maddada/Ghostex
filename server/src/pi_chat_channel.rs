@@ -582,7 +582,8 @@ fn startup_error(
     Ok(json!({ "recorded": true }))
 }
 
-/// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust`, `readGrants` and `startupError`.
+/// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust`, `readGrants`, `startupError` and
+/// `rateLimits`.
 pub(crate) async fn dispatch(
     state: &crate::server::AppState,
     params: &Map<String, Value>,
@@ -594,8 +595,17 @@ pub(crate) async fn dispatch(
         Some("trust") => trust(state, params),
         Some("readGrants") => read_grants(state, params),
         Some("startupError") => startup_error(state, params),
+        Some("rateLimits") => {
+            let (project_id, session_id) = channel_key(params)?;
+            Ok(crate::accounts::live_usage::record(
+                state,
+                &project_id,
+                &session_id,
+                params,
+            ))
+        }
         _ => Err(DomainStateError::bad_request(
-            "The chat channel action is poll, ack, close, trust, readGrants or startupError.",
+            "The chat channel action is poll, ack, close, trust, readGrants, startupError or rateLimits.",
         )),
     }
 }

@@ -41,6 +41,7 @@ pub mod host;
 pub(crate) mod host_lock;
 pub(crate) mod host_mode_switching;
 pub(crate) mod ignored_flags;
+mod live_rate_limits;
 mod omp_elicitation;
 pub(crate) mod pending_switch;
 pub(crate) mod spec;

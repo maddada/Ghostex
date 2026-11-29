@@ -1420,6 +1420,7 @@ fn spawn_and_init_claude(
                                 }));
                             }
                         }
+                        "rate_limit_event" => super::live_rate_limits::claude_event(&msg),
                         "system" => {
                             let subtype = msg.get("subtype").and_then(Value::as_str);
                             if subtype == Some("init") {
@@ -2217,6 +2218,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let cwd = cwd_path.to_string_lossy().to_string();
     let writable_roots = canonicalize_writable_roots(&cwd_path, &parsed.writable_roots);
     let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
+    if let Some(ep) = endpoint.as_ref() {
+        super::live_rate_limits::install(ep);
+    }
     let spool_session_id = endpoint
         .as_ref()
         .map(|ep| ep.session_id.clone())
