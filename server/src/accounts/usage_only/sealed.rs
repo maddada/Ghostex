@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::store::{self, UsageAccount};
 use super::UsageProvider;
-use crate::logging::{GxserverLogInput, GxserverLogger, LogLevel};
+use crate::logging::GxserverLogger;
 use crate::paths::GxserverPaths;
 use crate::sealed_copy;
 
@@ -83,11 +83,17 @@ fn refresh(paths: &GxserverPaths) -> Result<(), String> {
     )
 }
 
-/// After a save (the caller may still hold `store::lock`): remakes the copy on its own thread.
+/// After a save, called under `store::lock`: deletes the old copy now, so a removed token can't
+/// outlive the save (a thread that never starts, a gxserver killed mid-seal), then remakes it on
+/// its own thread.
 pub(super) fn refresh_after_save(paths: &GxserverPaths) {
+    let _ = sealed_copy::remove(&path(paths));
     let paths = paths.clone();
     sealed_copy::refresh_soon(path(&paths), move || {
-        let _ = refresh(&paths);
+        if let Err(reason) = refresh(&paths) {
+            let logger = GxserverLogger::new(paths.clone());
+            sealed_copy::log_deferred(&logger, "usageAccountsSealedCopyDeferred", reason);
+        }
     });
 }
 
@@ -99,15 +105,6 @@ pub(crate) fn sync_sealed_usage_accounts_at_startup(
     logger: &GxserverLogger,
 ) {
     if let Err(reason) = refresh(paths) {
-        let _ = logger.log(GxserverLogInput {
-            level: LogLevel::Warn,
-            event: "usageAccountsSealedCopyDeferred".to_string(),
-            server_id: None,
-            request_id: None,
-            client: None,
-            duration_ms: None,
-            error: Some(reason),
-            details: None,
-        });
+        sealed_copy::log_deferred(logger, "usageAccountsSealedCopyDeferred", reason);
     }
 }

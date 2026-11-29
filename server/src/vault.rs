@@ -366,6 +366,9 @@ fn read_key_file(file: &Path) -> Result<[u8; 32], String> {
     parse_hex_key(text.trim()).ok_or_else(|| "The vault key file is damaged.".to_string())
 }
 
+/// Creates the key file whole: the key is written and synced to a temporary file first, then
+/// linked into place, which fails when the file is already there (another thread or process made
+/// it first), so nobody ever reads a half-written key and an existing key is never replaced.
 fn create_key_file(file: &Path) -> Result<[u8; 32], String> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)
@@ -373,6 +376,11 @@ fn create_key_file(file: &Path) -> Result<[u8; 32], String> {
     }
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
+    let temp = file.with_extension(format!(
+        "key.{}.{:016x}.tmp",
+        std::process::id(),
+        rand::random::<u64>()
+    ));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -380,14 +388,14 @@ fn create_key_file(file: &Path) -> Result<[u8; 32], String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    match options.open(file) {
-        Ok(mut handle) => {
-            crate::platform::owner_only::restrict_file(file);
-            handle
-                .write_all(hex_encode(&bytes).as_bytes())
-                .map_err(|error| format!("Couldn't write the vault key file: {error}"))?;
-            Ok(bytes)
-        }
+    let written = options.open(&temp).and_then(|mut handle| {
+        handle.write_all(hex_encode(&bytes).as_bytes())?;
+        handle.sync_all()
+    });
+    let linked = written.and_then(|()| std::fs::hard_link(&temp, file));
+    let _ = std::fs::remove_file(&temp);
+    match linked {
+        Ok(()) => Ok(bytes),
         // Another thread or process created it first: use theirs.
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => read_key_file(file),
         Err(error) => Err(format!("Couldn't create the vault key file: {error}")),
