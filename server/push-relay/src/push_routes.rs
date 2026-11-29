@@ -143,7 +143,7 @@ pub fn router() -> Router<Arc<Relay>> {
         .route(&format!("{PUSH_PREFIX}/v1/widgets"), post(widgets))
         .route(
             &format!("{PUSH_PREFIX}/v1/mailbox"),
-            get(mailbox_take).put(mailbox_put).head(mailbox_head),
+            get(mailbox_get).put(mailbox_put).head(mailbox_head),
         )
         .route(
             &format!("{PUSH_PREFIX}/v1/snapshot"),
@@ -510,12 +510,13 @@ async fn mailbox_put(
     )
 }
 
-/// A HEAD must not take the token a GET hands out once, so the mailbox refuses it.
+/// Axum would answer a HEAD with the GET handler, which counts and logs a read that hands out nothing; the mailbox
+/// refuses it instead.
 async fn mailbox_head() -> Response {
     let mut response = answer(
         405,
         json!({ "ok": false, "error": "method-not-allowed",
-            "detail": "The mailbox is read with GET, which takes the entry." }),
+            "detail": "The mailbox is read with GET." }),
     );
     response
         .headers_mut()
@@ -523,7 +524,7 @@ async fn mailbox_head() -> Response {
     response
 }
 
-async fn mailbox_take(
+async fn mailbox_get(
     State(relay): State<Arc<Relay>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
@@ -536,10 +537,10 @@ async fn mailbox_take(
     let routes = &relay.push;
     match routes
         .store
-        .take_mailbox(&key, now, || routes.per_mailbox_id.take(&key, now))
+        .mailbox(&key, now, || routes.per_mailbox_id.take(&key, now))
     {
         Ok(Some(value)) => {
-            relay.log(&format!("mailbox taken id={}", token_label(&key)));
+            relay.log(&format!("mailbox read id={}", token_label(&key)));
             // Stored only after `valid_token`, so it is ASCII hex.
             let token = String::from_utf8(value).unwrap_or_default();
             answer(200, json!({ "ok": true, "token": token }))

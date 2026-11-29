@@ -17,7 +17,7 @@
 //! checked here). What someone else can do with the relay is in `README.md`.
 //!
 //! It logs a line for each push Apple answered or that got no answer, each refusal in a route's own code, each
-//! store and each mailbox take (the outcome, Apple's status and reason, an 8-hex hash of a token or id), each body
+//! store and each mailbox read (the outcome, Apple's status and reason, an 8-hex hash of a token or id), each body
 //! refused because every place for bodies was taken or because it came too slowly, and start-up lines; not health
 //! checks, snapshot reads, reads of an empty id, the mailbox's HEAD or a body refused for its size or broken off
 //! before the route's code. Never a token, an id, a content state, an envelope, a snapshot or anything from the
