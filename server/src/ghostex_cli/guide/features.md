@@ -833,7 +833,8 @@ sending a message on, sending to a parked session takes it out of Parked; turn
 off the Moving section for a list where working sessions stay put. Pinned sessions come
 first, in the order you give them (drag a pinned card above or below another
 pinned card of the same list or project group; the Project sidebar's Pinned
-keeps the same order; see Pinned order below), and above them a Drafts section holds every session nobody has sent a
+keeps the same order; on the phone, long-press a pinned session and use More ›
+Move to Top, Move Up, Move Down or Move to Bottom; see Pinned order below), and above them a Drafts section holds every session nobody has sent a
 message to yet (the pencil), newest first, until its first message is sent;
 it opens on its own whenever a new session lands in it.
 A coordinator's threads sit folded under its card (see Threads in the Unified
@@ -1818,8 +1819,10 @@ it is left out, and the original session carries on untouched. It works for
 Claude Code sessions; other agents fork only the whole conversation. From a
 terminal: `ghostex fork-session <selector> --message-id <id>`, with the id
 `ghostex read-session-chat <selector> --json` shows for the message.
-Once a conversation has forks, a small branch button in the chat's top right
-lists every session that shares the earlier history, including the thread you
+A forked chat shows a "Forked from <chat>" line where the fork happened (at the
+top when it was forked before any message); click or tap the chat's name to open
+the chat it came from. Once a conversation has forks, Branches in the chat box's ⋯
+menu lists every session that shares the earlier history, including the thread you
 forked away from, and switches to the one you pick; a stopped branch is resumed
 when you open it.
 
@@ -2042,7 +2045,8 @@ Related settings: `autoSleep*`, `keepViewsLoaded`, `clickToWakeSleepingSessions`
 
 Session Chat renders the same agent session as a chat GUI: composer with
 image paste and Ctrl+G rich prompt editor, a prompt queue that sends when the
-agent stops, transcript with thinking, tool, and edit cards, subagent
+agent stops (a queued message with pictures shows their count; click or tap a
+queued message to see all of it and its pictures), transcript with thinking, tool, and edit cards, subagent
 transcripts, question and approval cards, rewind, and a note per session (with
 the Session notes extension on).
 **Approvals above the chat box**: when the agent asks for permission (a Claude
@@ -2195,6 +2199,14 @@ or right edge for a round previous or next button; on the phone swipe sideways
 (when not zoomed in) or tap the buttons at the sides. A counter such as 3 / 6
 shows where you are, each picture opens fitted to the window, and Escape (or a
 click beside the picture) closes it.
+To draw on a picture before you send it, hover its thumbnail in the chat box and
+click the pencil in its top-left corner, or click **Mark up** (the pencil) in
+the picture viewer's toolbar or its right-click menu. The picture opens in the
+Ghostex Capture editor (crop, arrows, text, rectangles). **Save** puts the
+marked-up picture in place of the one in the chat box; a picture from the chat
+itself (a sent message or an agent's reply) comes back as a new attachment with
+**Add to chat box**. **Discard** or Escape leaves everything as it was. Mark up
+is on the computer app only, not in a browser or on the phone.
 When the agent opens a picture file (Claude's Read, Codex's view image,
 OpenCode's read, or any agent reading an image), its row in the chat shows a
 small thumbnail of it at the row's right, beside its duration. When the turn folds into "Worked for …" or "Previous
@@ -2546,7 +2558,10 @@ won't ask for permission before edits or commands (at your own risk). Claude can
 also put itself into Plan mode on its own, for example when a message asks it to
 plan something; Ghostex then switches the session straight back to the mode you
 had, so only you change it. Plan mode you pick yourself (the Mode button, `/plan`,
-or Shift+Tab in the terminal) stays on. In Terminal-based sessions, Claude can
+or Shift+Tab in the terminal) stays on. When Claude proposes a plan, the plan stays in the
+chat as a one-line Plan card: click it to read the whole plan, or use its Copy
+and Save to Markdown buttons to keep it. While Claude waits for your answer, the
+Ready to code? card below it shows only the choices. In Terminal-based sessions, Claude can
 only use Full permissions when it was started with it allowed (Settings > Agents >
 Agent approvals > Full permissions does that for new chats). For a chat started
 without it, the Mode menu greys Full permissions out and shows a Restart in Full
@@ -3097,6 +3112,12 @@ without a keyboard shortcut. Both stop any
 ongoing scroll momentum so the conversation settles at the bottom. This takes
 priority over paragraph selection or adding a cursor in the composer; rebind or
 clear Scroll Chat to Bottom in Settings > Hotkeys (`scrollChatToBottom`).
+On desktop and web, a chat with two or more of your messages has a minimap down its
+right side: one dash per message you sent, shown while the pointer is over that edge.
+Click a dash to jump to that message, or hover it to preview it. The arrows above and
+below the dashes step to the previous or next of your messages. The Previous Prompt and
+Next Prompt hotkeys do the same and have no key until you set one in Settings > Hotkeys
+(`previousChatPrompt`, `nextChatPrompt`). The phone has no minimap.
 On mobile, choose Codex models and effort directly from the chat box dropdowns,
 including before sending the first message in a new draft. Model, effort, and mode choices wait until the agent can apply
 them. The connected computer needs a Ghostex version with
@@ -3121,8 +3142,8 @@ accepted, its text returns to the chat composer for editing. Rewind to here
 also returns the selected text when the message was never accepted, keeping
 anything already in the composer (`ghostex interrupt-session-chat <session>`).
 To stop the agent and send a new message at once, press Ctrl+Enter in the chat box
-(on every platform, the same key Claude Code uses in the terminal), or choose Interrupt & Send in Send's popup; on the phone, hold Send and choose Interrupt & Send
-(the same menu has Compact & Send). It is offered while the agent is working; Send's popup opens over the chat box when you point at Send with words in the box, or when you right-click Send: Send (Enter), Queue (Tab), Interrupt & Send (Ctrl+Enter) and Compact & Send (Option+Enter, Alt+Enter on Windows and Linux), each dimmed while it can't run; Escape or a click elsewhere closes it. Claude Code stops its turn and
+(on every platform while Enter sends, and on macOS in both modes; on Linux and Windows when Settings > Chat > Send with is set to Ctrl+Enter, Ctrl+Enter sends normally and Ctrl+Shift+Enter interrupts and sends), or choose Interrupt & Send in Send's popup; on the phone, hold Send and choose Interrupt & Send
+(the same menu has Compact & Send). Settings > Chat > Send with (`chatEnterSends`, synced across your computers) switches between Enter to send (the default, Shift+Enter adds a new line) and Cmd+Enter (Ctrl+Enter on Linux and Windows) to send while Enter adds a new line. It is offered while the agent is working; Send's popup opens over the chat box when you point at Send with words in the box, or when you right-click Send: Send (Enter or Cmd+Enter/Ctrl+Enter), Queue (Tab), Interrupt & Send (Ctrl+Enter, or Ctrl+Shift+Enter on Linux/Windows when Ctrl+Enter sends) and Compact & Send (Option+Enter, Alt+Enter on Windows and Linux), each dimmed while it can't run; Escape or a click elsewhere closes it. Claude Code stops its turn and
 takes the message the way its own Ctrl+Enter does, and other agents are stopped as
 with Escape before the message is sent. While the agent is idle, Ctrl+Enter just sends.
 Codex rewind goes back to before the selected prompt in the same conversation,
@@ -4196,7 +4217,7 @@ Related settings: `hideAccountEmails`, `preferredAgentInterface`, `sessionChatTh
 slider that reads Auto until dragged; a percentage is the widest the transcript gets, taken of
 the window, so a side panel you open takes the empty space beside it first), `sessionChatDetailedView`,
 `sessionChatFileEditPreviews`, `sessionChatMutedThinking`,
-`sessionChatKeepComposerExpanded`, `sessionChatConfirmEscapeInterrupt`,
+`sessionChatKeepComposerExpanded`, `sessionChatConfirmEscapeInterrupt`, `chatEnterSends`,
 `terminalViewWidthMode` (`match-chat` makes the terminal body the same width
 as the chat transcript), `terminalWidthApplyToCommandPaneTerminals`.
 
@@ -7782,9 +7803,12 @@ a row for every finished session; one that did not alert is already marked read.
 
 To hear and see alerts only when you are needed, set Alert me for under Settings >
 Notifications to Needs you only (`attentionAlertsFor`, `all` by default). The
-agent finished sound and the system notification then come only when an agent
+sound and the system notification then come only when an agent
 asks you something, waits for your permission or approval, shows a connector
-card, or ends its message with a 🛑 Blocked or ❓ Needs you section. The Notifications
+card, or ends its message with a 🛑 Blocked or ❓ Needs you section. You can also
+set a separate sound for when an agent needs you under Settings > Notifications >
+Agent needs you sound (`needsYouSound`, `same` by default to match Agent finished
+sound). The Notifications
 bell and the sidebar dots still show every finished session. The phone app has
 its own Alert me for under Settings > Notifications, with the same choices, for
 its attention sound and its Finished notifications. `ghostex sessions
@@ -7796,7 +7820,7 @@ needs you, until you look at it: turn on Finished-work border under Settings >
 Notifications (off by default) and pick its colour from the swatch beside the
 switch (`showFinishedWorkBorder`, `finishedWorkBorderColor`).
 
-Related settings: `completionSound`, `actionCompletionSound`, `copySound`,
+Related settings: `completionSound`, `needsYouSound`, `actionCompletionSound`, `copySound`,
 `showMacOSAttentionNotifications`, `attentionAlertsFor`, `resetExpirySystemNotifications`,
 `showFinishedWorkBorder`, `finishedWorkBorderColor`,
 `showNotificationOnTerminalBell` (Settings > Notifications),
@@ -9792,7 +9816,9 @@ terminalViewWidthMode match-chat`.
 - "Run an agent on a schedule": see Automations; open the Automate view or
   drive `ghostex automation-save`.
 - "Play a sound and notify me when an agent finishes": `completionSound`
-  (any value except `off`), `showMacOSAttentionNotifications true`, the
+  (any value except `off`), `needsYouSound` (optional separate sound when an
+  agent needs you; `same` by default to match `completionSound`),
+  `showMacOSAttentionNotifications true`, the
   menu bar badges (always on; remove the item from the menu bar itself), and the
   sidebar bell (kept visible with `notificationsTitlebarButtonHidden false`)
   lists every finished turn with what the agent said.

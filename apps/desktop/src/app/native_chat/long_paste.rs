@@ -62,6 +62,7 @@ impl NativeChatView {
         let secret_like = ghostex_gx_chat_core::composer::secret_like::looks_like_secret(&text);
         self.start_upload(
             super::composer_attach::Upload::Text { text, secret_like },
+            None,
             cx,
         );
         true

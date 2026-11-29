@@ -449,6 +449,14 @@ impl Turn {
             .blocks
             .iter()
             .any(|block| matches!(block, SessionChatBlock::ImageRef { .. }));
+        // CDXC:SessionChat 2026-11-28 WHY: the chat draws a plan Claude proposed as a Plan card
+        // out of the fold (gx-chat-core `transcript/plan_card.rs`, where the user's decision is),
+        // so a folded turn keeps the call in view like a sent message; deferred, the card was
+        // missing until the fold was opened.
+        let plan = message.blocks.iter().any(|block| {
+            matches!(block, SessionChatBlock::ToolCall { name, input, .. }
+                if ghostex_gx_chat_core::transcript::plan_card::proposes_plan(name, input))
+        });
         // A command's card line (`ghostex gbots create`'s "GBot added", gx-protocol chat_card.rs)
         // is drawn out of the fold like a sent message, so its row stays in view like one.
         let chat_card = message.blocks.iter().any(|block| {
@@ -459,6 +467,7 @@ impl Turn {
             || final_reply
             || question
             || sent_message
+            || plan
             || chat_card
             || visible
             || (reply && asks_questions(&message))

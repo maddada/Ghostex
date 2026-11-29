@@ -291,6 +291,54 @@ impl NativeChatView {
         tiles
     }
 
+    /// One picture tile of the chat box (48pt, cover-cropped, its file name on hover): a click
+    /// opens the viewer on `images` at `index`. A queued message's popup draws its pictures with
+    /// it too (queued_prompt_panel.rs).
+    pub(super) fn picture_tile(
+        &mut self,
+        id: gpui::ElementId,
+        aria: &'static str,
+        images: &[Value],
+        index: usize,
+        label: String,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        // The transcript's own cover-cropped copy (the tile is the transcript thumbnail's
+        // size): painting the picture itself here made GPUI decode it at full size and keep
+        // that copy for as long as the app ran.
+        let source = self.chat_image_tile(&images[index], p, cx);
+        let open = images.to_vec();
+        div()
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(aria)
+            .chat_cursor_pointer()
+            .size_full()
+            .rounded(px(8.0 * s))
+            .overflow_hidden()
+            .border_1()
+            .border_color(p.input_border)
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+            })
+            .when_some(
+                match source {
+                    ChatImageTile::Thumbnail(shrunk) => Some(img(shrunk)),
+                    ChatImageTile::Whole(bytes) => Some(img(bytes)),
+                    ChatImageTile::Uri(url) => Some(img(url)),
+                    ChatImageTile::Loading | ChatImageTile::Unavailable(_) => None,
+                },
+                |tile, image| tile.child(image.size_full().object_fit(gpui::ObjectFit::Cover)),
+            )
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.open_image_viewer(open.clone(), index, cx)),
+            )
+            .file_menu(super::file_actions::image_file_path(&images[index]), cx)
+            .into_any_element()
+    }
+
     pub(super) fn render_reference_previews(
         &mut self,
         references: Vec<super::composer_references::ComposerReference>,
@@ -304,6 +352,8 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let s = p.scale;
         let remove = remove_button_look(p);
+        // Mark up is for the chat box's own pictures, not a question answer's.
+        let markup = answer_key.is_none() && !disabled && self.picture_markup_available();
         let attachments: Vec<_> = references
             .iter()
             .filter(|reference| reference.kind == "image")
@@ -340,48 +390,22 @@ impl NativeChatView {
             let removed = range.clone();
             let answer_key = answer_key.clone();
             let outlined = active.as_deref() == Some(path.as_str());
-            // The transcript's own cover-cropped copy (the tile is the transcript thumbnail's
-            // size): painting the picture itself here made GPUI decode it at full size and keep
-            // that copy for as long as the app ran.
-            let source = self.chat_image_tile(&images[index], p, cx);
-            let open = images.clone();
+            let marked = images[index].clone();
             row = row.child(
                 div()
                     .relative()
                     .flex_shrink_0()
                     .group(TILE_GROUP)
                     .size(px(TILE_PX * s))
-                    .child(
-                        div()
-                            .id(("chat-attachment", index))
-                            .role(gpui::Role::Button)
-                            .aria_label("View pasted image")
-                            .chat_cursor_pointer()
-                            .size_full()
-                            .rounded(px(8.0 * s))
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(p.input_border)
-                            .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(label.clone())
-                                    .build(window, cx)
-                            })
-                            .when_some(
-                                match source {
-                                    ChatImageTile::Thumbnail(shrunk) => Some(img(shrunk)),
-                                    ChatImageTile::Whole(bytes) => Some(img(bytes)),
-                                    ChatImageTile::Uri(url) => Some(img(url)),
-                                    ChatImageTile::Loading | ChatImageTile::Unavailable(_) => None,
-                                },
-                                |tile, image| {
-                                    tile.child(image.size_full().object_fit(gpui::ObjectFit::Cover))
-                                },
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_image_viewer(open.clone(), index, cx)
-                            }))
-                            .file_menu(super::file_actions::image_file_path(&images[index]), cx),
-                    )
+                    .child(self.picture_tile(
+                        ("chat-attachment", index).into(),
+                        "View pasted image",
+                        &images,
+                        index,
+                        label,
+                        p,
+                        cx,
+                    ))
                     // React's `outline: 2px solid white; outline-offset: 1px` on the active
                     // thumbnail. GPUI has no outline, so a ring is painted around the tile; it has
                     // no id or listener, so it takes no input.
@@ -446,7 +470,48 @@ impl NativeChatView {
                                     this.remove_composer_attachment(removed.clone(), window, cx)
                                 }
                             })),
-                    ),
+                    )
+                    /*
+                    CDXC:GhostexCapture 2026-11-28 DECISION:
+                    User (Q5361): a Mark up button on the chat box's picture tiles opens the picture in the Capture editor (picture_markup.rs). It is the remove button's circle in the opposite corner, shown on hover the same way.
+                    */
+                    .when(markup, |tile| {
+                        tile.child(
+                            div()
+                                .id(("chat-attachment-markup", index))
+                                .role(gpui::Role::Button)
+                                .aria_label("Mark up image")
+                                .invisible()
+                                .group_hover(TILE_GROUP, |style| style.visible())
+                                .block_mouse_except_scroll()
+                                .absolute()
+                                .top(px(-5.0 * s))
+                                .left(px(-5.0 * s))
+                                .chat_cursor_pointer()
+                                .size(px(16.0 * s))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(p.input_border)
+                                .bg(remove.fill)
+                                .hover(move |style| style.visible().bg(remove.hover))
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new("Mark up")
+                                        .build(window, cx)
+                                })
+                                .child(
+                                    gpui::svg()
+                                        .path("titlebar/pencil.svg")
+                                        .size(px(9.0 * s))
+                                        .text_color(remove.glyph),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.mark_up_picture(&marked, cx)
+                                })),
+                        )
+                    }),
             );
         }
         if pending > 0 {
