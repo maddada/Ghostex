@@ -6,6 +6,7 @@
 
 - **Fixed: GBot Settings and the theme editor were see-through over an art theme.** They now get the same frosted glass as Settings, so the window behind no longer shows through their text (seen on Linux).
 - **Fixed: the phone hid the real WSL error.** When a Windows computer uses WSL and `wsl.exe` fails over SSH, the phone now shows the error `wsl.exe` gave under the WSL setup hint (#720).
+- **Fixed: a coordinator's "Sign in to another account" warning to-do kept coming back every few minutes.** Ghostex now raises it once per step (70%, 85%, 95%), keeps the same open to-do updated in place instead of dropping and re-adding it, and remembers Done, Dismiss, an answer or Not now until the next step or reset (#794).
 
 ## 12.5.0 - 2026-11-28
 
