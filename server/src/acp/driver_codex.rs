@@ -1418,6 +1418,25 @@ fn spawn_and_init_codex(
         }
     };
 
+    // The thread must not have more access than the profile it was opened on gives
+    // (`thread_reply_widens_profile`): a config file that adds to that profile is refused here.
+    if let Some(extra) = effective_profile.and_then(|plain| {
+        keep_default::thread_reply_widens_profile(
+            plain,
+            &thread_res,
+            std::path::Path::new(&cfg.cwd),
+            crate::accounts::launch::home().ok().as_deref(),
+        )
+    }) {
+        process_gen.fetch_add(1, Ordering::AcqRel);
+        *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+        stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+        return Err(format!(
+            "Codex opened this chat with more access than Ghostex asked for ({extra}), so it was not started. A config file may be adding to Ghostex's sandbox profile: check the .codex/config.toml files in this folder, then try again."
+        ));
+    }
+
     let thread_id = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         let tid = thread_res

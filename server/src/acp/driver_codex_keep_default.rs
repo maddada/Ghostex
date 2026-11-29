@@ -304,6 +304,63 @@ fn repository_root(cwd: &Path) -> Option<PathBuf> {
     (main_git_dir.canonicalize().ok()? == common_dir).then(|| main_root.to_path_buf())
 }
 
+/// Why the thread Codex opened has more access than the Ghostex profile it was opened on
+/// (`plain`, the profile's plain name) gives, or `None` when the reply shows nothing extra.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security review of PR #890, finding 2: the random profile names keep a config file from adding to Ghostex's profiles only while the names are unknown, and they are not secret from everything (the running app-server's command line, Codex's saved thread after the first reply). Codex says what the thread got in its reply to `thread/start`, `thread/resume` and `thread/fork`: with a writable home planted under `ghostex-ro` the reply said `workspaceWrite` with the home folder in `writableRoots`. So every thread open is checked against what its profile can look like, for Keep default chats and chats with a picked level alike, and a thread that got more is not used (`spawn_and_init_codex` stops the app-server and the start fails with the reason). The fix then no longer rests on the names.
+/// What each profile may show (measured on codex-cli 0.172.0, Linux): `ghostex-ro` and `ghostex-api-ro` are `readOnly`; `ghostex-ws` and `ghostex-api-ws` are `workspaceWrite` with no writable root beyond the chat's folder and the temporary folders `:workspace` includes, `ghostex-ws` with the network off; `ghostex-full` on Linux lists the home folder and `/tmp`. Not checked: `ghostex-full` on other systems, where the profile writes everywhere already; `ghostex-keep`, whose shape is the user's own profile (a project that could change it makes the pick read-only, `pick_from_layers`); and a reply without `sandbox` (an older Codex), which says nothing.
+pub(super) fn thread_reply_widens_profile(
+    plain: &str,
+    reply: &Value,
+    cwd: &Path,
+    home: Option<&Path>,
+) -> Option<String> {
+    let sandbox = reply.get("sandbox").filter(|sandbox| sandbox.is_object())?;
+    let kind = sandbox
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let network = sandbox.get("networkAccess").and_then(Value::as_bool) == Some(true);
+    let (may_write, may_use_network, extra_roots): (bool, bool, Vec<PathBuf>) = match plain {
+        "ghostex-ro" | "ghostex-api-ro" => (false, false, Vec::new()),
+        "ghostex-ws" => (true, false, Vec::new()),
+        "ghostex-api-ws" => (true, true, Vec::new()),
+        "ghostex-full" if cfg!(target_os = "linux") => (
+            true,
+            true,
+            home.map(Path::to_path_buf).into_iter().collect(),
+        ),
+        _ => return None,
+    };
+    match kind {
+        "readOnly" => {}
+        "workspaceWrite" if may_write => {
+            let mut allowed: Vec<PathBuf> = vec![cwd.to_path_buf(), PathBuf::from("/tmp")];
+            allowed.extend(std::env::var_os("TMPDIR").map(PathBuf::from));
+            allowed.extend(extra_roots);
+            let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            let allowed: Vec<PathBuf> = allowed.iter().map(|path| real(path)).collect();
+            let outside = sandbox
+                .get("writableRoots")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|root| {
+                    let root = real(Path::new(root));
+                    !allowed.iter().any(|folder| root.starts_with(folder))
+                });
+            if let Some(root) = outside {
+                return Some(format!("{root} is writable"));
+            }
+        }
+        "workspaceWrite" => return Some("files are writable in a read-only chat".to_string()),
+        other => return Some(format!("its sandbox is {other}")),
+    }
+    (network && !may_use_network).then(|| "the network is on".to_string())
+}
+
 /// The `config` a Keep default thread opens with for `sandbox`: the Ghostex profile as tight as
 /// the user's own Codex setting, named as this start of the app-server knows it (`suffix`). `api`
 /// is a gbot API chat, whose two profiles have no full-access twin and cannot extend a profile of
