@@ -6332,9 +6332,9 @@ call, it starts when the agent has been thinking or running a tool for 1.5 s wit
 fades out as soon as the agent speaks or you talk, and stops when the call ends. It plays in the
 call's own audio and never plays in recorded-turn calls, Dictate or Read aloud. Its settings
 are in the phone's Settings > Voice under Calls on this phone and are kept on that phone, not on
-the computer: a Waiting music switch (on by default), its own volume from 0 to 100 % (30 % by
-default), and a choice of pieces, each with a short preview that also works while the switch is
-off. Calls from the desktop have no waiting music.
+the computer: a Waiting music switch (off until you turn it on), its own volume from 0 to 100 %
+(30 % by default), and a choice of pieces, each with a short preview that also works while the
+switch is off. Calls from the desktop have no waiting music.
 
 The voice agent is a built-in extension, on by default; its settings are
 Settings > Voice Agent, under App in the Settings sidebar right below Dictation.
