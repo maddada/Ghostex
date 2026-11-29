@@ -179,6 +179,14 @@ pub struct AutopilotConfig {
     /// CDXC:Autopilot 2026-11-18 DECISION:
     /// User: read-only threads must not get stuck on an approval ("agent is getting stuck on this which i dont want to happen", "we need to fix this"), and "yes do this but add a toggle for it in settings that ppl can toggle on if they want". Off (the default), Autopilot never takes a read-only thread out of read-only and never leaves it waiting either: it approves what only reads, answers a plan exit with "No, keep planning" and a note, and declines edits and commands (server/src/server/autopilot_answers.rs). On, it approves the plan exit with the Yes that fits the tier, and the thread's later cards are judged like any thread's.
     pub read_only_leave_plan: bool,
+    /// Leave a removal that Claude's safety check (or Ghostex's own reading of the command)
+    /// called dangerous to the user, at every level, instead of judging its card like any other.
+    /// Off, and with no row in Settings yet.
+    ///
+    /// CDXC:Autopilot 2026-11-30 WHY:
+    /// The security review of PR #880 found that Autopilot approves a Native Claude card for `rm -rf /*` or `rm -rf .` after its minute (they are not "outside the project" to its hard limit), while a chat at Full permissions refuses the same command. The user's rule for those cards was "Autopilot can approve those anyways", so whether it covers such removals is their call (question Q248, with the recommendation that Autopilot leaves them). This is that choice as a switch, built and off until they answer; `{"op":"set","patch":{"leaveFlaggedRemovals":true}}` on `/api/autopilot` turns it on.
+    /// SEE-ALSO: server/src/server/autopilot_answers.rs (the verdict), server/src/acp/mod.rs `is_claude_flagged_removal`, server/src/server/autopilot_http.rs (turning it off counts as widening).
+    pub leave_flagged_removals: bool,
     /// "Use a limit reset when an account hits its limit": while Autopilot is on, a Claude account
     /// that a session Autopilot covers waits on, with no other account that has room, uses one of
     /// its banked limit resets (server/src/accounts/autopilot_reset.rs). Off by default, and only
@@ -223,6 +231,7 @@ impl Default for AutopilotConfig {
             answer_approvals: true,
             answer_approvals_set: false,
             read_only_leave_plan: false,
+            leave_flagged_removals: false,
             use_limit_resets: false,
             supervisor: SupervisorModel::OpusMedium,
             supervisor_pick: None,

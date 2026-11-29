@@ -806,8 +806,10 @@ pub(super) async fn route_sessions_http(
                 endpoint.path,
                 request_id,
                 &body_json,
-                |_, db, params, _| {
-                    crate::coordinators::handle_read_grants_endpoint(&caller, db, params)
+                |repository, db, params, _| {
+                    crate::coordinators::handle_read_grants_endpoint(
+                        &caller, repository, db, params,
+                    )
                 },
             )
         }

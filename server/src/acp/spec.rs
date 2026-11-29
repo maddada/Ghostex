@@ -264,6 +264,10 @@ pub struct AcpAccountWrapper {
 /// Server-generated structured launch profile for `ghostex acp-host`. Non-CLI launches build the
 /// agent subprocess argv exclusively from these Ghostex-owned fields and Ghostex's own settings,
 /// NEVER forwarding flags or leading env vars from a user- or agent-supplied command string.
+/// Two things are read out of the owner's saved command, by name and nothing else: a bypass flag
+/// as the Full permissions choice (`owner_command_requests_full_access`), and Claude's
+/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs). Only the user's own devices
+/// can save a command with either (`approval::command_widens_agent_reach`).
 #[derive(Clone, Debug, Default)]
 pub struct AcpLaunchProfile {
     pub account_wrapper: Option<AcpAccountWrapper>,

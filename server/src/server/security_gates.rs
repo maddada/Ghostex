@@ -283,7 +283,7 @@ fn accept_all_default_raise_refused(
     params: &Map<String, Value>,
 ) -> bool {
     use crate::acp::approval::{
-        accept_all_mode_change_raises, command_has_accept_all_flag,
+        accept_all_mode_change_raises, command_widens_agent_reach,
         global_accept_all_enabled_in_shared_settings, is_accept_all_auto_value,
         is_accept_all_disabled_value, is_accept_all_enabled_value,
     };
@@ -336,7 +336,7 @@ fn accept_all_default_raise_refused(
                             || agent
                                 .get("command")
                                 .and_then(Value::as_str)
-                                .is_some_and(command_has_accept_all_flag)
+                                .is_some_and(command_widens_agent_reach)
                     })
                 })
         }
@@ -419,7 +419,7 @@ fn accept_all_default_raise_refused(
                         // Fail closed when an agent entry lacks an identity key and tries to
                         // enable accept-all (or could mask a disabled agent when global is on).
                         if is_elevated_mode(incoming_mode)
-                            || incoming_cmd.is_some_and(command_has_accept_all_flag)
+                            || incoming_cmd.is_some_and(command_widens_agent_reach)
                             || global_enabled
                         {
                             return true;
@@ -433,7 +433,7 @@ fn accept_all_default_raise_refused(
                     }
                     if let Some(cmd) = incoming_cmd {
                         let unchanged = stored_cmds.get(&key).map(String::as_str) == Some(cmd);
-                        if !unchanged && command_has_accept_all_flag(cmd) {
+                        if !unchanged && command_widens_agent_reach(cmd) {
                             return true;
                         }
                     }

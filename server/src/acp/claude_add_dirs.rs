@@ -2,7 +2,8 @@
 //!
 //! CDXC:NativeApprovals 2026-11-29 DECISION:
 //! User (agent GUI picks, pick 4): Native Claude matches the other agent GUI "including passing extra folders with --add-dir so reads there don't start asking". A Native chat now asks before a read outside the project (acp/claude_flagged.rs), and it used to drop an `--add-dir` typed into the agent's command (Settings > Agents) with only the "Custom flags ignored" card, so a folder the same command reads freely in Terminal mode would have started asking. Native now passes those folders to Claude as `--add-dir`, the one other flag of the owner's command it honors besides the bypass flag (acp/spec.rs `owner_command_requests_full_access`).
-//! WHY only as Claude's own extra folders, not as folders Auto-edits may edit in: an agent command without a bypass flag can be saved from a paired device or by an agent (`sidebar_hud/mutations.rs` gates only the bypass flags), so the flag must not widen what a level approves by itself. Claude stops asking about reads there (as every read was approved before 2026-11-29, and as the same command does in Terminal mode); an edit there is still asked below Full permissions.
+//! WHY only as Claude's own extra folders, not as folders Ghostex's Auto-edits may edit in: Ghostex's own levels keep Claude in its default mode, where an added folder only stops the read cards (and Claude's read-only shell commands such as `cat`) there; an edit there is still asked below Full permissions. On Keep default with Claude in its own accept-edits or auto mode, Claude decides by itself and edits in an added folder without asking, as it does in Terminal-based mode (measured on Claude Code 2.1.332 in the security review of PR #880; the guide says so).
+//! WHY only the user's own devices can save it, and never the root or the home folder: the security review found that an agent's session token could save `claude --add-dir /`, which switched the read cards off for every later chat of that agent. Saving a command with `--add-dir` is gated like a bypass flag (`approval::command_widens_agent_reach`), and `resolve` leaves out `/`, the home folder and anything above it.
 //! WHY Ghostex's own attachment folders are not passed this way: Claude Code loads skills from every added folder (agent_skills_session.rs), and those folders are shared by every chat, so a file one chat saved there would become a skill in the next. The driver approves a read of an attached file itself (`claude_flagged::read_stays_inside`).
 //! SEE-ALSO: server/src/acp/spec.rs (`AcpLaunchProfile::claude_add_dirs`, `ignored_owner_command_tokens`), server/src/acp/host.rs (`--add-dir`), server/src/acp/driver_claude.rs `spawn_and_init_claude`, server/src/agents/launch_plan.rs, resume_plan.rs and fork.rs (where a launch reads the command).
 
@@ -78,7 +79,8 @@ pub(crate) fn from_owner_command(family: &str, owner_command: Option<&str>) -> V
 
 /// The folders a launch passes to Claude: each of `raw` that is a folder on this computer, as its
 /// full path (`~` is the home folder, a relative path starts at the chat's folder). What is not a
-/// folder is left out and returned second, for the host's log line.
+/// folder, and the root, the home folder or anything above it, is left out and returned second,
+/// for the host's log line.
 pub(crate) fn resolve(
     raw: &[String],
     cwd: &Path,
@@ -102,10 +104,20 @@ pub(crate) fn resolve(
         } else {
             cwd.join(expanded)
         };
+        // Never the whole computer or the whole home folder (or anything above it): with one of
+        // those added Claude flags no read at all, and in its own accept-edits mode edits there
+        // too. Checked on the resolved folder, so a link to `/` does not pass either.
+        let resolved = std::fs::canonicalize(&absolute).unwrap_or_else(|_| absolute.clone());
+        let home_resolved =
+            home.map(|home| std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()));
+        let too_wide = resolved.parent().is_none()
+            || home_resolved
+                .as_deref()
+                .is_some_and(|home| home.starts_with(&resolved));
         // The path as typed: Claude Code resolves it itself, and a canonical Windows path
         // (`\\?\C:\…`) is not one its launcher takes.
         match std::fs::metadata(&absolute) {
-            Ok(meta) if meta.is_dir() => {
+            Ok(meta) if meta.is_dir() && !too_wide => {
                 if folders.len() < MAX_ADD_DIRS && !folders.contains(&absolute) {
                     folders.push(absolute);
                 }

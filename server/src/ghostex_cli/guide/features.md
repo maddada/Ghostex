@@ -4502,16 +4502,23 @@ approvals, the agent's Permission mode, and a bypass flag in the agent's command
 Terminal-based mode. 12.0 saved Ask on every Native chat by itself; the first start of
 12.1.1 drops that saved Ask so those chats follow settings again (an Ask picked in the
 Mode menu from 12.1.1 on is kept).
-A Native Claude Code chat asks before anything Claude Code itself flags, whatever its
-mode. Below Full permissions that includes reading a file outside the project folder (a
-file you attached in the chat is read without asking, and so is the file a coordinator
-passed its thread as `--body-file`, with the folder that file is in). To let Claude read another folder
-freely, add `--add-dir <folder>` to the agent's command in Settings > Agents: a Native
-chat passes it on, as Terminal-based mode does. In Full permissions Claude runs
-everything except what its own safety check stops: a removal it calls dangerous (such as
-`rm -rf ~` or `rm -rf .`) is refused and Claude is told to go on without it, and a
-command that one of your Claude ask rules matches is asked. Autopilot answers these
-cards like any other.
+A Native Claude Code chat shows a card for what Claude Code itself flags and sends to
+Ghostex. In Ask, Auto-edits and Auto that includes reading a file outside the project
+folder. A file you attached in the chat is read without asking, and so is the file a
+coordinator passed its thread as `--body-file`, with that file's folder when it is a job
+folder inside `agent-work`, a folder in the thread's project or a folder inside a temp
+folder. A read-only thread runs in Claude's plan mode, where Claude may read a file by
+itself without sending the request to Ghostex, so such a read may show no card. To let
+Claude read another folder freely, add `--add-dir <folder>` to the agent's command in
+Settings > Agents, from your own computer or phone (an agent can't save it, and `/` and
+your home folder are left out): a Native chat passes it on, as Terminal-based mode does.
+When Claude runs in its own accept-edits or auto mode it also edits in that folder
+without asking. In Full permissions Claude runs everything except two things. A removal
+of a whole home, system or project folder (such as `rm -rf ~` or `rm -rf .`, also after a
+`cd` or inside a longer command) is refused and Claude is told to go on without it. A
+command that one of your Claude ask rules matches is asked; with an ask rule for shell
+commands, a `cd` followed by other commands is asked too, because Claude does not say
+which part matched. Autopilot answers these cards like any other.
 
 Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
 agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a
