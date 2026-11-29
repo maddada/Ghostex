@@ -564,15 +564,8 @@ pub(crate) fn codex_bypass_filesystem(
         set_entry("/".to_string(), "read");
         set_entry("~".to_string(), "write");
         set_entry("/tmp".to_string(), "write");
-        if let Some(cwd) = cwd.map(str::trim).filter(|cwd| !cwd.is_empty()) {
-            let normalized = cwd.trim_end_matches('/');
-            let same_as_home = crate::accounts::launch::home()
-                .ok()
-                .map(|home| home.to_string_lossy().trim_end_matches('/').to_string())
-                .is_some_and(|home| !home.is_empty() && home == normalized);
-            if !normalized.is_empty() && normalized != "/" && !same_as_home {
-                set_entry(normalized.to_string(), "write");
-            }
+        if let Some(root) = codex_full_chat_root(cwd) {
+            set_entry(root, "write");
         }
     } else {
         set_entry("/".to_string(), "write");
@@ -585,6 +578,30 @@ pub(crate) fn codex_bypass_filesystem(
         .map(|(path, access)| format!("{}={}", toml_string(&path), toml_string(access)))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The chat's folder as the Linux full-access profile lists it, as a writable root of its own:
+/// its real path, and only when that is outside the home folder and `/tmp`. `None` when the two
+/// roots the profile always has cover it already.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security re-review of PR #893, finding B: the profile's entries are paths, and Codex follows links in them each time it builds a command's sandbox. The chat's folder used to be listed as written whenever it was not the home folder itself. Inside the home folder or `/tmp` it was writable without its own entry, and the folders leading to it were the agent's to rename, so the entry could be made to name another place than the one Ghostex meant, the denied folders included. So the entry is written only for a folder that resolves outside both (nothing above it is writable then), and as the resolved path, so a link on the way to it is not part of the profile. A folder that holds the home folder or `/tmp` gets no entry either, like `/`: the folders between it and them would be the agent's to rename. A folder that cannot be resolved gets none: what its first missing part will point at is not known yet.
+/// SEE-ALSO: `check_thread_reply` in server/src/acp/driver_codex_keep_default.rs, which accepts this root and no other spelling of the chat's folder.
+pub(crate) fn codex_full_chat_root(cwd: Option<&str>) -> Option<String> {
+    use std::path::Path;
+    let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty())?;
+    let real = Path::new(cwd).canonicalize().ok()?;
+    let home = crate::accounts::launch::home().ok();
+    let covered = [home.as_deref(), Some(Path::new("/tmp"))]
+        .into_iter()
+        .flatten()
+        .any(|always| {
+            let always = always
+                .canonicalize()
+                .unwrap_or_else(|_| always.to_path_buf());
+            real.starts_with(&always) || always.starts_with(&real)
+        });
+    (!covered).then(|| real.to_string_lossy().into_owned())
 }
 
 /// Whether a Codex `command` explicitly asks for a read-only sandbox (`--sandbox read-only` / `-s read-only`).

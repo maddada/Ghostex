@@ -320,18 +320,30 @@ pub(super) enum ThreadReplyCheck {
 ///
 /// CDXC:AgentSandbox 2026-11-30 WHY:
 /// Security reviews of PR #890 (finding 2) and PR #893 (finding 1): the random profile names keep a config file from adding to Ghostex's profiles only while the names are unknown, and they are not secret (the app-server's command line, Codex's saved thread after the first reply). Codex says what the thread got in its reply to `thread/start`, `thread/resume` and `thread/fork`, so every thread open is compared with the exact shape its profile gives, for Keep default chats and chats with a picked level alike, and a thread that shows anything more is not used (`spawn_and_init_codex` stops the app-server and the start fails with the reason).
-/// Exact, not "no wider": a first version accepted any writable root under the chat's folder or a temporary folder, on the thought that those are writable anyway. A root is a path, and the agent decides what a path under a folder it can write points at: a root planted there and later made a link to the home folder made the home writable and uncovered the denied folders under it. So no extra root is accepted at all.
-/// The shapes (measured on codex-cli 0.172.0, Linux and macOS, in the home folder and in a project): `ghostex-ro` and `ghostex-api-ro` are `readOnly`; `ghostex-ws` is `workspaceWrite` with no `writableRoots`, the network off, both temporary folders in (`excludeSlashTmp` and `excludeTmpdirEnvVar` false) and `extends` `:workspace`; `ghostex-api-ws` is `workspaceWrite` with no `writableRoots` and both temporary folders out; `ghostex-full` lists only the home folder, `/tmp` and the chat's folder on Linux, with both temporary-folder flags true, and only `/` elsewhere. A `readOnly` reply is accepted for every profile: it is tighter than asked (a managed limit does that).
+/// Exact, not "no wider": a first version accepted any writable root under the chat's folder or a temporary folder, on the thought that those are writable anyway. A root is a path, and the agent decides what a path under a folder it can write points at: a root planted there and later made a link to the home folder made the home writable and uncovered the denied folders under it. So no extra root is accepted at all, and a reported root is compared as Codex wrote it, never by what it points at now (security re-review of PR #893, finding A: a second version resolved the reported root first, so a planted root that was a link to the home folder or `/tmp` at that moment passed as that folder).
+/// The shapes (measured on codex-cli 0.172.0, Linux and macOS, in the home folder and in a project): `ghostex-ro` and `ghostex-api-ro` are `readOnly`; `ghostex-ws` is `workspaceWrite` with no `writableRoots`, the network off, both temporary folders in (`excludeSlashTmp` and `excludeTmpdirEnvVar` false) and `extends` `:workspace`; `ghostex-api-ws` is `workspaceWrite` with no `writableRoots` and both temporary folders out; `ghostex-full` lists only `/` outside Linux. A `readOnly` reply is accepted for every profile: it is tighter than asked (a managed limit does that).
+/// `ghostex-full` on Linux lists only the home folder, `/tmp` and the root the profile has for the chat's folder (`chat_root`, from `codex_full_chat_root`; none for a folder inside the home folder or `/tmp`). Its two temporary-folder flags come out two ways. With the chat's folder a root of the profile (or the home folder itself) Codex reports both true, although `/tmp` is listed. With the chat's folder inside the home folder or `/tmp`, and so not a root, Codex reports what is writable: `excludeSlashTmp` false, and `excludeTmpdirEnvVar` false when `$TMPDIR` lies in `/tmp` or the home folder. So `excludeSlashTmp` is not compared there (the profile itself makes `/tmp` writable), and a writable `$TMPDIR` is accepted only when the `TMPDIR` Codex was started with (`tmpdir`, gxserver's own) is written as a path inside `/tmp` or the home folder, where it adds nothing; anywhere else it is refused as before. A `":tmpdir"` entry is not a root an agent can turn at another folder: with `$TMPDIR` or a folder above it replaced by a link to a denied folder, before the start or during the chat, the denied folder stayed closed (measured, 0.172.0).
 /// Not compared: `ghostex-keep`, whose shape is the user's own profile (a project that could change that profile makes the pick read-only, `pick_from_layers`), and a reply without `sandbox`, which says nothing; the host writes a line to its terminal for both, and for every refusal with the reply's `sandbox`, so a wrong refusal after a Codex update can be told from a real one.
 pub(super) fn check_thread_reply(
     plain: &str,
     reply: &Value,
-    cwd: &Path,
+    chat_root: Option<&Path>,
     home: Option<&Path>,
+    tmpdir: Option<&Path>,
 ) -> ThreadReplyCheck {
     use ThreadReplyCheck::{AsAsked, NotChecked, Wider};
-    // (may write, may use the network, both temporary-folder flags, `extends`, the roots it may list)
     let linux = cfg!(target_os = "linux");
+    // The two folders the Linux full profile names itself (`~`, `/tmp`), as the path they are
+    // known by and as the path they resolve to: Codex may report either. Both are Ghostex's own
+    // reading of a path the agent cannot rename.
+    let mut always: Vec<PathBuf> = Vec::new();
+    for folder in [Some(Path::new("/tmp")), home].into_iter().flatten() {
+        if !folder.as_os_str().is_empty() {
+            always.push(folder.to_path_buf());
+            always.extend(folder.canonicalize().ok());
+        }
+    }
+    // (may write, may use the network, both temporary-folder flags, `extends`, the roots it may list)
     let (may_write, may_use_network, excludes_tmp, extends, roots): (
         bool,
         bool,
@@ -343,8 +355,8 @@ pub(super) fn check_thread_reply(
         "ghostex-ws" => (true, false, false, Some(":workspace"), Vec::new()),
         "ghostex-api-ws" => (true, true, true, None, Vec::new()),
         "ghostex-full" if linux => {
-            let mut roots = vec![PathBuf::from("/tmp"), cwd.to_path_buf()];
-            roots.extend(home.map(Path::to_path_buf));
+            let mut roots = always.clone();
+            roots.extend(chat_root.map(Path::to_path_buf));
             (true, true, true, None, roots)
         }
         "ghostex-full" => (true, true, true, None, vec![PathBuf::from("/")]),
@@ -367,30 +379,33 @@ pub(super) fn check_thread_reply(
         "workspaceWrite" => return Wider("files are writable in a read-only chat".to_string()),
         other => return Wider(format!("its sandbox is {other}")),
     }
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let roots: Vec<PathBuf> = roots
-        .iter()
-        .filter(|path| !path.as_os_str().is_empty())
-        .map(|path| real(path))
-        .collect();
+    // Path against path, part by part, with nothing read from the disk for the reported side.
     let extra = sandbox
         .get("writableRoots")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .map(|root| root.as_str().unwrap_or_default())
-        .find(|root| !roots.contains(&real(Path::new(root))));
+        .find(|root| !roots.iter().any(|expected| expected == Path::new(root)));
     if let Some(root) = extra {
         return Wider(format!("{root} is writable"));
     }
-    // The flags say whether `/tmp` and `$TMPDIR` are writable; on `/`-writable full (not Linux)
-    // they add nothing and are not compared.
-    if linux || plain != "ghostex-full" {
-        for key in ["excludeSlashTmp", "excludeTmpdirEnvVar"] {
-            if excludes_tmp && flag(key) == Some(false) {
-                return Wider("the temporary folders are writable".to_string());
-            }
-        }
+    // The flags say whether `/tmp` and `$TMPDIR` are writable. On full they add nothing where `/`
+    // is writable (not Linux); on Linux `/tmp` is the profile's own, and `$TMPDIR` adds nothing
+    // when it is written as a plain path inside `/tmp` or the home folder. `tmpdir` is compared as
+    // written: what it points at may be the agent's to change.
+    let full = plain == "ghostex-full";
+    let tmpdir_is_covered = tmpdir.is_some_and(|tmpdir| {
+        tmpdir.is_absolute()
+            && !tmpdir
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+            && always.iter().any(|folder| tmpdir.starts_with(folder))
+    });
+    let slash_tmp_open = flag("excludeSlashTmp") == Some(false) && !full;
+    let tmpdir_open = flag("excludeTmpdirEnvVar") == Some(false) && !(full && tmpdir_is_covered);
+    if excludes_tmp && (linux || !full) && (slash_tmp_open || tmpdir_open) {
+        return Wider("the temporary folders are writable".to_string());
     }
     if let Some(profile) = reply
         .get("activePermissionProfile")

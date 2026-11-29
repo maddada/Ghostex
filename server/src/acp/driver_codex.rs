@@ -1442,11 +1442,16 @@ fn spawn_and_init_codex(
                 .map(Value::to_string)
                 .unwrap_or_else(|| "none".to_string())
         };
+        let chat_root = crate::agents::codex_full_chat_root(Some(&cfg.cwd));
         match keep_default::check_thread_reply(
             plain,
             &thread_res,
-            std::path::Path::new(&cfg.cwd),
+            chat_root.as_deref().map(std::path::Path::new),
             crate::accounts::launch::home().ok().as_deref(),
+            // The app-server runs with gxserver's own `TMPDIR`.
+            std::env::var_os("TMPDIR")
+                .map(std::path::PathBuf::from)
+                .as_deref(),
         ) {
             keep_default::ThreadReplyCheck::AsAsked => {}
             keep_default::ThreadReplyCheck::NotChecked(why) => {
