@@ -1019,9 +1019,19 @@ impl HandleMove {
     }
 }
 
-/// The handle panel after a click on the handle of entry `clicked`: it opens on that entry, or
-/// closes when it is open there already.
-fn handle_menu_after_click(open: Option<&str>, clicked: &str) -> Option<String> {
+/// The handle panel after a click on the handle of entry `clicked`: the click a finished drag
+/// fires on the handle it lifted (`reorder_take_just_dragged`) leaves the panel as it is; any other
+/// click opens the panel on that entry, or closes it when it is open there already.
+///
+/// CDXC:Sidebar 2026-11-29 WHY: letting go of a drag also clicks the handle, and that click opened the Move panel on the row that had just been dropped (found in the maintainer's review of #760); the hover buttons' strip ignores that click the same way (hover_actions.rs).
+fn handle_menu_after_click(
+    open: Option<&str>,
+    clicked: &str,
+    just_dragged: bool,
+) -> Option<String> {
+    if just_dragged {
+        return open.map(str::to_string);
+    }
     (open != Some(clicked)).then(|| clicked.to_string())
 }
 
@@ -1236,9 +1246,15 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                 .hover(|this| this.bg(hsla(css_fade(gpui::rgb(0x262626), 0.5))))
                 .on_click(
                     cx.listener(move |page: &mut V, _: &ClickEvent, _window, cx| {
+                        // A finished drag also clicks the handle it lifted (`didDragRef`).
+                        let just_dragged =
+                            super::reorder::reorder_take_just_dragged(page, TAG_REORDER_LIST);
                         if let Some(state) = page.field_states().tag_list.as_mut() {
-                            state.handle_menu =
-                                handle_menu_after_click(state.handle_menu.as_deref(), &clicked_id);
+                            state.handle_menu = handle_menu_after_click(
+                                state.handle_menu.as_deref(),
+                                &clicked_id,
+                                just_dragged,
+                            );
                         }
                         cx.notify();
                     }),
