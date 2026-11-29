@@ -5,6 +5,7 @@
 ### 🩹 Fixes and polish
 
 - **Fixed: GBot Settings and the theme editor were see-through over an art theme.** They now get the same frosted glass as Settings, so the window behind no longer shows through their text (seen on Linux).
+- **Fixed: the phone hid the real WSL error.** When a Windows computer uses WSL and `wsl.exe` fails over SSH, the phone now shows the error `wsl.exe` gave under the WSL setup hint (#720).
 
 ## 12.5.0 - 2026-11-28
 
