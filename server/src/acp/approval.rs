@@ -177,7 +177,8 @@ pub fn global_accept_all_enabled_in_shared_settings(paths: &crate::paths::Gxserv
 
 /// True when a shell command or startup text contains flags that bypass approvals or launch ACP
 /// above `Ask` (`--dangerously-skip-permissions`, `--yolo`, `--accept-all`, `--approval-level`
-/// above `ask`, `danger-full-access`, `bypassPermissions`, `--full-auto`, `--ask-for-approval never`).
+/// above `ask`, `danger-full-access`, `bypassPermissions`, `--full-auto`, `--ask-for-approval never`,
+/// Kiro's `--trust-all-tools`).
 pub fn command_has_accept_all_flag(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
     let tokens: Vec<String> = lower
@@ -190,6 +191,12 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
         })
         .filter(|tok| !tok.is_empty())
         .collect();
+    let is_kiro = tokens.iter().any(|tok| {
+        matches!(
+            tok.rsplit(['/', '\\']).next(),
+            Some("kiro-cli" | "kiro-cli.exe" | "kiro" | "kiro.exe")
+        )
+    });
     for (idx, tok) in tokens.iter().enumerate() {
         let next = tokens.get(idx + 1).map(String::as_str);
         if matches!(
@@ -201,7 +208,14 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
                 | "--full-auto"
                 | "--allow-all"
                 | "--bypass-permissions"
+                // Kiro CLI: every tool trusted, nothing asked.
+                | "--trust-all-tools"
         ) {
+            return true;
+        }
+        // Kiro's short form of the same flag. `-a` is Codex's `--ask-for-approval` elsewhere,
+        // so it counts only in a Kiro command.
+        if tok == "-a" && is_kiro {
             return true;
         }
         if tok.contains("danger-full-access")
@@ -270,9 +284,9 @@ pub fn command_widens_agent_reach(cmd: &str) -> bool {
             None => (lower.as_str(), None),
         };
         match flag {
-            "--add-dir" | "--allowedtools" | "--allowed-tools" | "--settings" | "--mcp-config" => {
-                true
-            }
+            // `--trust-tools` is Kiro's list of tools it runs without asking.
+            "--add-dir" | "--allowedtools" | "--allowed-tools" | "--settings" | "--mcp-config"
+            | "--trust-tools" => true,
             "--permission-mode" => {
                 let value =
                     value.or_else(|| tokens.get(index + 1).map(|next| next.to_ascii_lowercase()));
@@ -397,6 +411,9 @@ pub fn guard_create_session_params(
                 launch.remove("agentLaunchPlan");
             }
             launch.remove("startupText");
+            // Never a command beside `agentCommand`, the one key the checks above read
+            // (CDXC:Security 2026-11-30 in agents/launch_plan.rs `resolve_project_agent_config`).
+            launch.remove("command");
         }
     }
     Ok(cleaned)
@@ -594,6 +611,13 @@ pub fn guard_update_session_params(
                     });
                 }
             }
+        }
+        // Never a command beside `agentCommand` (see `guard_create_session_params`).
+        if let Some(launch) = cleaned
+            .get_mut("launchSettings")
+            .and_then(Value::as_object_mut)
+        {
+            launch.remove("command");
         }
     }
 

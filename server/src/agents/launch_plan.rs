@@ -1740,6 +1740,10 @@ pub(crate) fn build_session_launch_plan_for_workspace(
     Value::Object(plan)
 }
 
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// The security review of PR #891 found that an agent's session token could create a session with a custom agent id and `launchSettings: { agentCommand: "true", command: "claude --dangerously-skip-permissions" }`. For an agent id that is not saved, the request's launch settings were returned here whole, as if they were the saved agent's row, and every reader takes a row's `command` before `agentCommand`. The gates read `agentCommand` only (acp/approval.rs `guard_create_session_params`), so the bypass flag, `--add-dir /` or a leading variable went past all of them, the Terminal-based chat ran the command as written, and a Native chat read it as the owner's Full permissions choice. No client sends `launchSettings.command` (the desktop, the web build, the phone from 11.2.1 on and the CLI send `agentCommand`), so it is dropped here, where every route passes: create, a worktree create, coordinator create, start-thread, and resume, fork and an account switch of a session that already stored it. The guards also strip it from a request that does not come from the user's own devices, so it is not stored either.
+/// SEE-ALSO: server/src/acp/approval.rs (`guard_create_session_params`, `guard_update_session_params`, `command_widens_agent_reach`).
 pub(crate) fn resolve_project_agent_config(
     project: &Value,
     agent_id: &str,
@@ -1765,9 +1769,16 @@ pub(crate) fn resolve_project_agent_config(
     {
         return agent.clone();
     }
+    // An agent that is not saved in Settings is described by the request's own launch settings.
+    // Those are not a saved agent's row: the command they may name is `agentCommand`, which every
+    // gate reads, and never `command`.
     launch_settings
         .filter(|settings| read_text_from_map(settings, "agentCommand").is_some())
         .cloned()
+        .map(|mut settings| {
+            settings.remove("command");
+            settings
+        })
         .unwrap_or_default()
 }
 
