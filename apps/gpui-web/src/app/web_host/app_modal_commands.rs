@@ -39,18 +39,30 @@ impl GhostexGpuiApp {
                 let Some(session_id) = text("sessionId") else {
                     return;
                 };
+                let chat_search_query = text("chatSearchQuery")
+                    .map(|query| query.trim().to_string())
+                    .filter(|query| !query.is_empty());
                 let session = self
                     .gx_store
                     .session_key_for_row(&session_id)
                     .or_else(|| SessionKey::parse_sidebar_session_id(&session_id));
                 if let Some(session) = session {
                     self.close_gpui_quick_access_window(cx);
-                    let preferred = match self.show_terminal {
-                        true => crate::app::model::GpuiPreferredAgentInterface::Terminal,
-                        false => crate::app::model::GpuiPreferredAgentInterface::Chat,
+                    let preferred = if chat_search_query.is_some() {
+                        crate::app::model::GpuiPreferredAgentInterface::Chat
+                    } else if self.show_terminal {
+                        crate::app::model::GpuiPreferredAgentInterface::Terminal
+                    } else {
+                        crate::app::model::GpuiPreferredAgentInterface::Chat
                     };
                     let terminal = self.web_surface_is_terminal(&session, preferred);
-                    self.web_open_session_in_work_area(session, terminal, cx);
+                    self.web_open_session_in_work_area(session.clone(), terminal, cx);
+                    if !terminal
+                        && let Some(query) = chat_search_query
+                        && let Some((_, view)) = self.native_chats.get(&session).cloned()
+                    {
+                        view.update(cx, |view, cx| view.open_search_with_query(&query, cx));
+                    }
                 }
             }
             "focusRecentProject" => {
@@ -74,6 +86,43 @@ impl GhostexGpuiApp {
                     json!({ "modal": "findPrompts", "type": "open" }),
                     cx,
                 );
+            }
+            "runGhostexHotkeyAction"
+                if text("actionId").as_deref() == Some("reopenClosedSession") =>
+            {
+                self.close_gpui_quick_access_window(cx);
+                if let Some(history_id) = self.gx_store_pop_recently_closed_history_id() {
+                    self.web_restore_previous_session_from_history(history_id, cx);
+                }
+            }
+            "runGhostexHotkeyAction"
+                if text("actionId")
+                    .as_deref()
+                    .and_then(ghostex_gx_core::FocusedSessionMenuAction::from_hotkey_action_id)
+                    .is_some() =>
+            {
+                self.close_gpui_quick_access_window(cx);
+                if let Some(action) = text("actionId")
+                    .as_deref()
+                    .and_then(ghostex_gx_core::FocusedSessionMenuAction::from_hotkey_action_id)
+                    && let Some(session) = self
+                        .open_session
+                        .clone()
+                        .or_else(|| self.gx_store.core.focus().focused_session.clone())
+                {
+                    self.gx_store_run_focused_session_menu_action(
+                        &session.to_sidebar_session_id(),
+                        action,
+                        window,
+                        cx,
+                    );
+                }
+            }
+            "restorePreviousSession" => {
+                if let Some(history_id) = text("historyId") {
+                    self.close_gpui_quick_access_window(cx);
+                    self.web_restore_previous_session_from_history(history_id, cx);
+                }
             }
             "openBrowserChat" => {
                 self.gx_store_run_app_modal_create_command(&command_type, cx);
@@ -153,6 +202,69 @@ impl GhostexGpuiApp {
             projects.extend(recent_projects);
             let payload = json!({ "recentProjects": projects, "type": "recentProjectsResult" });
             let _ = this.update(cx, |this, cx| this.quick_access_receive(payload, cx));
+        })
+        .detach();
+    }
+
+    /// Restores one of this computer's closed sessions through `/api/restorePreviousSession`
+    /// and opens it in the browser work area (Quick Access > Reopen a Session and Q5426).
+    pub(crate) fn web_restore_previous_session_from_history(
+        &mut self,
+        history_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.gx_store_forget_closed_session_history_id(&history_id);
+        let parsed = history_id
+            .strip_prefix("gxserver:")
+            .and_then(|rest| rest.split_once(':'))
+            .filter(|(project_id, session_id)| {
+                !project_id.is_empty() && !session_id.is_empty() && !session_id.contains(':')
+            })
+            .map(|(project_id, session_id)| (project_id.to_string(), session_id.to_string()));
+        let Some((project_id, session_id)) = parsed else {
+            let notice = ghostex_gx_core::session_link_restore_failed_notice();
+            self.dispatch_gpui_workspace_action_toast(
+                "warning",
+                &notice.title,
+                &notice.description,
+                cx,
+            );
+            return;
+        };
+        let params = json!({
+            "projectId": project_id,
+            "reason": "restorePreviousSession",
+            "sessionId": session_id,
+        });
+        cx.spawn(async move |this, cx| {
+            let restored = gx_rpc(None, "/api/restorePreviousSession", params).await.ok();
+            let ids = restored.as_ref().and_then(|result| {
+                let new_session_id = result.get("sessionId").and_then(Value::as_str)?;
+                let new_project_id = result
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&project_id);
+                Some((new_project_id.to_string(), new_session_id.to_string()))
+            });
+            let _ = this.update(cx, |this, cx| {
+                let Some((restored_project_id, restored_session_id)) = ids else {
+                    let notice = ghostex_gx_core::session_link_restore_failed_notice();
+                    this.dispatch_gpui_workspace_action_toast(
+                        "warning",
+                        &notice.title,
+                        &notice.description,
+                        cx,
+                    );
+                    return;
+                };
+                let session = SessionKey::local(restored_project_id, restored_session_id);
+                let preferred = match this.show_terminal {
+                    true => crate::app::model::GpuiPreferredAgentInterface::Terminal,
+                    false => crate::app::model::GpuiPreferredAgentInterface::Chat,
+                };
+                let terminal = this.web_surface_is_terminal(&session, preferred);
+                this.web_open_session_in_work_area(session, terminal, cx);
+            });
         })
         .detach();
     }

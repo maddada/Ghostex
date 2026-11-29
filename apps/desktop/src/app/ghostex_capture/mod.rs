@@ -8,7 +8,7 @@
 
 mod capture;
 mod drafts;
-mod editor;
+pub(crate) mod editor;
 mod glass;
 mod grab;
 mod hotkeys;
@@ -30,4 +30,5 @@ mod send;
 mod targets;
 mod tooltip;
 
+pub(crate) use editor::ChatMarkup;
 pub(crate) use model::GhostexCaptureState;

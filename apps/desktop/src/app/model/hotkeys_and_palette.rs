@@ -54,6 +54,10 @@ pub(crate) enum GpuiFocusedPaneRuntimeAction {
     ReloadSession,
     PopOutPane,
     GenerateSessionTitle,
+    PinSession,
+    SnoozeSession,
+    ParkSession,
+    CopySessionLink,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +230,18 @@ pub(crate) fn gpui_focused_pane_hotkey_action(
         )),
         "generateSessionTitle" => Some(GpuiFocusedPaneHotkeyAction::RuntimeNoOp(
             GpuiFocusedPaneRuntimeAction::GenerateSessionTitle,
+        )),
+        "pinFocusedSession" => Some(GpuiFocusedPaneHotkeyAction::RuntimeNoOp(
+            GpuiFocusedPaneRuntimeAction::PinSession,
+        )),
+        "snoozeFocusedSession" => Some(GpuiFocusedPaneHotkeyAction::RuntimeNoOp(
+            GpuiFocusedPaneRuntimeAction::SnoozeSession,
+        )),
+        "parkFocusedSession" => Some(GpuiFocusedPaneHotkeyAction::RuntimeNoOp(
+            GpuiFocusedPaneRuntimeAction::ParkSession,
+        )),
+        "copyFocusedSessionLink" => Some(GpuiFocusedPaneHotkeyAction::RuntimeNoOp(
+            GpuiFocusedPaneRuntimeAction::CopySessionLink,
         )),
         _ => gpui_command_pane_focused_session_hotkey_action(action_id)
             .map(GpuiFocusedPaneHotkeyAction::CommandSession),

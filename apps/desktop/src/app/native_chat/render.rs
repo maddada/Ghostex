@@ -383,6 +383,8 @@ impl Render for NativeChatView {
             .capture_key_up(cx.listener(|chat, _, _, _| chat.composer_held_key = None))
             .capture_action(cx.listener(Self::composer_copy))
             .capture_action(cx.listener(Self::composer_cut))
+            .capture_action(cx.listener(Self::composer_undo))
+            .capture_action(cx.listener(Self::composer_redo))
             .capture_action(cx.listener(Self::note_paste_started))
             .chat_edit_menu_actions(edit_menu)
             .on_drop(cx.listener(|chat, paths: &gpui::ExternalPaths, _, cx| {
@@ -470,7 +472,8 @@ impl Render for NativeChatView {
             )
             .when_some(account_switch_card, |this, card| this.child(card))
             // The subagent transcript is a modal over the whole pane, like the account-switch card.
-            .when_some(subagent_viewer, |this, viewer| this.child(viewer));
+            .when_some(subagent_viewer, |this, viewer| this.child(viewer))
+            .child(self.render_live_announcement());
         // The Session details panel docks beside the chat as its own column (session_details/).
         div()
             .id("native-session-chat-pane")

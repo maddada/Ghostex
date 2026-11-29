@@ -79,6 +79,7 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "memoryGuardNotify",
     "grokBotSends",
     "chatPageKeepOpen",
+    "chatEnterSends",
     "agentSignIns",
     "readChatsOutsideGhostex",
 ];

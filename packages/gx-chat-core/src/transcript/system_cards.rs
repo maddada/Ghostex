@@ -170,6 +170,9 @@ pub fn classify_system_card(message: &ChatMessage, markdown: &str) -> Value {
     if let Some(card) = omp_card(message, markdown) {
         return card;
     }
+    if let Some(card) = crate::transcript::forked_from::forked_from_card(message) {
+        return card;
+    }
     let lead = block_text(message, 0);
     let user_renamed = lead == USER_RENAMED_TITLE_LEAD;
     let renamed_title = if message.id.starts_with(APP_COMMAND_ID_PREFIX)

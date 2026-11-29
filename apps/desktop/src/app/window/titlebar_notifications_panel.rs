@@ -7,16 +7,14 @@
 //! shows one dimmed line when an offline computer has rows waiting to come back.
 //!
 //! CDXC:Notifications 2026-11-12 DECISION:
-//! User, of the panel's header and its All / This computer / Remote bar: "need these to be smaller width", "Mark all read <- needs to be shorter pls", "i dont like this bar here, i think let's remove it and just add a icon next to the title instead of the pc (like we have in app's sidebar)". On the options page they picked one "..." button whose click opens a menu with Mark all read and Clear all (Q2734 C), the computer's own icon right after the title as in a sidebar row, in place of the name chip (Q2735 B), and this computer's rows wearing its icon too, the sidebar's rule (Q2741 B). The tabs are gone, so both actions cover every row. The phone's list does the same (apps/mobile/app AttentionList.tsx).
+//! User, of the panel's header and its All / This computer / Remote bar: "need these to be smaller width", "Mark all read <- needs to be shorter pls", "i dont like this bar here, i think let's remove it and just add a icon next to the title instead of the pc (like we have in app's sidebar)". On the options page they picked the computer's own icon right after the title as in a sidebar row, in place of the name chip (Q2735 B), and this computer's rows wearing its icon too, the sidebar's rule (Q2741 B). The tabs are gone, so Mark all read and Clear all cover every row. The phone's list does the same (apps/mobile/app AttentionList.tsx). The header's actions are CDXC:Notifications 2026-11-29 on `render_notifications_header`, which supersedes the "..." menu picked here (Q2734 C).
 use super::resources_style::*;
 use crate::app::helpers::*;
-use crate::app::native_sidebar::SIDEBAR_MENU_ROW_HEIGHT;
 use crate::notification_feed::{
     GpuiNotificationFeedItem, GpuiNotificationFeedState, notification_feed_relative_time,
 };
 use crate::*;
 use ghostex_gx_core::{MachineId, NotificationFeedTab, SessionKey};
-use std::rc::Rc;
 
 const NOTIFICATION_PANEL_BELL_ICON: &str = "titlebar/bell.svg";
 const NOTIFICATION_PANEL_CHECK_ICON: &str = "titlebar/check.svg";
@@ -24,39 +22,23 @@ const NOTIFICATION_PANEL_CHECK_ICON: &str = "titlebar/check.svg";
 const NOTIFICATION_CARD_CHECK_SIZE: f32 = 22.0;
 /// Title line height, so the line keeps one height whether or not it is hovered.
 const NOTIFICATION_CARD_TITLE_LINE_HEIGHT: f32 = 18.0;
-const NOTIFICATION_MORE_ICON: &str = "titlebar/dots.svg";
+/// Clear all's icon; the phone's Notifications list uses the same (`CLEAR_ALL_GLYPH` in apps/mobile/app AttentionList.tsx).
+const NOTIFICATION_PANEL_CLEAR_ICON: &str = "files-view/l-list-x-2.svg";
 /// The sidebar row's computer icon size (native_sidebar/computer_mark.rs).
 const NOTIFICATION_COMPUTER_ICON_SIZE: f32 = 12.0;
-const NOTIFICATION_ACTIONS_MENU_WIDTH: f32 = 168.0;
-/// The ⋯ menu's inset around its rows: the coordinator board card menu's, the sidebar menu's look.
-const NOTIFICATION_ACTIONS_MENU_PADDING: f32 = 6.0;
-/// Between the header's bottom edge and the menu, and between the menu and the panel's right edge.
-const NOTIFICATION_ACTIONS_MENU_TOP_GAP: f32 = 4.0;
-const NOTIFICATION_ACTIONS_MENU_RIGHT_INSET: f32 = 6.0;
-/// The ⋯ menu's rows, Mark all read and Clear all.
-const NOTIFICATION_ACTIONS_MENU_ROWS: f32 = 2.0;
 
 impl GpuiTitlebarReadingPanel {
     pub(crate) fn notifications(
         main_app: gpui::WeakEntity<GhostexGpuiApp>,
         feed: GpuiNotificationFeedState,
-        cx: &mut gpui::Context<Self>,
+        _cx: &mut gpui::Context<Self>,
     ) -> Self {
-        // The ⋯ menu's frosted window goes when the dropdown does, wherever it closes from.
-        cx.on_release(|_, cx| {
-            crate::app::window::frosted_host::hide_frosted_host(
-                crate::app::window::frosted_host::FrostedHostKind::NotificationsMenu,
-                cx,
-            );
-        })
-        .detach();
         Self {
             main_app,
             scroll_handle: ScrollHandle::new(),
             state: GpuiTitlebarReadingPanelState::Notifications {
                 feed,
                 hovered_id: None,
-                actions_menu_open: false,
             },
         }
     }
@@ -83,17 +65,6 @@ impl GpuiTitlebarReadingPanel {
         match &mut self.state {
             GpuiTitlebarReadingPanelState::Notifications { feed, .. } => Some(feed),
             _ => None,
-        }
-    }
-
-    fn set_notifications_actions_menu_open(&mut self, open: bool, cx: &mut gpui::Context<Self>) {
-        if let GpuiTitlebarReadingPanelState::Notifications {
-            actions_menu_open, ..
-        } = &mut self.state
-            && *actions_menu_open != open
-        {
-            *actions_menu_open = open;
-            cx.notify();
         }
     }
 
@@ -255,14 +226,22 @@ impl GpuiTitlebarReadingPanel {
         cx.notify();
     }
 
-    /// Clears every row, on every online computer.
-    fn clear_all_notifications(&mut self, cx: &mut gpui::Context<Self>) {
+    /// Clears every row, on every online computer, and closes the dropdown (CDXC:Notifications
+    /// 2026-11-29 on `render_notifications_header`).
+    ///
+    /// It closes from inside the dropdown's own window the way `close_from_popup_window` does: the
+    /// main app's close removes the dropdown through its window handle, which does nothing while
+    /// that window is the one handling this click.
+    fn clear_all_notifications(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         if let Some(feed) = self.notifications_feed_mut() {
             feed.items.retain(|item| item.awaiting_approval);
             feed.recount_from_items();
         }
         self.send_notification_feed_command("clearAll", None, cx);
-        cx.notify();
+        let _ = self.main_app.update(cx, |app, cx| {
+            app.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::Notifications, cx);
+        });
+        window.remove_window();
     }
 
     fn set_hovered_notification(&mut self, id: &str, hovered: bool, cx: &mut gpui::Context<Self>) {
@@ -285,15 +264,10 @@ impl GpuiTitlebarReadingPanel {
 
     pub(super) fn render_notifications(
         &self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let GpuiTitlebarReadingPanelState::Notifications {
-            feed,
-            hovered_id,
-            actions_menu_open,
-        } = &self.state
-        else {
+        let GpuiTitlebarReadingPanelState::Notifications { feed, hovered_id } = &self.state else {
             unreachable!();
         };
         let mut render_group = |read: bool| {
@@ -315,7 +289,6 @@ impl GpuiTitlebarReadingPanel {
         let read_rows = render_group(true);
         let has_unread = !unread_rows.is_empty();
         let has_read = !read_rows.is_empty();
-        let actions_menu_frame = self.sync_notifications_actions_menu_host(window, cx);
         let offline_notice = feed
             .offline_notice
             .as_deref()
@@ -336,7 +309,7 @@ impl GpuiTitlebarReadingPanel {
             .relative()
             .size_full()
             .overflow_hidden()
-            .child(self.render_notifications_header(feed, *actions_menu_open, cx))
+            .child(self.render_notifications_header(feed, cx))
             .child(
                 div()
                     .relative()
@@ -380,9 +353,6 @@ impl GpuiTitlebarReadingPanel {
                             .thickness(px(TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH)),
                     ),
             )
-            .when(*actions_menu_open, |this| {
-                this.child(self.render_notifications_actions_menu(actions_menu_frame, cx))
-            })
             .into_any_element()
     }
 
@@ -417,19 +387,25 @@ impl GpuiTitlebarReadingPanel {
             .child(title)
             .into_any_element()
     }
-    /// The title, then one square "..." button at the right end whose click opens the actions menu
-    /// (CDXC:Notifications 2026-11-12 at the top of this file).
+    /// The title, then the two actions as square icon buttons at the right end: Mark all read, then
+    /// Clear all.
     /// User: do not show the notification count next to the dropdown title.
     ///
     /// CDXC:Notifications 2026-10-17 DECISION:
     /// User: "move the notification title at the top 4px to the right (add more margin from the word's left)".
+    ///
+    /// CDXC:Notifications 2026-11-29 DECISION:
+    /// User, of the "..." menu holding Mark all read and Clear all: "pls move these 2 menu items here to be 2 icon buttons on the top right of notitifcations instead of inside dropdown so we save a click", and "also when i dismiss all please close it right away". Each is a header cell like the Resources dropdown's, with its name as a tooltip, dimmed while there is nothing to act on. Clear all is not the menu's x (the dropdown has no close button, so an x in its top right corner would read as "close" and hide that it clears everything) and, the user said of the first version, "change the clear all icon to something else pls", not a trash can (Q224); its icon is `NOTIFICATION_PANEL_CLEAR_ICON`, the same as the phone's `CLEAR_ALL_GLYPH`. Supersedes the "..." menu (Q2734 C, 2026-11-12) and its frosted menu window (2026-11-18).
     fn render_notifications_header(
         &self,
         feed: &GpuiNotificationFeedState,
-        menu_open: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let enabled = !feed.items.is_empty();
+        let has_unread = feed
+            .items
+            .iter()
+            .any(|item| !item.read && !item.awaiting_approval);
+        let has_rows = feed.items.iter().any(|item| !item.awaiting_approval);
         let ink = chrome_ink();
         resource_header()
             .border_color(ink.opacity(0.12))
@@ -445,241 +421,72 @@ impl GpuiTitlebarReadingPanel {
                     .text_color(ink.opacity(0.96))
                     .child("Notifications"),
             )
-            .child(
-                h_flex()
-                    .id("ghostex-gpui-titlebar-notifications-actions")
-                    .role(gpui::Role::Button)
-                    .aria_label("Notification actions")
-                    .flex_shrink_0()
-                    .h_full()
-                    .w(px(TITLEBAR_POPUP_READING_HEADER_HEIGHT))
-                    .items_center()
-                    .justify_center()
-                    .border_l_1()
-                    .border_color(ink.opacity(0.12))
-                    .rounded_tr(px(RESOURCE_PANEL_RADIUS - 1.0))
-                    .when(menu_open, |this| this.bg(ink.opacity(0.14)))
-                    .when(enabled, |this| {
-                        this.cursor_pointer()
-                            .hover(|this| this.bg(ink.opacity(0.14)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    this.set_notifications_actions_menu_open(!menu_open, cx);
-                                }),
-                            )
-                    })
-                    .child(titlebar_svg_icon(
-                        NOTIFICATION_MORE_ICON,
-                        TITLEBAR_POPUP_READING_HEADER_BUTTON_ICON_SIZE,
-                        ink.opacity(if enabled { 0.78 } else { 0.38 }).into(),
-                    )),
-            )
-            .into_any_element()
-    }
-
-    /// Where the ⋯ menu sits in the dropdown's window: under the header, against its right end.
-    fn notifications_actions_menu_frame(window: &Window) -> Bounds<Pixels> {
-        let width = px(NOTIFICATION_ACTIONS_MENU_WIDTH);
-        let height = px(NOTIFICATION_ACTIONS_MENU_ROWS * SIDEBAR_MENU_ROW_HEIGHT
-            + 2.0 * NOTIFICATION_ACTIONS_MENU_PADDING
-            + 2.0);
-        let left =
-            (window.viewport_size().width - width - px(NOTIFICATION_ACTIONS_MENU_RIGHT_INSET))
-                .max(px(0.0));
-        Bounds::new(
-            point(
-                left,
-                px(TITLEBAR_POPUP_READING_HEADER_HEIGHT + NOTIFICATION_ACTIONS_MENU_TOP_GAP),
-            ),
-            size(width, height),
-        )
-    }
-
-    /// Under window glass the ⋯ menu draws in a frosted window of its own over the dropdown, as the
-    /// sessions sidebar's right-click menu does, so what is behind it is truly blurred; otherwise
-    /// it draws in place. Returns the menu's frame while it is open.
-    ///
-    /// CDXC:Notifications 2026-11-18 DECISION:
-    /// User, of the ⋯ menu (Mark all read, Clear all) once it took the frosted menu fill: "frost the bg here more pls", then "make it like the one in the context in sessions". Drawn inside the dropdown's window the menu could only lay its 60% tint over the cards, with no blur, so a card's border and its time read through it. It now opens in a frosted host window of its own (`FrostedHostKind::NotificationsMenu`), with the sidebar menu's surface (`popup_menu_surface` over that window's blur), outline, 34px rows, 16px icons and hover, like the coordinator board's card menu. Glass off, and on Linux where menus stay in the window with their solid fill, it draws in place with the same rows. Supersedes the same day's in-window frosted fill.
-    fn sync_notifications_actions_menu_host(
-        &self,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> Bounds<Pixels> {
-        use crate::app::window::frosted_host::{
-            FrostedHostKind, frosted_hosting_active, hide_frosted_host_over, show_frosted_host,
-        };
-        let frame = Self::notifications_actions_menu_frame(window);
-        let open = matches!(
-            self.state,
-            GpuiTitlebarReadingPanelState::Notifications {
-                actions_menu_open: true,
-                ..
-            }
-        );
-        let parent = gpui::Window::window_handle(window);
-        if open && frosted_hosting_active() {
-            let view = cx.entity().downgrade();
-            show_frosted_host(
-                FrostedHostKind::NotificationsMenu,
-                parent,
-                frame,
-                None,
-                Rc::new(move |_, cx| {
-                    view.upgrade()
-                        .map(|panel| {
-                            panel
-                                .read(cx)
-                                .render_notifications_actions_panel(true, view.clone())
-                        })
-                        .unwrap_or_else(|| div().into_any_element())
-                }),
-                None,
-                cx,
-            );
-        } else {
-            hide_frosted_host_over(FrostedHostKind::NotificationsMenu, parent, cx);
-        }
-        frame
-    }
-
-    /// The ⋯ menu's place in the dropdown: a backdrop that closes it on a click anywhere else in
-    /// the dropdown, as the sidebar's menus do, holding the panel itself, or under window glass an
-    /// invisible stand-in that keeps the cards under the frosted window from reacting.
-    fn render_notifications_actions_menu(
-        &self,
-        frame: Bounds<Pixels>,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let hosted = crate::app::window::frosted_host::frosted_hosting_active();
-        let content = if hosted {
-            div()
-                .size_full()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .into_any_element()
-        } else {
-            self.render_notifications_actions_panel(false, cx.entity().downgrade())
-        };
-        div()
-            .id("ghostex-gpui-titlebar-notifications-actions-backdrop")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.set_notifications_actions_menu_open(false, cx);
-                }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(frame.origin.x)
-                    .top(frame.origin.y)
-                    .w(frame.size.width)
-                    .h(frame.size.height)
-                    .child(content),
-            )
-            .into_any_element()
-    }
-
-    /// The ⋯ menu's panel, Mark all read and Clear all, built as the sessions sidebar's right-click
-    /// menu is (`native_sidebar/menus.rs`, and the board card menu after it): the shared popup
-    /// menu surface, outline, ink and hover, 34px rows, 6px inset, 8px corners and 16px icons.
-    /// `frosted` draws it filling its frosted host window, over that window's blur.
-    fn render_notifications_actions_panel(
-        &self,
-        frosted: bool,
-        view: gpui::WeakEntity<Self>,
-    ) -> AnyElement {
-        let (has_unread, has_rows) = match &self.state {
-            GpuiTitlebarReadingPanelState::Notifications { feed, .. } => (
-                feed.items
-                    .iter()
-                    .any(|item| !item.read && !item.awaiting_approval),
-                feed.items.iter().any(|item| !item.awaiting_approval),
-            ),
-            _ => (false, false),
-        };
-        let action = |run: fn(&mut Self, &mut gpui::Context<Self>)| {
-            let view = view.clone();
-            move |_: &MouseDownEvent, window: &mut Window, cx: &mut gpui::App| {
-                window.prevent_default();
-                cx.stop_propagation();
-                let _ = view.update(cx, |this, cx| {
-                    this.set_notifications_actions_menu_open(false, cx);
-                    run(this, cx);
-                });
-            }
-        };
-        v_flex()
-            .id("ghostex-gpui-titlebar-notifications-actions-menu")
-            .role(gpui::Role::Menu)
-            .aria_label("Notification actions")
-            .size_full()
-            .p(px(NOTIFICATION_ACTIONS_MENU_PADDING))
-            .rounded(px(POPUP_MENU_RADIUS))
-            .border_1()
-            .border_color(titlebar_popup_menu_border_color())
-            .bg(popup_menu_surface())
-            .when(!frosted, |this| this.shadow_lg())
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(Self::render_notifications_menu_item(
+            .child(Self::render_notifications_header_button(
                 "ghostex-gpui-titlebar-notifications-mark-all-read",
                 "Mark all read",
                 NOTIFICATION_PANEL_CHECK_ICON,
                 has_unread,
-                action(Self::mark_all_notifications_read),
+                false,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.mark_all_notifications_read(cx);
+                }),
             ))
-            .child(Self::render_notifications_menu_item(
+            .child(Self::render_notifications_header_button(
                 "ghostex-gpui-titlebar-notifications-clear-all",
                 "Clear all",
-                "titlebar/xmark.svg",
+                NOTIFICATION_PANEL_CLEAR_ICON,
                 has_rows,
-                action(Self::clear_all_notifications),
+                true,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.clear_all_notifications(window, cx);
+                }),
             ))
             .into_any_element()
     }
 
-    fn render_notifications_menu_item(
+    /// One square header cell, the Resources dropdown's (`render_resource_icon_button`): a hairline
+    /// on its left, the shared hover wash, and its name as a tooltip. `last` rounds the cell into
+    /// the dropdown's top right corner.
+    fn render_notifications_header_button(
         id: &'static str,
         label: &'static str,
         icon: &'static str,
         enabled: bool,
+        last: bool,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> AnyElement {
-        let foreground = titlebar_popup_menu_foreground();
-        let opacity = if enabled { 1.0 } else { 0.38 };
+        let ink = chrome_ink();
         h_flex()
             .id(id)
-            .role(gpui::Role::MenuItem)
+            .role(gpui::Role::Button)
             .aria_label(label)
-            .w_full()
-            .h(px(SIDEBAR_MENU_ROW_HEIGHT))
             .flex_shrink_0()
-            .px(px(10.0))
-            .gap(px(8.0))
+            .h_full()
+            .w(px(TITLEBAR_POPUP_READING_HEADER_HEIGHT))
             .items_center()
-            .rounded(px(6.0))
-            .font_family(crate::ui_fonts::UI_FONT)
-            .font_weight(FontWeight::NORMAL)
-            .text_size(px(13.0))
-            .text_color(foreground.opacity(opacity))
+            .justify_center()
+            .border_l_1()
+            .border_color(ink.opacity(0.12))
+            .when(last, |this| {
+                this.rounded_tr(px(RESOURCE_PANEL_RADIUS - 1.0))
+            })
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+            })
             .when(enabled, |this| {
                 this.cursor_pointer()
-                    .hover(|this| this.bg(titlebar_popup_menu_hover_color()))
+                    .hover(|this| this.bg(ink.opacity(0.14)))
                     .on_mouse_down(MouseButton::Left, listener)
             })
-            .child(titlebar_svg_icon(icon, 16.0, foreground.opacity(opacity)))
-            .child(label)
+            .child(titlebar_svg_icon(
+                icon,
+                TITLEBAR_POPUP_READING_HEADER_BUTTON_ICON_SIZE,
+                ink.opacity(if enabled { 0.78 } else { 0.38 }).into(),
+            ))
             .into_any_element()
     }
 

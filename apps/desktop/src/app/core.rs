@@ -593,6 +593,9 @@ pub struct GhostexGpuiApp {
     /// Session whose first open ask details panel should open once its chat view is visible after
     /// clicking a notification (`session_chat_surfaces.rs`).
     pub(crate) pending_notification_ask_session: Option<(String, web_time::Instant)>,
+    /// Session and query whose chat Find bar should open once its chat view is visible after
+    /// picking a chat-text search result (`session_chat_surfaces.rs`).
+    pub(crate) pending_chat_search: Option<(String, String, web_time::Instant)>,
     /// The header's Session details button (session_chat/session_details.rs).
     pub(crate) session_details: super::session_chat::session_details::SessionDetailsSwitch,
     /// The header's ⋯ menu for this window (render/workarea_header/header_pins.rs).
@@ -1076,6 +1079,7 @@ impl Drop for GhostexGpuiApp {
         unregister_gpui_keyboard_router_target(self.parent_ns_view);
         if lead {
             hide_gpui_menu_bar_status_item();
+            crate::app_icon_badge::clear();
         }
         self.source_code_server_runtime.stop();
         self.stop_gpui_keep_awake_runtime();

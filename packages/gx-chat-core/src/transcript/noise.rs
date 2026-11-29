@@ -857,9 +857,11 @@ pub fn is_setting_status(message: &ChatMessage) -> bool {
 }
 
 /// A row after a turn's reply that belongs between turns rather than in the turn's work: a
-/// compaction, or a model or effort change.
+/// compaction, a model or effort change, or a forked chat's "Forked from" line.
 pub fn is_turn_seam(message: &ChatMessage) -> bool {
-    is_compaction_record(message) || is_setting_status(message)
+    is_compaction_record(message)
+        || is_setting_status(message)
+        || crate::transcript::forked_from::is_forked_from_row(message)
 }
 
 /// Whether a row of `role` can be a marker, a status or a hidden row at all

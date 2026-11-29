@@ -303,6 +303,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         J::Bool(false),
     ),
     ("completionSound", J::Str("two-tone-1")),
+    ("needsYouSound", J::Str("same")),
     // CDXC:Clipboard 2026-09-15 DECISION:
     // User: play the copy sound everywhere in the app when copying, but "make it disabled by default for now". This supersedes the earlier enabled default; this switch is the only gate the copy sound has.
     ("copySound", J::Bool(false)),
@@ -587,6 +588,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Keep this default-on even after adding macOS permission prompts and test
     // controls; users should opt out explicitly when they do not want banners.
     ("showMacOSAttentionNotifications", J::Bool(true)),
+    ("showAppIconUnreadBadge", J::Bool(true)),
     // CDXC:Notifications 2026-11-07 DECISION: All stays the default; Needs you only (approved with PR #457) is the rule in packages/gx-core/src/attention.rs.
     ("attentionAlertsFor", J::Str("all")),
     ("workerNotifications", J::Str("off")),
@@ -721,6 +723,11 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionChatKeepComposerExpanded", J::Bool(false)),
     ("sessionChatConfirmEscapeInterrupt", J::Bool(true)),
     ("chatTabQueues", J::Bool(true)),
+    // CDXC:SessionChat 2026-11-28 DECISION: User (Q5424, Q5440): one Chat setting chooses whether
+    // Enter sends (default, Shift+Enter adds a new line) or Cmd+Enter (Ctrl+Enter on Linux and
+    // Windows) sends while Enter adds a new line. Syncs across devices (`ALWAYS_SYNCED_KEYS`) so
+    // the phone's hardware keyboard follows the same choice.
+    ("chatEnterSends", J::Bool(true)),
     // CDXC:CatchMeUp 2026-10-11 DECISION: User: "disable this feature by default. add a toggle to enable it under chat". The composer's Catch me up button shows only while this is on.
     ("chatCatchMeUp", J::Bool(false)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
@@ -993,6 +1000,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("toggleChatSummaryMode", J::Str("ctrl+alt+s")),
             ("toggleChatComposerMaximized", J::Str("ctrl+alt+m")),
             ("toggleChatFilesLinks", J::Str("ctrl+alt+l")),
+            ("previousChatPrompt", J::Str("")),
+            ("nextChatPrompt", J::Str("")),
             ("newChatPickProject", J::Str("alt+o")),
             ("newChatPickComputer", J::Str("alt+m")),
             ("newChatPickWhere", J::Str("alt+w")),
@@ -1004,6 +1013,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("toggleDictation", J::Str("ctrl+alt+space")),
             ("createAgentSession", J::Str("cmd+n")),
             ("createSession", J::Str("cmd+shift+t")),
+            ("reopenClosedSession", J::Str("")),
             ("openCommandPalette", J::Str("cmd+shift+p")),
             ("openSessionSearchPalette", J::Str("cmd+p")),
             ("openProjectSearchPalette", J::Str("cmd+alt+shift+o")),
@@ -1066,6 +1076,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("closeFocusedSession", J::Str("cmd+shift+backspace")),
             ("popOutPane", J::Str("ctrl+shift+o")),
             ("generateSessionTitle", J::Str("")),
+            ("pinFocusedSession", J::Str("")),
+            ("snoozeFocusedSession", J::Str("")),
+            ("parkFocusedSession", J::Str("")),
+            ("copyFocusedSessionLink", J::Str("")),
             ("focusPreviousGroup", J::Str("")),
             ("focusNextGroup", J::Str("")),
             ("navigateHistoryBack", J::Str("cmd+[")),

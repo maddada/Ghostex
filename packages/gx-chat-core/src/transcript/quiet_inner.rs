@@ -328,6 +328,7 @@ fn message_groups(
             cards_as_rows
                 || (tool["exchange"] != true
                     && tool["sentMessage"] != true
+                    && tool["plan"] != true
                     && !tool["workflow"].is_string())
         });
         if has_visible && !show_all {

@@ -111,7 +111,7 @@ impl ImageViewerWindow {
         done: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
-        action: impl Fn(&mut ImageViewerWindow, &mut Context<Self>) + 'static,
+        action: impl Fn(&mut ImageViewerWindow, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
         div()
             .id(id)
@@ -135,7 +135,7 @@ impl ImageViewerWindow {
                     .size(px(15.0))
                     .text_color(crate::app::helpers::titlebar_popup_menu_foreground()),
             )
-            .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
             .into_any_element()
     }
 
@@ -223,6 +223,7 @@ impl Render for ImageViewerWindow {
             self.zoom_anchor = None;
         }
         let copyable = !text(&image, "copyPath").is_empty();
+        let markup = self.chat.read(cx).picture_markup_available();
         let source = self.chat.update(cx, |chat, cx| chat.chat_image(&image, cx));
         let failure = match &source {
             ChatImageSource::Unavailable(failure) => Some(failure.clone()),
@@ -374,6 +375,21 @@ impl Render for ImageViewerWindow {
                 .overflow_hidden(),
             cx,
         )
+        // CDXC:GhostexCapture 2026-11-28 DECISION: User (Q5361): the viewer's toolbar has Mark up, which opens the picture in the Capture editor (picture_markup.rs).
+        .when(markup, |bar| {
+            bar.child(self.action_button(
+                "chat-image-markup",
+                "Mark up",
+                "titlebar/pencil.svg",
+                false,
+                &p,
+                cx,
+                |this, _, cx| {
+                    this.chat
+                        .update(cx, |chat, cx| chat.mark_up_viewer_picture(cx))
+                },
+            ))
+        })
         .when(copyable, |bar| {
             bar.child(self.action_button(
                 "chat-image-copy-path",
@@ -382,7 +398,7 @@ impl Render for ImageViewerWindow {
                 completed == Some("Path copied"),
                 &p,
                 cx,
-                |this, cx| this.chat.update(cx, |chat, cx| chat.copy_viewer_path(cx)),
+                |this, _, cx| this.chat.update(cx, |chat, cx| chat.copy_viewer_path(cx)),
             ))
         })
         .child(self.action_button(
@@ -392,7 +408,7 @@ impl Render for ImageViewerWindow {
             completed == Some("Saving image"),
             &p,
             cx,
-            |this, cx| this.chat.update(cx, |chat, cx| chat.save_viewer_image(cx)),
+            |this, _, cx| this.chat.update(cx, |chat, cx| chat.save_viewer_image(cx)),
         ))
         .child(self.action_button(
             "chat-image-copy",
@@ -401,7 +417,7 @@ impl Render for ImageViewerWindow {
             completed == Some("Image copied"),
             &p,
             cx,
-            |this, cx| this.chat.update(cx, |chat, cx| chat.copy_viewer_image(cx)),
+            |this, _, cx| this.chat.update(cx, |chat, cx| chat.copy_viewer_image(cx)),
         ));
         let close = stop(
             div()
