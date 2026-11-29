@@ -1107,6 +1107,12 @@ impl NativeChatView {
             && let Some(cards) = self.workflow_cards(list(message, "workflows"), p, cx)
         {
             row = row.child(div().mt(card_gap(card_above)).child(cards));
+            card_above = true;
+        }
+        if !self.in_work_fold
+            && let Some(cards) = self.plan_cards(list(message, "plans"), p, cx)
+        {
+            row = row.child(div().mt(card_gap(card_above)).child(cards));
         }
         if self.has_reply_actions(message) {
             // Agent work Quiet: the reply that carries the work button opens its steps right

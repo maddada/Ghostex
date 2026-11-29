@@ -175,6 +175,7 @@ impl NativeChatView {
                     sent_messages: &turn.sent_messages,
                     gbot_cards: &turn.gbot_cards,
                     workflows: &turn.workflows,
+                    plans: &turn.plans,
                     final_message: turn.final_message.as_deref(),
                 },
                 p,

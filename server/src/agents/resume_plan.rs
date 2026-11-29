@@ -23,7 +23,8 @@ pub(crate) fn build_agent_resume_plan(
         return plan;
     }
     let paths = crate::paths::get_gxserver_paths(None);
-    if let Some(reason) = crate::accounts::hub::session_hub_refusal(&paths, session) {
+    if let Some(reason) = crate::accounts::test_server_home::session_start_refusal(&paths, session)
+    {
         return hub_refused_resume_plan(read_text_value(session, "agentId"), &reason);
     }
     let input = to_agent_resume_input(project, session, settings);

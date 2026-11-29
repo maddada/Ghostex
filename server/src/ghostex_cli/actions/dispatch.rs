@@ -119,6 +119,9 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
         "pinSession" => {
             let mut object = payload.as_object().cloned().unwrap_or_default();
             set_or_remove(&mut object, "isPinned", payload.get("pinned").cloned());
+            if let Some(order) = pinned_sidebar_order(payload, flags) {
+                object.insert("sidebarOrder".to_string(), json!(order));
+            }
             let params = with_resolved_gxserver_session_params(&Value::Object(object), flags)?;
             rpc::call_gxserver_rpc("/api/updateSession", &params, flags)
         }
@@ -570,4 +573,17 @@ fn save_gxserver_command(payload: &Value, flags: &Flags) -> CliResult<Value> {
     );
     set_or_remove(&mut params, "projectId", project.get("projectId").cloned());
     rpc::call_gxserver_rpc("/api/updateProject", &Value::Object(params), flags)
+}
+
+/// `pin-session --sidebar-order <n>`: the pinned row's place, gxserver's `sidebarOrder`, written with the pin.
+///
+/// CDXC:Sidebar 2026-11-29 WHY: the phone's Move to Top, Move Up, Move Down and Move to Bottom on a pinned session renumber the pinned rows drawn with it 1000, 2000, ... through this flag, the same pin-with-order write the desktop's pinned drag makes (gx-core sidebar_drag/pinned_order.rs). An unpin carries no order, so the flag is read only with `--pinned true`. The summary's `capabilities.pinnedSidebarOrder` (sessions/command.rs) tells the phone this `ghostex` reads it; an older one would drop it and leave the row where it was.
+fn pinned_sidebar_order(payload: &Value, flags: &Flags) -> Option<i64> {
+    if payload.get("pinned").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    flags
+        .number("sidebarOrder")
+        .filter(|order| order.is_finite() && order.fract() == 0.0)
+        .map(|order| order as i64)
 }

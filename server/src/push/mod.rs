@@ -7,6 +7,7 @@ pub(crate) mod limiter;
 pub(crate) mod message;
 pub(crate) mod registration;
 pub(crate) mod runtime;
+pub(crate) mod sounds;
 pub(crate) mod store;
 
 #[cfg(test)]

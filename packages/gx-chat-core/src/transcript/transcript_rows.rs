@@ -235,6 +235,11 @@ pub fn tool_rows(
             if let Some(call_id) = crate::transcript::workflow_card::workflow_call_id(pair) {
                 row.insert("workflow".to_string(), call_id.into());
             }
+            // A plan call is drawn as its plan card (`plan_card.rs`); the row stays only inside a
+            // turn's work fold.
+            if crate::transcript::plan_card::is_plan_call(pair) {
+                row.insert("plan".to_string(), true.into());
+            }
             Value::Object(row)
         })
         .collect()
@@ -247,6 +252,7 @@ pub fn tool_fold(pairs: &[ToolPair<'_>]) -> Value {
             answered_question_exchange(pair).is_some()
                 || !sent_agent_messages(pair, &[]).is_empty()
                 || crate::transcript::workflow_card::workflow_call_id(pair).is_some()
+                || crate::transcript::plan_card::is_plan_call(pair)
         })
         .collect();
     tool_run_fold(&exchanges)
