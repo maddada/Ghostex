@@ -914,7 +914,7 @@ pub(super) fn decide_prompt(
     // A prompt only on screen: a permission dialog or folder trust.
     if let Some(notice) = notice {
         let trust = notice.kind == "trustPrompt";
-        let text = notice
+        let read_command = notice
             .approval_command
             .clone()
             .or_else(|| {
@@ -929,7 +929,8 @@ pub(super) fn decide_prompt(
                     .as_ref()
                     .and_then(|request| request.subject.clone())
             })
-            .unwrap_or_else(|| notice.title.clone());
+            .filter(|command| !command.trim().is_empty());
+        let text = read_command.clone().unwrap_or_else(|| notice.title.clone());
         let tool = notice
             .permission_request
             .as_ref()
@@ -968,6 +969,13 @@ pub(super) fn decide_prompt(
             // CDXC:Autopilot 2026-11-29 WHY: A command read off a Copilot, Antigravity or Grok panel, or a Claude panel no hook named, reached Autopilot cut like the card (12 lines and 1,600 characters, 8 lines for Grok, 80 lines for Claude), started below a line output could plant, or with its start above the screen, so what it judged was not all that runs. Such an approval always waits for the user, at every level, as a hook approval whose summary was cut does.
             _ if !trust && notice.approval_text_was_cut() => Verdict::Leave(
                 "Its command can't be read whole off the screen, so it waits for you.".to_string(),
+            ),
+            // CDXC:Autopilot 2026-11-29 WHY: A permission prompt whose command Autopilot could not read (an Antigravity, Grok or Copilot card that named none) was judged by its title, "Allow this?", which "All but limits" approved as a plain command (the fourth security review). One with no rows to answer is answered in the terminal (an Antigravity panel whose request the screen does not show for sure). Both wait for the user.
+            _ if !trust && read_command.is_none() => Verdict::Leave(
+                "Autopilot couldn't read what it asks to run, so it waits for you.".to_string(),
+            ),
+            _ if !trust && labels.is_empty() => Verdict::Leave(
+                "It can only be answered in the terminal, so it waits for you.".to_string(),
             ),
             judged => judged,
         };

@@ -49,19 +49,27 @@ pub(crate) fn approval_command_from_lines(
 ) -> Option<ApprovalCommandText> {
     let request = lines.join("\n");
     let request = request.trim();
-    if request.is_empty() {
+    // A request wholly above the screen still has its notes: they are the card's command, so the
+    // card says the start is not on the screen (and Autopilot leaves it) instead of showing none.
+    if request.is_empty() && notes.is_empty() {
         return None;
     }
-    let (body, cut) = head_and_tail(request, Some(max_lines), max_chars, "\n");
+    let (body, cut) = if request.is_empty() {
+        (String::new(), None)
+    } else {
+        head_and_tail(request, Some(max_lines), max_chars, "\n")
+    };
     let mut text = String::new();
     let mut cuts = Vec::new();
-    for note in notes {
+    for (index, note) in notes.iter().enumerate() {
         cuts.push(CharCut {
             at: text.chars().count(),
             omitted: 0,
         });
         text.push_str(note);
-        text.push('\n');
+        if index + 1 < notes.len() || !body.is_empty() {
+            text.push('\n');
+        }
     }
     let offset = text.chars().count();
     text.push_str(&body);

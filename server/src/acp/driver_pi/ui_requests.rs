@@ -100,6 +100,7 @@ pub(super) fn handle_pi_extension_ui_request(
                         &tool_name,
                         &input,
                         crate::session_chat_interactive::APPROVAL_SUMMARY_MAX_CHARS,
+                        "\n",
                     );
 
                     let (level, read_only, roots, cwd, already_allowed) = {

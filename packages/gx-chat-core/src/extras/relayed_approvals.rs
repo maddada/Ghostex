@@ -238,43 +238,30 @@ pub(crate) fn approval_code_cut(card: &Value) -> String {
 
 /// Where gxserver cut or wrote into the code [`body`] gives (a permission panel's command, a
 /// picker panel's `approvalCommand` or a hook approval's summary), so its lines are drawn as gaps.
+/// Taken from the same choice [`body`] makes of the code, so a card never pairs one text with
+/// another text's cut positions.
 pub(crate) fn approval_server_cut(card: &Value) -> Vec<crate::questions::approval_text::ServerCut> {
+    body_and_cut(card).1
+}
+
+/// The cuts of a picker card's `approvalCommand`, in the command as [`body`] trims it.
+fn approval_command_cut(raw_notice: &Value) -> Vec<crate::questions::approval_text::ServerCut> {
     use crate::questions::approval_text::ServerCut;
-    let notice = card.get("notice").filter(|notice| notice.is_object());
-    match notice
-        .and_then(|notice| notice.get("permissionRequest"))
-        .filter(|request| request.is_object())
-    {
-        Some(request) => ServerCut::of_permission_content(request)
-            .into_iter()
-            .collect(),
-        // A hook approval's code is its summary only when no screen notice names the command.
-        None => match notice {
-            None => card
-                .get("prompt")
-                .filter(|prompt| text(prompt, "kind") == "approval")
-                .and_then(ServerCut::of_summary)
-                .into_iter()
-                .collect(),
-            // A picker card's code is its `approvalCommand`, trimmed ([`body`]).
-            Some(notice)
-                if notice["dialog"]["body"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .trim()
-                    .is_empty() =>
-            {
-                let command = text(notice, "approvalCommand");
-                let leading = command.chars().count() - command.trim_start().chars().count();
-                ServerCut::shifted(&ServerCut::of_approval_command(notice), leading)
-            }
-            Some(_) => Vec::new(),
-        },
-    }
+    let command = text(raw_notice, "approvalCommand");
+    let leading = command.chars().count() - command.trim_start().chars().count();
+    ServerCut::shifted(&ServerCut::of_approval_command(raw_notice), leading)
 }
 
 /// What the card shows above its buttons: `(header, title, source, code, code label, reason)`.
 pub(crate) fn body(card: &Value) -> (String, String, String, String, String, Value) {
+    body_and_cut(card).0
+}
+
+type CardBody = (String, String, String, String, String, Value);
+
+/// [`body`] and where gxserver cut or wrote into its code ([`approval_server_cut`]).
+fn body_and_cut(card: &Value) -> (CardBody, Vec<crate::questions::approval_text::ServerCut>) {
+    use crate::questions::approval_text::ServerCut;
     let kind = text(card, "kind");
     let prompt = InteractivePrompt::parse(card.get("prompt"));
     let raw_notice = card.get("notice").cloned().unwrap_or(Value::Null);
@@ -291,23 +278,29 @@ pub(crate) fn body(card: &Value) -> (String, String, String, String, String, Val
                 None => (question.trim().to_string(), String::new()),
             };
             (
-                "Needs your approval".to_string(),
-                title,
-                "Connectors · Ghostex's card in that thread".to_string(),
-                arguments,
-                "Arguments".to_string(),
-                Value::Null,
+                (
+                    "Needs your approval".to_string(),
+                    title,
+                    "Connectors · Ghostex's card in that thread".to_string(),
+                    arguments,
+                    "Arguments".to_string(),
+                    Value::Null,
+                ),
+                Vec::new(),
             )
         }
         "trust" => {
             let notice = notice.unwrap_or_default();
             (
-                "Folder trust".to_string(),
-                notice.title.clone(),
-                notice.detail.clone().unwrap_or_default(),
-                String::new(),
-                String::new(),
-                Value::Null,
+                (
+                    "Folder trust".to_string(),
+                    notice.title.clone(),
+                    notice.detail.clone().unwrap_or_default(),
+                    String::new(),
+                    String::new(),
+                    Value::Null,
+                ),
+                Vec::new(),
             )
         }
         _ => {
@@ -321,31 +314,47 @@ pub(crate) fn body(card: &Value) -> (String, String, String, String, String, Val
                         .unwrap_or_default(),
                 )
             }) {
+                let cut = request
+                    .and_then(ServerCut::of_permission_content)
+                    .into_iter()
+                    .collect();
                 return (
-                    "Permission".to_string(),
-                    text(&details, "title").to_string(),
-                    text(&details, "source").to_string(),
-                    text(&details, "code").to_string(),
-                    "Command".to_string(),
-                    details.get("reason").cloned().unwrap_or(Value::Null),
+                    (
+                        "Permission".to_string(),
+                        text(&details, "title").to_string(),
+                        text(&details, "source").to_string(),
+                        text(&details, "code").to_string(),
+                        "Command".to_string(),
+                        details.get("reason").cloned().unwrap_or(Value::Null),
+                    ),
+                    cut,
                 );
             }
             // A Codex dialog names its command from its `$ ` line to the next blank line (or is its
             // body, for an edit or a permission); a picker card in `approvalCommand`.
             let dialog_body = raw_notice["dialog"]["body"].as_str().unwrap_or_default();
-            let command = if dialog_body.trim().is_empty() {
-                text(&raw_notice, "approvalCommand").trim().to_string()
+            let (command, command_cut) = if dialog_body.trim().is_empty() {
+                (
+                    text(&raw_notice, "approvalCommand").trim().to_string(),
+                    approval_command_cut(&raw_notice),
+                )
             } else {
-                crate::extras::dock_approvals::dialog_command(dialog_body)
+                (
+                    crate::extras::dock_approvals::dialog_command(dialog_body),
+                    Vec::new(),
+                )
             };
             match (&notice, &prompt) {
                 (Some(notice), _) if !notice.title.is_empty() => (
-                    "Permission".to_string(),
-                    notice.title.clone(),
-                    notice.detail.clone().unwrap_or_default(),
-                    command,
-                    "Command".to_string(),
-                    Value::Null,
+                    (
+                        "Permission".to_string(),
+                        notice.title.clone(),
+                        notice.detail.clone().unwrap_or_default(),
+                        command,
+                        "Command".to_string(),
+                        Value::Null,
+                    ),
+                    command_cut,
                 ),
                 (
                     _,
@@ -356,28 +365,37 @@ pub(crate) fn body(card: &Value) -> (String, String, String, String, String, Val
                         ..
                     }),
                 ) => (
-                    "Permission".to_string(),
-                    crate::questions::notice_tone::approval_title(
-                        Some(text(card, "agent")).filter(|agent| !agent.is_empty()),
-                        tool,
+                    (
+                        "Permission".to_string(),
+                        crate::questions::notice_tone::approval_title(
+                            Some(text(card, "agent")).filter(|agent| !agent.is_empty()),
+                            tool,
+                        ),
+                        tool.clone(),
+                        summary.clone().unwrap_or_default(),
+                        "Command".to_string(),
+                        reason
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|text| !text.is_empty())
+                            .map(|text| json!({ "tone": "warning", "text": text }))
+                            .unwrap_or(Value::Null),
                     ),
-                    tool.clone(),
-                    summary.clone().unwrap_or_default(),
-                    "Command".to_string(),
-                    reason
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|text| !text.is_empty())
-                        .map(|text| json!({ "tone": "warning", "text": text }))
-                        .unwrap_or(Value::Null),
+                    card.get("prompt")
+                        .and_then(ServerCut::of_summary)
+                        .into_iter()
+                        .collect(),
                 ),
                 _ => (
-                    "Permission".to_string(),
-                    "The thread is asking for permission".to_string(),
-                    String::new(),
-                    command,
-                    "Command".to_string(),
-                    Value::Null,
+                    (
+                        "Permission".to_string(),
+                        "The thread is asking for permission".to_string(),
+                        String::new(),
+                        command,
+                        "Command".to_string(),
+                        Value::Null,
+                    ),
+                    command_cut,
                 ),
             }
         }
