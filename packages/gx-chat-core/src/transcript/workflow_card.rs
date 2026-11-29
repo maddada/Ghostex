@@ -49,6 +49,12 @@ pub fn workflow_call_id(pair: &ToolPair<'_>) -> Option<String> {
     }
 }
 
+/// Whether a workflow card id (a message's or a fold's `workflows` entry) is a helpers card's.
+pub fn is_helpers_card_id(id: &Value) -> bool {
+    id.as_str()
+        .is_some_and(|id| id.starts_with(HELPERS_CARD_PREFIX))
+}
+
 /// Whether a run from gxserver is an Antigravity helpers card.
 fn is_helpers(run: &Value) -> bool {
     str_of(run, "kind") == "helpers"
