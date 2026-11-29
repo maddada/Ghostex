@@ -911,12 +911,24 @@ fn read_codex_own_sandbox(
             None,
         ),
         Err(err) => {
+            let err = shown_codex_error(&err);
             eprintln!(
                 "[Codex Native] Could not read Codex's config for this folder ({err}); starting read-only."
             );
             (keep_default::CodexOwnSandbox::ReadOnly, Some(err))
         }
     }
+}
+
+/// Codex's error text as a card or the host's terminal may show it: its first line, without
+/// words that hold a secret.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security reviews of PR #890 (finding 3) and PR #893 (finding 5): Codex's error for a config it cannot read quotes the file. A parse error quotes the whole line on its second line; a wrong type or an unknown choice puts the value on the first (`invalid type: string "sk-..."`). The text reached the "Chat started read-only" card, the failed-start card and the host's terminal as it came. All three now show the first line only, passed through the filter every other reason shown in the chat goes through.
+fn shown_codex_error(error: &str) -> String {
+    crate::session_chat_send_failure::displayable_reason(
+        error.split(['\n', '\r']).next().unwrap_or_default(),
+    )
 }
 
 /// How many times in a row the app-server may start again before one turn.
@@ -1414,9 +1426,50 @@ fn spawn_and_init_codex(
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
             state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
             stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
-            return Err(format!("Codex thread open/resume failed: {err}"));
+            return Err(format!(
+                "Codex thread open/resume failed: {}",
+                shown_codex_error(&err)
+            ));
         }
     };
+
+    // The thread must show exactly what the profile it was opened on gives (`check_thread_reply`):
+    // a config file that adds to that profile is refused here.
+    if let Some(plain) = effective_profile {
+        let shown = || {
+            thread_res
+                .get("sandbox")
+                .map(Value::to_string)
+                .unwrap_or_else(|| "none".to_string())
+        };
+        match keep_default::check_thread_reply(
+            plain,
+            &thread_res,
+            std::path::Path::new(&cfg.cwd),
+            crate::accounts::launch::home().ok().as_deref(),
+        ) {
+            keep_default::ThreadReplyCheck::AsAsked => {}
+            keep_default::ThreadReplyCheck::NotChecked(why) => {
+                eprintln!(
+                    "[Codex Native] The thread's sandbox was not compared with {plain} ({why}); Codex reported: {}",
+                    shown()
+                );
+            }
+            keep_default::ThreadReplyCheck::Wider(extra) => {
+                eprintln!(
+                    "[Codex Native] The thread opened on {plain} was refused ({extra}); Codex reported: {}",
+                    shown()
+                );
+                process_gen.fetch_add(1, Ordering::AcqRel);
+                *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                return Err(format!(
+                    "Codex opened this chat with more access than Ghostex asked for ({extra}), so it was not started. A config file may be adding to Ghostex's sandbox profile: check the .codex/config.toml files in this folder, then try again."
+                ));
+            }
+        }
+    }
 
     let thread_id = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -3148,7 +3201,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "state",
         "switch_to_cli",
         "rewind",
-        "turn_options"
+        "turn_options",
+        "dismiss_notice"
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -3542,6 +3596,17 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .snapshot_json();
+                    ep.ack(id, true, snap, None);
+                }
+                "dismiss_notice" => {
+                    let snap = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        if let Some(at) = params.get("detectedAt").and_then(Value::as_str) {
+                            s.notices.close(at);
+                        }
+                        s.snapshot_json()
+                    };
+                    activity.sync();
                     ep.ack(id, true, snap, None);
                 }
                 "turn_options" => {

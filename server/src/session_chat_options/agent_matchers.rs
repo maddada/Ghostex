@@ -330,7 +330,8 @@ pub(crate) fn codex_permissions_choice(
     label: &str,
     source: SessionChatOptionEvidence,
 ) -> Option<SessionChatDetectedChoice> {
-    let label = label.trim();
+    // One of Ghostex's own profiles is shown by its plain name, not the name one launch gave it.
+    let label = crate::agents::codex_profile_plain_name(label.trim());
     if label.is_empty() {
         return None;
     }
