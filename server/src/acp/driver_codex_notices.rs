@@ -147,6 +147,15 @@ impl CodexNotices {
     /// CDXC:AgentSandbox 2026-11-30 WHY:
     /// Security review of PR #877: a failed read starts the chat on the read-only profile, which is the safe side, but the only sign was a line in the host's terminal: the person saw a chat that could not write, with no reason. The card says what happened and where to change it (the Mode button). It keeps the time of the first failure, so dismissing it holds through restarts.
     pub(super) fn set_sandbox_unreadable(&mut self, failed: Option<String>, now: &str) {
+        // CDXC:AgentSandbox 2026-11-30 WHY:
+        // Security review of PR #890, finding 3: Codex's error for a config it cannot parse goes on to quote the line of the file, which can hold a token, and the text went into the chat's state and to every client of the chat. Only its first line is kept, cut to the length a card's own sentence may have.
+        let failed = failed.map(|error| {
+            let first = error.lines().next().unwrap_or_default().trim();
+            match first.char_indices().nth(MAX_INLINE_REASON) {
+                Some((cut, _)) => format!("{}...", &first[..cut]),
+                None => first.to_string(),
+            }
+        });
         self.sandbox_unreadable = match (failed, self.sandbox_unreadable.take()) {
             (Some(error), Some((_, since))) => Some((error, since)),
             (Some(error), None) => Some((error, now.to_string())),
