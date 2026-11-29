@@ -6,24 +6,67 @@
 /// `text` whole when it has at most `max_chars` characters; else its start and its end, each
 /// half of `max_chars`, joined by `joint` around the count of characters left out.
 pub(crate) fn head_and_tail_chars(text: &str, max_chars: usize, joint: &str) -> String {
+    head_and_tail_chars_cut(text, max_chars, joint).0
+}
+
+/// Where [`head_and_tail_chars`] cut: the character its count line starts at, and how many
+/// characters it left out. The chat draws that line as a gap and counts them
+/// (packages/gx-chat-core/src/questions/approval_text.rs `ServerCut`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CharCut {
+    pub at: usize,
+    pub omitted: usize,
+}
+
+/// [`head_and_tail_chars`] and where it cut, `None` when it kept the text whole.
+pub(crate) fn head_and_tail_chars_cut(
+    text: &str,
+    max_chars: usize,
+    joint: &str,
+) -> (String, Option<CharCut>) {
     let count = text.chars().count();
     if count <= max_chars {
-        return text.to_string();
+        return (text.to_string(), None);
     }
     let head_chars = max_chars / 2;
     let tail_chars = max_chars - head_chars;
     let head: String = text.chars().take(head_chars).collect();
     let tail: String = text.chars().skip(count - tail_chars).collect();
     let hidden = count - max_chars;
-    format!(
-        "{}{joint}\u{2026} {hidden} {} not shown \u{2026}{joint}{}",
-        head.trim_end(),
+    let head = head.trim_end();
+    let cut = CharCut {
+        at: head.chars().count() + joint.chars().count(),
+        omitted: hidden,
+    };
+    let text = format!(
+        "{head}{joint}\u{2026} {hidden} {} not shown \u{2026}{joint}{}",
         if hidden == 1 {
             "character"
         } else {
             "characters"
         },
         tail.trim_start(),
+    );
+    (text, Some(cut))
+}
+
+/// The character the count line of [`head_and_tail_lines`] starts at once its lines are joined
+/// with `\n`, `None` when it kept every line.
+pub(crate) fn lines_cut_at(
+    kept: &[String],
+    original_lines: usize,
+    max_lines: usize,
+) -> Option<usize> {
+    if original_lines <= max_lines {
+        return None;
+    }
+    let tail_lines = (max_lines / 3).max(1);
+    let head_lines = max_lines.saturating_sub(tail_lines).max(1);
+    Some(
+        kept[..head_lines.min(kept.len())]
+            .iter()
+            .map(|line| line.chars().count() + 1)
+            .sum(),
     )
 }
 

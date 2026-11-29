@@ -95,8 +95,12 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
             _ => String::new(),
         },
         approval_title: match prompt.as_ref() {
+            // A tool's name comes from the agent, so its hidden characters are written out.
             Some(InteractivePrompt::Approval { tool, .. }) => {
-                notice_tone::approval_title(state.session.agent.as_deref(), tool)
+                crate::questions::approval_text::plain_visible(&notice_tone::approval_title(
+                    state.session.agent.as_deref(),
+                    tool,
+                ))
             }
             _ => String::new(),
         },
@@ -127,11 +131,18 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
                     state.transcript_view.working_directory.as_deref(),
                 );
                 let reason = reason.as_deref().map(str::trim).unwrap_or_default();
+                // gxserver's cut of a long summary (server/src/session_chat_interactive.rs).
+                let cut = state
+                    .session
+                    .prompt
+                    .as_ref()
+                    .and_then(crate::questions::approval_text::ServerCut::of_summary);
                 Some(crate::questions::approval_text::ApprovalCardDisplay {
                     command: summary
                         .as_deref()
                         .filter(|s| !s.is_empty())
-                        .map(|s| crate::questions::approval_text::inspect(s, true)),
+                        .map(|s| crate::questions::approval_text::inspect_cut(s, true, cut)),
+                    command_cut: crate::questions::approval_text::server_cut_note(cut),
                     detail: (!detail.is_empty())
                         .then(|| crate::questions::approval_text::inspect(&detail, false)),
                     reason: (!reason.is_empty())
@@ -288,6 +299,7 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
             object.remove("approval");
         }
     }
+    object.remove("collapsedDetailAlways");
     if commands.is_empty() {
         object.remove("collapsedDetail");
         object.remove("collapsedDetailDisplay");
@@ -296,6 +308,23 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
         let display = crate::questions::approval_text::inspect(&joined, true);
         object.insert("collapsedDetail".to_string(), json!(display.preview_text));
         object.insert("collapsedDetailDisplay".to_string(), json!(display));
+        // CDXC:SessionChat 2026-11-29 WHY: A card without choices never folds, so the command drawn only on a folded card never showed: a Hermes approval answers with buttons and named no command on the desktop, the web or the phone. Such a card draws the command block open, and gxserver also puts the command in the detail for phones whose chat core predates this, so the detail that repeats the command is dropped here (the command shows once).
+        // SEE-ALSO: server/src/hermes_gateway.rs (enrich_notice), apps/desktop/src/app/native_chat/notice.rs, apps/mobile/app/src/chat/native/cards/NoticeCard.tsx.
+        let has_choices = notice
+            .choices
+            .as_ref()
+            .is_some_and(|choices| choices.iter().any(|choice| !choice.label.trim().is_empty()));
+        if !has_choices && notice.dialog.is_none() {
+            object.insert("collapsedDetailAlways".to_string(), json!(true));
+            let command = raw
+                .get("approvalCommand")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            if !command.is_empty() && notice.detail.as_deref().map(str::trim) == Some(command) {
+                object.remove("detail");
+            }
+        }
     }
     // A card that asks before an agent goes on. Cursor's "Run this command?", Hermes' and OMP's
     // approvals and a Codex dialog are `…InputBlocked` cards with a warning's look, and their
@@ -310,10 +339,25 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
                 object.insert("titleDisplay".to_string(), json!(title_display));
             }
         }
-        if let Some(detail) = notice.detail.as_deref().filter(|d| !d.is_empty()) {
+        if let Some(detail) = notice
+            .detail
+            .as_deref()
+            .filter(|d| !d.is_empty() && object.contains_key("detail"))
+        {
             let detail_display = crate::questions::approval_text::inspect(detail, false);
             if detail_display.has_hidden {
                 object.insert("detailDisplay".to_string(), json!(detail_display));
+            }
+        }
+        // The terminal's output and the Details lines are drawn as plain text, so their hidden
+        // characters are written out like the command's.
+        for field in ["screenTail", "details", "errorLines"] {
+            let visible = object
+                .get(field)
+                .and_then(Value::as_str)
+                .map(crate::questions::approval_text::plain_visible);
+            if let Some(visible) = visible {
+                object.insert(field.to_string(), json!(visible));
             }
         }
     }

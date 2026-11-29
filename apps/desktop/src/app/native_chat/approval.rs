@@ -72,6 +72,19 @@ impl NativeChatView {
                     })),
                 );
             }
+            // gxserver's own cut of a long command stays under it whatever the card shortened, as
+            // on the permission card: the end shown is not the command's end, and Copy gives the
+            // cut text.
+            let cut = text(display, "commandCut");
+            if !cut.is_empty() {
+                column = column.child(
+                    div()
+                        .id("approval-command-cut")
+                        .text_size(px(12.0 * p.scale))
+                        .text_color(p.muted)
+                        .child(cut),
+                );
+            }
             body.push(column.into_any_element());
         }
         let reason = Some(text(card, "approvalReason"))

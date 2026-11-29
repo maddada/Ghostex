@@ -603,6 +603,8 @@ async fn each_omp_approval_is_a_claude_permission_request() {
                         summary: Some(command.to_string()),
                         tool_use_id: Some(call.clone()),
                         reason: None,
+                        summary_cut_at: None,
+                        summary_omitted_chars: None,
                     }),
                     "{label}"
                 );
@@ -935,6 +937,9 @@ async fn an_omp_approval_reads_like_a_claude_one() {
                     summary: Some(summary.clone()),
                     tool_use_id: call.map(str::to_string),
                     reason: None,
+                    // The cut case: its count line starts after the 2,000 characters kept.
+                    summary_cut_at: summary.contains(" not shown ").then_some(2001),
+                    summary_omitted_chars: summary.contains(" not shown ").then_some(214),
                 }),
                 "{agent}: {input}"
             );

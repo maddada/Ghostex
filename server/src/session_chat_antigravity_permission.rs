@@ -35,8 +35,12 @@ use crate::session_chat_resume_prompt::{
 
 const REQUEST_LEAD: &str = "Requesting permission for:";
 const NAVIGATE_HINT: &str = "↑/↓ Navigate";
-/// The panel plus the command it quotes; a long command wraps over several lines.
-const SCAN_LINES: usize = 40;
+/// The panel plus the command it quotes; a long command wraps over several lines, so the whole
+/// screen is read (it was 40 lines, and a taller request came out empty).
+const SCAN_LINES: usize = 400;
+/// Said in place of a request's start when the screen no longer shows it.
+const START_OFF_SCREEN: &str =
+    "\u{2026} the start is above the screen, only in the terminal \u{2026}";
 /// Only agy's status line (and a custom statusline) may follow the hint.
 const TAIL_LINES: usize = 3;
 const DETAIL_MAX_CHARS: usize = 1_600;
@@ -50,6 +54,14 @@ fn is_rule(line: &str) -> bool {
 
 /// The live permission panel, or `None` when the screen shows none.
 pub fn detect_antigravity_permission_picker(text: &str) -> Option<SessionChatTerminalPicker> {
+    detect_antigravity_permission_picker_with_command(text).map(|(picker, _)| picker)
+}
+
+/// [`detect_antigravity_permission_picker`] and the request it asks about, line by line (the
+/// command, or a file's path and diff), for the card's `approvalCommand`.
+pub fn detect_antigravity_permission_picker_with_command(
+    text: &str,
+) -> Option<(SessionChatTerminalPicker, Option<String>)> {
     let mut window: Vec<String> = text
         .lines()
         .rev()
@@ -75,12 +87,19 @@ pub fn detect_antigravity_permission_picker(text: &str) -> Option<SessionChatTer
     if !heading.ends_with('?') {
         return None;
     }
-    // The request sits between the panel's rule (or the command panel's lead line) and the
+    // The request sits between the command panel's lead line (or a file panel's rule) and the
     // question; a file panel shows the path and its diff there.
-    let start = (0..first_row - 1)
-        .rev()
-        .find(|&index| window[index].trim() == REQUEST_LEAD || is_rule(&window[index]))
-        .map_or(first_row - 1, |index| index + 1);
+    //
+    // CDXC:AgentScreenDetection 2026-11-29 WHY: The request used to start after the nearest rule or lead line above the question, so a command holding a line of box-drawing dashes lost everything above that line with no sign of it, and a request taller than the 40 lines read came out empty. A command panel starts at its first lead line (one the command prints sits below it), the whole screen is read, and a request whose start is above the screen says so in its first line.
+    let lead = (0..first_row - 1)
+        .filter(|&index| window[index].trim() == REQUEST_LEAD)
+        .min_by_key(|&index| (!(index > 0 && is_rule(&window[index - 1])), index));
+    let boundary = lead.or_else(|| {
+        (0..first_row - 1)
+            .rev()
+            .find(|&index| is_rule(&window[index]))
+    });
+    let start = boundary.map_or(0, |index| index + 1);
     let mut rows: Vec<SessionChatTerminalPickerRow> = Vec::new();
     for line in &window[first_row..hint] {
         match parse_picker_row(line) {
@@ -105,23 +124,32 @@ pub fn detect_antigravity_permission_picker(text: &str) -> Option<SessionChatTer
         return None;
     }
     let selected_index = rows.iter().position(|row| row.selected)?;
+    let mut lines: Vec<String> = window[start..first_row - 1]
+        .iter()
+        .map(|line| line.trim().to_string())
+        .collect();
+    if boundary.is_none() {
+        lines.insert(0, START_OFF_SCREEN.to_string());
+    }
     // A request longer than the card carries keeps its first and its last lines
     // (session_chat_approval_cut.rs): the end of a command is part of what is asked.
-    let request = crate::session_chat_approval_cut::head_and_tail_lines(
-        window[start..first_row - 1]
-            .iter()
-            .map(|line| line.trim().to_string())
-            .collect(),
-        REQUEST_MAX_LINES,
-    )
-    .join(" ");
+    let lines = crate::session_chat_approval_cut::head_and_tail_lines(lines, REQUEST_MAX_LINES);
+    let command = crate::session_chat_approval_cut::head_and_tail_chars(
+        lines.join("\n").trim(),
+        DETAIL_MAX_CHARS,
+        "\n",
+    );
+    let request = lines.join(" ");
     let detail = format!("{heading} {request}").trim().to_string();
     let detail =
         crate::session_chat_approval_cut::head_and_tail_chars(&detail, DETAIL_MAX_CHARS, " ");
-    Some(SessionChatTerminalPicker {
-        kind: SessionChatTerminalPickerKind::AntigravityPermission,
-        detail: Some(detail),
-        rows,
-        selected_index,
-    })
+    Some((
+        SessionChatTerminalPicker {
+            kind: SessionChatTerminalPickerKind::AntigravityPermission,
+            detail: Some(detail),
+            rows,
+            selected_index,
+        },
+        (!command.is_empty()).then_some(command),
+    ))
 }

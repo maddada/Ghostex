@@ -711,6 +711,13 @@ pub(crate) fn enrich_notice(
         )
     });
     card.title = title;
+    // The card answers with buttons, not choices, so it never folds: the chat draws the command
+    // open (the chat core's questions/document.rs, `collapsedDetailAlways`). Phones whose chat core
+    // predates that draw only the detail, so it carries the command too; the chat core drops the
+    // repeat.
+    if !command.is_empty() {
+        card.detail = Some(command.clone());
+    }
     card.approval_command = (!command.is_empty()).then_some(command);
     card = card.with_actions(actions);
     *notice = Some(card);

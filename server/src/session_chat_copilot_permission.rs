@@ -71,6 +71,14 @@ fn is_top_border(line: &str) -> bool {
 
 /// The live approval panel, or `None` when the screen shows none.
 pub fn detect_copilot_permission_picker(text: &str) -> Option<SessionChatTerminalPicker> {
+    detect_copilot_permission_picker_with_command(text).map(|(picker, _)| picker)
+}
+
+/// [`detect_copilot_permission_picker`] and what it asks about, line by line (the command, or a
+/// file's name and diff), for the card's `approvalCommand`.
+pub fn detect_copilot_permission_picker_with_command(
+    text: &str,
+) -> Option<(SessionChatTerminalPicker, Option<String>)> {
     let mut window: Vec<String> = text
         .lines()
         .rev()
@@ -132,7 +140,7 @@ pub fn detect_copilot_permission_picker(text: &str) -> Option<SessionChatTermina
         .map_or(first_row - 1, |index| index + 1);
     // A request longer than the card carries keeps its first and its last lines
     // (session_chat_approval_cut.rs): the end of a command is part of what is asked.
-    let request = crate::session_chat_approval_cut::head_and_tail_lines(
+    let lines = crate::session_chat_approval_cut::head_and_tail_lines(
         window[request_start..first_row - 1]
             .iter()
             .map(|line| inner(line))
@@ -140,8 +148,13 @@ pub fn detect_copilot_permission_picker(text: &str) -> Option<SessionChatTermina
             .map(str::to_string)
             .collect(),
         REQUEST_MAX_LINES,
-    )
-    .join(" ");
+    );
+    let command = crate::session_chat_approval_cut::head_and_tail_chars(
+        &lines.join("\n"),
+        DETAIL_MAX_CHARS,
+        "\n",
+    );
+    let request = lines.join(" ");
     let detail = [title.unwrap_or_default(), request, heading]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -149,12 +162,15 @@ pub fn detect_copilot_permission_picker(text: &str) -> Option<SessionChatTermina
         .join(" · ");
     let detail =
         crate::session_chat_approval_cut::head_and_tail_chars(&detail, DETAIL_MAX_CHARS, " ");
-    Some(SessionChatTerminalPicker {
-        kind: SessionChatTerminalPickerKind::CopilotPermission,
-        detail: Some(detail),
-        rows,
-        selected_index,
-    })
+    Some((
+        SessionChatTerminalPicker {
+            kind: SessionChatTerminalPickerKind::CopilotPermission,
+            detail: Some(detail),
+            rows,
+            selected_index,
+        },
+        (!command.is_empty()).then_some(command),
+    ))
 }
 
 /// The keys that answer row `target` of a Copilot approval panel (see the comment at the top).

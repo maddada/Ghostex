@@ -440,10 +440,13 @@ impl SessionChatTerminalNotice {
     /// CDXC:SessionChat 2026-10-11 WHY: the chat cannot read these screens row by row (other agents' pickers and dialogs, and Codex's own screens its dialog reader does not know), so while one owns the input the chat passes keys through to the terminal and shows the screen region (`screenTail`) live; see the DECISION in session_chat_resume_picker.rs.
     /// OMP's tool approval is marked so too, which hides a hook card's Allow and Deny beside it in
     /// every chat core, but its keys are refused (`is_omp_tool_approval`).
+    ///
+    /// CDXC:SessionChat 2026-11-29 WHY: A Hermes approval read from its gateway (hermes_gateway.rs `enrich_notice`) is one the chat can read: it names its command and answers with its own buttons. Passed through, it drew only the terminal's keys over the screen, so neither the command nor Allow showed on the desktop, the web or the phone. A notice with an approval command and actions is a card of its own.
     pub fn passes_keys_through(&self) -> bool {
         self.dialog.is_none()
             && self.choices.is_empty()
             && self.conversation_lock.is_none()
+            && !(self.approval_command.is_some() && !self.actions.is_empty())
             && matches!(
                 self.kind.as_str(),
                 SESSION_CHAT_NOTICE_CODEX_INPUT_BLOCKED

@@ -220,8 +220,8 @@ pub(crate) fn approval_path(card: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// What gxserver left out of a permission prompt's command ("12 more lines in the terminal"),
-/// empty when it carried all of it.
+/// What gxserver left out of a permission prompt's command ("12 more lines in the terminal") or
+/// of a hook approval's summary, empty when it carried all of it.
 pub(crate) fn approval_code_cut(card: &Value) -> String {
     card.get("notice")
         .and_then(|notice| notice.get("permissionRequest"))
@@ -232,7 +232,29 @@ pub(crate) fn approval_code_cut(card: &Value) -> String {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         })
+        .or_else(|| crate::questions::approval_text::server_cut_note(approval_server_cut(card)))
         .unwrap_or_default()
+}
+
+/// Where gxserver cut the code [`body`] gives (a permission panel's command or a hook approval's
+/// summary), so its count line is drawn as a gap.
+pub(crate) fn approval_server_cut(
+    card: &Value,
+) -> Option<crate::questions::approval_text::ServerCut> {
+    use crate::questions::approval_text::ServerCut;
+    match card
+        .get("notice")
+        .and_then(|notice| notice.get("permissionRequest"))
+        .filter(|request| request.is_object())
+    {
+        Some(request) => ServerCut::of_permission_content(request),
+        // A hook approval's code is its summary only when no screen notice names the command.
+        None if !card.get("notice").is_some_and(Value::is_object) => card
+            .get("prompt")
+            .filter(|prompt| text(prompt, "kind") == "approval")
+            .and_then(ServerCut::of_summary),
+        None => None,
+    }
 }
 
 /// What the card shows above its buttons: `(header, title, source, code, code label, reason)`.
@@ -477,7 +499,11 @@ pub fn project(state: &ChatState) -> Value {
             // and gxserver already shortens long values field by field
             // (server/src/connectors/agent/calls.rs `card_input`).
             let code_display = (!code.is_empty()).then(|| {
-                crate::questions::approval_text::inspect(&code, text(card, "kind") != "connector")
+                crate::questions::approval_text::inspect_cut(
+                    &code,
+                    text(card, "kind") != "connector",
+                    approval_server_cut(card),
+                )
             });
             let code_cut = approval_code_cut(card);
             let path_display =

@@ -93,9 +93,12 @@ pub fn presentation(request: &Value, notice_title: &str) -> Option<Value> {
         .get("contentHiddenLines")
         .and_then(Value::as_u64)
         .unwrap_or(0);
+    // gxserver's count line inside a cut command is a gap here; `codeCut` under the code says
+    // the count, once.
+    let server_cut = crate::questions::approval_text::ServerCut::of_permission_content(request);
     let code_display = content
         .as_deref()
-        .map(|content| crate::questions::approval_text::inspect(content, true));
+        .map(|content| crate::questions::approval_text::inspect_cut(content, true, server_cut));
     let path_display = path
         .as_deref()
         .map(|path| crate::questions::approval_text::inspect(path, false));
