@@ -23,7 +23,7 @@
 //!   (`transcript/grouped_work.rs`) where it carried `completed-work`:
 //!   `{"kind":"grouped-work","id":"<first turn id>","label","stats"?,"filesCard","files","filesLabel","simpleFilesLabel","expandable","work","turns","readImages"?,"workButton","workCarrier"?}`.
 //!   The counts, files and work are the merged turns' added up; each `turns` entry is one turn's
-//!   tail `{"id","deferred"?,"questions","sentMessages"?,"gbotCards"?,"workflows"?,"artifacts",
+//!   tail `{"id","deferred"?,"questions","sentMessages"?,"gbotCards"?,"workflows"?,"plans"?,"artifacts",
 //!   "final"?}`, in turn order, shaped like the same-named `completed-work` fields. Opening the line sends one
 //!   `loadWork` per distinct `deferred` section, keyed by the section's `startId` (several
 //!   wake-up turns can share their prompt's section; its load state is `deferredWork[<startId>]`,

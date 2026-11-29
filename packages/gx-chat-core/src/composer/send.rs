@@ -292,7 +292,12 @@ fn draw_at_enter(state: &mut ChatState, context: &ChatContext, submission: &mut 
         return;
     }
     let body = match submission.mode {
-        SubmissionMode::Send => Some(submission.text.clone()),
+        // gxserver turns each review comment and terminal pill into its block before the agent
+        // reads it, so the echo draws the block the transcript will record; drawn with the pill,
+        // the echo never matched that row and stayed as a second bubble.
+        SubmissionMode::Send => Some(crate::composer::review_comments::expand_held_pills(
+            &submission.text,
+        )),
         SubmissionMode::Compact => Some("/compact".to_string()),
         // The queued row is drawn from the submission itself (`composer::document::queue`).
         SubmissionMode::Queue => None,
@@ -312,7 +317,7 @@ fn draw_at_enter(state: &mut ChatState, context: &ChatContext, submission: &mut 
             submission.pending_id = Some(sends::begin_send(state, context, "", &[]));
         }
         if let (Some(pending_id), true) = (submission.pending_id.as_deref(), attaching) {
-            sends::update_attaching_send(state, pending_id, &submission.text, false);
+            sends::update_attaching_send(state, pending_id, &body, false);
         }
     }
     submission.drawn = true;
@@ -581,10 +586,10 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
                 ),
             };
             if !submission.drawn {
-                // gxserver turns each review comment pill into its block before the agent reads
+                // gxserver turns each review comment and terminal pill into its block before the agent reads
                 // it (send_session_chat_message_with_draft), so the echo shows the same text the
                 // transcript will record.
-                let echoed = crate::composer::review_comments::expand_review_comments(&body);
+                let echoed = crate::composer::review_comments::expand_held_pills(&body);
                 let drawn = draw_agent_send(state, context, &echoed, &images);
                 adopt_send(state, drawn);
             }

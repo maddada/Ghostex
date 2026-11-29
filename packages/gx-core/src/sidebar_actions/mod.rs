@@ -42,6 +42,7 @@ mod modals;
 mod open;
 mod plan;
 mod read_only;
+mod recently_closed;
 mod reload;
 mod reload_set;
 mod remote;
@@ -98,6 +99,9 @@ pub use plan::{ActionEffect, SidebarActionPlan, ToastButton, ToastLevel};
 pub use read_only::{
     plan_read_only_action, plan_remote_project_open, RemoteProjectOpen, READ_ONLY_MESSAGE_TYPES,
     REMOTE_SSH_OPEN_TARGET_IDS,
+};
+pub use recently_closed::{
+    session_history_id, session_is_restorable_on_close, RecentlyClosedSessions,
 };
 pub use reload::{
     owns_reload_message, plan_full_reload, reload_continues_after, ReloadPlan, RELOAD_MESSAGE_TYPES,

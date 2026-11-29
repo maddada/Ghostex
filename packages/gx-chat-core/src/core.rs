@@ -173,10 +173,11 @@ impl ChatCore {
         // family made it (a form answer, Send now), before this turn's document is built.
         crate::menus::draft_worktree::note_first_message(&mut self.state, false, &effects);
         if self.holds_rebuild() {
-            self.refresh_state();
+            effects.extend(self.refresh_state());
             self.hold_rebuild();
         } else {
-            self.republish();
+            effects.extend(self.refresh_state());
+            self.publish_if_moved();
         }
         // Read aloud's speech rides after the publish that shows it (`read_aloud/playback.rs`).
         effects.append(&mut self.state.read_aloud.outbox);
@@ -398,13 +399,13 @@ impl ChatCore {
     /// Only a real change bumps, because the revision is what the host's change gate reads: a bump
     /// with identical content would ship the whole document once a second for nothing.
     pub fn republish(&mut self) {
-        self.refresh_state();
+        let _ = self.refresh_state();
         self.publish_if_moved();
     }
 
     /// The state steps of a publish, which later dispatches read and a hidden chat still runs on
     /// every turn ([`HiddenRebuild`]).
-    fn refresh_state(&mut self) {
+    fn refresh_state(&mut self) -> Vec<Effect> {
         crate::session::working::stamp_working_started(&mut self.state, self.context.now_ms);
         // The two `useEffect`s the TypeScript ran before the composition read their state: the
         // pending echoes pruned against the authoritative list, and the pending tool row dropped
@@ -415,12 +416,15 @@ impl ChatCore {
         // `presentation.update(state.messages, …)` runs here in `publish`, on the list the
         // composition above has just produced.
         crate::transcript::rows::refresh(&mut self.state, &self.context);
+        // Transcript search reads the rows `rows::refresh` just built and may ask for an older page.
+        let effects = crate::extras::settle::settle_search(&mut self.state, &self.context);
         // A "Go to chat" on a Resources item older than the loaded rows scrolls once they hold it.
         crate::questions::resource_modal::after_refresh(&mut self.state, &self.context);
         // Auto-read reads the `finalIds` the refresh above just computed.
         crate::read_aloud::observe(&mut self.state, &self.context);
         // Screen reader announcements observe settled replies, prompts, working state and errors.
         crate::announcements::observe(&mut self.state, &self.context);
+        effects
     }
 
     /// Assembles the document and the frame parts, and bumps the revision when the document moved.

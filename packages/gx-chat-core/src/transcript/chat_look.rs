@@ -216,6 +216,7 @@ pub(crate) fn needs_the_user(row: &serde_json::Value) -> bool {
             "sentMessages",
             "gbotCards",
             "workflows",
+            "plans",
             "images",
         ]
         .iter()
@@ -227,9 +228,15 @@ pub(crate) fn needs_the_user(row: &serde_json::Value) -> bool {
 /// Whether a row needs the user only for an answered question, a sent message, a "GBot added" card or a Workflow card: nothing in it waits for an answer, and its words are the agent's between its tool calls (`grouped_work::hide_work`). A form, a page, a picture or a message from another agent still needs what the row holds.
 pub(crate) fn holds_only_answered_cards(row: &serde_json::Value) -> bool {
     let has = |key: &str| row[key].as_array().is_some_and(|list| !list.is_empty());
-    ["questions", "sentMessages", "gbotCards", "workflows"]
-        .iter()
-        .any(|key| has(key))
+    [
+        "questions",
+        "sentMessages",
+        "gbotCards",
+        "workflows",
+        "plans",
+    ]
+    .iter()
+    .any(|key| has(key))
         && !has("images")
         && !row["agentMessage"].is_object()
         && !asks_in_words(row)

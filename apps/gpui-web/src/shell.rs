@@ -582,6 +582,13 @@ impl Render for GhostexGpuiApp {
                     app.handle_native_sidebar_action(action, window, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|app, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, window, cx| {
+                    if !app.run_configured_ghostex_hotkey(&action.action_id, window, cx) {
+                        cx.propagate();
+                    }
+                }),
+            )
             .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, window, cx| {
                 if app.handle_web_switch_request_key_down(event, cx) {
                     window.prevent_default();

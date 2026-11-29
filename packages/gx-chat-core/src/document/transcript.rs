@@ -109,6 +109,10 @@ pub enum TranscriptItem {
         /// outside the fold, hoisted like the sent messages.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         workflows: Vec<Value>,
+        /// The plan cards of the folded rows (`transcript/plan_card.rs`), hoisted like the sent
+        /// messages.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        plans: Vec<Value>,
         artifacts: Vec<ProjectedMessage>,
         /// Omitted, not null, when the turn has no reply.
         #[serde(rename = "final", default, skip_serializing_if = "Option::is_none")]
@@ -192,6 +196,8 @@ pub struct GroupedTurn {
     pub gbot_cards: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workflows: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<Value>,
     pub artifacts: Vec<ProjectedMessage>,
     #[serde(rename = "final", default, skip_serializing_if = "Option::is_none")]
     pub final_message: Option<ProjectedMessage>,

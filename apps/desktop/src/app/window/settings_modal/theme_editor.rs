@@ -2912,6 +2912,7 @@ impl Render for GpuiThemeEditorWindow {
             .track_focus(&self.focus_handle)
             .size_full()
             .bg(hsla(p.surface))
+            .children(p.window_backdrop())
             .text_color(hsla(p.foreground))
             .font_family(SETTINGS_FONT)
             .overflow_hidden()

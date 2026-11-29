@@ -14,7 +14,7 @@
 use super::super::state::NativeChatView;
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Styled as _, Subscription, WindowBounds,
-    WindowOptions, px,
+    WindowOptions,
 };
 use gpui_component::Root;
 use serde_json::Value;
@@ -206,9 +206,9 @@ impl NativeChatView {
                     #[cfg(target_os = "macos")]
                     let origin = origin
                         + gpui::point(
-                            px(0.0),
+                            gpui::px(0.0),
                             (window.bounds().size.height - window.viewport_size().height)
-                                .max(px(0.0)),
+                                .max(gpui::px(0.0)),
                         );
                     (
                         gpui::Bounds::new(origin, area.size),
