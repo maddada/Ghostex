@@ -179,12 +179,13 @@ fn session_account(
     provider: Provider,
 ) -> Option<String> {
     let key = (project_id.to_string(), session_id.to_string());
-    if let Some((at, account)) = READINGS
+    let cached = READINGS
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .get(&key)
-        .and_then(|reading| reading.account.clone())
-    {
+        .and_then(|reading| reading.account.clone());
+    let first_lookup = cached.is_none();
+    if let Some((at, account)) = cached {
         let ttl = if account.is_some() {
             ACCOUNT_LOOKUP_TTL
         } else {
@@ -194,7 +195,13 @@ fn session_account(
             return account;
         }
     }
-    let account = lookup_session_account(paths, server_id, project_id, session_id, provider);
+    let mut account = lookup_session_account(paths, server_id, project_id, session_id, provider);
+    // A new chat's first reading can come before its transcript path is recorded, which is what
+    // links it to its login; and Claude repeats a reading only when it changes. Looked up once more.
+    if account.is_none() && first_lookup {
+        std::thread::sleep(Duration::from_secs(3));
+        account = lookup_session_account(paths, server_id, project_id, session_id, provider);
+    }
     if let Some(reading) = READINGS
         .lock()
         .unwrap_or_else(|p| p.into_inner())
