@@ -2671,8 +2671,10 @@ Antigravity chats show its replies, its thinking, the commands it runs, the
 files it reads and searches, and its file edits with their changes. When
 Antigravity asks questions, they appear as a card in the chat: pick options,
 write your own answer, or skip a question, and the answer goes to Antigravity
-as if you had answered in its terminal. The mode button next to the model pill
-switches Antigravity between Default, Accept edits, Auto (edits and safe
+as if you had answered in its terminal. When the screen doesn't show all of
+what Antigravity asks to run, its approval card reads **Answer this in the
+terminal** and offers only **Open terminal**, and Autopilot leaves it for you.
+The mode button next to the model pill switches Antigravity between Default, Accept edits, Auto (edits and safe
 commands run without asking) and Plan, and the button always shows the mode
 Antigravity is really in. The context meter shows how many tokens Antigravity's
 latest step filled; Antigravity does not report its window size, so the meter

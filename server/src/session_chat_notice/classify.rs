@@ -694,6 +694,11 @@ fn parse_day_word(token: &str) -> Option<i8> {
     (1..=31).contains(&day).then_some(day)
 }
 
+/// The card of an Antigravity permission panel whose request the screen does not show for sure.
+const ANTIGRAVITY_ANSWER_IN_TERMINAL_TITLE: &str = "Answer this in the terminal";
+const ANTIGRAVITY_ANSWER_IN_TERMINAL_DETAIL: &str =
+    "The screen doesn't show all of what Antigravity asks to run. Check it in the terminal and answer there.";
+
 /*
 CDXC:SessionChat 2026-08-21:
 The picker as a notice. `detail` is Claude's OWN prose (the session's age and
@@ -1084,7 +1089,17 @@ pub fn classify_session_chat_terminal_notice(
                 screen_text,
             )
         {
-            return Some(notice_from_picker(&screen, picker).with_approval_command_text(command));
+            // A panel whose request the screen does not show for sure has no rows: it is answered
+            // in the terminal (CDXC:AgentScreenDetection 2026-11-29 in
+            // session_chat_antigravity_permission.rs).
+            let answered_in_terminal = picker.rows.is_empty();
+            let mut notice =
+                notice_from_picker(&screen, picker).with_approval_command_text(command);
+            if answered_in_terminal {
+                notice.title = ANTIGRAVITY_ANSWER_IN_TERMINAL_TITLE.to_string();
+                notice = notice.with_detail(ANTIGRAVITY_ANSWER_IN_TERMINAL_DETAIL);
+            }
+            return Some(notice);
         }
     }
     if agent == SessionChatOptionAgent::Copilot {
