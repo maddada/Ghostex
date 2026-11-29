@@ -245,6 +245,9 @@ pub(super) async fn route_workspaces_http(
                         LinearKeyScope::Workspace(&workspace_id),
                         None,
                     );
+                    // Its Jira sign-in goes with it: nothing would show or remove it afterwards.
+                    let _ =
+                        crate::work_mode::store_jira_credential(&state.paths, &workspace_id, None);
                     delete_workspace_instructions_file(&state.paths, &workspace_id);
                     Ok(json!({ "workspaceId": workspace_id, "sidebarWorkspaces": workspaces }))
                 },
@@ -471,7 +474,7 @@ fn refuse_other_trackers(params: &Map<String, Value>) -> Result<(), DomainStateE
             Ok(())
         }
         Some(_) => Err(DomainStateError::bad_request(
-            "tracker must be \"linear\" or \"github\".",
+            "tracker must be \"linear\", \"github\" or \"jira\".",
         )),
     }
 }

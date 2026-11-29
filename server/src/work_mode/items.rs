@@ -121,6 +121,8 @@ pub(crate) struct WorkFeedPlan {
     pub(crate) linear: Vec<LinearFeedRequest>,
     /// The checkout `gh` lists each repo from, and the project it stands for.
     pub(crate) github: Vec<(String, String)>,
+    /// Jira's requests, one per workspace sign-in (source_jira.rs).
+    pub(crate) jira: Vec<JiraFeedRequest>,
 }
 
 impl WorkFeedPlan {
@@ -782,11 +784,21 @@ pub(crate) fn build_work_list(projects: &[WorkProjectInput], plan: &WorkFeedPlan
         || linear_projects
             .iter()
             .any(|input| work_source(WorkSourceId::Linear).can_read(&input.ticket_scope()));
+    let jira_projects: Vec<&WorkProjectInput> = projects
+        .iter()
+        .filter(|input| input.tracker == WorkSourceId::Jira)
+        .collect();
     let tracker = if projects.is_empty() || !linear_projects.is_empty() {
         WorkSourceId::Linear
+    } else if !jira_projects.is_empty() {
+        WorkSourceId::Jira
     } else {
         WorkSourceId::Github
     };
+    let jira_configured = jira_projects.is_empty()
+        || jira_projects
+            .iter()
+            .any(|input| work_source(WorkSourceId::Jira).can_read(&input.ticket_scope()));
     json!({
         "tracker": tracker.as_wire(),
         "items": items,
@@ -797,6 +809,7 @@ pub(crate) fn build_work_list(projects: &[WorkProjectInput], plan: &WorkFeedPlan
         })).collect::<Vec<_>>(),
         "viewer": { "githubLogin": viewer_login },
         "linearConfigured": linear_configured,
+        "jiraConfigured": jira_configured,
         "ghAvailable": gh,
         "errors": errors,
         "generatedAt": generated_at,

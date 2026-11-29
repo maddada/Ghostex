@@ -53,6 +53,8 @@ export function linkOffer(item: WorkItem, current: CurrentSession | null): LinkO
     linked = links.githubIssues.some((number) => String(number) === item.ticketId);
   } else if (item.source === 'linear') {
     linked = links.linearIssues.some((id) => id.toUpperCase() === item.ticketId?.toUpperCase());
+  } else if (item.source === 'jira') {
+    linked = (links.jiraIssues ?? []).some((key) => key.toUpperCase() === item.ticketId?.toUpperCase());
   } else {
     return {
       session: current,

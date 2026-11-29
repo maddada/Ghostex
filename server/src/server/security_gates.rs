@@ -5,7 +5,8 @@
 //!   approving requests and secrets are out of reach; peers, guests and extensions keep their own
 //!   allow-lists.
 //! - A GBot API chat takes input only from you (`api_chat_refused`), checked before everything else.
-//! - Secret references are read only for you (`owner_secret_refused`).
+//! - Secret references are read only for you (`owner_secret_refused`), and a tracker's key or
+//!   sign-in is set only by you (`tracker_sign_in_refused`).
 //! - Chief turned off, and coordinators managing only their own threads.
 //! - What still asks here: `/api/updateTailcatState` turning Easy Connect on or letting a device in,
 //!   when an agent's session token does it. Pairing and Collab ask in their own handlers. Steering
@@ -57,6 +58,14 @@ pub(crate) fn gate(
                 "Only your own devices can turn on accept-all defaults.",
             ));
         }
+    }
+    // Before the early return below, so no caller kind slips past it.
+    if tracker_sign_in_refused(caller, endpoint_path) {
+        return Some(forbidden(
+            endpoint_path,
+            request_id,
+            TRACKER_SIGN_IN_ONLY_YOU,
+        ));
     }
     // Guests and extensions keep their own endpoint allow-lists, checked at the auth gate; agents
     // on a connected computer keep theirs too, but answering a prompt or typing into a session
@@ -501,6 +510,20 @@ fn owner_secret_refused(
         _ => false,
     };
     owner_only && !caller.has(security::Capability::OwnerSecrets)
+}
+
+const TRACKER_SIGN_IN_ONLY_YOU: &str = "Only you can set or remove a Linear API key or a Jira sign-in: in Settings > Workspaces (Settings > Projects for one project's Linear key), or from a terminal outside Ghostex. Agent sessions and Ghostex terminal panes can't.";
+
+/*
+CDXC:Security 2026-11-28 DECISION:
+User, asked who may change a workspace's Jira sign-in (Q138): "Treat it as a secret"; asked whether the Linear key gets the same rule (Q139): "Yes, same rule". So setting or removing either needs `Capability::OwnerSecrets`: you (the desktop app, the web build, a paired phone, your own terminal outside Ghostex) may, and an agent's session token, the token file used from inside a session, another computer's agents, extensions and guests may not. Before this both routes answered any agent, which could sign a workspace out or point it at another Jira account. Reading which sign-ins exist (`/api/readWorkModeStatus`) stays open, and never returns a key.
+*/
+/// Whether this caller may not set or remove a tracker's key or sign-in.
+fn tracker_sign_in_refused(caller: &Principal, endpoint_path: &str) -> bool {
+    matches!(endpoint_path, "/api/setLinearApiKey" | "/api/setJiraSignIn")
+        && (!caller.has(security::Capability::OwnerSecrets)
+            || (matches!(caller, Principal::LocalAgent)
+                && crate::audit::token_file_names_session()))
 }
 
 fn forbidden(endpoint_path: &str, request_id: &str, message: &str) -> RoutedResponse {

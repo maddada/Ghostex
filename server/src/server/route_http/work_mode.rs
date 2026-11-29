@@ -1,5 +1,5 @@
 //! Issues Workflow routes (crate::work_mode): a session's hand-set links, the Linear API key, a
-//! status read for the CLI, and the retired per-project switch.
+//! workspace's Jira sign-in, a status read for the CLI, and the retired per-project switch.
 
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
@@ -7,8 +7,9 @@ use serde_json::{json, Map, Value};
 use crate::domain::DomainStateError;
 use crate::protocol::rpc_success;
 use crate::work_mode::{
-    linear_api_key_summary, resolve_work_mode_project, store_linear_api_key, verify_linear_api_key,
-    IssuesWorkflowParts, LinearKeyScope,
+    check_jira_credential, jira_credential_summary, linear_api_key_summary,
+    resolve_work_mode_project, store_jira_credential, store_linear_api_key, verify_linear_api_key,
+    IssuesWorkflowParts, JiraCredential, LinearKeyScope,
 };
 
 use super::super::work_mode_sync::spawn_work_mode_refresh;
@@ -113,6 +114,33 @@ pub(super) async fn route_work_mode_http(
                 ),
             }
         }
+        // Off the async runtime: checking a sign-in is a network call to Jira.
+        "/api/setJiraSignIn" => {
+            let worker_state = state.clone();
+            let worker_endpoint = endpoint.path.clone();
+            let worker_request_id = request_id.clone();
+            let response = tokio::task::spawn_blocking(move || {
+                handle_domain_http(
+                    &worker_state,
+                    worker_endpoint,
+                    worker_request_id,
+                    &body_json,
+                    |_, db, params, _| set_jira_sign_in(&worker_state, db, params),
+                )
+            })
+            .await;
+            spawn_work_mode_refresh(&state);
+            match response {
+                Ok(response) => response,
+                Err(error) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::corrupt_state(format!(
+                        "Saving the Jira sign-in failed: {error}"
+                    )),
+                ),
+            }
+        }
         "/api/readWorkModeStatus" => {
             let worker_state = state.clone();
             match tokio::task::spawn_blocking(move || {
@@ -127,6 +155,7 @@ pub(super) async fn route_work_mode_http(
                     }));
                 json!({
                     "linearKeys": linear_keys,
+                    "jira": jira_credential_summary(&worker_state.paths),
                     "gh": gh,
                     "note": issues_workflow_note(IssuesWorkflowParts::from_setup(any_linear_key, gh)),
                 })
@@ -209,6 +238,52 @@ fn set_linear_api_key(
         "projectId": project_id,
         "workspaceId": workspace_id,
         "account": account,
+    }))
+}
+
+/// Checks a workspace's Jira site, email and API token with Jira before storing them, so a typo
+/// fails here instead of as empty cards. `clear: true` removes them. The answer names the site and
+/// the account, never the token.
+fn set_jira_sign_in(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+    };
+    // A name (`--workspace Work`) or an id; none is the default workspace.
+    let workspace_id = match text("workspaceId") {
+        "" => crate::workspaces::DEFAULT_WORKSPACE_ID.to_string(),
+        reference => crate::workspaces::find_workspace_id(
+            &crate::workspaces::read_sidebar_workspaces(db)?,
+            reference,
+        )
+        .ok_or_else(|| DomainStateError::bad_request(crate::workspaces::NO_SUCH_WORKSPACE))?,
+    };
+    let workspace_id = workspace_id.as_str();
+    let saving_error = |error: std::io::Error| DomainStateError {
+        code: "internalError",
+        message: format!("Could not save the Jira sign-in: {error}"),
+    };
+    if params.get("clear").and_then(Value::as_bool) == Some(true) {
+        store_jira_credential(&state.paths, workspace_id, None).map_err(saving_error)?;
+        return Ok(json!({ "configured": false, "workspaceId": workspace_id }));
+    }
+    let credential = JiraCredential::new(text("site"), text("email"), text("apiToken"))
+        .and_then(|credential| check_jira_credential(&credential))
+        .map_err(DomainStateError::bad_request)?;
+    store_jira_credential(&state.paths, workspace_id, Some(&credential)).map_err(saving_error)?;
+    Ok(json!({
+        "configured": true,
+        "workspaceId": workspace_id,
+        "site": credential.site,
+        "email": credential.email,
+        "accountName": credential.account_name,
     }))
 }
 

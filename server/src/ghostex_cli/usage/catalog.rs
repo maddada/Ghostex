@@ -631,15 +631,19 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "issues status | linear-key [--project-id id] [--clear]",
-            "Issues Workflow (formerly work-mode, which still works as an alias): say what is set up (it is on for every project once a Linear key applies or gh is signed in), or save the Linear API key from stdin",
+            "Issues Workflow (formerly work-mode, which still works as an alias): say what is set up (it is on for every project once a Linear key applies, its workspace is signed in to Jira, or gh is signed in), or save the Linear API key from stdin (only you, from a terminal outside Ghostex; agents are refused)",
         ),
         format_help_command(
-            "issues create-ticket --title t [--description d] [--team-id id] [--linear-project-id id] [--no-assign] [--start] | start <SPX-1245|#218|PR link> [--source linear|github] [--pr 412] [--agent id] [--model m] [--effort e] [--cloud [--provider claude-code] [--prompt-file path]]",
-            "Create a ticket assigned to you (a Linear ticket, or a GitHub issue when the workspace's tracker is GitHub), or start an agent on a ticket in a worktree on its branch, linked to it; nothing is sent to the agent. A ticket ID is read as a GitHub issue number or a Linear ticket; --source names the tracker to read it as. --cloud starts a Claude Code cloud session on the ticket's branch instead, with the file's task or one drafted from the ticket, and prints its link",
+            "issues jira --site acme.atlassian.net --email you@acme.com [--workspace name|id] | jira --clear [--workspace name|id]",
+            "Sign a workspace in to Jira Cloud: the API token is read from stdin and checked with Jira before it is saved; --clear signs out (only you, from a terminal outside Ghostex; agents are refused)",
         ),
         format_help_command(
-            "issues tracker [linear|github] [--workspace name|id | --project-id id | --path path]",
-            "Show or set the workspace's primary tracker: Linear tickets & projects or GitHub issues & projects (a team workspace's owners set it for the whole team)",
+            "issues create-ticket --title t [--description d] [--team-id id] [--linear-project-id id] [--no-assign] [--start] | start <SPX-1245|#218|PR link> [--source linear|github|jira] [--pr 412] [--agent id] [--model m] [--effort e] [--cloud [--provider claude-code] [--prompt-file path]]",
+            "Create a ticket assigned to you (a Linear ticket, or a GitHub issue when the workspace's tracker is GitHub; Jira issues are created on Jira's own page), or start an agent on a ticket in a worktree on its branch, linked to it; nothing is sent to the agent. A ticket ID is read as a GitHub issue number, else as a Jira issue in a project whose tracker is Jira, else as a Linear ticket; --source names the tracker to read it as. --cloud starts a Claude Code cloud session on the ticket's branch instead, with the file's task or one drafted from the ticket, and prints its link",
+        ),
+        format_help_command(
+            "issues tracker [linear|github|jira] [--workspace name|id | --project-id id | --path path]",
+            "Show or set the workspace's primary tracker: Linear tickets & projects, GitHub issues & projects, or Jira (a team workspace's owners set it for the whole team, Linear or GitHub only)",
         ),
         format_help_command(
             "issues cleanup <session> clean-up|keep",
@@ -682,8 +686,8 @@ pub fn usage() -> String {
             "Post to the Slack working thread of the session's ticket; --final also posts it once in the threads the request came from",
         ),
         format_help_command(
-            "link-session <selector> [--pr n|url|none] [--linear SPX-1,SPX-2|none] [--issue n|none] [--linear-project name|none] [--github-project owner/number|none] [--auto] | --candidates pullRequest|linearIssue|linearProject|githubIssue|githubProject [--query text]",
-            "Link a session to a PR, Linear or GitHub issues, a Linear project or a GitHub Project; --auto goes back to what its branch says; --candidates lists what the Link to picker suggests",
+            "link-session <selector> [--pr n|url|none] [--linear SPX-1,SPX-2|none] [--issue n|none] [--jira ACM-1,ACM-2|none] [--linear-project name|none] [--github-project owner/number|none] [--auto] | --candidates pullRequest|linearIssue|linearProject|githubIssue|githubProject [--query text]",
+            "Link a session to a PR, Linear, GitHub or Jira issues, a Linear project or a GitHub Project; --auto goes back to what its branch says; --candidates lists what the Link to picker suggests",
         ),
         format_help_command(
             "link add|remove|restore|pin|unpin|refresh|list [<url|#123|owner/repo#123|ABC-123>] [--session <session>] [--issue] [--json]",

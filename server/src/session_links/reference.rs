@@ -1,6 +1,6 @@
-//! What a session link points at: a GitHub PR, a GitHub issue or a Linear issue, named by a key
-//! that stays the same whichever way the link was written (`#318` from the session's repo, a full
-//! URL, `ghx-142`).
+//! What a session link points at: a GitHub PR, a GitHub issue, a Linear issue or a Jira issue,
+//! named by a key that stays the same whichever way the link was written (`#318` from the
+//! session's repo, a full URL, `ghx-142`).
 
 /// The kinds a session can be linked to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -8,6 +8,8 @@ pub(crate) enum SessionLinkKind {
     PullRequest,
     Issue,
     Linear,
+    /// A Jira issue. Clients that know only the first three draw it as a plain ticket.
+    Jira,
 }
 
 impl SessionLinkKind {
@@ -16,6 +18,7 @@ impl SessionLinkKind {
             Self::PullRequest => "pullRequest",
             Self::Issue => "issue",
             Self::Linear => "linear",
+            Self::Jira => "jira",
         }
     }
 
@@ -24,6 +27,7 @@ impl SessionLinkKind {
             Self::PullRequest => "pr",
             Self::Issue => "issue",
             Self::Linear => "linear",
+            Self::Jira => "jira",
         }
     }
 }
@@ -39,6 +43,9 @@ pub(crate) enum SessionLinkRef {
     },
     /// `GHX-142`, uppercase.
     Linear { identifier: String },
+    /// `ACM-12`, uppercase. It joins a session's links through its branch or its hand-set
+    /// `workLinks.jiraIssues`, like a Linear ticket.
+    Jira { key: String },
 }
 
 impl SessionLinkRef {
@@ -52,7 +59,7 @@ impl SessionLinkRef {
     pub(crate) fn in_repos(&self, repos: &[String]) -> bool {
         match self {
             Self::Github { repo, .. } => repos.iter().any(|own| own == repo),
-            Self::Linear { .. } => true,
+            Self::Linear { .. } | Self::Jira { .. } => true,
         }
     }
 
@@ -60,17 +67,19 @@ impl SessionLinkRef {
         match self {
             Self::Github { kind, .. } => *kind,
             Self::Linear { .. } => SessionLinkKind::Linear,
+            Self::Jira { .. } => SessionLinkKind::Jira,
         }
     }
 
-    /// `pr:owner/repo#318`, `issue:owner/repo#305` or `linear:GHX-142`: what storage, the removed
-    /// list and clients name a link by.
+    /// `pr:owner/repo#318`, `issue:owner/repo#305`, `linear:GHX-142` or `jira:ACM-12`: what
+    /// storage, the removed list and clients name a link by.
     pub(crate) fn key(&self) -> String {
         match self {
             Self::Github { kind, repo, number } => {
                 format!("{}:{repo}#{number}", kind.key_prefix())
             }
             Self::Linear { identifier } => format!("linear:{identifier}"),
+            Self::Jira { key } => format!("jira:{key}"),
         }
     }
 
@@ -79,6 +88,7 @@ impl SessionLinkRef {
         match prefix {
             "linear" => crate::work_mode::normalize_linear_identifier(rest)
                 .map(|identifier| Self::Linear { identifier }),
+            "jira" => crate::work_mode::normalize_jira_key(rest).map(|key| Self::Jira { key }),
             "pr" | "issue" => {
                 let (repo, number) = rest.rsplit_once('#')?;
                 let repo = normalize_repo(repo)?;
@@ -109,7 +119,7 @@ impl SessionLinkRef {
                     "issues"
                 }
             )),
-            Self::Linear { .. } => None,
+            Self::Linear { .. } | Self::Jira { .. } => None,
         }
     }
 
@@ -125,6 +135,7 @@ impl SessionLinkRef {
                 }
             }
             Self::Linear { identifier } => identifier.clone(),
+            Self::Jira { key } => key.clone(),
         }
     }
 }

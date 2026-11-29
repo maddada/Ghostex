@@ -177,7 +177,13 @@ export function WorkListView({
         {projects.length > 0 ? (
           <Button
             className='work-new-ticket'
-            title={tracker === 'github' ? 'Create a GitHub issue' : 'Create a Linear ticket'}
+            title={
+              tracker === 'github'
+                ? 'Create a GitHub issue'
+                : tracker === 'jira'
+                  ? 'Create a Jira issue on Jira'
+                  : 'Create a Linear ticket'
+            }
             onClick={onNewTicket}
           >
             <IconPlus size={14} />
@@ -325,6 +331,9 @@ function Notices({ data, error }: { data: WorkListData | null; error: string | n
     notices.push(
       'Add a Linear API key to see Linear tickets: run "ghostex issues linear-key" or set it in Settings > Projects.'
     );
+  }
+  if (data && data.tracker === 'jira' && data.jiraConfigured === false) {
+    notices.push('Sign in to Jira to see Jira issues: set it in Settings > Workspaces, or run "ghostex issues jira".');
   }
   if (data && !data.ghAvailable)
     notices.push('Install and sign in to the GitHub CLI (gh) to see pull requests and issues.');

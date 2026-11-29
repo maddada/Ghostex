@@ -1,5 +1,6 @@
 //! `ghostex issues` (Issues Workflow; `ghostex work-mode` is its old name and still works) and
-//! `ghostex link-session` (crate::work_mode): the Linear key, the primary tracker, creating a
+//! `ghostex link-session` (crate::work_mode): the Linear key, a workspace's Jira sign-in, the
+//! primary tracker, creating a
 //! ticket, starting work on a ticket, the Clean up answer, and a session's hand-set links.
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -11,7 +12,7 @@ use super::args::parse_args;
 use super::output::print_json;
 use super::rpc::{self, CliError, CliResult};
 
-/// `ghostex issues status|linear-key|tracker|create-ticket|start|cleanup|cleanup-threads …`. `on|off` are left from
+/// `ghostex issues status|linear-key|jira|tracker|create-ticket|start|cleanup|cleanup-threads …`. `on|off` are left from
 /// the retired per-project switch: they change nothing and print what the project has.
 pub(super) fn work_mode_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
@@ -44,6 +45,41 @@ pub(super) fn work_mode_command(args: &[String]) -> CliResult<()> {
             print_json(&result);
             Ok(())
         }
+        // The token comes from stdin, like the Linear key, so it never sits in the shell's history.
+        "jira" => {
+            let mut params = Map::new();
+            if let Some(workspace) = flags.string_value("workspace") {
+                params.insert("workspaceId".to_string(), json!(workspace));
+            }
+            if flags.truthy("clear") {
+                params.insert("clear".to_string(), json!(true));
+            } else {
+                let (Some(site), Some(email)) =
+                    (flags.string_value("site"), flags.string_value("email"))
+                else {
+                    return Err(CliError::Other(
+                        "Pass --site acme.atlassian.net and --email you@acme.com, then paste the API token (or --clear to sign out).".to_string(),
+                    ));
+                };
+                params.insert("site".to_string(), json!(site));
+                params.insert("email".to_string(), json!(email));
+                params.insert(
+                    "apiToken".to_string(),
+                    json!(read_stdin_line(
+                        "Paste your Jira API token and press Enter: ",
+                        "the token",
+                        "No token was given. Pipe it in, or pass --clear to sign out.".to_string(),
+                    )?),
+                );
+            }
+            let result = rpc::call_gxserver_rpc(
+                "/api/setJiraSignIn",
+                &Value::Object(params),
+                &with_default_timeout(flags, "30000"),
+            )?;
+            print_json(&result);
+            Ok(())
+        }
         "create-ticket" => create_ticket(&parsed.rest[1..], flags),
         "tracker" => tracker_command(parsed.rest.get(1).map(String::as_str), flags),
         "start" => {
@@ -69,13 +105,13 @@ pub(super) fn work_mode_command(args: &[String]) -> CliResult<()> {
         "cleanup" => answer_cleanup(&parsed.rest[1..], flags),
         "cleanup-threads" => answer_cleanup_threads(&parsed.rest[1..], flags),
         other => Err(CliError::Other(format!(
-            "Unknown issues command \"{other}\". Use status, linear-key, tracker, create-ticket, start, cleanup or cleanup-threads."
+            "Unknown issues command \"{other}\". Use status, linear-key, jira, tracker, create-ticket, start, cleanup or cleanup-threads."
         ))),
     }
 }
 
-/// `ghostex issues tracker [linear|github] [--workspace W | --project-id id | --path p]`: the
-/// workspace's primary tracker (Linear tickets & projects or GitHub issues & projects), or sets
+/// `ghostex issues tracker [linear|github|jira] [--workspace W | --project-id id | --path p]`: the
+/// workspace's primary tracker (Linear tickets & projects, GitHub issues & projects, or Jira), or sets
 /// it; gxserver says which values it takes. A team workspace's choice is the team's, which only
 /// its owners can change.
 fn tracker_command(value: Option<&str>, flags: &super::args::Flags) -> CliResult<()> {
@@ -385,6 +421,7 @@ pub(super) fn link_session_command(args: &[String]) -> CliResult<()> {
         ("pr", "pullRequest"),
         ("linear", "linearIssues"),
         ("issue", "githubIssues"),
+        ("jira", "jiraIssues"),
         ("linearProject", "linearProject"),
         ("githubProject", "githubProject"),
     ] {
@@ -404,6 +441,7 @@ pub(super) fn link_session_command(args: &[String]) -> CliResult<()> {
             "pullRequest",
             "linearIssues",
             "githubIssues",
+            "jiraIssues",
             "linearProject",
             "githubProject",
         ]
@@ -411,7 +449,7 @@ pub(super) fn link_session_command(args: &[String]) -> CliResult<()> {
         .any(|key| params.contains_key(*key))
     {
         return Err(CliError::Other(
-            "Pass --pr, --linear, --issue, --linear-project, --github-project or --auto."
+            "Pass --pr, --linear, --issue, --jira, --linear-project, --github-project or --auto."
                 .to_string(),
         ));
     }
@@ -442,20 +480,21 @@ fn read_secret_line() -> CliResult<String> {
     )
 }
 
-/// One line from stdin, trimmed, for a value that must not sit in the shell's history (a Linear
-/// key). `prompt` asks for it when stdin is a terminal; `what`
+/// One line from stdin, trimmed, for a value that must not sit in the shell's history or on the
+/// screen (a Linear key, a Jira API token). `prompt` asks for it when stdin is a terminal; `what`
 /// names it in a read error; `missing` is the error for a blank line.
 fn read_stdin_line(prompt: &str, what: &str, missing: String) -> CliResult<String> {
     let stdin = std::io::stdin();
-    if stdin.is_terminal() {
+    // At a terminal the value is typed or pasted unseen (hidden_input.rs).
+    let hidden = stdin.is_terminal().then(|| {
         eprint!("{prompt}");
         let _ = std::io::stderr().flush();
-    }
+        super::hidden_input::EchoOff::start()
+    });
     let mut line = String::new();
-    stdin
-        .lock()
-        .read_line(&mut line)
-        .map_err(|error| CliError::Other(format!("Could not read {what}: {error}")))?;
+    let read = stdin.lock().read_line(&mut line);
+    drop(hidden);
+    read.map_err(|error| CliError::Other(format!("Could not read {what}: {error}")))?;
     let value = line.trim().to_string();
     if value.is_empty() {
         return Err(CliError::Other(missing));

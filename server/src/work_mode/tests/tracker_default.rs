@@ -16,7 +16,7 @@ fn a_team_choice_wins_then_this_computers_then_linear_when_a_key_applies() {
         "ws-char-picked": { "tracker": "github" },
         "ws-char-team": { "tracker": "github" },
         "ws-char-keyed": {},
-        "ws-char-bad": { "tracker": "jira" },
+        "ws-char-bad": { "tracker": "trello" },
     } });
     let tracker = |workspace_id: &str| {
         let (tracker, source) = workspace_work_tracker(&paths, &workspaces, workspace_id);
@@ -59,7 +59,7 @@ fn a_team_choice_wins_then_this_computers_then_linear_when_a_key_applies() {
 fn trackers_read_and_write_their_wire_names() {
     assert_eq!(WorkSourceId::Linear.as_wire(), "linear");
     assert_eq!(WorkSourceId::Github.as_wire(), "github");
-    for tracker in [WorkSourceId::Linear, WorkSourceId::Github] {
+    for tracker in WorkSourceId::BUILT_IN {
         assert_eq!(
             WorkSourceId::from_wire(Some(&json!(tracker.as_wire()))),
             Some(tracker)
@@ -69,6 +69,7 @@ fn trackers_read_and_write_their_wire_names() {
         WorkSourceId::from_wire(Some(&json!(" linear "))),
         Some(WorkSourceId::Linear)
     );
-    assert_eq!(WorkSourceId::from_wire(Some(&json!("jira"))), None);
+    assert_eq!(WorkSourceId::Jira.as_wire(), "jira");
+    assert_eq!(WorkSourceId::from_wire(Some(&json!("trello"))), None);
     assert_eq!(WorkSourceId::from_wire(None), None);
 }

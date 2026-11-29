@@ -992,11 +992,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/moveMachineToWorkspace"
         | "/api/moveRemoteProjectToWorkspace" => remote_allowed(path),
         /*
-        CDXC:WorkMode 2026-10-09 WHY:
-        The Linear key is a secret on this computer, so only this computer's clients may set it or
-        ask which keys exist.
+        CDXC:WorkMode 2026-11-28 WHY:
+        The Linear key and the Jira sign-in are secrets kept on this computer. `full_local` here only keeps these routes off a remote listener, and every client (the app, a paired phone through its tunnel, the CLI, agents) lands on the local one, so the label decides nothing by itself: who may set or remove them is decided by `tracker_sign_in_refused` in server/security_gates.rs (you, never an agent), and anyone signed in may ask which ones exist, never their values. This replaces the 2026-10-09 comment that said only this computer's clients could.
         */
-        "/api/setLinearApiKey" | "/api/readWorkModeStatus" => full_local(path),
+        "/api/setLinearApiKey" | "/api/setJiraSignIn" | "/api/readWorkModeStatus" => {
+            full_local(path)
+        }
         /*
         CDXC:VoiceMode 2026-10-20 WHY:
         The voice agent's keys are secrets kept on this computer: any client may ask which providers have one (the phone shows whether voice works), only this computer's clients may set one. Forgetting the remembered conversation is allowed from the phone, which shows it too.

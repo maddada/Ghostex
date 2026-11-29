@@ -15,6 +15,8 @@ pub(crate) struct IssuesWorkflowParts {
     pub(crate) linear: bool,
     /// `gh` is signed in: pull requests, GitHub issues and GitHub Projects.
     pub(crate) github: bool,
+    /// The project's workspace is signed in to Jira: its issues on cards and in the Issues view.
+    pub(crate) jira: bool,
     /// Create Linear Ticket is offered: a Linear key applies and either the workspace picked Linear
     /// or the key is the project's or its workspace's own (`project_linear_create`).
     pub(crate) linear_create: bool,
@@ -25,24 +27,24 @@ impl IssuesWorkflowParts {
         Self {
             linear: has_linear_key,
             github: gh_signed_in,
+            jira: false,
             linear_create: false,
         }
     }
 
     /// Issues Workflow is on for the project: something is set up.
     pub(crate) fn any(self) -> bool {
-        self.linear || self.github
+        self.linear || self.github || self.jira
     }
 }
 
-/// The parts `project` has, from what the background passes last found (the project's Linear key
-/// and `gh auth status`); never blocks.
+/// The parts `project` has, from what the background passes last found (the project's Linear key,
+/// its workspace's Jira sign-in and `gh auth status`); never blocks.
 pub(crate) fn issues_workflow_parts(project: &Value) -> IssuesWorkflowParts {
+    let project_id = project.get("projectId").and_then(Value::as_str);
     IssuesWorkflowParts {
-        linear_create: project
-            .get("projectId")
-            .and_then(Value::as_str)
-            .is_some_and(super::project_linear_create),
+        linear_create: project_id.is_some_and(super::project_linear_create),
+        jira: project_id.is_some_and(|id| super::project_jira(id).is_some()),
         ..IssuesWorkflowParts::from_setup(
             super::project_has_linear_key(project),
             crate::session_git_status::cached_gh_cli_available(),
@@ -51,21 +53,24 @@ pub(crate) fn issues_workflow_parts(project: &Value) -> IssuesWorkflowParts {
 }
 
 /// What a project row last published of Issues Workflow, which the card pass compares to tell
-/// whether to send the row again: its parts and its tracker.
+/// whether to send the row again: its parts, its tracker and its Jira site.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PublishedProjectWork {
     pub(crate) parts: IssuesWorkflowParts,
     tracker: super::WorkSourceId,
+    jira_site: Option<String>,
 }
 
 pub(crate) fn published_project_work(project_id: &str, project: &Value) -> PublishedProjectWork {
     PublishedProjectWork {
         parts: issues_workflow_parts(project),
         tracker: super::cached_project_work_tracker(project_id),
+        jira_site: super::project_jira(project_id).map(|found| found.site),
     }
 }
 
-/// Whether Issues Workflow is on for `project`: a Linear key applies to it or `gh` is signed in.
+/// Whether Issues Workflow is on for `project`: a Linear key applies to it, its workspace is
+/// signed in to Jira, or `gh` is signed in.
 /// The name stays from the per-project switch it replaced.
 pub(crate) fn project_work_mode(project: &Value) -> bool {
     issues_workflow_parts(project).any()

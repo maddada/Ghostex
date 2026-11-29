@@ -1,4 +1,4 @@
-//! A workspace's Primary tracker row: Linear tickets & projects, or GitHub issues & projects, and
+//! A workspace's Primary tracker row: Linear, GitHub or Jira (Jira only outside a team), and
 //! (while `gh` lacks the `read:project` scope) the command that lets Ghostex read GitHub Projects.
 //! It reads `/api/readWorkTracker` and writes through `/api/setWorkTracker`.
 //!
@@ -6,6 +6,9 @@
 //! User: "in settings we need to say what is the primary for that workspace (Linear Tickets &
 //! Projects or Github Issues & Projects - Need to pick just 1)", and the GitHub Projects scope
 //! command is shown "also in settings". A team workspace's choice is the team's (owners only).
+//!
+//! CDXC:WorkMode 2026-11-28 DECISION:
+//! The repository owner picked three short segments ("short names": Linear, GitHub, Jira) on the Jira mock; gxserver's `trackers` list says which are offered.
 //! SEE-ALSO: server/src/work_mode/tracker.rs, server/src/work_mode/github_projects.rs,
 //! server/src/server/route_http/work_tracker.rs.
 use super::super::super::store::{store_copy_to_clipboard, store_gxserver_rpc};
@@ -140,16 +143,32 @@ impl WorkspacesTab {
                 " Not picked yet, so GitHub (no Linear key is set)."
             });
         }
-        let options = [
-            SettingOption {
-                label: "Linear tickets & projects".into(),
-                value: "linear".into(),
-            },
-            SettingOption {
-                label: "GitHub issues & projects".into(),
-                value: "github".into(),
-            },
-        ];
+        // An older gxserver sends no `trackers`: Linear and GitHub.
+        let offered: Vec<String> = answer["trackers"]
+            .as_array()
+            .map(|trackers| {
+                trackers
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_else(|| vec!["linear".to_string(), "github".to_string()]);
+        let options: Vec<SettingOption> = offered
+            .iter()
+            .filter_map(|value| {
+                let label = match value.as_str() {
+                    "linear" => "Linear",
+                    "github" => "GitHub",
+                    "jira" => "Jira",
+                    _ => return None,
+                };
+                Some(SettingOption {
+                    label: label.into(),
+                    value: value.clone().into(),
+                })
+            })
+            .collect();
         let control = if can_edit && !saving {
             let target = workspace_id.to_string();
             settings_segmented(

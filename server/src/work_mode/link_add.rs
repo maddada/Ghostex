@@ -20,7 +20,12 @@ use super::*;
 
 /// The keys a request may carry to add instead of set, besides a ticket named by `source` +
 /// `ticketId` (the Work page): `ghostex link-session`, the link picker and the phone send these.
-const ADD_KEYS: &[&str] = &["addLinearIssues", "addGithubIssues", "addPullRequest"];
+const ADD_KEYS: &[&str] = &[
+    "addLinearIssues",
+    "addGithubIssues",
+    "addJiraIssues",
+    "addPullRequest",
+];
 
 /// What a saved `/api/setSessionWorkLinks` request answers: the links written, and for an add the
 /// request that takes it back.
@@ -165,6 +170,25 @@ pub(crate) fn expand_added_work_links(
         if numbers != linked {
             undo.insert("githubIssues".to_string(), previous("githubIssues"));
             request.insert("githubIssues".to_string(), json!(numbers));
+        }
+    }
+    if let Some(added) = added.remove(&WorkSourceId::Jira) {
+        let linked = targets.ids_of(WorkSourceId::Jira);
+        let mut keys = linked.clone();
+        for item in added {
+            let text = item.as_str().unwrap_or_default();
+            let key = normalize_jira_key(text).ok_or_else(|| {
+                DomainStateError::bad_request(format!(
+                    "\"{text}\" is not a Jira issue key like ACM-12."
+                ))
+            })?;
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        if keys != linked {
+            undo.insert("jiraIssues".to_string(), previous("jiraIssues"));
+            request.insert("jiraIssues".to_string(), json!(keys));
         }
     }
     if let Some(added) = params.get("addPullRequest") {

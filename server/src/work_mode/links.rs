@@ -17,6 +17,7 @@ pub(crate) struct ManualWorkLinks {
     pub(crate) pull_request: Option<Option<ManualPullRequest>>,
     pub(crate) linear_issues: Option<Vec<String>>,
     pub(crate) github_issues: Option<Vec<u64>>,
+    pub(crate) jira_issues: Option<Vec<String>>,
     pub(crate) linear_project: Option<Option<String>>,
     /// A GitHub Project as `owner/number`.
     pub(crate) github_project: Option<Option<String>>,
@@ -31,6 +32,7 @@ impl ManualWorkLinks {
                 .github_issues
                 .as_ref()
                 .map(|numbers| numbers.iter().map(u64::to_string).collect()),
+            WorkSourceId::Jira => self.jira_issues.clone(),
         }
     }
 }
@@ -40,6 +42,7 @@ pub(crate) fn added_work_link_field(source: WorkSourceId) -> &'static str {
     match source {
         WorkSourceId::Linear => "addLinearIssues",
         WorkSourceId::Github => "addGithubIssues",
+        WorkSourceId::Jira => "addJiraIssues",
     }
 }
 
@@ -75,6 +78,18 @@ pub(crate) fn manual_work_links(session: &Value) -> ManualWorkLinks {
             value
                 .as_array()
                 .map(|items| items.iter().filter_map(issue_number).collect())
+                .unwrap_or_default()
+        }),
+        jira_issues: links.get("jiraIssues").map(|value| {
+            value
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter_map(super::normalize_jira_key)
+                        .collect()
+                })
                 .unwrap_or_default()
         }),
         linear_project: links.get("linearProject").map(|value| {
@@ -190,6 +205,28 @@ pub(crate) fn merge_work_links(
                     }
                 }
                 links.insert("linearIssues".to_string(), json!(identifiers));
+            }
+        }
+    }
+    if let Some(value) = request.get("jiraIssues") {
+        match value {
+            Value::Null => {
+                links.remove("jiraIssues");
+            }
+            other => {
+                let mut keys = Vec::new();
+                for item in list_of(other) {
+                    let text = item.as_str().unwrap_or_default();
+                    let key = super::normalize_jira_key(text).ok_or_else(|| {
+                        DomainStateError::bad_request(format!(
+                            "\"{text}\" is not a Jira issue key like ACM-12."
+                        ))
+                    })?;
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
+                }
+                links.insert("jiraIssues".to_string(), json!(keys));
             }
         }
     }

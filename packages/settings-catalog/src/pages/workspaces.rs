@@ -40,12 +40,17 @@ pub(crate) fn workspaces() -> Section {
             row(
                 "workspaceTracker",
                 "Primary tracker",
-                "Linear tickets & projects, or GitHub issues & projects: what Create ticket, the Issues view, Link to and Slack use. Shows the command that lets Ghostex read GitHub Projects when it can't yet.",
+                "Linear, GitHub or Jira: what Create ticket, the Issues view, Link to and Slack use (a team picks Linear or GitHub). Shows the command that lets Ghostex read GitHub Projects when it can't yet.",
             ),
             row(
                 "workspaceLinearApiKey",
                 "Linear API key",
                 "The Linear key this workspace's projects use, unless a project sets its own.",
+            ),
+            row(
+                "workspaceJira",
+                "Jira",
+                "Sign in to Jira Cloud with your site (like acme.atlassian.net), email and an API token, so this workspace's projects show their Jira issues.",
             ),
             row(
                 "workspaceHomeMachine",

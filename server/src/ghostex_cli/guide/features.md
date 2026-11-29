@@ -130,13 +130,13 @@ Sleep and Reload sleep or reload the view, Cmd+F searches in Files or Beads, and
 Cmd+R renames the file open in Files.
 
 **Issues** (called Work before) lists the tickets and pull requests of the
-window's projects (Linear tickets or GitHub issues, whichever the workspace's
-primary tracker is; see Issues Workflow under Git and worktrees). Open it from
+window's projects (Linear tickets, GitHub issues or Jira issues, whichever the
+workspace's primary tracker is; see Issues Workflow under Git and worktrees). Open it from
 **Open a view** (it is listed once Issues Workflow is set up: a Linear API key,
-or `gh` signed in), where the Alt+number view hotkeys reach it by its place in the list, or by clicking a ticket or PR chip on a
+a Jira sign-in, or `gh` signed in), where the Alt+number view hotkeys reach it by its place in the list, or by clicking a ticket or PR chip on a
 session's card. It is one list,
 newest change first, and it opens with **Assigned to me** on (**Mine** on a narrow
-panel). Under the search box, **All | Linear issues (or GitHub issues) | PRs**
+panel). Under the search box, **All | Linear issues (or GitHub or Jira issues) | PRs**
 picks what the list shows. **Filter** on the right (a number shows how many are
 set) holds the state, the repo, the project (a Linear project, or a GitHub
 Project in a GitHub workspace) and **Only in my sidebar** (work one of your
@@ -200,7 +200,8 @@ with the ticket's chip, and shows under **Conversations** as yours, with **Open
 in Claude** and **Open in terminal**. The project needs a GitHub remote. From a
 terminal: `ghostex issues start SPX-1245 --cloud [--prompt-file task.md]`. **New ticket** at
 the top creates a Linear ticket or a GitHub issue (see Create Linear Ticket
-under Git and worktrees) and the list picks it up right away. The Issues view is
+under Git and worktrees) and the list picks it up right away; in a Jira
+workspace it opens Jira's own Create page in your browser. The Issues view is
 part of the desktop app; the web version opens a chip's link instead.
 
 **Changes** (on by default, listed right after Files) shows what changed in the
@@ -1017,7 +1018,7 @@ opens the project menu. Its top row has four buttons: Rename Project, Add
 Worktree, New Terminal and New Tab. Below them are Copy (Copy Path, Copy Remote
 URL), Organise (Project Group, Spaces, Move to Workspace) and Hide. More holds
 History, Open Folder in the file manager, Create Linear Ticket… (or Create
-GitHub Issue…), pinned Actions, Clone on…, Sleep Inactive, Full Reload and
+GitHub Issue…, or Create Jira Issue…, which opens Jira's Create page), pinned Actions, Clone on…, Sleep Inactive, Full Reload and
 Autopilot. Close Inactive and Close Project come last. A submenu with only one
 row shows that row instead, so a project with no git remote shows Copy Path.
 A worktree's menu is shorter: its header buttons (Create PR in place of Add
@@ -1246,8 +1247,8 @@ session's workspace, and a project added from the phone joins the workspace it
 shows. Settings >
 Workspaces names each workspace, sets its color, makes it Work or Personal
 (a Work workspace can share a team backend), picks its **Primary
-tracker** (Linear tickets & projects or GitHub issues & projects), and sets its
-Linear API key and the Claude account its agents use (an account you pick when you start a
+tracker** (Linear, GitHub or Jira), and sets its
+Linear API key, its Jira sign-in and the Claude account its agents use (an account you pick when you start a
 session still wins, and the project header's chat menu marks the
 workspace's account as Default); Sign out of all sites clears that workspace's Browser sign-ins, and
 Delete moves its projects and Spaces to Personal. From the command line:
@@ -8103,10 +8104,22 @@ list (the session's own repo comes first; type to search, Enter links it). A
 session can link several Linear issues shipped in one PR; tick them in the list.
 Something already linked shows its ID in the menu, Unlink removes it, and Back to
 automatic lets the branch decide again. Each workspace picks one **Primary
-tracker** in Settings > Workspaces: Linear tickets & projects, or GitHub issues &
-projects (`ghostex issues tracker linear|github`; a workspace that never
+tracker** in Settings > Workspaces: Linear, GitHub or Jira
+(`ghostex issues tracker linear|github|jira`; a workspace that never
 picked uses Linear when it has a Linear key, otherwise GitHub, and a team's
-owners pick it for the whole team). With GitHub, Link to offers GitHub issue…
+owners pick Linear or GitHub for the whole team). Jira works with Jira Cloud
+(`<name>.atlassian.net`): in Settings > Workspaces, the **Jira** row takes the
+site, your Atlassian email and an API token (make one at id.atlassian.com >
+Security > API tokens) and checks them with Jira before saving; from a
+terminal outside Ghostex, `ghostex issues jira --site acme.atlassian.net --email you@acme.com`
+asks for the token without showing it (or reads it from standard input), and
+`--clear` signs out. The token is kept only on this computer and sent only to
+that site, and only you can set or remove it: agents, and commands run in a
+Ghostex session or terminal pane, are refused. With Jira, a branch
+named like `acm-12-fix-login` links issue ACM-12 (any project key the sign-in
+can see), the Issues view lists your open issues, `ghostex link-session
+<session> --jira ACM-12` links one by hand, and Create ticket opens Jira's own
+Create page. With GitHub, Link to offers GitHub issue…
 and GitHub project… instead of the Linear ones, and the card shows the GitHub
 Project the issue or PR is on (with its Status) instead of a Linear project;
 `ghostex link-session <session> --github-project <owner>/<number>` (or `none`)
@@ -8156,9 +8169,11 @@ project in Settings > Projects: pick it in the **Project** dropdown, then set
 **Issues Workflow > Linear API key** (the line under it says
 whether the project uses its own key, its workspace's or the shared one, and
 Remove goes back to the workspace's). Or run `ghostex issues linear-key`
-and paste it (that sets the Personal workspace's key, which a workspace without
+in a terminal outside Ghostex and paste it (it is not shown; that sets the
+Personal workspace's key, which a workspace without
 its own uses; `--project-id <id>` sets one for a single project, `--clear`
-removes it). GitHub status comes from `gh`, so sign in
+removes it). Only you can set or remove a Linear key: agents, and commands run
+in a Ghostex session or terminal pane, are refused. GitHub status comes from `gh`, so sign in
 with `gh auth login`. `ghostex issues status` says what is set up.
 `ghostex work-mode …`, the old name, still works for every one of these commands.
 
