@@ -253,11 +253,148 @@ struct PendingReport {
     session: Option<Value>,
 }
 
+/// How long a resumed-after-limit thread waits to coalesce with sibling threads resuming at the
+/// same reset so the coordinator gets one grouped message instead of one per thread.
+const LIMIT_RESUME_COALESCE_MS: i64 = 3_000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResumedThreadNotice {
+    key: SessionKey,
+    title: String,
+    global_ref: String,
+}
+
+#[derive(Clone, Debug)]
+struct PendingLimitResume {
+    first_at: i64,
+    threads: Vec<ResumedThreadNotice>,
+}
+
+fn pending_limit_resumes(
+) -> &'static std::sync::OnceLock<Mutex<HashMap<SessionKey, PendingLimitResume>>> {
+    static PENDING: std::sync::OnceLock<Mutex<HashMap<SessionKey, PendingLimitResume>>> =
+        std::sync::OnceLock::new();
+    &PENDING
+}
+
+fn limit_resumes_map() -> &'static Mutex<HashMap<SessionKey, PendingLimitResume>> {
+    pending_limit_resumes().get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Records that an open coordinator thread resumed automatically after its usage limit reset, so
+/// its coordinator hears once (grouped if several threads resume together) as soon as the
+/// coordinator can receive messages.
+pub(crate) fn note_thread_resumed_after_limit(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    session: &Value,
+) {
+    let (Some(project_id), Some(session_id)) =
+        (session["projectId"].as_str(), session["sessionId"].as_str())
+    else {
+        return;
+    };
+    let Ok(Some(thread)) = coordinators::read_thread(db, project_id, session_id) else {
+        return;
+    };
+    if thread.is_resolved() || thread.closed_with_coordinator_at.is_some() {
+        return;
+    }
+    let coordinator = thread.coordinator_key();
+    let title = session["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Thread")
+        .to_string();
+    let global_ref = crate::ids::create_global_session_ref(
+        state.metadata.server_id.as_str(),
+        project_id,
+        session_id,
+    );
+    let entry = ResumedThreadNotice {
+        key: (project_id.to_string(), session_id.to_string()),
+        title,
+        global_ref,
+    };
+    if let Ok(mut pending) = limit_resumes_map().lock() {
+        let batch = pending
+            .entry(coordinator.clone())
+            .or_insert_with(|| PendingLimitResume {
+                first_at: now_ms(),
+                threads: Vec::new(),
+            });
+        if !batch
+            .threads
+            .iter()
+            .any(|existing| existing.key == entry.key)
+        {
+            batch.threads.push(entry);
+        }
+    }
+    crate::server::request_report_retry(&coordinator);
+}
+
+fn format_limit_resume_line(threads: &[ResumedThreadNotice]) -> String {
+    match threads {
+        [only] => format!(
+            "Ghostex: your thread \"{}\" ({}) resumed after the usage-limit reset and is working again. Its report will arrive when it finishes.",
+            only.title, only.global_ref,
+        ),
+        many => {
+            let list = many
+                .iter()
+                .map(|thread| format!("\"{}\" ({})", thread.title, thread.global_ref))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Ghostex: {} of your threads resumed after the usage-limit reset and are working again: {}. Their reports will arrive when they finish.",
+                many.len(),
+                list,
+            )
+        }
+    }
+}
+
+fn ready_limit_resume_lines(now: i64) -> HashMap<SessionKey, (String, Vec<SessionKey>)> {
+    let wait_ms = coordinators::test_scaled(LIMIT_RESUME_COALESCE_MS);
+    let Ok(pending) = limit_resumes_map().lock() else {
+        return HashMap::new();
+    };
+    pending
+        .iter()
+        .filter(|(_, batch)| !batch.threads.is_empty() && now - batch.first_at >= wait_ms)
+        .map(|(coordinator, batch)| {
+            let line = format_limit_resume_line(&batch.threads);
+            let keys = batch.threads.iter().map(|t| t.key.clone()).collect();
+            (coordinator.clone(), (line, keys))
+        })
+        .collect()
+}
+
+fn ack_limit_resume_threads(coordinator: &SessionKey, delivered_keys: &[SessionKey]) {
+    if let Ok(mut pending) = limit_resumes_map().lock() {
+        let remove_entry = if let Some(batch) = pending.get_mut(coordinator) {
+            batch
+                .threads
+                .retain(|thread| !delivered_keys.contains(&thread.key));
+            batch.threads.is_empty()
+        } else {
+            false
+        };
+        if remove_entry {
+            pending.remove(coordinator);
+        }
+    }
+}
+
 struct Delivery {
     coordinator: SessionKey,
     reports: Vec<PendingReport>,
     /// The network is back: said first (`follow_network`).
     back_line: Option<String>,
+    /// Threads that resumed automatically after a usage-limit reset: said once per burst.
+    limit_resume_line: Option<(String, Vec<SessionKey>)>,
 }
 
 pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
@@ -947,6 +1084,10 @@ fn supervise(
     for coordinator in memory.back_lines.keys() {
         pending.entry(coordinator.clone()).or_default();
     }
+    let mut limit_resumes = ready_limit_resume_lines(now);
+    for coordinator in limit_resumes.keys() {
+        pending.entry(coordinator.clone()).or_default();
+    }
     for (coordinator, reports) in pending {
         if memory.in_flight.contains(&coordinator) {
             continue;
@@ -993,10 +1134,12 @@ fn supervise(
         }
         memory.in_flight.insert(coordinator.clone());
         let back_line = memory.back_lines.get(&coordinator).cloned();
+        let limit_resume_line = limit_resumes.remove(&coordinator);
         deliveries.push(Delivery {
             coordinator,
             reports,
             back_line,
+            limit_resume_line,
         });
     }
     deliveries
@@ -1212,6 +1355,11 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             memory.back_lines.remove(&coordinator);
         }
     }
+    if !coordinator_open {
+        if let Some((_, keys)) = delivery.limit_resume_line.as_ref() {
+            ack_limit_resume_threads(&coordinator, keys);
+        }
+    }
     if let Some(line) = delivery.back_line.filter(|_| coordinator_open) {
         let ledger_key = (coordinator.clone(), line.clone());
         let send_request_id = memory
@@ -1233,6 +1381,31 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 }
             }
             Err(_) => failed = true,
+        }
+    }
+    if !failed {
+        if let Some((line, keys)) = delivery.limit_resume_line.filter(|_| coordinator_open) {
+            let ledger_key = (coordinator.clone(), line.clone());
+            let send_request_id = memory
+                .lock()
+                .map(|mut memory| {
+                    memory
+                        .report_send_ids
+                        .entry(ledger_key.clone())
+                        .or_insert_with(|| Uuid::new_v4().to_string())
+                        .clone()
+                })
+                .unwrap_or_else(|_| Uuid::new_v4().to_string());
+            match send_to_coordinator(&state, &coordinator, &line, &send_request_id).await {
+                Ok(()) => {
+                    delivered_any = true;
+                    if let Ok(mut memory) = memory.lock() {
+                        memory.report_send_ids.remove(&ledger_key);
+                    }
+                    ack_limit_resume_threads(&coordinator, &keys);
+                }
+                Err(_) => failed = true,
+            }
         }
     }
     let reports = if failed { Vec::new() } else { reports };
