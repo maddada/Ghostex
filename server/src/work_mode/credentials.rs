@@ -5,8 +5,8 @@
 //! CDXC:WorkMode 2026-10-09 WHY:
 //! The keys live in one private file next to gxserver's auth token: the auth folder is 0700 and
 //! the file 0600 on macOS and Linux. They are never written to the settings file, never published,
-//! and never returned by any endpoint. Every write also remakes a sealed copy of the Linear keys
-//! and Jira sign-ins beside it (credentials_sealed.rs); this file stays what reads use until a
+//! and never returned by any endpoint. Every write also remakes a sealed copy of the Linear keys,
+//! Jira sign-ins and team member tokens beside it (credentials_sealed.rs); this file stays what reads use until a
 //! later release moves them into the vault for good (CDXC:Security 2026-11-29 in crate::sealed_copy).
 //!
 //! CDXC:WorkMode 2026-10-09 DECISION:
@@ -56,21 +56,21 @@ pub(crate) fn read_credentials_strictly(
     let unreadable = |detail: String| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("{CREDENTIALS_FILE_NAME} can't be read ({detail}); fix it or remove it, and try again"),
+            format!("{CREDENTIALS_FILE_NAME} can't be read {detail}; fix it or remove it, and try again"),
         )
     };
     let text = match fs::read_to_string(credentials_path(paths)) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
-        Err(error) => return Err(unreadable(error.to_string())),
+        Err(error) => return Err(unreadable(format!("({error})"))),
     };
     let file = match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(file)) => file,
-        Ok(_) => return Err(unreadable("it isn't a JSON object".to_string())),
-        Err(error) => return Err(unreadable(crate::sealed_copy::parse_error_position(&error))),
+        Ok(_) => return Err(unreadable("(it isn't a JSON object)".to_string())),
+        Err(error) => return Err(unreadable(crate::sealed_copy::parse_error_place(&error))),
     };
     match misshapen_container(&file) {
-        Some(problem) => Err(unreadable(problem)),
+        Some(problem) => Err(unreadable(format!("({problem})"))),
         None => Ok(file),
     }
 }
@@ -136,9 +136,9 @@ fn write_credentials(
         file.sync_all()?;
     }
     fs::rename(&temp, &path)?;
-    // The plain file is saved; a sealed copy that can't be made now is remade on the next write or
-    // start, so its failure never fails the save.
-    let _ = super::credentials_sealed::sync(paths, &credentials);
+    // The plain file is saved; the sealed copy is remade on its own thread once the lock is free,
+    // so neither the vault nor its failure ever holds up or fails the save.
+    super::credentials_sealed::refresh_after_save(paths);
     Ok(())
 }
 
