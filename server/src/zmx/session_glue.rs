@@ -283,15 +283,37 @@ fn get_agent_launch_startup_text_for_session(session: &Value) -> Option<String> 
         );
         // A Codex profile Ghostex added to the plan runs under a new name on every start, the
         // one an older Ghostex saved under a fixed name included (agents/home_secret_folders.rs).
-        let current = if agent == "codex" {
-            crate::agents::with_fresh_codex_profile_names(&current)
-        } else {
-            current
+        let fresh_names = |text: &str| {
+            if agent == "codex" {
+                crate::agents::with_fresh_codex_profile_names(text)
+            } else {
+                text.to_string()
+            }
         };
         if current != command {
-            return Some(crate::agents::as_atuin_ignored_shell_input(&current));
+            return Some(crate::agents::as_atuin_ignored_shell_input(&fresh_names(
+                &current,
+            )));
         }
+        // CDXC:AgentSandbox 2026-11-30 WHY:
+        // Security review of PR #893, finding 2: the plan's saved startup text is more than its
+        // command when an automation continues a conversation: it is the restore script, which
+        // runs the saved fallback when the exact resume fails. Renaming the profile in the command
+        // made every start of such a Codex chat type the bare command and lose that script, so
+        // the name is changed inside the saved text and the text is kept.
+        return match saved_startup_text(plan) {
+            Some(text) => Some(fresh_names(&text)),
+            None => {
+                let renamed = fresh_names(command);
+                (renamed != command).then(|| crate::agents::as_atuin_ignored_shell_input(&renamed))
+            }
+        };
     }
+    saved_startup_text(plan)
+}
+
+/// The startup text a launch plan saved, when it holds any.
+fn saved_startup_text(plan: &Map<String, Value>) -> Option<String> {
     plan.get("startupText")
         .and_then(Value::as_str)
         .map(str::to_string)
