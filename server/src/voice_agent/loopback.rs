@@ -45,6 +45,10 @@ struct Calls {
     approved: HashMap<String, String>,
     done: HashMap<String, Value>,
     pending: Option<PendingApproval>,
+    /// The read-out prompt this tool invocation already consumed from `ToolMemory`, kept only so
+    /// an `approvals.rs` retry after Ghostex owner approval can reuse its own authorization
+    /// without returning it to shared `ToolMemory`.
+    authorized_prompt: Option<super::tools::ShownPrompt>,
 }
 
 /// A call gxserver answered with `approvalRequired`.
@@ -96,6 +100,28 @@ impl ToolCaller {
 /// Runs `run` with `caller` as the token and memory of every request it makes.
 pub(super) async fn with_caller<F: std::future::Future>(caller: ToolCaller, run: F) -> F::Output {
     CALLER.scope(caller, run).await
+}
+
+/// True when the current tool call just stopped at an `approvalRequired` response.
+pub(super) fn has_pending_approval() -> bool {
+    CALLER
+        .try_with(|caller| caller.calls().pending.is_some())
+        .unwrap_or(false)
+}
+
+/// Saves a consumed read-out prompt on this tool call's own `ToolCaller` for its Touch ID retry.
+pub(super) fn save_authorized_prompt(prompt: super::tools::ShownPrompt) {
+    let _ = CALLER.try_with(|caller| {
+        caller.calls().authorized_prompt = Some(prompt);
+    });
+}
+
+/// Takes a prompt this tool call saved before an `approvalRequired` pause, if any.
+pub(super) fn take_authorized_prompt() -> Option<super::tools::ShownPrompt> {
+    CALLER
+        .try_with(|caller| caller.calls().authorized_prompt.take())
+        .ok()
+        .flatten()
 }
 
 /// POSTs `params` to `path` and answers the response's `result`, or the server's error message.

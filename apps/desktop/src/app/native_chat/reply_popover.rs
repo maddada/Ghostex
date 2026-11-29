@@ -425,6 +425,8 @@ impl NativeChatView {
             parent_view: parent,
             width,
         };
+        #[cfg(target_os = "linux")]
+        let owner = window.window_handle();
         cx.defer(move |cx| {
             let result = cx.open_window(
                 WindowOptions {
@@ -445,6 +447,11 @@ impl NativeChatView {
                     } else {
                         gpui::WindowBackgroundAppearance::Transparent
                     },
+                    // Without an owner X11 cannot move the box when it grows, so it was only
+                    // resized and kept its old corner instead of its new place
+                    // (CDXC:PlatformSupport 2026-11-29 in frosted_overlay_window.rs).
+                    #[cfg(target_os = "linux")]
+                    x11_parent: Some(owner),
                     ..Default::default()
                 },
                 {

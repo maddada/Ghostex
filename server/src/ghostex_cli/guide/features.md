@@ -3507,7 +3507,12 @@ Idle compaction (Claude Code) and compact before sending: Claude Code compacts a
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
 doesn't re-read the whole chat uncached. Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
-already-compacted chats and other agents sleep on the normal schedule. Expand Claude Code's row in
+already-compacted chats and other agents sleep on the normal schedule. A busy coordinator whose context
+reaches Compact chats above also compacts when it is idle between reports (while Compact idle chats
+before the prompt cache expires is on, for any agent with a compact command): Ghostex queues thread
+reports and notes that arrive while it compacts (urgent reports that need you or are blocked still go
+through right away) and delivers them in arrival order once compaction finishes and the
+coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
 default), Compact chats above (the smallest chat it compacts and the threshold Ghostex uses before
 offering to compact or carrying a session on, 100K to 500K, 200K by default), Offer to compact long
@@ -5066,6 +5071,17 @@ version of the Projects features in Cursor and Claude Code.
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
   folder trust or an expired login, the coordinator is told what it is asking.
+  An in-between turn that carries no result yet (nothing finished, asked or
+  blocked, such as saying a build is still running or acknowledging a duplicate
+  event) is held instead of waking the coordinator, and rides along with the
+  thread's next real report (or is flushed if the thread closes, stays idle
+  without follow-up work, or after 30 minutes). When a coordinator's context
+  reaches **Compact chats above** while **Compact idle chats before the prompt
+  cache expires** is on, Ghostex lets it compact once idle between reports,
+  holds non-urgent thread reports and notes that arrive while it compacts
+  (questions, Needs you and Blocked reports still go through right away), and
+  delivers them in arrival order once compaction finishes and the coordinator is
+  idle.
   The coordinator then reads the report, commits the work (only that thread's
   files, and it never pushes unless you ask), starts the next step, and tells
   you what needs you. Nobody has to poll. A thread reports only this way: Ghostex
