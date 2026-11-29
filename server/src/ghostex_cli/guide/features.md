@@ -2674,7 +2674,10 @@ Antigravity asks questions, they appear as a card in the chat: pick options,
 write your own answer, or skip a question, and the answer goes to Antigravity
 as if you had answered in its terminal. When the screen doesn't show all of
 what Antigravity asks to run, its approval card reads **Answer this in the
-terminal** and offers only **Terminal view**. Autopilot never answers an
+terminal** and offers only **Terminal view**. That is the case when
+Antigravity hides part of a long or multi-line command or of a long change on
+its screen, and when its window is too small to show where the request
+starts or to show its choices clearly. Autopilot never answers an
 approval Antigravity shows on its own screen (a chat that is not Native): it
 leaves every one for you.
 The mode button next to the model pill switches Antigravity between Default, Accept edits, Auto (edits and safe
@@ -4480,6 +4483,29 @@ and asks you to update Antigravity to 1.5.1 or newer (Settings > Updates) and tr
 again, or switch to Terminal-based.
 A Native Codex chat's `/` list offers only `/compact`, `/btw` and `/mention`; the other
 Codex commands need Terminal-based mode.
+A Native Codex chat's Fast mode and Plan mode (the options menu) work as they do in
+the terminal: Ghostex sends both to Codex with every message. Plan mode starts off in
+a new chat and after the chat restarts, and turning it off leaves the Mode button's
+approval level as it was. From the CLI:
+`ghostex select-session-chat-model <session> --mode plan|default` and `--fast-mode on|off`.
+On a Native Codex chat `--mode default` only turns Plan mode off; it does not change
+what Codex may do. To make the chat ask before edits and commands use `--mode ask`
+(the other levels are `auto-edits`, `auto` and `full-access`).
+With Agent approvals on Keep default, a Native Codex chat runs in the sandbox your own
+Codex config asks for in that folder: `sandbox_mode` or `default_permissions` from your
+`config.toml`, and from a project's `.codex/config.toml` once Codex trusts that project.
+With neither set, Codex gives a folder it has never trusted a read-only sandbox, and so
+does the chat. On a managed computer the organization's allowed sandbox modes apply as
+they do in Codex: a mode they do not allow becomes read-only.
+In No project and gbot chats, where Ghostex also hides your secret folders, the chat
+starts on the matching one of Ghostex's own profiles (read-only, workspace or full), or
+on your own profile with those folders hidden. In these chats a `.codex/config.toml`
+inside the folder can only make the sandbox tighter, never wider, and one that names a
+profile of its own makes the chat read-only. To widen such a chat, change your own
+`~/.codex/config.toml` or pick a level on the Mode button.
+When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
+reviewer denies a command, a Native Codex chat shows a card that says so, with the
+server's error, the hook's reason or the reviewer's words under Details.
 Native Claude Code sessions honor Claude Code's own "Enabled by default" Claude in Chrome setting (`claudeInChromeDefaultEnabled: true` in that account's `.claude.json`) by launching and resuming with `--chrome` when your installed `claude` CLI accepts it. The Mode menu's Claude in Chrome switch changes it for one chat.
 For a Native session, **Switch to Terminal-based** lives in the chat's
 More actions (`•••`) menu instead of the composer toolbar; choosing it asks

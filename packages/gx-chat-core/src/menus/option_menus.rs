@@ -162,7 +162,10 @@ pub fn native_option_menus(
                 || (queued_controls
                     && matches!(
                         descriptor.id.as_str(),
-                        "mode" | "fastMode" | CODEX_PERMISSIONS_ID
+                        "mode"
+                            | "fastMode"
+                            | CODEX_PERMISSIONS_ID
+                            | crate::menus::option_menu::NATIVE_PLAN_MODE_ID
                     )));
         match presentation {
             OptionRows::Action { label } => {

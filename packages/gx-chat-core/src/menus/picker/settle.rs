@@ -450,9 +450,23 @@ fn settle_desired_receipt(state: &mut ChatState, context: &ChatContext) {
             if !desired.effort.is_empty() {
                 values.push(("effort".to_string(), desired.effort.clone()));
             }
+            // A Native Codex chat's Plan mode row sends `mode` like a terminal's, but keeps its
+            // value under its own id (`NATIVE_PLAN_MODE_ID`), apart from the approval level.
+            let native_codex = state.session.non_cli_mode
+                && crate::menus::option_catalog::session_option_catalog(
+                    &state.menus.model_catalog,
+                    state.session.agent.as_deref(),
+                )
+                .is_some_and(|catalog| catalog.model_icon == "codex");
             for (key, value) in &desired.options {
                 if let Some(value) = value.as_str() {
-                    values.push((key.clone(), value.to_string()));
+                    let key =
+                        if native_codex && key == "mode" && matches!(value, "plan" | "default") {
+                            crate::menus::option_menu::NATIVE_PLAN_MODE_ID.to_string()
+                        } else {
+                            key.clone()
+                        };
+                    values.push((key, value.to_string()));
                 }
             }
             let receipt = state

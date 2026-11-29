@@ -27,6 +27,10 @@ pub const SESSION_CHAT_NOTICE_UPDATE_PROMPT: &str = "updatePrompt";
 pub const SESSION_CHAT_NOTICE_AGENT_EXITED: &str = "agentExited";
 /// The agent reported an error; this alone does not establish that it exited.
 pub const SESSION_CHAT_NOTICE_AGENT_ERROR: &str = "agentError";
+/// Something the agent reported beside its reply that needs no answer and is no failure of the
+/// reply (a Native Codex chat's MCP server that did not start, a hook that stopped it, a command
+/// Auto-review denied). No recovery or queue rule reads this kind.
+pub const SESSION_CHAT_NOTICE_AGENT_NOTE: &str = "agentNote";
 /// Input accepted but held client-side until the running turn ends.
 pub const SESSION_CHAT_NOTICE_QUEUED_INPUT: &str = "queuedInput";
 /*
