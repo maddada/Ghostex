@@ -11,6 +11,7 @@ mod account_switch_card_view;
 mod actions;
 mod agent_fleet;
 mod agent_tasks;
+mod announcements;
 mod answer_anchor;
 mod answer_attachments;
 mod api_error_card;

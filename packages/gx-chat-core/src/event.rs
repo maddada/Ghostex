@@ -93,6 +93,11 @@ pub enum Event {
     /// the first document it sends is current. A host that never sends this keeps every timer
     /// running.
     Visibility { shown: bool },
+    /// Whether this chat is currently focused in an active window (`announcements`).
+    ///
+    /// Hosts with multiple panes or windows (desktop, web) send this alongside `Visibility` so
+    /// screen reader announcements fire only for the open, focused chat.
+    Focus { focused: bool },
     /// The computer the session runs on, as the host knows it (`session/computer.rs`): its name,
     /// whether it is another computer and whether it is offline. `None` for a host that cannot tell.
     ComputerChanged(Option<crate::session::computer::SessionComputer>),

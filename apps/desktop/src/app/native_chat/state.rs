@@ -612,6 +612,11 @@ pub(crate) struct NativeChatView {
     /// The whole chat view's own focus (`render.rs`), taken by a click on the transcript's empty space.
     pub(super) surface_focus: gpui::FocusHandle,
     pub(crate) pane_focused: bool,
+    /// Last `snapshot["announcement"]["seq"]` seen by this view, so each new announcement fires
+    /// once and stale announcements from a retained core never re-fire on attach.
+    pub(super) last_announced_seq: Option<u64>,
+    /// Current screen reader announcement exposed by this view's invisible live region.
+    pub(super) active_announcement: Option<super::announcements::ActiveAnnouncement>,
     /// Whether this chat's composer field itself holds the keyboard, which is what the `@`, `$` and
     /// `/` picker window keys off (`suggestions/window.rs`).
     pub(super) composer_focused: bool,
@@ -955,6 +960,8 @@ impl NativeChatView {
             subagent_focused: false,
             surface_focus: cx.focus_handle(),
             pane_focused: false,
+            last_announced_seq: None,
+            active_announcement: None,
             composer_focused: false,
             short_pane_composer_open: false,
             composer_collapse: Default::default(),
@@ -1217,6 +1224,7 @@ impl NativeChatView {
         self.pending_target_move_in_flight = false;
         self.retarget_send_watch();
         let runtime = Self::start_runtime(&self.config, cx);
+        runtime.set_focused(self.pane_focused);
         if let Some(worktree_action) = pending_worktree_action {
             runtime.call("action", vec![worktree_action]);
         }
@@ -1224,6 +1232,7 @@ impl NativeChatView {
             runtime.call("action", vec![action]);
         }
         self.runtime = Some(runtime);
+        self.reset_announcements();
         self.search_folds_sent = None;
         cx.notify();
     }
@@ -1522,6 +1531,7 @@ impl NativeChatView {
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_undo_toast(&before, cx);
+            self.sync_announcement();
             drop_off_main_thread(before, cx);
             if ring_moved {
                 cx.emit(NativeChatEvent::SessionDetailsRing);

@@ -45,6 +45,7 @@
 //! rule in the directory that owns its area and keep the barrels here thin.
 
 mod action;
+pub mod announcements;
 pub mod composer;
 mod core;
 mod dispatch;
@@ -64,6 +65,7 @@ pub mod transcript;
 mod wire;
 
 pub use crate::action::{ActionKind, UserAction};
+pub use crate::announcements::{Announcement, AnnouncementPoliteness, AnnouncementsState};
 pub use crate::core::{ChatCore, SentFrame};
 pub use crate::dispatch::{owner, Family};
 pub use crate::document::{
