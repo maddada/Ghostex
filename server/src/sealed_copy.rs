@@ -5,14 +5,17 @@
 //! file it was made from.
 //!
 //! CDXC:Security 2026-11-29 WHY:
-//! People can go back to the version they had (user decision 2026-11-17, ai/database-rules.md), and an older gxserver reads these tokens only from the plain files. So moving them into the vault takes two releases: this one (the first after 12.6.0) keeps every plain file exactly as before (written on every save, emptied on every remove, and still what reads use) and keeps a sealed copy in step with it. Remove the plain files only in a later release whose `noGoBackBelow` (release-go-back.json) is this release or newer, so no version people can go back to needs them: that release seals what the plain files hold one last time (they win, as below), then reads only the sealed copy, answers "can't open the vault now" apart from "no token" (a locked Keychain must not read as signed out, flip the tracker or remove the team's copy of a key) and deletes the plain files. Until then the plain file is the one truth: every Ghostex writes it, an older one writes only it, so when the two disagree (a sign-in an older Ghostex changed after going back, a save while the Keychain was locked) the plain file wins and the sealed copy is made again from it. A sealed copy whose stamp no longer matches its plain file is out of date and is never read; it is remade on the next save or start. Making it never holds up a save or gxserver's start: a failure only leaves the copy out of date.
+//! People can go back to the version they had (user decision 2026-11-17, ai/database-rules.md), and an older gxserver reads these tokens only from the plain files. So moving them into the vault takes two releases: this one (the first after 12.6.0) keeps every plain file exactly as before (written on every save, emptied on every remove, and still what reads use) and keeps a sealed copy in step with it. Remove the plain files only in a later release whose `noGoBackBelow` (release-go-back.json) is this release or newer, so no version people can go back to needs them: that release seals what the plain files hold one last time (they win, as below), then reads only the sealed copy, answers "can't open the vault now" apart from "no token" (a locked Keychain must not read as signed out, flip the tracker or remove the team's copy of a key) and deletes the plain files. Until then the plain file is the one truth: every Ghostex writes it, an older one writes only it, so when the two disagree (a sign-in an older Ghostex changed after going back, a save while the Keychain was locked) the plain file wins and the sealed copy is made again from it. A sealed copy whose stamp no longer matches its plain file is out of date and is never read; it is remade on the next save or start, and deleted whenever it can't be remade, so a token removed from the plain file never lingers in it. Making it never holds up a save or gxserver's start: it is sealed on its own thread with the file's lock released (sealing may wait up to ten seconds on the macOS Keychain), then written only if the plain file is still the version it sealed.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
-/// What identifies one version of a plain file (size, modification time and, on Unix, the file
-/// itself, which every save replaces through a rename). `None` when it isn't there.
+/// What identifies one version of a plain file (size, modification time and, on Unix, its inode,
+/// which every save replaces through a rename). `None` when it isn't there. The device number is
+/// left out: it can change across reboots (btrfs, APFS), which would remake every copy for nothing.
 pub(crate) fn plain_stamp(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
     let modified = metadata
@@ -24,7 +27,7 @@ pub(crate) fn plain_stamp(path: &Path) -> Option<String> {
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::MetadataExt as _;
-        format!("{}:{}", metadata.dev(), metadata.ino())
+        metadata.ino().to_string()
     };
     #[cfg(not(unix))]
     let file = String::new();
@@ -83,12 +86,89 @@ pub(crate) fn remove(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Where a JSON file stopped parsing, in words that never quote it: serde's own message can carry
-/// a piece of the file, and these files hold tokens.
-pub(crate) fn parse_error_position(error: &serde_json::Error) -> String {
-    format!(
-        "not valid JSON at line {}, column {}",
-        error.line(),
-        error.column()
-    )
+/// Where a JSON file stopped reading ("at line N, column M"), for "<file> can't be read …": it
+/// never quotes the file, since serde's own message can carry a piece of it and these files hold
+/// tokens, and it covers a file that is valid JSON of the wrong shape as well as broken JSON.
+pub(crate) fn parse_error_place(error: &serde_json::Error) -> String {
+    format!("at line {}, column {}", error.line(), error.column())
+}
+
+/// Remakes the sealed copy at `sealed` when it is out of step with `plain`. `read` reads the plain
+/// file and runs under `lock`; `seal` turns what it read and its stamp into the copy's body and runs
+/// with the lock released; the body is written under the lock only while the plain file is still
+/// the version it sealed. Whenever the copy can't be remade (the read, the seal or the write
+/// failed) an out-of-date copy is deleted.
+pub(crate) fn refresh<T>(
+    plain: &Path,
+    sealed: &Path,
+    lock: fn() -> MutexGuard<'static, ()>,
+    read: impl FnOnce() -> Result<T, String>,
+    seal: impl FnOnce(T, String) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    let (stamp, value) = {
+        let _guard = lock();
+        if in_step(plain, sealed) {
+            return Ok(());
+        }
+        let Some(stamp) = plain_stamp(plain) else {
+            return remove(sealed).map_err(|error| error.to_string());
+        };
+        match read() {
+            Ok(value) => (stamp, value),
+            Err(reason) => {
+                let _ = remove(sealed);
+                return Err(reason);
+            }
+        }
+    };
+    let body = seal(value, stamp.clone());
+    let _guard = lock();
+    let result = match body {
+        Ok(body) if plain_stamp(plain).as_deref() == Some(stamp.as_str()) => {
+            write_private(sealed, &body).map_err(|error| error.to_string())
+        }
+        // The plain file was saved again meanwhile; that save remakes the copy.
+        Ok(_) => Ok(()),
+        Err(reason) => Err(reason),
+    };
+    if result.is_err() && !in_step(plain, sealed) {
+        let _ = remove(sealed);
+    }
+    result
+}
+
+/// Runs `job` (a [`refresh`]) on its own thread, so a save never waits on the vault. Requests for a
+/// copy whose job is still running are folded into one more run after it.
+pub(crate) fn refresh_soon(sealed: PathBuf, job: impl Fn() + Send + 'static) {
+    static RUNNING: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
+    let running = || {
+        RUNNING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    };
+    {
+        let mut running = running();
+        if let Some(again) = running.get_mut(&sealed) {
+            *again = true;
+            return;
+        }
+        running.insert(sealed.clone(), false);
+    }
+    let key = sealed.clone();
+    let spawned = std::thread::Builder::new()
+        .name("gx-sealed-copy".to_string())
+        .spawn(move || loop {
+            job();
+            let mut running = running();
+            match running.get_mut(&key) {
+                Some(again) if *again => *again = false,
+                _ => {
+                    running.remove(&key);
+                    break;
+                }
+            }
+        });
+    if spawned.is_err() {
+        running().remove(&sealed);
+    }
 }

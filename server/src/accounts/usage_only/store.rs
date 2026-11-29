@@ -1,11 +1,11 @@
 //! The usage-only accounts and their sign-ins, in one private file beside gxserver's auth token.
 //!
 //! CDXC:AgentProviders 2026-11-05 WHY:
-//! These logins are Ghostex's own (no helper keeps them), and gxserver has no OS credential store it
-//! can use on every platform, so they live like the Work Mode credentials
-//! (work_mode/credentials.rs): one file in the 0700 auth folder, written 0600 through a rename. No
-//! endpoint ever returns a token. Every save also remakes the sealed copy beside it
-//! (sealed.rs, CDXC:Security 2026-11-29 in crate::sealed_copy); the plain file stays the one read.
+//! These logins are Ghostex's own (no helper keeps them), so they live like the Work Mode
+//! credentials (work_mode/credentials.rs): one file in the 0700 auth folder, written 0600 through a
+//! rename. No endpoint ever returns a token. They are moving into gxserver's vault (crate::vault):
+//! every save also remakes the sealed copy beside it (sealed.rs, CDXC:Security 2026-11-29 in
+//! crate::sealed_copy), and the plain file stays the one read until a later release.
 
 use std::fs;
 use std::io::Write;
@@ -78,8 +78,8 @@ pub(crate) fn read(paths: &GxserverPaths) -> std::io::Result<Vec<UsageAccount>> 
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!(
-                        "{FILE_NAME} can't be read ({})",
-                        crate::sealed_copy::parse_error_position(&error)
+                        "{FILE_NAME} can't be read {}",
+                        crate::sealed_copy::parse_error_place(&error)
                     ),
                 )
             }),
@@ -110,9 +110,10 @@ pub(crate) fn write(paths: &GxserverPaths, accounts: &[UsageAccount]) -> std::io
         file.sync_all()?;
     }
     fs::rename(&temp, &target)?;
-    // The plain file is saved; a sealed copy that can't be made now is remade on the next save or
-    // start, so its failure never fails the save (a renewed token is never dropped).
-    let _ = super::sealed::sync(paths, accounts);
+    // The plain file is saved; the sealed copy is remade on its own thread once the lock is free,
+    // so neither the vault nor its failure ever holds up or fails the save (a renewed token is
+    // never dropped).
+    super::sealed::refresh_after_save(paths);
     Ok(())
 }
 

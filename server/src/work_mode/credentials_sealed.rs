@@ -1,6 +1,7 @@
 //! The sealed copy of the tokens in the private credentials file: `work-mode-credentials.vault.json`
-//! holds the Linear keys (shared, per workspace, per project) and each workspace's Jira sign-in,
-//! each sealed on its own by the vault, kept in step with `work-mode-credentials.json` for the
+//! holds the Linear keys (shared, per workspace, per project), each workspace's Jira sign-in and
+//! each workspace's team connection member token (`teamSync`, crate::team_sync), each sealed on its
+//! own by the vault, kept in step with `work-mode-credentials.json` for the
 //! release that keeps both (CDXC:Security 2026-11-29 in crate::sealed_copy). Which keys exist stays
 //! readable without opening any of them.
 //!
@@ -13,7 +14,9 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::credentials::{credentials_lock, credentials_path, read_credentials_strictly};
+use super::credentials::{
+    credentials_lock, credentials_path, read_credentials_strictly, TEAM_CONNECTIONS_KEY,
+};
 use super::JIRA_CREDENTIALS_KEY;
 use crate::logging::{GxserverLogInput, GxserverLogger, LogLevel};
 use crate::paths::GxserverPaths;
@@ -32,6 +35,10 @@ struct SealedFile {
     /// `workspaceId → sealed Jira entry` (the entry's JSON: site, email, token, account).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     jira: BTreeMap<String, String>,
+    /// `workspaceId → sealed member token` of each team connection; the rest of a connection
+    /// (deployment URL, names) is no secret and stays only in the plain file.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    team_sync: BTreeMap<String, String>,
 }
 
 #[derive(Default, Serialize)]
@@ -74,15 +81,14 @@ fn seal_map(
     Ok(sealed)
 }
 
-/// Makes the sealed copy from `credentials`, just written to the plain file (the caller holds
-/// `credentials_lock`); with no plain file there is no copy. A file with no Linear key or Jira
-/// sign-in gets a copy with only its stamp, which opens no vault key. An error leaves the old copy,
-/// whose stamp no longer matches, so it is remade later.
-pub(super) fn sync(paths: &GxserverPaths, credentials: &Map<String, Value>) -> Result<(), String> {
-    let target = path(paths);
-    let Some(plain_stamp) = sealed_copy::plain_stamp(&credentials_path(paths)) else {
-        return sealed_copy::remove(&target).map_err(|error| error.to_string());
-    };
+/// Seals what the plain file holds now (`credentials`, read under `credentials_lock`) into the
+/// copy's body. A file with no Linear key, Jira sign-in or member token gets a copy with only its
+/// stamp, which opens no vault key.
+fn seal(
+    paths: &GxserverPaths,
+    credentials: &Map<String, Value>,
+    plain_stamp: String,
+) -> Result<Vec<u8>, String> {
     let mut file = SealedFile {
         plain_stamp,
         ..SealedFile::default()
@@ -105,8 +111,39 @@ pub(super) fn sync(paths: &GxserverPaths, credentials: &Map<String, Value>) -> R
             }
         }
     }
-    let body = serde_json::to_vec(&file).map_err(|error| error.to_string())?;
-    sealed_copy::write_private(&target, &body).map_err(|error| error.to_string())
+    if let Some(connections) = credentials
+        .get(TEAM_CONNECTIONS_KEY)
+        .and_then(Value::as_object)
+    {
+        for (workspace_id, connection) in connections {
+            if let Some(token) = connection.get("memberToken").and_then(key_text) {
+                file.team_sync
+                    .insert(workspace_id.clone(), crate::vault::seal(paths, token)?);
+            }
+        }
+    }
+    serde_json::to_vec(&file).map_err(|error| error.to_string())
+}
+
+/// Brings the sealed copy in step with the plain file (crate::sealed_copy::refresh): sealed with
+/// `credentials_lock` released, deleted when it can't be remade. Touches no vault key while both
+/// are in step.
+fn refresh(paths: &GxserverPaths) -> Result<(), String> {
+    sealed_copy::refresh(
+        &credentials_path(paths),
+        &path(paths),
+        credentials_lock,
+        || read_credentials_strictly(paths).map_err(|error| error.to_string()),
+        |credentials, stamp| seal(paths, &credentials, stamp),
+    )
+}
+
+/// After a save (the caller still holds `credentials_lock`): remakes the copy on its own thread.
+pub(super) fn refresh_after_save(paths: &GxserverPaths) {
+    let paths = paths.clone();
+    sealed_copy::refresh_soon(path(&paths), move || {
+        let _ = refresh(&paths);
+    });
 }
 
 /// On gxserver's start (off its startup path): remakes the sealed copy when the plain file changed
@@ -116,14 +153,7 @@ pub(crate) fn sync_sealed_work_credentials_at_startup(
     paths: &GxserverPaths,
     logger: &GxserverLogger,
 ) {
-    let _guard = credentials_lock();
-    if sealed_copy::in_step(&credentials_path(paths), &path(paths)) {
-        return;
-    }
-    let result = read_credentials_strictly(paths)
-        .map_err(|error| error.to_string())
-        .and_then(|credentials| sync(paths, &credentials));
-    if let Err(reason) = result {
+    if let Err(reason) = refresh(paths) {
         let _ = logger.log(GxserverLogInput {
             level: LogLevel::Warn,
             event: "workCredentialsSealedCopyDeferred".to_string(),
