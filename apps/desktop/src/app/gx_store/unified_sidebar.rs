@@ -10,12 +10,11 @@ use std::sync::Arc;
 
 use ghostex_gx_core::unified_sidebar::{
     UNIFIED_SAVED_STATE_KEY, UnifiedFilter, UnifiedFilterOption, UnifiedMachineInput,
-    UnifiedRevealSpot, UnifiedRow, UnifiedSavedState, UnifiedSettings, UnifiedShelf,
-    UnifiedTreeLine, build_unified_sidebar_folded, find_unified_row, group_unified_by_tags,
-    group_unified_sidebar, move_unified_project, open_unified_reveal, repo_of_project,
-    unified_branch_line, unified_grouping_settings, unified_lane_inputs, unified_lane_menu_inputs,
-    unified_machine_spaces, unified_shows_machine, unified_space_of_project, unified_space_scope,
-    unified_tag_entries,
+    UnifiedRevealSpot, UnifiedRow, UnifiedSavedState, UnifiedShelf, UnifiedTreeLine,
+    build_unified_sidebar_folded, find_unified_row, group_unified_by_tags, group_unified_sidebar,
+    move_unified_project, open_unified_reveal, repo_of_project, unified_branch_line,
+    unified_lane_inputs, unified_lane_menu_inputs, unified_list_settings, unified_machine_spaces,
+    unified_shows_machine, unified_space_of_project, unified_space_scope, unified_tag_entries,
 };
 use ghostex_gx_core::{
     ChangeSummary, Core, HoverAction, LOCAL_MACHINE_ID, MachineId, MenuHost, MenuItem, ProjectKey,
@@ -449,7 +448,7 @@ impl UnifiedSidebarHost {
             })
             .collect();
         let by_tags = list_inputs.settings.group_sessions_by_tags;
-        let settings = unified_grouping_settings(unified_settings(list_inputs), by_tags);
+        let settings = unified_list_settings(list_inputs);
         let has_projects = inputs.iter().any(|input| !input.view.groups.is_empty());
         let scope = unified_space_scope(store, list_inputs);
         let folds = self.folds();
@@ -833,16 +832,6 @@ fn unified_machines(core: &Core, list_inputs: &SidebarInputs) -> Vec<(MachineId,
     machines
 }
 
-fn unified_settings(list_inputs: &SidebarInputs) -> UnifiedSettings {
-    UnifiedSettings {
-        working_section: list_inputs.settings.unified_working_section,
-        enable_session_parking: list_inputs.settings.enable_session_parking,
-        pinned_session_order: list_inputs.settings.pinned_session_order,
-        session_order: list_inputs.settings.unified_session_order,
-        show_hidden: list_inputs.ui.show_hidden,
-    }
-}
-
 /// Where the drawn list has the card of `sidebar_session_id`: Drafts, the list, a shelf, or a
 /// project group and a shelf inside it.
 fn drawn_reveal_spot(
@@ -933,7 +922,7 @@ impl UnifiedSidebarHost {
             .collect();
         let view = build_unified_sidebar_folded(
             &inputs,
-            unified_settings(list_inputs),
+            unified_list_settings(list_inputs),
             &UnifiedFilter::default(),
             unified_space_scope(core.presentation(), list_inputs).as_ref(),
             &self.folds(),
@@ -975,7 +964,7 @@ impl UnifiedSidebarHost {
         let build = |filter: &UnifiedFilter| {
             build_unified_sidebar_folded(
                 &inputs,
-                unified_settings(list_inputs),
+                unified_list_settings(list_inputs),
                 filter,
                 scope.as_ref(),
                 &folds,

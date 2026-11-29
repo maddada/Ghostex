@@ -16,7 +16,7 @@ use crate::sidebar_view::status_tags::StatusGroup;
 use crate::sidebar_view::tags::{
     tag_list_item_label, tag_presentation, TagCatalog, TagListItemKind, UNTAGGED_TAG_FILTER,
 };
-use crate::sidebar_view::{SessionRow, SidebarSettings, TagPresentation};
+use crate::sidebar_view::{SessionRow, SidebarInputs, SidebarSettings, TagPresentation};
 
 use super::build::{
     unified_status, UnifiedFilterOption, UnifiedRow, UnifiedSettings, UnifiedStatus,
@@ -57,6 +57,25 @@ pub fn unified_grouping_settings(
         working_section: settings.working_section && !group_by_tags,
         ..settings
     }
+}
+
+/// The settings the Unified list is built with from the sidebar's inputs: the drawn list and both
+/// builds a reveal makes (`find_unified_row`) read these, so a reveal finds a card on the shelf it
+/// is drawn on.
+///
+/// CDXC:Sidebar 2026-11-29 WHY: the reveal builds read the settings without grouping, so with Group sessions by tags on they found a working session on the Moving shelf, which the drawn list does not have, and saved that shelf as opened; turning grouping off then showed Moving open (found in the maintainer's review of #760). One function for every build keeps them from drifting apart.
+pub fn unified_list_settings(inputs: &SidebarInputs) -> UnifiedSettings {
+    let settings = &inputs.settings;
+    unified_grouping_settings(
+        UnifiedSettings {
+            working_section: settings.unified_working_section,
+            enable_session_parking: settings.enable_session_parking,
+            pinned_session_order: settings.pinned_session_order,
+            session_order: settings.unified_session_order,
+            show_hidden: inputs.ui.show_hidden,
+        },
+        settings.group_sessions_by_tags,
+    )
 }
 
 /// The group a session's own state puts it in: `unified_status`, the card's status word, with
