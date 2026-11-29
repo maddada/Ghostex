@@ -21,6 +21,16 @@ pub(crate) fn current_snapshot() -> Snapshot {
     }
     SNAPSHOT.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
+/// Changes the kept accounts reading in place without counting as a new read (`fetched_at` stays),
+/// for usage an agent reported during a turn (`live_usage.rs`). `None` while Don't allow is chosen.
+pub(crate) fn update_snapshot<T>(change: impl FnOnce(&mut Snapshot) -> T) -> Option<T> {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return None;
+    }
+    Some(change(
+        &mut SNAPSHOT.write().unwrap_or_else(|e| e.into_inner()),
+    ))
+}
 /// Makes the next accounts read discover again, for callers without an `AccountRuntime`.
 pub(crate) fn invalidate_snapshot() {
     SNAPSHOT
