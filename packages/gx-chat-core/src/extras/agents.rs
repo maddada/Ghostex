@@ -26,6 +26,7 @@ const AGENTS: &[(&str, &str, &str)] = &[
     ("codebuddy", "codebuddy", "CodeBuddy"),
     ("qoder", "qoder", "Qoder"),
     ("kiro", "kiro", "Kiro CLI"),
+    ("fx", "fx", "fx"),
     ("omp", "omp", "OMP"),
     ("kimi", "kimi", "Kimi Code"),
     ("openclaude", "openclaude", "OpenClaude"),

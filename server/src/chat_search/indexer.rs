@@ -469,6 +469,7 @@ fn agent_label(agent: SessionChatTranscriptAgent) -> &'static str {
         SessionChatTranscriptAgent::Dsh => "dsh",
         SessionChatTranscriptAgent::Empryo => "empryo",
         SessionChatTranscriptAgent::Freebuff => "freebuff",
+        SessionChatTranscriptAgent::Acp => "acp",
         SessionChatTranscriptAgent::Grok => "grok",
         SessionChatTranscriptAgent::Hermes => "hermes",
         SessionChatTranscriptAgent::OpenCode => "opencode",

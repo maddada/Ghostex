@@ -356,8 +356,12 @@ fn queue_effects(
             mode,
             fast_mode,
             permissions,
+            agent,
         } => {
             let mut options = serde_json::Map::new();
+            if let Some(agent) = agent {
+                options.insert("agent".to_string(), Value::String(agent));
+            }
             if let Some(mode) = mode {
                 options.insert("mode".to_string(), Value::String(mode));
             }

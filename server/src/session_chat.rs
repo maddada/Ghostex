@@ -345,6 +345,7 @@ impl SessionChatStatus {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionChatTranscriptAgent {
+    Acp,
     Antigravity,
     Claude,
     Codex,
@@ -368,6 +369,7 @@ pub fn resolve_session_chat_transcript_agent(
 ) -> Option<SessionChatTranscriptAgent> {
     let label = agent?.trim().to_ascii_lowercase();
     match ghostex_gx_chat_core::protocol::session_chat_transcript_family(&label)? {
+        "acp" => Some(SessionChatTranscriptAgent::Acp),
         "antigravity" => Some(SessionChatTranscriptAgent::Antigravity),
         "claude" => Some(SessionChatTranscriptAgent::Claude),
         "codex" => Some(SessionChatTranscriptAgent::Codex),
@@ -387,6 +389,7 @@ pub fn resolve_session_chat_transcript_agent(
 
 pub fn session_chat_transcript_agent_id(agent: Option<&str>) -> Option<&'static str> {
     match resolve_session_chat_transcript_agent(agent)? {
+        SessionChatTranscriptAgent::Acp => Some("acp"),
         SessionChatTranscriptAgent::Antigravity => Some("antigravity"),
         SessionChatTranscriptAgent::Claude => Some("claude"),
         SessionChatTranscriptAgent::Codex => Some("codex"),
@@ -408,6 +411,7 @@ pub type SessionChatLifecycleDecoder = fn(&str, &str) -> Option<SessionChatTurnL
 
 pub fn session_chat_line_decoder(agent: SessionChatTranscriptAgent) -> SessionChatLineDecoder {
     match agent {
+        SessionChatTranscriptAgent::Acp => decode_acp_transcript_line,
         SessionChatTranscriptAgent::Antigravity => decode_antigravity_transcript_line,
         SessionChatTranscriptAgent::Claude => decode_claude_transcript_line,
         SessionChatTranscriptAgent::Codex => decode_codex_transcript_line,
@@ -428,6 +432,7 @@ pub fn session_chat_lifecycle_decoder(
     agent: SessionChatTranscriptAgent,
 ) -> Option<SessionChatLifecycleDecoder> {
     match agent {
+        SessionChatTranscriptAgent::Acp => Some(decode_acp_turn_lifecycle),
         SessionChatTranscriptAgent::Antigravity => Some(decode_antigravity_turn_lifecycle),
         SessionChatTranscriptAgent::Claude => Some(decode_claude_turn_lifecycle),
         SessionChatTranscriptAgent::Codex => Some(decode_codex_turn_lifecycle),
@@ -516,7 +521,8 @@ pub fn session_chat_lineage_extractor(
 ) -> Option<SessionChatLineageExtractor> {
     match agent {
         SessionChatTranscriptAgent::Claude => Some(claude_transcript_lineage),
-        SessionChatTranscriptAgent::Antigravity
+        SessionChatTranscriptAgent::Acp
+        | SessionChatTranscriptAgent::Antigravity
         | SessionChatTranscriptAgent::Codex
         | SessionChatTranscriptAgent::Copilot
         | SessionChatTranscriptAgent::Cursor
@@ -1313,6 +1319,7 @@ pub fn boundary_fingerprint(file_path: &Path, offset: u64) -> std::io::Result<St
 // `crate::session_chat::X` before the split into the flat session_chat_*
 // family below. Keep these so every prior call site keeps compiling.
 // ---------------------------------------------------------------------------
+pub use crate::session_chat_decode_acp::*;
 pub use crate::session_chat_decode_antigravity::*;
 pub use crate::session_chat_decode_claude::*;
 pub use crate::session_chat_decode_codex::*;

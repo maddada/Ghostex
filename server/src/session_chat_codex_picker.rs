@@ -1805,6 +1805,10 @@ pub(crate) async fn select_session_chat_model(
                 &effort,
             );
         }
+        if let Some(kiro_agent) = options.agent.as_deref().filter(|a| !a.is_empty()) {
+            crate::acp::channel::set_agent(&target.project_id, &target.session_id, kiro_agent)
+                .await?;
+        }
         if let Some(mode) = options.mode.as_deref().filter(|m| !m.is_empty()) {
             crate::acp::channel::set_approval_level(
                 state,
@@ -1860,6 +1864,12 @@ pub(crate) async fn select_session_chat_model(
         Some("pi") => crate::session_chat_composer::session_chat_composer_agent_id(&target.session)
             .filter(|display| display == "omp")
             .or(agent),
+        // Kiro and fx share the host's `acp` mirror; a Native host applies their picks.
+        Some("acp") => {
+            crate::session_chat_composer::session_chat_composer_agent_id(&target.session)
+                .filter(|display| matches!(display.as_str(), "kiro" | "fx"))
+                .or(agent)
+        }
         _ => agent,
     };
     if !matches!(
@@ -1875,6 +1885,8 @@ pub(crate) async fn select_session_chat_model(
                 | "omp"
                 | "empryo"
                 | "dsh"
+                | "kiro"
+                | "fx"
         )
     ) {
         return Err(DomainStateError {

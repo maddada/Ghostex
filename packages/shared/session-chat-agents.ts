@@ -51,9 +51,14 @@ export const SESSION_CHAT_SUPPORTED_AGENTS = new Set([
   'freebuff',
   'dsh',
   'dsh-tui',
+  'kiro',
+  'kiro-cli',
+  'fx',
+  'acp',
 ]);
 
 export type SessionChatTranscriptAgent =
+  | 'acp'
   | 'antigravity'
   | 'claude'
   | 'codex'
@@ -101,6 +106,15 @@ export function resolveSessionChatTranscriptAgent(
     if (normalized === 'pi' || normalized === 'omp') return 'pi';
     if (normalized === 'zcode' || normalized === 'zcode-cli') return 'zcode';
     if (normalized === 'freebuff') return 'freebuff';
+    if (
+      normalized === 'kiro' ||
+      normalized === 'kiro-cli' ||
+      normalized === 'kiro cli' ||
+      normalized === 'fx' ||
+      normalized === 'acp'
+    )
+      return 'acp';
+    if (normalized && /^acp-[a-z0-9][a-z0-9-]{0,62}$/.test(normalized)) return 'acp';
     if (
       normalized === 'dsh' ||
       normalized === 'dsh-tui' ||

@@ -324,6 +324,7 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
         claude_chrome_off: fam == "claude"
             && plan.get("acpClaudeChromeOff").and_then(Value::as_bool) == Some(true),
         hermes_profile: None,
+        kiro_agent: None,
     }
 }
 
@@ -540,6 +541,7 @@ pub(crate) fn build_agent_fork_plan(
             claude_chrome_off: fam == "claude"
                 && crate::acp::claude_chrome::is_claude_chrome_off(source_runtime),
             hermes_profile: None,
+            kiro_agent: None,
         }
     };
     let mut acp_fork_family: Option<String> = None;

@@ -18,6 +18,8 @@ pub enum QueuedOption {
         mode: Option<String>,
         fast_mode: Option<String>,
         permissions: Option<String>,
+        /// Kiro's agent (`kiroAgent`), written by the Native host.
+        agent: Option<String>,
     },
     /// `picker.select({ model, effort }, undefined, scope)`.
     SelectModel {
@@ -48,6 +50,7 @@ pub fn queue_session_chat_option(
                     mode: Some(value.to_string()),
                     fast_mode: None,
                     permissions: None,
+                    agent: None,
                 });
             }
             if descriptor.id == "fastMode" {
@@ -55,6 +58,7 @@ pub fn queue_session_chat_option(
                     mode: None,
                     fast_mode: Some(if value == "on" { "on" } else { "off" }.to_string()),
                     permissions: None,
+                    agent: None,
                 });
             }
             if descriptor.id == CODEX_PERMISSIONS_ID {
@@ -62,6 +66,15 @@ pub fn queue_session_chat_option(
                     mode: None,
                     fast_mode: None,
                     permissions: Some(value.to_string()),
+                    agent: None,
+                });
+            }
+            if descriptor.id == crate::menus::option_catalog::KIRO_AGENT_OPTION_ID {
+                return Some(QueuedOption::SelectOptions {
+                    mode: None,
+                    fast_mode: None,
+                    permissions: None,
+                    agent: Some(value.to_string()),
                 });
             }
         }

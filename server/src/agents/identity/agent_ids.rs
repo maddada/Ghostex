@@ -19,6 +19,7 @@ pub(crate) fn normalize_agent_id(value: Option<&str>) -> Option<String> {
         "droid" | "factory" | "factory droid" => "droid",
         "grok" | "grok build" => "grok",
         "kiro" | "kiro cli" | "kiro-cli" => "kiro",
+        "fx" => "fx",
         "hermes" | "hermes agent" | "hermes-agent" => "hermes-agent",
         "codebuddy" | "code buddy" => "codebuddy",
         "qoder" | "qodercli" => "qoder",

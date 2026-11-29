@@ -64,5 +64,13 @@ pub fn picker_agent(provider: ModelPickerProvider) -> PickerAgent {
             name: "Antigravity",
             icon: "antigravity-cli",
         },
+        ModelPickerProvider::Kiro => PickerAgent {
+            name: "Kiro CLI",
+            icon: "kiro",
+        },
+        ModelPickerProvider::Fx => PickerAgent {
+            name: "fx",
+            icon: "fx",
+        },
     }
 }

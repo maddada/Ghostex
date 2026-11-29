@@ -137,6 +137,7 @@ fn model_menu_catalogs(
         else {
             continue;
         };
+        let catalog_groups = catalog.model.choice_groups.as_deref();
         catalogs.insert(
             provider.as_str().to_string(),
             ModelMenuCatalog {
@@ -151,6 +152,11 @@ fn model_menu_catalogs(
                         description: choice.description.clone(),
                         legacy: choice.group.as_deref()
                             == Some(crate::menus::catalog::LEGACY_GROUP_ID),
+                        side_list: crate::menus::picker::model_menu::side_list_of(
+                            provider,
+                            choice,
+                            catalog_groups,
+                        ),
                     })
                     .collect(),
                 agent_name: if provider == ModelPickerProvider::Hermes {

@@ -230,6 +230,10 @@ pub fn usage() -> String {
             "Browse, install, and manage gxserver extensions",
         ),
         format_help_command(
+            "acp-agents list | add --name n --command cmd | remove id",
+            "Save any ACP agent's command as a Native agent",
+        ),
+        format_help_command(
             "tailcat status | enable | disable",
             "Inspect or toggle the tailcat remote-access sidecar",
         ),

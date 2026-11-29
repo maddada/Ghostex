@@ -592,6 +592,7 @@ const DEFAULT_AGENT_NAMES: &[(&str, &str)] = &[
     ("codebuddy", "CodeBuddy"),
     ("qoder", "Qoder"),
     ("kiro", "Kiro CLI"),
+    ("fx", "fx"),
     ("omp", "OMP"),
     ("kimi", "Kimi Code"),
     ("openclaude", "OpenClaude"),

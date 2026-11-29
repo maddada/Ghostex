@@ -180,7 +180,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     };
     if state.session.non_cli_mode {
         option_descriptors.retain(|descriptor| !is_mode_button(descriptor));
-        option_descriptors.push(crate::menus::option_catalog::acp_approval_mode());
+        option_descriptors.push(crate::menus::option_catalog::acp_approval_mode_for(agent));
     }
     if limits_orchestrator_efforts(state) {
         let current = values.get("effort").map(|entry| entry.value.clone());

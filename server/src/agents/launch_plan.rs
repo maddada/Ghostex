@@ -757,18 +757,39 @@ pub(crate) fn create_agent_session_params_for_project(
                         .get(crate::acp::SESSION_ACP_ACTIVE_KEY)
                         .and_then(Value::as_bool)
                         == Some(false);
+                // fx and a saved local ACP command run only Native.
+                let local_acp = family
+                    .as_deref()
+                    .is_some_and(crate::acp::family_options::native_only);
+                // A Settings "Any ACP agent" saves its command where the host reads it first, so
+                // the spec below exists on its very first start.
+                if let (true, Some("acp"), Some(fam), Some(command)) = (
+                    local_acp,
+                    read_text_from_map(&agent_config, "icon").as_deref(),
+                    family.as_deref(),
+                    read_text_from_map(&agent_config, "command"),
+                ) {
+                    let name = read_text_from_map(&agent_config, "name")
+                        .unwrap_or_else(|| "ACP agent".to_string());
+                    if let Err(error) =
+                        crate::acp::local_command::sync_custom_agent(fam, &name, &command)
+                    {
+                        eprintln!("[Native] Could not save the ACP agent's command: {error}");
+                    }
+                }
                 let use_acp = agentbox_provider.is_none()
-                    && !runtime_acp_off
+                    && (local_acp || !runtime_acp_off)
                     && teleport.is_none()
                     && family.as_deref().is_some_and(|fam| {
                         crate::acp::supports_acp(fam)
-                            && match explicit_acp {
-                                Some(flag) => flag,
-                                None => crate::acp::agent_acp_setting(&settings, fam)
-                                    .unwrap_or_else(|| {
-                                        crate::acp::agent_acp_enabled_in_shared_settings(fam)
-                                    }),
-                            }
+                            && (local_acp
+                                || match explicit_acp {
+                                    Some(flag) => flag,
+                                    None => crate::acp::agent_acp_setting(&settings, fam)
+                                        .unwrap_or_else(|| {
+                                            crate::acp::agent_acp_enabled_in_shared_settings(fam)
+                                        }),
+                                })
                     });
                 if use_acp {
                     if let Some(raw_fam) = family.as_deref() {
@@ -955,6 +976,14 @@ pub(crate) fn create_agent_session_params_for_project(
                                     &runtime_settings,
                                 )),
                             hermes_profile,
+                            kiro_agent: (fam == "kiro")
+                                .then(|| {
+                                    crate::acp::family_options::kiro_agent_for_launch(
+                                        raw_owner_configured_command.as_deref(),
+                                        None,
+                                    )
+                                })
+                                .flatten(),
                         };
                         let acp_cmd = crate::acp::spec::build_acp_host_launch_command_with_profile(
                             fam,
@@ -1639,6 +1668,7 @@ pub(crate) fn default_agent_session_title_name(agent_id: &str) -> Option<&'stati
         "hermes-agent" => Some("Hermes Agent"),
         "kimi" => Some("Kimi Code"),
         "kiro" => Some("Kiro"),
+        "fx" => Some("fx"),
         "omp" => Some("OMP"),
         "openclaude" => Some("OpenClaude"),
         "opencode" => Some("OpenCode"),
@@ -1760,6 +1790,16 @@ pub(crate) fn resolve_project_agent_config(
         .and_then(Value::as_object)
     {
         return agent.clone();
+    }
+    // A saved local ACP command (acp/local_command.rs): its command stays in the store and the
+    // host reads it there, so the session records only its id as the command.
+    if let Some(saved) = crate::acp::local_command::find(&normalized_agent_id) {
+        let mut config = Map::new();
+        let family = crate::acp::local_command::family_for_id(&saved.id);
+        config.insert("agentId".to_string(), Value::String(family.clone()));
+        config.insert("name".to_string(), Value::String(saved.name));
+        config.insert("command".to_string(), Value::String(family));
+        return config;
     }
     launch_settings
         .filter(|settings| read_text_from_map(settings, "agentCommand").is_some())

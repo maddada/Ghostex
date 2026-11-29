@@ -4464,7 +4464,8 @@ which overrides the last model picked in chat for new chats and threads of that
 agent) and default view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
-that support Native mode (Claude Code, Codex, and Antigravity), the row also offers
+that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build, Hermes
+Agent, Cursor CLI, Pi, OMP and Kiro CLI), the row also offers
 **Session mode** (`agentSessionMode`): **Native** (default on new Chat-first installs;
 structured host inside `zmx` that is faster, more stable, and survives Ghostex reloads
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
@@ -4502,6 +4503,24 @@ approvals, the agent's Permission mode, and a bypass flag in the agent's command
 Terminal-based mode. 12.0 saved Ask on every Native chat by itself; the first start of
 12.1.1 drops that saved Ask so those chats follow settings again (an Ask picked in the
 Mode menu from 12.1.1 on is kept).
+Kiro CLI runs Native too (`kiro-cli acp`): the model picker shows Kiro's own models and
+efforts, its Agent button picks the Kiro agent the chat runs (Default, Spec, Plan and the
+ones in `~/.kiro/agents`), Full permissions turns on Kiro's autopilot, and a
+`--agent <name>` in the Kiro command starts the chat on that Kiro agent. fx (0.0.13 or
+newer) runs only Native (`fx acp`): its tab in the model picker has one row per backend,
+which opens that backend's models beside the picker, and its Mode menu offers Auto and
+Full permissions only (new fx chats start in Auto), because fx's Ask can stall when a
+sub-agent needs an answer; in Auto, fx still asks you about anything it refuses on its
+own.
+Any other agent that speaks ACP runs as a Native agent: in Settings > Agents > Add custom
+agent, set Works like to Any ACP agent, give it a name and the command that starts it in
+ACP mode (for example `my-agent acp`), and press Check to see that it answers. It shows
+the robot as its logo. From a terminal, `ghostex acp-agents add --name "My Agent"
+--command "my-agent acp"` saves one as `acp-my-agent`,
+`ghostex create-agent acp-my-agent --project-id <id>` starts a chat with it,
+`ghostex acp-agents list` shows the saved ones and `ghostex acp-agents remove my-agent`
+deletes one. These chats run only Native (no Terminal-based switch), and the command never
+leaves this computer.
 
 Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
 agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a

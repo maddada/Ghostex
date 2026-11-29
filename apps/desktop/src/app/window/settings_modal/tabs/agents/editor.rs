@@ -2,11 +2,16 @@
 //! with each agent's logo; "Nothing (plain command)" is a plain custom command), Name, Command,
 //! Permission mode, Cancel and Add agent. Picking a built-in fills the name and command while
 //! they are empty or still the previous choice's. Existing agents are edited in their own row.
+//!
+//! CDXC:AgentProviders 2026-11-29 DECISION:
+//! User (mockup Q5527 to Q5529): your own ACP agent is "Works like: Any ACP agent" in this form, its one extra is the Check button, and an ACP agent without a logo shows the robot. It runs in Chat View with the chat's own Mode menu, so the form hides Permission mode for it.
+//! SEE-ALSO: server/src/acp/command_check.rs (Check), server/src/acp/local_command.rs (launch).
 use super::super::super::fields::{
     ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, RowSpec, SELECT_WIDTH, card_inset, setting_row,
     settings_button, settings_select_described, settings_text_input, settings_textarea,
 };
 use super::super::super::palette::SettingsPalette;
+use super::super::super::store::store_machine_gxserver_rpc;
 use super::AgentsTab;
 use super::model::{
     AgentButton, auto_permission_family, default_agent_by_icon, default_agents,
@@ -23,6 +28,20 @@ use serde_json::json;
 
 const NAME_ID: &str = "agent-editor-name";
 const COMMAND_ID: &str = "agent-editor-command";
+/// "Works like: Any ACP agent".
+const ACP_ICON: &str = "acp";
+const CHECK_ENDPOINT: &str = "/api/checkAcpCommand";
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The Check button's state for an "Any ACP agent".
+#[derive(Clone, Default)]
+pub(super) enum AcpCheck {
+    #[default]
+    Idle,
+    Running(u64),
+    /// `(worked, what it said)`, for the command it checked.
+    Done(bool, String, String),
+}
 
 /// The draft the editor edits (`AgentConfigDraft`) and its inputs.
 pub(super) struct AgentEditor {
@@ -31,6 +50,8 @@ pub(super) struct AgentEditor {
     icon: String,
     accept_all_mode: String,
     name: Entity<InputState>,
+    acp_check: AcpCheck,
+    acp_check_seq: u64,
 }
 
 impl AgentsTab {
@@ -107,6 +128,8 @@ impl AgentsTab {
             icon,
             accept_all_mode: mode,
             name: name_input,
+            acp_check: AcpCheck::Idle,
+            acp_check_seq: 0,
         });
         self.close_dropdowns();
     }
@@ -177,6 +200,9 @@ impl AgentsTab {
         let next_default =
             default_agent_by_icon(Some(next.as_str()).filter(|icon| *icon != "custom"));
         editor.icon = next;
+        if editor.icon == ACP_ICON {
+            editor.accept_all_mode = "inherit".to_string();
+        }
         if editor.accept_all_mode == "auto" {
             let icon_for_check = (editor.icon != "custom").then_some(editor.icon.as_str());
             let resolved_id = editor
@@ -207,6 +233,56 @@ impl AgentsTab {
             let value = next_default.command.clone();
             input.update(cx, |input, cx| input.set_value(value, window, cx));
         }
+        cx.notify();
+    }
+
+    /// Check: runs the typed command once on the machine the page shows and keeps its answer.
+    fn check_acp_command(&mut self, cx: &mut Context<Self>) {
+        let command = self.editor_command(cx).trim().to_string();
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        if command.is_empty() {
+            return;
+        }
+        editor.acp_check_seq += 1;
+        let seq = editor.acp_check_seq;
+        editor.acp_check = AcpCheck::Running(seq);
+        let weak = cx.entity().downgrade();
+        let store = self.store.clone();
+        let machine = self.shown_machine.clone();
+        let checked = command.clone();
+        store_machine_gxserver_rpc(
+            &store,
+            machine.as_deref(),
+            CHECK_ENDPOINT,
+            json!({ "command": command }),
+            CHECK_TIMEOUT,
+            move |result, cx| {
+                let _ = weak.update(cx, |page, cx| {
+                    let Some(editor) = page.editor.as_mut() else {
+                        return;
+                    };
+                    if !matches!(editor.acp_check, AcpCheck::Running(running) if running == seq) {
+                        return;
+                    }
+                    let (ok, message) = match result {
+                        Ok(value) => (
+                            value.get("ok").and_then(serde_json::Value::as_bool) == Some(true),
+                            value
+                                .get("message")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("It didn't answer.")
+                                .to_string(),
+                        ),
+                        Err(error) => (false, error),
+                    };
+                    editor.acp_check = AcpCheck::Done(ok, message, checked);
+                    cx.notify();
+                });
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -243,14 +319,17 @@ impl AgentsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some((agent_id, icon, mode, name_input)) = self.editor.as_ref().map(|editor| {
-            (
-                editor.agent_id.clone(),
-                editor.icon.clone(),
-                editor.accept_all_mode.clone(),
-                editor.name.clone(),
-            )
-        }) else {
+        let Some((agent_id, icon, mode, name_input, acp_check)) =
+            self.editor.as_ref().map(|editor| {
+                (
+                    editor.agent_id.clone(),
+                    editor.icon.clone(),
+                    editor.accept_all_mode.clone(),
+                    editor.name.clone(),
+                    editor.acp_check.clone(),
+                )
+            })
+        else {
             return Vec::new();
         };
         let mut rows = Vec::new();
@@ -259,6 +338,12 @@ impl AgentsTab {
             label: "Nothing (plain command)".to_string(),
             icon: Some("custom".to_string()),
         }];
+        type_options.push(DropdownOption {
+            value: ACP_ICON.to_string(),
+            label: "Any ACP agent".to_string(),
+            icon: Some(ACP_ICON.to_string()),
+        });
+        let is_acp = icon == ACP_ICON;
         type_options.extend(default_agents().iter().map(|agent| DropdownOption {
             value: agent.icon.clone(),
             label: agent.name.clone(),
@@ -281,9 +366,11 @@ impl AgentsTab {
         rows.push(setting_row(
             p,
             "agent-editor-type-row",
-            RowSpec::new("Works like").description(
-                "Its logo, chat view, resume hook and permission handling. Picking a built-in agent that is off turns that agent back on instead.",
-            ),
+            RowSpec::new("Works like").description(if is_acp {
+                "Any agent that speaks ACP. It runs in Chat View; its models and modes come from the agent itself."
+            } else {
+                "Its logo, chat view, resume hook and permission handling. Picking a built-in agent that is off turns that agent back on instead."
+            }),
             None,
             type_select,
             cx,
@@ -307,14 +394,26 @@ impl AgentsTab {
             .get(COMMAND_ID)
             .map(|state| state.input.clone());
         if let Some(command_state) = &command_state {
+            let command_spec = if is_acp {
+                RowSpec::new("Command")
+                    .description("How you start it in ACP mode, for example my-agent acp.")
+                    .wide()
+            } else {
+                RowSpec::new("Command").wide()
+            };
             rows.push(setting_row(
                 p,
                 "agent-editor-command-row",
-                RowSpec::new("Command").wide(),
+                command_spec,
                 None,
                 settings_textarea(p, command_state, 64.0, false, false, window, cx),
                 cx,
             ));
+        }
+        if is_acp {
+            rows.push(self.render_acp_check(p, &acp_check, cx));
+            rows.extend(self.render_editor_buttons(p, &name_input, true, cx));
+            return rows;
         }
         let icon_for_check = (icon != "custom").then_some(icon.as_str());
         let resolved_agent_id = agent_id
@@ -352,6 +451,68 @@ impl AgentsTab {
             mode_select,
             cx,
         ));
+        rows.extend(self.render_editor_buttons(p, &name_input, false, cx));
+        rows
+    }
+
+    /// The Check row: the button, then what the agent answered (or why it didn't).
+    fn render_acp_check(
+        &mut self,
+        p: &SettingsPalette,
+        check: &AcpCheck,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let command = self.editor_command(cx).trim().to_string();
+        let running = matches!(check, AcpCheck::Running(_));
+        let (description, ok): (String, Option<bool>) = match check {
+            AcpCheck::Done(ok, message, checked) if *checked == command => {
+                (message.clone(), Some(*ok))
+            }
+            AcpCheck::Running(_) => ("Starting it and asking what it can do...".to_string(), None),
+            _ => (
+                "Starts the command once and asks it what it can do, then ends it.".to_string(),
+                None,
+            ),
+        };
+        let mut text = div().text_size(px(12.5)).child(description);
+        text = match ok {
+            Some(true) => text.text_color(p.foreground),
+            Some(false) => text.text_color(p.destructive),
+            None => text.text_color(p.muted),
+        };
+        card_inset(
+            h_flex()
+                .w_full()
+                .gap(px(12.0))
+                .items_center()
+                .child(settings_button(
+                    p,
+                    "agent-editor-acp-check",
+                    if running { "Checking..." } else { "Check" },
+                    None,
+                    ButtonVariant::Outline,
+                    running || command.is_empty(),
+                    Some(if running {
+                        "Checking the command.".into()
+                    } else {
+                        "Enter the command first.".into()
+                    }),
+                    |page: &mut Self, _window, cx| page.check_acp_command(cx),
+                    cx,
+                ))
+                .child(div().flex_1().min_w_0().child(text)),
+        )
+    }
+
+    /// Cancel and Add agent.
+    fn render_editor_buttons(
+        &mut self,
+        p: &SettingsPalette,
+        name_input: &Entity<InputState>,
+        _acp: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
         let name_empty = name_input.read(cx).value().trim().is_empty();
         let command_empty = self.editor_command(cx).trim().is_empty();
         let save_reason = if name_empty && command_empty {

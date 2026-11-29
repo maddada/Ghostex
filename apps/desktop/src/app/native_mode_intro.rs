@@ -23,13 +23,14 @@ use crate::app::window::{
 };
 
 const SETTINGS_INTRO_KEY: &str = "nativeModeIntro";
-const NATIVE_FAMILIES: [&str; 9] = [
+const NATIVE_FAMILIES: [&str; 10] = [
     "antigravity",
     "claude",
     "codex",
     "cursor",
     "grok",
     "hermes",
+    "kiro",
     "omp",
     "opencode",
     "pi",

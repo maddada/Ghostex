@@ -20,6 +20,8 @@ pub enum ModelPickerProvider {
     Omp,
     Empryo,
     Dsh,
+    Kiro,
+    Fx,
 }
 
 impl ModelPickerProvider {
@@ -37,6 +39,8 @@ impl ModelPickerProvider {
             Self::Omp => "omp",
             Self::Empryo => "empryo",
             Self::Dsh => "dsh",
+            Self::Kiro => "kiro",
+            Self::Fx => "fx",
         }
     }
 
@@ -54,6 +58,8 @@ impl ModelPickerProvider {
             "omp" => Some(Self::Omp),
             "empryo" => Some(Self::Empryo),
             "dsh" => Some(Self::Dsh),
+            "kiro" => Some(Self::Kiro),
+            "fx" => Some(Self::Fx),
             _ => None,
         }
     }
@@ -138,9 +144,11 @@ pub const MODEL_PICKER_SESSION_SCOPE_ONLY_REASON: &str = "Every pick applies to 
 /// Why an agent's picker has one scope, for every agent without the session-only choice.
 pub fn model_picker_scope_reason(provider: ModelPickerProvider) -> &'static str {
     match provider {
-        ModelPickerProvider::Hermes | ModelPickerProvider::Pi | ModelPickerProvider::Omp => {
-            MODEL_PICKER_SESSION_SCOPE_ONLY_REASON
-        }
+        ModelPickerProvider::Hermes
+        | ModelPickerProvider::Pi
+        | ModelPickerProvider::Omp
+        | ModelPickerProvider::Kiro
+        | ModelPickerProvider::Fx => MODEL_PICKER_SESSION_SCOPE_ONLY_REASON,
         _ => MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON,
     }
 }
@@ -159,6 +167,8 @@ pub fn model_picker_provider(icon: Option<&str>) -> Option<ModelPickerProvider> 
         "omp" => Some(ModelPickerProvider::Omp),
         "empryo" => Some(ModelPickerProvider::Empryo),
         "dsh" => Some(ModelPickerProvider::Dsh),
+        "kiro" => Some(ModelPickerProvider::Kiro),
+        "fx" => Some(ModelPickerProvider::Fx),
         _ => None,
     }
 }

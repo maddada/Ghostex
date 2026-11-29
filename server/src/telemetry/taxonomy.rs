@@ -50,6 +50,7 @@ pub const KNOWN_AGENT_IDS: &[&str] = &[
     "hermes-agent",
     "kimi",
     "kiro",
+    "fx",
     "omp",
     "openclaude",
     "opencode",

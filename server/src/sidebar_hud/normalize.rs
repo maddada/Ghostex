@@ -490,7 +490,8 @@ pub(super) fn is_default_sidebar_command_id(command_id: &str) -> bool {
 }
 
 pub(super) fn strict_sidebar_agent_icon(candidate: &str) -> Option<&str> {
-    if candidate == "browser" {
+    // "acp": a custom agent that works like "Any ACP agent" (the robot; acp/local_command.rs).
+    if candidate == "browser" || candidate == "acp" {
         return Some(candidate);
     }
     DEFAULT_SIDEBAR_AGENTS

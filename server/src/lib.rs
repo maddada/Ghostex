@@ -187,6 +187,7 @@ pub mod session_chat_cursor_decision;
 pub mod session_chat_cursor_login;
 pub mod session_chat_cursor_mirror;
 pub mod session_chat_cursor_status;
+pub mod session_chat_decode_acp;
 pub mod session_chat_decode_antigravity;
 pub mod session_chat_decode_claude;
 pub mod session_chat_decode_codex;

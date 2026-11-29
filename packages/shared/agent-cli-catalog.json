@@ -229,6 +229,11 @@
     "npmPackage": "@qoder-ai/qodercli"
   },
   {
+    "agentId": "fx",
+    "binary": "fx",
+    "docsUrl": "https://github.com/vercel-labs/fx"
+  },
+  {
     "agentId": "kiro",
     "binary": "kiro-cli",
     "docsUrl": "https://kiro.dev/downloads/",

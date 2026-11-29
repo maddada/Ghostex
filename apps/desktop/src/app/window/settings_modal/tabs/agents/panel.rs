@@ -316,6 +316,12 @@ impl AgentsTab {
                         icon: Some("custom".to_string()),
                     });
                 }
+                // "Any ACP agent" (CDXC:AgentProviders 2026-11-29 in editor.rs).
+                options.push(DropdownOption {
+                    value: "acp".to_string(),
+                    label: "Any ACP agent".to_string(),
+                    icon: Some("acp".to_string()),
+                });
                 options.extend(default_agents().iter().map(|default| DropdownOption {
                     value: default.icon.clone(),
                     label: default.name.clone(),
@@ -380,6 +386,7 @@ impl AgentsTab {
                 command_input,
                 cx,
             )));
+            let acp_agent = agent.icon.as_deref() == Some("acp");
             let accept_supported = supports_accept_all(&agent.agent_id, agent.icon.as_deref());
             let mode = agent
                 .accept_all_mode
@@ -401,16 +408,20 @@ impl AgentsTab {
                 window,
                 cx,
             );
-            children.push(panel_child(setting_row(
-                p,
-                SharedString::from(format!("agent-permission-row-{agent_id}")),
-                RowSpec::new("Permission mode")
-                    .description("How the agent handles approvals when Ghostex starts it."),
-                None,
-                mode_select,
-                cx,
-            )));
-            if supports_chat_view(&agent.agent_id, agent.icon.as_deref()) {
+            // An ACP agent takes the chat's own Mode menu instead.
+            if !acp_agent {
+                children.push(panel_child(setting_row(
+                    p,
+                    SharedString::from(format!("agent-permission-row-{agent_id}")),
+                    RowSpec::new("Permission mode")
+                        .description("How the agent handles approvals when Ghostex starts it."),
+                    None,
+                    mode_select,
+                    cx,
+                )));
+            }
+            // An ACP agent runs only in Chat View, so it has no choice to make here.
+            if !acp_agent && supports_chat_view(&agent.agent_id, agent.icon.as_deref()) {
                 let (global, overrides) = {
                     let store = self.store.read(cx);
                     (

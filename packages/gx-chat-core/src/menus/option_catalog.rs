@@ -427,11 +427,15 @@ impl SessionOptionCatalog {
             CatalogOptions::PiFamily { agent, catalog } => {
                 // A model without reasoning has no level to pick.
                 let efforts = agent.efforts_for_model(model_value);
-                if efforts.is_empty() {
+                let mut options = if efforts.is_empty() {
                     Vec::new()
                 } else {
                     vec![reasoning_effort_picker(catalog, &efforts)]
+                };
+                if let Some(agent_picker) = kiro_agent_picker(agent) {
+                    options.push(agent_picker);
                 }
+                options
             }
             CatalogOptions::Fixed(descriptors) => descriptors.clone(),
         }
@@ -993,6 +997,18 @@ pub fn acp_approval_mode() -> OptionDescriptor {
     descriptor
 }
 
+/// CDXC:AgentProviders 2026-11-29 DECISION:
+/// User (Q5533, "hide Ask"): fx does not pass its own helpers' questions on, so in Ask a helper can wait for an answer nobody sees. A Native fx chat starts on Auto (server/src/acp/family_options.rs `keep_default_level`) and its Mode menu offers only Auto and Full permissions.
+pub fn acp_approval_mode_for(agent: Option<&str>) -> OptionDescriptor {
+    let mut descriptor = acp_approval_mode();
+    if agent == Some("fx") {
+        if let Some(choices) = descriptor.choices.as_mut() {
+            choices.retain(|choice| matches!(choice.value.as_str(), "auto" | "full-access"));
+        }
+    }
+    descriptor
+}
+
 /// Shift+Tab cycles agy's mode in this order (Antigravity CLI 1.4.0) and the footer names the
 /// current one, which gxserver reports with these values (`match_antigravity_statusline` in
 /// `server/src/session_chat_options/agent_matchers.rs`). A pick is queued to gxserver, which presses
@@ -1196,6 +1212,37 @@ fn build_pi_family_catalog(
     }
 }
 
+/// CDXC:AgentProviders 2026-11-29 DECISION:
+/// User (Q5530): Kiro's own agents (Default, Spec, Plan and the ones in `~/.kiro/agents`) are picked per chat with "the picker button in the model picker", next to Effort, opening a side list like Effort does. The Native Kiro host lists them (`agentChoices`), and a pick is a queued `agent` option the host writes as Kiro's `mode` config option.
+/// SEE-ALSO: server/src/acp/family_options.rs `model_catalog_json`, server/src/session_chat_codex_picker.rs (the `agent` option), menus/option_dispatch.rs `queue_session_chat_option`.
+fn kiro_agent_picker(agent: &CatalogAgent) -> Option<OptionDescriptor> {
+    if agent.agent_choices.is_empty() {
+        return None;
+    }
+    let mut picker = OptionDescriptor::new(
+        KIRO_AGENT_OPTION_ID,
+        "Agent",
+        OptionCategory::ModelConfig,
+        OptionDispatch::ModelPicker,
+    );
+    picker.choices = Some(
+        agent
+            .agent_choices
+            .iter()
+            .map(|(value, label)| OptionChoice {
+                value: value.clone(),
+                label: label.clone(),
+                ..Default::default()
+            })
+            .collect(),
+    );
+    picker.default_value = agent.current_agent.clone();
+    Some(picker)
+}
+
+/// The option id of Kiro's Agent button.
+pub const KIRO_AGENT_OPTION_ID: &str = "kiroAgent";
+
 /// Until gxserver has read the CLI's lineup, Pi's, OMP's and Empryo's pills mirror the model and
 /// level their statusline reports and hand the change to the terminal.
 fn cli_lineup_handoff_catalog(icon: &str) -> SessionOptionCatalog {
@@ -1263,6 +1310,18 @@ pub fn session_option_catalog(
                 Some(agent) => build_pi_family_catalog(catalog, agent, "dsh"),
                 None => cli_lineup_handoff_catalog("dsh"),
             });
+        }
+        // Native Kiro, fx and saved local ACP commands publish their live lineup with the
+        // session (server/src/acp/family_options.rs `model_catalog_json`); fx's models come
+        // grouped by backend. No lineup yet means no menu yet.
+        id if matches!(id, "kiro" | "kiro-cli" | "fx")
+            || ghostex_gx_protocol::session_chat_agents::is_local_acp_agent_label(id) =>
+        {
+            let key = if id == "kiro-cli" { "kiro" } else { id };
+            return catalog
+                .agents
+                .get(key)
+                .map(|agent| build_pi_family_catalog(catalog, agent, key));
         }
         _ => return None,
     };

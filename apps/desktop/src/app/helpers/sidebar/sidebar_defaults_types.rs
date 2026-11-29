@@ -250,6 +250,11 @@ pub(crate) const GPUI_DEFAULT_SIDEBAR_AGENTS: &[GpuiDefaultSidebarAgent] = &[
         name: "Kiro CLI",
     },
     GpuiDefaultSidebarAgent {
+        agent_id: "fx",
+        icon: "fx",
+        name: "fx",
+    },
+    GpuiDefaultSidebarAgent {
         agent_id: "omp",
         icon: "omp",
         name: "OMP",

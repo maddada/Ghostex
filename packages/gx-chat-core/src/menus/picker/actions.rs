@@ -54,6 +54,7 @@ fn model_menu_view(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         Some(Value::Null) => {
             state.pickers.model_menu_view.tab = None;
             state.pickers.model_menu_view.legacy_open = false;
+            state.pickers.model_menu_view.side_list_open = None;
             effects.push(Effect::ReadStorage {
                 key: model_favorites_key(),
             });
@@ -62,6 +63,7 @@ fn model_menu_view(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
             let tab = Some(ModelMenuTabId::from_wire(tab));
             if state.pickers.model_menu_view.tab != tab {
                 state.pickers.model_menu_view.legacy_open = false;
+                state.pickers.model_menu_view.side_list_open = None;
             }
             state.pickers.model_menu_view.tab = tab;
         }
@@ -106,6 +108,18 @@ fn model_menu_pick_action(
     let Some(key) = action.param("key").and_then(Value::as_str) else {
         return Vec::new();
     };
+    // A backend's row lists its models under it, for a client that has no side list.
+    if let Some(id) =
+        key.strip_prefix(crate::menus::picker::model_menu::MODEL_MENU_SIDE_LIST_PREFIX)
+    {
+        let view = &mut state.pickers.model_menu_view;
+        view.side_list_open = if view.side_list_open.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_string())
+        };
+        return Vec::new();
+    }
     let rows = state.pickers.model_menu_rows(&menu);
     let Some(row) = rows.into_iter().find(|row| row.key == key) else {
         return Vec::new();
@@ -241,7 +255,10 @@ fn model_menu_trait(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         .param("id")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let descriptor_id = if id == "context" {
+    // A model picked from a backend's side list.
+    let descriptor_id = if id == "context"
+        || id.starts_with(crate::menus::picker::model_menu::MODEL_MENU_SIDE_LIST_PREFIX)
+    {
         json!(menu.model_id)
     } else {
         json!(id)

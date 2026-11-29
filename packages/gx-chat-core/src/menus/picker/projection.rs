@@ -11,9 +11,10 @@ use crate::menus::catalog::AgentModelCatalog;
 use crate::menus::option_catalog::{session_option_catalog, SessionOptionCatalog};
 use crate::menus::picker::model_menu::{
     model_menu_empty_text, model_menu_entries, model_menu_legacy_count, model_menu_opening_tab,
-    model_menu_pick_value, model_menu_rows, model_menu_search_enabled, model_menu_tabs,
-    ModelMenuCatalogs, ModelMenuCurrent, ModelMenuEffort, ModelMenuEntries, ModelMenuRow,
-    ModelMenuTabId, ModelMenuView, MODEL_MENU_FAVORITES_TAB, MODEL_MENU_SEARCH_PLACEHOLDER,
+    model_menu_pick_value, model_menu_rows_with_side_list, model_menu_search_enabled,
+    model_menu_tabs, ModelMenuCatalogs, ModelMenuCurrent, ModelMenuEffort, ModelMenuEntries,
+    ModelMenuRow, ModelMenuTabId, ModelMenuView, MODEL_MENU_FAVORITES_TAB,
+    MODEL_MENU_SEARCH_PLACEHOLDER,
 };
 use crate::menus::picker::model_picker::{
     model_picker_scope_reason, model_picker_supports_session_scope, ModelPickerProvider,
@@ -287,18 +288,25 @@ pub fn model_menu_projection(
         model: context.model_value.clone(),
     };
     let mut provider_catalogs = std::collections::BTreeMap::new();
-    let rows: Vec<ModelMenuRow> =
-        model_menu_rows(&entries, tab, query, favorites, &current, view.legacy_open)
-            .into_iter()
-            .map(|mut row| {
-                (row.efforts, row.effort) =
-                    model_menu_row_efforts(&row, context, catalog, &mut provider_catalogs);
-                if context.coordinator {
-                    mark_degraded(&mut row);
-                }
-                row
-            })
-            .collect();
+    let rows: Vec<ModelMenuRow> = model_menu_rows_with_side_list(
+        &entries,
+        tab,
+        query,
+        favorites,
+        &current,
+        view.legacy_open,
+        view.side_list_open.as_deref(),
+    )
+    .into_iter()
+    .map(|mut row| {
+        (row.efforts, row.effort) =
+            model_menu_row_efforts(&row, context, catalog, &mut provider_catalogs);
+        if context.coordinator {
+            mark_degraded(&mut row);
+        }
+        row
+    })
+    .collect();
     let session_scope = context
         .provider
         .is_some_and(model_picker_supports_session_scope);
@@ -376,7 +384,7 @@ pub fn model_menu_visible_rows(
     let tab = view
         .tab
         .unwrap_or_else(|| model_menu_opening_tab(&entries, context.provider));
-    model_menu_rows(
+    model_menu_rows_with_side_list(
         &entries,
         tab,
         search_query(&entries, tab, view, favorites),
@@ -388,5 +396,6 @@ pub fn model_menu_visible_rows(
             model: context.model_value.clone(),
         },
         view.legacy_open,
+        view.side_list_open.as_deref(),
     )
 }
