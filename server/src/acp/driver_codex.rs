@@ -854,12 +854,46 @@ struct CodexSpawnConfig {
     record_target: Option<super::child_lifetime::ChildRecordTarget>,
     /// The paths Ghostex's deny profiles hide in this session (empty without a deny profile).
     deny_paths: Vec<String>,
+    /// Ghostex's permission profiles for this session: plain name and inline TOML body. Empty
+    /// without a deny profile.
+    profile_defs: Vec<(&'static str, String)>,
+    /// The profile the app-server starts on (Codex refuses to start with profiles and no default).
+    launch_profile: Option<&'static str>,
+}
+
+impl CodexSpawnConfig {
+    /// The `-c` flags that define Ghostex's profiles for one start of the app-server, under the
+    /// names `keep_default::profile_name` gives them for `suffix`.
+    fn profile_flags(&self, suffix: &str) -> Vec<String> {
+        let mut flags = Vec::new();
+        for (name, body) in &self.profile_defs {
+            flags.push("-c".to_string());
+            flags.push(format!(
+                "permissions.{}={body}",
+                keep_default::profile_name(name, suffix)
+            ));
+        }
+        if let Some(name) = self
+            .launch_profile
+            .filter(|_| !self.profile_defs.is_empty())
+        {
+            flags.push("-c".to_string());
+            flags.push(format!(
+                "default_permissions=\"{}\"",
+                keep_default::profile_name(name, suffix)
+            ));
+        }
+        flags
+    }
 }
 
 /// Ask Codex for the config it would use in `cwd` and for the managed limits on this computer,
 /// and read the sandbox out of them. A failed read of either is read-only: the chat still starts,
 /// on the tightest profile, and the user can raise it.
-fn read_codex_own_sandbox(transport: &CodexTransport, cwd: &str) -> keep_default::CodexOwnSandbox {
+fn read_codex_own_sandbox(
+    transport: &CodexTransport,
+    cwd: &str,
+) -> (keep_default::CodexOwnSandbox, Option<String>) {
     let read = transport
         .call(
             "config/read",
@@ -872,14 +906,15 @@ fn read_codex_own_sandbox(transport: &CodexTransport, cwd: &str) -> keep_default
                 .map(|requirements| (config, requirements))
         });
     match read {
-        Ok((config, requirements)) => {
-            keep_default::codex_own_sandbox(&config, &requirements, std::path::Path::new(cwd))
-        }
+        Ok((config, requirements)) => (
+            keep_default::codex_own_sandbox(&config, &requirements, std::path::Path::new(cwd)),
+            None,
+        ),
         Err(err) => {
             eprintln!(
                 "[Codex Native] Could not read Codex's config for this folder ({err}); starting read-only."
             );
-            keep_default::CodexOwnSandbox::ReadOnly
+            (keep_default::CodexOwnSandbox::ReadOnly, Some(err))
         }
     }
 }
@@ -1041,10 +1076,13 @@ fn spawn_and_init_codex(
     process_gen: &Arc<AtomicU64>,
     my_gen: u64,
 ) -> Result<CodexProcess, String> {
+    // Ghostex's profiles get new names for every start of the app-server (driver_codex_keep_default.rs).
+    let profile_suffix = keep_default::fresh_profile_suffix();
     let mut child = super::child_lifetime::end_with_host(&mut Command::new(&cfg.prog))
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
         .envs(cfg.acp_envs.iter().cloned())
         .args(&cfg.argv)
+        .args(cfg.profile_flags(&profile_suffix))
         .current_dir(&cfg.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1253,18 +1291,31 @@ fn spawn_and_init_codex(
     // sandbox Codex's own config asks for in this folder (driver_codex_keep_default.rs).
     let keep_sandbox = (keep_cli_default && deny_mode != CodexDenyMode::None)
         .then(|| read_codex_own_sandbox(&transport, &cfg.cwd));
+    // A read that failed started the chat read-only: the chat says so (driver_codex_notices.rs).
+    state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .notices
+        .set_sandbox_unreadable(
+            keep_sandbox.as_ref().and_then(|(_, failed)| failed.clone()),
+            &now_iso_rfc3339(),
+        );
+    let keep_sandbox = keep_sandbox.map(|(sandbox, _)| sandbox);
     let (effective_profile, thread_config) = match keep_sandbox.as_ref() {
         Some(sandbox) => {
             let (name, config) = keep_default::keep_default_thread_config(
                 sandbox,
                 deny_mode == CodexDenyMode::GbotApi,
                 &cfg.deny_paths,
+                &profile_suffix,
             );
             (Some(name), Some(config))
         }
         None => (
             profile,
-            profile.map(|prof| json!({ "default_permissions": prof })),
+            profile.map(|prof| {
+                json!({ "default_permissions": keep_default::profile_name(prof, &profile_suffix) })
+            }),
         ),
     };
     let (init_approval, init_reviewer, _) = codex_turn_policies(approval_level, read_only, &roots);
@@ -1443,7 +1494,7 @@ fn spawn_and_init_codex(
     // that changed the sandbox Codex asks for, the app-server starts again on the matching profile
     // before the next turn runs (`pending_profile_reload`), so no turn runs on the earlier one.
     if let Some(before) = keep_sandbox.as_ref() {
-        if &read_codex_own_sandbox(&transport, &cfg.cwd) != before {
+        if &read_codex_own_sandbox(&transport, &cfg.cwd).0 != before {
             state
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -2871,6 +2922,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         parsed.approval_level.unwrap_or(AcpApprovalLevel::Ask)
     };
     let mut session_deny_paths: Vec<String> = Vec::new();
+    // Ghostex's permission profiles for this session, by their plain names; each start of the
+    // app-server gives them names of its own (`CodexSpawnConfig::profile_defs`).
+    let mut profile_defs: Vec<(&'static str, String)> = Vec::new();
     let (deny_mode, init_profile) = if let Some((is_api, deny_paths)) =
         crate::agents::codex_deny_paths_for_session(
             Some(&cwd),
@@ -2893,15 +2947,19 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 ));
             }
             ws_entries.extend(denies.iter().cloned());
-            argv.push("-c".to_string());
-            argv.push(format!(
-                "permissions.ghostex-api-ro={{filesystem={{{}}}, network={{enabled=false}}}}",
-                ro_entries.join(", ")
+            profile_defs.push((
+                "ghostex-api-ro",
+                format!(
+                    "{{filesystem={{{}}}, network={{enabled=false}}}}",
+                    ro_entries.join(", ")
+                ),
             ));
-            argv.push("-c".to_string());
-            argv.push(format!(
-                "permissions.ghostex-api-ws={{filesystem={{{}}}, network={{enabled=true}}}}",
-                ws_entries.join(", ")
+            profile_defs.push((
+                "ghostex-api-ws",
+                format!(
+                    "{{filesystem={{{}}}, network={{enabled=true}}}}",
+                    ws_entries.join(", ")
+                ),
             ));
             CodexDenyMode::GbotApi
         } else {
@@ -2912,19 +2970,23 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 &deny_paths,
                 cfg!(target_os = "linux"),
             );
-            argv.push("-c".to_string());
-            argv.push(format!(
-                "permissions.ghostex-ro={{filesystem={{{}}}, network={{enabled=false}}}}",
-                ro_entries.join(", ")
+            profile_defs.push((
+                "ghostex-ro",
+                format!(
+                    "{{filesystem={{{}}}, network={{enabled=false}}}}",
+                    ro_entries.join(", ")
+                ),
             ));
-            argv.push("-c".to_string());
-            argv.push(format!(
-                "permissions.ghostex-ws={{extends=\":workspace\", filesystem={{{}}}, network={{enabled=false}}}}",
-                denies.join(", ")
+            profile_defs.push((
+                "ghostex-ws",
+                format!(
+                    "{{extends=\":workspace\", filesystem={{{}}}, network={{enabled=false}}}}",
+                    denies.join(", ")
+                ),
             ));
-            argv.push("-c".to_string());
-            argv.push(format!(
-                "permissions.ghostex-full={{filesystem={{{full_fs}}}, network={{enabled=true}}}}"
+            profile_defs.push((
+                "ghostex-full",
+                format!("{{filesystem={{{full_fs}}}, network={{enabled=true}}}}"),
             ));
             CodexDenyMode::HomeOrGbot
         };
@@ -2935,12 +2997,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         // defines `[permissions]` profiles but does not set `default_permissions`" when the
         // profiles above come without one, before any request can name the profile. The same
         // failure on macOS (checked with 0.172.0); a project folder has no profiles, so it
-        // started. The starting profile is now the launch default too; `thread/start`,
-        // `thread/resume` and each turn still pick the profile they need.
-        if let Some(prof) = prof {
-            argv.push("-c".to_string());
-            argv.push(format!("default_permissions=\"{prof}\""));
-        }
+        // started. The starting profile is now the launch default too (`profile_flags` adds it
+        // with the profiles); `thread/start`, `thread/resume` and each turn still pick the
+        // profile they need.
         (mode, prof)
     } else {
         (CodexDenyMode::None, None)
@@ -2957,6 +3016,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         spool_session_id,
         record_target: record_target.clone(),
         deny_paths: session_deny_paths,
+        profile_defs,
+        launch_profile: init_profile,
     };
 
     let file_instructions = parsed

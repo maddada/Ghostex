@@ -25,6 +25,8 @@ pub(super) struct CodexNotices {
     hook_stop: Option<(String, String)>,
     denials: Vec<(String, String)>,
     denials_at: Option<String>,
+    /// Why Codex could not report its sandbox settings, and when (`set_sandbox_unreadable`).
+    sandbox_unreadable: Option<(String, String)>,
 }
 
 impl CodexNotices {
@@ -139,6 +141,19 @@ impl CodexNotices {
         }
     }
 
+    /// A Keep default chat's read of Codex's config or managed limits failed (`Some`, with Codex's
+    /// error), so the chat started read-only; `None` once a read works or a level was picked.
+    ///
+    /// CDXC:AgentSandbox 2026-11-30 WHY:
+    /// Security review of PR #877: a failed read starts the chat on the read-only profile, which is the safe side, but the only sign was a line in the host's terminal: the person saw a chat that could not write, with no reason. The card says what happened and where to change it (the Mode button). It keeps the time of the first failure, so dismissing it holds through restarts.
+    pub(super) fn set_sandbox_unreadable(&mut self, failed: Option<String>, now: &str) {
+        self.sandbox_unreadable = match (failed, self.sandbox_unreadable.take()) {
+            (Some(error), Some((_, since))) => Some((error, since)),
+            (Some(error), None) => Some((error, now.to_string())),
+            (None, _) => None,
+        };
+    }
+
     /// A new reply starts: the last one's hook reason and denials are no longer about it.
     pub(super) fn start_turn(&mut self) {
         self.hook_stop = None;
@@ -201,6 +216,15 @@ impl CodexNotices {
                 "title": "A hook stopped Codex",
                 "detail": detail,
                 "details": reason,
+                "detectedAt": at,
+            }));
+        }
+        if let Some((error, at)) = self.sandbox_unreadable.as_ref() {
+            notices.push(json!({
+                "severity": "warning",
+                "title": "Chat started read-only",
+                "detail": "Codex could not report its sandbox settings, so this chat can read files but not change them. Pick a level on the Mode button to change that.",
+                "details": error,
                 "detectedAt": at,
             }));
         }
