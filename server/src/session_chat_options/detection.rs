@@ -429,6 +429,15 @@ fn acp_terminal_notice(
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| acp_family_for_session(None, session));
+    // Antigravity ends a turn Google refused with "verify this account" like any other; its
+    // session database says so (session_chat_antigravity_turn_error.rs).
+    if crate::acp::canonical_native_family(&family) == Some("antigravity") {
+        if let Some(notice) =
+            session.and_then(crate::session_chat_antigravity_turn_error::verification_notice)
+        {
+            return Some(notice);
+        }
+    }
     let ignored = session
         .and_then(|s| s.get("runtimeSettings"))
         .and_then(Value::as_object)
@@ -1163,6 +1172,13 @@ pub fn detect_session_chat_terminal_state(
             detection.fleet = fleet;
             detection.fleet_observed = fleet_observed;
         }
+        // Antigravity's helpers are drawn as cards in the chat, which ride the workflow cards'
+        // side state (session_chat_antigravity_fleet.rs `read_antigravity_helper_cards`).
+        if family == "antigravity" {
+            detection.workflows = session_row
+                .as_ref()
+                .and_then(crate::session_chat_antigravity_fleet::read_antigravity_helper_cards);
+        }
         detection.composer.state =
             if child_exited || has_fatal_error || is_working || has_pending_permission {
                 crate::session_chat_composer::SessionChatComposerState::NotReady
@@ -1284,6 +1300,10 @@ pub fn detect_session_chat_terminal_state(
                 );
             }
             detection.notice = notice;
+            if family == "antigravity" {
+                detection.workflows =
+                    crate::session_chat_antigravity_fleet::read_antigravity_helper_cards(&session);
+            }
             if startup_failed {
                 detection.captured = true;
                 detection.composer.state =

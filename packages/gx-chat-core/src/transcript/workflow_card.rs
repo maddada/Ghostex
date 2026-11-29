@@ -24,15 +24,77 @@ pub const WORKFLOW_TOOL_NAME: &str = "Workflow";
 /// How many of the script's lines the collapsed code block shows.
 pub const WORKFLOW_SCRIPT_PREVIEW_LINES: usize = 6;
 
-/// The Workflow call a tool pair is, by its call id.
+/// What the id of an Antigravity call that started helpers begins with (gxserver's
+/// `helpers_card_id`, server/src/session_chat_antigravity_fleet.rs).
+pub const HELPERS_CARD_PREFIX: &str = "antigravity-helpers-";
+
+/// The Workflow call a tool pair is, by its call id. An Antigravity call that started helpers (a
+/// sub-agent or a swarm) is one too: its card is the same card, with helpers for agents.
+///
+/// CDXC:SessionChat 2026-11-29 DECISION:
+/// User, on the mockup page for the agent GUI picks (Q5521, option B): Antigravity's helpers show as a card in the chat where they were started, one row per helper that opens its work, and not in the Subagents pill ("One place only, so the same helpers never show twice"). The card says "Swarm started" or "Helper started" over the swarm's name or the helper's role, with "3 helpers · 2 running, 1 done" beside it.
+/// SEE-ALSO: `crate::extras::agent_fleet` (`helper_card_ids` keeps them out of the pill), `crate::extras::subagent` (the viewer's read-only line).
 pub fn workflow_call_id(pair: &ToolPair<'_>) -> Option<String> {
     match pair.call {
         Some(ChatBlock::ToolCall {
             name,
             call_id: Some(id),
             ..
-        }) if name == WORKFLOW_TOOL_NAME && !id.is_empty() => Some(id.clone()),
+        }) if (name == WORKFLOW_TOOL_NAME && !id.is_empty())
+            || id.starts_with(HELPERS_CARD_PREFIX) =>
+        {
+            Some(id.clone())
+        }
         _ => None,
+    }
+}
+
+/// Whether a run from gxserver is an Antigravity helpers card.
+fn is_helpers(run: &Value) -> bool {
+    str_of(run, "kind") == "helpers"
+}
+
+/// The ids of every helper a helpers card lists, which the Subagents pill then leaves out.
+pub fn helper_card_ids(workflows: Option<&Value>) -> Vec<&str> {
+    workflows
+        .and_then(|workflows| workflows.get("runs"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|run| is_helpers(run))
+        .filter_map(|run| run.get("agents").and_then(Value::as_array))
+        .flatten()
+        .map(|agent| str_of(agent, "id"))
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// A helpers card's summary line: "3 helpers · 2 running, 1 done".
+fn helpers_summary_label(agents: &[&Value]) -> String {
+    let count = |status: &str| {
+        agents
+            .iter()
+            .filter(|agent| str_of(agent, "status") == status)
+            .count()
+    };
+    let states: Vec<String> = [
+        ("running", "running"),
+        ("queued", "waiting"),
+        ("done", "done"),
+        ("stopped", "stopped"),
+        ("failed", "failed"),
+    ]
+    .into_iter()
+    .filter_map(|(status, label)| {
+        let n = count(status);
+        (n > 0).then(|| format!("{n} {label}"))
+    })
+    .collect();
+    let helpers = plural(agents.len(), "helper", "helpers");
+    if states.is_empty() {
+        helpers
+    } else {
+        format!("{helpers} \u{b7} {}", states.join(", "))
     }
 }
 
@@ -212,11 +274,27 @@ fn card(run: &Value, now: i64) -> (Value, bool) {
         .collect();
     let script = str_of(run, "script").trim_end().to_string();
     let script_lines = script.lines().count();
-    let heading = match status {
-        "running" => "Workflow started",
-        "completed" => "Workflow finished",
-        "failed" => "Workflow failed",
-        _ => "Workflow stopped",
+    let helpers = is_helpers(run);
+    let swarm = run.get("swarm").and_then(Value::as_bool) == Some(true);
+    let heading = match (helpers, swarm, status) {
+        (true, true, "running") => "Swarm started",
+        (true, true, _) => "Swarm finished",
+        (true, false, "running") if agents.len() == 1 => "Helper started",
+        (true, false, _) if agents.len() == 1 => "Helper finished",
+        (true, false, "running") => "Helpers started",
+        (true, false, _) => "Helpers finished",
+        (false, _, "running") => "Workflow started",
+        (false, _, "completed") => "Workflow finished",
+        (false, _, "failed") => "Workflow failed",
+        (false, _, _) => "Workflow stopped",
+    };
+    // A swarm is named for its workers ("@reviewers"); one nobody named is just "Swarm".
+    let name = match (helpers, swarm, str_of(run, "name")) {
+        (true, true, "") => "Swarm".to_string(),
+        (true, true, name) => format!("@{}", name.trim_start_matches('@')),
+        (true, false, "") if agents.len() == 1 => "Helper".to_string(),
+        (true, false, "") => "Helpers".to_string(),
+        (_, _, name) => name.to_string(),
     };
     let started = run.get("startedAt").and_then(Value::as_i64);
     let finished = run.get("finishedAt").and_then(Value::as_i64);
@@ -231,9 +309,11 @@ fn card(run: &Value, now: i64) -> (Value, bool) {
             "runId": str_of(run, "runId"),
             "status": status,
             "heading": heading,
-            "name": str_of(run, "name"),
+            "name": name,
             "description": str_of(run, "description"),
-            "summary": summary_label(&shown),
+            "summary": if helpers { helpers_summary_label(&shown) } else { summary_label(&shown) },
+            // An Antigravity helpers card, for a renderer that draws its tile differently.
+            "helpers": helpers,
             "durationLabel": duration,
             "phases": phases,
             "script": script,

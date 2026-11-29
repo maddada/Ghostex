@@ -223,17 +223,27 @@ fn antigravity_tool_call_blocks(record: &Map<String, Value>) -> Vec<SessionChatB
     let Some(Value::Array(tool_calls)) = record.get("toolCalls") else {
         return Vec::new();
     };
+    // The step's first call that starts helpers (a sub-agent or a swarm) is where the chat draws
+    // their card, so it carries the card's id (session_chat_antigravity_fleet.rs
+    // `helpers_card_id`). Its result has no id and still pairs with it, first in first out.
+    let mut helpers_card = record
+        .get("stepIndex")
+        .and_then(Value::as_u64)
+        .map(crate::session_chat_antigravity_fleet::helpers_card_id);
     tool_calls
         .iter()
         .filter_map(|tool_call| {
             let tool_call = tool_call.as_object()?;
             let name = extract_string(tool_call.get("name")).unwrap_or_else(|| "tool".to_string());
             let args = tool_call.get("args").cloned().unwrap_or(Value::Null);
+            let call_id = matches!(name.as_str(), "invoke_subagent" | "swarm")
+                .then(|| helpers_card.take())
+                .flatten();
             let (name, input) = antigravity_canonical_tool_call(&name, &args);
             Some(SessionChatBlock::ToolCall {
                 name,
                 input,
-                call_id: None,
+                call_id,
             })
         })
         .collect()

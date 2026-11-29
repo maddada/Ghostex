@@ -2691,7 +2691,11 @@ connected. Ghostex never switches Antigravity accounts on its own: at a limit th
 chat waits for the reset, or you switch model. To see Antigravity's limits, add
 Antigravity in Settings > Accounts (below). When Antigravity isn't
 signed in, its chat shows Finish signing in: sign in through Terminal view, then
-send your message. Commands:
+send your message. When Google stops a turn until you confirm your account, a
+Native Antigravity chat shows **Verify your Google account**: press **Verify
+account** to open Google's page in your browser, finish there, then come back
+and press **I've verified, continue**, which sends "Continue" for you. Nothing
+is sent until you press it. Commands:
 `ghostex send-session-chat-message`,
 `ghostex answer-session-chat-prompt`,
 `ghostex select-session-chat-model <session> --mode default|accept-edits|auto|plan --defer`.
@@ -3236,10 +3240,15 @@ itself.
 Claude children stay in the Subagents list while the terminal lists them, including
 between monitor events. Idle children are labelled Idle and their clocks pause;
 click a child's name or task to open its transcript.
-The Subagents pill shows for Antigravity, Claude, Codex, OpenCode, Grok, Hermes and
+The Subagents pill shows for Claude, Codex, OpenCode, Grok, Hermes and
 OMP, and for Cursor in Native mode; the sub-agent's name on the tool row that started
-it opens the same transcript. An Antigravity child stays in the list until your next
-message once it is done. Pi has no Subagents pill.
+it opens the same transcript. Pi has no Subagents pill.
+Antigravity's helpers (a sub-agent it starts, or a named swarm of several) show
+as a card in the chat instead, where Antigravity started them: the swarm's name
+or the helper's role, how many helpers are running and done, and one row per
+helper with what it was asked to do and how long it has run. The card stays
+after the turn ends. Click a row to open that helper's transcript; helpers can't
+take messages, so write in the main chat.
 For Codex and Claude, the Subagents list and popup title show the child's latest
 model and effort in compact form, such as Opus 5 High or Astra xHigh. Codex rows
 show the child's name/path beside the model and effort, after a ‣ separator.

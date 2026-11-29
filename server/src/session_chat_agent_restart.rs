@@ -53,6 +53,9 @@ pub(crate) async fn restart(
         Some(crate::accounts::quota_wait::ACTION_DISMISS_USAGE_LIMIT) => {
             return crate::accounts::quota_wait::answer_dismiss(state, params).await
         }
+        Some(crate::session_chat_antigravity_turn_error::ACTION_CONTINUE) => {
+            return crate::session_chat_antigravity_turn_error::answer_continue(state, params).await
+        }
         Some(crate::acp::ignored_flags::ACTION_DISMISS) => {
             return crate::acp::ignored_flags::answer_dismiss(state, params, false).await
         }

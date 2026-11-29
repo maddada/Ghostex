@@ -226,11 +226,14 @@ impl NativeChatView {
         let label = text(agent, "label");
         let status = text(agent, "status");
         let mark = shape.glyph_size() * s;
-        let logo = match workspace_tab_agent_icon_path("claude") {
+        // An Antigravity helpers card (the core's `helpers`) wears Antigravity's logo.
+        let helpers = self.snapshot["workflowCards"][id]["helpers"] == true;
+        let agent_icon = if helpers { "antigravity-cli" } else { "claude" };
+        let logo = match workspace_tab_agent_icon_path(agent_icon) {
             Some(asset) => gpui::svg()
                 .path(asset)
                 .size(px(mark))
-                .text_color(brand_logo_color("claude", p))
+                .text_color(brand_logo_color(agent_icon, p))
                 .into_any_element(),
             None => gpui::svg()
                 .path("titlebar/robot.svg")
@@ -250,15 +253,15 @@ impl NativeChatView {
                 shape.badge(grey, "titlebar/circle.svg", grey, p)
             }
         };
+        let preview = text(agent, "preview");
         let command = NativeChatView::subagent_open_command(&json!({
             "selector": agent["selector"],
             "name": label,
-            "agentType": "workflow-subagent",
-            // The viewer's subtitle: which of the run's agents this is.
-            "task": label,
+            "agentType": if helpers { "helper" } else { "workflow-subagent" },
+            // The viewer's subtitle: which of the run's agents this is; a helper's is its task.
+            "task": if helpers && !preview.is_empty() { preview.as_str() } else { label.as_str() },
             "model": agent["model"],
         }));
-        let preview = text(agent, "preview");
         let duration = text(agent, "durationLabel");
         let opens = command.is_some();
         div()

@@ -1141,6 +1141,28 @@ pub(crate) async fn handle_read_session_chat_http(
                 result.insert("workflows".to_string(), workflows.to_value());
             }
         }
+        // Antigravity's helper cards stay too: its helpers' records are on disk
+        // (session_chat_antigravity_fleet.rs `read_antigravity_helper_cards`).
+        if matches!(
+            agent.as_deref(),
+            Some("antigravity" | "antigravity-cli" | "agy")
+        ) {
+            let (paths, server_id) = (state.paths.clone(), state.metadata.server_id.clone());
+            let (card_project, card_session) = (project_id.clone(), session_id.clone());
+            if let Some(cards) = tokio::task::spawn_blocking(move || {
+                let db = open_gxserver_database(&paths).ok()?;
+                let session = DomainRepository::new(&db, server_id.as_str())
+                    .get_session(&card_project, &card_session)
+                    .ok()??;
+                crate::session_chat_antigravity_fleet::read_antigravity_helper_cards(&session)
+            })
+            .await
+            .ok()
+            .flatten()
+            {
+                result.insert("workflows".to_string(), cards.to_value());
+            }
+        }
         // CDXC:MemoryGuard 2026-11-14 WHY: a session the memory guard stopped is asleep, and its
         // card (what was stopped, and Resume) is what the user opens the chat to read; no other
         // notice outlives the screen it was read from.

@@ -282,6 +282,38 @@ impl NativeChatView {
                 .w_full(),
             );
         }
+        // The line saying the reader cannot write to this agent (the core's `readOnlyNote`:
+        // Antigravity's helpers), under the transcript and on one line.
+        if let Some(note) = state["readOnlyNote"].as_str() {
+            card = card.child(
+                div()
+                    .id("subagent-read-only")
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(8.0 * s))
+                    .px(px(16.0 * s))
+                    .py(px(10.0 * s))
+                    .border_t_1()
+                    .border_color(card_border)
+                    .text_size(px(12.5 * s))
+                    .text_color(p.muted)
+                    .child(
+                        gpui::svg()
+                            .path("titlebar/info-circle.svg")
+                            .flex_shrink_0()
+                            .size(px(14.0 * s))
+                            .text_color(p.muted),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .truncate()
+                            .child(note.to_string()),
+                    ),
+            );
+        }
         Some(
             div()
                 .id("subagent-overlay")
