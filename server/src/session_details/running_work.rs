@@ -50,8 +50,11 @@ pub(crate) fn session_has_running_background_work(
     };
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session);
     let background = match agent.as_deref() {
-        Some("claude") => super::scan::scan_claude_transcript(&transcript)
-            .is_ok_and(|facts| facts.has_running_background()),
+        Some("claude") => super::scan::scan_claude_transcript(&transcript).is_ok_and(|facts| {
+            facts.has_running_background_except(&crate::session_chat_claude_background::ended_ids(
+                &transcript,
+            ))
+        }),
         Some("codex") => super::codex::scan_rollout(&transcript)
             .is_ok_and(|facts| facts.has_running_background()),
         Some("pi" | "omp") => pi_has_running_job(&transcript),
