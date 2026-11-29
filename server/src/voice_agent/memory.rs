@@ -163,6 +163,15 @@ impl CallLog {
         }
     }
 
+    /// Marks the call as continuing notes recorded with `notes`, the kinds those notes kept back
+    /// from the provider. The call then keeps back only what the notes kept back too: the notes
+    /// reach the provider without a recorded line, so no later line's settings may vouch for them.
+    pub(super) fn continue_with(&mut self, notes: Omitted) {
+        self.pending.read_out_omitted = self.pending.read_out_omitted.and(notes);
+        self.pending.continued = true;
+        self.save();
+    }
+
     /// Records a frame sent to the client: final captions, finished tool calls and announcements.
     pub(super) fn record(&mut self, frame: &Value) {
         let field = |key: &str| {

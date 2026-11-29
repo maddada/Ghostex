@@ -1480,7 +1480,7 @@ impl Conversation {
         let allowed = memory::notes_allowed(&self.state.paths, &remembered);
         if !self.call_log.continued() {
             let text = if allowed {
-                self.call_log.set_continued(true);
+                self.call_log.continue_with(remembered.read_out_omitted);
                 memory::continue_message(&remembered)
             } else {
                 memory::withheld_message()
@@ -1511,7 +1511,7 @@ impl Conversation {
     /// The agent fetched the remembered conversation itself ("pick up where we left off"): the
     /// clients show `remembered` as continued, and this call's summary carries it forward.
     fn memory_recalled(&mut self, remembered: memory::Memory) {
-        self.call_log.set_continued(true);
+        self.call_log.continue_with(remembered.read_out_omitted);
         self.to_client(
             json!({"type": "memory", "state": "continued", "memory": remembered.to_client()}),
         );
