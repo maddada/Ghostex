@@ -2638,10 +2638,9 @@ shows a quota card with the reset countdown and **Wait for reset**, **Switch mod
 and countdown until you dismiss it or pick **Wait for reset** (which dismisses
 the red dot and automatically continues the session once right after reset); a
 coordinator hitting quota also sends one Grok Bot alert when Grok Bot is
-connected. Ghostex has no Antigravity accounts to switch to: at a limit the chat
-waits for the reset, or you switch model, and Ghostex shows no Antigravity usage
-meter (Antigravity offers other apps only ACP, which has no usage yet; Ghostex
-never reads your Google account's Antigravity limits). When Antigravity isn't
+connected. Ghostex never switches Antigravity accounts on its own: at a limit the
+chat waits for the reset, or you switch model. To see Antigravity's limits, add
+Antigravity in Settings > Accounts (below). When Antigravity isn't
 signed in, its chat shows Finish signing in: sign in through Terminal view, then
 send your message. Commands:
 `ghostex send-session-chat-message`,
@@ -3845,13 +3844,23 @@ switches a session on them. Cursor signs in in the browser; Copilot
 shows a code to type on GitHub's page. They show their plan's use
 of the billing month, labelled Mo (with Cursor's Auto and API split and extra
 usage spend, and Copilot's chat and premium requests, on the account's page).
-Ghostex shows no Antigravity or Gemini usage: Antigravity offers other apps only
-ACP, which has no usage yet, and Ghostex never reads your Google account's
-limits any other way. Updating removed a saved Gemini account (with its sign-in)
-and the Antigravity meter (the bell said so once). Their usage shows in
+**Antigravity** (Add account > Antigravity) shows the 5-hour and weekly limits of
+the Antigravity CLI (`agy` 1.5.8 or newer) signed in on this computer, for Gemini
+and for Claude and GPT. Ghostex never signs in to Google or reads a token for it:
+now and then it starts agy in the background, with none of your MCP servers, and
+keeps the numbers agy shows its own status line. It reads every 15 minutes while
+you use Antigravity chats and hourly otherwise, and Refresh in the usage popup
+reads again at once (at most once a minute). Its ⋯ menu has **Switch Google
+account**: agy signs out and opens its Google sign-in in your browser, so you
+can use another account; Antigravity chats use the new one too, and the entry
+checks every minute for the next ten minutes so it shows the new account soon
+after you finish. The phone's Usage page lists the entry too. Ghostex never
+switches accounts by itself. Updating removed a saved Gemini account (with its
+sign-in; the bell said so once). Their usage shows in
 the sidebar, on the account's page, and under Other usage in a chat's Accounts &
 limits panel on the computer and the phone; clicking one in the sidebar opens
-Settings > Accounts. Their ⋯ menu holds Sign in again, Turn off and Remove….
+Settings > Accounts. Their ⋯ menu holds Sign in again (Switch Google account for
+Antigravity), Turn off and Remove….
 **CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default; turn
 it on in Settings > Extensions > Built-in; nothing about it shows while it is
 off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its

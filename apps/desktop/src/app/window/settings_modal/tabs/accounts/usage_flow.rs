@@ -1,5 +1,7 @@
-//! Cursor and Copilot in Settings > Accounts: their sign-in (gxserver's `usageSignIn*` job: the
-//! page it opens, a code to type for Copilot) and the pane of a saved one (its usage, plan, name, sidebar switch and ⋯ menu).
+//! Cursor, Antigravity and Copilot in Settings > Accounts: their sign-in (gxserver's `usageSignIn*`
+//! job: the page it opens, a code to type for Copilot; Antigravity opens nothing and only asks the
+//! Antigravity CLI on this computer for its usage) and the
+//! pane of a saved one (its usage, plan, name, sidebar switch and ⋯ menu).
 //!
 //! CDXC:Settings 2026-11-05 DECISION:
 //! The Add account picker signs in the way the reference flow the user chose does: picking a provider opens the browser at once, the pane says it is waiting with Copy link and Open browser, shows a code to type when the provider has one, and closes on the new account when the sign-in is saved; the sidebar's usage strip then pins with it (CDXC:Sidebar 2026-11-05 on `update_titlebar_account_from_ui`).
@@ -51,6 +53,28 @@ fn job_active(job: &Value) -> bool {
 }
 
 impl AccountsTab {
+    /// The Antigravity entry's Switch Google account (and its signed-out card's Sign in): agy signs
+    /// out and opens its own Google sign-in in the browser (gxserver's `switchAntigravityAccount`).
+    pub(crate) fn switch_antigravity_account(&mut self, id: &str, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        self.account_request(
+            json!({ "operation": "switchAntigravityAccount", "id": id }),
+            Some(Box::new(move |ok, cx| {
+                if ok {
+                    store.update(cx, |store, cx| {
+                        store.toast(
+                            "info",
+                            "Antigravity signed out",
+                            "Sign in with the Google account you want in the browser that opened. Antigravity chats use it too.",
+                            cx,
+                        )
+                    });
+                }
+            })),
+            cx,
+        );
+    }
+
     /// Starts signing in to `provider`, or signing `account_id` in again.
     pub(crate) fn start_usage_sign_in(
         &mut self,
@@ -308,7 +332,12 @@ impl AccountsTab {
                     .into_any_element(),
             );
         } else {
-            let (title, detail) = if starting || status == "starting" {
+            let (title, detail) = if provider == "antigravity" {
+                (
+                    "Reading Antigravity usage…".to_string(),
+                    "Ghostex is asking the Antigravity CLI on this computer.".to_string(),
+                )
+            } else if starting || status == "starting" {
                 (
                     "Opening your browser…".to_string(),
                     format!("Ghostex is starting the {label} sign-in."),
@@ -528,7 +557,7 @@ impl AccountsTab {
             .into_any_element()
     }
 
-    /// Add a Cursor or Copilot account: its sign-in, started by the picker.
+    /// Add a Cursor, Antigravity or Copilot account: its sign-in, started by the picker.
     pub(crate) fn render_add_usage_pane(
         &mut self,
         p: &SettingsPalette,
@@ -553,7 +582,11 @@ impl AccountsTab {
                             .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(format!("Sign in to {label}")),
+                            .child(if provider == "antigravity" {
+                                format!("Add {label}")
+                            } else {
+                                format!("Sign in to {label}")
+                            }),
                     ),
             )
             .child(
@@ -561,15 +594,19 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child(format!(
-                        "Ghostex shows this account's {label} usage in the sidebar and here. It doesn't run sessions on it."
-                    )),
+                    .child(if provider == "antigravity" {
+                        "Ghostex shows the usage of the Antigravity CLI signed in on this computer, in the sidebar and here. It starts the CLI in the background now and then to read it.".to_string()
+                    } else {
+                        format!(
+                            "Ghostex shows this account's {label} usage in the sidebar and here. It doesn't run sessions on it."
+                        )
+                    }),
             )
             .child(flow)
             .into_any_element()
     }
 
-    /// A saved Cursor or Copilot account.
+    /// A saved Cursor, Antigravity or Copilot account.
     pub(crate) fn render_usage_account_detail(
         &mut self,
         p: &SettingsPalette,
@@ -590,7 +627,18 @@ impl AccountsTab {
             .as_ref()
             .is_some_and(|flow| flow.account_id.as_deref() == Some(id.as_str()));
         let mut menu = Vec::new();
-        if !account.user_disabled() {
+        let antigravity = provider == "antigravity";
+        if antigravity && !account.user_disabled() {
+            let switch_id = id.clone();
+            menu.push(
+                MenuRow::action("Switch Google account", move |page, cx| {
+                    page.switch_antigravity_account(&switch_id, cx)
+                })
+                .detail(
+                    "Sign out of Antigravity, then sign in with another account in your browser.",
+                ),
+            );
+        } else if !account.user_disabled() {
             let (again_provider, again_id) = (provider.clone(), id.clone());
             menu.push(MenuRow::action("Sign in again", move |page, cx| {
                 page.start_usage_sign_in(&again_provider, Some(again_id.clone()), cx)
@@ -699,6 +747,17 @@ impl AccountsTab {
             blocks.push(div().px(px(DETAIL_INSET)).child(flow).into_any_element());
         } else if account.status() == "loginRequired" {
             let (again_provider, again_id) = (provider.clone(), id.clone());
+            let (card_text, button) = if antigravity {
+                (
+                    "The Antigravity CLI on this computer is signed out, so Ghostex can't read its usage.",
+                    "Sign in",
+                )
+            } else {
+                (
+                    "Its sign-in stopped working, so Ghostex can't read its usage.",
+                    "Sign in again",
+                )
+            };
             // The same neutral card as a signed-out account's (CDXC:Accounts 2026-11-18 in editor.rs).
             blocks.push(
                 h_flex()
@@ -717,12 +776,12 @@ impl AccountsTab {
                             .text_size(px(12.5))
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
-                            .child("Its sign-in stopped working, so Ghostex can't read its usage."),
+                            .child(card_text),
                     )
                     .child(h_flex().flex_shrink_0().child(settings_sized_button(
                         p,
                         SharedString::from(format!("account-{id}-usage-reconnect")),
-                        "Sign in again",
+                        button,
                         None,
                         None,
                         SizedButtonVariant::Default,
@@ -730,7 +789,15 @@ impl AccountsTab {
                         false,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            page.start_usage_sign_in(&again_provider, Some(again_id.clone()), cx)
+                            if again_provider == "antigravity" {
+                                page.switch_antigravity_account(&again_id, cx)
+                            } else {
+                                page.start_usage_sign_in(
+                                    &again_provider,
+                                    Some(again_id.clone()),
+                                    cx,
+                                )
+                            }
                         },
                         cx,
                     )))

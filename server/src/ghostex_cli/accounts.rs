@@ -24,10 +24,11 @@ With --json, each account includes structured `windows` (with `resetsAt`) and `l
 (`count` and `resets` with `expiresAt`). Limit resets are read-only here and are the user's to
 use: no CLI command spends them.
 
-Then the accounts Ghostex reads only for their usage (Settings > Accounts): Cursor and Copilot,
-with their state (ready, needsSignIn, unavailable, disabled, loading in --json as status) and
-usage per window with reset times. --json lists them under usageAccounts. Ghostex reads no
-Antigravity usage: Antigravity offers other apps only ACP, which has no usage yet.
+Then the accounts Ghostex reads only for their usage (Settings > Accounts): Antigravity (the
+Antigravity CLI signed in on this computer, read from its own status line), Cursor and Copilot, with
+their state (ready, needsSignIn,
+unavailable, disabled, loading in --json as status) and usage per window with reset times.
+--json lists them under usageAccounts.
 
 CLIProxyAPI hubs and their accounts: ghostex accounts hub --help
 Move a session to another account:   ghostex agents switch-account <session-ref> --account <number|email>
@@ -118,8 +119,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     }
     // CDXC:Coordinators 2026-11-22 DECISION:
     // A coordinator asked to move work off a Claude pool that is out needs to see which other
-    // agents have room. These accounts have no number (they never run or switch a session).
-    for (provider, heading) in [("cursor", "CURSOR"), ("copilot", "COPILOT")] {
+    // agents have room. Antigravity's is what the Antigravity CLI's status line reports on this computer; these
+    // accounts have no number (they never run or switch a session).
+    for (provider, heading) in [
+        ("antigravity", "ANTIGRAVITY (from the Antigravity CLI)"),
+        ("cursor", "CURSOR"),
+        ("copilot", "COPILOT"),
+    ] {
         let accounts: Vec<&Value> = usage_rows
             .iter()
             .filter(|row| row["provider"] == provider)
@@ -136,7 +142,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     Ok(())
 }
 
-/// A Cursor or Copilot account (`usageAccounts`, server/src/accounts/usage_only/).
+/// An Antigravity, Cursor or Copilot account (`usageAccounts`, server/src/accounts/usage_only/).
 fn print_usage_account(row: &Value) {
     let text = |key: &str| row[key].as_str().unwrap_or_default();
     let label = if text("email").is_empty() {
@@ -516,7 +522,11 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
             }
         }
     }
-    for (provider, heading) in [("cursor", "Cursor"), ("copilot", "Copilot")] {
+    for (provider, heading) in [
+        ("antigravity", "Antigravity"),
+        ("cursor", "Cursor"),
+        ("copilot", "Copilot"),
+    ] {
         for row in usage_rows.iter().filter(|row| row["provider"] == provider) {
             let status = match row["status"].as_str().unwrap_or_default() {
                 "loginRequired" => "needs sign-in",

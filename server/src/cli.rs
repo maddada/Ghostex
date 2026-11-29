@@ -55,6 +55,10 @@ pub fn run_hook_command(args: &[String]) -> Option<Result<()>> {
         Some(crate::platform::process_files::OPEN_PATHS_COMMAND) => {
             Some(crate::platform::process_files::print_open_paths(&args[1..]))
         }
+        Some(crate::accounts::usage_only::ANTIGRAVITY_STATUS_LINE_COMMAND) => Some(
+            crate::accounts::usage_only::run_antigravity_status_line_hook(args[1..].to_vec())
+                .map_err(anyhow::Error::from),
+        ),
         Some("agent-hook-notify") => Some((|| {
             if let Some(answer) = run_notify_hook(args[1..].to_vec())? {
                 println!("{answer}");

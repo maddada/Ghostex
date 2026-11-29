@@ -3573,6 +3573,9 @@ pub fn run(args: &[String]) -> i32 {
                         if !is_mid_turn {
                             s.clear_live_turn_output();
                         }
+                        if s.family == "antigravity" {
+                            crate::accounts::usage_only::note_antigravity_chat();
+                        }
                         (prev_working, prev_gen, s.turn_generation)
                     };
                     let (rpc_id, rx) = match transport.start_call(
