@@ -850,33 +850,42 @@ impl NativeChatView {
             // frame carries it, so the row itself adds nothing between a word and the picture
             // beside it. It wraps because a sentence with two pictures in it still has to fit the
             // transcript's width.
-            Segment::Flow(parts) => div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .w_full()
-                .min_w_0()
-                .children(parts.iter().enumerate().map(|(part, item)| {
-                    match item {
-                        // The words either side of the picture have to be allowed to shrink below
-                        // their own longest line, or a sentence with a picture in it runs past the
-                        // bubble's edge instead of wrapping inside it.
-                        FlowPart::Text(content) => div()
-                            .min_w_0()
-                            .child(self.text_view(
-                                format!("{id}:{index}:{part}"),
-                                content.clone(),
-                                references,
-                                p,
-                                cx,
-                            ))
-                            .into_any_element(),
-                        FlowPart::Image(image) => {
-                            self.inline_image(&format!("{id}:{index}:{part}"), image, p, cx)
-                        }
+            Segment::Flow(parts) => {
+                let rtl = parts.iter().find_map(|item| match item {
+                    FlowPart::Text(content) => {
+                        Some(gpui_component::text::is_rtl_paragraph(content))
                     }
-                }))
-                .into_any_element(),
+                    FlowPart::Image(_) => None,
+                }) == Some(true);
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .when(rtl, |row| row.flex_row_reverse())
+                    .items_center()
+                    .w_full()
+                    .min_w_0()
+                    .children(parts.iter().enumerate().map(|(part, item)| {
+                        match item {
+                            // The words either side of the picture have to be allowed to shrink below
+                            // their own longest line, or a sentence with a picture in it runs past the
+                            // bubble's edge instead of wrapping inside it.
+                            FlowPart::Text(content) => div()
+                                .min_w_0()
+                                .child(self.text_view(
+                                    format!("{id}:{index}:{part}"),
+                                    content.clone(),
+                                    references,
+                                    p,
+                                    cx,
+                                ))
+                                .into_any_element(),
+                            FlowPart::Image(image) => {
+                                self.inline_image(&format!("{id}:{index}:{part}"), image, p, cx)
+                            }
+                        }
+                    }))
+                    .into_any_element()
+            }
             Segment::Strip(strip) => self.picture_strip(&format!("{id}:{index}"), strip, p, cx),
             Segment::Answers { depth, mark } => {
                 self.inline_answers(&format!("{id}:{index}"), mark, *depth, p, cx)
