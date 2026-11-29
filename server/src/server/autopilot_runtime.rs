@@ -983,8 +983,9 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                     "Moved it to {account} and sent \".\" so it carries on."
                 )),
                 Ok(Ok(crate::accounts::autopilot::AutopilotSwitch::PolicySwitches)) => {
-                    // Its own account policy switches or parks it; mark limit_parked so Autopilot
-                    // does not fall through or re-run Act::Switch while recovery handles the limit.
+                    // Its own account policy switches or schedules its reset carry-on; wake
+                    // recovery so a session covered by Autopilot schedules immediately.
+                    state.accounts.recovery.wake(&key.0, &key.1);
                     finish(&memory, &key, None, now, |pilot| pilot.limit_parked = true);
                     return;
                 }
@@ -1006,11 +1007,13 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                         finish(&memory, &key, None, now, |pilot| pilot.limit_parked = true);
                         return;
                     }
+                    state.accounts.recovery.wake(&key.0, &key.1);
                     log(&state, &plan, "Left it for you: no other account is signed in with room. It continues when its limit resets.", Outcome::Parked);
                     finish(&memory, &key, None, now, |pilot| pilot.limit_parked = true);
                     return;
                 }
                 Ok(Ok(crate::accounts::autopilot::AutopilotSwitch::NotSwitchable)) => {
+                    state.accounts.recovery.wake(&key.0, &key.1);
                     log(&state, &plan, "Left it for you: it runs on its own login, so it waits for its limit to reset.", Outcome::Parked);
                     finish(&memory, &key, None, now, |pilot| pilot.limit_parked = true);
                     return;

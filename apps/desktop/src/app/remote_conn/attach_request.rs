@@ -299,6 +299,8 @@ pub(crate) fn remote_open_failure_text(machine_id: &str, message: &str) -> Strin
         .unwrap_or_else(|| "The other computer".to_string());
     if message.contains("did not answer in time") {
         format!("{name} took too long to answer. Try again.")
+    } else if message == crate::app::helpers::GPUI_REMOTE_GXSERVER_BUSY {
+        format!("{name} was busy and couldn't open it. Try again in a moment.")
     } else if message.contains("tunnel is not reachable") {
         format!(
             "Ghostex isn't connected to {name} right now. Reconnect it from the sidebar, then try again."

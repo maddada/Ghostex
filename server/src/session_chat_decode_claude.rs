@@ -669,6 +669,7 @@ fn decode_claude_queued_command(
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     })
 }
 
@@ -698,6 +699,7 @@ fn decode_claude_queued_prompt(
         queued: true,
         api_error: None,
         custom_message: None,
+        compaction: None,
     })
 }
 
@@ -803,7 +805,26 @@ fn decode_claude_local_command_output(
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     })
+}
+
+/// Token counts recorded on Claude Code's `compact_boundary` row (`compactMetadata.preTokens` and,
+/// when present, `postTokens`).
+fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatCompaction> {
+    let metadata = record
+        .get("compactMetadata")
+        .or_else(|| record.get("compact_metadata"))
+        .and_then(Value::as_object)?;
+    let tokens_before = metadata
+        .get("preTokens")
+        .or_else(|| metadata.get("pre_tokens"))
+        .and_then(Value::as_u64);
+    let tokens_after = metadata
+        .get("postTokens")
+        .or_else(|| metadata.get("post_tokens"))
+        .and_then(Value::as_u64);
+    SessionChatCompaction::from_counts(tokens_before, tokens_after)
 }
 
 pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<SessionChatMessage> {
@@ -817,6 +838,23 @@ pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<Se
     }
     if let Some(output) = decode_claude_local_command_output(&record, fallback_id) {
         return Some(output);
+    }
+    if role == "system" && record.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
+    {
+        return Some(SessionChatMessage {
+            id: extract_string(record.get("uuid")).unwrap_or_else(|| fallback_id.to_string()),
+            role: SessionChatRole::System,
+            blocks: vec![text_block(CONTEXT_COMPACTED_STATUS_TEXT)],
+            timestamp: parse_timestamp(record.get("timestamp")),
+            source: SessionChatSource::Transcript,
+            turn_id: None,
+            byte_offset: None,
+            async_questions: None,
+            queued: false,
+            api_error: None,
+            custom_message: None,
+            compaction: claude_compaction_info(&record),
+        });
     }
     /*
     Claude Code records composer rejections as top-level informational system
@@ -847,6 +885,7 @@ pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<Se
             queued: false,
             api_error: None,
             custom_message: None,
+            compaction: None,
         });
     }
     if (role != "user" && role != "assistant") || is_claude_no_response_placeholder(&record) {
@@ -870,6 +909,7 @@ pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<Se
             queued: false,
             api_error: None,
             custom_message: None,
+            compaction: None,
         });
     }
 
@@ -964,6 +1004,7 @@ pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<Se
         queued: false,
         api_error,
         custom_message: None,
+        compaction: None,
     })
 }
 

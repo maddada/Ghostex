@@ -15,7 +15,7 @@ use crate::server::{schedule_presentation_project_delta, AppState};
 /// `noProjectMoveDone`, so a computer that ran it moves its terminals and coordinators now.
 const DONE_KEY: &str = "noProjectMoveDone2";
 
-fn metadata(db: &Connection, key: &str) -> Option<String> {
+pub(super) fn metadata(db: &Connection, key: &str) -> Option<String> {
     db.query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
         row.get::<_, String>(0)
     })
@@ -24,7 +24,7 @@ fn metadata(db: &Connection, key: &str) -> Option<String> {
     .flatten()
 }
 
-fn write_metadata(db: &Connection, key: &str, value: &str) {
+pub(super) fn write_metadata(db: &Connection, key: &str, value: &str) {
     let _ = db.execute(
         "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
@@ -36,7 +36,7 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
     row.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn in_table(db: &Connection, table: &str, project_id: &str, session_id: &str) -> bool {
+pub(super) fn in_table(db: &Connection, table: &str, project_id: &str, session_id: &str) -> bool {
     db.query_row(
         &format!("SELECT 1 FROM {table} WHERE projectId = ?1 AND sessionId = ?2"),
         params![project_id, session_id],
@@ -49,15 +49,11 @@ fn in_table(db: &Connection, table: &str, project_id: &str, session_id: &str) ->
 }
 
 /// Whether `session` of the home project belongs in No project: anything but Ghostex AI's own
-/// chat and a GBot chat.
+/// chat, a GBot chat and the threads of a coordinator that stays (home_threads.rs).
 fn belongs_in_no_project(db: &Connection, session: &Value) -> bool {
     let (project_id, session_id) = (text(session, "projectId"), text(session, "sessionId"));
-    let key = (project_id.to_string(), session_id.to_string());
-    if crate::chief::read_record(db).is_some_and(|record| record.owns(&key)) {
-        return false;
-    }
     let runtime = session.get("runtimeSettings").and_then(Value::as_object);
-    !crate::agents::is_gbot_chat(runtime)
+    !super::home_threads::stays_in_home(db, project_id, session_id, runtime)
 }
 
 pub(super) fn move_main_hub_chats(
