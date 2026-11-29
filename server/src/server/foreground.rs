@@ -62,6 +62,9 @@ pub async fn run_gxserver_foreground(
         .build_identity
         .unwrap_or_else(|| create_source_build_identity(&version));
     let paths = get_gxserver_paths(options.home_dir);
+    // Before the first private file is restricted (`ensure_gxserver_auth_token`): a file that
+    // can't be made private is logged to this server's gxserver.jsonl (platform/owner_only.rs).
+    crate::platform::owner_only::log_failures_under(&paths);
     // Before anything reads the port: native Windows moves off a port Windows reserved (#639).
     let start_port = crate::config::resolve_local_api_port_for_start();
 
