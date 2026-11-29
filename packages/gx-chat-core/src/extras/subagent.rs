@@ -301,6 +301,13 @@ pub fn project(chat: &ChatState) -> Value {
         Some("antigravity" | "antigravity-cli" | "agy")
     )
     .then_some("Helpers can't take messages. Write in the main chat.");
+    // A helper opened from its card is titled by its name ("reviewer-2"), as the card's row is;
+    // its model stays in the tooltip.
+    let title = if target.agent_type.as_deref() == Some("helper") && !target.name.is_empty() {
+        target.name.clone()
+    } else {
+        title
+    };
     json!({
         "selector": target.selector,
         // A line under the transcript saying the reader cannot write to this agent, or null.
