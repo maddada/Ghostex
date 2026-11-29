@@ -248,6 +248,13 @@ pub mod session_menu_layout {
         SESSION_MENU_ENTRIES as ENTRIES, SESSION_MENU_MORE as MORE,
     };
 }
+/// A menu's quick row on a menu too narrow for all its tiles (sidebar_menu/quick_fit.rs).
+pub mod quick_tiles {
+    pub use crate::sidebar_menu::{
+        fit_quick_rows, is_quick_overflow, quick_tiles_that_fit, QUICK_TILE_GAP,
+        QUICK_TILE_MIN_WIDTH,
+    };
+}
 pub use crate::sidebar_menu::{
     AgentChoicePlace, AgentChoiceScope, AgentChoices, AGENT_CHOICES_STORAGE_KEY,
     AGENT_CHOICE_SCOPE_SETTING_KEY,

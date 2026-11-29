@@ -1014,8 +1014,9 @@ the agent you pick (`newSessionAgentScope`: `project`, `space` or `everywhere`).
 The phone app remembers its own picks for each project's agent button the same
 way and follows this setting of the computer it shows.
 The ⋯ button, or a right-click on the project,
-opens the project menu. Its top row has four buttons: Rename Project, Add
-Worktree, New Terminal and New Tab. Below them are Copy (Copy Path, Copy Remote
+opens the project menu. Its top row has three buttons: Rename Project, Add
+Worktree and New Terminal (on a sidebar too narrow for them, they show as
+ordinary rows instead). Below them are Copy (Copy Path, Copy Remote
 URL), Organise (Project Group, Spaces, Move to Workspace) and Hide. More holds
 History, Open Folder in the file manager, Create Linear Ticket… (or Create
 GitHub Issue…, or Create Jira Issue…, which opens Jira's Create page), pinned Actions, Clone on…, Sleep Inactive, Full Reload and
