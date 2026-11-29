@@ -141,7 +141,7 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> AnyElement {
 /// A folder that gives up its start, never its end, so the part nearest the file stays readable.
 /// `truncate()` ellipsises from the end, so the text keeps its own width and this box clips it
 /// from the left (the old card's fix for the same paths).
-fn folder_label(folder: String, color: Hsla, size: f32) -> AnyElement {
+pub(super) fn folder_label(folder: String, color: Hsla, size: f32) -> AnyElement {
     div()
         .flex()
         .justify_end()

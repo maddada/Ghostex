@@ -138,6 +138,36 @@ impl GhostexGpuiApp {
         self.gx_store_show_activated_session(session_id, cx)
     }
 
+    /// Same as [`Self::dispatch_gpui_command_palette_session_focus`], preferring the Chat view
+    /// (used when opening a chat-text search result so the chat's Find can land on the match).
+    pub(crate) fn dispatch_gpui_command_palette_session_focus_in_chat(
+        &mut self,
+        session_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if session_id.is_empty()
+            || session_id.chars().count() > GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS
+            || session_id.chars().any(char::is_control)
+        {
+            return false;
+        }
+        let Some(session_id) = crate::app::gx_store::palette_session_focus_id(session_id) else {
+            return false;
+        };
+        let Some(session) = ghostex_gx_core::SessionKey::parse_sidebar_session_id(session_id)
+        else {
+            return false;
+        };
+        self.gx_store_show_session_on_its_machine(
+            &session,
+            crate::app::gx_store::RowFocusOptions {
+                preferred_interface: Some(GpuiPreferredAgentInterface::Chat),
+                ..Default::default()
+            },
+            cx,
+        )
+    }
+
     pub(crate) fn dispatch_gpui_command_palette_run_sidebar_command(
         &mut self,
         command_id: &str,

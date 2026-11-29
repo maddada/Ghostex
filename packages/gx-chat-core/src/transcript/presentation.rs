@@ -448,6 +448,18 @@ pub fn project_message(
                 .collect(),
         ),
     );
+    // The plans this message proposed (`plan_card.rs`), drawn as their cards after its tool rows;
+    // only present when there are some.
+    let plans: Vec<Value> = tool_pairs
+        .iter()
+        .enumerate()
+        .filter_map(|(at, pair)| {
+            crate::transcript::plan_card::plan_card(pair, &format!("plan:{}:{at}", message.id))
+        })
+        .collect();
+    if !plans.is_empty() {
+        projected.insert("plans".to_string(), Value::Array(plans));
+    }
     // The "GBot added" cards this message's commands printed (`gbot_cards.rs`), drawn after its
     // tool rows; only present when there are some.
     let gbot_cards: Vec<Value> = tool_pairs
@@ -1833,6 +1845,19 @@ fn turn_items(
                             }
                         })
                         .collect(),
+                    plans: collapsed_work
+                        .iter()
+                        .flat_map(|row| {
+                            match builder
+                                .message_or_placeholder(row, eager, Draw::Read)
+                                .get("plans")
+                                .cloned()
+                            {
+                                Some(Value::Array(cards)) => cards,
+                                _ => Vec::new(),
+                            }
+                        })
+                        .collect(),
                     artifacts: visible_artifacts
                         .iter()
                         .map(|message| builder.message_or_placeholder(message, eager, Draw::Row))
@@ -1920,7 +1945,14 @@ pub fn row_detail(
     index: usize,
 ) -> Option<Value> {
     let _ = context;
-    let detail = row_detail_scope(&state.transcript_view.projected, kind, message_id, index)?;
+    let working_directory = state.transcript_view.working_directory.as_deref();
+    let detail = row_detail_scope(
+        &state.transcript_view.projected,
+        kind,
+        message_id,
+        index,
+        working_directory,
+    )?;
     if kind != "tool" {
         return Some(detail);
     }
@@ -1952,10 +1984,13 @@ pub fn row_detail(
                 call_id: call_id.clone(),
                 patch: patch.clone(),
             };
-            Some(open_tool_detail(&ToolPair {
-                call: pair.call,
-                result: Some(&whole),
-            }))
+            Some(open_tool_detail(
+                &ToolPair {
+                    call: pair.call,
+                    result: Some(&whole),
+                },
+                working_directory,
+            ))
         }
         None => {
             let mut detail = detail;
@@ -1992,6 +2027,7 @@ pub fn row_detail_scope(
     kind: &str,
     message_id: &str,
     index: usize,
+    working_directory: Option<&str>,
 ) -> Option<Value> {
     let source = &cache.get(message_id)?.source;
     let (files, tools) = message_tool_rows(source);
@@ -2003,7 +2039,9 @@ pub fn row_detail_scope(
             "preview": crate::transcript::file_change_rows::file_change_preview_end(&change.lines),
         }));
     }
-    tools.get(index).map(open_tool_detail)
+    tools
+        .get(index)
+        .map(|pair| open_tool_detail(pair, working_directory))
 }
 
 /// "2 held notes went in with this message" under a user's message, with each note (who sent it

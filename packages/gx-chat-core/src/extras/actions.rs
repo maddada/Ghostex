@@ -378,7 +378,8 @@ pub fn handle_with_ids(
         }
 
         ActionKind::SearchOpen => {
-            search::open(&mut state.extras.search);
+            let query = action.param("query").and_then(Value::as_str);
+            search::open_with_query(&mut state.extras.search, query);
             Vec::new()
         }
         ActionKind::SearchClose => {

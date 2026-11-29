@@ -157,6 +157,7 @@ pub fn tool_card(
                 // Conversation and runs with cards of their own stay out of the card.
                 if row["exchange"] == true
                     || row["sentMessage"] == true
+                    || row["plan"] == true
                     || row.get("workflow").is_some()
                 {
                     continue;

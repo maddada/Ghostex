@@ -24,6 +24,29 @@ use super::item::MenuItem;
 use super::session::SessionActions;
 use super::{bulk, collection, header, navigation, project, session};
 
+/// Focused-session menu commands that can be triggered directly by a hotkey or Quick Access
+/// (Q5432). Resolving them through `SidebarMenus` guarantees identical guards, toggles, submenus
+/// and payloads to the session context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusedSessionMenuAction {
+    Pin,
+    Snooze,
+    Park,
+    CopyLink,
+}
+
+impl FocusedSessionMenuAction {
+    pub fn from_hotkey_action_id(action_id: &str) -> Option<Self> {
+        match action_id {
+            "pinFocusedSession" => Some(Self::Pin),
+            "snoozeFocusedSession" => Some(Self::Snooze),
+            "parkFocusedSession" => Some(Self::Park),
+            "copyFocusedSessionLink" => Some(Self::CopyLink),
+            _ => None,
+        }
+    }
+}
+
 /// Builds the menus of one drawn list. Holds no state of its own: everything is derived from the
 /// store and the list it was made for, so a menu can never be older than the row it belongs to.
 pub struct SidebarMenus<'a> {
@@ -392,6 +415,42 @@ impl<'a> SidebarMenus<'a> {
         let (group, session) = self.find_row(sidebar_session_id)?;
         let menu_group = self.row_menu_group(group, &session.row);
         super::clipboard::session_mention_text(&session.row, &menu_group.details())
+    }
+
+    /// Resolves one of the focused-session menu commands (Pin / Unpin, Snooze / Unsnooze,
+    /// Park / Unpark, Copy Link) using the exact same menu rules as the session context menu.
+    pub fn row_focused_action(
+        &self,
+        sidebar_session_id: &str,
+        action: FocusedSessionMenuAction,
+    ) -> Option<MenuItem> {
+        let (group, session) = self.find_row(sidebar_session_id)?;
+        let menu_group = self.row_menu_group(group, &session.row);
+        match action {
+            FocusedSessionMenuAction::CopyLink => {
+                super::copy::copy_link_row(&session.row, &menu_group)
+            }
+            FocusedSessionMenuAction::Pin
+            | FocusedSessionMenuAction::Snooze
+            | FocusedSessionMenuAction::Park => {
+                let place = match action {
+                    FocusedSessionMenuAction::Pin => "pin",
+                    FocusedSessionMenuAction::Snooze => "snooze",
+                    FocusedSessionMenuAction::Park => "park",
+                    FocusedSessionMenuAction::CopyLink => unreachable!(),
+                };
+                let places = session::session_menu_places(&self.session_input(
+                    &menu_group,
+                    &session.row,
+                    &[],
+                    None,
+                ));
+                places
+                    .into_iter()
+                    .find(|(id, _)| *id == place)
+                    .and_then(|(_, items)| items.into_iter().next())
+            }
+        }
     }
 
     /// A card's menu in the Unified sidebar: the row's own menu, ending with Delete Worktree

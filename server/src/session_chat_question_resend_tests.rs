@@ -18,6 +18,7 @@ fn message(role: SessionChatRole, text: &str) -> SessionChatMessage {
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     }
 }
 

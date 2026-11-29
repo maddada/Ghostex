@@ -16,7 +16,8 @@ use crate::composer::policy::{
     STOP_BUTTON_COOLDOWN_MS, TOUCH_COMPOSER_PLACEHOLDER,
 };
 use crate::composer::queue::{
-    is_queue_row_busy, queue_capabilities, queue_row_more, queue_row_preview, QUEUE_LONG_PRESS_MS,
+    is_queue_row_busy, queue_capabilities, queue_row_detail, queue_row_more, queue_row_pictures,
+    queue_row_preview, QUEUE_LONG_PRESS_MS,
 };
 use crate::composer::suggestions::{composer_native_command, suggestion_popup};
 use crate::composer::view::{composer_sources, current_matches};
@@ -330,6 +331,8 @@ fn queued_prompt(prompt: &Value) -> QueuedPrompt {
         queue_row_preview(&row.text)
     };
     row.busy = is_queue_row_busy(&row.state);
+    (row.images, row.pictures_label) = queue_row_pictures(&row.image_paths);
+    (row.detail_title, row.detail_text) = queue_row_detail(&row.text);
     // A gxserver from before the status chip sends the sentence alone; its chip says this.
     if row
         .wait_label

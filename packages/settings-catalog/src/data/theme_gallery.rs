@@ -13,7 +13,10 @@ use crate::json::J;
 /// `dark.<colour>` and `light.<colour>` are theme colours).
 ///
 /// CDXC:Theming 2026-11-28 DECISION:
-/// User, on the themes review page: Polar Night "seems just like default theme" (it had Default's own colours and artwork), Glasshouse "way too crowded wallpaper man do another one that fits pls, keep the theme greenish tho", Red Earth "tone down the color pls", and "I want a few agent generated light themes please". Polar Night is cold graphite with ice-white text and an aurora green accent over its own artwork (pack ice under a faint aurora, `polar-floe`), painted like the other art themes (Colourfulness Full); Default keeps the artwork Polar Night had. Glasshouse has a calm new artwork (a few fronds against fogged glass) and keeps its greens. Red Earth's artwork is the same dunes at half the saturation, and its colours are dusty clay instead of ember red. Four light art themes follow the dark ones: Morning Tide, Sage Hill, Lilac Hour and Rice Paper, each with its own generated artwork (Codex image generation, like the others), the clean light fills and text, grey text, accent and status colours at 4.5:1 or more over their window colour with the artwork showing through.
+/// User, on the themes review page: Polar Night "seems just like default theme" (it had Default's own colours and artwork), Glasshouse "way too crowded wallpaper man do another one that fits pls, keep the theme greenish tho", Red Earth "tone down the color pls", and "I want a few agent generated light themes please". Polar Night is cold graphite with ice-white text and an aurora green accent over its own artwork (pack ice under a faint aurora, `polar-floe`), painted like the other art themes (Colourfulness Full); Default keeps the artwork Polar Night had. Glasshouse was replaced again on 2026-11-29 (below). Red Earth's artwork is the same dunes at half the saturation, and its colours are dusty clay instead of ember red. Four light art themes follow the dark ones: Morning Tide, Sage Hill, Lilac Hour and Rice Paper, each with its own generated artwork (Codex image generation, like the others), the clean light fills and text, grey text, accent and status colours at 4.5:1 or more over their window colour with the artwork showing through.
+///
+/// CDXC:Theming 2026-11-29 DECISION:
+/// User, of the fern Glasshouse: "Very ugly theme pls ask Codex agent to generate a way more beautiful bg and theme", then picked Conservatory Dusk (variant 1) from Codex's concepts. Glasshouse keeps its id and name, so whoever has it gets the new look: a Victorian conservatory in evening mist at the edge of a dark evergreen garden, a near-black evergreen window colour (#181f1a) and a muted sage accent (#bcd1ae), with text, grey text and status colours at 4.5:1 or more over the window colour where the artwork is lightest. Supersedes the fern artwork and greens of 2026-11-28.
 ///
 /// CDXC:Theming 2026-11-21 DECISION:
 /// User: "non of the themes should change the fonts at all pls. keep fonts as they are", and of the other looks next to their own (Inkstone, their Windows look and since then the default dark look): "adjust the others so the colors lean the same way this does". No look names a font (a font key here would change the user's fonts), and every look follows Inkstone's way: a muted colour at depth 92 to 96 with no extra contrast, paper-white text, grey text, a muted accent, borders 8% and dividers 6%, near-neutral cards, controls, menus and chat box in the look's own hue, selection 9% and hover 5%, muted success, warning and danger, Inkstone's glass tints (82 in the sidebar, 88 in the work area) and a slow, dim Live background (speed 0.3 to 0.5, brightness 25 to 35). Each keeps its own hue, accent, Live style and terminal palette, so it stays the look it was named for. Supersedes the 2026-11-18 neon accents, tinted borders, -4 contrast and the fonts named as installed on Windows.
@@ -113,13 +116,13 @@ pub const THEME_GALLERY: J = J::Arr(&[
         ("art", J::Bool(true)),
         (
             "prompt",
-            J::Str("Give Ghostex the Glasshouse art theme: a few fern fronds against fogged greenhouse glass, in calm deep greens, painted behind a solid window."),
+            J::Str("Give Ghostex the Glasshouse art theme: a Victorian conservatory in evening mist at the edge of a dark evergreen garden, in near-black greens with muted sage accents, painted behind a solid window."),
         ),
         (
             "changes",
             J::Obj(&[
                 ("darkThemePreset", J::Str("custom")),
-                ("customSidebarTitlebarBackgroundTintColor", J::Str("#141d18")),
+                ("customSidebarTitlebarBackgroundTintColor", J::Str("#181f1a")),
                 ("themeSidebarContrast", J::Str("-24")),
                 ("themeWorkAreaContrast", J::Str("-24")),
                 ("customSidebarTitlebarBackgroundDarknessPercent", J::Str("85")),
@@ -129,17 +132,17 @@ pub const THEME_GALLERY: J = J::Arr(&[
                 ("windowGlassSidebarOpacityDark", J::Str("86")),
                 ("windowGlassWorkAreaTintDark", J::Str("76")),
                 ("showActivePaneOutline", J::Str("false")),
-                ("workspaceActivePaneBorderColor", J::Str("#b3c98c")),
+                ("workspaceActivePaneBorderColor", J::Str("#bcd1ae")),
                 ("workspacePaneGap", J::Str("6")),
                 ("sessionChatTextStrengthPercent", J::Str("0")),
                 ("terminalGhosttyTheme", J::Str("Ghostex Everforest Dark")),
-                ("dark.accent", J::Str("#b3c98c")),
-                ("dark.focusRing", J::Str("#b3c98c")),
-                ("dark.text", J::Str("#e9ebdb")),
-                ("dark.mutedText", J::Str("#a4b0a0")),
-                ("dark.success", J::Str("#9cbf8c")),
-                ("dark.warning", J::Str("#d9b46a")),
-                ("dark.danger", J::Str("#e06c75")),
+                ("dark.accent", J::Str("#bcd1ae")),
+                ("dark.focusRing", J::Str("#bcd1ae")),
+                ("dark.text", J::Str("#e6ebe1")),
+                ("dark.mutedText", J::Str("#a3ae9f")),
+                ("dark.success", J::Str("#94c49a")),
+                ("dark.warning", J::Str("#d8b878")),
+                ("dark.danger", J::Str("#dc8a84")),
             ]),
         ),
     ]),

@@ -1,7 +1,7 @@
 //! The frosted child windows the app's menus and tooltips draw in while the main window is glass.
 //!
-//! CDXC:Theming 2026-09-25 DECISION:
-//! User, of the sidebar menu and the header's ⋯ menu reading as near-opaque dark boxes: "is it possible to make context menu and these menus in the app match the look of the app when transparency is enabled better?", then "ok do ur best option / apply this to all the menus and tooltips like the ... and sidebar menu etc". Under window glass every menu and tooltip is a frosted surface: it draws in a blurred window of its own, filled with the frosted menu fill (`frosted_menu_fill`), with a faint ink border and the soft ink wash on its highlighted row. Menus that already had a window (the header's dropdowns, context menus, the chat's menus) keep it; the sidebar's menus and every tooltip, which were drawn inside the main window where nothing can blur, move into the windows kept here. Glass off, they all look as before.
+//! CDXC:Theming 2026-11-29 DECISION:
+//! On the floating-windows survey (2026-11-29) the user picked "blurred art" (Q228), "picture" (Q229) and "inside" (Q230), after: "in terms of transparency im fine if we jus show the art blurred in the bg of those modals/tooltips instead of showing them as separte windows". The sidebar's menus, every tooltip, the usage strip, modal dropdowns, Quick Access pickers and the other pieces that moved here only to blur what is behind them draw inside their window again, over the theme's blurred artwork (helpers/floating_glass.rs, `frosted_hosting_active`). These host windows stay only for what floats above a web page or past a small window's edge (the page window's ⋯ menu, a text field's menu, the tooltips of windows that always hand theirs over). Supersedes the 2026-09-25 decision that put every menu and tooltip in a blurred window of its own under glass.
 //!
 //! CDXC:Theming 2026-09-25 WHY:
 //! Only one menu and one tooltip are ever up, so each kind keeps one window and hides it between uses rather than opening a new one each time (a GPUI window pays for a new Metal surface; tooltips come and go on every hover). A window's blur is limited to the rounded frames its content reports (`Window::report_frosted_region`), so a menu with a submenu, or a tooltip bubble with its margins, blurs only its panels. A window that is replaced is closed first, and nothing here holds its owner alive, so a leftover can never outlive what it showed (the lesson of the stacked scroll pills).
@@ -51,9 +51,6 @@ pub(crate) enum FrostedHostKind {
     PageWindowMenu,
     /// That menu's Snooze lengths, beside it.
     PageWindowSubmenu,
-    /// The Notifications dropdown's ⋯ menu (`window/titlebar_notifications_panel.rs`), the
-    /// sidebar menu's look, over the dropdown's own window.
-    NotificationsMenu,
     /// A text field's right-click menu (`window/text_field_menu.rs`), the sidebar menu's look,
     /// over whichever window the field is in.
     TextFieldMenu,
@@ -89,13 +86,22 @@ pub(crate) const TERMINAL_BAR_FLYOUT_HOST_RADIUS: f32 = 10.0;
 /// The corner radius of the Docs selection toolbar, which its window's blur takes too.
 pub(crate) const DOCS_SELECTION_TOOLBAR_RADIUS: f32 = 8.0;
 
-/// Whether menus and tooltips drawn inside the main window move into frosted host windows now.
-/// macOS and Windows: a tooltip host's blur follows its bubble (a blur mask on macOS, the
-/// window's own region on Windows); Linux keeps them in the window with their solid fill.
+/// Whether menus and tooltips drawn inside the main window move into frosted host windows now:
+/// never. They draw inside their window on every platform, over the theme's blurred artwork when
+/// one shows (helpers/floating_glass.rs). The host windows stay for what still floats above a web
+/// page or outside a small window: the page window's ⋯ menu, a text field's menu and the tooltips
+/// of windows that hand theirs over always ([`host_window_tooltips_always`]).
 ///
-/// CDXC:Theming 2026-09-27 DECISION:
-/// User: "same for ones that should be glass on windows but they're not". The frosted host windows (the sidebar's menus and usage strip, tooltips, modal dropdowns, Quick Access pickers) run on Windows too, where a pop-up window is already non-activating and blurred; supersedes the macOS-only rule.
+/// CDXC:Theming 2026-11-29 DECISION:
+/// User picked "blurred art" on the floating-windows survey (Q228, with Q229 "picture" and Q230 "inside"): the sidebar's menus and usage strip, tooltips, modal dropdowns, Quick Access pickers and the other pieces that were windows only to blur what is behind them draw inside their window, over the theme's blurred artwork. Supersedes the 2026-09-27 rule that ran these frosted host windows on Windows and macOS under glass, and the 2026-09-25 decision at the top of this file for these pieces.
 pub(crate) fn frosted_hosting_active() -> bool {
+    false
+}
+
+/// Whether the host windows that remain (the page window's ⋯ menu, a text field's menu, tooltips
+/// of windows that always hand theirs over) are blurred glass now, so what they show takes the
+/// thinned frosted fill: macOS and Windows under window glass, as before.
+pub(crate) fn host_windows_blur() -> bool {
     cfg!(any(
         all(target_os = "macos", not(ghostex_web)),
         all(target_os = "windows", not(ghostex_web))
@@ -141,7 +147,6 @@ thread_local! {
     static BOARD_CARD_MENU_HOST: RefCell<HostSlot> = RefCell::default();
     static PAGE_WINDOW_MENU_HOST: RefCell<HostSlot> = RefCell::default();
     static PAGE_WINDOW_SUBMENU_HOST: RefCell<HostSlot> = RefCell::default();
-    static NOTIFICATIONS_MENU_HOST: RefCell<HostSlot> = RefCell::default();
     static TEXT_FIELD_MENU_HOST: RefCell<HostSlot> = RefCell::default();
     static SIDEBAR_MENU_HOSTS: RefCell<Vec<HostSlot>> = RefCell::default();
 }
@@ -174,9 +179,6 @@ fn with_slot<R>(kind: FrostedHostKind, f: impl FnOnce(&mut HostSlot) -> R) -> R 
         }
         FrostedHostKind::PageWindowSubmenu => {
             PAGE_WINDOW_SUBMENU_HOST.with(|slot| f(&mut slot.borrow_mut()))
-        }
-        FrostedHostKind::NotificationsMenu => {
-            NOTIFICATIONS_MENU_HOST.with(|slot| f(&mut slot.borrow_mut()))
         }
         FrostedHostKind::TextFieldMenu => {
             TEXT_FIELD_MENU_HOST.with(|slot| f(&mut slot.borrow_mut()))
@@ -267,7 +269,6 @@ pub(crate) fn hide_frosted_hosts_over(parent: AnyWindowHandle, cx: &mut App) {
         FrostedHostKind::BoardCardMenu,
         FrostedHostKind::PageWindowMenu,
         FrostedHostKind::PageWindowSubmenu,
-        FrostedHostKind::NotificationsMenu,
         FrostedHostKind::TextFieldMenu,
     ]
     .into_iter()
@@ -401,7 +402,6 @@ fn open_host(
                 // window is simply rounded to the panel's corners.
                 FrostedHostKind::SidebarMenu(_)
                 | FrostedHostKind::BoardCardMenu
-                | FrostedHostKind::NotificationsMenu
                 | FrostedHostKind::TextFieldMenu => {
                     window.set_background_corner_radius(gpui::px(SIDEBAR_MENU_HOST_RADIUS))
                 }
@@ -909,8 +909,8 @@ pub(crate) fn sync_frosted_tooltip_presenter(window: &mut Window, cx: &mut App) 
 /// gpui-component root plugin, so it runs on each window root's render; the frosted host windows
 /// themselves draw without a root, so a tooltip never hosts itself.
 ///
-/// CDXC:Theming 2026-09-27 DECISION:
-/// User: "yes pls make all those that could be glass glass". Under window glass a tooltip is frosted in every Ghostex window, not only the main one: each window hands its tooltips to the shared frosted tooltip host, which moves above whichever window asked.
+/// CDXC:Theming 2026-11-29 DECISION:
+/// On the floating-windows survey (2026-11-29) the user picked "blurred art" (Q228), "picture" (Q229) and "inside" (Q230), after: "in terms of transparency im fine if we jus show the art blurred in the bg of those modals/tooltips instead of showing them as separte windows". A tooltip draws inside the window it belongs to, over the theme's blurred artwork (`set_tooltip_backdrop`, helpers/floating_glass.rs); only the windows that hand theirs over always still use this host. Supersedes the 2026-09-27 rule that handed every window's tooltips to this host under glass.
 pub(crate) struct FrostedTooltipRootPlugin {
     /// Hides the tooltip host when this window goes away while one of its tooltips is up.
     _release: Subscription,

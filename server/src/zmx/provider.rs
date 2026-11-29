@@ -532,7 +532,7 @@ pub(crate) fn start_session_provider_with_observed_state(
     let hub_refusal = hub_refusal.or_else(|| {
         (native_without_host && explicit_startup_text.is_some())
             .then(|| {
-                crate::accounts::hub::session_hub_refusal(
+                crate::accounts::test_server_home::session_start_refusal(
                     &crate::paths::get_gxserver_paths(None),
                     &probed_session,
                 )

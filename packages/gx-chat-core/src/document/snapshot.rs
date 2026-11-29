@@ -477,6 +477,12 @@ pub struct Document {
     #[serde(default)]
     pub read_aloud: crate::read_aloud::ReadAloudDocument,
 
+    // ---- screen reader announcements ----------------------------------------
+    /// Latest screen reader announcement for the open, focused chat (`crate::announcements`).
+    /// Absent until an announcement fires; hosts speak each new `seq` once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announcement: Option<crate::announcements::Announcement>,
+
     /// Keys this build does not model yet, carried through untouched.
     ///
     /// The producer spreads whole computation results into the document, so a new key can appear

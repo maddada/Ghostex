@@ -25,6 +25,8 @@ pub(crate) struct GxStoreHost {
         Option<super::sidebar_close_confirm::PendingSessionConfirmWithCheckbox>,
     /// Set while a confirmed close runs, so the same close does not ask again.
     pub(crate) session_close_confirmed: bool,
+    /// Bounded LIFO stack of recently closed sessions for Reopen Closed Session (Q5426).
+    pub(crate) recently_closed: ghostex_gx_core::RecentlyClosedSessions,
     pub(crate) endpoint: Option<GxserverEndpoint>,
     /// What the page shows while there is no list: the connection's last failure.
     pub(crate) status: Option<String>,

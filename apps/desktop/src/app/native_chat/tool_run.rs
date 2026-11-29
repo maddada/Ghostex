@@ -177,6 +177,7 @@ impl NativeChatView {
                 cards_as_rows
                     || (tools[*index]["exchange"] != true
                         && tools[*index]["sentMessage"] != true
+                        && tools[*index]["plan"] != true
                         && !self.has_workflow_card(&tools[*index]))
             })
             .collect();
@@ -713,6 +714,7 @@ impl NativeChatView {
                 cards_as_rows
                     || (tools[*index]["exchange"] != true
                         && tools[*index]["sentMessage"] != true
+                        && tools[*index]["plan"] != true
                         && !self.has_workflow_card(&tools[*index]))
             })
             .collect();
@@ -1112,6 +1114,8 @@ impl NativeChatView {
     /// An open tool row's detail: the command or arguments and the result, each a labelled block,
     /// on the rail that hangs from the row's glyph tile. The tool-call card opens its rows onto
     /// the same detail (`tool_card.rs`).
+    ///
+    /// CDXC:SessionChat 2026-11-29 DECISION: An opened web or file search shows its results as rows under a "Results" label row that carries the call's Copy button, which the approved drawing did not have; the user picked "Keep it" (Q144). The phone matches (`SearchResults.tsx`).
     pub(super) fn tool_detail_body(
         &mut self,
         key: &str,
@@ -1123,9 +1127,10 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let s = p.scale;
         let failed = tool["failed"] == true;
-        let detail = self.row_detail(key, "tool", message_id, index as u64);
-        let input = text(&detail, "input");
-        let mut output = text(&detail, "output");
+        let detail_value = self.row_detail(key, "tool", message_id, index as u64);
+        let detail = &detail_value;
+        let input = text(detail, "input");
+        let mut output = text(detail, "output");
         // Tool call lines show a long output's first lines and a button for the rest, instead of a
         // box that scrolls inside the chat (Q1962 in gx-chat-core `transcript/tool_card.rs`).
         let show_all_key = format!("show-all:{key}");
@@ -1142,9 +1147,27 @@ impl NativeChatView {
         let has_call = tool["hasCall"] == true;
         let command = tool["glyph"] == "terminal";
         // The first block's label row carries the copy button, which copies the whole call.
-        let mut copy = Some(text(&detail, "copyText")).filter(|copy| !copy.is_empty());
+        let mut copy = Some(text(detail, "copyText")).filter(|copy| !copy.is_empty());
         let mut detail: Vec<AnyElement> = Vec::new();
-        if !input.is_empty() {
+        // A web or file search opens onto its results as rows (gx-chat-core
+        // `transcript/search_results.rs`), the copy button above them.
+        if let Some(results) = Some(&detail_value["searchResults"]).filter(|r| r.is_object()) {
+            detail.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap(px(4.0 * s))
+                    .child(tool_body_header(
+                        format!("results:{key}"),
+                        Some("Results"),
+                        copy.take(),
+                        p,
+                    ))
+                    .children(self.search_results_rows(key, results, p, cx))
+                    .into_any_element(),
+            );
+        } else if !input.is_empty() {
             let label = if command {
                 Some("Command")
             } else if !output.is_empty() {
@@ -1162,7 +1185,7 @@ impl NativeChatView {
                 p,
             ));
         }
-        if !output.is_empty() {
+        if !output.is_empty() && !detail_value["searchResults"].is_object() {
             let label = has_call.then_some("Result");
             detail.push(self.tool_body(
                 format!("output:{key}"),
@@ -1175,35 +1198,12 @@ impl NativeChatView {
                 p,
             ));
             if capped {
-                let toggle = show_all_key.clone();
                 let show_all_label = if output_lines == 1 {
                     "Show 1 line".to_string()
                 } else {
                     format!("Show all {output_lines} lines")
                 };
-                detail.push(
-                    div()
-                        .id(SharedString::from(toggle.clone()))
-                        .role(gpui::Role::Button)
-                        .aria_label(show_all_label.clone())
-                        .flex_none()
-                        .self_start()
-                        .px(px(10.0 * s))
-                        .py(px(3.0 * s))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(p.border)
-                        .text_size(px(12.0 * s))
-                        .text_color(p.foreground)
-                        .chat_cursor_pointer()
-                        .hover(|style| style.bg(p.foreground.opacity(0.04)))
-                        .child(show_all_label)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.expanded.insert(toggle.clone());
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
+                detail.push(show_all_button(show_all_key.clone(), show_all_label, p, cx));
             }
         }
         if !detail.is_empty() {
@@ -1248,36 +1248,8 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let color = if failed { p.error() } else { p.muted };
-        let header = (label.is_some() || copy.is_some()).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0 * s))
-                .min_w_0()
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.25 * s))
-                        .text_color(p.muted)
-                        .child(label.unwrap_or_default().to_string()),
-                )
-                .when_some(copy, |this, copy| {
-                    this.child(super::code_block::action(
-                        SharedString::from(format!("copy:{key}")),
-                        "titlebar/copy.svg",
-                        "Copy",
-                        p,
-                        move |cx| {
-                            crate::app::helpers::gpui_copy_to_clipboard(
-                                ClipboardItem::new_string(copy.clone()),
-                                cx,
-                            )
-                        },
-                    ))
-                })
-        });
+        let header = (label.is_some() || copy.is_some())
+            .then(|| tool_body_header(key.clone(), label, copy, p));
         let mut style = TextViewStyle::default().default_cursor(true);
         // The box below is the frame; the block inside it adds no card of its own.
         style.code_block = StyleRefinement::default()
@@ -1324,6 +1296,77 @@ impl NativeChatView {
             )
             .into_any_element()
     }
+}
+
+/// A tool detail block's label row, with the copy button for the whole call when `copy` is set.
+pub(super) fn tool_body_header(
+    key: String,
+    label: Option<&str>,
+    copy: Option<String>,
+    p: &ChatAppearance,
+) -> AnyElement {
+    let s = p.scale;
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0 * s))
+        .min_w_0()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.25 * s))
+                .text_color(p.muted)
+                .child(label.unwrap_or_default().to_string()),
+        )
+        .when_some(copy, |this, copy| {
+            this.child(super::code_block::action(
+                SharedString::from(format!("copy:{key}")),
+                "titlebar/copy.svg",
+                "Copy",
+                p,
+                move |cx| {
+                    crate::app::helpers::gpui_copy_to_clipboard(
+                        ClipboardItem::new_string(copy.clone()),
+                        cx,
+                    )
+                },
+            ))
+        })
+        .into_any_element()
+}
+
+/// The pill under a cut list that shows the rest of it, remembered under `key` in the chat's
+/// open set (a tool output's "Show all N lines", a search's "Show all N files").
+pub(super) fn show_all_button(
+    key: String,
+    label: String,
+    p: &ChatAppearance,
+    cx: &mut Context<NativeChatView>,
+) -> AnyElement {
+    let s = p.scale;
+    div()
+        .id(SharedString::from(key.clone()))
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .flex_none()
+        .self_start()
+        .px(px(10.0 * s))
+        .py(px(3.0 * s))
+        .rounded_full()
+        .border_1()
+        .border_color(p.border)
+        .text_size(px(12.0 * s))
+        .text_color(p.foreground)
+        .chat_cursor_pointer()
+        .hover(|style| style.bg(p.foreground.opacity(0.04)))
+        .child(label)
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.expanded.insert(key.clone());
+            cx.notify();
+        }))
+        .into_any_element()
 }
 
 /// `text` as one fenced Markdown block, so it renders and copies verbatim: the fence is longer

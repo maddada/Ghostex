@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
     RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, owns_remote_session_message,
-    plan_remote_session_action,
+    plan_remote_session_action, session_is_restorable_on_close,
 };
 use serde_json::{Value, json};
 
@@ -155,6 +155,8 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_remote.counters.declined_machine += 1;
             return None;
         };
+        let restorable_close = plan.kind == RemoteActionKind::Close
+            && session_is_restorable_on_close(&self.gx_store.core, &plan.session);
         let counters = &mut self.gx_store.sidebar_remote.counters;
         counters.actions += 1;
         match plan.kind {
@@ -239,6 +241,8 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, _| {
                 if stopped {
                     this.gx_store.sidebar_remote.counters.stopped += 1;
+                } else if restorable_close {
+                    this.gx_store_record_closed_session(plan.session.clone());
                 }
                 this.gx_store_record_remote_action(
                     &plan,
