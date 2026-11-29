@@ -535,7 +535,7 @@ pub fn settle(
         Ok(result) => match result.get("composerText").and_then(Value::as_str) {
             Some(words) => vec![Effect::SetComposerText {
                 content: words.to_string(),
-                caret: Some(words.chars().count()),
+                caret: Some(words.encode_utf16().count()),
                 from_history: false,
             }],
             None => Vec::new(),
