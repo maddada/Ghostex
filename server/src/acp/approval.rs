@@ -303,7 +303,7 @@ pub enum AgentCommandUse {
 /// and icon, which say which CLI Ghostex reads the row as whatever its command says.
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. On those words: no accept-all flag; none of the flags that widen what the CLI does without asking; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`; and for a row Ghostex reads as Claude, Codex, Kiro or OpenClaude (by its id, its icon, a word of the command, or the account wrapper it starts with), the program is that CLI by bare name, or the account wrapper (`cswap` for Claude, `xswap` for Codex), so no launcher or path stands in for it. For a Claude, Codex, Kiro or OpenClaude row the words after the program are then held to a short list (`claude_flags_allowed`, `codex_words_allowed`, `kiro_words_allowed`, `openclaude_flags_allowed`): a model, an effort, and on a session's own command the conversation to resume. A saved row never names a conversation: every later chat of that agent would open inside it. The user's own devices are never asked.
+/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. On those words: no accept-all flag; none of the flags that widen what the CLI does without asking; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`; and for a row Ghostex reads as Claude, Codex, Kiro or OpenClaude (by its id, its icon, a word of the command, or the account wrapper it starts with), the program is that CLI by bare name, or the account wrapper (`cswap` for Claude, `xswap` for Codex), so no launcher or path stands in for it, and on a row whose id or icon names its CLI no other of the four either. For a Claude, Codex, Kiro or OpenClaude row the words after the program are then held to a short list (`claude_flags_allowed`, `codex_words_allowed`, `kiro_words_allowed`, `openclaude_flags_allowed`): a model, an effort, and on a session's own command the conversation to resume. A saved row never names a conversation: every later chat of that agent would open inside it. The user's own devices are never asked.
 /// SEE-ALSO: server/src/coordinators/read_only.rs and server/src/agents/launch_plan.rs (what is added to the command).
 pub fn agent_command_widens_reach(
     cmd: &str,
@@ -367,11 +367,26 @@ pub fn agent_command_widens_reach(
         || words.iter().any(|word| word.eq_ignore_ascii_case("kiro"));
     let is_openclaude = hinted("openclaude") || named(&["openclaude"]);
     if is_claude || is_codex || is_kiro || is_openclaude {
+        // A row whose id or icon names its CLI runs that CLI (or its account wrapper), not
+        // another of the four: Ghostex goes on reading the row by its id and icon, and adds that
+        // CLI's own words to whatever the command starts. Only a row with no such id or icon is
+        // read by the words of its command.
+        let by_row = [
+            hinted("claude"),
+            hinted("codex"),
+            hinted("kiro"),
+            hinted("openclaude"),
+        ];
+        let [claude, codex, kiro, openclaude] = if by_row.contains(&true) {
+            by_row
+        } else {
+            [is_claude, is_codex, is_kiro, is_openclaude]
+        };
         let own_program = !words[at].contains('/')
-            && ((is_claude && matches!(program, "claude" | "cswap"))
-                || (is_codex && matches!(program, "codex" | "xswap"))
-                || (is_kiro && matches!(program, "kiro-cli" | "kiro"))
-                || (is_openclaude && program == "openclaude"));
+            && ((claude && matches!(program, "claude" | "cswap"))
+                || (codex && matches!(program, "codex" | "xswap"))
+                || (kiro && matches!(program, "kiro-cli" | "kiro"))
+                || (openclaude && program == "openclaude"));
         if !own_program {
             return true;
         }
