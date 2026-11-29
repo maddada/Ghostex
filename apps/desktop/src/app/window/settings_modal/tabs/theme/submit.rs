@@ -195,7 +195,7 @@ impl ThemeTab {
         let store = self.store.clone();
         store_gxserver_rpc(
             &self.store,
-            "/api/theme",
+            "/api/themeSubmit",
             params,
             SUBMIT_TIMEOUT,
             move |result, cx| {
