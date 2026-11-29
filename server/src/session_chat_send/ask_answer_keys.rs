@@ -594,15 +594,44 @@ pub fn build_antigravity_ask_answer_keys(
 
 /// Whether Antigravity's ask_question panel is on screen at its first question, which is where
 /// the key plan starts. Esc on a screen without the panel would interrupt the agent's turn.
+///
+/// Read from the live panel only: its `esc Skip` hint among the last lines of the screen (only
+/// agy's status line may follow it, as under its permission panel), and the nearest question
+/// header above that hint is `Question 1/N:`. A header or hint anywhere else on the screen (a
+/// command line holding both) is not the panel.
 pub fn antigravity_question_panel_at_start(
     questions: &[SessionChatQuestion],
     screen_text: &str,
 ) -> bool {
-    let header = format!("Question 1/{}:", questions.len());
-    screen_text
+    const TAIL_LINES: usize = 3;
+    let lines: Vec<&str> = screen_text
         .lines()
-        .any(|line| line.trim_start().starts_with(&header))
-        && screen_text.lines().any(|line| line.contains("esc Skip"))
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let Some(hint) = lines.iter().rposition(|line| line.contains("esc Skip")) else {
+        return false;
+    };
+    if lines.len() - hint > TAIL_LINES {
+        return false;
+    }
+    let is_header = |line: &str| {
+        line.trim_start()
+            .strip_prefix("Question ")
+            .and_then(|rest| rest.split_once(':'))
+            .and_then(|(count, _)| count.split_once('/'))
+            .is_some_and(|(at, of)| {
+                !at.is_empty()
+                    && !of.is_empty()
+                    && at.chars().all(|ch| ch.is_ascii_digit())
+                    && of.chars().all(|ch| ch.is_ascii_digit())
+            })
+    };
+    let header = format!("Question 1/{}:", questions.len());
+    lines[..hint]
+        .iter()
+        .rev()
+        .find(|line| is_header(line))
+        .is_some_and(|line| line.trim_start().starts_with(&header))
 }
 
 /*

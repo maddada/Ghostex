@@ -1071,42 +1071,31 @@ async fn answer_session_chat_prompt(
                 })
                 .as_deref()
                 == Some("omp");
-            // CDXC:SessionChat 2026-11-29 WHY: An Allow that names no card (an older client, the CLI) was typed as `1` whatever the screen showed, so on an Antigravity panel whose card is answered only in the terminal it ran "Yes, run command" (the security review of #862). While the card shown, or a fresh reading of the screen, is such a panel, an Allow is refused; Deny stays an Escape.
+            // CDXC:SessionChat 2026-11-29 WHY: An Allow that names no card (an older client, the CLI) was typed as `1` whatever the screen showed, so on an Antigravity panel whose card is answered only in the terminal it ran "Yes, run command" (the security review of #862). A terminal Antigravity session stores no hook card (agy fires no hook that names its request), so only a row pick, which reads the screen as it is written, ever answers its panel: every such Allow is refused, also when the screen cannot be read or changes before the queued key is written (the security review of #866). For other agents an Allow is refused while the card shown is answered only in the terminal. Deny stays an Escape. A Native session answered above.
             if !approval_send.is_empty() && !omp {
-                let agent = session_chat_agent_for_session(&target.session);
-                let shown = crate::session_chat_options::cached_session_chat_terminal_notice(
-                    state,
-                    &target.project_id,
-                    &target.session_id,
-                );
-                // Only Antigravity draws such a panel, so only its screen is read again.
-                let on_screen =
-                    if crate::session_chat_options::session_chat_option_agent(agent.as_deref())
-                        == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity)
-                    {
-                        crate::session_chat_send::capture_session_terminal_text(&target.zmx_name)
-                            .await
-                            .and_then(|text| {
-                                crate::session_chat_notice::classify_session_chat_terminal_notice(
-                                    agent.as_deref(),
-                                    &text,
-                                )
-                            })
-                    } else {
-                        None
-                    };
-                if shown
-                    .iter()
-                    .chain(on_screen.iter())
-                    .any(|notice| notice.is_answered_in_terminal())
-                {
+                let antigravity =
+                    crate::session_chat_options::session_chat_option_agent(
+                        session_chat_agent_for_session(&target.session).as_deref(),
+                    ) == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity);
+                let shown_terminal_only =
+                    crate::session_chat_options::cached_session_chat_terminal_notice(
+                        state,
+                        &target.project_id,
+                        &target.session_id,
+                    )
+                    .is_some_and(|notice| notice.is_answered_in_terminal());
+                if antigravity || shown_terminal_only {
                     return domain_error_response(
                         endpoint_path,
                         request_id,
                         DomainStateError {
                             code: crate::session_chat_send::ANSWER_IN_TERMINAL,
-                            message: "This approval can only be answered in the terminal."
-                                .to_string(),
+                            message: if antigravity {
+                                "Pick a row on Antigravity's card, or answer it in the terminal."
+                            } else {
+                                "This approval can only be answered in the terminal."
+                            }
+                            .to_string(),
                         },
                     );
                 }
@@ -1461,15 +1450,32 @@ async fn answer_session_chat_prompt(
                     &crate::session_chat_send::build_codex_ask_answer_keys(&questions, &selections),
                 ),
                 Some("antigravity") => {
-                    let on_screen =
+                    let screen =
                         crate::session_chat_send::capture_session_terminal_text(&target.zmx_name)
-                            .await
-                            .is_some_and(|screen_text| {
-                                crate::session_chat_send::antigravity_question_panel_at_start(
-                                    &questions,
-                                    &screen_text,
-                                )
-                            });
+                            .await;
+                    // CDXC:SessionChat 2026-11-29 WHY: The answer is digits typed into the question panel, and Antigravity's permission panel reads the same digits ("1" is "Yes, run command"). A command line holding `Question 1/1:` and `esc Skip` passed the old check, which looked for both anywhere on the screen, so the question's first option approved the command (the security review of #866). An answer is refused while a permission panel is on screen, and the question panel must be the live one at the bottom.
+                    if screen.as_deref().is_some_and(|screen_text| {
+                        crate::session_chat_antigravity_permission::detect_antigravity_permission_picker(
+                            screen_text,
+                        )
+                        .is_some()
+                    }) {
+                        return domain_error_response(
+                            endpoint_path,
+                            request_id,
+                            DomainStateError {
+                                code: crate::session_chat_send::ANSWER_IN_TERMINAL,
+                                message: "Antigravity is asking for permission on its screen, so the answer to its question was not sent. Answer both in the terminal."
+                                    .to_string(),
+                            },
+                        );
+                    }
+                    let on_screen = screen.as_deref().is_some_and(|screen_text| {
+                        crate::session_chat_send::antigravity_question_panel_at_start(
+                            &questions,
+                            screen_text,
+                        )
+                    });
                     if !on_screen {
                         return domain_error_response(
                             endpoint_path,

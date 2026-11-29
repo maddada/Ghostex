@@ -322,6 +322,16 @@ fn answer_commands(session: Option<&Value>, chat: &str) -> String {
         Some(SessionChatInteractivePrompt::Question { .. }) => format!(
             "Answer: `ghostex answer-session-chat-prompt {chat} --answer-json '{{\"kind\":\"question\",\"selections\":[{{\"indices\":[0]}}]}}'`, one selection per question in order (`indices` are the options you pick, from 0; `{{\"other\":\"<text>\"}}` for a written answer)."
         ),
+        // An Antigravity chat's screen panel waits for the user, as Autopilot leaves it
+        // (CDXC:Autopilot 2026-11-29 DECISION in server/src/server/autopilot_answers.rs).
+        None if session.is_some_and(|session| {
+            crate::session_chat_options::session_chat_option_agent(
+                crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
+            ) == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity)
+        }) =>
+        {
+            "Antigravity asks on its screen, which only the user answers: tell the user.".to_string()
+        }
         None => format!(
             "It asks on its screen: read it with `ghostex read-text {chat} --lines 40`, then pick its row with `ghostex answer-session-chat-prompt {chat} --answer-json '{{\"kind\":\"terminalChoice\",\"choiceIndex\":<row, 0 for the first>}}'`, or tell the user."
         ),
