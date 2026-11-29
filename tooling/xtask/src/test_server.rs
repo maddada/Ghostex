@@ -637,7 +637,51 @@ fn start(args: &[String]) -> Res<i32> {
         }
         None => Server::new(&name, port),
     };
-    prepare_folder(&server, &debug, linked)?;
+    // A dry run of a new name leaves nothing behind: the folders it makes to run `env` and `zmx list`
+    // through the server's own environment are removed again, whatever happened in between.
+    let leave_nothing = dry_run && !server.folder.exists() && !server.home().exists();
+    let prepared = prepare_and_check(
+        &server,
+        &debug,
+        linked,
+        isolated_home,
+        network.as_deref(),
+        dry_run,
+    );
+    if leave_nothing {
+        let _ = fs::remove_dir_all(&server.folder);
+        let _ = fs::remove_dir_all(server.home());
+    }
+    if dry_run || prepared.is_err() {
+        return prepared.map(|_| 0);
+    }
+    launch(&server)?;
+    drop(lock);
+    add_projects(&server, &projects)?;
+    println!(
+        "Test server {} runs on port {} (pid {}, log {}), server id {}, zmx folder {}.",
+        server.name,
+        server.port,
+        server.pid().unwrap_or(0),
+        server.log_file().display(),
+        server.server_id().unwrap_or_else(|| "?".into()),
+        server.zmx_dir().display()
+    );
+    print_env(&server);
+    Ok(0)
+}
+
+/// Makes the server's folders, binaries, own HOME, network state, id and record, then for a dry run
+/// prints what it would see instead of launching it.
+fn prepare_and_check(
+    server: &Server,
+    debug: &Path,
+    linked: bool,
+    isolated_home: bool,
+    network: Option<&str>,
+    dry_run: bool,
+) -> Res {
+    prepare_folder(server, debug, linked)?;
     if isolated_home {
         let user_home = server.home().join("user-home");
         fs::create_dir_all(&user_home)?;
@@ -666,8 +710,8 @@ fn start(args: &[String]) -> Res<i32> {
             home_dir().display()
         );
     }
-    set_network(&server, network.as_deref().unwrap_or("online"))?;
-    ensure_isolated(&server)?;
+    set_network(server, network.unwrap_or("online"))?;
+    ensure_isolated(server)?;
     server.write_env_file()?;
     fs::write(
         server.folder.join(RECORD_FILE),
@@ -680,23 +724,9 @@ fn start(args: &[String]) -> Res<i32> {
         }))? + "\n",
     )?;
     if dry_run {
-        print_isolation(&server)?;
-        return Ok(0);
+        print_isolation(server)?;
     }
-    launch(&server)?;
-    drop(lock);
-    add_projects(&server, &projects)?;
-    println!(
-        "Test server {} runs on port {} (pid {}, log {}), server id {}, zmx folder {}.",
-        server.name,
-        server.port,
-        server.pid().unwrap_or(0),
-        server.log_file().display(),
-        server.server_id().unwrap_or_else(|| "?".into()),
-        server.zmx_dir().display()
-    );
-    print_env(&server);
-    Ok(0)
+    Ok(())
 }
 
 /// The home of a test server made now: /tmp/gxts-<uid>-<name>.
