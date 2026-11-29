@@ -102,6 +102,10 @@ pub fn restore_previous_session(
                 "/launchSettings/agentCommand",
                 "/launchSettings/agentLaunchPlan/startupText",
                 "/launchSettings/agentLaunchPlan/command",
+                // A restore carries these two over (`RESTORED_RUNTIME_KEYS`), and a wake starts
+                // the session with them.
+                "/runtimeSettings/agentCommand",
+                "/runtimeSettings/accountCommand",
             ]
             .iter()
             .any(|ptr| {
