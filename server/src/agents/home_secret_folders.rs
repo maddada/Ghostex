@@ -24,6 +24,7 @@ const CODEX_PROFILE: &str = "ghostex-home";
 ///
 /// CDXC:AgentSandbox 2026-11-30 WHY:
 /// Security review of PR #877, finding N1, for Terminal-based Codex chats and Switch to Terminal: Codex merges config tables across layers key by key, so a lower layer can add keys to a table a higher one defines. The profile had one fixed name, `ghostex-home`, and a trusted project's `.codex/config.toml` holding `[permissions.ghostex-home.filesystem]` with `"<home>" = "write"` widened the chat without naming a sandbox anywhere. Every launch and every resume now defines the profile under a new name no file written beforehand can hold. The saved command of a session never held the profile (it is added to the command on each run), and one that did is cleaned first (`without_ghostex_profile_flags`). A saved Codex thread resumes under the new name because Codex passes a launch's `-c default_permissions` to the resume as its permission choice (`ResumePermissions` in codex-rs/tui, 0.172; `codex exec resume` checked the same way), so the name the thread was saved under does not have to exist any more.
+/// The name is not a secret once the chat runs: the launch line is typed into the session's own terminal and sits on the process's command line. It only has to be unknown before that launch.
 /// What the chat shows is the plain name (`codex_profile_plain_name`).
 /// SEE-ALSO: `build_cli_switch_argv_with_options` in server/src/acp/spec.rs (Switch to Terminal), `codex_permissions_choice` in server/src/session_chat_options/agent_matchers.rs.
 pub(crate) fn codex_profile_run_name(plain: &str) -> String {
@@ -47,75 +48,102 @@ pub(crate) fn codex_profile_plain_name(name: &str) -> &str {
     }
 }
 
-/// `command` without the `-c` flags an earlier run added for a Ghostex profile (its table and the
-/// `default_permissions` naming it), whatever name that run used. Every other word and its quoting
-/// stays as it was.
-fn without_ghostex_profile_flags(command: &str) -> String {
-    map_ghostex_profile_flags(command, |_| None)
+/// The plain name of one of the two profiles this file writes, from the name a run gave it
+/// (`ghostex-home`, `ghostex-home-<32 hex digits>`, and the same for the gbot API profile).
+/// `None` for every other name, a profile of the user's own that starts with `ghostex-` included.
+fn own_profile(name: &str) -> Option<&'static str> {
+    [CODEX_PROFILE, CODEX_API_PROFILE]
+        .into_iter()
+        .find(|plain| name == *plain || codex_profile_plain_name(name) == *plain)
 }
 
-/// `command` with every Ghostex profile in it under a new name for this run: a saved launch
-/// command that is run again as it is (a chat woken before its first message, Try again after a
-/// failed start) would otherwise keep the name it was saved with, the fixed `ghostex-home` of an
-/// older Ghostex included. The profile's contents stay as saved.
-pub(crate) fn with_fresh_codex_profile_names(command: &str) -> String {
-    let mut renamed: Vec<(String, String)> = Vec::new();
-    map_ghostex_profile_flags(command, |value| {
-        let (before, name, after) = match value.strip_prefix("permissions.") {
-            Some(rest) => {
-                let (name, after) = rest.split_once('=')?;
-                ("permissions.", name, format!("={after}"))
-            }
-            None => {
-                let name = value
-                    .strip_prefix("default_permissions=\"")?
-                    .strip_suffix('"')?;
-                ("default_permissions=\"", name, "\"".to_string())
-            }
-        };
-        let fresh = match renamed.iter().find(|(old, _)| old == name) {
-            Some((_, fresh)) => fresh.clone(),
-            None => {
-                let fresh = codex_profile_run_name(codex_profile_plain_name(name));
-                renamed.push((name.to_string(), fresh.clone()));
-                fresh
-            }
-        };
-        Some(format!("{before}{fresh}{after}"))
+/// One `-c` flag of a Codex command that defines or names a permission profile: the text before
+/// the profile's name, the name, and the text after it.
+struct ProfileFlag<'a> {
+    before: &'static str,
+    name: &'a str,
+    after: &'a str,
+}
+
+/// Reads `permissions.<name>=<table>` and `default_permissions="<name>"`. A dotted key under a
+/// profile (`permissions.<name>.filesystem...`) and anything written another way is not one.
+fn profile_flag(value: &str) -> Option<ProfileFlag<'_>> {
+    if let Some(rest) = value.strip_prefix("permissions.") {
+        let (name, _) = rest.split_once('=')?;
+        return Some(ProfileFlag {
+            before: "permissions.",
+            name,
+            after: &rest[name.len()..],
+        });
+    }
+    let rest = value.strip_prefix("default_permissions=\"")?;
+    let name = rest.strip_suffix('"')?;
+    Some(ProfileFlag {
+        before: "default_permissions=\"",
+        name,
+        after: "\"",
     })
 }
 
-/// Walks the `-c '<value>'` flags of `command` that belong to a Ghostex profile
-/// (`permissions.ghostex-...` and `default_permissions="ghostex-..."`), written the way
-/// `quote_shell_arg` writes them outside Windows (where no profile is added). `change` answers
-/// the value to write in its place, or `None` to take the flag out; every other word stays.
-fn map_ghostex_profile_flags(
+/// `command` without the `-c` flags an earlier run added for one of Ghostex's two profiles (its
+/// table and the `default_permissions` naming it), whatever name that run used. Every other word
+/// and its quoting stays as it was.
+fn without_ghostex_profile_flags(command: &str) -> String {
+    map_own_profile_flags(command, |_, _| None)
+}
+
+/// `command` with Ghostex's profile in it under a new name for this run: a saved launch command
+/// or restore script that is run again as it is (a chat woken before its first message, Try again
+/// after a failed start, an automation that continues a conversation) would otherwise keep the
+/// name it was saved with, the fixed `ghostex-home` of an older Ghostex included. The profile's
+/// contents stay as saved, and so does everything else in the text.
+pub(crate) fn with_fresh_codex_profile_names(command: &str) -> String {
+    let mut renamed: Vec<(String, String)> = Vec::new();
+    map_own_profile_flags(command, |flag, plain| {
+        let fresh = match renamed.iter().find(|(old, _)| old == flag.name) {
+            Some((_, fresh)) => fresh.clone(),
+            None => {
+                let fresh = codex_profile_run_name(plain);
+                renamed.push((flag.name.to_string(), fresh.clone()));
+                fresh
+            }
+        };
+        Some(format!("{}{fresh}{}", flag.before, flag.after))
+    })
+}
+
+/// Walks the `-c '<value>'` flags of `command` that define or name one of Ghostex's two profiles
+/// (`own_profile`), written the way `quote_shell_arg` writes them outside Windows (where no
+/// profile is added). `change` answers the value to write in its place, or `None` to take the
+/// flag out. Every other word stays, a profile of the user's own whose name starts with
+/// `ghostex-` included: renaming that one would point the command at a profile no file defines.
+fn map_own_profile_flags(
     command: &str,
-    mut change: impl FnMut(&str) -> Option<String>,
+    mut change: impl FnMut(&ProfileFlag<'_>, &'static str) -> Option<String>,
 ) -> String {
     let mut out = String::with_capacity(command.len());
     let mut rest = command;
     while let Some(index) = rest.find("-c '") {
         let word_start = index + "-c ".len();
         let at_word = index == 0 || rest[..index].ends_with(char::is_whitespace);
-        let ours = at_word
+        let word = at_word
             .then(|| single_quoted_word(&rest[word_start..]))
-            .flatten()
-            .filter(|(value, _)| {
-                value.starts_with("permissions.ghostex-")
-                    || value.starts_with("default_permissions=\"ghostex-")
-            });
+            .flatten();
+        let ours = word.as_ref().and_then(|(value, length)| {
+            let flag = profile_flag(value)?;
+            let plain = own_profile(flag.name)?;
+            Some((change(&flag, plain), *length))
+        });
         match ours {
-            Some((value, length)) => {
-                match change(&value) {
-                    Some(value) => {
-                        out.push_str(&rest[..word_start]);
-                        out.push('\'');
-                        out.push_str(&value.replace('\'', "'\\''"));
-                        out.push('\'');
-                    }
-                    None => out.push_str(rest[..index].trim_end()),
-                }
+            Some((Some(value), length)) => {
+                out.push_str(&rest[..word_start]);
+                out.push('\'');
+                out.push_str(&value.replace('\'', "'\\''"));
+                out.push('\'');
+                rest = &rest[word_start + length..];
+            }
+            Some((None, length)) => {
+                out.push_str(rest[..index].trim_end());
                 rest = &rest[word_start + length..];
             }
             None => {
