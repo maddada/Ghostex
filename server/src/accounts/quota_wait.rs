@@ -29,8 +29,9 @@ use crate::{
     logging::{GxserverLogInput, LogLevel},
     server::AppState,
     session_chat_notice::{
-        parse_notice_reset_duration, SessionChatTerminalNotice, SessionChatTerminalNoticeAction,
-        SessionChatTerminalNoticeActionKind, SESSION_CHAT_NOTICE_USAGE_LIMIT,
+        parse_notice_reset_at, NoticeResetKind, SessionChatTerminalNotice,
+        SessionChatTerminalNoticeAction, SessionChatTerminalNoticeActionKind,
+        SESSION_CHAT_NOTICE_USAGE_LIMIT,
     },
     storage::open_gxserver_database,
 };
@@ -203,9 +204,28 @@ pub(crate) fn observe(
         .ok()
         .map(|t| t.with_timezone(&Utc))
         .unwrap_or(now);
-    let duration = parse_notice_reset_duration(n);
-    let resets_at = duration.map(|d| anchor + d);
-    let resume_at = resets_at.map(|t| t + chrono::Duration::seconds(RESUME_BUFFER_SECS));
+    let transcript_limit_at =
+        crate::session_chat_notice_progress::usage_limit_error_at(project_id, session_id);
+    let parsed_reset = parse_notice_reset_at(n, transcript_limit_at, anchor);
+    let resets_at = parsed_reset.map(|reset| reset.at);
+    let resume_at = parsed_reset.map(|reset| {
+        let buffer = match reset.kind {
+            NoticeResetKind::Clock => 60,
+            NoticeResetKind::Duration => RESUME_BUFFER_SECS,
+        };
+        reset.at + chrono::Duration::seconds(buffer)
+    });
+    let autopilot_covered = crate::autopilot::read_config(&state.paths).covers(
+        project_id,
+        crate::autopilot::main_project_of(&project).as_deref(),
+        session_id,
+    );
+    let auto_arm = autopilot_covered
+        && resume_at.is_some()
+        && session
+            .pointer("/runtimeSettings/accountRecoverySuppressed")
+            .and_then(Value::as_bool)
+            != Some(true);
     let prior_grokbot_notified = existing.as_ref().and_then(|e| {
         let notified = e["grokbotNotifiedAt"].as_str().filter(|s| !s.is_empty())?;
         let still_same_window = e["status"].as_str() == Some("blocked")
@@ -213,7 +233,7 @@ pub(crate) fn observe(
         still_same_window.then(|| notified.to_string())
     });
     let mut record = json!({
-        "status": "blocked",
+        "status": if auto_arm { "waiting" } else { "blocked" },
         "detectedAt": n.detected_at,
         "since": now.to_rfc3339(),
         "resetsAt": resets_at.map(|t| t.to_rfc3339()),
@@ -221,6 +241,9 @@ pub(crate) fn observe(
         "model": model_label.filter(|m| !m.trim().is_empty()),
         "evidence": n.details,
     });
+    if auto_arm {
+        record["autoArmedByAutopilot"] = json!(true);
+    }
     if let Some(notified_at) = prior_grokbot_notified {
         record["grokbotNotifiedAt"] = json!(notified_at);
     }
@@ -271,6 +294,11 @@ pub(crate) fn observe(
         }
     }
     let _ = save_state(state, &repo, &session, Some(record));
+    if auto_arm {
+        if let Some(at) = resume_at {
+            super::api_errors::wake_at(state, project_id, session_id, at);
+        }
+    }
 }
 
 /// Suppresses the current quota banner when the user switches model or sends a message, clearing
@@ -403,8 +431,12 @@ pub(crate) async fn answer_wait_for_reset(
                 let notice = crate::session_chat_options::cached_session_chat_terminal_notice(
                     &state_bg, &pid_bg, &sid_bg,
                 );
-                let duration = notice.as_ref().and_then(parse_notice_reset_duration);
-                let resets_at = duration.map(|d| now + d);
+                let transcript_limit_at =
+                    crate::session_chat_notice_progress::usage_limit_error_at(&pid_bg, &sid_bg);
+                let resets_at = notice
+                    .as_ref()
+                    .and_then(|notice| parse_notice_reset_at(notice, transcript_limit_at, now))
+                    .map(|reset| reset.at);
                 json!({
                     "detectedAt": notice.as_ref().map(|n| n.detected_at.clone()).unwrap_or_else(|| now.to_rfc3339()),
                     "since": now.to_rfc3339(),
@@ -632,6 +664,23 @@ pub(crate) fn plan_due_resume(
     if record["status"].as_str() != Some("waiting") {
         return Ok(None);
     }
+    if record["autoArmedByAutopilot"].as_bool() == Some(true) {
+        let covered = repo.get_project(pid)?.is_some_and(|project| {
+            crate::autopilot::read_config(&state.paths).covers(
+                pid,
+                crate::autopilot::main_project_of(&project).as_deref(),
+                sid,
+            )
+        });
+        if !covered {
+            let mut reverted = record.clone();
+            reverted["status"] = json!("blocked");
+            reverted["autoArmedByAutopilot"] = Value::Null;
+            reverted["updatedAt"] = json!(Utc::now().to_rfc3339());
+            save_state(state, repo, session, Some(reverted))?;
+            return Ok(None);
+        }
+    }
     let now = Utc::now();
     // If an assistant reply already cleared the error, clear the wait without sending anything.
     if crate::session_chat_notice_progress::has_cleared_error(state, pid, sid) {
@@ -686,11 +735,15 @@ pub(crate) fn plan_due_resume(
         error: None,
         details: Some(json!({ "projectId": pid, "sessionId": sid })),
     });
+    let coordinator = fresh["runtimeSettings"]
+        .as_object()
+        .is_some_and(crate::agents::session_is_coordinator);
     Ok(Some(recovery::Plan::for_quota_wait(
         pid.into(),
         sid.into(),
         claim,
         queue.deliverable_head().map(|p| p.id.clone()),
+        coordinator,
     )))
 }
 
@@ -729,6 +782,8 @@ pub(crate) fn finish_delivery(
             record["resumeAt"] = Value::Null;
             record["updatedAt"] = json!(Utc::now().to_rfc3339());
             let _ = save_state(state, &repo, &session, Some(record));
+            crate::server::request_report_retry(&(project_id.to_string(), session_id.to_string()));
+            crate::server::note_thread_resumed_after_limit(state, &db, &session);
         }
         Err(error) => {
             let now = Utc::now();

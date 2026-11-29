@@ -20,6 +20,8 @@ type SessionKey = (String, String);
 struct PendingRecovery {
     observed: BTreeMap<SessionKey, String>,
     pending: BTreeSet<SessionKey>,
+    /// True when a config change (e.g. Autopilot toggled on/off) should sweep all running sessions.
+    full_sweep: bool,
     /// Saved accounts a new usage reading shows reset before their reset time (reset_used.rs).
     resets: Vec<(Provider, String)>,
 }
@@ -61,8 +63,22 @@ impl RecoverySignals {
             .insert(key);
         self.changed.notify_one();
     }
-    fn take(&self) -> BTreeSet<SessionKey> {
-        std::mem::take(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()).pending)
+    /// Runs a full pass over all non-stopped sessions now (e.g. when Autopilot is toggled on/off).
+    pub(crate) fn wake_all(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .full_sweep = true;
+        self.changed.notify_one();
+    }
+    fn take(&self) -> Option<BTreeSet<SessionKey>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let pending = std::mem::take(&mut state.pending);
+        if std::mem::take(&mut state.full_sweep) {
+            None
+        } else {
+            Some(pending)
+        }
     }
     /// A usage reading says this saved account was reset early (runtime.rs): the recovery loop,
     /// which holds the app state, continues the sessions waiting on it (reset_used.rs).
@@ -81,9 +97,36 @@ impl RecoverySignals {
 const CONTINUE: &str = "Continue the unfinished task from the last confirmed progress after the temporary error or usage limit. Check the current state first and do not repeat completed actions. If the task is already complete, report that and stop.";
 /// CDXC:AgentProviders 2026-11-14 DECISION:
 /// GitHub #608: a user with no saved accounts left Ghostex closed overnight, and on launch account recovery restarted their orchestrator and typed the Continue prompt, about 10% of their usage, with nothing in the app saying so. From the decision page (i608-fix), the user picked: with no saved account recovery does nothing at a usage limit, so the session stays at the agent's own limit notice (Q3227 "stay stopped"; "Wait for reset", picked on purpose, still waits); a limit wait left from before a gxserver restart never sends on its own, the limit card asks instead (Q3228 "ask first"); every wait shows on the limit card with Stop, and the prompt Ghostex types says Ghostex sent it (Q3229 "card and line"); Switch accounts stays the default (Q3230).
-/// SEE-ALSO: server/src/accounts/limit_wait.rs (the card's facts), packages/gx-chat-core/src/questions/account_wait.rs (its words and buttons), server/src/session_chat_send/answer_http.rs (Continue, Not now and Stop).
+/// CDXC:AgentProviders 2026-11-29 DECISION:
+/// GitHub #812: extends #608 for sessions covered by Autopilot. When Autopilot is on, the account policy is enabled (not explicitly set to "Do nothing"), and no saved account can take over, Ghostex reads the reset time from the agent's own limit message ("resets in ..." or clock time with timezone like "resets 3pm (Europe/Berlin)"), schedules one carry-on right after that reset (+ small margin), sends the usual Continue message, and tells the coordinator its threads resumed. When Autopilot is off (on Switch accounts) or the policy is explicitly set to "Do nothing", Q3227 stays unchanged: nothing is scheduled or sent, and "I reset it, continue" stays the way.
+/// SEE-ALSO: server/src/accounts/limit_wait.rs (the card's facts), packages/gx-chat-core/src/questions/account_wait.rs (its words and buttons), server/src/session_chat_send/answer_http.rs (Continue, Not now and Stop), server/src/session_chat_notice/classify.rs (`parse_notice_reset`), server/src/server/coordinator_runtime.rs (`note_thread_resumed_after_limit`).
 pub(crate) const PAUSED_AFTER_RESTART: &str =
     "Ghostex restarted while this session waited for its usage limit.";
+/// Small margin past the reset time parsed from an agent's own limit message before sending
+/// Continue: clock times ("resets 3pm") only carry minute precision, so a full minute clears
+/// the boundary; relative durations ("resets in 30s") carry seconds.
+const NOTICE_CLOCK_RESET_MARGIN_SECS: i64 = 60;
+const NOTICE_DURATION_RESET_MARGIN_SECS: i64 = 30;
+pub(crate) fn notice_reset_resume_at(
+    reset: crate::session_chat_notice::NoticeReset,
+) -> DateTime<Utc> {
+    let margin = match reset.kind {
+        crate::session_chat_notice::NoticeResetKind::Clock => NOTICE_CLOCK_RESET_MARGIN_SECS,
+        crate::session_chat_notice::NoticeResetKind::Duration => NOTICE_DURATION_RESET_MARGIN_SECS,
+    };
+    reset.at + chrono::Duration::seconds(margin)
+}
+fn autopilot_covers_session(state: &AppState, project: &Value, session: &Value) -> bool {
+    let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
+    else {
+        return false;
+    };
+    crate::autopilot::read_config(&state.paths).covers(
+        pid,
+        crate::autopilot::main_project_of(project).as_deref(),
+        sid,
+    )
+}
 /// Q3227: at a usage limit with Switch accounts and no saved account of this provider there is
 /// nothing to switch to, so recovery leaves the session where the agent stopped it.
 pub(super) fn stays_stopped_at_limit(
@@ -165,7 +208,7 @@ pub(crate) fn start(state: Arc<AppState>) {
                 _ = shutdown.recv() => break,
                 _ = clock.tick() => None,
                 _ = state.accounts.recovery.changed.notified() => {
-                    Some(state.accounts.recovery.take())
+                    state.accounts.recovery.take()
                 }
             };
             for (provider, account) in state.accounts.recovery.take_resets() {
@@ -181,10 +224,27 @@ pub(crate) fn start(state: Arc<AppState>) {
             match tokio::task::spawn_blocking(move || collect(&scan, restart, targets)).await {
                 Ok(Ok(plans)) => {
                     first = false;
-                    for plan in plans {
+                    let (coordinators, rest): (Vec<Plan>, Vec<Plan>) =
+                        plans.into_iter().partition(|plan| plan.coordinator);
+                    if coordinators.is_empty() {
+                        for plan in rest {
+                            let state = state.clone();
+                            tokio::spawn(async move {
+                                deliver(state, plan).await;
+                            });
+                        }
+                    } else {
                         let state = state.clone();
                         tokio::spawn(async move {
-                            deliver(state, plan).await;
+                            for plan in coordinators {
+                                deliver(state.clone(), plan).await;
+                            }
+                            for plan in rest {
+                                let state = state.clone();
+                                tokio::spawn(async move {
+                                    deliver(state, plan).await;
+                                });
+                            }
                         });
                     }
                 }
@@ -224,6 +284,7 @@ pub(crate) struct Plan {
     claim: String,
     prompt: Option<String>,
     quota_wait: bool,
+    coordinator: bool,
 }
 impl Plan {
     pub(super) fn for_quota_wait(
@@ -231,6 +292,7 @@ impl Plan {
         session: String,
         claim: String,
         prompt: Option<String>,
+        coordinator: bool,
     ) -> Self {
         Self {
             project,
@@ -238,6 +300,7 @@ impl Plan {
             claim,
             prompt,
             quota_wait: true,
+            coordinator,
         }
     }
 }
@@ -400,8 +463,10 @@ pub(crate) fn collect(
             ),
         }
     }
-    // A provider with nothing saved follows `Policy::default`, which is on.
+    // A provider with nothing saved follows `Policy::default`, which is on. Explicit "Do nothing"
+    // (!policy.enabled) wins over Autopilot, though any active wait still settles first.
     if registry.accounts.is_empty()
+        && super::limit_wait::waiting_sessions().is_empty()
         && [Provider::Claude, Provider::Codex]
             .into_iter()
             .all(|provider| {
@@ -643,17 +708,19 @@ fn restore_session(
             .and_then(Value::as_str)
             == Some("usageLimit")
     {
-        // CDXC:AgentProviders 2026-11-14 DECISION in `pause_after_restart`.
+        // CDXC:AgentProviders 2026-11-14 DECISION in `pause_after_restart`, extended by #812.
         let leaves_alone = repo
             .get_project(pid)?
-            .and_then(|project| launch::provider(&project, &session))
-            .is_some_and(|provider| {
-                stays_stopped_at_limit(
-                    registry,
-                    provider,
-                    &launch::effective_policy(registry, provider, &session),
+            .and_then(|project| {
+                let provider = launch::provider(&project, &session)?;
+                let policy = launch::effective_policy(registry, provider, &session);
+                let covered = autopilot_covers_session(state, &project, &session);
+                Some(
+                    !policy.enabled
+                        || (stays_stopped_at_limit(registry, provider, &policy) && !covered),
                 )
-            });
+            })
+            .unwrap_or(false);
         // Q3235: with "Resume sessions after a restart" on, the wait carries on without the card.
         let carries_on =
             crate::computer_startup::ComputerStartupSettings::read(&state.paths).resume_sessions;
@@ -669,6 +736,12 @@ fn restore_session(
             save(state, repo, &session, recovery)?;
             if let Some(row) = repo.get_session(pid, sid)? {
                 super::limit_wait::restore(&row);
+            }
+        } else if let Some(next_at) =
+            time(session.pointer("/runtimeSettings/accountRecovery/nextAttemptAt"))
+        {
+            if next_at > Utc::now() {
+                super::api_errors::wake_at(state, pid, sid, next_at);
             }
         }
     } else if matches!(
@@ -763,6 +836,29 @@ pub(crate) fn plan_session(
             .and_then(Value::as_bool)
             == Some(true)
     {
+        // Explicit "Do nothing" (!policy.enabled) wins over Autopilot (including hub sessions):
+        // clear any stale usage-limit wait left from before the policy was turned off.
+        if !policy.enabled
+            && old
+                .pointer("/runtimeSettings/accountRecovery/trigger")
+                .and_then(Value::as_str)
+                == Some("usageLimit")
+            && matches!(
+                old.pointer("/runtimeSettings/accountRecovery/status")
+                    .and_then(Value::as_str),
+                Some("waiting" | "paused")
+            )
+        {
+            let _gate = state.accounts.mutation_gate();
+            if let Some(session) = repo.get_session(pid, sid)? {
+                let current_policy =
+                    launch::effective_policy(&store::read(db)?, provider, &session);
+                if !current_policy.enabled {
+                    super::limit_wait::forget(state, repo, &session);
+                    save(state, repo, &session, Value::Null)?;
+                }
+            }
+        }
         return Ok(None);
     }
     let detection = detector.detect_blocking(pid, sid, Some(provider.id()), false);
@@ -782,8 +878,23 @@ pub(crate) fn plan_session(
         return Ok(None);
     }
     let registry = store::read(db)?;
+    let autopilot_covered = autopilot_covers_session(state, &project, &session);
     let policy = launch::effective_policy(&registry, provider, &session);
     if !policy.enabled {
+        if session
+            .pointer("/runtimeSettings/accountRecovery/trigger")
+            .and_then(Value::as_str)
+            == Some("usageLimit")
+            && matches!(
+                session
+                    .pointer("/runtimeSettings/accountRecovery/status")
+                    .and_then(Value::as_str),
+                Some("waiting" | "paused")
+            )
+        {
+            super::limit_wait::forget(state, repo, &session);
+            save(state, repo, &session, Value::Null)?;
+        }
         return Ok(None);
     }
     let mut recovery = session
@@ -844,6 +955,12 @@ pub(crate) fn plan_session(
                     recovery["status"] = json!("resumed");
                     recovery["reason"] = json!("The agent is making progress again.");
                     recovery["nextAttemptAt"] = Value::Null;
+                    if let Some(fields) = recovery.as_object_mut() {
+                        fields.remove("noticeDetectedAt");
+                        fields.remove("noticeEvidence");
+                        fields.remove("noticeResetAt");
+                        fields.remove("autopilotResetWait");
+                    }
                 }
             } else {
                 recovery["healthySince"] = json!(now.to_rfc3339());
@@ -915,7 +1032,8 @@ pub(crate) fn plan_session(
             recovery["reason"] = json!(notice.title);
             recovery["updatedAt"] = json!(now.to_rfc3339());
             save(state, repo, &session, recovery)?;
-        } else if retryable(&notice)
+        } else if policy.enabled
+            && retryable(&notice)
             && !notice.account_disabled()
             && matches!(
                 notice.kind.as_str(),
@@ -928,7 +1046,11 @@ pub(crate) fn plan_session(
         }
         return Ok(None);
     }
-    // Q3227: nothing to switch to; a wait left from before this rule ends with it.
+    // Q3227 & GitHub #812: with no saved account on Switch accounts, Autopilot-off stays stopped
+    // at the agent's own limit notice (and clears any wait left from before Autopilot turned off).
+    // When Autopilot covers this session and the limit message names a reset time, schedule a
+    // carry-on right after that reset (+ small margin). Explicit "Do nothing" (!policy.enabled)
+    // already returned above so it always wins over Autopilot.
     // A session on a CLIProxyAPI hub (accounts/hub/) waits for the hub whatever accounts are saved.
     let hub_id = old
         .pointer(&format!(
@@ -936,11 +1058,21 @@ pub(crate) fn plan_session(
             super::hub::launch::RUNTIME_KEY
         ))
         .and_then(Value::as_str);
-    if notice.kind == "usageLimit"
+    let transcript_limit_at = crate::session_chat_notice_progress::usage_limit_error_at(pid, sid);
+    let notice_reset = (notice.kind == "usageLimit")
+        .then(|| {
+            crate::session_chat_notice::parse_notice_reset_at(&notice, transcript_limit_at, now)
+        })
+        .flatten();
+    let stays_stopped = stays_stopped_at_limit(&registry, provider, &policy);
+    let autopilot_reset_wait = notice.kind == "usageLimit"
         && hub_id.is_none()
-        && stays_stopped_at_limit(&registry, provider, &policy)
-    {
+        && autopilot_covered
+        && notice_reset.is_some()
+        && stays_stopped;
+    if notice.kind == "usageLimit" && hub_id.is_none() && stays_stopped && !autopilot_reset_wait {
         if recovery["trigger"].as_str() == Some("usageLimit") {
+            super::limit_wait::forget(state, repo, &session);
             save(state, repo, &session, Value::Null)?;
         }
         return Ok(None);
@@ -984,21 +1116,24 @@ pub(crate) fn plan_session(
     } else {
         recovery["attempt"].as_u64().unwrap_or(0)
     };
-    let delay = if connection_error {
-        super::api_errors::error_backoff(attempts)
-    } else {
-        backoff(attempts)
-    };
     // CDXC:AgentProviders 2026-11-18 WHY: a hub refusing with every account cooling down names when
     // one has room again ("reset after 1h10m0s", or `reset_seconds` in the body Codex shows), so the
     // wait lasts until then instead of the usual 5 to 60 minutes; without it, the hub's pool says
     // when its first account frees up (accounts/hub/cooldown.rs, `pool_free_at`).
-    let delay = match (notice.kind == "usageLimit")
+    let hub_reset_at = (notice.kind == "usageLimit")
         .then(|| super::hub::cooldown::reset_after_notice(&notice, hub_id, provider, now))
-        .flatten()
-    {
-        Some(at) => (at - now).max(chrono::Duration::minutes(1)),
-        None => delay,
+        .flatten();
+    let message_resume_at = (notice.kind == "usageLimit" && hub_reset_at.is_none())
+        .then(|| notice_reset.map(notice_reset_resume_at))
+        .flatten();
+    let delay = if let Some(at) = hub_reset_at {
+        (at - now).max(chrono::Duration::minutes(1))
+    } else if let Some(at) = message_resume_at {
+        (at - now).max(chrono::Duration::zero())
+    } else if connection_error {
+        super::api_errors::error_backoff(attempts)
+    } else {
+        backoff(attempts)
     };
     let selection = detection.options.as_ref().map(|o| &o.selection);
     let effort = selection
@@ -1017,6 +1152,7 @@ pub(crate) fn plan_session(
     let workspace_pool = super::workspace_pool::session_pool(db, &project, &session, provider);
     // A session on its own login keeps waiting for its limit to reset instead of moving to an account (CDXC:AgentProviders 2026-10-09 in launch.rs).
     let target = if notice.kind == "usageLimit"
+        && policy.enabled
         && policy.at_limit == LimitAction::Switch
         && !launch::session_uses_own_login(provider, &session)
     {
@@ -1043,6 +1179,7 @@ pub(crate) fn plan_session(
     // still on its way, so it is not taken twice.
     let alternative = (matches!(target, SwitchTarget::None)
         && notice.kind == "usageLimit"
+        && policy.enabled
         && policy.at_limit == LimitAction::Switch
         && !launch::session_uses_own_login(provider, &session))
     .then(|| {
@@ -1064,13 +1201,54 @@ pub(crate) fn plan_session(
             && crate::session_chat_model_selection::read_pending(db, pid, sid)
                 .is_none_or(|pending| pending.state == "failed")
     });
-    if recovery.is_null() || recovery["status"].as_str() != Some("waiting") {
+    // One carry-on per limit episode: if we already sent Continue for this exact banner and it is
+    // still sitting in scrollback before a new turn clears it, do not send a second Continue.
+    if notice.kind == "usageLimit"
+        && hub_id.is_none()
+        && switch_account.is_none()
+        && fall_back.is_none()
+        && (current_id.is_none() || autopilot_reset_wait)
+        && recovery["status"].as_str() == Some("resumed")
+        && recovery["trigger"].as_str() == Some("usageLimit")
+        && (recovery["noticeDetectedAt"].as_str() == Some(notice.detected_at.as_str())
+            || (notice.details.is_some()
+                && recovery["noticeEvidence"].as_str() == notice.details.as_deref()
+                && time(recovery.get("lastAttemptAt"))
+                    .is_some_and(|tried| now - tried < chrono::Duration::hours(1))))
+    {
+        return Ok(None);
+    }
+    let exact_next_at = hub_reset_at
+        .map(|at| at.max(now + chrono::Duration::minutes(1)))
+        .or_else(|| message_resume_at.map(|at| at.max(now)))
+        .unwrap_or_else(|| now + delay);
+    let same_waiting_notice = recovery["status"].as_str() == Some("waiting")
+        && (message_resume_at.is_none()
+            || recovery["noticeDetectedAt"].as_str() == Some(notice.detected_at.as_str())
+            || (notice.details.is_some()
+                && recovery["noticeEvidence"].as_str() == notice.details.as_deref()));
+    if recovery.is_null() || !same_waiting_notice {
         let last_attempt_at = recovery["lastAttemptAt"].clone();
-        recovery = json!({"status":"waiting","reason":notice.title,"trigger":notice.kind,"attempt":attempts,"nextAttemptAt":(now+delay).to_rfc3339(),"updatedAt":now.to_rfc3339(),"lastAttemptAt":last_attempt_at,"errorText":notice.detail});
+        recovery = json!({"status":"waiting","reason":notice.title,"trigger":notice.kind,"attempt":attempts,"nextAttemptAt":exact_next_at.to_rfc3339(),"updatedAt":now.to_rfc3339(),"lastAttemptAt":last_attempt_at,"errorText":notice.detail});
+        if let Some(reset) = notice_reset {
+            recovery["noticeDetectedAt"] = json!(notice.detected_at);
+            recovery["noticeEvidence"] = json!(notice.details);
+            recovery["noticeResetAt"] = json!(reset.at.to_rfc3339());
+        }
+        if autopilot_reset_wait {
+            recovery["autopilotResetWait"] = json!(true);
+        }
         if connection_error {
-            super::api_errors::wake_at(state, pid, sid, now + delay);
+            super::api_errors::wake_at(state, pid, sid, exact_next_at);
+        } else if message_resume_at.is_some()
+            && (current_id.is_none() || autopilot_reset_wait)
+            && switch_account.is_none()
+            && exact_next_at > now
+        {
+            super::api_errors::wake_at(state, pid, sid, exact_next_at);
         }
         if notice.kind == "usageLimit"
+            && policy.enabled
             && (current_id.is_some() || switch_account.is_some())
             && attempts == 0
         {
@@ -1085,7 +1263,9 @@ pub(crate) fn plan_session(
         // login Ghostex does not track) shows on the limit card when it will continue, with Stop.
         let next_at = time(recovery.get("nextAttemptAt"));
         if notice.kind == "usageLimit"
-            && (policy.at_limit == LimitAction::Wait || current_id.is_none())
+            && (policy.at_limit == LimitAction::Wait
+                || current_id.is_none()
+                || autopilot_reset_wait)
             && super::limit_wait::enter_reset(&session, &mut recovery, next_at)
         {
             save(state, repo, &session, recovery)?;
@@ -1184,20 +1364,22 @@ pub(crate) fn plan_session(
             endpoint::publish(state, repo, &session)?;
             return Ok(None);
         } else if !current.is_some_and(|a| has_room(a, &model, now)) {
-            let reset = current.and_then(|a| {
-                a.usage
-                    .iter()
-                    .filter(|w| relevant(w, &model) && w.used_percent >= 100.)
-                    .filter_map(|w| {
-                        time(
-                            w.resets_at
-                                .as_ref()
-                                .map(|s| Value::String(s.clone()))
-                                .as_ref(),
-                        )
-                    })
-                    .max()
-            });
+            let reset = current
+                .and_then(|a| {
+                    a.usage
+                        .iter()
+                        .filter(|w| relevant(w, &model) && w.used_percent >= 100.)
+                        .filter_map(|w| {
+                            time(
+                                w.resets_at
+                                    .as_ref()
+                                    .map(|s| Value::String(s.clone()))
+                                    .as_ref(),
+                            )
+                        })
+                        .max()
+                })
+                .or(message_resume_at);
             let held_back = match &target {
                 SwitchTarget::HeldBack { name, left_at, .. } => Some(format!(
                     "Waiting for a new usage reading of {name} before moving back to it: this session left it at {}.",
@@ -1207,13 +1389,18 @@ pub(crate) fn plan_session(
             };
             let reason = if let Some(held_back) = held_back.as_deref() {
                 held_back
+            } else if current_id.is_none() && autopilot_reset_wait {
+                "Continuing after the usage limit reset."
             } else if policy.at_limit == LimitAction::Switch {
                 super::limit_wait::NO_ROOM
             } else {
                 "Waiting for this account's usage to reset."
             };
             // Once per wait: the 30-second passes re-save the same reason. The 2026-10-11 G9ow7 delay left nothing in gxserver.jsonl to say which account readings held the switch back.
-            if policy.at_limit == LimitAction::Switch && recovery["reason"] != reason {
+            if policy.at_limit == LimitAction::Switch
+                && !(current_id.is_none() && autopilot_reset_wait)
+                && recovery["reason"] != reason
+            {
                 let candidates: Vec<Value> = registry
                     .accounts
                     .iter()
@@ -1337,12 +1524,16 @@ pub(crate) fn plan_session(
     recovery["lastAttemptAt"] = json!(now.to_rfc3339());
     recovery["healthySince"] = Value::Null;
     save(state, repo, &session, recovery)?;
+    let coordinator = session["runtimeSettings"]
+        .as_object()
+        .is_some_and(crate::agents::session_is_coordinator);
     Ok(Some(Plan {
         project: pid.into(),
         session: sid.into(),
         claim,
         prompt: queue.deliverable_head().map(|p| p.id.clone()),
         quota_wait: false,
+        coordinator,
     }))
 }
 /// The compact command to send before this continuation, if any (`compactFirst` from the card, or
@@ -1773,7 +1964,15 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             recovery["status"] = json!("resumed");
             recovery["reason"] =
                 json!("Continuation sent. Ghostex is watching for further errors.");
+            if let Some(fields) = recovery.as_object_mut() {
+                fields.remove("accountWait");
+            }
             crate::server::request_report_retry(&(plan.project.clone(), plan.session.clone()));
+            if trigger.as_deref()
+                == Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT)
+            {
+                crate::server::note_thread_resumed_after_limit(&state, &db, &session);
+            }
         }
         Err(error) => {
             if matches!(
@@ -1808,6 +2007,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
         }
     }
     let _ = save(&state, &repo, &session, recovery);
+    super::limit_wait::settle(&state, &repo, &plan.project, &plan.session);
 }
 /// Retry now on an API error card: resume the turn at once, whatever the schedule, the network
 /// wait, Stop retrying, or the Continue automatically switch say, because the user asked. The
@@ -1864,12 +2064,14 @@ pub(crate) fn retry_now(
     let members = &["accountRecoverySuppressed", "accountRecovery"];
     endpoint::update_session_members(repo, session, &runtime, members)?;
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(db, pid, sid);
+    let coordinator = crate::agents::session_is_coordinator(&runtime);
     let plan = Plan {
         project: pid.into(),
         session: sid.into(),
         claim,
         prompt: queue.deliverable_head().map(|p| p.id.clone()),
         quota_wait: false,
+        coordinator,
     };
     let state = Arc::new(state.clone());
     tokio::spawn(async move { deliver(state, plan).await });
@@ -1928,12 +2130,14 @@ pub(super) fn claim_after_reset(
         endpoint::publish(state, repo, &row)?;
     }
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(db, pid, sid);
+    let coordinator = crate::agents::session_is_coordinator(&runtime);
     Ok(Some(Plan {
         project: pid.into(),
         session: sid.into(),
         claim,
         prompt: queue.deliverable_head().map(|p| p.id.clone()),
         quota_wait: false,
+        coordinator,
     }))
 }
 /// Whether a session without its own Customize settings is covered by an enabled provider default, so Stop and the next send still record the recovery suppression flag.
