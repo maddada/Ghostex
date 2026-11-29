@@ -293,7 +293,7 @@ pub fn command_widens_agent_reach(cmd: &str) -> bool {
 /// and icon, which say which CLI Ghostex reads the row as whatever its command says.
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : , @ + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. On those words: no accept-all flag; none of the flags that widen what the CLI does without asking; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`; and for a row Ghostex reads as Claude, Codex, Kiro or OpenClaude (by its id, its icon, a word of the command, or the account wrapper it starts with), the program is that CLI by bare name, or the account wrapper (`cswap` for Claude, `xswap` for Codex), so no launcher or path stands in for it. The user's own devices are never asked.
+/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. On those words: no accept-all flag; none of the flags that widen what the CLI does without asking; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`; and for a row Ghostex reads as Claude, Codex, Kiro or OpenClaude (by its id, its icon, a word of the command, or the account wrapper it starts with), the program is that CLI by bare name, or the account wrapper (`cswap` for Claude, `xswap` for Codex), so no launcher or path stands in for it. For a Claude or Codex row the words after the program are then held to a short list (`claude_flags_allowed`, `codex_words_allowed`): a model, an effort and a conversation to resume. The user's own devices are never asked.
 /// SEE-ALSO: server/src/coordinators/read_only.rs and server/src/agents/launch_plan.rs (what is added to the command).
 pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
     let cmd = cmd.trim_matches(' ');
@@ -301,7 +301,13 @@ pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
         return false;
     }
     let words: Vec<&str> = cmd.split(' ').collect();
-    if !words.iter().all(|word| is_plain_word(word)) {
+    // Plain words only. The one quoted form is the model Ghostex itself writes for a 1M-context
+    // Claude model, as the value of `--model` (`is_quoted_window_model`).
+    let plain = words.iter().enumerate().all(|(index, word)| {
+        is_plain_word(word)
+            || (index > 0 && words[index - 1] == "--model" && is_quoted_window_model(word))
+    });
+    if !plain {
         return true;
     }
     if command_has_accept_all_flag(cmd) {
@@ -349,6 +355,20 @@ pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
             return true;
         }
     }
+    // A Claude or Codex row: the program and a short list of flags, nothing else.
+    let after_program = &words[at + 1..];
+    match program {
+        "claude" => return !claude_flags_allowed(after_program),
+        "codex" => return !codex_words_allowed(after_program),
+        "cswap" => {
+            return !after_account_wrapper(after_program, "claude")
+                .is_some_and(claude_flags_allowed)
+        }
+        "xswap" => {
+            return !after_account_wrapper(after_program, "codex").is_some_and(codex_words_allowed)
+        }
+        _ => {}
+    }
     words.iter().enumerate().any(|(index, word)| {
         let lower = word.to_ascii_lowercase();
         let (flag, value) = match lower.split_once('=') {
@@ -378,12 +398,163 @@ pub fn agent_command_widens_reach(cmd: &str, hints: &[Option<&str>]) -> bool {
     })
 }
 
-/// A word no shell changes: letters, digits and `_ . / = : , @ + % -`.
+/// A word no shell changes: letters, digits and `_ . / = : + % -`. A comma is left out because
+/// PowerShell reads `a,b` in an argument as a list and hands a program each item as its own word,
+/// and `@` because PowerShell reads `@name` as "spread this variable".
 fn is_plain_word(word: &str) -> bool {
     !word.is_empty()
         && word
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_./=:,@+%-".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_./=:+%-".contains(&byte))
+}
+
+/// A model name: letters, digits and `. _ : / -`, not starting with a dash.
+fn is_model_name(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:/-".contains(&byte))
+}
+
+/// A 1M-context Claude model in single quotes, exactly as Ghostex writes it into a command:
+/// `'opus[1m]'` (agents/session_command.rs `shell_word`). The brackets are a file name pattern to
+/// a shell, so the name is only taken quoted: unquoted, zsh refuses the line when no file matches
+/// and bash puts a matching file's name in its place. Between single quotes bash, zsh and
+/// PowerShell all hand the program the text as written, and nothing but a model name fits here.
+fn is_quoted_window_model(word: &str) -> bool {
+    word.strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix("[1m]'"))
+        .is_some_and(is_model_name)
+}
+
+/// The value of a flag: glued on with `=`, or the next word (which `at` then steps over).
+fn flag_value<'a>(glued: Option<&'a str>, words: &[&'a str], at: &mut usize) -> Option<&'a str> {
+    if glued.is_some() {
+        return glued;
+    }
+    *at += 1;
+    words.get(*at).copied()
+}
+
+fn is_conversation_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+fn is_effort(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 16 && value.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
+/// The words after `claude` that a caller other than the user's own devices may save or pass:
+/// a model, an effort, which conversation to resume, and the default or plan permission mode.
+/// Anything else is refused: a first prompt, a subcommand (`mcp add`), and every other flag.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// A list of flags to refuse can never be complete: a Claude or Codex command also takes a first prompt, subcommands that change the user's settings, and flags that load plugins, pick which settings files count, or move the folder the sandbox may write in. A saved row is what every later chat of that agent starts with, at the user's own level, so for a row Ghostex reads as Claude or Codex the rule is turned round: the program, and these flags, which are the ones Ghostex itself sets from the model and effort pickers and on a resume. The user's own devices are not checked and save any command.
+fn claude_flags_allowed(words: &[&str]) -> bool {
+    let mut at = 0;
+    while at < words.len() {
+        let word = words[at];
+        let (flag, glued) = match word.split_once('=') {
+            Some((flag, value)) => (flag, Some(value)),
+            None => (word, None),
+        };
+        let allowed = match flag {
+            "--model" => flag_value(glued, words, &mut at)
+                .is_some_and(|value| is_model_name(value) || is_quoted_window_model(value)),
+            "--effort" => flag_value(glued, words, &mut at).is_some_and(is_effort),
+            "--session-id" => flag_value(glued, words, &mut at).is_some_and(is_conversation_id),
+            // With a conversation id, or alone (Claude then offers its list).
+            "--resume" | "-r" => match glued {
+                Some(value) => is_conversation_id(value),
+                None => {
+                    if words.get(at + 1).is_some_and(|next| !next.starts_with('-')) {
+                        at += 1;
+                        is_conversation_id(words[at])
+                    } else {
+                        true
+                    }
+                }
+            },
+            "--continue" | "-c" | "--fork-session" => glued.is_none(),
+            "--permission-mode" => flag_value(glued, words, &mut at)
+                .is_some_and(|value| matches!(value, "default" | "plan")),
+            _ => false,
+        };
+        if !allowed {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// The same for `codex`: `resume` with a conversation id or `--last`, a model, and the effort
+/// (`-c model_reasoning_effort=<effort>`, the one config key allowed).
+fn codex_words_allowed(words: &[&str]) -> bool {
+    let mut at = 0;
+    if words.first() == Some(&"resume") {
+        at = 1;
+        match words.get(1) {
+            Some(&"--last") => at = 2,
+            Some(next) if !next.starts_with('-') => {
+                if !is_conversation_id(next) {
+                    return false;
+                }
+                at = 2;
+            }
+            _ => {}
+        }
+    }
+    while at < words.len() {
+        let word = words[at];
+        let (flag, glued) = match word.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
+            _ => (word, None),
+        };
+        let allowed = match flag {
+            "--model" | "-m" => flag_value(glued, words, &mut at).is_some_and(is_model_name),
+            "-c" | "--config" if glued.is_none() => {
+                at += 1;
+                words
+                    .get(at)
+                    .and_then(|value| value.strip_prefix("model_reasoning_effort="))
+                    .is_some_and(is_effort)
+            }
+            _ => false,
+        };
+        if !allowed {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// The words after `cswap` or `xswap` when they are `run <account> [--share-history] -- <cli>`,
+/// from the word after the CLI on. `None` for any other shape.
+fn after_account_wrapper<'a, 'b>(words: &'a [&'b str], cli: &str) -> Option<&'a [&'b str]> {
+    let mut at = 0;
+    if words.get(at) != Some(&"run") {
+        return None;
+    }
+    at += 1;
+    if !crate::acp::spec::is_valid_account_wrapper_slot(words.get(at)?) {
+        return None;
+    }
+    at += 1;
+    if words.get(at) == Some(&"--share-history") {
+        at += 1;
+    }
+    if words.get(at) != Some(&"--") || words.get(at + 1) != Some(&cli) {
+        return None;
+    }
+    Some(&words[at + 2..])
 }
 
 /// A leading `NAME=value` word of a lowercased command.
@@ -403,7 +574,7 @@ pub fn refused_agent_command_message(cmd: &str) -> &'static str {
     if command_has_accept_all_flag(cmd) {
         "Only your own devices can pass accept-all flags in an agent command."
     } else {
-        "Only your own devices can save an agent command that adds folders, allowed tools, settings, a permission mode, a sandbox or profile, variables, quotes or shell characters, or another program."
+        "Only your own devices can save an agent command that adds folders, allowed tools, settings, a permission mode, a sandbox or profile, variables, quotes or shell characters, another program, or for Claude and Codex anything but a model, an effort and a conversation to resume."
     }
 }
 
