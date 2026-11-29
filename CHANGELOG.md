@@ -4,7 +4,7 @@
 
 ### 💬 Chat
 
-- **Native Claude chats ask about what Claude itself flags.** A Native Claude Code chat now asks before reading a file outside the project folder (a file you attached in the chat is still read without asking), and asks before writing to a file Claude calls sensitive, such as `.git/config`, even on Auto-edits. In Full permissions it refuses a removal Claude's own safety check calls dangerous, such as `rm -rf ~` or `rm -rf .`, and asks when one of your Claude ask rules matches. Before, Full permissions ran all of these, and every mode read any file on the computer without a card. `--add-dir <folder>` in the agent's command (Settings > Agents) now reaches Native chats, so Claude reads those folders freely as it does in Terminal-based mode. Autopilot answers the new cards like any other.
+- **Native Claude chats ask about what Claude itself flags.** A Native Claude Code chat now asks before reading a file outside the project folder (a file you attached in the chat is still read without asking, and a thread still reads the brief file its coordinator passed with `--body-file` and that file's folder), and asks before writing to a file Claude calls sensitive, such as `.git/config`, even on Auto-edits. In Full permissions it refuses a removal Claude's own safety check calls dangerous, such as `rm -rf ~` or `rm -rf .`, and asks when one of your Claude ask rules matches. Before, Full permissions ran all of these, and every mode read any file on the computer without a card. `--add-dir <folder>` in the agent's command (Settings > Agents) now reaches Native chats, so Claude reads those folders freely as it does in Terminal-based mode. Autopilot answers the new cards like any other.
 
 ### 📊 Accounts and usage
 

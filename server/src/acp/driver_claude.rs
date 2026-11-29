@@ -25,7 +25,7 @@ use super::approval::{
     AcpPermissionOption, PermissionDecision, ToolCategory,
 };
 use super::claude_flagged::{
-    decide as decide_claude_ask, read_stays_inside, ClaudeAsk, ClaudeAskDecision,
+    decide as decide_claude_ask, read_stays_inside, ClaudeAsk, ClaudeAskDecision, ClaudeFlag,
 };
 use super::host::{
     append_bounded, end_live_segment, exec_interactive_cli, now_iso_rfc3339, now_ms,
@@ -328,6 +328,8 @@ struct ClaudeState {
     last_event_at_ms: i64,
     child_pid: u32,
     child_exited: bool,
+    /// This chat's own channel to gxserver, for asking what its coordinator handed it to read.
+    gxserver: Option<GxserverEndpoint>,
     /// Row a rewind resumed Claude at, kept for every restart until the next turn finishes.
     resume_session_at: Option<String>,
     /// Id of the empty conversation a rewind to the first prompt started, until its first turn.
@@ -393,6 +395,7 @@ impl ClaudeState {
             last_event_at_ms: now_ms(),
             child_pid: 0,
             child_exited: false,
+            gxserver: None,
             resume_session_at: None,
             fresh_session_id: None,
         }
@@ -732,6 +735,31 @@ fn claude_tool_kind(tool_name: &str) -> &'static str {
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "edit",
         _ => "execute",
     }
+}
+
+/// Whether a read Claude flagged for being outside the project names only files Ghostex itself
+/// gave this chat: its attachment folders, and what the chat's coordinator handed it.
+fn handed_read(input: &Value, cwd: &Path, endpoint: Option<&GxserverEndpoint>) -> bool {
+    let mut folders = super::allowed_acp_image_dirs(&crate::paths::get_gxserver_paths(None));
+    if read_stays_inside(input, cwd, &folders, &[]) {
+        return true;
+    }
+    let Some(endpoint) = endpoint else {
+        return false;
+    };
+    let mut files = Vec::new();
+    for (path, is_folder) in endpoint.read_grants("claude") {
+        // Resolved again here: the folder may have moved since it was handed.
+        let Ok(path) = std::fs::canonicalize(&path) else {
+            continue;
+        };
+        if is_folder {
+            folders.push(path);
+        } else {
+            files.push(path);
+        }
+    }
+    read_stays_inside(input, cwd, &folders, &files)
 }
 
 fn claude_tool_summary(tool_name: &str, input: &Value) -> String {
@@ -1147,6 +1175,11 @@ fn spawn_and_init_claude(
         let st_out = state.clone();
         let act_out = activity.clone();
         let mode_lock_out = mode_sync_lock.clone();
+        let grants_out = state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .gxserver
+            .clone();
         let gen_out = process_gen.clone();
         thread::spawn(move || {
             let _exit_guard = ClaudeExitGuard {
@@ -1281,17 +1314,14 @@ fn spawn_and_init_claude(
                                     let is_read =
                                         classify_tool_call(&synthetic) == ToolCategory::ReadOnly;
                                     let ask = ClaudeAsk::from_request(req);
-                                    // A file the user attached in Ghostex is read without
-                                    // a card. Looked up per request: the folders appear with
-                                    // the first attachment.
+                                    // A file Ghostex itself gave this chat is read without
+                                    // a card: one the user attached, or what its coordinator
+                                    // handed it with its brief. Looked up per flagged read: the
+                                    // folders appear with the first attachment, and a brief can
+                                    // come with any message.
                                     let ghostex_file = is_read
-                                        && read_stays_inside(
-                                            &input,
-                                            &cwd,
-                                            &super::allowed_acp_image_dirs(
-                                                &crate::paths::get_gxserver_paths(None),
-                                            ),
-                                        );
+                                        && ask.flag(&tool_name) == ClaudeFlag::OutsideFolders
+                                        && handed_read(&input, &cwd, grants_out.as_ref());
                                     match decide_claude_ask(
                                         level,
                                         native_bypass,
@@ -2206,6 +2236,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         parsed.model.clone(),
         parsed.effort.clone(),
     )));
+    state.lock().unwrap_or_else(|p| p.into_inner()).gxserver = endpoint.clone();
     let mode_sync_lock = Arc::new(Mutex::new(()));
     if !parsed.fork_session {
         if let Some(resume_id) = parsed

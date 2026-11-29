@@ -976,6 +976,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         The Ghostex Pi and OMP extensions poll it from inside the agent process on this computer, with the same token their hook reports use; it hands them chat commands for their own session only, so no other computer has any business with it.
         */
         "/api/agentChatChannel" => full_local(path),
+        // A coordinator hands its own thread the file its brief came from (coordinators/read_grants.rs): that file is on this computer.
+        "/api/sessionReadGrants" => full_local(path),
         /*
         CDXC:Workspaces 2026-10-09 WHY:
         Workspaces belong to the daemon that owns the projects, exactly like its Spaces, so a

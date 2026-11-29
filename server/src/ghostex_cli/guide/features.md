@@ -4500,7 +4500,8 @@ Terminal-based mode. 12.0 saved Ask on every Native chat by itself; the first st
 Mode menu from 12.1.1 on is kept).
 A Native Claude Code chat asks before anything Claude Code itself flags, whatever its
 mode. Below Full permissions that includes reading a file outside the project folder (a
-file you attached in the chat is read without asking). To let Claude read another folder
+file you attached in the chat is read without asking, and so is the file a coordinator
+passed its thread as `--body-file`, with the folder that file is in). To let Claude read another folder
 freely, add `--add-dir <folder>` to the agent's command in Settings > Agents: a Native
 chat passes it on, as Terminal-based mode does. In Full permissions Claude runs
 everything except what its own safety check stops: a removal it calls dangerous (such as

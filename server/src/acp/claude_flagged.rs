@@ -192,7 +192,8 @@ pub(super) enum ClaudeAskDecision {
 /// `permissions.defaultMode`): whatever it still sends was refused by bypass. `level_approves` is
 /// what the level alone says (`evaluate_permission`: an edit inside the project at Auto-edits,
 /// everything at Full permissions). `is_read` is a tool that only reads, and `ghostex_file` a read
-/// of a file the user attached in Ghostex.
+/// of a file Ghostex itself gave this chat: one the user attached, or one its coordinator handed
+/// it with its brief.
 pub(super) fn decide(
     level: AcpApprovalLevel,
     native_bypass: bool,
@@ -301,10 +302,19 @@ fn removal_refusal(reason: &str) -> String {
     )
 }
 
-/// True when every file this read names is inside one of `folders` (Ghostex's own attachment
-/// folders), with symlinks resolved. A read that names no file is not.
-pub(super) fn read_stays_inside(input: &Value, cwd: &Path, folders: &[PathBuf]) -> bool {
-    if folders.is_empty() {
+/// True when every file this read names is one of `files` or inside one of `folders`, with
+/// symlinks resolved on both sides. A read that names no file is not.
+///
+/// The folders are Ghostex's own attachment folders, and what this chat's coordinator handed it
+/// (coordinators/read_grants.rs): the file its brief came from and that file's folder. Only a
+/// read is ever let through this way, and only one Claude flagged for being outside the project.
+pub(super) fn read_stays_inside(
+    input: &Value,
+    cwd: &Path,
+    folders: &[PathBuf],
+    files: &[PathBuf],
+) -> bool {
+    if folders.is_empty() && files.is_empty() {
         return false;
     }
     let mut named = 0;
@@ -321,7 +331,8 @@ pub(super) fn read_stays_inside(input: &Value, cwd: &Path, folders: &[PathBuf]) 
         let Some(resolved) = resolve_path_with_symlinks(Path::new(raw), cwd) else {
             return false;
         };
-        if !folders.iter().any(|folder| resolved.starts_with(folder)) {
+        if !folders.iter().any(|folder| resolved.starts_with(folder)) && !files.contains(&resolved)
+        {
             return false;
         }
     }

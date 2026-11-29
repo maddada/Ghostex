@@ -549,6 +549,46 @@ impl GxserverEndpoint {
         let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(5));
     }
 
+    /// The files and folders this session's coordinator handed it to read, as `(path, is a
+    /// folder)` (coordinators/read_grants.rs). Empty when gxserver does not answer.
+    pub(super) fn read_grants(&self, family: &str) -> Vec<(PathBuf, bool)> {
+        let mut params = json!({
+            "action": "readGrants",
+            "sessionRef": self.session_ref,
+            "agent": format!("acp:{family}"),
+        });
+        if let Some(secret) = self.channel_secret.as_deref() {
+            params["channelSecret"] = json!(secret);
+        }
+        let body = json!({
+            "requestId": format!("acp-read-grants-{}", now_ms()),
+            "params": params,
+        });
+        let Ok(response) = self.post_json("/api/agentChatChannel", body, Duration::from_secs(3))
+        else {
+            return Vec::new();
+        };
+        response
+            .pointer("/result/grants")
+            .or_else(|| response.get("grants"))
+            .and_then(Value::as_array)
+            .map(|grants| {
+                grants
+                    .iter()
+                    .filter_map(|grant| {
+                        let path = PathBuf::from(grant.get("path")?.as_str()?);
+                        path.is_absolute().then(|| {
+                            (
+                                path,
+                                grant.get("folder").and_then(Value::as_bool) == Some(true),
+                            )
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(super) fn close_channel(&self) {
         let mut params = json!({
             "action": "close",

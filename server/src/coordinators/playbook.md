@@ -100,7 +100,10 @@ command there before ghostex starts, and your turn and the user's messages wait 
 `ghostex coordinator start-thread --title "<its task, 3 to 6 words>" (--task "<brief>" | --body-file <path|->)`
 
 - The brief stands alone: the thread has none of your context. Say what to achieve, which files or
-  areas matter, and what not to touch; put long material in a file and point to it. Ghostex adds the
+  areas matter, and what not to touch; put long material in a file and point to it. A Claude thread
+  reads the file you pass as `--body-file <path>`, and the folder that file is in, without an
+  approval card (not with `--task` or `--body-file -`), so save the brief beside the files it
+  points to, in a folder of its own for the job. Ghostex adds the
   goal, standing instructions, reporting rules and the screenshot rules for GUI work, and the thread
   reads the project's AGENTS.md itself: repeat none of them. Your memory notes are not sent: add the
   ones the task needs, worded for the thread ("do not deploy", not "only the coordinator deploys").

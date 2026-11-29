@@ -419,6 +419,16 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
             &flags,
         )?,
     };
+    // The new thread may read where its brief came from (a thread on this computer only: the
+    // file is here).
+    if remote_server_id.is_none() {
+        super::hand_body_file(
+            parsed.flags.string_value("bodyFile"),
+            &project_id,
+            &session_id,
+            &flags,
+        );
+    }
     let reference = agents::text(&linked, "globalRef").to_string();
     // An agent start on another computer that runs past the CLI's wait goes on there: the brief
     // is queued behind it and the confirmation below says what is still open (GitHub #789).
