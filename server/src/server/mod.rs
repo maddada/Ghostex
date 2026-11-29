@@ -139,6 +139,7 @@ pub(crate) mod chat_frame_dedupe;
 mod close_after_done_runtime;
 pub mod commit_message_generation;
 mod coordinator_close;
+mod coordinator_compaction;
 mod coordinator_open_http;
 mod coordinator_remote_runtime;
 mod coordinator_report_retry;
@@ -146,6 +147,7 @@ mod coordinator_resolve;
 mod coordinator_runtime;
 mod empty_session_cleanup_runtime;
 mod foreground;
+mod fork_bring_back_http;
 mod http_dispatch;
 pub mod http_endpoints;
 pub mod http_infra;
@@ -218,7 +220,8 @@ pub(crate) use coordinator_report_retry::request_report_retry;
 pub(crate) use coordinator_runtime::queue_session_chat_prompt;
 pub(crate) use coordinator_runtime::republish_session_chat;
 pub(crate) use coordinator_runtime::{
-    prepare_coordinator_create_params, send_to_coordinator, start_orchestrator_role,
+    note_thread_resumed_after_limit, prepare_coordinator_create_params, send_to_coordinator,
+    start_orchestrator_role,
 };
 pub use foreground::*;
 use http_dispatch::*;

@@ -202,6 +202,7 @@ impl ChatHostHandle {
                     wake: Arc::new(wake),
                     last_revision: 0,
                     paused: false,
+                    focused: false,
                 },
             },
         );
@@ -254,6 +255,20 @@ impl ChatHostHandle {
                     key: self.key.clone(),
                     sink: self.id,
                     paused,
+                },
+            );
+        }
+    }
+
+    /// Tells the chat core whether this view is focused in an active window.
+    pub(crate) fn set_focused(&self, focused: bool) {
+        if let Some(commands) = COMMANDS.get() {
+            commands.push(
+                Lane::App,
+                HostCommand::Focus {
+                    key: self.key.clone(),
+                    sink: self.id,
+                    focused,
                 },
             );
         }

@@ -39,6 +39,9 @@ pub(crate) fn display_account_id<'a>(
 }
 
 pub(crate) fn login_identity(provider: Provider, root: &Path, home: &Path) -> Option<String> {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return None;
+    }
     let path = match provider {
         Provider::Codex => root.join("auth.json"),
         Provider::Claude if root == ghostex_paths::agent_homes::claude_default_home(&home) => {

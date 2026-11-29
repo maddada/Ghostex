@@ -95,6 +95,7 @@ pub use guarded_write::InputGuard;
 pub(crate) use guarded_write::*;
 pub(crate) use handoff_http::*;
 pub use input_bytes::*;
+pub(crate) use omp_approval_answer::prompt_changed;
 use omp_approval_answer::*;
 pub(crate) use paste_verification::*;
 pub use queue::*;

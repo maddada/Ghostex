@@ -64,6 +64,17 @@ pub fn bulk_menu(input: &BulkMenuInput<'_>) -> Option<Vec<MenuItem>> {
         menu.push(MenuItem::submenu("Tag Selected As", "tag", tags.clone()));
     }
     menu.extend(rows(
+        "Mark Unread",
+        "circle-dot",
+        &keep(input.selected, |row| {
+            !row.is_browser
+                && !row.is_draft
+                && row.activity != "working"
+                && row.activity != "attention"
+        }),
+        message::mark_session_unread,
+    ));
+    menu.extend(rows(
         "Pin Selected",
         "pin-outline",
         // A coordinator's thread is never pinned or parked (CDXC:Coordinators 2026-11-25 in

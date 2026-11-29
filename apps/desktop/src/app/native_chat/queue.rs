@@ -178,6 +178,40 @@ fn queued_text(
     .into_any_element()
 }
 
+/// The row's picture chip: a picture icon and the count, in the status chip's neutral look; a
+/// click on it opens the message's popup like the rest of the row (CDXC:SessionChat 2026-11-29 on
+/// gx-chat-core `queue_row_pictures`).
+fn picture_chip(id: &str, label: String, count: usize, p: &ChatAppearance) -> AnyElement {
+    let s = p.scale;
+    div()
+        .id(format!("queue-pictures:{id}"))
+        .aria_label(label.clone())
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(4.0 * s))
+        .h(px(18.0 * s))
+        .px(px(7.0 * s))
+        .mr(px(3.0 * s))
+        .rounded(px(9.0 * s))
+        .bg(p.foreground.opacity(0.06))
+        .text_size(px(10.5 * s))
+        .line_height(px(18.0 * s))
+        .text_color(p.muted)
+        .whitespace_nowrap()
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
+        .child(
+            gpui::svg()
+                .path("titlebar/photo.svg")
+                .size(px(11.0 * s))
+                .text_color(p.muted),
+        )
+        .child(count.to_string())
+        .into_any_element()
+}
+
 /// The six-dot drag grip, also drawn by the Bot automations feed's channels in Manual order.
 pub(crate) fn grip(p: &ChatAppearance) -> AnyElement {
     div()
@@ -215,11 +249,17 @@ impl NativeChatView {
                 gpui_component::tooltip::Tooltip::new(label).build(window, cx)
             })
             .group("native-chat-queue-action")
-            .when(disabled, |this| this.opacity(0.4))
+            .when(disabled, |this| {
+                this.opacity(0.4).on_click(|_, _, cx| cx.stop_propagation())
+            })
             .when(!disabled, |this| {
                 this.chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.08)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // The row under it opens the message's popup on a click.
+                        cx.stop_propagation();
+                        this.invoke(command.clone(), cx)
+                    }))
             })
             // CDXC:SessionChat 2026-09-24 WHY: a GPUI svg paints only with its OWN text color; it does not inherit the parent's, so without one these icons took up space and drew nothing.
             .child(
@@ -339,6 +379,8 @@ impl NativeChatView {
                                 .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                         })
                         .when(!can_drag && !busy, |this| this.opacity(0.35))
+                        // The grip moves the row; a click on it opens nothing.
+                        .on_click(|_, _, cx| cx.stop_propagation())
                         .child(if busy {
                             gpui::svg()
                                 .path("titlebar/loader2.svg")
@@ -358,6 +400,15 @@ impl NativeChatView {
                     composer,
                     p,
                 ))
+                .when_some(
+                    prompt["images"]
+                        .as_array()
+                        .map(Vec::len)
+                        .filter(|count| *count > 0),
+                    |this, count| {
+                        this.child(picture_chip(&id, text(prompt, "picturesLabel"), count, p))
+                    },
+                )
                 .when(failed, |this| {
                     // One wording for a message that did not go out (packages/gx-chat-core/src/composer/delivery_card.rs).
                     let reason = match ghostex_gx_chat_core::composer::delivery_card::plain_reason(
@@ -380,9 +431,20 @@ impl NativeChatView {
                     },
                 )
                 .child(actions);
+            // A row gxserver has not answered for yet has no id to show it by.
+            let opens = !id
+                .starts_with(ghostex_gx_chat_core::composer::document::QUEUEING_PROMPT_ID_PREFIX);
+            let opened = id.clone();
             div()
                 .id(format!("queued-prompt:{id}"))
                 .group("native-chat-queue-row")
+                .when(opens, |this| {
+                    this.chat_cursor_pointer().on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_queued_prompt_panel(&opened, cx)
+                        }),
+                    )
+                })
                 .flex()
                 .flex_col()
                 .min_w_0()

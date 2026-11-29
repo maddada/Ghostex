@@ -33,7 +33,8 @@ impl AccountsTab {
         let Some(data) = self.client.read(cx).data.clone() else {
             return div().into_any_element();
         };
-        let pane = self.effective_pane(&data);
+        let providers = self.sign_in_providers(cx);
+        let pane = self.effective_pane(&data, providers);
         let list = self.render_account_list(p, &data, &pane, cx);
         let detail = match &pane {
             Pane::Account(id) => {
@@ -67,8 +68,9 @@ impl AccountsTab {
             },
         };
         // Only a running Claude Swap or Codex Swap action and the Uninstall confirmation.
-        let footer: Vec<AnyElement> = super::data::PROVIDERS
-            .into_iter()
+        let footer: Vec<AnyElement> = providers
+            .iter()
+            .copied()
             .flat_map(|provider| self.render_helper_footer(p, provider, cx))
             .collect();
         v_flex()
@@ -345,8 +347,10 @@ impl AccountsTab {
         } else {
             &super::data::USAGE_PROVIDERS
         };
-        for provider in super::data::PROVIDERS
-            .into_iter()
+        for provider in self
+            .sign_in_providers(cx)
+            .iter()
+            .copied()
             .chain(usage_providers.iter().copied())
         {
             let usage_only = super::data::USAGE_PROVIDERS.contains(&provider);

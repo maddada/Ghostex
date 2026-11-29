@@ -525,6 +525,16 @@ pub(crate) fn process_open_file_paths(process_id: i64) -> Vec<PathBuf> {
     try_process_open_file_paths(process_id).unwrap_or_default()
 }
 
+/// The files `process_id` writes its output to: where its descriptors 1 and 2 point. A background
+/// command's shell is the process whose output is the task's file (session_details/background_stop.rs).
+#[cfg(target_os = "linux")]
+pub(crate) fn process_output_file_paths(process_id: i64) -> Vec<PathBuf> {
+    [1, 2]
+        .into_iter()
+        .filter_map(|descriptor| fs::read_link(format!("/proc/{process_id}/fd/{descriptor}")).ok())
+        .collect()
+}
+
 /// `struct proc_fileinfo` from `<sys/proc_info.h>`, which the libc crate does not declare. Only its layout is used.
 #[cfg(target_os = "macos")]
 #[repr(C)]
@@ -553,8 +563,6 @@ const PROC_PIDFDVNODEPATHINFO: libc::c_int = 2;
 /// The paths of the files the process holds open, read from the kernel's file table as Linux reads `/proc/<pid>/fd`. This ran `lsof` (about 60ms of CPU and 200ms of wall time) for every live Codex process on each two-second identity snapshot. Every reader of these paths looks for a Codex rollout, which Codex keeps open for append, so the descriptors are the whole answer; `lsof` also listed the working directory, the executable and its libraries, which no reader wants.
 #[cfg(target_os = "macos")]
 fn try_process_open_file_paths(process_id: i64) -> Option<Vec<PathBuf>> {
-    use std::os::unix::ffi::OsStringExt;
-
     let pid = i32::try_from(process_id).ok()?;
     let entry_size = std::mem::size_of::<libc::proc_fdinfo>();
     // Both calls fill plain C output buffers; only complete replies are read.
@@ -580,38 +588,60 @@ fn try_process_open_file_paths(process_id: i64) -> Option<Vec<PathBuf>> {
         return None;
     }
     unsafe { descriptors.set_len(listed as usize / entry_size) };
-    let reply_size = std::mem::size_of::<VnodeFdInfoWithPath>() as i32;
     Some(
         descriptors
             .iter()
             .filter(|descriptor| descriptor.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32)
-            .filter_map(|descriptor| {
-                let mut info: VnodeFdInfoWithPath = unsafe { std::mem::zeroed() };
-                let read = unsafe {
-                    libc::proc_pidfdinfo(
-                        pid,
-                        descriptor.proc_fd,
-                        PROC_PIDFDVNODEPATHINFO,
-                        &mut info as *mut _ as *mut libc::c_void,
-                        reply_size,
-                    )
-                };
-                if read != reply_size {
-                    return None;
-                }
-                let bytes = info
-                    .pvip
-                    .vip_path
-                    .iter()
-                    .flatten()
-                    .map(|byte| *byte as u8)
-                    .take_while(|byte| *byte != 0)
-                    .collect::<Vec<_>>();
-                let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
-                path.is_absolute().then_some(path)
-            })
+            .filter_map(|descriptor| descriptor_file_path(pid, descriptor.proc_fd))
             .collect(),
     )
+}
+
+/// The path of the file behind descriptor `descriptor` of `pid`; `None` when it is not a file (a
+/// socket, a pipe) or is closed.
+#[cfg(target_os = "macos")]
+fn descriptor_file_path(pid: i32, descriptor: i32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+
+    let reply_size = std::mem::size_of::<VnodeFdInfoWithPath>() as i32;
+    let mut info: VnodeFdInfoWithPath = unsafe { std::mem::zeroed() };
+    // Fills a plain C output buffer; only a complete reply is read.
+    let read = unsafe {
+        libc::proc_pidfdinfo(
+            pid,
+            descriptor,
+            PROC_PIDFDVNODEPATHINFO,
+            &mut info as *mut _ as *mut libc::c_void,
+            reply_size,
+        )
+    };
+    if read != reply_size {
+        return None;
+    }
+    let bytes = info
+        .pvip
+        .vip_path
+        .iter()
+        .flatten()
+        .map(|byte| *byte as u8)
+        .take_while(|byte| *byte != 0)
+        .collect::<Vec<_>>();
+    let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+    path.is_absolute().then_some(path)
+}
+
+/// The files `process_id` writes its output to: where its descriptors 1 and 2 point, when those
+/// are files. A background command's shell is the process whose output is the task's file
+/// (session_details/background_stop.rs).
+#[cfg(target_os = "macos")]
+pub(crate) fn process_output_file_paths(process_id: i64) -> Vec<PathBuf> {
+    let Ok(pid) = i32::try_from(process_id) else {
+        return Vec::new();
+    };
+    [1, 2]
+        .into_iter()
+        .filter_map(|descriptor| descriptor_file_path(pid, descriptor))
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -647,6 +677,11 @@ fn try_process_open_file_paths(_process_id: i64) -> Option<Vec<PathBuf>> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn process_open_file_paths(_process_id: i64) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+pub(crate) fn process_output_file_paths(_process_id: i64) -> Vec<PathBuf> {
     Vec::new()
 }
 

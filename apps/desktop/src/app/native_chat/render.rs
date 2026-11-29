@@ -244,7 +244,10 @@ impl Render for NativeChatView {
             None
         } else {
             let content = transcript;
-            let (jump_down, jump_down_in_pane) = self.render_jump_down(&p, glass, cx);
+            // The ↓ button floats in the pane; it moved there from a frosted window of its own
+            // (helpers/floating_glass.rs, `frosted_hosting_active`).
+            let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
+            let (jump_down, jump_down_in_pane) = self.render_jump_down(&p, hosted, cx);
             // The ↓ drawn in the pane sits over the rows, so the pane must not draw above it.
             let lift_rows = lifted && !jump_down_in_pane;
             // The rows draw their moving parts themselves (`sync_motion_in_place`): no layer.
@@ -309,7 +312,7 @@ impl Render for NativeChatView {
         // its own overlay window regardless of glass.
         if covered {
             self.hide_frosted_overlays(cx);
-        } else if !glass {
+        } else if !(glass && crate::app::window::frosted_host::frosted_hosting_active()) {
             self.hide_frosted_overlay(
                 super::frosted_overlay_window::FrostedOverlay::ScrollBottom,
                 cx,
@@ -380,6 +383,8 @@ impl Render for NativeChatView {
             .capture_key_up(cx.listener(|chat, _, _, _| chat.composer_held_key = None))
             .capture_action(cx.listener(Self::composer_copy))
             .capture_action(cx.listener(Self::composer_cut))
+            .capture_action(cx.listener(Self::composer_undo))
+            .capture_action(cx.listener(Self::composer_redo))
             .capture_action(cx.listener(Self::note_paste_started))
             .chat_edit_menu_actions(edit_menu)
             .on_drop(cx.listener(|chat, paths: &gpui::ExternalPaths, _, cx| {
@@ -467,7 +472,8 @@ impl Render for NativeChatView {
             )
             .when_some(account_switch_card, |this, card| this.child(card))
             // The subagent transcript is a modal over the whole pane, like the account-switch card.
-            .when_some(subagent_viewer, |this, viewer| this.child(viewer));
+            .when_some(subagent_viewer, |this, viewer| this.child(viewer))
+            .child(self.render_live_announcement());
         // The Session details panel docks beside the chat as its own column (session_details/).
         div()
             .id("native-session-chat-pane")

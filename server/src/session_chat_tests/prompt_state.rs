@@ -18,6 +18,7 @@ fn transcript_prompt_state_detects_and_retires_question_cards() {
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
     let result = SessionChatMessage {
         id: "res".to_string(),
@@ -36,6 +37,7 @@ fn transcript_prompt_state_detects_and_retires_question_cards() {
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
     let input = json!({
         "questions": [{"question": "Which approach?", "options": ["Fast", "Careful"]}],
@@ -151,6 +153,7 @@ fn earlier_answered_question_does_not_retire_a_newer_stored_card() {
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
     let result = SessionChatMessage {
         id: "res-old".to_string(),
@@ -169,6 +172,7 @@ fn earlier_answered_question_does_not_retire_a_newer_stored_card() {
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
     let old_question = json!({
         "questions": [{"question": "Which color do you prefer?", "options": ["Red", "Blue"]}],

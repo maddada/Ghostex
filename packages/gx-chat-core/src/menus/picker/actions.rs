@@ -29,6 +29,18 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             action: "selectForkBranch".to_string(),
             params: Box::new(Value::Object(action.params.clone())),
         }],
+        ActionKind::BringBackFork => {
+            if state.pickers.fork_branches.bring_back_request_id.is_some() {
+                return Vec::new();
+            }
+            let request_id = state.core.allocate_request_id();
+            state.pickers.fork_branches.bring_back_request_id = Some(request_id);
+            vec![Effect::SendRpc {
+                request_id,
+                method: crate::wire::ChatRpcMethod::BringBackFork,
+                params: Box::new(Value::Object(action.params.clone())),
+            }]
+        }
         _ => Vec::new(),
     }
 }

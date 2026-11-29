@@ -109,7 +109,17 @@ impl GhostexGpuiApp {
         sound: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let normalized_sound = gpui_normalize_completion_sound(sound);
+        let resolved_sound = if sound == Some("same") {
+            let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
+            let finished = json_string_field(settings_snapshot.object(), "completionSound");
+            if finished == Some("off") {
+                return false;
+            }
+            finished.map(str::to_string)
+        } else {
+            sound.map(str::to_string)
+        };
+        let normalized_sound = gpui_normalize_completion_sound(resolved_sound.as_deref());
         match gpui_play_completion_sound(normalized_sound) {
             Ok(()) => true,
             Err(message) => {

@@ -202,8 +202,8 @@ pub(crate) fn frosted_element_tooltip<E: IntoElement>(
     cx: &mut App,
 ) -> AnyView {
     let menu = titlebar_popup_menu_background();
-    let frosted = crate::app::window::frosted_host::frosted_hosting_active()
-        && window.tooltip_presenter_active();
+    let frosted =
+        crate::app::window::frosted_host::host_windows_blur() && window.tooltip_presenter_active();
     let in_window = in_window_bubble(window_glass_active_in(window));
     let background = if frosted {
         crate::app::helpers::frosted_tooltip_fill(menu)
@@ -299,8 +299,8 @@ fn sidebar_tooltip_bubble(
     // Under glass the tooltip draws in the frosted tooltip host, so it takes the frosted menus' fill
     // and the host's bubble corners (see app/window/frosted_host.rs).
     // CDXC:SessionLinks 2026-10-25 WHY: Frosted whenever the bubble is handed to the frosted host, whichever window built it: the links card beside the sidebar is not a glass window itself, so its link cards came out "too dark" (the user) while the sidebar's session card above it was glass.
-    let frosted = crate::app::window::frosted_host::frosted_hosting_active()
-        && window.tooltip_presenter_active();
+    let frosted =
+        crate::app::window::frosted_host::host_windows_blur() && window.tooltip_presenter_active();
     // Without glass dark mode darkens it (`tooltip_background`); under glass it is the frosted
     // menus' material (CDXC:Tooltips 2026-10-15).
     let in_window = in_window_bubble(window_glass_active_in(window));

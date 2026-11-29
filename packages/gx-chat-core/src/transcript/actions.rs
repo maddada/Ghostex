@@ -299,8 +299,25 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
                 params: Box::new(json!({ "content": prompt })),
             }]
         }
+        ActionKind::ExpandSentQuote => {
+            if let Some(quote) =
+                crate::composer::quote_pills::Quote::from_href(&text(action, "href"))
+            {
+                let expanded = &mut state.transcript_view.expanded_quotes;
+                if !expanded.contains(&quote.text) {
+                    expanded.push(quote.text);
+                    state.transcript_view.detail_revision += 1;
+                    state.core.request_publish();
+                }
+            }
+            Vec::new()
+        }
         ActionKind::OpenMarkdownLink => {
             let href = text(action, "href");
+            // A quote pill (`quote_pills.rs`): the message its words came from, flashed.
+            if let Some(quote) = crate::composer::quote_pills::Quote::from_href(&href) {
+                return go_to_quote(state, context, &quote);
+            }
             if let Some(tag) = crate::questions::open_questions::link_tag(&href) {
                 // On its own question it never scrolls (`jump_to_tag`); the clients open the Reply
                 // popover for it.
@@ -322,8 +339,7 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
             }
             // A question pointed at (`item_references.rs`): it opens where it lives, as a pill
             // that answers it does, without answering it.
-            if let Some(reference) =
-                crate::transcript::item_references::parse_question_href(&href)
+            if let Some(reference) = crate::transcript::item_references::parse_question_href(&href)
             {
                 let about = format!(
                     "{}{}",
@@ -600,6 +616,30 @@ fn restore_prompt(prompt: String) -> Effect {
 
 /// A message pill's click (`message_numbers.rs`): scrolls to that message of this chat and
 /// flashes it, or says it is not in the loaded part of the chat (or is another chat's).
+/// Go to message on a quote pill: jumps to the message its words came from and flashes it. A pill
+/// with no message yet, or one whose message is gone, is looked up by its words.
+fn go_to_quote(
+    state: &mut ChatState,
+    context: &ChatContext,
+    quote: &crate::composer::quote_pills::Quote,
+) -> Vec<Effect> {
+    let id = crate::composer::quote_pills::quote_source(
+        &state.messages.list,
+        &quote.text,
+        quote.message.as_deref(),
+        None,
+    );
+    if let Some(id) = id {
+        if crate::questions::open_questions::jump_to_row(state, context, &id, "message", None) {
+            return Vec::new();
+        }
+    }
+    vec![Effect::Toast {
+        level: "info".to_string(),
+        message: "That message isn't in the loaded part of this chat.".to_string(),
+    }]
+}
+
 fn show_message(
     state: &mut ChatState,
     context: &ChatContext,

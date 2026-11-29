@@ -128,8 +128,8 @@ pub const ARTWORKS: &[Artwork] = &[
     Artwork {
         id: "glasshouse",
         name: "Glasshouse",
-        sha256: "43f0b73ee66eac97f8da696d518e6f54ec85666ffc88b1e6a7640308e3ebc707",
-        size_bytes: 52904,
+        sha256: "227a8951f7a9e0d2edba812bd1ce2ded74ab233d66f9b878b4f040822ab5c0e2",
+        size_bytes: 90612,
     },
     Artwork {
         id: "red-earth",

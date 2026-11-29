@@ -23,7 +23,7 @@
 //!   (`transcript/grouped_work.rs`) where it carried `completed-work`:
 //!   `{"kind":"grouped-work","id":"<first turn id>","label","stats"?,"filesCard","files","filesLabel","simpleFilesLabel","expandable","work","turns","readImages"?,"workButton","workCarrier"?}`.
 //!   The counts, files and work are the merged turns' added up; each `turns` entry is one turn's
-//!   tail `{"id","deferred"?,"questions","sentMessages"?,"gbotCards"?,"workflows"?,"artifacts",
+//!   tail `{"id","deferred"?,"questions","sentMessages"?,"gbotCards"?,"workflows"?,"plans"?,"artifacts",
 //!   "final"?}`, in turn order, shaped like the same-named `completed-work` fields. Opening the line sends one
 //!   `loadWork` per distinct `deferred` section, keyed by the section's `startId` (several
 //!   wake-up turns can share their prompt's section; its load state is `deferredWork[<startId>]`,
@@ -45,6 +45,7 @@
 //! rule in the directory that owns its area and keep the barrels here thin.
 
 mod action;
+pub mod announcements;
 pub mod composer;
 mod core;
 mod dispatch;
@@ -64,6 +65,7 @@ pub mod transcript;
 mod wire;
 
 pub use crate::action::{ActionKind, UserAction};
+pub use crate::announcements::{Announcement, AnnouncementPoliteness, AnnouncementsState};
 pub use crate::core::{ChatCore, SentFrame};
 pub use crate::dispatch::{owner, Family};
 pub use crate::document::{

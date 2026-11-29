@@ -174,7 +174,7 @@ pub(crate) fn choices(card: &Value) -> Vec<Choice> {
     }) = prompt
     {
         // Allow and Deny both name the card they answer (its tool, summary and call), so gxserver
-        // types neither into a newer request the thread shows by then (CDXC:SessionChat 2026-11-25
+        // types neither into a newer request the thread shows by then (CDXC:SessionChat 2026-11-29
         // in server/src/session_chat_send/answer_http.rs).
         let mut shown = json!({ "kind": "approval", "promptTool": tool });
         if let Some(summary) = summary {

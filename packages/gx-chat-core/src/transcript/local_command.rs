@@ -403,6 +403,7 @@ pub fn with_live_shell_output(
         message_number: None,
         message_ref: None,
         held_notes: None,
+        compaction: None,
     };
     pending.push(std::sync::Arc::new(shell_command_message(
         &template,

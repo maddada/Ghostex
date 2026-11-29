@@ -1,0 +1,210 @@
+//! A queued message's popup: the to-do panel's floating window (dock_ask_modal.rs), opened by a
+//! click on the message's row in the queue above the chat box (queue.rs), showing the whole
+//! message and its pictures as the chat box's own tiles. The decision is on
+//! `ghostex_gx_chat_core::composer::queue::queue_row_pictures`.
+
+use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
+use super::dock_ask_modal::{PANEL_PAD_X, TEXT_LEAD};
+use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px, svg,
+};
+use serde_json::Value;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// The panel's key for a queued message (`board.dock_modal`), ahead of its prompt id.
+pub(super) const QUEUED_PANEL_PREFIX: &str = "queued:";
+
+/// Side of a picture tile, the chat box's (attachment_previews.rs).
+const TILE_PX: f32 = 48.0;
+
+impl NativeChatView {
+    /// The queued row `prompt_id` as the queue has it now, or `None` once it went out or was
+    /// deleted.
+    pub(super) fn queued_prompt_row(&self, prompt_id: &str) -> Option<Value> {
+        self.snapshot["queue"]["prompts"]
+            .as_array()?
+            .iter()
+            .find(|prompt| prompt["id"].as_str() == Some(prompt_id))
+            .cloned()
+    }
+
+    /// Opens the popup on queued row `prompt_id`, or shows it there when it is already up.
+    pub(super) fn open_queued_prompt_panel(&mut self, prompt_id: &str, cx: &mut Context<Self>) {
+        self.open_dock_ask_modal_cx(&format!("{QUEUED_PANEL_PREFIX}{prompt_id}"), cx);
+    }
+
+    /// The popup's content: the to-do panel's band, the title, then the whole message and its
+    /// pictures, scrolling when the panel is shorter than them. `None` closes it.
+    pub(super) fn queued_prompt_panel(
+        &mut self,
+        prompt_id: &str,
+        p: &ChatAppearance,
+        measured: Rc<Cell<(f32, f32, f32)>>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let Some(row) = self.queued_prompt_row(prompt_id) else {
+            let chat = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = chat.update(cx, |chat, cx| chat.sync_dock_ask_modal(cx));
+            });
+            return None;
+        };
+        let s = p.scale;
+        let title = match text(&row, "detailTitle") {
+            title if title.is_empty() => "Queued message".to_string(),
+            title => title,
+        };
+        let words = match text(&row, "detailText") {
+            words if words.is_empty() => text(&row, "text"),
+            words => words,
+        };
+        let images: Vec<Value> = row["images"].as_array().cloned().unwrap_or_default();
+        // Where the message stands, where the to-do panel shows its age.
+        let status = if row["state"] == "failed" {
+            "Not sent".to_string()
+        } else {
+            text(&row, "waitLabel")
+        };
+        let band = self.panel_band(status, None, p, cx);
+
+        let title_line = PROSE_LINE_HEIGHT + 3.0;
+        let head = div()
+            .flex()
+            .flex_shrink_0()
+            .items_start()
+            .gap(px(10.0 * s))
+            .px(px(PANEL_PAD_X * s))
+            .pb(px(10.0 * s))
+            .child(
+                div()
+                    .h(px(title_line * s))
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .child(
+                        svg()
+                            .path("titlebar/clock.svg")
+                            .size(px(14.0 * s))
+                            .text_color(p.muted),
+                    ),
+            )
+            .child(
+                div()
+                    .id("queued-prompt-title")
+                    .role(gpui::Role::Heading)
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_size(px((PROSE_SIZE + 2.0) * s))
+                    .line_height(px(title_line * s))
+                    .text_color(p.strengthened(p.prose))
+                    .child(title.clone()),
+            );
+
+        let mut column = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.0 * s))
+            .text_size(px(PROSE_SIZE * s))
+            .line_height(px(PROSE_LINE_HEIGHT * s));
+        if !words.trim().is_empty() {
+            column = column.child(self.ask_markdown(
+                &format!("queued-prompt:{prompt_id}"),
+                &words,
+                p.card_muted,
+                PROSE_SIZE,
+                PROSE_LINE_HEIGHT,
+                p,
+                cx,
+            ));
+        }
+        if !images.is_empty() {
+            let mut tiles = div()
+                .id("queued-prompt-pictures")
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0 * s));
+            for (index, image) in images.iter().enumerate() {
+                let label = text(image, "label");
+                tiles = tiles.child(div().flex_shrink_0().size(px(TILE_PX * s)).child(
+                    self.picture_tile(
+                        ("queued-prompt-picture", index).into(),
+                        "View picture",
+                        &images,
+                        index,
+                        label,
+                        p,
+                        cx,
+                    ),
+                ));
+            }
+            column = column.child(tiles);
+        }
+
+        let measure = |part: usize, measured: Rc<Cell<(f32, f32, f32)>>| {
+            gpui::canvas(
+                move |bounds, _, _| {
+                    let mut now = measured.get();
+                    let height = f32::from(bounds.size.height);
+                    if part == 0 {
+                        now.0 = height;
+                    } else {
+                        now.1 = height;
+                    }
+                    measured.set(now);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        };
+        // No foot: the row's own buttons edit, send and delete it.
+        measured.set((measured.get().0, measured.get().1, 0.0));
+        Some(
+            div()
+                .id("queued-prompt-content")
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .text_color(p.primary)
+                .role(gpui::Role::Dialog)
+                .aria_label(title)
+                .child(
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .child(band)
+                        .child(head)
+                        .child(measure(0, measured.clone())),
+                )
+                .child(
+                    div()
+                        .id("queued-prompt-text")
+                        .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu))
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .relative()
+                                .pl(px((PANEL_PAD_X + TEXT_LEAD) * s))
+                                .pr(px(PANEL_PAD_X * s))
+                                .pb(px(18.0 * s))
+                                .child(column)
+                                .child(measure(1, measured)),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}

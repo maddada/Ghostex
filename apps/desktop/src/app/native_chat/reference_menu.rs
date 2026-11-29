@@ -60,6 +60,12 @@ impl NativeChatView {
         // the menu cannot be followed by a view opening behind it.
         self.composer_reference_click += 1;
         self.composer_reference_task = None;
+        // A quote pill's own menu: Go to message and Expand text (quote_pill_drag.rs).
+        if reference.kind == "quote" {
+            let rows = self.quote_pill_menu_rows(&reference);
+            self.show_chat_menu_at(rows, event.position, 200.0, window, cx);
+            return true;
+        }
         // A Boost pill's own menu: Expand, Edit Boost and Remove (boosts.rs).
         if reference.kind == "boost"
             && let Some(id) = super::boosts::boost_id(&reference.path)

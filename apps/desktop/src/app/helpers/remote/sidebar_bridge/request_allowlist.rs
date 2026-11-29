@@ -9,6 +9,7 @@ pub(crate) fn gpui_remote_sidebar_request_path_allowed(path: &str) -> bool {
             | "/api/readAgentHookStatus"
             | "/api/installAgentHooks"
             | "/api/forkSession"
+            | "/api/bringBackFork"
             | "/api/scheduleDelayedSend"
             | "/api/cancelDelayedSend"
             | "/api/postponeDelayedSend"

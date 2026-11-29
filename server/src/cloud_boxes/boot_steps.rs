@@ -134,6 +134,11 @@ pub(super) fn boot(
 
 /// The Codex accounts allowed on boxes, with their `auth.json` from xswap's saved login (D6).
 fn codex_accounts(state: &AppState) -> Vec<BoxInjectedAccount> {
+    // Don't allow on Settings › Accounts: no Codex login is read or copied, so Codex on a box asks
+    // to sign in there (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return Vec::new();
+    }
     let allowed = super::agent_logins::allowed_codex_account_ids(state);
     if allowed.is_empty() {
         return Vec::new();
@@ -174,6 +179,9 @@ fn codex_accounts(state: &AppState) -> Vec<BoxInjectedAccount> {
 /// Boxes read `accounts/<number>/auth.json`, a folder codex-swap never makes (its folders are
 /// `2-hfB4GL`), so no Codex login reached a box and Codex there asked to sign in.
 pub(super) fn codex_account_homes(home: &Path) -> HashMap<String, PathBuf> {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return HashMap::new();
+    }
     if crate::accounts::helpers::executable(home, "xswap").is_some() {
         if let Ok(listed) =
             crate::accounts::helpers::json_command(home, "xswap", &["list", "--json"])
@@ -575,6 +583,10 @@ pub(super) fn write_back_logins(
     ops: &Ops,
     target: &Target,
 ) -> Result<usize, String> {
+    // Don't allow: nothing a box refreshed is taken or written into this computer's Codex login.
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return Ok(0);
+    }
     let value = run_box_verb(ops, target, box_verbs::WRITE_BACK, &[], 120)?;
     let result: ghostex_gx_protocol::cloud_box::BoxWriteBackResult =
         serde_json::from_value(value).map_err(|error| error.to_string())?;

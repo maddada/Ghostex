@@ -20,6 +20,7 @@ struct Launch {
     kind: &'static str,
     title: String,
     command: Option<String>,
+    output_file: Option<String>,
     at: i64,
 }
 
@@ -71,8 +72,60 @@ fn launch_of(block: &Value, at: i64) -> Option<Launch> {
         kind,
         title,
         command: command.map(|command| cut(command, MAX_COMMAND_CHARS)),
+        output_file: None,
         at,
     })
+}
+
+fn output_file_from_text(text: &str) -> Option<String> {
+    const MARKER: &str = "Output is being written to:";
+    if let Some((_, rest)) = text.split_once(MARKER) {
+        let candidate = rest
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .trim_end_matches(['.', ',', ';', ')', '"', '\'']);
+        if !candidate.is_empty() {
+            return Some(candidate.to_string());
+        }
+    }
+    if let Some((_, rest)) = text.split_once("<output-file>") {
+        if let Some((path, _)) = rest.split_once("</output-file>") {
+            let path = path.trim();
+            if !path.is_empty() {
+                return Some(path.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn output_file_of(record: &Value, block: &Value) -> Option<String> {
+    if let Some(path) = record
+        .pointer("/toolUseResult/outputFile")
+        .or_else(|| record.pointer("/toolUseResult/output_file"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        return Some(path.to_string());
+    }
+    if let Some(text) = block.get("content").and_then(Value::as_str) {
+        if let Some(path) = output_file_from_text(text) {
+            return Some(path);
+        }
+    }
+    if let Some(parts) = block.get("content").and_then(Value::as_array) {
+        for part in parts {
+            if let Some(text) = part.get("text").and_then(Value::as_str) {
+                if let Some(path) = output_file_from_text(text) {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
 }
 
 impl ClaudeBackgroundLaunches {
@@ -100,7 +153,7 @@ impl ClaudeBackgroundLaunches {
                     }
                 }
                 Some("tool_result") => {
-                    let Some(launch) = block
+                    let Some(mut launch) = block
                         .get("tool_use_id")
                         .and_then(Value::as_str)
                         .and_then(|id| self.pending.remove(id))
@@ -113,6 +166,7 @@ impl ClaudeBackgroundLaunches {
                         .and_then(Value::as_str)
                         .filter(|id| !id.is_empty());
                     if let Some(task_id) = task_id {
+                        launch.output_file = output_file_of(record, block);
                         self.running.insert(task_id.to_string(), launch);
                     }
                 }
@@ -144,14 +198,20 @@ impl ClaudeBackgroundLaunches {
         tasks.reverse();
         tasks
             .into_iter()
-            .map(|(id, launch)| SessionChatBackgroundTask {
-                id: id.clone(),
-                kind: launch.kind,
-                title: launch.title.clone(),
-                command: launch.command.clone(),
-                started_at: chrono::DateTime::from_timestamp_millis(launch.at)
-                    .unwrap_or_default()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            .map(|(id, launch)| {
+                SessionChatBackgroundTask {
+                    id: id.clone(),
+                    kind: launch.kind,
+                    title: launch.title.clone(),
+                    command: launch.command.clone(),
+                    started_at: chrono::DateTime::from_timestamp_millis(launch.at)
+                        .unwrap_or_default()
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    // Read by the caller that knows the session, from inside the agent's own
+                    // tasks folder only (session_details/background.rs).
+                    latest_activity: None,
+                    output_file: launch.output_file.clone(),
+                }
             })
             .collect()
     }
