@@ -550,6 +550,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
         &[
             "showNotificationOnTerminalBell",
             "completionSound",
+            "needsYouSound",
             "showMacOSAttentionNotifications",
             "attentionAlertsFor",
             "workerNotifications",
@@ -821,6 +822,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
         &[
             "showNotificationOnTerminalBell",
             "completionSound",
+            "needsYouSound",
             "showMacOSAttentionNotifications",
             "attentionAlertsFor",
             "workerNotifications",
@@ -1091,6 +1093,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
         &[
             "showNotificationOnTerminalBell",
             "completionSound",
+            "needsYouSound",
             "showMacOSAttentionNotifications",
             "attentionAlertsFor",
             "workerNotifications",
