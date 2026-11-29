@@ -617,6 +617,14 @@ impl NativeChatView {
         };
         // What stacks between the dock/working card and the box.
         let mut waiting: Vec<AnyElement> = Vec::new();
+        // Agent not responding is a warning, with the error banners; Branch changed waits by the
+        // box (composer_cards.rs).
+        if let Some(cards) = self.render_composer_cards(true, p, cx) {
+            errors.push(super::suggestions::stack_member(cards, &stack_top).into_any_element());
+        }
+        if let Some(cards) = self.render_composer_cards(false, p, cx) {
+            waiting.push(cards);
+        }
         if let Some(notice) = rendered_notice {
             if notice_is_error {
                 errors

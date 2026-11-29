@@ -160,6 +160,9 @@ pub fn apply_state_frame(
     if let Some(needs_you) = frame.state.needs_you.clone() {
         state.session.needs_you = Some(needs_you);
     }
+    if let Some(branch_change) = frame.state.branch_change.clone() {
+        state.session.branch_change = Some(branch_change);
+    }
     if let Some(work) = frame.state.session_work.clone() {
         state.session.session_work.set_if_changed(Some(work));
     }
@@ -773,6 +776,9 @@ pub fn apply_authoritative(
     }
     if let Some(needs_you) = result.state.needs_you.clone() {
         state.session.needs_you = Some(needs_you);
+    }
+    if let Some(branch_change) = result.state.branch_change.clone() {
+        state.session.branch_change = Some(branch_change);
     }
     if let Some(work) = result.state.session_work.clone() {
         state.session.session_work.set_if_changed(Some(work));

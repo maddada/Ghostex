@@ -333,6 +333,11 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .clone()
         .or_else(|| previous_side.and_then(|state| state.needs_you.clone()));
 
+    folded.result.state.branch_change = side
+        .branch_change
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.branch_change.clone()));
+
     folded.result.state.session_work = side
         .session_work
         .clone()

@@ -371,6 +371,11 @@ pub fn handle_with_ids(
                 .into_iter()
                 .collect()
         }
+        ActionKind::ComposerCard => {
+            crate::extras::composer_cards::act(state, action, next_request_id())
+                .into_iter()
+                .collect()
+        }
 
         ActionKind::SearchOpen => {
             let query = action.param("query").and_then(Value::as_str);

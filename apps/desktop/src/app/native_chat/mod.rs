@@ -38,6 +38,7 @@ mod compact_prompt;
 mod completed_work_row;
 mod composer_animation;
 mod composer_attach;
+mod composer_cards;
 mod composer_drop;
 mod composer_host;
 mod composer_not_ready;
