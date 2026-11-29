@@ -331,8 +331,12 @@ impl GhostexGpuiApp {
             .to_owned();
         let hide_computer_icon = super::computer_mark::hide_computer_icon_until_hover(hud);
         let merged_offer = super::work_chips::row_merged_offer(session);
+        // CDXC:Chief 2026-11-29 DECISION: User (Q242 "hide"): with several computers, a Ghostex AI or
+        // Autopilot row that already starts with its computer's icon (`icon_machine`) draws no
+        // computer icon at its end, so the computer shows once, as on the phone.
         let computer_badge = (machine_fold_child.is_none()
             && machine_fold_lead.is_none()
+            && icon_machine.is_none()
             && (!buttons_shown || hide_computer_icon))
             .then(|| {
                 self.session_computer_badge(session, appearance, !hide_computer_icon || hovered)
@@ -343,6 +347,7 @@ impl GhostexGpuiApp {
         let has_computer_badge = !buttons_shown
             && machine_fold_child.is_none()
             && machine_fold_lead.is_none()
+            && icon_machine.is_none()
             && (computer_badge.is_some()
                 || self
                     .session_computer_badge(session, appearance, true)
