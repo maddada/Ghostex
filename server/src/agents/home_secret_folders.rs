@@ -99,7 +99,7 @@ fn without_ghostex_profile_flags(command: &str) -> String {
 /// contents stay as saved, and so does everything else in the text.
 pub(crate) fn with_fresh_codex_profile_names(command: &str) -> String {
     let mut renamed: Vec<(String, String)> = Vec::new();
-    map_own_profile_flags(command, |flag, plain| {
+    let mut text = map_own_profile_flags(command, |flag, plain| {
         let fresh = match renamed.iter().find(|(old, _)| old == flag.name) {
             Some((_, fresh)) => fresh.clone(),
             None => {
@@ -109,7 +109,22 @@ pub(crate) fn with_fresh_codex_profile_names(command: &str) -> String {
             }
         };
         Some(format!("{}{fresh}{}", flag.before, flag.after))
-    })
+    });
+    // A restore script also prints its command, as one quoted word the walk above does not read
+    // as flags (`wrap_restored_terminal_resume_command`): the line shows the names the command
+    // now runs under, not the ones it was saved with.
+    for (old, fresh) in &renamed {
+        text = text
+            .replace(
+                &format!("permissions.{old}="),
+                &format!("permissions.{fresh}="),
+            )
+            .replace(
+                &format!("default_permissions=\"{old}\""),
+                &format!("default_permissions=\"{fresh}\""),
+            );
+    }
+    text
 }
 
 /// Walks the `-c '<value>'` flags of `command` that define or name one of Ghostex's two profiles
