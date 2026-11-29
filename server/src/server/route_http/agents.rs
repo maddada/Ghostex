@@ -182,7 +182,8 @@ pub(super) async fn route_agents_http(
                 .get("operation")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if matches!(operation, "start" | "cancel") {
+            // `signOut` is the private Antigravity profile's (acp/antigravity_profile.rs).
+            if matches!(operation, "start" | "cancel" | "signOut") {
                 let agent = params.get("agentId").and_then(Value::as_str).unwrap_or("");
                 if let Some(error) = accounts_http::refuse_unless_user_here(
                     &caller,

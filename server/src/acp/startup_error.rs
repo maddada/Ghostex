@@ -376,6 +376,23 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         ])
         .with_input_blocking(true);
     }
+    // A chat in Antigravity's private profile whose profile is signed out: that sign-in is in
+    // Settings, and switching to Terminal or another account would not reach it.
+    if err.family == "antigravity"
+        && err
+            .message
+            .starts_with(super::antigravity_profile::SIGN_IN_DETAIL)
+    {
+        return SessionChatTerminalNotice::new(
+            SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+            SessionChatTerminalNoticeSeverity::Error,
+            SessionChatTerminalNoticeSource::Watchdog,
+            "Sign in to the private profile".to_string(),
+        )
+        .with_detail(super::antigravity_profile::SIGN_IN_DETAIL)
+        .with_actions(vec![retry_action])
+        .with_input_blocking(true);
+    }
     if err.is_auth {
         SessionChatTerminalNotice::new(
             SESSION_CHAT_NOTICE_LOGIN_EXPIRED,

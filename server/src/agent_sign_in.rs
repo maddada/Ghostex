@@ -76,7 +76,9 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
             status_asks_account: false,
         },
         // CDXC:Onboarding 2026-11-21 DECISION: User: Antigravity is "one of the fully supported options in the onboarding". `agy` has no status or login command: `agy models` lists the models only when signed in ("Please sign in to view available models" otherwise, exit 1; agy 1.5.13), and a plain `agy` signs in: it asks for a login method (Enter picks Google OAuth), opens the browser on accounts.google.com, and then goes on into the agent.
-        "antigravity" => SignInCommands {
+        // The private profile's own sign-in (acp/antigravity_profile.rs): the same agy and the same
+        // commands, run with the profile's config folder (`profile_command`).
+        "antigravity" | crate::acp::antigravity_profile::SIGN_IN_AGENT => SignInCommands {
             executable: "agy",
             status: &["models"],
             login: &[],
@@ -161,6 +163,16 @@ pub(crate) fn dispatch(
             stop(&agent_id);
             Ok(status(state, &home, &agent_id, false))
         }
+        // Sign out, for the private profile only: every other agent signs out in its own app.
+        Some("signOut") if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT => {
+            stop(&agent_id);
+            crate::acp::antigravity_profile::sign_out(&home).map_err(bad)?;
+            READINGS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&agent_id);
+            Ok(status(state, &home, &agent_id, true))
+        }
         _ => Err(bad("Unknown agent sign-in operation.")),
     }
 }
@@ -184,13 +196,39 @@ pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
 /// generic sign-in failure. The version comes from `agy --version` on this computer; setup offers
 /// no Sign in for that agy, since a sign-in would only end on the refusal.
 fn update_needed(home: &Path, agent_id: &str) -> Option<String> {
-    if agent_id != "antigravity" {
+    if !is_antigravity(agent_id) {
         return None;
     }
     crate::accounts::helpers::probe_executable(home, "agy")?;
     let text = crate::agent_model_lineups::agy_version(home);
     // The same reader as the Native chat's gate: the first `major.minor[.patch]` in the text.
     crate::acp::startup_error::antigravity_update_needed(text.as_deref())
+}
+
+/// The user's own agy, or the private profile's.
+fn is_antigravity(agent_id: &str) -> bool {
+    agent_id == "antigravity" || agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT
+}
+
+/// CDXC:Security 2026-11-29 WHY:
+/// What the private profile's sign-in, sign-in check and sign-out change about the agy they run: the profile's folders are made first, and agy gets the profile's config folder and none of the inherited Google keys (acp/antigravity_profile.rs `environment`), so it reads and writes the profile's sign-in and never the user's own. The sign-in and the check are agy's own interactive sign-in and `agy models`, which take no `--gemini-dir`: for those seconds agy reads the user's own `.gemini` (its MCP servers start, as at every agy start), and no turn runs. `None` for every other agent; `Some(Err)` when the profile cannot be used on this computer or its folders cannot be made, and then nothing is run.
+fn profile_environment(
+    home: &Path,
+    agent_id: &str,
+) -> Option<Result<(Vec<std::ffi::OsString>, (&'static str, std::path::PathBuf)), String>> {
+    if agent_id != crate::acp::antigravity_profile::SIGN_IN_AGENT {
+        return None;
+    }
+    if !crate::acp::antigravity_profile::supported_here() {
+        return Some(Err(
+            "Antigravity's private profile works only on Linux.".to_string()
+        ));
+    }
+    Some(
+        crate::acp::antigravity_profile::prepare(home)
+            .map(|()| crate::acp::antigravity_profile::environment(home))
+            .map_err(|error| error.to_string()),
+    )
 }
 
 /// Whether a sign-in started here is still running for the agent.
@@ -378,6 +416,13 @@ pub(crate) fn read_signed_in(home: &Path, agent_id: &str) -> Option<bool> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    if let Some(profile) = profile_environment(home, agent_id) {
+        let (dropped, (key, value)) = profile.ok()?;
+        for name in dropped {
+            command.env_remove(name);
+        }
+        command.env(key, value);
+    }
     let (success, text) = output_within(command, STATUS_LIMIT)?;
     parse_status(agent_id, success, &text)
 }
@@ -389,7 +434,7 @@ fn parse_status(agent_id: &str, success: bool, text: &str) -> Option<bool> {
             let status: Value = serde_json::from_str(text[start..].trim()).ok()?;
             status.get("loggedIn").and_then(Value::as_bool)
         }
-        "antigravity" => {
+        "antigravity" | crate::acp::antigravity_profile::SIGN_IN_AGENT => {
             if text.to_ascii_lowercase().contains("sign in") {
                 Some(false)
             } else {
@@ -461,6 +506,13 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
     command.env_remove("CLAUDE_CONFIG_DIR");
     command.env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
     command.env_remove("CODEX_HOME");
+    if let Some(profile) = profile_environment(home, agent_id) {
+        let (dropped, (key, value)) = profile.map_err(bad)?;
+        for name in dropped {
+            command.env_remove(name);
+        }
+        command.env(key, value);
+    }
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: ROWS,

@@ -11229,6 +11229,18 @@
       "agentWritable": false
     },
     {
+      "key": "antigravityPrivateProfile",
+      "title": "Private profile",
+      "subtitle": "Native Antigravity runs in a profile of its own: its own Google sign-in, and only your skills and AGENTS.md. Google keys in your environment and your own Antigravity agents, plugins, hooks and MCP servers are left out. Sign the profile in under the switch. Applies to chats started after you change it. Linux computers only for now.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "agentDefaultModels",
       "title": "Default model",
       "subtitle": "Choose the model new chats and threads of this agent start on. Overrides the last model you picked in chat.",

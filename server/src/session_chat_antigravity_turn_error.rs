@@ -27,7 +27,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::session_chat_antigravity_mirror::{
-    antigravity_app_data_dir, is_safe_antigravity_session_id,
+    antigravity_app_data_dir_for, is_safe_antigravity_session_id,
 };
 use crate::session_chat_notice::{
     SessionChatTerminalNotice, SessionChatTerminalNoticeAction,
@@ -184,7 +184,7 @@ fn verification_for(conversation_id: &str) -> Option<Verification> {
     if !is_safe_antigravity_session_id(conversation_id) {
         return None;
     }
-    let database = antigravity_app_data_dir()
+    let database = antigravity_app_data_dir_for(conversation_id)
         .join("conversations")
         .join(format!("{conversation_id}.db"));
     let stamp = Stamp {

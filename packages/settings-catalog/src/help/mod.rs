@@ -136,8 +136,16 @@ pub struct Catalog {
 /// through gxserver's API or `ghostex settings set`.
 pub const AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING: &str = "agentPagesOpenWithoutAsking";
 
+/// Antigravity's private profile for Native chats (server/src/acp/antigravity_profile.rs).
+///
+/// CDXC:Security 2026-11-29 WHY: the switch decides which Google keys and which of the user's own Antigravity agents, plugins, hooks and MCP servers reach a Native Antigravity chat, and which Google account it bills (the mockup page's words for it: "It changes what a turn costs and which keys reach Antigravity, so it is your call"). An agent that could turn it off would hand its own next chats all of that back, so only the user changes it, in Settings. This is the thread's own conservative choice, raised with the user; Q2140 below lets agents change every other setting.
+pub const ANTIGRAVITY_PRIVATE_PROFILE_SETTING: &str = "antigravityPrivateProfile";
+
 fn agent_denied_key(key: &str) -> bool {
-    if key == "analyticsEnabled" || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING {
+    if key == "analyticsEnabled"
+        || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING
+        || key == ANTIGRAVITY_PRIVATE_PROFILE_SETTING
+    {
         return true;
     }
     let lowered = key.to_lowercase();

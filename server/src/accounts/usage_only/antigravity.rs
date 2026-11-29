@@ -178,19 +178,32 @@ pub(crate) fn switch_account(
 
 /// Runs `agy acp` as Native chats do and asks it to sign out.
 fn acp_logout(program: &str, home: &Path) -> Result<(), String> {
+    let argv = crate::acp::spec::antigravity_acp_argv();
+    acp_logout_with(program, home, &argv[1..], |_| {})
+}
+
+/// `agy <args>` (an ACP server on stdio) asked to sign out, after `prepare` set up its command:
+/// the user's own agy for Switch Google account, the private profile's for its Sign out
+/// (acp/antigravity_profile.rs).
+pub(crate) fn acp_logout_with<S: AsRef<std::ffi::OsStr>>(
+    program: &str,
+    home: &Path,
+    args: &[S],
+    prepare: impl FnOnce(&mut std::process::Command),
+) -> Result<(), String> {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
     const FAILED: &str = "The Antigravity CLI didn't sign out. Try again.";
-    let argv = crate::acp::spec::antigravity_acp_argv();
     let mut command = Command::new(program);
     command
-        .args(&argv[1..])
+        .args(args)
         .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
     command.env(key, value);
+    prepare(&mut command);
     crate::platform::process::NoConsoleWindow::no_console_window(&mut command);
     let mut child = command.spawn().map_err(|_| NOT_INSTALLED.to_string())?;
     let mut stdin = child.stdin.take().ok_or(FAILED)?;

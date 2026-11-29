@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::session_chat_agent_fleet::{SessionChatAgentFleet, SessionChatSubAgent};
 use crate::session_chat_antigravity_mirror::{
-    antigravity_app_data_dir, find_antigravity_transcript, is_safe_antigravity_session_id,
+    antigravity_app_data_dir_for, find_antigravity_transcript, is_safe_antigravity_session_id,
 };
 
 const STALE_CHILD_SECONDS: u64 = 600;
@@ -44,7 +44,7 @@ pub(crate) struct AntigravityChild {
 
 /// `brain/<conversation>/.system_generated`, where agy keeps a conversation's own records.
 fn records_dir(conversation_id: &str) -> PathBuf {
-    antigravity_app_data_dir()
+    antigravity_app_data_dir_for(conversation_id)
         .join("brain")
         .join(conversation_id)
         .join(".system_generated")
