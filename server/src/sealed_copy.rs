@@ -175,9 +175,8 @@ pub(crate) fn refresh_soon(sealed: PathBuf, job: impl Fn() + Send + 'static) {
                 break;
             }
         });
-    if spawned.is_err() {
-        running().remove(&sealed);
-    }
+    // A thread that never starts drops `job` and its `Entry`, which frees the copy's entry.
+    let _ = spawned;
 }
 
 /// Logs why a sealed copy couldn't be made. The reasons are fixed words, file positions and vault

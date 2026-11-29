@@ -87,7 +87,12 @@ fn refresh(paths: &GxserverPaths) -> Result<(), String> {
 /// outlive the save (a thread that never starts, a gxserver killed mid-seal), then remakes it on
 /// its own thread.
 pub(super) fn refresh_after_save(paths: &GxserverPaths) {
-    let _ = sealed_copy::remove(&path(paths));
+    if let Err(error) = sealed_copy::remove(&path(paths)) {
+        // The error's kind only: never the path or anything read from the file.
+        let logger = GxserverLogger::new(paths.clone());
+        let reason = format!("Couldn't delete the old sealed copy ({}).", error.kind());
+        sealed_copy::log_deferred(&logger, "usageAccountsSealedCopyDeferred", reason);
+    }
     let paths = paths.clone();
     sealed_copy::refresh_soon(path(&paths), move || {
         if let Err(reason) = refresh(&paths) {
