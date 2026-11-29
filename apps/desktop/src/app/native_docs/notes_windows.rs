@@ -1,8 +1,8 @@
 //! The toolbar over selected text and the note composer under window glass, each in a frosted
 //! window of its own.
 //!
-//! CDXC:Docs 2026-09-26 DECISION:
-//! User: "pls make these elements in the docs use glass effect when the app has transparency enabled like we did for other similar elements", of the toolbar over selected text and the note composer. Under window glass (macOS) both are frosted like the app's menus and popovers: each draws in a blurred window of its own with the frosted menu fill and outline (`frosted_menu_fill`, `titlebar_popup_menu_border_color`), because GPUI can blur only behind a whole window. The toolbar uses the shared frosted host (`window/frosted_host.rs`) and never takes the keyboard, so the selection stays live while its buttons are clicked. The composer's window takes the keyboard for its text field and gives it back to the editor when the note is added or dismissed. With glass off both draw in the Docs view as before.
+//! CDXC:Docs 2026-11-29 DECISION:
+//! On the floating-windows survey (2026-11-29) the user picked "blurred art" (Q228), "picture" (Q229) and "inside" (Q230), after: "in terms of transparency im fine if we jus show the art blurred in the bg of those modals/tooltips instead of showing them as separte windows". The toolbar over selected text and the note composer are drawn in the Docs view on every platform, over the theme's blurred artwork when one shows (helpers/floating_glass.rs); these windows are no longer opened (`notes_frosted`). Supersedes the 2026-09-26 rule that drew both in frosted windows of their own under glass.
 
 use std::rc::Rc;
 
