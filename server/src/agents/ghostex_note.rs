@@ -41,6 +41,13 @@ pub const NEEDS_YOU_NOTE: &str = "Never ask the user to run or paste a Ghostex c
 /// (coordinators/brief.rs `thread_brief`).
 pub const SECRETS_NOTE: &str = "When a task needs a secret only the user has (a password, a sudo password, an API key or token), run `ghostex secret request --label <what> --reason <why>`: the user types it on a private card and you get a private file holding it. Never ask for it in chat.";
 
+/// The paragraph after the Secrets one that has agents start lasting processes where the user sees
+/// them.
+///
+/// CDXC:AgentGuide 2026-11-29 DECISION:
+/// Coordinator follow-up to a background command that stayed listed for hours after it ended (a Grok Bot app relaunch): "lasting processes (dev servers, watchers, app relaunches, anything meant to keep running after the turn) go in a Quick terminal with `ghostex terminal -- <cmd>` so the user can see and stop them; short commands stay in the agent's own background tool". One line in the note every session's prompt carries.
+pub const LASTING_PROCESSES_NOTE: &str = "Start anything meant to keep running after your turn (a dev server, a watcher, an app you relaunch) in a Quick terminal with `ghostex terminal --title <name> -- <command>`, so the user can see and stop it; keep short commands in your own background tool.";
+
 /// The paragraph after the Secrets one that has agents link what they mention and keep the images
 /// they show in Ghostex's image folder, named by its real path.
 ///
@@ -109,15 +116,15 @@ pub(crate) fn agent_preview_browser(paths: &GxserverPaths) -> PreviewBrowser {
     )
 }
 
-/// The note with the browser sentence the user's choice adds, then the Needs you, Secrets and
-/// links paragraphs.
+/// The note with the browser sentence the user's choice adds, then the Needs you, Secrets, lasting
+/// processes and links paragraphs.
 pub(crate) fn ghostex_note_text(browser: PreviewBrowser, images_dir: &Path) -> String {
     let links = links_note(images_dir);
     match browser.note_sentence() {
         Some(sentence) => {
-            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{links}")
+            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}")
         }
-        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{links}"),
+        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}"),
     }
 }
 
@@ -249,7 +256,7 @@ mod tests {
         assert_eq!(
             ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES)),
             format!(
-                "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{}",
+                "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{}",
                 links_note(Path::new(IMAGES))
             )
         );

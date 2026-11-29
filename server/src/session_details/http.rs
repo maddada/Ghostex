@@ -582,8 +582,10 @@ pub(crate) async fn handle_stop_session_background_task_http(
                 &pid_project_id,
                 &pid_session_id,
                 &session,
-            )
-            .ok_or_else(|| "The session's agent isn't running.".to_string())?;
+            );
+            if agent_pid.is_none() && !cfg!(unix) {
+                return Err("The session's agent isn't running.".to_string());
+            }
             // Only what the chat lists as background work is ever asked for, by Stop background
             // work and by one command's own stop: the command Claude is running in the turn right
             // now writes to a `…/tasks/<id>.output` too, and a caller that named its id would end
@@ -612,29 +614,31 @@ pub(crate) async fn handle_stop_session_background_task_http(
                     None => return Err("That command has already ended.".to_string()),
                 }
             };
-            let asked = wanted.len();
-            super::background_stop::stop_background_tasks(agent_pid, &wanted)
-                .map(|outcome| (outcome, asked))
+            if wanted.is_empty() {
+                return Err("No running background commands were found.".to_string());
+            }
+            let outcome = match agent_pid {
+                Some(agent_pid) => {
+                    super::background_stop::stop_background_tasks(agent_pid, &wanted)?
+                }
+                None => super::background_stop::without_agent(&wanted),
+            };
+            // A listed command no process writes to has ended without Claude writing so: it
+            // leaves the list for every client (CDXC:SessionDetails 2026-11-29 at `mark_ended`).
+            if let Some(transcript) = session
+                .pointer("/runtimeSettings/agentSessionPath")
+                .and_then(Value::as_str)
+            {
+                crate::session_chat_claude_background::mark_ended(
+                    std::path::Path::new(transcript),
+                    &outcome.ended,
+                );
+            }
+            Ok(outcome)
         })
         .await
         .map_err(|error| failure("internalError", error.to_string()))?
         .map_err(|message| failure("failed", message))?;
-        let (outcome, asked) = outcome;
-        let Some(outcome) = outcome else {
-            // The chat still lists what was asked for, so "already ended" would be a guess: no
-            // process below the agent writes to the command's file (a script that sent its own
-            // output elsewhere, or a transcript a moment behind).
-            return Err(failure(
-                "failed",
-                if asked == 0 {
-                    "No running background commands were found."
-                } else if stop_all {
-                    "Ghostex couldn't find the background commands' processes. Ask Claude to stop them."
-                } else {
-                    "Ghostex couldn't find that command's processes. Ask Claude to stop it."
-                },
-            ));
-        };
         // One command that is still there is a failed stop for every client, also the ones that
         // read no counts (the phones that only know the per-command stop).
         if !stop_all && !outcome.left_running.is_empty() {
@@ -649,10 +653,12 @@ pub(crate) async fn handle_stop_session_background_task_http(
                 "That command is still running. Try stopping it again.",
             ));
         }
-        // `stillRunningCount` holds both kinds for a chat that reads no `cannotStopCount`.
+        // `stillRunningCount` holds both kinds for a chat that reads no `cannotStopCount`. A
+        // command that had already ended counts as stopped: it is gone from the list either way.
+        let stopped_count = outcome.stopped.len() + outcome.ended.len();
         Ok(json!({
-            "stopped": !outcome.stopped.is_empty(),
-            "stoppedCount": outcome.stopped.len(),
+            "stopped": stopped_count > 0,
+            "stoppedCount": stopped_count,
             "stillRunningCount": outcome.still_running.len() + outcome.left_running.len(),
             "cannotStopCount": outcome.left_running.len(),
         }))

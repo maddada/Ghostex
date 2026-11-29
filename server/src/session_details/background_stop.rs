@@ -50,6 +50,10 @@ pub(super) struct StopOutcome {
     /// Still running in a process a stop never ends: one named like Ghostex's own programs, or one
     /// that left the command's shell and still writes to its file. A second stop does no more.
     pub(super) left_running: Vec<String>,
+    /// Listed as running, but no process on this computer writes to the command's file: it ended
+    /// without Claude writing so (CDXC:SessionDetails 2026-11-29 at `mark_ended` in
+    /// session_chat_claude_background.rs).
+    pub(super) ended: Vec<String>,
 }
 
 /// The session's `…/tasks/<task id>.output` file name, as the kernel names an open file. Linux
@@ -539,18 +543,47 @@ fn tasks_still_written_to(
     ids
 }
 
+/// The tasks of `ids` that some process on this computer still writes to: its own output,
+/// descriptor 1 or 2, is a `…/tasks/<id>.output`. Any process counts, Ghostex's own too, since this
+/// only decides whether a command still runs. Only this user's processes answer, since the kernel
+/// shows nobody else's descriptors, and a Claude background command runs as the user.
+#[cfg(unix)]
+fn tasks_written_anywhere(ids: &[String]) -> HashSet<String> {
+    let mut written = HashSet::new();
+    if ids.is_empty() {
+        return written;
+    }
+    for pid in crate::zmx::all_process_ids() {
+        if pid <= 1 {
+            continue;
+        }
+        for path in crate::zmx::process_identity::process_output_file_paths(pid) {
+            if let Some(id) = task_id_from_output_path(&path) {
+                if let Some(id) = ids.iter().find(|known| *known == id) {
+                    written.insert(id.clone());
+                }
+            }
+        }
+        if written.len() == ids.len() {
+            break;
+        }
+    }
+    written
+}
+
 /// Ends the background commands `wanted` (Claude task ids) running under `agent_pid`: each shell
-/// whose own output is a wanted `…/tasks/<id>.output` and everything it started. `Ok(None)` when
-/// no process below the agent writes to one: the command ended, or its processes cannot be found.
+/// whose own output is a wanted `…/tasks/<id>.output` and everything it started. A wanted command
+/// no process below the agent writes to is `ended` when no process anywhere writes to its file,
+/// and left running when one does (it left the agent's process tree, so the stop cannot reach it).
 #[cfg(unix)]
 pub(super) fn stop_background_tasks(
     agent_pid: i64,
     wanted: &HashSet<String>,
-) -> Result<Option<StopOutcome>, String> {
+) -> Result<StopOutcome, String> {
     let ghostex = GhostexProcesses::new();
     let tree = ProcessTree::read(&[agent_pid]);
     if !tree.contains(agent_pid) {
-        return Err("The session's agent isn't running.".to_string());
+        return Ok(without_agent(wanted));
     }
     // Each wanted task's id and the folder its output file is in, as the kernel names it.
     let mut files: Vec<(String, std::path::PathBuf)> = Vec::new();
@@ -590,8 +623,17 @@ pub(super) fn stop_background_tasks(
     for pid in lookalikes {
         untouched.extend(task_of(pid));
     }
+    // The commands nothing below the agent writes to, decided once nothing is left running.
+    let mut missing: Vec<String> = wanted
+        .iter()
+        .filter(|id| !holders.iter().any(|(known, _)| known == *id) && !untouched.contains(id))
+        .cloned()
+        .collect();
+    missing.sort();
     if holders.is_empty() && untouched.is_empty() {
-        return Ok(None);
+        let mut outcome = StopOutcome::default();
+        settle_missing(&mut outcome, missing);
+        return Ok(outcome);
     }
     let mut seeds: Vec<Target> = Vec::new();
     for (_, holder) in &holders {
@@ -662,13 +704,45 @@ pub(super) fn stop_background_tasks(
             outcome.stopped.push(id.clone());
         }
     }
-    Ok(Some(outcome))
+    settle_missing(&mut outcome, missing);
+    Ok(outcome)
+}
+
+/// The asked commands when the session's agent is not running: none of them can be stopped, and
+/// each one has ended unless a process still writes to its file.
+#[cfg(unix)]
+pub(super) fn without_agent(wanted: &HashSet<String>) -> StopOutcome {
+    let mut missing: Vec<String> = wanted.iter().cloned().collect();
+    missing.sort();
+    let mut outcome = StopOutcome::default();
+    settle_missing(&mut outcome, missing);
+    outcome
+}
+
+/// Sorts the asked commands no process below the agent writes to: still running when a process
+/// elsewhere writes to the command's file (it left the agent's tree with `setsid` or a second fork,
+/// so a stop cannot reach it), ended when none does.
+#[cfg(unix)]
+fn settle_missing(outcome: &mut StopOutcome, missing: Vec<String>) {
+    let written = tasks_written_anywhere(&missing);
+    for id in missing {
+        if written.contains(&id) {
+            outcome.left_running.push(id);
+        } else {
+            outcome.ended.push(id);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub(super) fn without_agent(_wanted: &HashSet<String>) -> StopOutcome {
+    StopOutcome::default()
 }
 
 #[cfg(not(unix))]
 pub(super) fn stop_background_tasks(
     _agent_pid: i64,
     _wanted: &HashSet<String>,
-) -> Result<Option<StopOutcome>, String> {
+) -> Result<StopOutcome, String> {
     Err("Stopping background work isn't available on Windows yet.".to_string())
 }
