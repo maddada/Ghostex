@@ -889,10 +889,12 @@ pub(super) fn decide_prompt(
                         "Codex's network policy asks before this connection, so it waits for you."
                             .to_string(),
                     ),
-                    // A removal Claude's safety check called dangerous, when the user's switch
-                    // says such cards are theirs (autopilot/config.rs `leave_flagged_removals`).
-                    _ if config.leave_flagged_removals
-                        && crate::acp::is_claude_flagged_removal(reason.as_deref()) =>
+                    // A removal Claude's safety check called dangerous that Autopilot would
+                    // approve waits for the user instead (autopilot/config.rs
+                    // `leave_flagged_removals`); one it declines anyway stays declined.
+                    Verdict::Approve
+                        if config.leave_flagged_removals
+                            && crate::acp::is_claude_flagged_removal(reason.as_deref()) =>
                     {
                         Verdict::Leave(
                             "Claude's safety check called this removal dangerous, so it waits for you."

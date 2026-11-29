@@ -103,8 +103,8 @@ command there before ghostex starts, and your turn and the user's messages wait 
   areas matter, and what not to touch; put long material in a file and point to it. A Claude thread
   reads the file you pass as `--body-file <path>` without an approval card (not with `--task` or
   `--body-file -`), and the folder that file is in when it is a job's own folder inside
-  `agent-work` (`agent-work/<project>/<job>`), a folder in the thread's project or a folder in a
-  temp folder, so save the brief there, beside the files it points to. Ghostex adds the
+  `agent-work` (`agent-work/<project>/<job>`), a folder in the thread's project or a folder of
+  its own inside a temp folder (not the temp folder's top), so save the brief there, beside the files it points to. Ghostex adds the
   goal, standing instructions, reporting rules and the screenshot rules for GUI work, and the thread
   reads the project's AGENTS.md itself: repeat none of them. Your memory notes are not sent: add the
   ones the task needs, worded for the thread ("do not deploy", not "only the coordinator deploys").

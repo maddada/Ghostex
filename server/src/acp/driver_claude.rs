@@ -340,6 +340,8 @@ struct ClaudeState {
     /// Whether a Claude ask rule for shell commands is in force (`refresh_claude_ask_rules`);
     /// `None` until Claude says, and when it does not.
     shell_ask_rules: Option<bool>,
+    /// Claude left `get_settings` unanswered until its time ran out.
+    ask_rules_unanswered: bool,
     /// Row a rewind resumed Claude at, kept for every restart until the next turn finishes.
     resume_session_at: Option<String>,
     /// Id of the empty conversation a rewind to the first prompt started, until its first turn.
@@ -407,6 +409,7 @@ impl ClaudeState {
             child_exited: false,
             gxserver: None,
             shell_ask_rules: None,
+            ask_rules_unanswered: false,
             resume_session_at: None,
             fresh_session_id: None,
         }
@@ -1010,25 +1013,39 @@ fn apply_claude_approval_level(
 /// this `None`. Never called from the output reader: it waits for that thread to deliver the
 /// answer.
 fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeState>) {
-    let rules = transport
-        .control_request(
-            json!({ "subtype": "get_settings" }),
-            CLAUDE_SETTINGS_TIMEOUT,
-        )
-        .ok()
-        .and_then(|response| {
-            response.get("effective").map(|effective| {
-                effective
-                    .pointer("/permissions/ask")
-                    .and_then(Value::as_array)
-                    .is_some_and(|rules| {
-                        rules
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .any(|rule| rule.trim_start().starts_with("Bash"))
-                    })
-            })
-        });
+    // A Claude that let the request run out once is not asked again: each turn would start that
+    // much later. One that refuses it answers at once and costs nothing.
+    if state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .ask_rules_unanswered
+    {
+        return;
+    }
+    let asked = Instant::now();
+    let answer = transport.control_request(
+        json!({ "subtype": "get_settings" }),
+        CLAUDE_SETTINGS_TIMEOUT,
+    );
+    if answer.is_err() && asked.elapsed() >= CLAUDE_SETTINGS_TIMEOUT {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.ask_rules_unanswered = true;
+        s.shell_ask_rules = None;
+        return;
+    }
+    let rules = answer.ok().and_then(|response| {
+        response.get("effective").map(|effective| {
+            effective
+                .pointer("/permissions/ask")
+                .and_then(Value::as_array)
+                .is_some_and(|rules| {
+                    rules
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|rule| rule.trim_start().starts_with("Bash"))
+                })
+        })
+    });
     state
         .lock()
         .unwrap_or_else(|p| p.into_inner())

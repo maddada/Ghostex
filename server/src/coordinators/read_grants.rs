@@ -4,7 +4,7 @@
 //! CDXC:NativeApprovals 2026-11-29 DECISION:
 //! User, after Native Claude chats started asking before a read outside the project (acp/claude_flagged.rs): "a Native Claude thread (read-only or below Full) must not get a card for reading its own brief and scratch folder under ~/.local/share/agent-work/... that Ghostex or its coordinator gave it. Make the folders Ghostex itself hands a session (its brief or body file's folder, attachment folders it already approves) read without a card, scoped to reads only and to that session, never a general agent-work allow." So `ghostex coordinator start-thread --body-file <file>` and a coordinator's `ghostex agents send <its thread> --body-file <file>` hand that thread the file and its folder, and a Native Claude chat reads inside them without a card.
 //! WHY only a coordinator to its own thread: gxserver knows that caller by its session token (the CLI in the user's own terminal shares one token with every agent that dropped its variables, `Principal::LocalAgent`), and a thread's coordinator already writes its task. A session can never hand itself a folder, and one session's grant is read by no other.
-//! CDXC:NativeApprovals 2026-11-30 WHY (security review of PR #880, supersedes the list of folder names that were left out): the folder is handed only where a brief belongs, and everywhere else the file alone: a job's folder inside `agent-work` (`agent-work/<project>/<job>` or deeper, never all of `agent-work` or one project's top), a folder inside the thread's own project, or a folder inside a temp folder. The first list refused a few names (`.ssh`, `.config`) and so handed `~/.local/share`, a browser profile or `~/Documents` whole. Each grant also names the coordinator that gave it and counts only while that session is still the thread's coordinator; the record goes when the thread is unlinked or its session removed, so a thread that changes hands does not keep the old folders. The stored path is the resolved one and is compared as stored (acp/driver_claude.rs `handed_read`), so a folder later replaced by a link stops matching.
+//! CDXC:NativeApprovals 2026-11-30 WHY (security review of PR #880, supersedes the list of folder names that were left out): the folder is handed only where a brief belongs, and everywhere else the file alone: a job's folder inside `agent-work` (`agent-work/<project>/<job>` or deeper, never all of `agent-work` or one project's top), a folder inside the thread's own project, or a folder at least two levels inside a temp folder (the top of `/tmp/claude-<uid>` holds every chat's scratch files). The first list refused a few names (`.ssh`, `.config`) and so handed `~/.local/share`, a browser profile or `~/Documents` whole. Each grant also names the coordinator that gave it and counts only while that session is still the thread's coordinator; the record goes when the thread is unlinked or its session removed, so a thread that changes hands does not keep the old folders. The stored path is the resolved one and is compared as stored (acp/driver_claude.rs `handed_read`), so a folder later replaced by a link stops matching.
 //! SEE-ALSO: server/src/pi_chat_channel.rs (`readGrants`, where the session's own Native host asks), server/src/acp/claude_flagged.rs (`read_stays_inside`), server/src/ghostex_cli/coordinator/read_grants.rs (the CLI's half), server/src/coordinators/endpoint.rs (unlink), server/src/server/session_remove.rs.
 
 use std::path::{Path, PathBuf};
@@ -116,7 +116,8 @@ fn inside(folder: &Path, root: &Path, levels: usize) -> bool {
 }
 
 /// Whether a brief's folder may be handed with it: only a job's folder inside `agent-work`, a
-/// folder inside the thread's own project, or a folder inside a temp folder. All paths resolved.
+/// folder inside the thread's own project, or a folder two levels inside a temp folder. All paths
+/// resolved.
 fn folder_may_be_handed(
     folder: &Path,
     agent_work: &[PathBuf],
@@ -131,7 +132,7 @@ fn folder_may_be_handed(
         return false;
     }
     agent_work.iter().any(|root| inside(folder, root, 2))
-        || temp.iter().any(|root| inside(folder, root, 1))
+        || temp.iter().any(|root| inside(folder, root, 2))
         || project.is_some_and(|project| inside(folder, project, 0))
 }
 
@@ -217,7 +218,12 @@ pub fn handle_read_grants_endpoint(
                 .filter(|path| !path.is_empty())
                 .map(|path| resolved(PathBuf::from(path)))
         })
-        .filter(|path| path.is_absolute() && path.parent().is_some());
+        .filter(|path| path.is_absolute() && path.parent().is_some())
+        // A project that is the home folder (or above it) would make every folder "its own".
+        .filter(|path| {
+            let home = resolved(crate::resume_lookup::home_dir());
+            !home.starts_with(path)
+        });
     let folder = file.parent().filter(|folder| {
         folder_may_be_handed(
             folder,
