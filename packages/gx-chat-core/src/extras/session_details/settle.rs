@@ -133,6 +133,9 @@ pub fn settle_rpc(
             RpcOutcome::Ok { result } => {
                 let count = |name: &str| result.get(name).and_then(Value::as_u64).unwrap_or(0);
                 let still_running = count("stillRunningCount");
+                // The ones a second press would not end either (gxserver's `cannotStopCount`,
+                // server/src/session_details/http.rs); an older gxserver names none.
+                let cannot_stop = count("cannotStopCount").min(still_running);
                 let mut effects = Vec::new();
                 if still_running > 0 || count("stoppedCount") == 0 {
                     // Nothing more is coming: the row is pressable again at once.
@@ -145,10 +148,16 @@ pub fn settle_rpc(
                         STOP_ALL_LIST_MS,
                     );
                 }
-                if still_running > 0 {
+                if still_running > cannot_stop {
                     effects.push(Effect::Toast {
                         level: "error".to_string(),
-                        message: still_running_message(still_running),
+                        message: still_running_message(still_running - cannot_stop),
+                    });
+                }
+                if cannot_stop > 0 {
+                    effects.push(Effect::Toast {
+                        level: "error".to_string(),
+                        message: cannot_stop_message(cannot_stop),
                     });
                 }
                 if state.extras.session_details.visible
@@ -290,6 +299,19 @@ fn still_running_message(count: u64) -> String {
         "1 background command is still running. Try Stop background work again.".to_string()
     } else {
         format!("{count} background commands are still running. Try Stop background work again.")
+    }
+}
+
+/// What the chat says when part of a command runs in a process Ghostex does not stop, where
+/// "try again" would send the user to press a button that can do no more.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// Review of GitHub #824. gxserver leaves two kinds of process alone: one named like Ghostex's own programs, and one that left the command's shell (server/src/session_details/background_stop.rs). Both stay after any number of presses, so this sentence sends the user to the agent, which can end them.
+fn cannot_stop_message(count: u64) -> String {
+    if count == 1 {
+        "Part of 1 background command is still running, and Ghostex can't stop it. Ask Claude to stop it.".to_string()
+    } else {
+        format!("Parts of {count} background commands are still running, and Ghostex can't stop them. Ask Claude to stop them.")
     }
 }
 
