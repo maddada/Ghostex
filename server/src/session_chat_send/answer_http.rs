@@ -775,6 +775,22 @@ async fn answer_session_chat_prompt(
         };
     }
     if kind == "restartAgent" {
+        // CDXC:Security 2026-11-30 WHY:
+        // Security review of PR #893, finding 4: closing one of a Native host's notices
+        // (`dismissAgentNote`) takes it off every client of the chat, and a session may answer its
+        // own chat's prompts unasked, so the chat's own agent could have closed "Auto-review
+        // denied a command" before the person saw it. Only one of the person's own devices closes
+        // these; a session's request is answered as done and changes nothing.
+        if params.get("actionId").and_then(Value::as_str)
+            == Some(crate::session_chat_agent_restart::ACTION_DISMISS_AGENT_NOTE)
+            && !caller.is_some_and(crate::security::Principal::is_user_device)
+        {
+            return routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({ "queued": false })),
+            );
+        }
         return match crate::session_chat_agent_restart::restart(state, &params).await {
             Ok(()) => routed_json(
                 Some(endpoint_path),

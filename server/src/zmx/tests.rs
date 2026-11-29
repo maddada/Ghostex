@@ -85,9 +85,14 @@ fn zmx_run_command_uses_initial_command_and_ghostex_identity() {
         coordinator_environment: Vec::new(),
         session_token: None,
     });
-    assert!(command.contains(
-        "run \"$zmx_session\" -d --initial-command /bin/zsh -lic \"$zmx_startup_command\""
-    ));
+    // The script shell is this computer's own: `/bin/zsh` on macOS, the first bash, zsh or sh
+    // found elsewhere (`command_shell`).
+    let shell = crate::platform::shell::command_shell();
+    assert!(command.contains(&format!(
+        "run \"$zmx_session\" -d --initial-command {} {} \"$zmx_startup_command\"",
+        shell.executable,
+        shell.command_flag(true)
+    )));
     assert!(command.contains("zmx_startup_text=' codex --yolo'"));
     assert!(command.contains("export GHOSTEX_GLOBAL_SESSION_REF=\"$zmx_global_session_ref\""));
     assert!(command.contains(
