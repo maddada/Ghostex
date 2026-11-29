@@ -272,6 +272,9 @@ impl ThemeTab {
                                 // The built-in themes' Undo belongs to the change before this one.
                                 page.prompt_gallery_forget_applied();
                             }
+                            // gxserver's Applied changed even if the new settings haven't reached
+                            // this page yet.
+                            page.community.read_against = None;
                             page.load_community(false, cx);
                         }
                         Err(message) => store.update(cx, |store, cx| {
@@ -309,6 +312,7 @@ impl ThemeTab {
                     match result {
                         Ok(_) => {
                             page.community.applied = None;
+                            page.community.read_against = None;
                             page.load_community(false, cx);
                         }
                         Err(message) => store.update(cx, |store, cx| {

@@ -159,8 +159,9 @@ impl ThemeTab {
     }
 
     /// Open on GitHub: gxserver writes the issue link; the browser opens it and the picture goes
-    /// on the clipboard.
-    fn send_submit(&mut self, cx: &mut Context<Self>) {
+    /// on the clipboard. `light`: the appearance on screen, the one submitted (a look that follows
+    /// the system has both).
+    fn send_submit(&mut self, light: bool, cx: &mut Context<Self>) {
         let Some(theme) = self.submit.theme.clone() else {
             return;
         };
@@ -181,6 +182,7 @@ impl ThemeTab {
             "name": name,
             "author": author,
             "about": about,
+            "mode": if light { "light" } else { "dark" },
         });
         if let Some(bytes) = &picture {
             params["screenshotBase64"] =
@@ -422,7 +424,10 @@ impl ThemeTab {
                 SizedButtonSize::Sm,
                 !ready || self.submit.sending,
                 None,
-                |page: &mut Self, _window, cx| page.send_submit(cx),
+                {
+                    let light = p.light;
+                    move |page: &mut Self, _window, cx| page.send_submit(light, cx)
+                },
                 cx,
             ));
         v_flex()

@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 /// The narrowest a card gets before the grid drops a column, the gap between cards and the
 /// library's side padding inside the Themes card.
-const MIN_CARD_WIDTH: f32 = 188.0;
+const MIN_CARD_WIDTH: f32 = 236.0;
 const MAX_COLUMNS: usize = 4;
 const GRID_GAP: f32 = 12.0;
 const INSET: f32 = 16.0;
@@ -422,10 +422,11 @@ impl ThemeTab {
                 };
                 row.push(div().flex_1().min_w_0().child(element));
             }
+            // Cards in a row share its height, so a longer credit line doesn't leave a short card.
             rows.push(
                 h_flex()
                     .w_full()
-                    .items_start()
+                    .items_stretch()
                     .gap(px(GRID_GAP))
                     .children(row),
             );
@@ -535,13 +536,10 @@ impl ThemeTab {
                 ))
                 .into_any_element()
         };
-        let meta = h_flex()
+        let heading = h_flex()
             .w_full()
             .items_start()
             .gap(px(8.0))
-            .px(px(12.0))
-            .pt(px(10.0))
-            .pb(px(12.0))
             .child(
                 v_flex()
                     .flex_1()
@@ -583,18 +581,26 @@ impl ThemeTab {
                             .line_height(px(16.0))
                             .text_color(hsla(p.muted))
                             .child(format!("by {}", card.author)),
-                    )
-                    .when_some(card.credits.clone(), |this, credits| {
-                        this.child(
-                            div()
-                                .text_size(px(11.5))
-                                .line_height(px(15.0))
-                                .text_color(hsla(css_fade(p.muted, 0.85)))
-                                .child(credits),
-                        )
-                    }),
+                    ),
             )
             .child(state);
+        // The credit line runs the card's full width under the name and Apply.
+        let meta = v_flex()
+            .w_full()
+            .gap(px(6.0))
+            .px(px(12.0))
+            .pt(px(10.0))
+            .pb(px(12.0))
+            .child(heading)
+            .when_some(card.credits.clone(), |this, credits| {
+                this.child(
+                    div()
+                        .text_size(px(11.5))
+                        .line_height(px(15.0))
+                        .text_color(hsla(css_fade(p.muted, 0.85)))
+                        .child(credits),
+                )
+            });
         v_flex()
             .id(SharedString::from(format!("theme-card-{}", card.key)))
             .group(group)
@@ -605,6 +611,7 @@ impl ThemeTab {
             )))
             .aria_selected(card.applied)
             .w_full()
+            .h_full()
             .rounded(px(10.0))
             .overflow_hidden()
             .border_1()

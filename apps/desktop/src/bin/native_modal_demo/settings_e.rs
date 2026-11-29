@@ -130,8 +130,9 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
 /// `GHOSTEX_NATIVE_MODAL_DEMO_THEME_SETTINGS` names (a catalog entry's `theme.settings`, as
 /// gxserver applied it on the test server), so the page wears it.
 fn community_theme_settings(settings: &mut Map<String, Value>) {
-    let path = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_THEME_SETTINGS");
-    let Some(theme) = std::fs::read_to_string(path)
+    // Not `env()`: it lowercases, and a path keeps its case.
+    let path = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_THEME_SETTINGS").unwrap_or_default();
+    let Some(theme) = std::fs::read_to_string(path.trim())
         .ok()
         .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
     else {
