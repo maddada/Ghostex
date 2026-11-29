@@ -2,7 +2,7 @@
 //! id `acp-<id>`, started by `ghostex acp-host --agent acp-<id>` through the generic ACP host.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
-//! User (agent GUI picks, item 11, and mockup Q5527): "Any ACP agent from a local command: a spec built from a saved command, plus a place in Settings to add one. The registry is later, not now." The Settings place is "Works like: Any ACP agent" in the existing Add custom agent form; `ghostex acp-agents add` saves one from a terminal. Either way the command lives in this computer's own state folder (a Settings agent's is copied there from its saved agent when it starts) and the host reads it there by id, so a launch line, a session record or another device never carries the command itself. This replaces the 2026-11-29 version that had no Settings place.
+//! User (agent GUI picks, item 11, and mockup Q5527): "Any ACP agent from a local command: a spec built from a saved command, plus a place in Settings to add one. The registry is later, not now." The Settings place is "Works like: Any ACP agent" in the existing Add custom agent form; `ghostex acp-agents add` saves one from a terminal. Either way the host reads the command by id from this computer's own state folder (a Settings agent's is copied there from its saved agent each time it starts or wakes), so a launch line or a session record never carries it. A Settings agent's command is also in the agent list, which Settings Sync copies to the user's other computers. This replaces the 2026-11-29 version that had no Settings place.
 //! SEE-ALSO: server/src/ghostex_cli/acp_agents.rs (the verb), server/src/acp/spec.rs `spec_for_family`, packages/gx-protocol/src/session_chat_agents.rs `is_local_acp_agent_label`.
 
 use std::collections::HashMap;
@@ -97,7 +97,15 @@ fn write_store(commands: Vec<LocalAcpCommand>) -> Result<(), String> {
     }
     let body = serde_json::to_vec_pretty(&StoreFile { commands })
         .map_err(|e| format!("Could not save the command: {e}"))?;
-    let tmp = path.with_extension("json.tmp");
+    // A name of its own per write, so two saves at once never write the same file.
+    let tmp = path.with_extension(format!(
+        "json.{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default()
+    ));
     std::fs::write(&tmp, body).map_err(|e| format!("Could not write {}: {e}", tmp.display()))?;
     #[cfg(unix)]
     {
@@ -109,6 +117,21 @@ fn write_store(commands: Vec<LocalAcpCommand>) -> Result<(), String> {
     Ok(())
 }
 
+/// How many commands the store keeps.
+const MAX_SAVED: usize = 200;
+
+/// A name as one short line of plain text (it is printed into the host's terminal line).
+fn plain_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    name.chars().take(80).collect()
+}
+
 /// Saves (or replaces, by id) a command. Returns the saved entry.
 pub(crate) fn save(id: &str, name: &str, command: &str) -> Result<LocalAcpCommand, String> {
     let id = id.trim();
@@ -117,7 +140,7 @@ pub(crate) fn save(id: &str, name: &str, command: &str) -> Result<LocalAcpComman
             "\"{id}\" is not a valid id: use lower-case letters, digits and dashes (at most 63)."
         ));
     }
-    let name = name.trim();
+    let name = plain_name(name);
     if name.is_empty() {
         return Err("Give the agent a name.".to_string());
     }
@@ -137,6 +160,10 @@ pub(crate) fn save(id: &str, name: &str, command: &str) -> Result<LocalAcpComman
     let mut commands = list();
     if let Some(existing) = commands.iter_mut().find(|c| c.id == entry.id) {
         *existing = entry.clone();
+    } else if commands.len() >= MAX_SAVED {
+        return Err(format!(
+            "{MAX_SAVED} ACP agents are saved already. Remove one with `ghostex acp-agents remove <id>` first."
+        ));
     } else {
         commands.push(entry.clone());
     }
@@ -161,7 +188,7 @@ pub(crate) fn sync_custom_agent(family: &str, name: &str, command: &str) -> Resu
         .strip_prefix("acp-")
         .ok_or_else(|| "Not an ACP agent.".to_string())?;
     if find(family)
-        .is_some_and(|saved| saved.name == name.trim() && saved.command == command.trim())
+        .is_some_and(|saved| saved.name == plain_name(name) && saved.command == command.trim())
     {
         return Ok(());
     }
@@ -197,7 +224,7 @@ pub(crate) fn spec_for(family: &str) -> Option<&'static AcpAgentSpec> {
     }
     let spec: &'static AcpAgentSpec = Box::leak(Box::new(AcpAgentSpec {
         family: Box::leak(family.into_boxed_str()),
-        display_name: Box::leak(entry.name.clone().into_boxed_str()),
+        display_name: Box::leak(plain_name(&entry.name).into_boxed_str()),
         // Resolved from the store at launch (`argv_for`), never from a launch line.
         acp_argv: &[],
         default_cli_bin: "",

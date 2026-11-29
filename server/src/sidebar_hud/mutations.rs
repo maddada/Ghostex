@@ -196,6 +196,22 @@ fn sidebar_agent_delete_mutation(
     let agent_id = required_trimmed_param(params, "agentId")?;
     let (stored_agents, stored_order) = sidebar_agent_state_from_projects(projects);
     if !is_default_sidebar_agent_id(&agent_id) {
+        // A deleted "Any ACP agent" leaves nothing startable behind in the ACP store (the next
+        // start of a kept one copies its command back, launch_plan.rs `sync_saved_acp_agent`).
+        if stored_agents.iter().any(|agent| {
+            agent.agent_id == agent_id
+                && agent
+                    .icon
+                    .as_deref()
+                    .is_some_and(|icon| icon.eq_ignore_ascii_case("acp"))
+        }) {
+            if let Some(id) = crate::acp::local_command::family_for_custom_agent(&agent_id)
+                .as_deref()
+                .and_then(|family| family.strip_prefix("acp-"))
+            {
+                let _ = crate::acp::local_command::remove(id);
+            }
+        }
         let next_agents = stored_agents
             .into_iter()
             .filter(|agent| agent.agent_id != agent_id)

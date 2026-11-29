@@ -61,6 +61,20 @@ pub(super) async fn route_agents_http(
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
             }
         }
+        crate::acp::local_command_api::ACP_AGENTS_ENDPOINT => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            match crate::acp::local_command_api::handle(&caller, &Value::Object(params)) {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         "/api/agentCliMaintenance" => {
             agent_cli_http::handle(&state, endpoint.path, request_id, &body_json).await
         }

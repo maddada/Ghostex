@@ -1023,6 +1023,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Settings' Check button for an "Any ACP agent" runs the typed command on this computer;
         // the label keeps nobody out, so acp/command_check.rs checks the caller.
         crate::acp::command_check::CHECK_ENDPOINT => full_local(path),
+        // `ghostex acp-agents add`/`remove`; acp/local_command_api.rs checks the caller.
+        crate::acp::local_command_api::ACP_AGENTS_ENDPOINT => full_local(path),
         /*
         CDXC:Secrets 2026-11-02 WHY:
         A secret request is created and waited for by the `ghostex secret request` an agent runs on this computer, and answered from any chat that shows the session, the phone included (the value only travels to this computer). Secret providers are a setting of this computer's: only its own clients list, change or test them.

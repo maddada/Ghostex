@@ -25,6 +25,9 @@ use crate::{
 
 use super::{require_owner_presence, routed_json, AppState, RoutedResponse};
 
+mod acp_agent_commands;
+pub(crate) use acp_agent_commands::may_write_acp_agent_command;
+
 /// `Some(response)` when the call must stop here: refused, or waiting for an approval.
 pub(crate) fn gate(
     state: &AppState,
@@ -56,6 +59,13 @@ pub(crate) fn gate(
                 endpoint_path,
                 request_id,
                 "Only your own devices can turn on accept-all defaults.",
+            ));
+        }
+        if acp_agent_commands::refused(state, caller, endpoint_path, &params) {
+            return Some(forbidden(
+                endpoint_path,
+                request_id,
+                acp_agent_commands::REFUSED_MESSAGE,
             ));
         }
     }
@@ -131,13 +141,15 @@ const SESSION_INPUT_ROUTES: &[&str] = &[
     "/api/sessionStandingRole",
 ];
 
+/// A Mode change, or a Kiro agent pick (which changes what the agent may do without asking).
 fn requests_mode_change(params: &Map<String, Value>) -> bool {
-    params
-        .get("options")
-        .and_then(Value::as_object)
-        .and_then(|opts| opts.get("mode"))
-        .and_then(Value::as_str)
-        .is_some_and(|mode| !mode.trim().is_empty())
+    let options = params.get("options").and_then(Value::as_object);
+    ["mode", "agent"].iter().any(|key| {
+        options
+            .and_then(|opts| opts.get(*key))
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+    })
 }
 
 /*

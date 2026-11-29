@@ -292,13 +292,16 @@ pub struct AcpAccountWrapper {
     pub slot: String,
 }
 
-/// Server-generated structured launch profile for `ghostex acp-host`. Non-CLI launches build the
-/// agent subprocess argv exclusively from these Ghostex-owned fields and Ghostex's own settings,
-/// NEVER forwarding flags or leading env vars from a user- or agent-supplied command string.
-/// Two things are read out of the owner's saved command, by name and nothing else: a bypass flag
-/// as the Full permissions choice (`owner_command_requests_full_access`), and Claude's
-/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs). Only the user's own devices
-/// can save a command with either (`approval::command_widens_agent_reach`).
+/// Server-generated structured launch profile for `ghostex acp-host`. Native launches of the
+/// built-in agents build the agent subprocess argv from these Ghostex-owned fields and Ghostex's
+/// own settings, not from flags or leading env vars in a user- or agent-supplied command string.
+/// Three things are read out of the owner's saved command, by name and nothing else: a bypass
+/// flag as the Full permissions choice (`owner_command_requests_full_access`), Claude's
+/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs) and Kiro's `--agent`
+/// (`kiro_agent`). A saved local ACP agent (`acp-<id>`) is the exception: its whole command,
+/// variables included, is the agent, run from the ACP store (acp/local_command.rs). Only the
+/// user's own devices can save any of these (`approval::command_widens_agent_reach`,
+/// server/src/server/security_gates/acp_agent_commands.rs).
 #[derive(Clone, Debug, Default)]
 pub struct AcpLaunchProfile {
     pub account_wrapper: Option<AcpAccountWrapper>,
@@ -1133,11 +1136,14 @@ pub(crate) fn resolve_hub_profile_dir(family: &str, hub_id: &str) -> Option<Path
 /// SEE-ALSO: server/src/agent_hooks/nested_agent.rs `is_headless_claude_entrypoint` (a Native Claude's hooks, and a `claude -p` its tools start, inherit this name and stay headless).
 pub(crate) const GHOSTEX_CLAUDE_ENTRYPOINT: &str = "ghostex";
 
-/// Build `(envs, program, args)` to launch the agent's stdio ACP/SDK subprocess strictly from
-/// Ghostex's static per-agent spec and server-generated `AcpLaunchProfile`.
+/// Build `(envs, program, args)` to launch the agent's stdio ACP/SDK subprocess from Ghostex's
+/// static per-agent spec and server-generated `AcpLaunchProfile`.
 ///
-/// NEVER forwards arbitrary flags, leading environment assignments, custom binary paths, or account
-/// wrappers parsed from a user- or agent-supplied command string (`cli_command`).
+/// For the built-in agents it does not forward arbitrary flags, leading environment assignments,
+/// custom binary paths, or account wrappers parsed from a user- or agent-supplied command string
+/// (`cli_command`); the profile carries the few values read from the owner's saved command by
+/// name. A saved local ACP agent runs its stored command as it is (`local_command::argv_for`),
+/// which only the user's own devices can save.
 pub fn build_acp_server_argv(
     spec: &AcpAgentSpec,
     _cli_command: Option<&str>,

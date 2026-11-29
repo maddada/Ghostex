@@ -1539,6 +1539,17 @@ pub(crate) async fn handle_select_session_chat_model_http(
                 }
             }
         }
+        // CDXC:AgentProviders 2026-11-30 WHY: A Kiro agent brings its own trusted tools, hooks and MCP servers (from `~/.kiro/agents` or the project's `.kiro/agents`, which a chat at Auto-edits may write), so picking one can turn off Kiro's asks while the chat still shows the level the user picked. Like a Mode raise, only the user's own devices may pick it (security review of PR #891, finding 5).
+        if !is_user_device && is_acp && parsed_options.agent.is_some() {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "forbidden",
+                    message: "Only your own devices can pick the agent a chat runs.".to_string(),
+                },
+            );
+        }
         if !is_user_device && is_acp {
             // Plan mode is not an approval level, so it needs no owner.
             if let Some(raw_mode) = parsed_options

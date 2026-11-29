@@ -889,6 +889,10 @@ pub(super) fn decide_prompt(
                         "Codex's network policy asks before this connection, so it waits for you."
                             .to_string(),
                     ),
+                    // CDXC:Autopilot 2026-11-30 WHY: In Auto, fx runs what its own check allows and forwards only what that check held back, so every such card is something fx itself would not run; Autopilot leaves them to the user at every level instead of judging them as plain commands (security review of PR #891, finding 7).
+                    _ if crate::acp::is_fx_held_back_ask(reason.as_deref()) => Verdict::Leave(
+                        "fx's own check held this back, so it waits for you.".to_string(),
+                    ),
                     // A removal Claude's safety check called dangerous that Autopilot would
                     // approve waits for the user instead (autopilot/config.rs
                     // `leave_flagged_removals`); one it declines anyway stays declined.

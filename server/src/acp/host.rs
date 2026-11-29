@@ -2027,6 +2027,7 @@ fn apply_approval_level_and_sync_native_mode_locked(
         .map(|sync| (sync, s.native_session_id.clone()))
     };
     if let Some((sync, sid)) = family_sync {
+        let sync = sync?;
         if let (Some((config_id, value)), Some(sid)) = (sync.write.as_ref(), sid) {
             let result = transport.call(
                 "session/set_config_option",
@@ -2036,6 +2037,14 @@ fn apply_approval_level_and_sync_native_mode_locked(
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(options) = result.get("configOptions") {
                 apply_config_options(&mut s, options, false);
+                // The answer still shows the old value: the agent did not take the level.
+                if let Some(current) = super::family_options::select_current(options, config_id)
+                    .filter(|current| current != value)
+                {
+                    return Err(format!(
+                        "The agent stayed on {current} instead of switching to {value}."
+                    ));
+                }
             }
         }
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -2545,7 +2554,9 @@ pub fn run(args: &[String]) -> i32 {
                                     eval_level,
                                 );
                                 match if family_asks {
-                                    PermissionDecision::AskUser { reason: None }
+                                    PermissionDecision::AskUser {
+                                        reason: Some(super::FX_HELD_BACK_ASK_REASON.to_string()),
+                                    }
                                 } else {
                                     evaluate_permission(
                                         eval_level,
@@ -3182,13 +3193,27 @@ pub fn run(args: &[String]) -> i32 {
                     )
                 };
                 if let Ok(res) = set_res {
-                    let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(updated_configs) = res.get("configOptions") {
-                        apply_config_options(&mut s, updated_configs, true);
-                    }
-                    s.current_model = Some(target_id);
-                    if let Some(eff) = resolved_effort {
-                        s.current_effort = Some(eff);
+                    let level = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        if let Some(updated_configs) = res.get("configOptions") {
+                            apply_config_options(&mut s, updated_configs, true);
+                        }
+                        s.current_model = Some(target_id);
+                        if let Some(eff) = resolved_effort {
+                            s.current_effort = Some(eff);
+                        }
+                        s.approval_level
+                    };
+                    // A backend switch may reset fx's mode: write the level again.
+                    if spec.family == "fx" && !already_same {
+                        if let Err(err) = apply_approval_level_and_sync_native_mode(
+                            &transport,
+                            &state,
+                            &mode_sync_lock,
+                            level,
+                        ) {
+                            eprintln!("[Native] Warning: could not keep fx's mode after its backend changed: {err}");
+                        }
                     }
                 }
             }
@@ -3594,8 +3619,12 @@ pub fn run(args: &[String]) -> i32 {
                     let t_model = transport.clone();
                     let st_model = state.clone();
                     let ep_model = ep.clone();
+                    let mode_lock_model = mode_sync_lock.clone();
                     let cmd_id = id.to_string();
                     thread::spawn(move || {
+                        // An fx backend or a Kiro agent switch may reset the agent's own mode, so
+                        // the level is written again after one (family_options.rs `level_sync`).
+                        let mut level_may_reset = false;
                         if let Some((target_id, resolved_effort)) = target_model {
                             let same_model = existing_model
                                 .as_deref()
@@ -3624,6 +3653,7 @@ pub fn run(args: &[String]) -> i32 {
                                 };
                                 match call_res {
                                     Ok(resp) => {
+                                        level_may_reset |= spec.family == "fx";
                                         if let Some(opts) = resp.get("configOptions") {
                                             let mut s =
                                                 st_model.lock().unwrap_or_else(|p| p.into_inner());
@@ -3690,6 +3720,7 @@ pub fn run(args: &[String]) -> i32 {
                                     ACP_RPC_TIMEOUT,
                                 ) {
                                     Ok(resp) => {
+                                        level_may_reset = true;
                                         if let Some(opts) = resp.get("configOptions") {
                                             let mut s =
                                                 st_model.lock().unwrap_or_else(|p| p.into_inner());
@@ -3701,6 +3732,21 @@ pub fn run(args: &[String]) -> i32 {
                                         return;
                                     }
                                 }
+                            }
+                        }
+                        if level_may_reset {
+                            let level = st_model
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .approval_level;
+                            if let Err(err) = apply_approval_level_and_sync_native_mode(
+                                &t_model,
+                                &st_model,
+                                &mode_lock_model,
+                                level,
+                            ) {
+                                ep_model.ack(&cmd_id, false, Value::Null, Some(&err));
+                                return;
                             }
                         }
                         let snap = st_model

@@ -153,7 +153,7 @@ fn is_removal_warning(reason: &str) -> bool {
 }
 
 /// One line of plain text: escape sequences and control characters out, runs of spaces folded.
-fn plain_text(raw: &str) -> String {
+pub(super) fn plain_text(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     while let Some(ch) = chars.next() {

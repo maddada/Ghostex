@@ -58,17 +58,21 @@ pub(crate) struct LevelSync {
     pub mode_id: Option<String>,
 }
 
+/// `Some(Err)` when the family can't be put on `level` (fx offers no mode for it), so the host
+/// reports it instead of showing a level the agent does not run.
+///
+/// CDXC:AgentProviders 2026-11-30 WHY: The first version wrote nothing and reported success when fx offered no mode for the level, so a chat could show Ask while fx kept running its saved default (security review of PR #891, finding 6). Kiro without an `autopilot` option has no automatic mode to leave, so it stays Ok.
 pub(crate) fn level_sync(
     family: &str,
     level: AcpApprovalLevel,
     config_options: &Value,
     available_modes: &Value,
-) -> Option<LevelSync> {
+) -> Option<Result<LevelSync, String>> {
     match family {
         "kiro" => {
             let has_autopilot = select_values(config_options, KIRO_AUTOPILOT_CONFIG_ID).is_some();
             let on = level == AcpApprovalLevel::FullAccess;
-            Some(LevelSync {
+            Some(Ok(LevelSync {
                 write: has_autopilot.then(|| {
                     (
                         KIRO_AUTOPILOT_CONFIG_ID.to_string(),
@@ -77,7 +81,7 @@ pub(crate) fn level_sync(
                 }),
                 native_auto: false,
                 mode_id: None,
-            })
+            }))
         }
         "fx" => {
             let mut advertised: Vec<String> =
@@ -107,11 +111,17 @@ pub(crate) fn level_sync(
                 AcpApprovalLevel::FullAccess | AcpApprovalLevel::Auto => auto_id,
                 AcpApprovalLevel::Ask | AcpApprovalLevel::AutoEdits => has("ask").then_some("ask"),
             };
-            Some(LevelSync {
-                write: target.map(|id| (MODE_CONFIG_ID.to_string(), id.to_string())),
-                native_auto: target.is_some_and(|id| id != "ask"),
-                mode_id: target.map(str::to_string),
-            })
+            let Some(target) = target else {
+                return Some(Err(format!(
+                    "fx doesn't offer a mode for {}, so it stays as it was. Pick Auto or Full permissions.",
+                    level.label()
+                )));
+            };
+            Some(Ok(LevelSync {
+                write: Some((MODE_CONFIG_ID.to_string(), target.to_string())),
+                native_auto: target != "ask",
+                mode_id: Some(target.to_string()),
+            }))
         }
         _ => None,
     }
@@ -446,7 +456,7 @@ fn find_select<'a>(config_options: &'a Value, id: &str) -> Option<&'a Value> {
         .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
 }
 
-fn select_current(config_options: &Value, id: &str) -> Option<String> {
+pub(crate) fn select_current(config_options: &Value, id: &str) -> Option<String> {
     let item = find_select(config_options, id)?;
     match item.get("currentValue") {
         Some(Value::String(s)) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),

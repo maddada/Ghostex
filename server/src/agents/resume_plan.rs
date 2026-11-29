@@ -377,7 +377,15 @@ pub(crate) fn to_agent_resume_input(
     Supersedes the 2026-08-29 note: saved commands from a different known CLI must not win after live identity adoption, which otherwise pairs the old binary with the new family's grammar and conversation id.
     Commands with no inferable CLI remain usable so custom wrappers keep working; this also repairs previously saved mismatches without modifying the stored row.
     */
-    let agent_id = resume_agent_family_id(configured_agent_id, &agent_config, &launch_settings);
+    let agent_id =
+        resume_agent_family_id(configured_agent_id.clone(), &agent_config, &launch_settings);
+    // A Settings "Any ACP agent" wakes on the command Settings shows (launch_plan.rs).
+    if let (Some(family), Some(configured)) = (agent_id.as_deref(), configured_agent_id.as_deref())
+    {
+        if crate::acp::local_command::is_local_family(family) {
+            super::launch_plan::sync_saved_acp_agent(project, configured);
+        }
+    }
     let stored_agent_command = read_text_from_map(&runtime_settings, "agentCommand");
     // A custom Empryo row whose launch settings lost the command still names it here.
     let agent_id = agent_id.map(|id| {
@@ -711,7 +719,12 @@ pub(crate) fn to_agent_resume_input(
                     kiro_agent: (fam == "kiro")
                         .then(|| {
                             crate::acp::family_options::kiro_agent_for_launch(
-                                read_text_from_map(&agent_config, "command").as_deref(),
+                                super::launch_plan::gated_owner_command(
+                                    project,
+                                    configured_agent_id.as_deref().unwrap_or(""),
+                                    &launch_settings,
+                                )
+                                .as_deref(),
                                 runtime_command.as_deref(),
                             )
                         })

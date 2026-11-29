@@ -201,6 +201,7 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
                 | "--full-auto"
                 | "--allow-all"
                 | "--bypass-permissions"
+                | "--trust-all-tools"
         ) {
             return true;
         }
@@ -247,9 +248,10 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
 }
 
 /// True when an agent command carries anything that widens what its CLI does without asking:
-/// an accept-all flag (`command_has_accept_all_flag`), or `--add-dir`, `--allowedTools`,
-/// `--settings`, `--mcp-config`, a `--permission-mode` other than default or plan, or a variable
-/// set in front of the command.
+/// an accept-all flag (`command_has_accept_all_flag`, Kiro's `--trust-all-tools` included), or
+/// `--add-dir`, `--allowedTools`, `--settings`, `--mcp-config`, Kiro's `--trust-tools`, an
+/// `--agent` other than Ghostex's own, a `--permission-mode` other than default or plan, or a
+/// variable set in front of the command.
 ///
 /// CDXC:NativeApprovals 2026-11-30 WHY:
 /// The security review of PR #880 found the save gates refused only accept-all flags, so an agent's own session token could save `claude --add-dir /` (which a Native chat now honors, acp/claude_add_dirs.rs, and which turns off its cards for reads outside the project), and the other flags that pre-approve tools or load other settings (`--allowedTools`, `--settings <file or JSON>`, `--permission-mode acceptEdits`, `--mcp-config`, `ANTHROPIC_BASE_URL=… claude`), which a Terminal-based chat types as written. The gates that decide who may save an agent's command or pass one to a new session ask this instead; only the user's own devices pass. `command_has_accept_all_flag` keeps its meaning, because it also says how a stored session ran.
@@ -270,8 +272,14 @@ pub fn command_widens_agent_reach(cmd: &str) -> bool {
             None => (lower.as_str(), None),
         };
         match flag {
-            "--add-dir" | "--allowedtools" | "--allowed-tools" | "--settings" | "--mcp-config" => {
-                true
+            "--add-dir" | "--allowedtools" | "--allowed-tools" | "--settings" | "--mcp-config"
+            | "--trust-tools" => true,
+            // A named agent (Kiro's `--agent`, Claude's) brings its own trusted tools, hooks and
+            // MCP servers; Ghostex's own hooks agent is the one that may be passed.
+            "--agent" => {
+                let value =
+                    value.or_else(|| tokens.get(index + 1).map(|next| next.to_ascii_lowercase()));
+                value.as_deref() != Some("ghostex")
             }
             "--permission-mode" => {
                 let value =
@@ -289,7 +297,7 @@ pub fn refused_agent_command_message(cmd: &str) -> &'static str {
     if command_has_accept_all_flag(cmd) {
         "Only your own devices can pass accept-all flags in an agent command."
     } else {
-        "Only your own devices can save an agent command that adds folders, allowed tools, settings, a permission mode or variables."
+        "Only your own devices can save an agent command that adds folders, allowed tools, settings, an agent, a permission mode or variables."
     }
 }
 

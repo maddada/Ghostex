@@ -763,19 +763,8 @@ pub(crate) fn create_agent_session_params_for_project(
                     .is_some_and(crate::acp::family_options::native_only);
                 // A Settings "Any ACP agent" saves its command where the host reads it first, so
                 // the spec below exists on its very first start.
-                if let (true, Some("acp"), Some(fam), Some(command)) = (
-                    local_acp,
-                    read_text_from_map(&agent_config, "icon").as_deref(),
-                    family.as_deref(),
-                    read_text_from_map(&agent_config, "command"),
-                ) {
-                    let name = read_text_from_map(&agent_config, "name")
-                        .unwrap_or_else(|| "ACP agent".to_string());
-                    if let Err(error) =
-                        crate::acp::local_command::sync_custom_agent(fam, &name, &command)
-                    {
-                        eprintln!("[Native] Could not save the ACP agent's command: {error}");
-                    }
+                if local_acp {
+                    sync_saved_acp_agent(project, &agent_id);
                 }
                 let use_acp = agentbox_provider.is_none()
                     && (local_acp || !runtime_acp_off)
@@ -979,7 +968,8 @@ pub(crate) fn create_agent_session_params_for_project(
                             kiro_agent: (fam == "kiro")
                                 .then(|| {
                                     crate::acp::family_options::kiro_agent_for_launch(
-                                        raw_owner_configured_command.as_deref(),
+                                        gated_owner_command(project, &agent_id, &launch_settings)
+                                            .as_deref(),
                                         None,
                                     )
                                 })
@@ -1779,20 +1769,7 @@ pub(crate) fn resolve_project_agent_config(
     if let Some(bot) = crate::bot_projects::bot_agent_config(project, agent_id) {
         return bot;
     }
-    if let Some(agent) = project
-        .get("customAgents")
-        .and_then(Value::as_array)
-        .and_then(|agents| {
-            agents.iter().find(|candidate| {
-                candidate
-                    .as_object()
-                    .and_then(|agent| agent.get("agentId").and_then(Value::as_str))
-                    .map(|id| id.trim().eq_ignore_ascii_case(&normalized_agent_id))
-                    .unwrap_or(false)
-            })
-        })
-        .and_then(Value::as_object)
-    {
+    if let Some(agent) = saved_custom_agent(project, &normalized_agent_id) {
         return agent.clone();
     }
     // A saved local ACP command (acp/local_command.rs): its command stays in the store and the
@@ -1809,6 +1786,61 @@ pub(crate) fn resolve_project_agent_config(
         .filter(|settings| read_text_from_map(settings, "agentCommand").is_some())
         .cloned()
         .unwrap_or_default()
+}
+
+/// The project's saved Settings agent `agent_id` (`customAgents`), never a request's own settings.
+pub(crate) fn saved_custom_agent<'a>(
+    project: &'a Value,
+    agent_id: &str,
+) -> Option<&'a Map<String, Value>> {
+    let agent_id = agent_id.trim();
+    project
+        .get("customAgents")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(Value::as_object)
+        .find(|agent| {
+            agent
+                .get("agentId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.trim().eq_ignore_ascii_case(agent_id))
+        })
+}
+
+/// The agent command a Native launch may read flags from: the saved agent's (`customAgents`) or
+/// the request's `agentCommand`, which the create gate checks for callers that are not the user's
+/// own devices; never a request's `launchSettings.command`, which no gate reads.
+pub(crate) fn gated_owner_command(
+    project: &Value,
+    agent_id: &str,
+    launch_settings: &Map<String, Value>,
+) -> Option<String> {
+    saved_custom_agent(project, agent_id)
+        .and_then(|agent| read_text_from_map(agent, "command"))
+        .or_else(|| read_text_from_map(launch_settings, "agentCommand"))
+}
+
+/// Copies a saved Settings "Any ACP agent"'s command into the ACP store under its family before
+/// it starts or wakes, so the host runs what Settings shows.
+///
+/// CDXC:AgentProviders 2026-11-30 WHY: Only the saved agent (`customAgents`) is read, never the request's `launchSettings`: a create from an agent's session token that named `icon: "acp"` and its own `command` for a saved agent's id replaced the user's saved command in the store, and every later start of that agent ran the agent's program (security review of PR #891, finding 1). Wakes copy it too, so a store entry changed behind Settings' back is put back before the host reads it.
+pub(crate) fn sync_saved_acp_agent(project: &Value, agent_id: &str) {
+    let Some(agent) = saved_custom_agent(project, agent_id) else {
+        return;
+    };
+    if !read_text_from_map(agent, "icon").is_some_and(|icon| icon.eq_ignore_ascii_case("acp")) {
+        return;
+    }
+    let (Some(family), Some(command)) = (
+        crate::acp::local_command::family_for_custom_agent(agent_id),
+        read_text_from_map(agent, "command"),
+    ) else {
+        return;
+    };
+    let name = read_text_from_map(agent, "name").unwrap_or_else(|| "ACP agent".to_string());
+    if let Err(error) = crate::acp::local_command::sync_custom_agent(&family, &name, &command) {
+        eprintln!("[Native] Could not save the ACP agent's command: {error}");
+    }
 }
 
 /// CDXC:AgentProviders 2026-09-04 DECISION:

@@ -7,20 +7,23 @@ use serde_json::json;
 use crate::acp::local_command;
 use crate::ghostex_cli::args::parse_args;
 use crate::ghostex_cli::output::print_json;
-use crate::ghostex_cli::rpc::{CliError, CliResult};
+use crate::ghostex_cli::rpc::{call_gxserver_rpc, CliError, CliResult};
 
 fn usage() -> &'static str {
     "Ghostex ACP agents - run any agent that speaks ACP from a command on this computer
 
 Usage:
   ghostex acp-agents list [--json]
-  ghostex acp-agents add --name <name> --command \"<command>\" [--id <id>] [--json]
+  ghostex acp-agents add --name <name> --command \"<command>\" [--id <id>] [--replace] [--json]
   ghostex acp-agents remove <id> [--json]
 
 The command is how you start the agent in ACP mode, for example \"my-agent acp\" or
-\"MY_KEY_FILE=~/.key npx some-agent --acp\". It is saved on this computer only. A saved agent
-starts with `ghostex create-agent acp-<id> --project-id <id>` and runs only in Chat View. You can
-also add one in Settings > Agents > Add custom agent, with Works like set to Any ACP agent."
+\"MY_KEY_FILE=/home/me/.key npx some-agent --acp\". It runs without a shell, so write paths in
+full: `~` and `$VARIABLES` are not expanded. It is saved on this computer only, and only you can
+add or remove one (an agent can't). `--replace` changes an id that is already saved. A saved
+agent starts with `ghostex create-agent acp-<id> --project-id <id>` and runs only in Chat View.
+You can also add one in Settings > Agents > Add custom agent, with Works like set to Any ACP
+agent."
 }
 
 pub fn acp_agents_command(args: &[String]) -> CliResult<()> {
@@ -68,20 +71,38 @@ pub fn acp_agents_command(args: &[String]) -> CliResult<()> {
             let command = parsed.flags.text("command").ok_or_else(|| {
                 CliError::Other(format!("Give the agent's --command.\n\n{}", usage()))
             })?;
-            let id = parsed
-                .flags
-                .text("id")
-                .unwrap_or_else(|| local_command::id_from_name(&name));
-            let saved = local_command::save(&id, &name, &command).map_err(CliError::Other)?;
-            let agent_id = local_command::family_for_id(&saved.id);
+            let mut params = json!({
+                "action": "add",
+                "name": name,
+                "command": command,
+                "replace": parsed.flags.truthy("replace"),
+            });
+            if let Some(id) = parsed.flags.text("id") {
+                params["id"] = json!(id);
+            }
+            let saved = call_gxserver_rpc(
+                crate::acp::local_command_api::ACP_AGENTS_ENDPOINT,
+                &params,
+                &parsed.flags,
+            )?;
+            let saved_id = saved
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let saved_name = saved
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(&name)
+                .to_string();
+            let agent_id = local_command::family_for_id(&saved_id);
             if json_output {
                 print_json(
-                    &json!({ "ok": true, "id": saved.id, "agentId": agent_id, "name": saved.name }),
+                    &json!({ "ok": true, "id": saved_id, "agentId": agent_id, "name": saved_name }),
                 );
             } else {
                 println!(
-                    "Saved {}. Start it with: ghostex create-agent {agent_id} --project-id <id>",
-                    saved.name
+                    "Saved {saved_name}. Start it with: ghostex create-agent {agent_id} --project-id <id>"
                 );
             }
             Ok(())
@@ -94,7 +115,14 @@ pub fn acp_agents_command(args: &[String]) -> CliResult<()> {
                 .ok_or_else(|| {
                     CliError::Other(format!("Name the agent to remove.\n\n{}", usage()))
                 })?;
-            let removed = local_command::remove(&id).map_err(CliError::Other)?;
+            let removed = call_gxserver_rpc(
+                crate::acp::local_command_api::ACP_AGENTS_ENDPOINT,
+                &json!({ "action": "remove", "id": id }),
+                &parsed.flags,
+            )?
+            .get("removed")
+            .and_then(serde_json::Value::as_bool)
+                == Some(true);
             if json_output {
                 print_json(&json!({ "ok": removed, "id": id }));
             } else if removed {
