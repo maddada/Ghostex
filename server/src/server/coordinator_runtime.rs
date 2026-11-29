@@ -2369,7 +2369,9 @@ async fn nudge_thread(
     sent
 }
 
-/// The idle watch of a thread whose turn ended and was reported: its report when one is due.
+/// The idle watch of a thread whose turn ended and was reported: its report when one is due. A
+/// thread that never reported counts from its start, so a first turn cut off (a crash, a restart
+/// that lost its task) is watched too (CDXC:Coordinators 2026-11-29 in session_self_heal_runtime.rs).
 fn idle_wait_report(
     db: &rusqlite::Connection,
     memory: &mut SupervisorMemory,
@@ -2378,7 +2380,12 @@ fn idle_wait_report(
     turn_open: bool,
     now: i64,
 ) -> Option<ReportKind> {
-    let since = thread.reported_at.as_deref().and_then(parse_iso_ms_opt)?;
+    let since = parse_iso_ms_opt(
+        thread
+            .reported_at
+            .as_deref()
+            .unwrap_or(thread.created_at.as_str()),
+    )?;
     let key = thread.key();
     // A later report means a later turn ended: its idle clock starts there. A watch that starts
     // (a new stretch, or the first tick after a restart) picks up the rounds the thread's row kept.
@@ -2390,9 +2397,14 @@ fn idle_wait_report(
         let saved = coordinators::read_idle_progress(db, &thread.project_id, &thread.session_id)
             .ok()
             .flatten();
-        memory
-            .idle_waits
-            .insert(key.clone(), coordinators::IdleWatch::resume(since, saved));
+        let fresh = saved.as_ref().is_none_or(|saved| saved.since != since);
+        let mut watch = coordinators::IdleWatch::resume(since, saved);
+        // Its start may be long ago: its rounds count from the first time it is seen idle, so its
+        // first report is round one with its nudge, never "still idle after the nudge" at once.
+        if fresh && thread.reported_at.is_none() {
+            watch.hold(now);
+        }
+        memory.idle_waits.insert(key.clone(), watch);
     }
     let watch = memory.idle_waits.get_mut(&key)?;
     let due = watch.observe(session, thread, turn_open, now);

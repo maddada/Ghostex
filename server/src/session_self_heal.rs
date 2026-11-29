@@ -362,7 +362,7 @@ pub fn report_text(report: &HealReport, thread_ref: &str) -> String {
             );
             match carry_on_error {
                 None => body.push_str(&format!(
-                    " Ghostex told it: \"{CARRY_ON_MESSAGE}\" Nothing to do: you hear from it when it finishes, as usual."
+                    " Ghostex told it: \"{CARRY_ON_MESSAGE}\" Nothing to do yet: its next report is its answer to that (a restarted agent can lose its place: if it asks what it was doing, send it its task again), or that it never took the message."
                 )),
                 Some(error) => body.push_str(&format!(
                     " Ghostex could not tell it to carry on ({}), so tell it yourself: ghostex agents send {thread_ref} \"carry on\".",
