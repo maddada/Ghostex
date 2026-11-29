@@ -4,7 +4,9 @@
 //! Ops (`op`): `read` (every look setting, grouped, and what the current look makes hard to
 //! read), `set` (`changes: {key: value}`, saved as one change), `undo` and `redo` (`change`, else
 //! the newest one that can be), `history` (the kept changes, newest first) and `change` (one,
-//! for its card).
+//! for its card). The community themes' ops (`communityList`, `communityApply`,
+//! `communityPreview`, `communityArt`, `communitySubmit`) are in community.rs and
+//! community_submit.rs.
 //!
 //! CDXC:Theming 2026-11-14 DECISION:
 //! User (Q3113 B, Q3115, Q3118, agent theming page): agents restyle Ghostex through a `ghostex theme` command, first with the look settings Settings already has (stage A), then theme roles. Any agent may change the look; the chat of the agent that changed it shows a "Theme changed" card naming the agent, listing what changed, with Undo. A change saves through the app's own settings save, as `ghostex settings set` does, so it shows at once.
@@ -18,6 +20,9 @@ use axum::http::StatusCode;
 use ghostex_gx_protocol::chat_card::THEME_CHANGED;
 use serde_json::{json, Map, Value};
 
+use super::community;
+use super::community_fetch::FileKind;
+use super::community_submit;
 use super::gallery;
 use super::journal::{self, Item, ThemeChange, Who};
 use super::look;
@@ -38,14 +43,14 @@ const SAVE_TIMEOUT_MS: u64 = 15_000;
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
 const CONFIRM_POLL: Duration = Duration::from_millis(100);
 
-fn error(code: &'static str, message: impl Into<String>) -> DomainStateError {
+pub(super) fn error(code: &'static str, message: impl Into<String>) -> DomainStateError {
     DomainStateError {
         code,
         message: message.into(),
     }
 }
 
-fn text<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
+pub(super) fn text<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
     params
         .get(key)
         .and_then(Value::as_str)
@@ -54,7 +59,7 @@ fn text<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
 }
 
 /// The settings as the app and gxserver read them.
-fn read_settings(state: &AppState) -> Result<Map<String, Value>, DomainStateError> {
+pub(super) fn read_settings(state: &AppState) -> Result<Map<String, Value>, DomainStateError> {
     let path = state
         .paths
         .app_config_dir
@@ -216,7 +221,10 @@ fn card(change: &ThemeChange) -> Value {
 
 /// Saves `patch` through the app (or gxserver on a computer without it) and waits until the
 /// settings file holds it.
-async fn save(state: &AppState, patch: Map<String, Value>) -> Result<(), DomainStateError> {
+pub(super) async fn save(
+    state: &AppState,
+    patch: Map<String, Value>,
+) -> Result<(), DomainStateError> {
     let refused = crate::settings_agent_writable::refused_keys(&patch);
     if !refused.is_empty() {
         return Err(error(
@@ -264,7 +272,7 @@ fn raw_value(value: &Value) -> String {
     }
 }
 
-async fn set(
+pub(super) async fn set(
     state: &AppState,
     caller: &Principal,
     params: &Map<String, Value>,
@@ -462,8 +470,10 @@ async fn undo_or_redo(
 
 fn read(state: &AppState) -> Result<Value, DomainStateError> {
     let settings = read_settings(state)?;
+    let community = community::looks_on_hand(state);
     Ok(json!({
-        "themes": gallery::themes(&settings),
+        "themes": gallery::themes(&settings, &community),
+        "communityApplied": community::applied_on_hand(&community, &settings),
         "groups": look::grouped(&settings),
         "warnings": readability::warnings(&settings)
             .into_iter()
@@ -746,6 +756,11 @@ pub(crate) async fn handle_theme_http(
         "setArtwork" => set_artwork(&state, &caller, &params).await,
         "setYourImage" => set_your_image(&state, &caller, &params).await,
         "save" => save_current_theme(&state, &params).await,
+        "communityList" => community::list(&state, &params).await,
+        "communityApply" => community::apply(&state, &caller, &params).await,
+        "communityPreview" => community::file(&state, &params, FileKind::Preview).await,
+        "communityArt" => community::file(&state, &params, FileKind::Artwork).await,
+        "communitySubmit" => community_submit::submit(&state, &params).await,
         "undo" => undo_or_redo(&state, &caller, &params, true).await,
         "redo" => undo_or_redo(&state, &caller, &params, false).await,
         other => Err(error(

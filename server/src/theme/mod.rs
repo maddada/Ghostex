@@ -2,6 +2,10 @@
 //! Undo and redo walk and a "Theme changed" card in the chat of the agent that changed it.
 
 mod art;
+mod community;
+mod community_fetch;
+mod community_rules;
+mod community_submit;
 mod endpoint;
 mod gallery;
 mod journal;
