@@ -224,7 +224,7 @@ fn chat_section(
         s,
         "chatEnterSends",
         "Send with",
-        "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.",
+        "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.",
         [("Enter", true), (mod_enter_label, false)],
         false,
         cx,
