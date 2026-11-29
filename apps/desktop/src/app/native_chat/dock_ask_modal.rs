@@ -57,9 +57,9 @@ const PANEL_OPEN_HEIGHT: f32 = 420.0;
 /// The shortest it fits itself to, and the most of the main window's height it takes.
 const PANEL_MIN_HEIGHT: f32 = 200.0;
 const PANEL_MAX_SHARE: f32 = 0.85;
-const PANEL_PAD_X: f32 = 20.0;
+pub(super) const PANEL_PAD_X: f32 = 20.0;
 /// The text's indent under the title, past the mark.
-const TEXT_LEAD: f32 = 24.0;
+pub(super) const TEXT_LEAD: f32 = 24.0;
 
 /// The panel's colours with window glass off (window/visual_page_modal/glass.rs).
 #[cfg(not(ghostex_web))]
@@ -122,6 +122,23 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
             .is_some_and(|chips| chips.iter().any(|chip| chip["kind"] != "thread"));
     if has_chips {
         body_unscaled += 22.0;
+    }
+    // An approval's path and command block (`approval_command_column`), as its preview draws.
+    if row["commandLines"] == true {
+        let shown = row["commandDisplay"]["previewText"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| text(row, "command"));
+        let extra_lines = [
+            !text(row, "path").is_empty(),
+            row["commandDisplay"]["omittedChars"].as_u64().unwrap_or(0) > 0,
+            !text(row, "commandCut").is_empty(),
+        ]
+        .iter()
+        .filter(|shown| **shown)
+        .count() as f32;
+        body_unscaled +=
+            (wrapped_lines(&shown, 7.4, body_col) + extra_lines) * PROSE_LINE_HEIGHT + 16.0;
     }
     let detail_body = text(row, "body");
     if !detail_body.is_empty() {
@@ -443,6 +460,13 @@ impl NativeChatView {
         let Some(key) = self.board.dock_modal.clone() else {
             return;
         };
+        // A queued message's popup goes, quietly, once the message has gone out or was deleted.
+        if let Some(prompt_id) = key.strip_prefix(super::queued_prompt_panel::QUEUED_PANEL_PREFIX) {
+            if self.queued_prompt_row(prompt_id).is_none() {
+                self.close_dock_ask_modal(cx);
+            }
+            return;
+        }
         match self.dock_ask_row() {
             Some(row) if text(&row, "replied") == self.board.dock_modal_replied => {}
             // The Reply sent from the panel was taken: the reader did it, no toast.
@@ -731,7 +755,7 @@ impl NativeChatView {
     /// A right press on the panel's title or text: Copy for what is selected in it, as the
     /// transcript's menu has it (transcript_menu.rs). Its Add to Chat and Reply are left out:
     /// the panel is about its ask, and the chat box is behind it.
-    fn panel_text_menu(
+    pub(super) fn panel_text_menu(
         &mut self,
         event: &gpui::MouseDownEvent,
         window: &mut Window,
@@ -755,54 +779,18 @@ impl NativeChatView {
         self.show_chat_menu_in_window_at(rows, event.position, 180.0, window, cx);
     }
 
-    /// The panel's content, drawn in its window (`DockAskPanel`): the band with the controls, the
-    /// title, the text and the foot. `None` closes the panel: its row left the dock, or a Reply sent
-    /// from it was taken.
-    fn dock_ask_panel(
-        &mut self,
+    /// The panel's top band: the page window's, its middle moving the window, the round controls
+    /// in its corners (the X leading on macOS, window/round_close_button.rs), `age` and `more`
+    /// before the X. A queued message's popup (queued_prompt_panel.rs) has the same band.
+    pub(super) fn panel_band(
+        &self,
+        age: String,
+        more: Option<AnyElement>,
         p: &ChatAppearance,
-        measured: Rc<Cell<(f32, f32, f32)>>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.board.dock_modal.as_ref()?;
-        let row = self.dock_ask_row();
-        let replied = row.as_ref().map(|row| text(row, "replied"));
-        if row.is_none() || replied.is_some_and(|now| now != self.board.dock_modal_replied) {
-            // The snapshot's own check (`sync_dock_ask_modal`) normally closes it first; this one
-            // covers a row that went without a new snapshot, with the same toast.
-            let chat = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = chat.update(cx, |chat, cx| chat.sync_dock_ask_modal(cx));
-            });
-            return None;
-        }
-        let row = row?;
+        cx: &Context<Self>,
+    ) -> gpui::Div {
         let s = p.scale;
-        let key = text(&row, "key");
-        let (icon, color) = row_mark(&row, p);
-        let body = p.strengthened(p.prose);
-        let busy = row["busy"] == true;
-        let title = text(&row, "title");
-        let age = text(&row, "age");
         let controls = ControlGlass::for_theme(p.light);
-
-        // The band: the page window's, its middle moving the window, the round controls in its
-        // corners (the X leading on macOS, window/round_close_button.rs), the age before them.
-        let menu_row = row.clone();
-        let more = control_button(
-            "dock-ask-more",
-            "titlebar/dots.svg",
-            "More actions",
-            controls,
-        )
-        .on_click(
-            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                let rows = wrap_menu_rows(this.row_menu(&menu_row, cx));
-                this.show_dock_row_menu(rows, event.position(), window, cx);
-            }),
-        );
         let close = control_button("dock-ask-close", "titlebar/x.svg", "Close", controls).on_click(
             cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
@@ -812,7 +800,7 @@ impl NativeChatView {
         let close_on_left = crate::app::window::round_close_button::close_buttons_on_left();
         let mut close = Some(close);
         let leading = close_on_left.then(|| close.take()).flatten();
-        let band = div()
+        div()
             .flex()
             .flex_shrink_0()
             .w_full()
@@ -850,9 +838,63 @@ impl NativeChatView {
                             .text_color(p.muted)
                             .child(age.to_string()),
                     )
-                    .child(more)
+                    .children(more)
                     .children(close),
-            );
+            )
+    }
+
+    /// The panel's content, drawn in its window (`DockAskPanel`): the band with the controls, the
+    /// title, the text and the foot. `None` closes the panel: its row left the dock, or a Reply sent
+    /// from it was taken.
+    fn dock_ask_panel(
+        &mut self,
+        p: &ChatAppearance,
+        measured: Rc<Cell<(f32, f32, f32)>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let key = self.board.dock_modal.clone()?;
+        if let Some(prompt_id) = key.strip_prefix(super::queued_prompt_panel::QUEUED_PANEL_PREFIX) {
+            return self.queued_prompt_panel(prompt_id, p, measured, cx);
+        }
+        let row = self.dock_ask_row();
+        let replied = row.as_ref().map(|row| text(row, "replied"));
+        if row.is_none() || replied.is_some_and(|now| now != self.board.dock_modal_replied) {
+            // The snapshot's own check (`sync_dock_ask_modal`) normally closes it first; this one
+            // covers a row that went without a new snapshot, with the same toast.
+            let chat = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = chat.update(cx, |chat, cx| chat.sync_dock_ask_modal(cx));
+            });
+            return None;
+        }
+        let row = row?;
+        let s = p.scale;
+        let key = text(&row, "key");
+        let (icon, color) = row_mark(&row, p);
+        let body = p.strengthened(p.prose);
+        let busy = row["busy"] == true;
+        let title = text(&row, "title");
+        let age = text(&row, "age");
+        let controls = ControlGlass::for_theme(p.light);
+
+        // The band: the page window's, its middle moving the window, the round controls in its
+        // corners (the X leading on macOS, window/round_close_button.rs), the age before them.
+        let menu_row = row.clone();
+        let more = control_button(
+            "dock-ask-more",
+            "titlebar/dots.svg",
+            "More actions",
+            controls,
+        )
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                let rows = wrap_menu_rows(this.row_menu(&menu_row, cx));
+                this.show_dock_row_menu(rows, event.position(), window, cx);
+            }),
+        );
+        let band = self.panel_band(age.to_string(), Some(more.into_any_element()), p, cx);
         // The title under the band, whole.
         let title_size = PROSE_SIZE + 2.0;
         let title_line = PROSE_LINE_HEIGHT + 3.0;
@@ -966,7 +1008,21 @@ impl NativeChatView {
         let body_lead = if has_text { OPENED_ROW_GAP - 2.0 } else { 0.0 };
         let detail = text(&row, "body");
         let mut first_body = true;
+        // An approval's path and command, drawn as its row draws them (their hidden characters
+        // marked, the start and end of a long one, a click copies it), never as Markdown: a
+        // command's own backticks closed the code block it was written in and the rest of it was
+        // drawn as live text here (CDXC:SessionChat 2026-11-29 in gx-chat-core
+        // extras/dock_approvals.rs).
+        let approval_command = (row["commandLines"] == true)
+            .then(|| self.approval_command_column(&format!("dock-ask:{key}"), &row, p, cx))
+            .flatten();
+        let has_approval_command = approval_command.is_some();
+        if let Some(block) = approval_command {
+            column = column.child(div().w_full().min_w_0().mt(px(body_lead * s)).child(block));
+            first_body = false;
+        }
         if !detail.is_empty() {
+            let body_lead = if has_approval_command { 8.0 } else { body_lead };
             first_body = false;
             column = column.child(div().mt(px(body_lead * s)).child(self.ask_markdown(
                 &format!("dock-ask:{key}"),
@@ -1008,7 +1064,10 @@ impl NativeChatView {
             );
             first_body = false;
         }
-        let command_strip = self.needs_you_command_strip(&key, &row, false, p, cx);
+        // The approval's command is already above; its copy chip would show it twice.
+        let command_strip = (!has_approval_command)
+            .then(|| self.needs_you_command_strip(&key, &row, false, p, cx))
+            .flatten();
         let has_command_strip = command_strip.is_some();
         if let Some(strip) = command_strip {
             column = column.child(

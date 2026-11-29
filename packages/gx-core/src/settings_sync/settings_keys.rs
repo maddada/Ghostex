@@ -69,11 +69,19 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
 /// (`chatPageKeepOpen`) syncs the same way. User, on GitHub issue #778: "make all live pages
 /// remember what the user picked for that pin ... across all projects etc". It has no row in
 /// Settings, so no Sync switch could carry it.
+///
+/// CDXC:AgentDataAccess 2026-11-29 DECISION: the Claude and Codex sign-ins choice (`agentSignIns`, Allow or Don't allow) and
+/// the Read chats from outside Ghostex switch (`readChatsOutsideGhostex`) sync the same way. User
+/// (Q191, on Q5481): "make that accept work accross all my machines not just 1 machine pls"; the
+/// switch is one global switch (Q5482), so it holds on every computer too.
 pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "memoryGuardEnabled",
     "memoryGuardNotify",
     "grokBotSends",
     "chatPageKeepOpen",
+    "chatEnterSends",
+    "agentSignIns",
+    "readChatsOutsideGhostex",
 ];
 
 /// Sidebar organization: the settings that change how the sidebar is organized, synced with the
@@ -297,7 +305,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// What the Catppuccin Mocha preset saves (`theme_preset_patch` in the desktop's theme presets).
+    /// A custom colour pair for both appearances, the shape a theme saves (here the colours the
+    /// retired Catppuccin Mocha preset saved).
     fn mocha_preset_settings() -> Value {
         json!({
             "syncAppearance": true,

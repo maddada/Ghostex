@@ -701,6 +701,12 @@ fn project_context(group: &GroupView) -> Option<Value> {
     if context.work_mode {
         object.insert("workMode".to_string(), Value::Bool(true));
     }
+    // New ticket in a Jira workspace opens Jira's Create page (app/work_view/host.rs).
+    insert_optional(
+        &mut object,
+        "workJiraCreateUrl",
+        context.work_jira_create_url.clone(),
+    );
     Some(Value::Object(object))
 }
 

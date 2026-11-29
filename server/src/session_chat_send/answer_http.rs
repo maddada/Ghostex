@@ -44,9 +44,9 @@ pub(crate) fn transcript_pending_question_prompt(
 }
 
 /*
-CDXC:SessionChat 2026-11-05 DECISION:
-User (security audit, Q16 "check those four, and fix the ones that are real"): an answer is applied only to the prompt its card showed. A picker row (`terminalChoice`) and a notice's key action used to go to whatever the screen showed when gxserver got them, as long as that screen had a row with the same number, and the hook approval card's Allow typed its key into whatever dialog was up. So an answer picked on prompt A, or retried after a reconnect, could confirm prompt B, including B's "don't ask again" row. Clients now say which card they answered: a notice by its `detectedAt` (the instance id, kept while the screen keeps saying the same thing and new for a different prompt), the hook approval card by its tool and summary. gxserver compares that with what it would show now (a fresh capture, merged with the watchdog card as the chats see it) and refuses a mismatch, so the card comes back with the current prompt. Answers from an older client that names no card keep working as before. Deny and Escape stay unbound: they only stop whatever is asking.
-SEE-ALSO: packages/gx-chat-core/src/questions/terminal_prompts.rs and actions.rs (what the chat core sends).
+CDXC:SessionChat 2026-11-29 DECISION:
+Supersedes the 2026-11-05 rule that left every Deny unbound (Q199 / #806): an answer that names the approval it showed (`promptTool`, `promptSummary`, `toolUseId`, or `noticeDetectedAt`) is checked against what is showing now on both Allow and Deny, so a late Allow or Deny from a chat card or the voice agent is refused when a different approval replaced it. Answers and Denys from older clients, the CLI or Autopilot that name no card stay unbound and keep working as before.
+SEE-ALSO: packages/gx-chat-core/src/questions/terminal_prompts.rs and actions.rs (what the chat core sends), server/src/voice_agent/tools.rs (what the voice agent remembers and sends).
 */
 /// Checks that the answer targets the prompt its card showed; returns the notice it was checked
 /// against when the answer names one (`noticeDetectedAt`).
@@ -84,7 +84,10 @@ async fn verify_answer_targets_shown_prompt(
     }
     if let Some(shown_tool) = params.get("promptTool").and_then(Value::as_str) {
         let shown_summary = params.get("promptSummary").and_then(Value::as_str);
-        let shown_tool_use_id = params.get("toolUseId").and_then(Value::as_str);
+        let shown_tool_use_id = params
+            .get("toolUseId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty());
         let stored = crate::agents::session_chat_prompt_setting(&target.session)
             .as_deref()
             .and_then(crate::session_chat::parse_stored_session_chat_prompt);
@@ -97,9 +100,9 @@ async fn verify_answer_targets_shown_prompt(
             }) => {
                 tool == shown_tool
                     && summary.as_deref() == shown_summary
-                    && match (shown_tool_use_id, tool_use_id.as_deref()) {
-                        (Some(shown), Some(stored)) => shown == stored,
-                        _ => true,
+                    && match shown_tool_use_id {
+                        Some(shown) => tool_use_id.as_deref() == Some(shown),
+                        None => true,
                     }
             }
             _ => false,
@@ -961,23 +964,10 @@ async fn answer_session_chat_prompt(
                         None => "deny",
                     },
                 };
-                let is_deny = matches!(
-                    decision.trim().to_ascii_lowercase().as_str(),
-                    "deny"
-                        | "reject"
-                        | "reject_once"
-                        | "reject_always"
-                        | "escape"
-                        | "cancel"
-                        | "n"
-                        | "no"
-                );
-                if !is_deny {
-                    if let Err(error) =
-                        verify_answer_targets_shown_prompt(state, &target, &params).await
-                    {
-                        return domain_error_response(endpoint_path, request_id, error);
-                    }
+                if let Err(error) =
+                    verify_answer_targets_shown_prompt(state, &target, &params).await
+                {
+                    return domain_error_response(endpoint_path, request_id, error);
                 }
                 let tool_use_id = params.get("toolUseId").and_then(Value::as_str);
                 return match crate::acp::channel::answer_permission(
@@ -1064,15 +1054,13 @@ async fn answer_session_chat_prompt(
                     ),
                 };
             }
-            // The notice an Allow was checked against (`noticeDetectedAt`), kept so OMP's Approve
+            // Checks the shown prompt (`noticeDetectedAt`, or `promptTool`/`promptSummary`/
+            // `toolUseId`) on both Allow and Deny when the caller names it; unbound Denys from
+            // older clients or the CLI still pass. Keeps the verified notice so OMP's Approve
             // row is typed only into that notice's dialog (below).
-            let verified = if approval_send.is_empty() {
-                None
-            } else {
-                match verify_answer_targets_shown_prompt(state, &target, &params).await {
-                    Ok(verified) => verified,
-                    Err(error) => return domain_error_response(endpoint_path, request_id, error),
-                }
+            let verified = match verify_answer_targets_shown_prompt(state, &target, &params).await {
+                Ok(verified) => verified,
+                Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
             let omp = session_chat_agent_for_session(&target.session)
                 .map(|agent| {
@@ -1087,13 +1075,6 @@ async fn answer_session_chat_prompt(
             // that dialog shows the card's request (`verify_omp_hook_answer_targets_dialog`), its
             // Deny included: OMP's Deny is an Escape into whatever dialog is up.
             let omp_card = if omp && !params.contains_key("noticeDetectedAt") {
-                if approval_send.is_empty() {
-                    if let Err(error) =
-                        verify_answer_targets_shown_prompt(state, &target, &params).await
-                    {
-                        return domain_error_response(endpoint_path, request_id, error);
-                    }
-                }
                 let screen =
                     crate::session_chat_send::capture_session_terminal_text(&target.zmx_name).await;
                 match verify_omp_hook_answer_targets_dialog(
@@ -1191,29 +1172,39 @@ async fn answer_session_chat_prompt(
                                 .or_else(|| transcript_pending_question_prompt(&target.session));
                         if let Some(crate::session_chat::SessionChatInteractivePrompt::Question {
                             questions,
-                            ..
+                            tool_use_id: stored_tool_use_id,
                         }) = stored_prompt
                         {
-                            let typed_selections: Vec<
-                                crate::session_chat::SessionChatQuestionSelection,
-                            > = serde_json::from_value(Value::Array(raw_selections))
-                                .unwrap_or_default();
-                            if crate::session_chat_send::has_ask_answer(&typed_selections) {
-                                let answer_text =
-                                    crate::session_chat_question_liveness::format_ask_answer_message(
-                                        &questions,
-                                        &typed_selections,
-                                    );
-                                crate::acp::channel::send(
-                                    &state.paths,
-                                    &target,
-                                    &answer_text,
-                                    &[],
-                                    false,
-                                )
-                                .await
+                            let answered_tool_use_id =
+                                tool_use_id.map(str::trim).filter(|id| !id.is_empty());
+                            if answered_tool_use_id.is_some()
+                                && stored_tool_use_id.as_deref() != answered_tool_use_id
+                            {
+                                Err(DomainStateError::bad_request(
+                                    "That question changed before your answer arrived. Look at the chat again.",
+                                ))
                             } else {
-                                Ok(json!({ "dismissed": true }))
+                                let typed_selections: Vec<
+                                    crate::session_chat::SessionChatQuestionSelection,
+                                > = serde_json::from_value(Value::Array(raw_selections))
+                                    .unwrap_or_default();
+                                if crate::session_chat_send::has_ask_answer(&typed_selections) {
+                                    let answer_text =
+                                        crate::session_chat_question_liveness::format_ask_answer_message(
+                                            &questions,
+                                            &typed_selections,
+                                        );
+                                    crate::acp::channel::send(
+                                        &state.paths,
+                                        &target,
+                                        &answer_text,
+                                        &[],
+                                        false,
+                                    )
+                                    .await
+                                } else {
+                                    Ok(json!({ "dismissed": true }))
+                                }
                             }
                         } else {
                             Err(err)
@@ -1268,7 +1259,8 @@ async fn answer_session_chat_prompt(
                 .or_else(|| transcript_pending_question_prompt(&target.session))
                 .or(screen_prompt);
             let Some(crate::session_chat::SessionChatInteractivePrompt::Question {
-                questions, ..
+                questions,
+                tool_use_id: stored_tool_use_id,
             }) = stored_prompt
             else {
                 return domain_error_response(
@@ -1280,6 +1272,22 @@ async fn answer_session_chat_prompt(
                     },
                 );
             };
+            if let Some(answered_tool_use_id) = params
+                .get("toolUseId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                if stored_tool_use_id.as_deref() != Some(answered_tool_use_id) {
+                    return domain_error_response(
+                        endpoint_path,
+                        request_id,
+                        DomainStateError::bad_request(
+                            "That question changed before your answer arrived. Look at the chat again.",
+                        ),
+                    );
+                }
+            }
             let selections: Vec<crate::session_chat::SessionChatQuestionSelection> =
                 match params.get("selections").cloned() {
                     None => Vec::new(),

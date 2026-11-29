@@ -37,6 +37,20 @@ pub fn markdown_link(href: &str, label: &str) -> Option<Value> {
     if let Some(reference) = crate::transcript::item_references::page_reference(href, label) {
         return Some(reference);
     }
+    // Words quoted from a message (`composer/quote_pills.rs`): their start in a pill, all of them
+    // in its hover.
+    if let Some(quote) = crate::composer::quote_pills::Quote::from_href(href) {
+        let mut entry = Map::new();
+        entry.insert("href".to_string(), href.into());
+        entry.insert("sourceLabel".to_string(), label.into());
+        entry.insert("label".to_string(), quote.label().into());
+        entry.insert("title".to_string(), quote.tooltip().into());
+        entry.insert("kind".to_string(), "quote".into());
+        if let Some(message) = quote.message {
+            entry.insert("messageId".to_string(), message.into());
+        }
+        return Some(Value::Object(entry));
+    }
     // A Boost the message carried (`extras/boosts.rs`): its name in a pill, what it asked of the
     // agent in its hover.
     if crate::extras::boosts::boost_id_of_href(href).is_some() {
@@ -136,6 +150,17 @@ pub fn markdown_reference(href: &str, label: &str) -> Option<Value> {
         entry.insert("title".to_string(), comment.tooltip().into());
         entry.insert("kind".to_string(), "comment".into());
         entry.insert("path".to_string(), comment.file.into());
+        return Some(Value::Object(entry));
+    }
+    // Terminal output still held as a pill (a queued message): the chat box's pill, hovering to
+    // its text (`composer/terminal_snippets.rs`).
+    if let Some(snippet) = crate::composer::terminal_snippets::TerminalSnippet::from_href(href) {
+        let mut entry = Map::new();
+        entry.insert("href".to_string(), href.into());
+        entry.insert("sourceLabel".to_string(), label.into());
+        entry.insert("label".to_string(), js_trim(label).into());
+        entry.insert("title".to_string(), snippet.tooltip().into());
+        entry.insert("kind".to_string(), "terminal".into());
         return Some(Value::Object(entry));
     }
     let LinkTarget::File(path) = classify_link_href(href) else {

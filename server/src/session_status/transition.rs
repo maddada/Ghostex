@@ -80,6 +80,22 @@ pub(super) fn apply_agent_activity_transition(input: ActivityInput) -> ActivityS
         return next;
     }
 
+    if input.event.as_deref() == Some("markUnread") {
+        if previous.activity != "idle" {
+            return previous;
+        }
+        let mut next = previous.clone();
+        next.activity = "attention".to_string();
+        next.attention_event_id = Some(create_attention_event_id(input.now_ms));
+        next.attention_source = Some(MANUAL_UNREAD_ATTENTION_SOURCE.to_string());
+        next.is_acknowledged = Some(false);
+        next.last_changed_at = Some(input.now_iso.clone());
+        next.working_source = None;
+        next.working_started_at = None;
+        next.user_interrupted = None;
+        return next;
+    }
+
     if input.event.as_deref() == Some("clearInterrupt") {
         if previous.user_interrupted.is_none() && previous.attention_suppressed_until.is_none() {
             return previous;
@@ -227,7 +243,8 @@ pub(super) fn apply_agent_activity_transition(input: ActivityInput) -> ActivityS
     */
     if input.event.as_deref() == Some("title")
         && !has_explicit_activity
-        && previous.is_unacknowledged_turn_complete_attention()
+        && (previous.is_unacknowledged_turn_complete_attention()
+            || previous.is_unacknowledged_manual_unread_attention())
         && title_signal.as_ref().map(|signal| signal.state.as_str()) != Some("working")
     {
         let mut next = previous.clone();
@@ -531,7 +548,10 @@ pub(super) fn apply_meaningful_activity_clock(
             .clone()
             .or(seed_recency);
     }
-    if matches!(event, Some("launch" | "resume" | "wake" | "agentDetected")) {
+    if matches!(
+        event,
+        Some("launch" | "resume" | "wake" | "agentDetected" | "markUnread")
+    ) {
         return next;
     }
     let entered_attention = next.activity == "attention" && previous.activity != "attention";

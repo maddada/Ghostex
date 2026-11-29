@@ -1003,6 +1003,26 @@ impl HostPendingPermission {
     }
 }
 
+/// CDXC:SessionChat 2026-11-28 WHY:
+/// agy (1.5.18) streams a sub-agent's calls that need an approval under the lead's session, with the
+/// child's conversation id before a colon in the call id (`<child>:call_…`). They lit the lead's live
+/// "Running …" line as if the lead ran them. The approval prompt still reaches the user; the child's
+/// work shows in the Subagents menu and its own transcript (session_chat_antigravity_fleet.rs).
+fn is_antigravity_child_tool_call(state: &Mutex<HostState>, update: &Value) -> bool {
+    let Some((child, _)) = update
+        .get("toolCallId")
+        .and_then(Value::as_str)
+        .and_then(|id| id.split_once(':'))
+    else {
+        return false;
+    };
+    if !crate::session_chat_antigravity_mirror::is_safe_antigravity_session_id(child) {
+        return false;
+    }
+    let s = state.lock().unwrap_or_else(|p| p.into_inner());
+    s.family == "antigravity" && s.native_session_id.as_deref() != Some(child)
+}
+
 struct HostState {
     family: String,
     native_session_id: Option<String>,
@@ -1037,6 +1057,8 @@ struct HostState {
     usage_window_size: Option<u64>,
     session_title: Option<String>,
     last_event_at_ms: i64,
+    /// When the current turn's prompt went to the agent (`turn_quiet.rs` counts quiet from here).
+    turn_started_at_ms: i64,
     child_exited: bool,
 }
 
@@ -1080,6 +1102,7 @@ impl HostState {
             usage_window_size: None,
             session_title: None,
             last_event_at_ms: now_ms(),
+            turn_started_at_ms: now_ms(),
             child_exited: false,
         }
     }
@@ -2270,8 +2293,32 @@ pub fn run(args: &[String]) -> i32 {
         });
     }
 
+    let turn_quiet = super::turn_quiet::TurnQuietLog::new(
+        endpoint
+            .as_ref()
+            .map(|ep| ep.session_ref.as_str())
+            .unwrap_or(spool_session_id.as_str()),
+        spec.family,
+    );
+    {
+        let st_quiet = state.clone();
+        super::turn_quiet::spawn_watch(turn_quiet.clone(), move || {
+            let s = st_quiet.lock().unwrap_or_else(|p| p.into_inner());
+            Some(super::turn_quiet::TurnQuietProbe {
+                working: s.working,
+                waiting_on_user: !s.pending_permissions.is_empty(),
+                tool_running: s.live_tool_started_at.is_some(),
+                quiet_since_ms: s.last_event_at_ms.max(s.turn_started_at_ms),
+                model: s.current_model.clone(),
+                effort: s.current_effort.clone(),
+                child_exited: s.child_exited,
+            })
+        });
+    }
+
     // Stdout JSON-RPC reader loop (panic-safe so an unexpected message can never wedge `acp-host`).
     {
+        let quiet_out = turn_quiet.clone();
         let t_out = transport.clone();
         let st_out = state.clone();
         let mode_lock_out = mode_sync_lock.clone();
@@ -2289,6 +2336,7 @@ pub fn run(args: &[String]) -> i32 {
                         return;
                     };
                     t_out.spool_event(&msg);
+                    quiet_out.on_agent_message(&msg, now_ms());
                     {
                         let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                         s.last_event_at_ms = now_ms();
@@ -2596,7 +2644,9 @@ pub fn run(args: &[String]) -> i32 {
                                     );
                                 }
                             }
-                            "tool_call" | "tool_call_update" => {
+                            "tool_call" | "tool_call_update"
+                                if !is_antigravity_child_tool_call(&st_out, &update) =>
+                            {
                                 let status = update
                                     .get("status")
                                     .and_then(Value::as_str)
@@ -3547,6 +3597,7 @@ pub fn run(args: &[String]) -> i32 {
                         let prev_gen = s.turn_generation;
                         s.turn_generation = s.turn_generation.wrapping_add(1);
                         s.working = true;
+                        s.turn_started_at_ms = now_ms();
                         s.last_turn_interrupted = false;
                         if !is_mid_turn {
                             s.clear_live_turn_output();

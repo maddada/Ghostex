@@ -436,6 +436,9 @@ pub struct ProjectContextView {
     pub work_github: bool,
     /// The workspace's primary tracker is GitHub, so the Linear parts stay hidden even with a key.
     pub work_tracker_github: bool,
+    /// The workspace's primary tracker is Jira and it is signed in: Jira's own Create issue page,
+    /// which the menu's Create Jira Issue opens.
+    pub work_jira_create_url: Option<String>,
     /// The home project: its header is Main Hub's row (`SidebarView::home_headers`).
     pub is_home: bool,
     /// The No project project (server/src/no_project/): every chat without a project.
@@ -1028,6 +1031,9 @@ pub struct SessionRow {
     /// Every PR, GitHub issue and Linear ticket the session is linked to, in every project
     /// (server/src/session_links/); `None` when it has none and nothing to suggest.
     pub links: Option<super::links::SessionLinks>,
+    /// Present when this session is a fork of another conversation (gxserver's
+    /// `forkedFromSessionId`), used to offer Bring Back to Parent in its session menu (Q5394).
+    pub forked_from_session_id: Option<String>,
 }
 
 /// What a row's context menu, hover actions and Copy Details need beyond what it draws.

@@ -204,8 +204,11 @@ pub(crate) fn invalidate_status_cache() {
 fn agent_sign_ins(home: &Path) -> Value {
     json!({
         "claude": claude_signed_in_for_boxes(home),
+        // Don't allow on Settings › Accounts: the computer's own Codex sign-in isn't looked at
+        // (agent_data_access.rs).
         "codex": file_has_content(&home.join(".agentbox/codex-credentials.json"))
-            || file_has_content(&ghostex_paths::agent_homes::codex_default_home(home).join("auth.json")),
+            || (crate::agent_data_access::sign_ins_allowed()
+                && file_has_content(&ghostex_paths::agent_homes::codex_default_home(home).join("auth.json"))),
     })
 }
 

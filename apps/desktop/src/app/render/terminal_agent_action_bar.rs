@@ -721,7 +721,14 @@ impl GhostexGpuiApp {
             .rounded(px(10.0))
             .border_1()
             .border_color(terminal_agent_bar_menu_border())
-            .bg(terminal_agent_bar_menu_background())
+            .map(|menu| {
+                // Over an art theme the menu shows the blurred artwork under its colour
+                // (helpers/floating_glass.rs).
+                match terminal_agent_bar_menu_backdrop() {
+                    Some(backdrop) => menu.bg(gpui::transparent_black()).child(backdrop),
+                    None => menu.bg(terminal_agent_bar_menu_background()),
+                }
+            })
             .shadow(vec![
                 BoxShadow::new(
                     px(0.0),
@@ -1549,4 +1556,14 @@ fn terminal_agent_bar_icon(path: &'static str, icon_size: f32, color: Rgba) -> A
         .path(path)
         .text_color(color)
         .into_any_element()
+}
+
+/// The blurred-artwork backdrop the ⋯ menu and its flyouts draw behind themselves over an art
+/// theme (helpers/floating_glass.rs), or `None` to keep the menu's own fill.
+pub(crate) fn terminal_agent_bar_menu_backdrop() -> Option<AnyElement> {
+    crate::app::helpers::floating_glass_backdrop(
+        gpui::Corners::all(px(10.0)),
+        terminal_agent_bar_menu_background().into(),
+        crate::app::helpers::chrome_uses_light_appearance(),
+    )
 }

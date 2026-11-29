@@ -325,6 +325,7 @@ fn a_linear_workspace_lists_its_tickets_with_their_prs_folded_in() {
             "githubLogin": "octo-me"
           },
           "linearConfigured": true,
+          "jiraConfigured": true,
           "errors": []
         }),
     );
@@ -464,6 +465,7 @@ fn a_github_workspace_lists_its_issues_with_their_prs_folded_in() {
             "githubLogin": "octo-me"
           },
           "linearConfigured": true,
+          "jiraConfigured": true,
           "errors": []
         }),
     );

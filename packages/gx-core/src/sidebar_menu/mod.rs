@@ -68,7 +68,7 @@ pub use layout::{
     tidy_separators, LayoutNode, ProjectMenuSpot, SessionMenuEntry, SessionMenuSpot,
     ENTRIES as SESSION_MENU_ENTRIES, MORE as SESSION_MENU_MORE,
 };
-pub use menus::SidebarMenus;
+pub use menus::{FocusedSessionMenuAction, SidebarMenus};
 pub use navigation::{
     more_menu_row_rail_key, ADD_PROJECT_ACTION, COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON,
     MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE,

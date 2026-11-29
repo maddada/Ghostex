@@ -24,3 +24,7 @@ pub use state::SessionDetailsState;
 /// The poll timer while the panel is on screen (`session/timers.rs` holds it while the chat is
 /// hidden).
 pub const SESSION_DETAILS_POLL: &str = "extras.sessionDetails";
+
+/// Ends a "Stop background work" press that got no answer, or whose stopped commands never left
+/// the list (`settle.rs`).
+pub const STOP_BACKGROUND_WORK_TIMEOUT: &str = "extras.sessionDetails.stopAll";

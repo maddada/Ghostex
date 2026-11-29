@@ -102,7 +102,7 @@ fn iso(ms: Option<i64>) -> Option<String> {
         .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
-/// `{running, finished}` background shells of OpenCode session `id`.
+/// `{running, finished, stoppable}` background shells of OpenCode session `id`.
 fn background(client: &Client, directory: &str, id: &str, messages: &[Value]) -> Option<Value> {
     let shells = client.request_in("GET", "/api/shell", directory).ok()?;
     let running: Vec<Value> = shells["data"]
@@ -116,12 +116,20 @@ fn background(client: &Client, directory: &str, id: &str, messages: &[Value]) ->
         .filter_map(|shell| {
             let shell_id = shell["id"].as_str().filter(|shell_id| safe_id(shell_id))?;
             let command = shell["command"].as_str().unwrap_or_default();
+            let latest_activity = shell
+                .get("output")
+                .or_else(|| shell.get("stdout"))
+                .or_else(|| shell.get("tail"))
+                .or_else(|| shell.get("lastLine"))
+                .and_then(Value::as_str)
+                .and_then(super::background::latest_activity_from_text);
             Some(json!({
                 "id": shell_id,
                 "kind": "shell",
                 "title": cut(command.lines().next().unwrap_or(command), MAX_TITLE_CHARS),
                 "command": command,
                 "startedAt": iso(shell.pointer("/time/started").and_then(Value::as_i64)),
+                "latestActivity": latest_activity,
                 "stoppable": true,
             }))
         })
@@ -157,8 +165,10 @@ fn background(client: &Client, directory: &str, id: &str, messages: &[Value]) ->
         .collect();
     finished.reverse();
     finished.truncate(FINISHED_KEPT);
+    // `stoppable` is what lets the chat offer "Stop background work" (it shows the row only when
+    // gxserver says so, packages/gx-chat-core/src/extras/background_tasks.rs).
     (!running.is_empty() || !finished.is_empty())
-        .then(|| json!({"running": running, "finished": finished}))
+        .then(|| json!({"running": running, "finished": finished, "stoppable": true}))
 }
 
 #[derive(Clone, Default)]
@@ -299,4 +309,67 @@ pub(super) fn stop_opencode_shell(
         .map_err(|error| error.message)?;
     crate::session_chat_opencode::invalidate(&id);
     Ok(())
+}
+
+/// Ends all running OpenCode background shells of session `session`, returning how many stopped
+/// and how many OpenCode would not stop.
+pub(super) fn stop_all_opencode_shells(
+    session: &Value,
+    folder: Option<&str>,
+) -> Result<(usize, usize), String> {
+    let id = read_runtime_text(session, "agentSessionId")
+        .filter(|id| safe_id(id))
+        .ok_or_else(|| "This OpenCode session has no conversation yet.".to_string())?;
+    let client = Client::discover().map_err(|error| error.message)?;
+    let directory = snapshot(&id)
+        .ok()
+        .and_then(|snapshot| {
+            snapshot
+                .info
+                .pointer("/location/directory")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .or_else(|| folder.map(str::to_string))
+        .ok_or_else(|| "OpenCode didn't say where this session runs.".to_string())?;
+    let shells = client
+        .request_in("GET", "/api/shell", &directory)
+        .map_err(|error| error.message)?;
+    let ids: Vec<String> = shells["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            row.pointer("/metadata/sessionID").and_then(Value::as_str) == Some(id.as_str())
+                && row["status"] == "running"
+        })
+        .filter_map(|row| {
+            row["id"]
+                .as_str()
+                .filter(|id| safe_id(id))
+                .map(str::to_string)
+        })
+        .collect();
+    if ids.is_empty() {
+        return Err("No running background commands were found.".to_string());
+    }
+    // Every shell is asked, also after one refuses (it may have ended by itself since the list was
+    // read); the call fails only when none stopped.
+    let mut stopped = 0;
+    let mut refused = 0;
+    let mut first_error = None;
+    for shell in &ids {
+        match client.request_in("DELETE", &format!("/api/shell/{shell}"), &directory) {
+            Ok(_) => stopped += 1,
+            Err(error) => {
+                refused += 1;
+                first_error.get_or_insert(error.message);
+            }
+        }
+    }
+    crate::session_chat_opencode::invalidate(&id);
+    match first_error {
+        Some(error) if stopped == 0 => Err(error),
+        _ => Ok((stopped, refused)),
+    }
 }

@@ -568,7 +568,10 @@ fn skills(state: &ChatState, data: &Value) -> Option<Value> {
         format!("All {count} skills")
     };
     let all_label = match tokens {
-        Some(tokens) => format!("{all_skills} · {} tokens", format_context_tokens(Some(tokens))),
+        Some(tokens) => format!(
+            "{all_skills} · {} tokens",
+            format_context_tokens(Some(tokens))
+        ),
         None => all_skills,
     };
     Some(json!({
@@ -702,6 +705,13 @@ fn background(
             .and_then(|activity| activity.pointer("/background/tasks"))
     } else {
         data.and_then(|data| data.pointer("/background/running"))
+            .or_else(|| {
+                state
+                    .session
+                    .terminal_activity
+                    .as_ref()
+                    .and_then(|activity| activity.pointer("/background/tasks"))
+            })
     };
     let running: Vec<Value> = live
         .and_then(Value::as_array)
@@ -713,15 +723,22 @@ fn background(
                 .as_str()
                 .and_then(|at| parse_iso_millis(at, utc_offset_minutes));
             let monitor = task["kind"] == "monitor";
+            // A watch has no stop button: Ghostex cannot tell which process is its own
+            // (CDXC:SessionDetails 2026-11-29 in server/src/session_details/background.rs).
+            let stoppable = !id.is_empty() && !monitor && (claude || task["stoppable"] == true);
             json!({
                 "id": id,
                 "text": task["title"].as_str().unwrap_or_default(),
                 "kind": if monitor { "monitor" } else { "shell" },
                 "tooltip": task["command"].as_str(),
+                "latestActivity": task["latestActivity"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty()),
                 "elapsed": started.map(|started| format_activity_elapsed(((now_ms - started) / 1_000.0).max(0.0))),
-                "stopping": details.stopping.iter().any(|known| known == id),
-                "stop": (!id.is_empty() && (claude || task["stoppable"] == true))
-                    .then(|| json!({"type": "sessionDetailsStop", "id": id})),
+                "stopping": stoppable
+                    && (details.stopping.iter().any(|known| known == id) || details.stopping_all),
+                "stop": stoppable.then(|| json!({"type": "sessionDetailsStop", "id": id})),
             })
         })
         .collect();
@@ -759,9 +776,17 @@ fn background(
     if running.is_empty() && finished.is_empty() {
         return None;
     }
+    let stop = (!running.is_empty()).then(|| {
+        crate::extras::background_tasks::stop_row(
+            crate::extras::background_tasks::background_for_state(state),
+            state.session.agent.as_deref(),
+            details.stopping_all,
+        )
+    });
     Some(json!({
         "meta": (!running.is_empty()).then(|| format!("{} running", running.len())),
         "running": running,
+        "stop": stop,
         "finished": finished,
         "finishedLabel": (!finished.is_empty()).then(|| format!("{} finished", finished.len())),
         "finishedOpen": details.open_lists.iter().any(|list| list == "finished"),
@@ -1055,12 +1080,7 @@ pub fn document(state: &ChatState, context: &ChatContext, meter: Option<&Value>)
     }
     let details = &state.extras.session_details;
     let data = details.data.as_ref();
-    let where_seed = state
-        .extras
-        .where_pill
-        .data
-        .as_ref()
-        .map(seeded_from_where);
+    let where_seed = state.extras.where_pill.data.as_ref().map(seeded_from_where);
     let usage = live_usage(state, data);
     let collapsed = &details.collapsed;
     let now_ms = context.now_ms;
@@ -1087,8 +1107,8 @@ pub fn document(state: &ChatState, context: &ChatContext, meter: Option<&Value>)
         .map(|computer| computer.name.trim().to_string())
         .filter(|name| !name.is_empty());
     let env_source = data.or(where_seed.as_ref());
-    if let Some(mut body) =
-        env_source.and_then(|source| environment(source, state.core.hide_account_emails, computer_name))
+    if let Some(mut body) = env_source
+        .and_then(|source| environment(source, state.core.hide_account_emails, computer_name))
     {
         if let (Some(rows), Some(row)) = (body["rows"].as_array_mut(), version_row(&items)) {
             rows.push(row);
@@ -1140,12 +1160,10 @@ pub fn document(state: &ChatState, context: &ChatContext, meter: Option<&Value>)
     let changes_source = data
         .filter(|data| data.get("changes").is_some_and(Value::is_object))
         .or_else(|| {
-            where_seed
-                .as_ref()
-                .filter(|seed| {
-                    (data.is_none() || section_pending(data, "changes"))
-                        && seed.get("changes").is_some_and(Value::is_object)
-                })
+            where_seed.as_ref().filter(|seed| {
+                (data.is_none() || section_pending(data, "changes"))
+                    && seed.get("changes").is_some_and(Value::is_object)
+            })
         });
     if let Some(body) = changes_source.and_then(changes) {
         sections.push(section("changes", "Changes", collapsed, body));

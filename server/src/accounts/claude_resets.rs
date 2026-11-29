@@ -108,6 +108,9 @@ impl ClaudeSlot {
     /// CDXC:AgentProviders 2026-09-24 WHY:
     /// cswap owns Claude logins, so Ghostex only reads access tokens and never refreshes them: refreshing rotates the refresh token and would strand the copy cswap and Claude Code keep. The newest generation lives where Claude Code last ran as the account (the default login for cswap's active slot, else the slot's session profile), and cswap's vault copy is the last resort. Expired or unusable tokens are skipped; cswap's own usage polling keeps at least one fresh.
     pub(crate) fn tokens(&self, home: &Path) -> Vec<String> {
+        if !crate::agent_data_access::sign_ins_allowed() {
+            return Vec::new();
+        }
         let mut sources = Vec::new();
         if self.active && default_login_matches(home, &self.email, &self.organization) {
             sources.push(keychain("Claude Code-credentials"));
@@ -137,6 +140,9 @@ impl ClaudeSlot {
 /// The access tokens and organization of the default Claude login (`~/.claude`), for a Claude
 /// cloud session that runs on the current CLI login rather than a saved account.
 pub(crate) fn default_login_tokens(home: &Path) -> Option<(Vec<String>, String)> {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return None;
+    }
     let config: Value = serde_json::from_slice(
         &std::fs::read(ghostex_paths::agent_homes::claude_json_path(&home)).ok()?,
     )

@@ -82,10 +82,16 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .and_then(Value::as_str)
                 .unwrap_or(state.composer.text.as_str())
                 .to_string();
+            // A quote pill (Add to Chat) gets the message its words came from as its hidden link.
+            let added = crate::composer::quote_pills::link_quote_sources(
+                text_param(action),
+                &state.messages.list,
+                action.param("messageId").and_then(Value::as_str),
+            );
             let content = if action.param("inline") == Some(&Value::Bool(true)) {
-                crate::transcript::message_numbers::append_inline(&draft, text_param(action))
+                crate::transcript::message_numbers::append_inline(&draft, &added)
             } else {
-                append_draft_text(&draft, text_param(action))
+                append_draft_text(&draft, &added)
             };
             let caret = content.encode_utf16().count();
             vec![Effect::SetComposerText {
@@ -292,14 +298,11 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             context,
             action.param("confirm").and_then(Value::as_bool) == Some(true),
         ),
-        ActionKind::CompactPromptOpen => {
-            crate::composer::compact_prompt::open(state, context)
-        }
+        ActionKind::CompactPromptOpen => crate::composer::compact_prompt::open(state, context),
         ActionKind::CompactPromptClose => crate::composer::compact_prompt::close(state),
-        ActionKind::CompactPromptDismiss => crate::composer::compact_prompt::dismiss(
-            state,
-            string_param(action, "scope"),
-        ),
+        ActionKind::CompactPromptDismiss => {
+            crate::composer::compact_prompt::dismiss(state, string_param(action, "scope"))
+        }
         ActionKind::Send | ActionKind::Queue | ActionKind::Compact => {
             state.composer.compact_prompt_open = false;
             // The chat box names its message at Enter and sends the action again while it cannot
@@ -641,7 +644,7 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
         complete_composer_mention(
             &state.composer.suggestions.text,
             state.composer.suggestions.caret,
-            &format!("{replacement} "),
+            &replacement,
         )
     };
     match completed {

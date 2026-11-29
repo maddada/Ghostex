@@ -14,6 +14,7 @@ pub mod fork;
 pub(crate) mod fork_claude_at;
 pub(crate) mod fork_copilot;
 pub(crate) mod fork_empryo;
+pub(crate) mod fork_handover;
 mod gbot_computer_use;
 mod ghostex_note;
 pub(crate) mod gone_activity;

@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_chat/quote_pill_drag.rs

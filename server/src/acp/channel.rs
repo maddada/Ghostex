@@ -259,7 +259,17 @@ pub(crate) fn session_title(project_id: &str, session_id: &str) -> Option<String
             }
         }
     }
-    let state = channel_state(project_id, session_id)?;
+    let Some(state) = channel_state(project_id, session_id) else {
+        // A host that did not answer is not asked again until the cache lifetime passes, keeping
+        // the title it last reported: every hook and title event of a busy Native session calls
+        // here, and each unanswered probe waits the full pickup timeout.
+        let mut cache = SESSION_TITLE_CACHE.lock().ok()?;
+        let entry = cache
+            .entry((project_id.to_string(), session_id.to_string()))
+            .or_insert((Instant::now(), None));
+        entry.0 = Instant::now();
+        return entry.1.clone();
+    };
     extract_state_session_title(&state)
 }
 
@@ -393,6 +403,27 @@ pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), Doma
         code: "sessionInputFailed",
         message: format!("Could not stop the Native turn: {error}"),
     })
+}
+
+/// Stop one (`task_id = Some`) or all (`task_id = None`) running background shells on an active
+/// Native OpenCode session.
+pub(crate) async fn stop_opencode_background(
+    project_id: &str,
+    session_id: &str,
+    task_id: Option<&str>,
+) -> Result<Value, String> {
+    if live(project_id, session_id, "stop_background").is_none() {
+        return Err("The OpenCode session isn't running.".to_string());
+    }
+    request(
+        project_id,
+        session_id,
+        "stop_background",
+        json!({ "taskId": task_id }),
+        Duration::from_secs(10),
+    )
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Answer a pending ACP `session/request_permission` request.
@@ -1166,7 +1197,9 @@ pub(crate) async fn switch_to_cli(
                 code: "notFound",
                 message: "The session no longer exists.".to_string(),
             })?;
-        Ok::<_, DomainStateError>(crate::accounts::hub::session_hub_refusal(&paths, &session))
+        Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
+            &paths, &session,
+        ))
     })
     .await
     .map_err(|error| DomainStateError {
@@ -1706,7 +1739,7 @@ pub(crate) async fn switch_to_acp(
         let family = session_native_switch_family(&session)?;
         let already_acp = super::session_is_acp(&session);
         let hub_refusal = (!already_acp)
-            .then(|| crate::accounts::hub::session_hub_refusal(&paths, &session))
+            .then(|| crate::accounts::test_server_home::session_start_refusal(&paths, &session))
             .flatten();
         Ok::<_, DomainStateError>((session, family, already_acp, hub_refusal))
     })
@@ -2124,7 +2157,7 @@ pub(crate) async fn execute_switch_to_acp(
                 .flatten()
                 .is_some();
             let hub_refusal = (!already_acp)
-                .then(|| crate::accounts::hub::session_hub_refusal(&paths, &session))
+                .then(|| crate::accounts::test_server_home::session_start_refusal(&paths, &session))
                 .flatten();
             Ok::<_, DomainStateError>((session, family, already_acp, is_thread, hub_refusal))
         })

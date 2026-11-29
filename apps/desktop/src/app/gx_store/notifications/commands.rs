@@ -172,6 +172,7 @@ impl GhostexGpuiApp {
                     }
                 }
                 self.notification_feed_state.recount_from_items();
+                self.apply_app_icon_badge();
                 for machine in self.gx_store_notification_machines_on(tab) {
                     self.gx_store.notifications.bump_epoch(&machine);
                     self.gx_store_update_notification_feed(
@@ -215,6 +216,7 @@ impl GhostexGpuiApp {
                     json!({ "action": action, "notificationId": id }),
                     cx,
                 );
+                self.apply_app_icon_badge();
                 cx.notify();
             }
         }

@@ -1374,10 +1374,10 @@ mod tests {
         assert!(google_login_refusal(&paths, &hub).is_none());
     }
 
-    /// CDXC:AgentProviders 2026-11-27: Antigravity offers other apps only ACP, so no usage reader
-    /// ever runs for an Antigravity account: a hub's Antigravity login is not listed and its usage
-    /// is never asked for (a local listener standing in for the hub sees no connection), and the
-    /// usage-only Antigravity entry has no reader at all.
+    /// CDXC:AgentProviders 2026-11-27: no network usage reader ever runs for an Antigravity
+    /// account: a hub's Antigravity login is not listed and its usage is never asked for (a local
+    /// listener standing in for the hub sees no connection). The usage-only Antigravity entry reads
+    /// agy's own status line on this computer instead (usage_only/antigravity.rs, Q187).
     #[test]
     fn antigravity_accounts_never_reach_a_network_usage_reader() {
         let hub = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
@@ -1397,8 +1397,5 @@ mod tests {
             matches!(hub.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
             "an Antigravity usage read reached the hub"
         );
-        use crate::accounts::usage_only::{reader, UsageProvider};
-        assert!(reader(UsageProvider::Antigravity).is_none());
-        assert!(reader(UsageProvider::Gemini).is_none());
     }
 }

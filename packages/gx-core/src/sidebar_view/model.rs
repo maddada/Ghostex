@@ -1340,6 +1340,10 @@ pub(super) fn project_context(
             && !project.work_github_off
             && project.work_tracker.as_deref() == Some("github"),
         work_tracker_github: project.work_tracker.as_deref() == Some("github"),
+        work_jira_create_url: project
+            .work_jira_create_url
+            .clone()
+            .filter(|_| project.work_mode && project.work_tracker.as_deref() == Some("jira")),
         is_home: project.is_home,
         is_help_home: project.is_help_home,
         is_no_project: project.is_no_project,

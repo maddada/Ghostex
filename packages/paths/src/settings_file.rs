@@ -247,6 +247,12 @@ fn keep_corrupt_copy(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     Ok(copy)
 }
 
+/// The newest `<file>.corrupt-<time>` copy a repair kept, so a reader that didn't make the repair
+/// itself (another process read the file first) can still tell one happened.
+pub fn newest_corrupt_copy(path: &Path) -> Option<PathBuf> {
+    corrupt_copies(path).pop()
+}
+
 /// The existing corrupt copies, oldest first: their time stamps sort as text.
 fn corrupt_copies(path: &Path) -> Vec<PathBuf> {
     let prefix = format!("{}.corrupt-", file_name(path));

@@ -230,7 +230,20 @@ fn section_height(section: &Value, open: &mut dyn FnMut(&str, bool) -> f32) -> f
                 let finished = len(section, "finished") as f32
                     * open(BACKGROUND_FINISHED_KEY, section["finishedOpen"] == true);
                 let toggle = usize::from(len(section, "finished") > 0);
-                (len(section, "running") + toggle) as f32 * ROW_HEIGHT + finished * ROW_HEIGHT
+                let activity_lines = section["running"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| {
+                        row["latestActivity"]
+                            .as_str()
+                            .is_some_and(|line| !line.trim().is_empty())
+                    })
+                    .count() as f32;
+                (len(section, "running") + toggle) as f32 * ROW_HEIGHT
+                    + activity_lines * 16.0
+                    + super::super::background_tasks::stop_footer_inner_height(&section["stop"])
+                    + finished * ROW_HEIGHT
             }
             // The branch row (since 2026-11-22) above the numbers.
             "changes" => (len(section, "rows") + 1) as f32 * ROW_HEIGHT,
@@ -1582,15 +1595,43 @@ impl NativeChatView {
                 p,
                 cx,
             );
+            let latest_activity = row["latestActivity"]
+                .as_str()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned);
             column = column.child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(4.0 * s))
+                    .flex_col()
                     .min_w_0()
-                    .child(div().flex_1().min_w_0().child(line))
-                    .children(stop_button),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0 * s))
+                            .min_w_0()
+                            .child(div().flex_1().min_w_0().child(line))
+                            .children(stop_button),
+                    )
+                    .when_some(latest_activity, |col, activity| {
+                        col.child(
+                            div()
+                                .h(px(16.0 * s))
+                                .pl(px(18.0 * s))
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(11.0 * s))
+                                .line_height(px(15.0 * s))
+                                .text_color(p.card_muted)
+                                .child(activity),
+                        )
+                    }),
             );
+        }
+        if section["stop"].is_object() {
+            column =
+                column.child(self.background_stop_footer(&section["stop"], p, reduced_motion, cx));
         }
         if let Some(label) = section["finishedLabel"].as_str() {
             let open = section["finishedOpen"] == true;

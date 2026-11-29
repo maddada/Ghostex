@@ -79,15 +79,40 @@ pub(crate) fn settings_file_path(paths: &GxserverPaths) -> PathBuf {
     settings_path(paths)
 }
 
+/// One save at a time: each reads the file, changes it and writes it back with its hash, so two
+/// at once would drop one's change or leave a hash that is not the file's.
+static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Saves the sign-ins choice and the outside-chats switch that settings sync or the phone brought
+/// while no desktop app is open to take them (settings_sync/engine.rs `GXSERVER_APPLIES`): as any
+/// headless save where gxserver owns the file, else held in gxserver's own state until the app's
+/// file says them (held_settings.rs), never written into the app's file.
+///
+/// CDXC:AgentDataAccess 2026-11-29 WHY: the app is the one writer of its settings file
+/// (CDXC:Settings 2026-11-07 above), but these two decide what gxserver itself reads, so a
+/// computer whose app is closed must not keep reading the sign-ins after Don't allow elsewhere.
+pub(crate) fn save_synced_data_access(
+    paths: &GxserverPaths,
+    patch: &Map<String, Value>,
+) -> Result<Value, String> {
+    if let Some(saved) = save_settings_patch(paths, patch)? {
+        return Ok(saved);
+    }
+    crate::held_settings::hold(paths, patch)?;
+    Ok(json!({
+        "ok": true,
+        "savedBy": "gxserver",
+        "held": true,
+        "keys": patch.keys().collect::<Vec<_>>(),
+    }))
+}
+
 /// Saves an `updateSettingsPatch` patch when gxserver owns the settings file here (a `null`
 /// value removes the key). `Ok(None)` when it does not, so the caller answers as before.
 pub(crate) fn save_settings_patch(
     paths: &GxserverPaths,
     patch: &Map<String, Value>,
 ) -> Result<Option<Value>, String> {
-    // One save at a time: each reads the file, changes it and writes it back with its hash, so two
-    // at once would drop one's change or leave a hash that is not the file's.
-    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one_at_a_time = SAVING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -105,6 +130,8 @@ pub(crate) fn save_settings_patch(
     ghostex_settings_catalog::migrate_retired_chat_looks(&mut settings);
     // Marked handovers is Off, Coordinators only or Every session (CDXC:MarkedHandovers 2026-11-13).
     ghostex_settings_catalog::migrate_marked_handovers(&mut settings);
+    // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
+    ghostex_settings_catalog::migrate_removed_theme_presets(&mut settings);
     for (key, value) in patch {
         if value.is_null() {
             settings.remove(key);

@@ -96,7 +96,11 @@ pub(super) fn handle_pi_extension_ui_request(
                         .or_else(|| Some(request_id.clone()));
                     let input = parsed.get("input").cloned().unwrap_or(json!({}));
                     let acp_kind = pi_tool_acp_kind(&tool_name);
-                    let summary = summarize_pi_tool_input(&tool_name, &input);
+                    let (summary, summary_cut) = summarize_pi_tool_input(
+                        &tool_name,
+                        &input,
+                        crate::session_chat_interactive::APPROVAL_SUMMARY_MAX_CHARS,
+                    );
 
                     let (level, read_only, roots, cwd, already_allowed) = {
                         let s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -163,6 +167,7 @@ pub(super) fn handle_pi_extension_ui_request(
                                 request_id,
                                 kind: PiRequestKind::ToolApproval {
                                     tool_name: tool_name.clone(),
+                                    summary_cut,
                                 },
                                 tool_name,
                                 summary,

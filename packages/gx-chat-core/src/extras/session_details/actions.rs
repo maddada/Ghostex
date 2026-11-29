@@ -14,7 +14,8 @@ use crate::action::{ActionKind, UserAction};
 use crate::effect::{Effect, OpenTarget};
 use crate::extras::session_details::settle;
 use crate::extras::session_details::state::{collapsed_key, toggle_collapsed};
-use crate::state::ChatState;
+use crate::extras::session_details::STOP_BACKGROUND_WORK_TIMEOUT;
+use crate::state::{ChatContext, ChatState};
 use crate::wire::ChatRpcMethod;
 
 fn text<'a>(action: &'a UserAction, name: &str) -> &'a str {
@@ -36,6 +37,7 @@ fn toggle(list: &mut Vec<String>, id: &str) {
 pub fn handle(
     state: &mut ChatState,
     action: &UserAction,
+    context: &ChatContext,
     mut next_request_id: impl FnMut() -> u64,
 ) -> Vec<Effect> {
     match action.kind {
@@ -87,6 +89,40 @@ pub fn handle(
                 request_id,
                 method: ChatRpcMethod::StopSessionBackgroundTask,
                 params: Box::new(json!({ "taskId": id })),
+            }]
+        }
+        ActionKind::StopBackgroundWork => {
+            // No answer from gxserver about stopping: the row is not shown, so nothing asked this.
+            let Some((stoppable, reason)) =
+                crate::extras::background_tasks::stop_support_for_state(state)
+            else {
+                return Vec::new();
+            };
+            if !stoppable {
+                return vec![Effect::Toast {
+                    level: "info".to_string(),
+                    message: reason.unwrap_or_else(|| {
+                        "This agent doesn't support stopping background work.".to_string()
+                    }),
+                }];
+            }
+            let details = &mut state.extras.session_details;
+            if details.stopping_all {
+                return Vec::new();
+            }
+            details.stopping_all = true;
+            let request_id = next_request_id();
+            details.stop_all_request = Some(request_id);
+            state.core.timers.arm(
+                STOP_BACKGROUND_WORK_TIMEOUT,
+                context.now_ms,
+                settle::STOP_ALL_ANSWER_MS,
+            );
+            state.core.request_publish();
+            vec![Effect::SendRpc {
+                request_id,
+                method: ChatRpcMethod::StopSessionBackgroundTask,
+                params: Box::new(json!({ "all": true })),
             }]
         }
         ActionKind::SessionDetailsOpen => open(action),

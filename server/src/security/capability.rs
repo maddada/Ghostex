@@ -239,6 +239,11 @@ pub fn route_access(path: &str) -> RouteAccess {
         "/api/answerSecretRequest" | "/api/checkSecretReference" => {
             RouteAccess::Needs(Capability::OwnerSecrets)
         }
+        // A Linear key or a Jira sign-in is given only by the user (CDXC:Security 2026-11-28 at
+        // `tracker_sign_in_refused` in server/security_gates.rs, which words the refusal).
+        "/api/setLinearApiKey" | "/api/setJiraSignIn" => {
+            RouteAccess::Needs(Capability::OwnerSecrets)
+        }
         _ => RouteAccess::Needs(Capability::ProjectSessions),
     }
 }

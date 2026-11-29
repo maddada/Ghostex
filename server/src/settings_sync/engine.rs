@@ -50,13 +50,24 @@ pub(super) fn with_engine<T>(
             code: "internalError",
             message: format!("SQLite gxserver state error: {error}"),
         })?;
+    // The sign-ins choice and the outside-chats switch as gxserver holds them, so a settings file
+    // the app hasn't updated yet (or copied back over, on Windows with WSL) never reads as an edit
+    // made here (held_settings.rs). Held values locked by another process: this step waits.
+    let settings = crate::held_settings::with_held(
+        &state.paths,
+        crate::session_lifecycle::read_sidebar_settings(&state.paths),
+    )
+    .map_err(|error| DomainStateError {
+        code: "unavailable",
+        message: format!("Settings sync waits: {error}"),
+    })?;
     let loaded = SyncStore::load(&db)?;
     let loaded_text = serde_json::to_string(&loaded).ok();
     let mut engine = Engine {
         state,
         db: &db,
         store: loaded,
-        settings: crate::session_lifecycle::read_sidebar_settings(&state.paths),
+        settings,
         server_id: state.metadata.server_id.clone(),
         name: crate::connected_computers::this_computer_name(),
         spaces_named_apart: false,
@@ -79,27 +90,56 @@ fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) 
         return;
     }
     let hub = state.event_hub.clone();
+    let paths = state.paths.clone();
     // CDXC:SettingsSync 2026-11-12 WHY: a desktop app older than the sidebar's list settings
     // refuses a whole patch that carries one, so the lists travel in patches of their own and the
-    // rest still lands there.
+    // rest still lands there. The two data-access settings travel alone for the same reason.
+    let (own, patch): (Vec<(String, Value)>, Vec<(String, Value)>) = patch
+        .into_iter()
+        .partition(|(key, _)| GXSERVER_APPLIES.contains(&key.as_str()));
     let (lists, values): (Vec<(String, Value)>, Vec<(String, Value)>) =
         patch.into_iter().partition(|(_, value)| value.is_array());
+    let own: serde_json::Map<String, Value> = own.into_iter().collect();
     let patches: Vec<serde_json::Map<String, Value>> = values
         .chunks(ghostex_gx_core::SETTINGS_PATCH_MAX_KEYS)
         .chain(lists.chunks(1))
         .map(|chunk| chunk.iter().cloned().collect())
+        .chain((!own.is_empty()).then_some(own))
         .collect();
     tokio::spawn(async move {
         for patch in patches {
+            let applies_here = patch
+                .keys()
+                .all(|key| GXSERVER_APPLIES.contains(&key.as_str()));
             let mut payload = serde_json::Map::new();
-            payload.insert("patch".to_string(), Value::Object(patch));
+            payload.insert("patch".to_string(), Value::Object(patch.clone()));
             payload.insert("source".to_string(), json!("settingsSync"));
-            let _ = hub
+            let sent = hub
                 .dispatch_renderer_command("updateSettingsPatch".to_string(), payload, 10_000)
                 .await;
+            if applies_here && sent.is_err_and(|error| error.code == "dependencyUnavailable") {
+                let paths = paths.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::headless_settings::save_synced_data_access(&paths, &patch)
+                })
+                .await;
+            }
         }
     });
 }
+
+/// Settings gxserver holds itself when no desktop app is open to take them (held_settings.rs), so
+/// the sign-ins choice and the outside-chats switch reach a computer whose app is closed or that
+/// has none.
+///
+/// CDXC:AgentDataAccess 2026-11-29 DECISION: Coordinator, on the user's behalf (review of #841,
+/// M3): Allow / Don't allow and Read chats from outside Ghostex must reach every computer on this
+/// version, also one without the desktop app running, since gxserver itself is what reads the
+/// sign-ins and the outside chats there. Other synced settings still wait for the app.
+pub(super) const GXSERVER_APPLIES: [&str; 2] = [
+    crate::agent_data_access::SIGN_INS_SETTING,
+    crate::agent_data_access::OUTSIDE_CHATS_SETTING,
+];
 
 fn lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -175,6 +215,10 @@ impl Engine<'_> {
 
     /// Takes what changed on this computer since the last sync into the entries.
     pub(super) fn export(&mut self) -> Result<(), DomainStateError> {
+        // Values gxserver holds go to the app every round until its file says them.
+        for (key, value) in crate::held_settings::undelivered(&self.state.paths) {
+            self.settings_patch.entry(key).or_insert(value);
+        }
         let (server_id, name) = (self.server_id.clone(), self.name.clone());
         self.welcome(&server_id, &name);
         self.export_values()?;

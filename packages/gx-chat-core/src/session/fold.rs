@@ -244,6 +244,9 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
     folded.result.state.non_cli_mode = side
         .non_cli_mode
         .or_else(|| previous_side.and_then(|state| state.non_cli_mode));
+    folded.result.state.quote_pills = side
+        .quote_pills
+        .or_else(|| previous_side.and_then(|state| state.quote_pills));
     folded.result.state.switch_to_native_queued = side
         .switch_to_native_queued
         .or_else(|| previous_side.and_then(|state| state.switch_to_native_queued));
@@ -332,6 +335,11 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .needs_you
         .clone()
         .or_else(|| previous_side.and_then(|state| state.needs_you.clone()));
+
+    folded.result.state.branch_change = side
+        .branch_change
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.branch_change.clone()));
 
     folded.result.state.session_work = side
         .session_work

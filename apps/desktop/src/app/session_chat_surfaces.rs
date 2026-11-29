@@ -769,6 +769,105 @@ impl GhostexGpuiApp {
         view.update(cx, |view, cx| view.request_open_first_ask_details(cx));
     }
 
+    /// Starts the chat's Find with `query` for `sidebar_session_id` after opening a chat-text
+    /// search result: immediately if its chat view is already visible, else as soon as
+    /// `reconcile_agents_chat_surfaces` mounts or shows it.
+    pub(crate) fn request_open_chat_search(
+        &mut self,
+        sidebar_session_id: &str,
+        query: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let trimmed_id = sidebar_session_id.trim();
+        let trimmed_query = query.trim();
+        if trimmed_id.is_empty() || trimmed_query.is_empty() {
+            return;
+        }
+        self.pending_chat_search = Some((
+            trimmed_id.to_string(),
+            trimmed_query.to_string(),
+            web_time::Instant::now(),
+        ));
+        let visible = self.native_chat_visible_sessions.clone();
+        self.flush_pending_chat_search(&visible, cx);
+        if self.pending_chat_search.is_some()
+            && self.switch_active_terminal_to_chat_for_search(trimmed_id, cx)
+        {
+            self.reconcile_agents_pane_surfaces(cx);
+        }
+    }
+
+    /// If `target_id` is currently active in a rendered Agents pane in Terminal view and supports
+    /// Chat view, switches it into Chat view so the pending Find can run on its transcript.
+    fn switch_active_terminal_to_chat_for_search(
+        &mut self,
+        target_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let active_shell = self
+            .agents_workspace
+            .rendered_leaf_order()
+            .into_iter()
+            .filter_map(|pane_id| self.agents_workspace.active_session_in_pane(pane_id))
+            .find(|shell_id| {
+                self.sidebar_id_for_shell_session(*shell_id).as_deref() == Some(target_id)
+            });
+        let Some(shell_id) = active_shell else {
+            return false;
+        };
+        if self.agents_chat_mode_sessions.contains(&shell_id)
+            || self
+                .agents_session_chat_transcript_agent(shell_id)
+                .is_none()
+        {
+            return false;
+        }
+        self.agents_chat_mode_sessions.insert(shell_id);
+        self.ensure_native_chat(shell_id, cx);
+        true
+    }
+
+    fn sidebar_id_for_shell_session(&self, shell_id: TerminalSessionId) -> Option<String> {
+        let key = self.workspace_terminal_key_for_shell_session(shell_id)?;
+        Some(match key {
+            GpuiWorkspaceTerminalSessionKey::Local(local) => {
+                gpui_combined_presentation_session_id(&local.project_id, &local.session_id)
+            }
+            GpuiWorkspaceTerminalSessionKey::Remote(remote) => gpui_remote_scoped_session_id(
+                &remote.remote_machine_id,
+                &remote.project_id,
+                &remote.session_id,
+            ),
+        })
+    }
+
+    fn flush_pending_chat_search(
+        &mut self,
+        visible_session_ids: &HashSet<TerminalSessionId>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some((target_id, query, at)) = self.pending_chat_search.as_ref() else {
+            return;
+        };
+        if at.elapsed().as_secs() > 15 {
+            self.pending_chat_search = None;
+            return;
+        }
+        let target_id = target_id.clone();
+        let query = query.clone();
+        let matched = visible_session_ids.iter().copied().find(|shell_id| {
+            self.sidebar_id_for_shell_session(*shell_id).as_deref() == Some(target_id.as_str())
+        });
+        let Some(shell_id) = matched else {
+            return;
+        };
+        let Some(view) = self.native_chat_views.get(&shell_id).cloned() else {
+            return;
+        };
+        self.pending_chat_search = None;
+        view.update(cx, |view, cx| view.open_search_with_query(&query, cx));
+    }
+
     pub(crate) fn reconcile_agents_chat_surfaces(&mut self, cx: &mut gpui::Context<Self>) {
         // Drop chat state for sessions that no longer exist in the shell.
         let live_session_ids = self
@@ -818,6 +917,7 @@ impl GhostexGpuiApp {
             self.ensure_native_chat(*session_id, cx);
         }
         self.flush_pending_notification_ask_details(&visible_session_ids, cx);
+        self.flush_pending_chat_search(&visible_session_ids, cx);
         // CDXC:SessionChat 2026-09-24 WHY:
         // A parked chat view keeps applying state without repainting (notify_if_shown), so its cached paint is from whenever it was last visible. Without a notify when it becomes visible again, a session switch's first frame was that stale paint and the follow-tail reposition landed frames later: the flicker of switching between chats.
         for session_id in visible_session_ids.difference(&self.native_chat_visible_sessions) {

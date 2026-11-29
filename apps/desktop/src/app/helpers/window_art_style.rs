@@ -507,6 +507,26 @@ pub(crate) const YOUR_IMAGE_MAX_SIDE: u32 = 3840;
 /// The artwork's pixels from its file's `bytes` (a WebP artwork, or Your image in any format
 /// gxserver accepted, scaled to [`YOUR_IMAGE_MAX_SIDE`]), blurred by `blur` points.
 pub(crate) fn load_artwork_rgba(bytes: &[u8], blur: u8, yours: bool) -> Option<image::RgbaImage> {
+    let rgba = decode_artwork_rgba(bytes, yours)?;
+    Some(if blur == 0 {
+        rgba
+    } else {
+        blur_artwork(&rgba, blur)
+    })
+}
+
+/// `rgba` blurred by `blur` points (a copy as it is when `blur` is 0).
+pub(crate) fn blur_artwork(rgba: &image::RgbaImage, blur: u8) -> image::RgbaImage {
+    if blur == 0 {
+        return rgba.clone();
+    }
+    // The artwork is about 1.5 times the size it covers on a common window, so a point of blur is
+    // about a pixel and a half of it.
+    image::imageops::fast_blur(rgba, f32::from(blur) * 1.5)
+}
+
+/// The artwork's pixels from its file's `bytes`, unblurred (`load_artwork_rgba`).
+pub(crate) fn decode_artwork_rgba(bytes: &[u8], yours: bool) -> Option<image::RgbaImage> {
     let decoded = if yours {
         let picture = image::load_from_memory(bytes).ok()?;
         if picture.width().max(picture.height()) > YOUR_IMAGE_MAX_SIDE {
@@ -521,13 +541,7 @@ pub(crate) fn load_artwork_rgba(bytes: &[u8], blur: u8, yours: bool) -> Option<i
     } else {
         image::load_from_memory_with_format(bytes, image::ImageFormat::WebP).ok()?
     };
-    let mut rgba = decoded.into_rgba8();
-    if blur > 0 {
-        // The artwork is about 1.5 times the size it covers on a common window, so a point of
-        // blur is about a pixel and a half of it.
-        rgba = image::imageops::fast_blur(&rgba, f32::from(blur) * 1.5);
-    }
-    Some(rgba)
+    Some(decoded.into_rgba8())
 }
 
 /// A small finished picture of the window's backdrop in one art style: the artwork drawn as the

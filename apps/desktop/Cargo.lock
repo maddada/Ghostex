@@ -2648,6 +2648,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "wry",
  "x11rb 0.14.0",
+ "zbus 5.19.0",
  "zip 9.8.1",
  "zorite-editor",
  "zstd",

@@ -747,7 +747,7 @@ pub fn detect_session_chat_terminal_state(
             };
             (!usage.is_empty()).then_some(usage)
         });
-        let activity = acp_state.get("liveActivity").and_then(|live| {
+        let mut activity = acp_state.get("liveActivity").and_then(|live| {
             let obj = live.as_object()?;
             let kind = obj.get("kind").and_then(Value::as_str)?;
             let detected_at = obj
@@ -934,9 +934,14 @@ pub fn detect_session_chat_terminal_state(
         the same as in a terminal, so they read it the way OMP does; with no screen, Claude keeps
         only working children (no footer row to keep an idle one). Hermes keeps its delegate_task
         children in its own `state.db` under the Native session's id, read the same way, so a Native
-        Hermes chat shows the Subagents pill a Terminal one does.
+        Hermes chat shows the Subagents pill a Terminal one does. Antigravity links each child it
+        starts to the lead in plain files beside the lead's step log
+        (session_chat_antigravity_fleet.rs), read the same way.
         */
-        let reads_transcript_fleet = matches!(family, "omp" | "claude" | "codex" | "hermes");
+        let reads_transcript_fleet = matches!(
+            family,
+            "omp" | "claude" | "codex" | "hermes" | "antigravity"
+        );
         let (fleet, fleet_observed) = if reads_transcript_fleet {
             match session_row.as_ref().and_then(|session| {
                 crate::session_chat_fleet_status::read_fleet(session, None).ok()
@@ -956,6 +961,62 @@ pub fn detect_session_chat_terminal_state(
         let has_pending_permission = acp_state
             .get("pendingPermission")
             .is_some_and(|v| !v.is_null());
+        if activity.is_none() && !child_exited && !is_working {
+            if let Some(session) = session_row
+                .as_ref()
+                .filter(|s| s.get("lifecycleState").and_then(Value::as_str) == Some("running"))
+            {
+                let mut tasks = match family {
+                    "claude" | "openclaude" => {
+                        let mut tasks =
+                            crate::session_chat_claude_fleet::read_claude_background_tasks(
+                                session,
+                                u64::MAX,
+                            )
+                            .unwrap_or_default();
+                        if let Some(home) = std::env::var_os("HOME")
+                            .or_else(|| std::env::var_os("USERPROFILE"))
+                            .map(std::path::PathBuf::from)
+                        {
+                            crate::session_details::enrich_claude_tasks_latest_activity(
+                                &mut tasks, &home, project_id, session_id, session,
+                            );
+                        }
+                        tasks
+                    }
+                    "codex" => crate::session_details::read_codex_running_background_tasks(session),
+                    _ => Vec::new(),
+                };
+                if !tasks.is_empty() {
+                    let count = tasks.len() as u64;
+                    let (stoppable, stop_unsupported_reason) =
+                        crate::session_details::stop_support_for_tasks(Some(family), &tasks, count);
+                    let unit = if count == 1 { "shell" } else { "shells" };
+                    activity = Some(
+                        crate::session_chat_terminal_activity::SessionChatTerminalActivity {
+                            kind: crate::session_chat_terminal_activity::SESSION_CHAT_ACTIVITY_SHELLS_RUNNING,
+                            label: format!("Background · {count} {unit} still running"),
+                            percent: None,
+                            elapsed_seconds: None,
+                            detected_at: chrono::Utc::now()
+                                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                            tokens: None,
+                            detail: None,
+                            text: None,
+                            stream: None,
+                            background: Some(
+                                crate::session_chat_terminal_activity::SessionChatBackgroundWork {
+                                    count,
+                                    tasks: std::mem::take(&mut tasks),
+                                    stoppable: Some(stoppable),
+                                    stop_unsupported_reason,
+                                },
+                            ),
+                        },
+                    );
+                }
+            }
+        }
         let mut detection = SessionChatTerminalDetection::default();
         detection.options = options;
         detection.activity = activity;
@@ -1537,6 +1598,60 @@ pub fn detect_session_chat_terminal_state(
                 &session, work.count,
             )
             .unwrap_or_default();
+            if let Some(home) = std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(std::path::PathBuf::from)
+            {
+                crate::session_details::enrich_claude_tasks_latest_activity(
+                    &mut work.tasks,
+                    &home,
+                    project_id,
+                    session_id,
+                    &session,
+                );
+            }
+        }
+        let (stoppable, stop_unsupported_reason) =
+            crate::session_details::stop_support_for_tasks(Some("claude"), &work.tasks, work.count);
+        work.stoppable = Some(stoppable);
+        work.stop_unsupported_reason = stop_unsupported_reason;
+    }
+    if activity.is_none() && agent == Some(SessionChatOptionAgent::Codex) {
+        if let Some(session) = repository
+            .get_session(project_id, session_id)
+            .ok()
+            .flatten()
+            .filter(|s| s.get("lifecycleState").and_then(Value::as_str) == Some("running"))
+        {
+            let tasks = crate::session_details::read_codex_running_background_tasks(&session);
+            if !tasks.is_empty() {
+                let count = tasks.len() as u64;
+                let (stoppable, stop_unsupported_reason) =
+                    crate::session_details::stop_support_for_tasks(Some("codex"), &tasks, count);
+                let unit = if count == 1 { "shell" } else { "shells" };
+                activity = Some(
+                    crate::session_chat_terminal_activity::SessionChatTerminalActivity {
+                        kind: crate::session_chat_terminal_activity::SESSION_CHAT_ACTIVITY_SHELLS_RUNNING,
+                        label: format!("Background · {count} {unit} still running"),
+                        percent: None,
+                        elapsed_seconds: None,
+                        detected_at: chrono::Utc::now()
+                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        tokens: None,
+                        detail: None,
+                        text: None,
+                        stream: None,
+                        background: Some(
+                            crate::session_chat_terminal_activity::SessionChatBackgroundWork {
+                                count,
+                                tasks,
+                                stoppable: Some(stoppable),
+                                stop_unsupported_reason,
+                            },
+                        ),
+                    },
+                );
+            }
         }
     }
     let (fleet, fleet_observed) = if crate::session_chat_fleet_status::has_fleet_reader(agent) {

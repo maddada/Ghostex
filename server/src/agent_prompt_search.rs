@@ -28,7 +28,7 @@ use serde_json::{json, Map, Value};
 use ghostex_find::agent::{Agent, ALL_AGENTS};
 use ghostex_find::favorites::{self, FavoriteSet};
 use ghostex_find::index::{self as zehn_index, day_key, QueryOptions, SearchIndex};
-use ghostex_find::scan::RecordKind;
+use ghostex_find::scan::{RecordKind, SessionScope};
 use ghostex_find::store::SearchStore;
 
 /// Rows carry a bounded slice of the prompt so a keystroke never ships megabytes
@@ -64,7 +64,15 @@ struct CachedStore {
     sync_complete: bool,
     synced_at: Instant,
     synced_at_unix: i64,
+    /// Whether it was built with Read chats from outside Ghostex on; a store built the other way
+    /// is stale (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
+    outside_chats: bool,
 }
+
+/// While Read chats from outside Ghostex is off, Find keeps its store in this folder of the cache:
+/// a store of the chats Ghostex started only, so the full one (with outside chats) is never
+/// queried, and turning the switch back on finds the full store where it was.
+const GHOSTEX_CHATS_ONLY_STORE_DIR: &str = "ghostex-chats-only";
 
 static CACHE: OnceLock<Mutex<Option<CachedStore>>> = OnceLock::new();
 static SYNC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -153,7 +161,7 @@ fn resolve_search_paths(paths: &crate::paths::GxserverPaths) -> (String, PathBuf
     (home, cache_root, favorites_path)
 }
 
-fn spawn_answer_backfill(home: PathBuf, cache_root: PathBuf) {
+fn spawn_answer_backfill(home: PathBuf, cache_root: PathBuf, scope: SessionScope) {
     if BACKFILL_RUNNING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
@@ -167,6 +175,7 @@ fn spawn_answer_backfill(home: PathBuf, cache_root: PathBuf) {
             let Some(mut store) = SearchStore::open(&cache_root) else {
                 return;
             };
+            store.set_scope(scope);
             loop {
                 let stats =
                     store.sync_answer_sources_budgeted(&home, 50, Duration::from_millis(400));
@@ -191,11 +200,20 @@ fn sync_store(
     prev_epoch: u64,
 ) -> Result<CachedStore, PromptSearchError> {
     let (home, cache_root, favorites_path) = resolve_search_paths(paths);
-    let mut store = SearchStore::open(&cache_root).ok_or_else(|| PromptSearchError {
+    let scope = crate::agent_data_access::session_scope(paths);
+    let outside_chats = scope.is_all();
+    let store_root = if outside_chats {
+        cache_root.clone()
+    } else {
+        cache_root.join(GHOSTEX_CHATS_ONLY_STORE_DIR)
+    };
+    let mut store = SearchStore::open(&store_root).ok_or_else(|| PromptSearchError {
         code: "internalError",
         message: "Could not open the rebuildable search index database.".to_string(),
     })?;
-    let built = SearchIndex::build(&home, &cache_root, favorites_path.clone());
+    store.set_scope(scope.clone());
+    let built =
+        SearchIndex::build_scoped(&home, &cache_root, favorites_path.clone(), scope.clone());
     let user_sync = store.sync_user_records(&built.records);
     let home_path = PathBuf::from(&home);
     let stats = store.sync_answer_sources_budgeted(
@@ -204,7 +222,7 @@ fn sync_store(
         Duration::from_millis(FOREGROUND_ANSWER_BUDGET_MS),
     );
     if stats.remaining_files > 0 {
-        spawn_answer_backfill(home_path, cache_root);
+        spawn_answer_backfill(home_path, store_root, scope);
     }
     // Reload favorites right before installing so any star toggled while syncing survives.
     let mut favorites = FavoriteSet::new();
@@ -219,6 +237,7 @@ fn sync_store(
         sync_complete: user_sync.complete,
         synced_at: Instant::now(),
         synced_at_unix: now_unix(),
+        outside_chats,
     })
 }
 
@@ -249,6 +268,7 @@ fn with_store_policy<T>(
     sync_when_stale: bool,
     action: impl FnOnce(&mut CachedStore) -> Result<T, PromptSearchError>,
 ) -> Result<T, PromptSearchError> {
+    let outside_chats = crate::agent_data_access::outside_chats_allowed(paths);
     {
         let mut guard = cache().lock().map_err(|_| PromptSearchError {
             code: "internalError",
@@ -259,7 +279,9 @@ fn with_store_policy<T>(
             Some(cached) => {
                 !force_refresh
                     && (!sync_when_stale
-                        || (cached.sync_complete && cached.synced_at.elapsed() <= INDEX_MAX_AGE))
+                        || (cached.sync_complete
+                            && cached.synced_at.elapsed() <= INDEX_MAX_AGE
+                            && cached.outside_chats == outside_chats))
             }
         };
         if fresh {
@@ -284,7 +306,9 @@ fn with_store_policy<T>(
                 None => false,
                 Some(cached) => {
                     !sync_when_stale
-                        || (cached.sync_complete && cached.synced_at.elapsed() <= INDEX_MAX_AGE)
+                        || (cached.sync_complete
+                            && cached.synced_at.elapsed() <= INDEX_MAX_AGE
+                            && cached.outside_chats == outside_chats)
                 }
             };
             if fresh {
@@ -407,7 +431,12 @@ pub fn nudge_transcript_file(
     let Some(agent) = Agent::parse(agent_name) else {
         return;
     };
-    let (_, cache_root, _) = resolve_search_paths(paths);
+    let (_, mut cache_root, _) = resolve_search_paths(paths);
+    // A turn of a session Ghostex runs: while Read chats from outside Ghostex is off it goes to the
+    // store of Ghostex's chats, the one Find reads then.
+    if !crate::agent_data_access::outside_chats_allowed(paths) {
+        cache_root = cache_root.join(GHOSTEX_CHATS_ONLY_STORE_DIR);
+    }
     if !SearchStore::exists(&cache_root) {
         return;
     }

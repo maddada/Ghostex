@@ -301,6 +301,20 @@ pub fn project_header_rows(
                 icon,
                 MenuCommand::project_action(group_id, "createLinearTicket", None),
             )
+        })
+        // CDXC:WorkMode 2026-11-28 DECISION: with Jira as the tracker, Create ticket opens Jira's own Create page (the repository owner's pick on the Jira mock), not a Ghostex dialog.
+        .or_else(|| {
+            project
+                .work_jira_create_url
+                .as_deref()
+                .filter(|_| !group.is_stale)
+                .map(|url| {
+                    MenuItem::row(
+                        "Create Jira Issue…",
+                        "external-link",
+                        MenuCommand::command(message::open_external_url(url)),
+                    )
+                })
         });
     ProjectHeaderRows {
         worktree: Some(worktree),
