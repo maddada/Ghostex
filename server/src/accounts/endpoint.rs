@@ -565,6 +565,7 @@ pub(crate) fn dispatch(
                     .map_err(|_| DomainStateError::bad_request("Invalid continuation settings."))?;
             registry.defaults.insert(provider, policy);
             store::write(&db, &registry)?;
+            state.accounts.recovery.wake_all();
         }
         // CDXC:AgentProviders 2026-10-04 DECISION:
         // User: the "Couldn't complete the switch" card stuck on screen needs "a close button top right of the modal". Closing a failed switch marks it `cancelled` in the session itself, so it stays closed on reload, on every client and after a restart; Retry and later switches are untouched.
