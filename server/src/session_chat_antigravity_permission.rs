@@ -119,6 +119,93 @@ pub fn detect_antigravity_permission_picker_with_command(
     SessionChatTerminalPicker,
     Option<crate::session_chat_approval_cut::ApprovalCommandText>,
 )> {
+    let PanelRead {
+        heading,
+        rows,
+        selected_index,
+        notes,
+        lines,
+    } = read_panel(text)?;
+    // A request longer than the card carries keeps its first and its last lines
+    // (session_chat_approval_cut.rs): the end of a command is part of what is asked.
+    let command = crate::session_chat_approval_cut::approval_command_from_lines(
+        &notes,
+        &lines,
+        REQUEST_MAX_LINES,
+        DETAIL_MAX_CHARS,
+    );
+    let request = notes
+        .iter()
+        .copied()
+        .chain(lines.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let detail = format!("{heading} {request}").trim().to_string();
+    let detail =
+        crate::session_chat_approval_cut::head_and_tail_chars(&detail, DETAIL_MAX_CHARS, " ");
+    Some((
+        SessionChatTerminalPicker {
+            kind: SessionChatTerminalPickerKind::AntigravityPermission,
+            detail: Some(detail),
+            rows,
+            selected_index,
+        },
+        command,
+    ))
+}
+
+/// The panel as the screen shows it, before the card's cuts.
+struct PanelRead {
+    /// The panel's question ("Run this command?").
+    heading: String,
+    /// Its rows; none when the screen does not show for sure what is asked (`notes`).
+    rows: Vec<SessionChatTerminalPickerRow>,
+    selected_index: usize,
+    /// gxserver's own lines for the card, said first.
+    notes: Vec<&'static str>,
+    /// Every line of the request the screen shows.
+    lines: Vec<String>,
+}
+
+/// What a pick of a row on the chat's card for this panel was made on: the panel's question, every
+/// line of its request and its rows, as the screen showed them when the pick arrived, and the row
+/// picked. Not the card's cut text: two long requests that differ only in their middle are two
+/// requests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AntigravityRowPick {
+    pub heading: String,
+    pub request: Vec<String>,
+    pub rows: Vec<(u32, String)>,
+    pub choice_index: usize,
+}
+
+/// The pick of row `choice_index` on the panel `text` shows. `None` when the screen shows no
+/// panel, one that is answered in the terminal only (it has no rows), or one without that row.
+pub fn antigravity_row_pick(text: &str, choice_index: usize) -> Option<AntigravityRowPick> {
+    let panel = read_panel(text)?;
+    (choice_index < panel.rows.len()).then(|| AntigravityRowPick {
+        heading: panel.heading,
+        request: panel.lines,
+        rows: panel
+            .rows
+            .into_iter()
+            .map(|row| (row.number, row.label))
+            .collect(),
+        choice_index,
+    })
+}
+
+/// The key that answers `pick`, read off `text`, only while `text` still shows the panel the pick
+/// was made on: the same question, request and rows. Which row is highlighted may differ, since a
+/// digit picks its row wherever the highlight sits.
+pub fn antigravity_row_answer_key(text: &str, pick: &AntigravityRowPick) -> Option<String> {
+    if antigravity_row_pick(text, pick.choice_index).as_ref() != Some(pick) {
+        return None;
+    }
+    detect_antigravity_permission_picker(text)?.answer_key(pick.choice_index)
+}
+
+fn read_panel(text: &str) -> Option<PanelRead> {
     let mut window: Vec<String> = text
         .lines()
         .rev()
@@ -238,30 +325,11 @@ pub fn detect_antigravity_permission_picker_with_command(
         rows.clear();
         selected_index = 0;
     }
-    // A request longer than the card carries keeps its first and its last lines
-    // (session_chat_approval_cut.rs): the end of a command is part of what is asked.
-    let command = crate::session_chat_approval_cut::approval_command_from_lines(
-        &notes,
-        &lines,
-        REQUEST_MAX_LINES,
-        DETAIL_MAX_CHARS,
-    );
-    let request = notes
-        .iter()
-        .copied()
-        .chain(lines.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let detail = format!("{heading} {request}").trim().to_string();
-    let detail =
-        crate::session_chat_approval_cut::head_and_tail_chars(&detail, DETAIL_MAX_CHARS, " ");
-    Some((
-        SessionChatTerminalPicker {
-            kind: SessionChatTerminalPickerKind::AntigravityPermission,
-            detail: Some(detail),
-            rows,
-            selected_index,
-        },
-        command,
-    ))
+    Some(PanelRead {
+        heading,
+        rows,
+        selected_index,
+        notes,
+        lines,
+    })
 }

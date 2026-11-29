@@ -1836,6 +1836,24 @@ async fn answer_session_chat_prompt(
                 Ok(pick) => pick,
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
+            // A row of Antigravity's permission panel goes through a guard of its own, bound to
+            // the panel the pick was made on (antigravity_row_answer.rs).
+            let antigravity_row =
+                (crate::session_chat_options::session_chat_option_agent(agent.as_deref())
+                    == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity))
+                .then(|| {
+                    crate::session_chat_send::antigravity_row_pick_on_screen(
+                        screen.as_deref(),
+                        choice_index,
+                        verified.as_ref(),
+                    )
+                })
+                .flatten()
+                .transpose();
+            let antigravity_row = match antigravity_row {
+                Ok(pick) => pick,
+                Err(error) => return domain_error_response(endpoint_path, request_id, error),
+            };
             let Some(answer_key) = answer_key else {
                 return domain_error_response(
                     endpoint_path,
@@ -1856,6 +1874,13 @@ async fn answer_session_chat_prompt(
                 ]
             } else if let Some(pick) = omp_row {
                 vec![crate::session_chat_send::SessionChatSendStep::GuardOmpApprovalRow(pick)]
+            } else if let Some(pick) = antigravity_row {
+                if let Err(error) =
+                    crate::session_chat_send::answer_antigravity_row(&target, pick).await
+                {
+                    return domain_error_response(endpoint_path, request_id, error);
+                }
+                Vec::new()
             } else {
                 crate::session_chat_send::build_terminal_picker_answer_steps(&answer_key)
             }

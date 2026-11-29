@@ -749,6 +749,20 @@ pub(super) async fn run_session_chat_send_worker(
                         break;
                     }
                 }
+                SessionChatSendStep::GuardAntigravityApprovalRow(pick) => {
+                    if let Err(error) = write_antigravity_row_key(
+                        &project_id,
+                        &session_id,
+                        &zmx_name,
+                        &source,
+                        &pick,
+                    )
+                    .await
+                    {
+                        outcome = Err(error);
+                        break;
+                    }
+                }
                 SessionChatSendStep::GuardOmpApprovalRequest {
                     tool,
                     summary,
