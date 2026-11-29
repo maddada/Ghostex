@@ -766,7 +766,7 @@ impl NativeChatView {
             "threads" => self.threads_menu_body(p, cx),
             "tasks" => self.tasks_menu_body(p, cx),
             "subagents" => self.fleet_menu_body(p, cx),
-            "background" => self.background_menu_body(p),
+            "background" => self.background_menu_body(p, cx),
             SIDE_CHATS_PILL => self.side_chats_menu_body(p, cx),
             super::questions_list::QUESTIONS_MENU => self.questions_menu_body(p, window, cx),
             super::resource_modal::RESOURCE_MODAL_MENU => self.resource_modal_body(p, window, cx),

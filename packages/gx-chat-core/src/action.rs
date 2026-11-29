@@ -319,6 +319,8 @@ action_kinds! {
     SessionDetailsList => "sessionDetailsList",
     SessionDetailsStop => "sessionDetailsStop",
     SessionDetailsOpen => "sessionDetailsOpen",
+    // Stop all running background work for this session (Background pill menu).
+    StopBackgroundWork => "stopBackgroundWork",
 
     // The where pill's Copy branch and Open folder (`extras/where_pill.rs`).
     WherePill => "wherePill",

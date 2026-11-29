@@ -154,6 +154,7 @@ fn settle_with_ids(
             }
         }
         Event::Tick => {
+            crate::extras::session_details::settle::settle_stop_all_timeout(state);
             effects.extend(crate::extras::session_details::settle::settle_tick(
                 state,
                 &mut next_request_id,

@@ -53,7 +53,7 @@ pub fn activity_elapsed_seconds(
 /// activity's own fields first, exactly as the TypeScript's `{...activity, ...}` does, so an
 /// unmodelled field survives.
 pub fn compute_activity(activity: Option<&Value>, context: &ChatContext) -> Option<Value> {
-    compute_activity_at(activity, context.now_ms, context)
+    compute_activity_at(activity, context.now_ms, context, None, false)
 }
 
 /// [`compute_activity`] at the clock the strip LATCHED (`const [now, setNow] = useState(...)`),
@@ -62,6 +62,8 @@ pub fn compute_activity_at(
     activity: Option<&Value>,
     now_ms: f64,
     context: &ChatContext,
+    agent: Option<&str>,
+    stopping_background: bool,
 ) -> Option<Value> {
     let activity = activity?;
     let record = activity.as_object().cloned().unwrap_or_default();
@@ -110,6 +112,8 @@ pub fn compute_activity_at(
         "backgroundTasks".to_string(),
         crate::extras::background_tasks::background_tasks(
             activity,
+            agent,
+            stopping_background,
             now_ms,
             context.utc_offset_minutes,
         )

@@ -42,6 +42,8 @@ pub(crate) use lost_folder_access::{
 };
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use session_tree::linux_acp_host_pid;
+#[cfg(unix)]
+pub(crate) use session_tree::{all_process_ids, process_tree_rows_below, process_tree_rows_limit};
 pub(crate) use session_tree::{read_zmx_session_tree, SessionTree};
 mod session_host;
 #[cfg(target_os = "macos")]
