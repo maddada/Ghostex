@@ -1,8 +1,8 @@
 //! A session's background commands: which agents can stop them, the agent's own process, and each
 //! command's latest activity line. The stop itself is `background_stop.rs`.
 //!
-//! CDXC:SessionDetails 2026-10-25 DECISION:
-//! User (Q11): background tasks get stop buttons like Claude Desktop's, with the finished ones under a fold. Claude has no way to be asked from outside, so the stop ends the command's own processes: the shell under the session's Claude whose output file is the task's (`…/tasks/<task id>.output`, which Claude opens as the shell's output), and everything that shell started. Tested 2026-10-25: Claude then reports "Background command … failed with exit code 143" and takes a short turn to react, as when a command ends by itself. Only processes under the session's own Claude are ever touched.
+//! CDXC:SessionDetails 2026-11-29 DECISION:
+//! User (Q11): background tasks get stop buttons like Claude Desktop's, with the finished ones under a fold. User (Q172, "No button on watches", supersedes Q11 for watches only): Claude's watches (its Monitor tool) get no stop button and Stop background work leaves them, because no process can be proved to be a watch; the row says to ask Claude to stop them. Claude has no way to be asked from outside, so the stop ends the command's own processes: the shell under the session's Claude whose output file is the task's (`…/tasks/<task id>.output`, which Claude opens as the shell's output), and everything that shell started. Tested 2026-11-28: Claude then reports "Background command … failed with exit code 144" and takes a short turn to react, as when a command ends by itself. Only processes under the session's own Claude are ever touched.
 
 #![cfg_attr(not(unix), allow(dead_code))]
 
