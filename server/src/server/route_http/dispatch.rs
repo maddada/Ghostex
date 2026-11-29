@@ -611,8 +611,8 @@ async fn route_http_unboxed(
     // the token file still names its session and is refused; paired phones and computers, which
     // never name one, keep syncing.
     if endpoint.path == crate::settings_sync::EXCHANGE_ENDPOINT {
-        let names_session = matches!(caller, Principal::LocalAgent)
-            && crate::audit::token_file_names_session();
+        let names_session =
+            matches!(caller, Principal::LocalAgent) && crate::audit::token_file_names_session();
         if !caller.is_user_device() || names_session {
             return routed_json(
                 Some(endpoint.path),
