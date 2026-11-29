@@ -1,0 +1,267 @@
+//! What Codex's app-server reports beside a reply and a Native chat used to drop: MCP servers that
+//! failed to start, a hook that stopped the reply, and why Auto-review denied a command.
+
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+/// How many Auto-review denials one reply keeps for its notice.
+const MAX_DENIALS: usize = 5;
+/// A reason longer than this, or of several lines, goes behind the card's Details.
+const MAX_INLINE_REASON: usize = 220;
+
+struct McpFailure {
+    error: String,
+    needs_sign_in: bool,
+}
+
+/// CDXC:SessionChat 2026-11-29 DECISION:
+/// User (agent GUI picks, item 3): "Notices we drop: show MCP servers that failed to start, a hook's stop reason, and why Auto-review denied a command, as notices in the chat (reuse the existing notice look, no new UI)."
+/// Codex sends all three as notifications no rollout records (`mcpServer/startupStatus/updated`, `hook/completed`, `item/autoApprovalReview/completed`), so a Native chat showed a reply that stopped short, a command that never ran or a missing tool with no reason. The host keeps them and its state lists them as `notices`; gxserver draws the first as the chat's notice card (`acp_terminal_notice`), under the kind `agentNote`, which no recovery or queue rule reads (an `agentError` would make account recovery retry the reply).
+/// A hook's reason and the denials belong to one reply and go when the next one starts. A failed MCP server stays listed until Codex reports it ready or the app-server starts again; the card keeps the time of the first failure, so dismissing it holds.
+#[derive(Default)]
+pub(super) struct CodexNotices {
+    mcp_failed: BTreeMap<String, McpFailure>,
+    mcp_failed_at: Option<String>,
+    hook_stop: Option<(String, String)>,
+    denials: Vec<(String, String)>,
+    denials_at: Option<String>,
+}
+
+impl CodexNotices {
+    /// Whether `method` is one of the three notifications kept here.
+    pub(super) fn handles(method: &str) -> bool {
+        matches!(
+            method,
+            "mcpServer/startupStatus/updated"
+                | "hook/completed"
+                | "item/autoApprovalReview/completed"
+        )
+    }
+
+    /// Takes one notification; `true` when the listed notices changed.
+    pub(super) fn on_notification(&mut self, method: &str, params: &Value, now: &str) -> bool {
+        let text = |pointer: &str| {
+            params
+                .pointer(pointer)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        };
+        match method {
+            "mcpServer/startupStatus/updated" => {
+                let Some(name) = text("/name") else {
+                    return false;
+                };
+                match text("/status") {
+                    Some("failed") => {
+                        self.mcp_failed.insert(
+                            name.to_string(),
+                            McpFailure {
+                                error: text("/error").unwrap_or("It gave no reason.").to_string(),
+                                needs_sign_in: text("/failureReason")
+                                    == Some("reauthenticationRequired"),
+                            },
+                        );
+                        self.mcp_failed_at.get_or_insert_with(|| now.to_string());
+                        true
+                    }
+                    Some("ready") => {
+                        let had = self.mcp_failed.remove(name).is_some();
+                        if self.mcp_failed.is_empty() {
+                            self.mcp_failed_at = None;
+                        }
+                        had
+                    }
+                    _ => false,
+                }
+            }
+            "hook/completed" => {
+                if text("/run/status") != Some("stopped") {
+                    return false;
+                }
+                let reason = params
+                    .pointer("/run/entries")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|entry| entry.get("kind").and_then(Value::as_str) == Some("stop"))
+                    .filter_map(|entry| entry.get("text").and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if reason.is_empty() {
+                    return false;
+                }
+                self.hook_stop = Some((reason, now.to_string()));
+                true
+            }
+            "item/autoApprovalReview/completed" => {
+                if text("/review/status") != Some("denied") {
+                    return false;
+                }
+                let Some(rationale) = text("/review/rationale") else {
+                    return false;
+                };
+                let what = match text("/action/type") {
+                    Some("command") => text("/action/command").unwrap_or_default().to_string(),
+                    Some("execve") => params
+                        .pointer("/action/argv")
+                        .and_then(Value::as_array)
+                        .map(|argv| {
+                            argv.iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                        .unwrap_or_default(),
+                    Some("applyPatch") => params
+                        .pointer("/action/files")
+                        .and_then(Value::as_array)
+                        .map(|files| {
+                            files
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        })
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                if self.denials.len() == MAX_DENIALS {
+                    self.denials.remove(0);
+                }
+                self.denials.push((what, rationale.to_string()));
+                self.denials_at = Some(now.to_string());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A new reply starts: the last one's hook reason and denials are no longer about it.
+    pub(super) fn start_turn(&mut self) {
+        self.hook_stop = None;
+        self.denials.clear();
+        self.denials_at = None;
+    }
+
+    /// The app-server started again and reports its MCP servers afresh.
+    pub(super) fn restart(&mut self) {
+        self.mcp_failed.clear();
+        self.mcp_failed_at = None;
+    }
+
+    /// The notices for the host's state, the one to show first.
+    pub(super) fn to_json(&self) -> Value {
+        let mut notices: Vec<Value> = Vec::new();
+        if let Some((_, rationale)) = self.denials.last() {
+            let count = self.denials.len();
+            let title = if count == 1 {
+                "Auto-review denied a command".to_string()
+            } else {
+                format!("Auto-review denied {count} commands")
+            };
+            let inline = (count == 1).then(|| inline_reason(rationale)).flatten();
+            let detail = match (count, inline) {
+                (1, Some(reason)) => format!("It was not run. Codex's reviewer said: {reason}"),
+                (1, None) => {
+                    "It was not run. What Codex's reviewer said is under Details.".to_string()
+                }
+                _ => "They were not run. What Codex's reviewer said is under Details.".to_string(),
+            };
+            let details = self
+                .denials
+                .iter()
+                .map(|(what, why)| {
+                    if what.is_empty() {
+                        why.clone()
+                    } else {
+                        format!("{what}\n{why}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            notices.push(json!({
+                "severity": "warning",
+                "title": title,
+                "detail": detail,
+                "details": details,
+                "detectedAt": self.denials_at,
+            }));
+        }
+        if let Some((reason, at)) = self.hook_stop.as_ref() {
+            let detail = match inline_reason(reason) {
+                Some(reason) => format!("One of your Codex hooks ended this reply: {reason}"),
+                None => "One of your Codex hooks ended this reply. Its reason is under Details."
+                    .to_string(),
+            };
+            notices.push(json!({
+                "severity": "info",
+                "title": "A hook stopped Codex",
+                "detail": detail,
+                "details": reason,
+                "detectedAt": at,
+            }));
+        }
+        if !self.mcp_failed.is_empty() {
+            let names: Vec<&str> = self.mcp_failed.keys().map(String::as_str).collect();
+            let title = if names.len() == 1 {
+                "MCP server did not start".to_string()
+            } else {
+                format!("{} MCP servers did not start", names.len())
+            };
+            let sign_in: Vec<&str> = self
+                .mcp_failed
+                .iter()
+                .filter(|(_, failure)| failure.needs_sign_in)
+                .map(|(name, _)| name.as_str())
+                .collect();
+            let fix = match sign_in.first() {
+                Some(name) => format!("Sign in to it again with `codex mcp login {name}`."),
+                None => "Check its setup in your Codex config.".to_string(),
+            };
+            let detail = format!(
+                "Codex could not start {}, so {} tools are missing in this chat. {fix}",
+                join_names(&names),
+                if names.len() == 1 { "its" } else { "their" },
+            );
+            let details = self
+                .mcp_failed
+                .iter()
+                .map(|(name, failure)| format!("{name}: {}", failure.error))
+                .collect::<Vec<_>>()
+                .join("\n");
+            notices.push(json!({
+                "severity": "warning",
+                "title": title,
+                "detail": detail,
+                "details": details,
+                "detectedAt": self.mcp_failed_at,
+            }));
+        }
+        Value::Array(notices)
+    }
+}
+
+/// A reason short enough to sit in the card's own sentence, with its closing full stop.
+fn inline_reason(reason: &str) -> Option<String> {
+    let reason = reason.trim();
+    if reason.is_empty() || reason.contains('\n') || reason.chars().count() > MAX_INLINE_REASON {
+        return None;
+    }
+    Some(if reason.ends_with(['.', '!', '?']) {
+        reason.to_string()
+    } else {
+        format!("{reason}.")
+    })
+}
+
+/// "a", "a and b", "a, b and c".
+fn join_names(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
