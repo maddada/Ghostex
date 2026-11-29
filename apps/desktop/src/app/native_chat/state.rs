@@ -511,6 +511,7 @@ pub(crate) struct NativeChatView {
     pub(super) minimized_page_hover: (Option<u64>, Option<u64>),
     /// Open or closed as this pane last asked the shared runtime, held until its snapshot agrees.
     pub(super) search_pending_open: Option<bool>,
+    pub(super) search_pending_query: Option<String>,
     /// The chat zoom this view's transcript rows were last measured at (zoom.rs).
     pub(super) drawn_zoom_percent: Option<f32>,
     pub(crate) draft: String,
@@ -926,6 +927,7 @@ impl NativeChatView {
             minimized_pages: Vec::new(),
             minimized_page_hover: (None, None),
             search_pending_open: None,
+            search_pending_query: None,
             drawn_zoom_percent: None,
             draft: String::new(),
             draft_revision: 0,

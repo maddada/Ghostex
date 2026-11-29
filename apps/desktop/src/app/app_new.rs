@@ -362,6 +362,7 @@ impl GhostexGpuiApp {
                 agents_chat_reconcile_scheduled: false,
                 native_chat_views: HashMap::new(),
                 pending_notification_ask_session: None,
+                pending_chat_search: None,
                 session_details: Default::default(),
                 header_pins: Default::default(),
                 background_jobs: Default::default(),

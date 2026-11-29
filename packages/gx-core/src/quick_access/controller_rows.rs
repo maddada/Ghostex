@@ -103,11 +103,25 @@ impl QuickAccessController {
                         return;
                     };
                     match &items[index] {
-                        SessionItem::Open { session, .. } => (
-                            json!({ "sessionId": session.session_id, "type": "focusSession" }),
-                            None,
-                        ),
-                        SessionItem::Closed { session, .. } => {
+                        SessionItem::Open {
+                            session,
+                            chat_match,
+                            ..
+                        } => {
+                            let mut message =
+                                json!({ "sessionId": session.session_id, "type": "focusSession" });
+                            if let Some(find_query) = chat_match
+                                .and_then(|found| sessions::chat_find_query(&self.query, found))
+                            {
+                                message["chatSearchQuery"] = json!(find_query);
+                            }
+                            (message, None)
+                        }
+                        SessionItem::Closed {
+                            session,
+                            chat_match,
+                            ..
+                        } => {
                             if session["isRestorable"] != Value::Bool(true) {
                                 return;
                             }
@@ -118,10 +132,13 @@ impl QuickAccessController {
                                 .or_else(|| index.checked_sub(1).and_then(|i| items.get(i)))
                                 .map(|item| item.key().to_string())
                                 .unwrap_or_default();
-                            (
-                                json!({ "historyId": session["historyId"], "type": "restorePreviousSession" }),
-                                Some(((*session).clone(), next)),
-                            )
+                            let mut message = json!({ "historyId": session["historyId"], "type": "restorePreviousSession" });
+                            if let Some(find_query) = chat_match
+                                .and_then(|found| sessions::chat_find_query(&self.query, found))
+                            {
+                                message["chatSearchQuery"] = json!(find_query);
+                            }
+                            (message, Some(((*session).clone(), next)))
                         }
                     }
                 };
