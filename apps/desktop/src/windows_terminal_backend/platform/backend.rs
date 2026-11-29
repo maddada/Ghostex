@@ -135,12 +135,8 @@ pub(in crate::windows_terminal_backend) fn ghostex_cli_invocation(
     let cli = ghostex_cli_status()?.ghostex_path.ok_or_else(|| {
         "The Ghostex CLI is missing from the selected WSL distribution. Repair its Ghostex runtime before installing agent skills.".to_string()
     })?;
-    let mut invocation = vec![
-        "--distribution".to_string(),
-        distribution,
-        "--exec".to_string(),
-        cli,
-    ];
+    let mut invocation = wsl_exec_args(&distribution)?;
+    invocation.push(cli);
     invocation.extend(args.iter().map(|arg| (*arg).to_string()));
     Ok((PathBuf::from("wsl.exe"), invocation))
 }
@@ -171,6 +167,8 @@ pub(in crate::windows_terminal_backend) fn resolve(
     if preference == WindowsTerminalBackendPreference::PowerShell {
         return Ok(ResolvedWindowsTerminalBackend::PowerShell);
     }
+    // A misset test home stops here with its own message instead of every WSL call failing later.
+    wsl_test_home_environment()?;
     let requested_distribution = configured_wsl_distribution()?;
     let cached = state().lock().ok().and_then(|state| {
         (state.detection_complete && state.requested_distribution == requested_distribution)
@@ -320,16 +318,14 @@ pub(in crate::windows_terminal_backend) fn terminal_invocation(
 ) -> (String, Vec<String>) {
     match resolve(super::current_preference()) {
         Ok(ResolvedWindowsTerminalBackend::Wsl { distribution }) => {
+            let mut args = match wsl_exec_args(&distribution) {
+                Ok(args) => args,
+                Err(message) => return wsl_error_invocation(&message),
+            };
             let mut command = command.unwrap_or_else(|| {
                     "if [ -n \"${SHELL:-}\" ] && [ -x \"$SHELL\" ]; then exec \"$SHELL\" -l; elif [ -x /bin/bash ]; then exec /bin/bash -l; else exec /bin/sh -l; fi".to_string()
                 });
-            let mut args = vec![
-                "--distribution".to_string(),
-                distribution,
-                "--exec".to_string(),
-                "sh".to_string(),
-                "-lc".to_string(),
-            ];
+            args.extend(["sh".to_string(), "-lc".to_string()]);
             if let Some(working_directory) = working_directory {
                 /*
                 Pass the Windows path as an argv value, never shell text.
@@ -351,19 +347,21 @@ pub(in crate::windows_terminal_backend) fn terminal_invocation(
         Ok(ResolvedWindowsTerminalBackend::PowerShell) => {
             super::native::invocation(command, working_directory)
         }
-        Err(message) => (
-            "wsl.exe".to_string(),
-            vec![
-                "--exec".to_string(),
-                "sh".to_string(),
-                "-lc".to_string(),
-                format!(
-                    "printf '%s\\n' {} >&2; exit 1",
-                    posix_single_quote(&message)
-                ),
-            ],
-        ),
+        Err(message) => wsl_error_invocation(&message),
     }
+}
+
+/// A terminal that prints why the WSL terminal could not start, then exits.
+fn wsl_error_invocation(message: &str) -> (String, Vec<String>) {
+    (
+        "wsl.exe".to_string(),
+        vec![
+            "--exec".to_string(),
+            "sh".to_string(),
+            "-lc".to_string(),
+            format!("printf '%s\\n' {} >&2; exit 1", posix_single_quote(message)),
+        ],
+    )
 }
 
 pub(in crate::windows_terminal_backend) fn spawn_zmx_refresh(
@@ -381,15 +379,8 @@ pub(in crate::windows_terminal_backend) fn spawn_zmx_refresh(
         rows,
         columns,
     );
-    hidden_command("wsl.exe")
-        .args([
-            "--distribution",
-            distribution,
-            "--exec",
-            "sh",
-            "-lc",
-            script.as_str(),
-        ])
+    wsl_exec_command(distribution)?
+        .args(["sh", "-lc", script.as_str()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -518,11 +509,8 @@ exec "$@" \
     --extensions-dir "$extensions_dir"
 "#;
     let required_node_major = required_node_major.to_string();
-    let mut command = hidden_command("wsl.exe");
+    let mut command = wsl_exec_command(&distribution)?;
     command.args([
-        "--distribution",
-        distribution.as_str(),
-        "--exec",
         "sh",
         "-lc",
         script,
@@ -766,11 +754,8 @@ exec "$node" "$repo_root/out/node/entry.js" \
     let required_node_major = required_node_major.to_string();
     let line = line.unwrap_or(0).to_string();
     let column = column.unwrap_or(0).to_string();
-    let mut command = hidden_command("wsl.exe");
+    let mut command = wsl_exec_command(&distribution)?;
     command.args([
-        "--distribution",
-        distribution.as_str(),
-        "--exec",
         "sh",
         "-lc",
         script,
