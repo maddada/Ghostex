@@ -76,10 +76,16 @@ pub fn tool_copy_text(pair: &ToolPair<'_>) -> String {
     text
 }
 
-/// [`tool_detail`] for a row the renderer draws open, with the full text its copy button copies.
-pub fn open_tool_detail(pair: &ToolPair<'_>) -> Value {
+/// [`tool_detail`] for a row the renderer draws open, with the full text its copy button copies
+/// and, for a web or file search, its results as rows (`search_results.rs`).
+pub fn open_tool_detail(pair: &ToolPair<'_>, working_directory: Option<&str>) -> Value {
     let mut detail = tool_detail(pair);
     detail["copyText"] = tool_copy_text(pair).into();
+    if let Some(results) =
+        crate::transcript::search_results::search_results(pair, working_directory)
+    {
+        detail["searchResults"] = results;
+    }
     detail
 }
 
