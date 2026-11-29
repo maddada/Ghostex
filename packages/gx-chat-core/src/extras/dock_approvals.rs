@@ -234,12 +234,10 @@ fn open_row(state: &ChatState) -> Option<Value> {
     let mut command = code.trim_end().trim_start_matches('\n').to_string();
     // gxserver's cut of it, moved past the line breaks trimmed from its start.
     let leading = code.chars().count() - code.trim_start_matches('\n').chars().count();
-    let server_cut = crate::extras::relayed_approvals::approval_server_cut(&card).and_then(|cut| {
-        Some(crate::questions::approval_text::ServerCut {
-            at: cut.at.checked_sub(leading)?,
-            ..cut
-        })
-    });
+    let server_cut = crate::questions::approval_text::ServerCut::shifted(
+        &crate::extras::relayed_approvals::approval_server_cut(&card),
+        leading,
+    );
     // Codex's own cut of a command taller than its screen ("[… 57 lines]") is not part of it: it
     // says the rest is only in the terminal.
     let mut codex_cut = String::new();
@@ -256,7 +254,7 @@ fn open_row(state: &ChatState) -> Option<Value> {
         .skip(1)
         .any(|line| codex_approval_heading(line.trim()));
     let command_display = (!command.is_empty()).then(|| {
-        crate::questions::approval_text::inspect_cut(&command, !second_heading, server_cut)
+        crate::questions::approval_text::inspect_cut(&command, !second_heading, &server_cut)
     });
     let path = crate::extras::relayed_approvals::approval_path(&card);
     let path_display =

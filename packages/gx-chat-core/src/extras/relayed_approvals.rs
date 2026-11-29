@@ -232,28 +232,44 @@ pub(crate) fn approval_code_cut(card: &Value) -> String {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         })
-        .or_else(|| crate::questions::approval_text::server_cut_note(approval_server_cut(card)))
+        .or_else(|| crate::questions::approval_text::server_cut_note(&approval_server_cut(card)))
         .unwrap_or_default()
 }
 
-/// Where gxserver cut the code [`body`] gives (a permission panel's command or a hook approval's
-/// summary), so its count line is drawn as a gap.
-pub(crate) fn approval_server_cut(
-    card: &Value,
-) -> Option<crate::questions::approval_text::ServerCut> {
+/// Where gxserver cut or wrote into the code [`body`] gives (a permission panel's command, a
+/// picker panel's `approvalCommand` or a hook approval's summary), so its lines are drawn as gaps.
+pub(crate) fn approval_server_cut(card: &Value) -> Vec<crate::questions::approval_text::ServerCut> {
     use crate::questions::approval_text::ServerCut;
-    match card
-        .get("notice")
+    let notice = card.get("notice").filter(|notice| notice.is_object());
+    match notice
         .and_then(|notice| notice.get("permissionRequest"))
         .filter(|request| request.is_object())
     {
-        Some(request) => ServerCut::of_permission_content(request),
+        Some(request) => ServerCut::of_permission_content(request)
+            .into_iter()
+            .collect(),
         // A hook approval's code is its summary only when no screen notice names the command.
-        None if !card.get("notice").is_some_and(Value::is_object) => card
-            .get("prompt")
-            .filter(|prompt| text(prompt, "kind") == "approval")
-            .and_then(ServerCut::of_summary),
-        None => None,
+        None => match notice {
+            None => card
+                .get("prompt")
+                .filter(|prompt| text(prompt, "kind") == "approval")
+                .and_then(ServerCut::of_summary)
+                .into_iter()
+                .collect(),
+            // A picker card's code is its `approvalCommand`, trimmed ([`body`]).
+            Some(notice)
+                if notice["dialog"]["body"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .is_empty() =>
+            {
+                let command = text(notice, "approvalCommand");
+                let leading = command.chars().count() - command.trim_start().chars().count();
+                ServerCut::shifted(&ServerCut::of_approval_command(notice), leading)
+            }
+            Some(_) => Vec::new(),
+        },
     }
 }
 
@@ -502,7 +518,7 @@ pub fn project(state: &ChatState) -> Value {
                 crate::questions::approval_text::inspect_cut(
                     &code,
                     text(card, "kind") != "connector",
-                    approval_server_cut(card),
+                    &approval_server_cut(card),
                 )
             });
             let code_cut = approval_code_cut(card);

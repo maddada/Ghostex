@@ -135,7 +135,7 @@ pub struct SessionChatQuestionSelection {
 /// The most of an approval's command (or tool input) its card carries. Far above an ordinary
 /// command, so a cut is rare; a longer one keeps its start and its end
 /// (server/src/session_chat_approval_cut.rs). It was 200, start only, until 2026-11-29.
-const APPROVAL_SUMMARY_MAX_CHARS: usize = 4_000;
+pub(crate) const APPROVAL_SUMMARY_MAX_CHARS: usize = 4_000;
 
 /// Upstream `normalizeHookEventName`: camelCase → snake_case, dashes/spaces →
 /// underscores, lowercased.

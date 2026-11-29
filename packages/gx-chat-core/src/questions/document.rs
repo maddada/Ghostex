@@ -132,17 +132,19 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
                 );
                 let reason = reason.as_deref().map(str::trim).unwrap_or_default();
                 // gxserver's cut of a long summary (server/src/session_chat_interactive.rs).
-                let cut = state
+                let cut: Vec<_> = state
                     .session
                     .prompt
                     .as_ref()
-                    .and_then(crate::questions::approval_text::ServerCut::of_summary);
+                    .and_then(crate::questions::approval_text::ServerCut::of_summary)
+                    .into_iter()
+                    .collect();
                 Some(crate::questions::approval_text::ApprovalCardDisplay {
                     command: summary
                         .as_deref()
                         .filter(|s| !s.is_empty())
-                        .map(|s| crate::questions::approval_text::inspect_cut(s, true, cut)),
-                    command_cut: crate::questions::approval_text::server_cut_note(cut),
+                        .map(|s| crate::questions::approval_text::inspect_cut(s, true, &cut)),
+                    command_cut: crate::questions::approval_text::server_cut_note(&cut),
                     detail: (!detail.is_empty())
                         .then(|| crate::questions::approval_text::inspect(&detail, false)),
                     reason: (!reason.is_empty())
@@ -254,16 +256,37 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
         .filter(|line| line.starts_with("$ "))
         .map(str::to_string)
         .collect();
+    // Where gxserver wrote lines of its own into `approvalCommand` (a count of what it left out, a
+    // note that the start is not on the screen), at their places in the `$ ` lines drawn: they
+    // keep no `$ `, and the pass draws them as gxserver's gaps, never as typed command lines.
+    let mut command_cuts = Vec::new();
     if commands.is_empty() {
-        commands = raw
+        let raw_command = raw
             .get("approvalCommand")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(|line| format!("$ {line}"))
-            .collect();
+            .unwrap_or_default();
+        let sent_cuts = crate::questions::approval_text::ServerCut::of_approval_command(raw);
+        let mut line_start = 0usize;
+        let mut drawn = 0usize;
+        for line in raw_command.split('\n') {
+            let at = line_start;
+            line_start += line.chars().count() + 1;
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let cut = sent_cuts.iter().find(|cut| cut.at == at && line == trimmed);
+            let shown = match cut {
+                Some(cut) => {
+                    command_cuts
+                        .push(crate::questions::approval_text::ServerCut { at: drawn, ..*cut });
+                    trimmed.to_string()
+                }
+                None => format!("$ {trimmed}"),
+            };
+            drawn += shown.chars().count() + 1;
+            commands.push(shown);
+        }
     }
     object.remove("approvalCommand");
     // The open terminal output shows only what is above the prompt the card draws (notice_tail.rs);
@@ -305,7 +328,7 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
         object.remove("collapsedDetailDisplay");
     } else {
         let joined = commands.join("\n");
-        let display = crate::questions::approval_text::inspect(&joined, true);
+        let display = crate::questions::approval_text::inspect_cut(&joined, true, &command_cuts);
         object.insert("collapsedDetail".to_string(), json!(display.preview_text));
         object.insert("collapsedDetailDisplay".to_string(), json!(display));
         // CDXC:SessionChat 2026-11-29 WHY: A card without choices never folds, so the command drawn only on a folded card never showed: a Hermes approval answers with buttons and named no command on the desktop, the web or the phone. Such a card draws the command block open, and gxserver also puts the command in the detail for phones whose chat core predates this, so the detail that repeats the command is dropped here (the command shows once).

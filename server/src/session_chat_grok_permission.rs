@@ -92,17 +92,12 @@ fn read_card(text: &str) -> Option<GrokPermissionCard> {
     let title = (0..first_row)
         .rev()
         .find(|&index| inner(&window[index]).starts_with('\u{203a}'))?;
-    // A request longer than the card carries keeps its first and its last lines
-    // (session_chat_approval_cut.rs): the end of a command is part of what is asked.
-    let request = crate::session_chat_approval_cut::head_and_tail_lines(
-        window[title + 1..first_row]
-            .iter()
-            .map(|line| inner(line))
-            .filter(|line| !line.contains("narrow scope"))
-            .map(str::to_string)
-            .collect(),
-        REQUEST_MAX_LINES,
-    );
+    let request = window[title + 1..first_row]
+        .iter()
+        .map(|line| inner(line))
+        .filter(|line| !line.contains("narrow scope"))
+        .map(str::to_string)
+        .collect();
     Some(GrokPermissionCard {
         title: inner(&window[title])
             .trim_start_matches('\u{203a}')
@@ -160,19 +155,23 @@ pub fn detect_grok_permission_picker(text: &str) -> Option<SessionChatTerminalPi
     })
 }
 
-/// The shell command the card asks to run (its `│ ` lines), for the folded card.
-pub fn grok_permission_command(text: &str) -> Option<String> {
+/// The shell command the card asks to run (its `│ ` lines), for the folded card. A command
+/// longer than the card carries keeps its first and its last lines (session_chat_approval_cut.rs):
+/// the end of a command is part of what is asked.
+pub(crate) fn grok_permission_command(
+    text: &str,
+) -> Option<crate::session_chat_approval_cut::ApprovalCommandText> {
     let lines: Vec<String> = read_card(text)?
         .request
         .iter()
-        // The command's own lines, and the line that counts the ones a long command leaves out
-        // (session_chat_approval_cut.rs).
-        .filter_map(|line| {
-            line.strip_prefix('\u{2502}')
-                .or_else(|| line.starts_with('\u{2026}').then_some(line.as_str()))
-        })
+        .filter_map(|line| line.strip_prefix('\u{2502}'))
         .map(|line| line.trim().to_string())
         .filter(|line| !line.is_empty())
         .collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    crate::session_chat_approval_cut::approval_command_from_lines(
+        &[],
+        &lines,
+        REQUEST_MAX_LINES,
+        DETAIL_MAX_CHARS,
+    )
 }

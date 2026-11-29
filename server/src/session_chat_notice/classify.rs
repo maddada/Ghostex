@@ -647,7 +647,7 @@ pub fn classify_session_chat_terminal_notice(
                 screen_text,
             )
         {
-            return Some(notice_from_picker(&screen, picker).with_approval_command(command));
+            return Some(notice_from_picker(&screen, picker).with_approval_command_text(command));
         }
     }
     if agent == SessionChatOptionAgent::Copilot {
@@ -656,7 +656,7 @@ pub fn classify_session_chat_terminal_notice(
                 screen_text,
             )
         {
-            return Some(notice_from_picker(&screen, picker).with_approval_command(command));
+            return Some(notice_from_picker(&screen, picker).with_approval_command_text(command));
         }
     }
     if agent == SessionChatOptionAgent::Codex {
@@ -783,9 +783,11 @@ pub fn classify_session_chat_terminal_notice(
         if let Some(picker) =
             crate::session_chat_grok_permission::detect_grok_permission_picker(screen_text)
         {
-            return Some(notice_from_picker(&screen, picker).with_approval_command(
-                crate::session_chat_grok_permission::grok_permission_command(screen_text),
-            ));
+            return Some(
+                notice_from_picker(&screen, picker).with_approval_command_text(
+                    crate::session_chat_grok_permission::grok_permission_command(screen_text),
+                ),
+            );
         }
         if let Some(blocking) =
             crate::session_chat_grok_blocking::detect_grok_blocking_screen(screen_text)

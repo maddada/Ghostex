@@ -78,7 +78,10 @@ pub fn detect_copilot_permission_picker(text: &str) -> Option<SessionChatTermina
 /// file's name and diff), for the card's `approvalCommand`.
 pub fn detect_copilot_permission_picker_with_command(
     text: &str,
-) -> Option<(SessionChatTerminalPicker, Option<String>)> {
+) -> Option<(
+    SessionChatTerminalPicker,
+    Option<crate::session_chat_approval_cut::ApprovalCommandText>,
+)> {
     let mut window: Vec<String> = text
         .lines()
         .rev()
@@ -138,21 +141,19 @@ pub fn detect_copilot_permission_picker_with_command(
     let request_start = (top + 1..first_row - 1)
         .find(|&index| is_rule(&window[index]))
         .map_or(first_row - 1, |index| index + 1);
+    let lines: Vec<String> = window[request_start..first_row - 1]
+        .iter()
+        .map(|line| inner(line))
+        .filter(|line| !line.is_empty() && !line.chars().all(|ch| "╭╮╰╯─".contains(ch)))
+        .map(str::to_string)
+        .collect();
     // A request longer than the card carries keeps its first and its last lines
     // (session_chat_approval_cut.rs): the end of a command is part of what is asked.
-    let lines = crate::session_chat_approval_cut::head_and_tail_lines(
-        window[request_start..first_row - 1]
-            .iter()
-            .map(|line| inner(line))
-            .filter(|line| !line.is_empty() && !line.chars().all(|ch| "╭╮╰╯─".contains(ch)))
-            .map(str::to_string)
-            .collect(),
+    let command = crate::session_chat_approval_cut::approval_command_from_lines(
+        &[],
+        &lines,
         REQUEST_MAX_LINES,
-    );
-    let command = crate::session_chat_approval_cut::head_and_tail_chars(
-        &lines.join("\n"),
         DETAIL_MAX_CHARS,
-        "\n",
     );
     let request = lines.join(" ");
     let detail = [title.unwrap_or_default(), request, heading]
@@ -169,7 +170,7 @@ pub fn detect_copilot_permission_picker_with_command(
             rows,
             selected_index,
         },
-        (!command.is_empty()).then_some(command),
+        command,
     ))
 }
 

@@ -96,9 +96,9 @@ pub fn presentation(request: &Value, notice_title: &str) -> Option<Value> {
     // gxserver's count line inside a cut command is a gap here; `codeCut` under the code says
     // the count, once.
     let server_cut = crate::questions::approval_text::ServerCut::of_permission_content(request);
-    let code_display = content
-        .as_deref()
-        .map(|content| crate::questions::approval_text::inspect_cut(content, true, server_cut));
+    let code_display = content.as_deref().map(|content| {
+        crate::questions::approval_text::inspect_cut(content, true, server_cut.as_slice())
+    });
     let path_display = path
         .as_deref()
         .map(|path| crate::questions::approval_text::inspect(path, false));

@@ -963,8 +963,15 @@ pub(super) fn decide_prompt(
         let body = |index: usize| answer_body(&notice, index);
         // Trusting the project folder lets the agent start; it is not a step out of read-only.
         let reads = !trust && reads_only(&tool, &text);
-        return match after_users_minute(verdict(config, class, read_only && !trust, reads), waited)
-        {
+        let judged = match verdict(config, class, read_only && !trust, reads) {
+            Verdict::Wait => Verdict::Wait,
+            // CDXC:Autopilot 2026-11-29 WHY: A command read off a Copilot, Antigravity or Grok panel, or a Claude panel no hook named, reached Autopilot cut like the card (12 lines and 1,600 characters, 8 lines for Grok, 80 lines for Claude), started below a line output could plant, or with its start above the screen, so what it judged was not all that runs. Such an approval always waits for the user, at every level, as a hook approval whose summary was cut does.
+            _ if !trust && notice.approval_text_was_cut() => Verdict::Leave(
+                "Its command can't be read whole off the screen, so it waits for you.".to_string(),
+            ),
+            judged => judged,
+        };
+        return match after_users_minute(judged, waited) {
             Verdict::Wait => wait(),
             Verdict::Hold(after_ms) => hold(after_ms),
             Verdict::Approve => match yes {

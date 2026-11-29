@@ -718,7 +718,7 @@ pub(crate) fn enrich_notice(
     if !command.is_empty() {
         card.detail = Some(command.clone());
     }
-    card.approval_command = (!command.is_empty()).then_some(command);
+    card = card.with_approval_command((!command.is_empty()).then_some(command));
     card = card.with_actions(actions);
     *notice = Some(card);
 }
