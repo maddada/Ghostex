@@ -112,6 +112,15 @@ fn log_incoming_instructions(wanted: &[(String, Option<Value>, String)]) {
     }
 }
 
+/// "No choice" on the Claude and Codex sign-ins (`{}`, the default), which never replaces a saved
+/// choice: a file reset to its defaults or an older copy says it, and as an edit it would turn
+/// reading back on for every computer (CDXC:AgentDataAccess 2026-11-29 in
+/// server/src/agent_data_access.rs).
+fn drops_sign_ins_choice(key: &str, value: &Value) -> bool {
+    setting_of_sync_key(key) == Some(crate::agent_data_access::SIGN_INS_SETTING)
+        && value.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
 impl Engine<'_> {
     /// What this computer has for category `prefix`, by synced key, and the keys still at their
     /// default (a fresh computer's defaults never seed).
@@ -263,7 +272,9 @@ impl Engine<'_> {
         );
     }
 
-    /// Takes what changed in each value category since the last sync into the entries.
+    /// Takes what changed in each value category since the last sync into the entries. "No choice"
+    /// on the sign-ins is never taken as an edit ([`drops_sign_ins_choice`]); the import then
+    /// hands the saved choice back to this computer.
     pub(super) fn export_values(&mut self) -> Result<(), DomainStateError> {
         self.key_playbooks_by_folder()?;
         for prefix in value_categories() {
@@ -287,7 +298,9 @@ impl Engine<'_> {
                 Some(baseline) => {
                     for (key, value) in &current {
                         if baseline.contains_key(key) || setting_of_sync_key(key).is_none() {
-                            if baseline.get(key) != Some(value) {
+                            if baseline.get(key) != Some(value)
+                                && !drops_sign_ins_choice(key, value)
+                            {
                                 self.edit(key, Some(value.clone()));
                             }
                             continue;

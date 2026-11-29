@@ -215,9 +215,13 @@ pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<
     let before = state.clone();
     for key in HELD_KEYS {
         // Only the shapes the app saves: nothing malformed is held, so nothing reads as "no choice".
+        // and "no choice" never replaces a choice.
         let Some(value) = patch
             .get(key)
             .filter(|value| ghostex_gx_core::settings_patch_value_allowed(key, value))
+            .filter(|value| {
+                !(key == SIGN_INS_SETTING && value.as_object().is_some_and(Map::is_empty))
+            })
         else {
             continue;
         };

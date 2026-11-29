@@ -912,17 +912,33 @@ pub(crate) async fn save_settings_patch(
     // The sign-ins choice and the outside-chats switch only in the shapes the app saves, also
     // when gxserver saves or holds them itself, so a malformed one never reads as "no choice"
     // (gx-core `settings_patch_value_allowed`, CDXC:AgentDataAccess 2026-11-29).
+    // "No choice" (`{}`) is never saved over the sign-ins either: no client sends it, and it
+    // would turn reading back on everywhere.
     if let Some(patch) = settings_patch.as_ref() {
-        if crate::held_settings::HELD_KEYS.iter().any(|key| {
-            patch
-                .get(*key)
-                .is_some_and(|value| !ghostex_gx_core::settings_patch_value_allowed(key, value))
-        }) {
-            return Err(SettingsSaveError {
-                status: StatusCode::BAD_REQUEST,
-                code: "invalidSettingsPatch".to_string(),
-                message: "Choose Allow or Don't allow.".to_string(),
-            });
+        let refused = |key: &str| {
+            patch.get(key).is_some_and(|value| {
+                !ghostex_gx_core::settings_patch_value_allowed(key, value)
+                    || (key == crate::agent_data_access::SIGN_INS_SETTING
+                        && value.as_object().is_some_and(Map::is_empty))
+            })
+        };
+        for (key, message) in [
+            (
+                crate::agent_data_access::SIGN_INS_SETTING,
+                "Choose Allow or Don't allow.",
+            ),
+            (
+                crate::agent_data_access::OUTSIDE_CHATS_SETTING,
+                "Turn Read chats from outside Ghostex on or off.",
+            ),
+        ] {
+            if refused(key) {
+                return Err(SettingsSaveError {
+                    status: StatusCode::BAD_REQUEST,
+                    code: "invalidSettingsPatch".to_string(),
+                    message: message.to_string(),
+                });
+            }
         }
     }
     let result = match state

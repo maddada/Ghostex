@@ -3798,7 +3798,8 @@ Ghostex** (on by default) lets Search by Prompt, Import Sessions (Quick Access >
 Sessions > External), session search and the Last 30 days chart also use the
 chats you had outside Ghostex. Turned off, they use only chats started in
 Ghostex, and chats imported earlier are hidden. Both reach your other computers
-on this version, even with Settings > Sync off. Settings: `agentSignIns`,
+on this version, even with Settings > Sync off, and both keep your choice when you reset all
+settings to defaults. Settings: `agentSignIns`,
 `readChatsOutsideGhostex` (only you can change them, not an agent).
 
 Settings > Accounts saves Claude and Codex logins, and shows the usage of
@@ -9203,7 +9204,8 @@ with `ghostex settings open --tab experience`.
 ## Appearance and app
 
 Reset all settings to defaults (Settings > About) puts every setting and the app
-icon back to their defaults. It asks first, in a "Reset all settings?" dialog
+icon back to their defaults, except the remote machines you added, the usage analytics
+switch and What Ghostex reads (Settings > Accounts). It asks first, in a "Reset all settings?" dialog
 that needs a second click (from 11.6.0; before, one click reset everything with no
 way back). While a Settings confirmation such as this one, Full permissions? or
 Install Hex? is open, the keys you type stay in it instead of going into the
