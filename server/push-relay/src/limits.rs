@@ -208,7 +208,9 @@ impl<K: Eq + Hash + Clone> Limiter<K> {
         });
         let elapsed = now.saturating_duration_since(bucket.at).as_secs_f64();
         bucket.tokens = (bucket.tokens + elapsed * rate.per_minute / 60.0).min(rate.burst);
-        bucket.at = now;
+        // A caller's `now` can be older than the last one counted (read before another caller took the lock): it
+        // refills nothing, and moving the bucket back to it would refill the same time twice.
+        bucket.at = bucket.at.max(now);
         if bucket.tokens >= 1.0 {
             bucket.tokens -= 1.0;
             Ok(())
