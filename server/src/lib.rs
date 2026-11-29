@@ -116,6 +116,7 @@ pub mod remote_access;
 pub mod repository_clone;
 pub mod resume_lookup;
 pub mod runtime;
+pub(crate) mod sealed_copy;
 pub(crate) mod secret_providers;
 pub(crate) mod secret_requests;
 pub mod security;

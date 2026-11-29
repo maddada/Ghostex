@@ -11,12 +11,14 @@ mod copilot;
 mod cursor;
 mod http;
 mod retire;
+mod sealed;
 mod signin;
 mod store;
 
 pub(crate) use antigravity::run_status_line_hook as run_antigravity_status_line_hook;
 pub(crate) use antigravity::STATUS_LINE_COMMAND as ANTIGRAVITY_STATUS_LINE_COMMAND;
 pub(crate) use retire::retire_usage_accounts;
+pub(crate) use sealed::sync_sealed_usage_accounts_at_startup;
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};

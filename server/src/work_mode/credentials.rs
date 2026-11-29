@@ -3,10 +3,11 @@
 //! overrides both), and crate::team_sync's connections.
 //!
 //! CDXC:WorkMode 2026-10-09 WHY:
-//! gxserver has no OS credential store it can use on every platform (its own auth token is a
-//! private file too), so the keys live in one private file next to that token: the auth folder is
-//! 0700 and the file 0600 on macOS and Linux. They are never written to the settings file, never
-//! published, and never returned by any endpoint.
+//! The keys live in one private file next to gxserver's auth token: the auth folder is 0700 and
+//! the file 0600 on macOS and Linux. They are never written to the settings file, never published,
+//! and never returned by any endpoint. Every write also remakes a sealed copy of the Linear keys
+//! and Jira sign-ins beside it (credentials_sealed.rs); this file stays what reads use until a
+//! later release moves them into the vault for good (CDXC:Security 2026-11-29 in crate::sealed_copy).
 //!
 //! CDXC:WorkMode 2026-10-09 DECISION:
 //! User: the Linear key is set once and shared by the projects, and a single project can override
@@ -32,7 +33,7 @@ const RETIRED_SOURCE_CREDENTIALS_KEY: &str = "workspaceSourceCredentials";
 /// `teamSync.<workspaceId>`: crate::team_sync's connections.
 pub(crate) const TEAM_CONNECTIONS_KEY: &str = "teamSync";
 
-fn credentials_path(paths: &GxserverPaths) -> PathBuf {
+pub(super) fn credentials_path(paths: &GxserverPaths) -> PathBuf {
     paths.auth_dir.join(CREDENTIALS_FILE_NAME)
 }
 
@@ -66,7 +67,7 @@ pub(crate) fn read_credentials_strictly(
     let file = match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(file)) => file,
         Ok(_) => return Err(unreadable("it isn't a JSON object".to_string())),
-        Err(error) => return Err(unreadable(error.to_string())),
+        Err(error) => return Err(unreadable(crate::sealed_copy::parse_error_position(&error))),
     };
     match misshapen_container(&file) {
         Some(problem) => Err(unreadable(problem)),
@@ -107,7 +108,7 @@ pub(crate) fn mutate_credentials<T>(
 }
 
 /// The one lock every writer of the file holds across read, change, write and rename.
-fn credentials_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn credentials_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -131,10 +132,14 @@ fn write_credentials(
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
-        file.write_all(Value::Object(credentials).to_string().as_bytes())?;
+        file.write_all(Value::Object(credentials.clone()).to_string().as_bytes())?;
         file.sync_all()?;
     }
-    fs::rename(&temp, &path)
+    fs::rename(&temp, &path)?;
+    // The plain file is saved; a sealed copy that can't be made now is remade on the next write or
+    // start, so its failure never fails the save.
+    let _ = super::credentials_sealed::sync(paths, &credentials);
+    Ok(())
 }
 
 fn non_empty(value: Option<&Value>) -> Option<String> {
