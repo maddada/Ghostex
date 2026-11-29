@@ -16,8 +16,7 @@
 //! `theme-custom-picker` (the same, with the dark "+" square's Pick Color dialog open),
 //! `theme-glass-picture`, `theme-glass-live`, `theme-glass-live-dark-only`,
 //! `theme-glass-live-video`, `theme-glass-opaque` and `theme-glass-blocked`. `theme-presets` opens
-//! Themes at its Themes group (the presets), and `theme-presets-<preset id>` (`theme-presets-kg-wave`) with that
-//! preset picked, which the row scrolls into view. `theme-colours` opens it at Colours, `theme-at-<section>` at that section
+//! Themes at its Themes group (the themes row). `theme-colours` opens it at Colours, `theme-at-<section>` at that section
 //! (`transparency`, `chatTerminal`).
 //! `theme-yours` opens Themes with four saved themes (Your themes) and Your image behind the window
 //! (`GHOSTEX_NATIVE_MODAL_DEMO_YOUR_IMAGE=<file>` is the picture), `theme-yours-live` with Live picked
@@ -120,20 +119,12 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             settings.insert("themeWorkAreaContrast".into(), json!(0));
         }
         state if state.starts_with("theme-yours") => your_themes_settings(state, settings),
-        state if state.starts_with("theme-presets-") => {
-            let id = &state["theme-presets-".len()..];
-            if let Some((_, patch)) =
-                super::super::settings_modal::tabs::theme::presets::theme_preset_choice(id, false)
-            {
-                settings.extend(patch);
-            }
-        }
         _ => {}
     }
 }
 
 /// `theme-yours*`: a custom teal look with Your image behind the window (or Live), and four saved
-/// themes: that look, two presets with their artwork and one with Live.
+/// themes: that look, two art looks with their artwork and one with Live.
 fn your_themes_settings(state: &str, settings: &mut Map<String, Value>) {
     let picture = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_YOUR_IMAGE");
     let picture = if picture.is_empty() {
@@ -162,11 +153,13 @@ fn your_themes_settings(state: &str, settings: &mut Map<String, Value>) {
     settings.extend(current.clone());
     settings.insert("windowArtImage".into(), json!(picture));
     settings.insert("windowArtImageLight".into(), json!(picture));
-    let preset = |id: &str, art: Value, extra: &[(&str, Value)]| {
-        let mut look =
-            super::super::settings_modal::tabs::theme::presets::theme_preset_choice(id, false)
-                .map(|(_, patch)| patch)
-                .unwrap_or_default();
+    let saved = |tint: &str, art: Value, extra: &[(&str, Value)]| {
+        let mut look = Map::new();
+        look.insert("darkThemePreset".into(), json!("custom"));
+        look.insert(
+            "customSidebarTitlebarBackgroundTintColor".into(),
+            json!(tint),
+        );
         look.insert("windowArt".into(), art.clone());
         look.insert("windowArtLight".into(), art);
         for (key, value) in extra {
@@ -186,19 +179,19 @@ fn your_themes_settings(state: &str, settings: &mut Map<String, Value>) {
         ("theme-1", "Coast", coast),
         (
             "theme-2",
-            "Dracula night",
-            preset("dracula", json!("dracula"), &[]),
+            "Glasshouse night",
+            saved("#141d18", json!("glasshouse"), &[]),
         ),
         (
             "theme-3",
-            "Kanagawa wave",
-            preset("kg-wave", json!("kg-wave"), &[]),
+            "Deep current",
+            saved("#111d1f", json!("deep-current"), &[]),
         ),
         (
             "theme-4",
-            "Nord aurora",
-            preset(
-                "nord",
+            "Inkstone aurora",
+            saved(
+                "#46506a",
                 json!("none"),
                 &[
                     ("windowGlass", json!("frosted")),

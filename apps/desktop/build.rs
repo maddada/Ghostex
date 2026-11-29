@@ -596,7 +596,82 @@ fn image_alpha_bounds(image: &image::RgbaImage) -> (u32, u32, u32, u32) {
     (left, top, right - left + 1, bottom - top + 1)
 }
 
-fn build_windows_app_resource(manifest_dir: &Path) {
+struct WindowsResourceSpec<'a> {
+    stem: &'a str,
+    file_description: &'a str,
+    internal_name: &'a str,
+    original_filename: &'a str,
+    bins: &'a [&'a str],
+}
+
+fn compile_windows_resource(
+    out_dir: &Path,
+    resource_compiler: &cc::Tool,
+    icon_resource_path: &str,
+    package_version: &str,
+    numeric_version: [u16; 4],
+    spec: &WindowsResourceSpec<'_>,
+) {
+    let [version_major, version_minor, version_patch, version_build] = numeric_version;
+    let resource_script_path = out_dir.join(format!("{}.rc", spec.stem));
+    let resource_path = out_dir.join(format!("{}.res", spec.stem));
+    let resource_script = format!(
+        "1 ICON \"{icon_resource_path}\"\n\
+         1 VERSIONINFO\n\
+         FILEVERSION {version_major},{version_minor},{version_patch},{version_build}\n\
+         PRODUCTVERSION {version_major},{version_minor},{version_patch},{version_build}\n\
+         FILEOS 0x40004\n\
+         FILETYPE 0x1\n\
+         BEGIN\n\
+           BLOCK \"StringFileInfo\"\n\
+           BEGIN\n\
+             BLOCK \"040904B0\"\n\
+             BEGIN\n\
+               VALUE \"CompanyName\", \"Ghostex\\0\"\n\
+               VALUE \"FileDescription\", \"{file_description}\\0\"\n\
+               VALUE \"FileVersion\", \"{package_version}\\0\"\n\
+               VALUE \"InternalName\", \"{internal_name}\\0\"\n\
+               VALUE \"LegalCopyright\", \"Copyright (c) Ghostex\\0\"\n\
+               VALUE \"OriginalFilename\", \"{original_filename}\\0\"\n\
+               VALUE \"ProductName\", \"Ghostex\\0\"\n\
+               VALUE \"ProductVersion\", \"{package_version}\\0\"\n\
+             END\n\
+           END\n\
+           BLOCK \"VarFileInfo\"\n\
+           BEGIN\n\
+             VALUE \"Translation\", 0x0409, 1200\n\
+           END\n\
+         END\n",
+        file_description = spec.file_description,
+        internal_name = spec.internal_name,
+        original_filename = spec.original_filename,
+    );
+    fs::write(&resource_script_path, resource_script).unwrap_or_else(|error| {
+        panic!(
+            "failed to write Windows resource script {}: {error}",
+            resource_script_path.display()
+        )
+    });
+
+    let status = resource_compiler
+        .to_command()
+        .arg("/nologo")
+        .arg("/fo")
+        .arg(&resource_path)
+        .arg(&resource_script_path)
+        .status()
+        .unwrap_or_else(|error| panic!("failed to run rc.exe for {}: {error}", spec.stem));
+    assert!(
+        status.success(),
+        "rc.exe failed for {} with {status}",
+        spec.stem
+    );
+    for bin in spec.bins {
+        println!("cargo:rustc-link-arg-bin={bin}={}", resource_path.display());
+    }
+}
+
+fn build_windows_app_resource(manifest_dir: &Path, package_version: &str) {
     /*
     CDXC:Icons 2026-07-25:
     gpui_windows loads the application icon from Win32 resource id 1 before it
@@ -604,14 +679,13 @@ fn build_windows_app_resource(manifest_dir: &Path) {
     artwork, removing the macOS icon-mask safe area before resizing. Windows
     supplies its own taskbar/icon inset; retaining both platform insets makes
     the mark visibly undersized. Compile the ICO as exact resource id 1 and
-    link it only into the main executable so Explorer, Alt-Tab, the taskbar,
-    and the GPUI HWND all receive crisp native sizes.
+    link it with VERSIONINFO into the main executables, the Windows installer
+    launcher, and the CEF helper so Explorer, Alt-Tab, the taskbar, Task
+    Manager, and security scanners all see Ghostex's identity and crisp icons.
     */
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let target = env::var("TARGET").expect("TARGET");
     let icon_path = out_dir.join("Ghostex.ico");
-    let resource_script_path = out_dir.join("Ghostex.rc");
-    let resource_path = out_dir.join("Ghostex.res");
 
     let source_path = manifest_dir.join(WINDOWS_APP_ICON_SOURCE);
     println!("cargo:rerun-if-changed={}", source_path.display());
@@ -677,11 +751,10 @@ fn build_windows_app_resource(manifest_dir: &Path) {
     fs::write(&icon_path, icon_bytes)
         .unwrap_or_else(|error| panic!("failed to write {}: {error}", icon_path.display()));
 
-    let package_version = marketing_version().0;
     let mut numeric_version = [0_u16; 4];
     for (index, component) in package_version
         .split_once('-')
-        .map_or(package_version.as_str(), |(version, _)| version)
+        .map_or(package_version, |(version, _)| version)
         .split('.')
         .take(4)
         .enumerate()
@@ -690,62 +763,52 @@ fn build_windows_app_resource(manifest_dir: &Path) {
             panic!("invalid numeric Cargo package version component {component}: {error}")
         });
     }
-    let [version_major, version_minor, version_patch, version_build] = numeric_version;
     let icon_resource_path = icon_path.to_string_lossy().replace('\\', "/");
-    let resource_script = format!(
-        "1 ICON \"{icon_resource_path}\"\n\
-         1 VERSIONINFO\n\
-         FILEVERSION {version_major},{version_minor},{version_patch},{version_build}\n\
-         PRODUCTVERSION {version_major},{version_minor},{version_patch},{version_build}\n\
-         FILEOS 0x40004\n\
-         FILETYPE 0x1\n\
-         BEGIN\n\
-           BLOCK \"StringFileInfo\"\n\
-           BEGIN\n\
-             BLOCK \"040904B0\"\n\
-             BEGIN\n\
-               VALUE \"CompanyName\", \"Ghostex\\0\"\n\
-               VALUE \"FileDescription\", \"Ghostex\\0\"\n\
-               VALUE \"FileVersion\", \"{package_version}\\0\"\n\
-               VALUE \"InternalName\", \"Ghostex\\0\"\n\
-               VALUE \"LegalCopyright\", \"Copyright (c) Ghostex\\0\"\n\
-               VALUE \"OriginalFilename\", \"Ghostex.exe\\0\"\n\
-               VALUE \"ProductName\", \"Ghostex\\0\"\n\
-               VALUE \"ProductVersion\", \"{package_version}\\0\"\n\
-             END\n\
-           END\n\
-           BLOCK \"VarFileInfo\"\n\
-           BEGIN\n\
-             VALUE \"Translation\", 0x0409, 1200\n\
-           END\n\
-         END\n"
-    );
-    fs::write(&resource_script_path, resource_script).unwrap_or_else(|error| {
-        panic!(
-            "failed to write Windows resource script {}: {error}",
-            resource_script_path.display()
-        )
-    });
-
     let resource_compiler = cc::windows_registry::find_tool(&target, "rc.exe")
         .unwrap_or_else(|| panic!("could not find rc.exe for target {target}"));
-    let status = resource_compiler
-        .to_command()
-        .arg("/nologo")
-        .arg("/fo")
-        .arg(&resource_path)
-        .arg(&resource_script_path)
-        .status()
-        .expect("failed to run rc.exe for the Ghostex Windows app icon");
-    assert!(status.success(), "rc.exe failed with {status}");
-    println!(
-        "cargo:rustc-link-arg-bin=ghostex-gpui={}",
-        resource_path.display()
-    );
-    println!(
-        "cargo:rustc-link-arg-bin=ghostex-gpui-cef-bootstrap={}",
-        resource_path.display()
-    );
+
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let installer_arch = match target_arch.as_str() {
+        "aarch64" => "arm64",
+        "x86_64" | "" => "x64",
+        other => other,
+    };
+    let installer_original_filename =
+        format!("ghostex-{package_version}-windows-{installer_arch}.exe");
+
+    let specs = [
+        WindowsResourceSpec {
+            stem: "Ghostex",
+            file_description: "Ghostex",
+            internal_name: "Ghostex",
+            original_filename: "Ghostex.exe",
+            bins: &["ghostex-gpui", "ghostex-gpui-cef-bootstrap"],
+        },
+        WindowsResourceSpec {
+            stem: "GhostexSetup",
+            file_description: "Ghostex Setup",
+            internal_name: "Ghostex Setup",
+            original_filename: &installer_original_filename,
+            bins: &["ghostex-windows-installer"],
+        },
+        WindowsResourceSpec {
+            stem: "GhostexCefHelper",
+            file_description: "Ghostex Web Helper",
+            internal_name: "ghostex-gpui-cef-helper",
+            original_filename: "ghostex-gpui-cef-helper.exe",
+            bins: &["ghostex-gpui-cef-helper"],
+        },
+    ];
+    for spec in &specs {
+        compile_windows_resource(
+            &out_dir,
+            &resource_compiler,
+            &icon_resource_path,
+            package_version,
+            numeric_version,
+            spec,
+        );
+    }
 }
 
 /// The version the app reports, and whether the release tooling stamped it.
@@ -908,7 +971,7 @@ fn main() {
             PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
         let libghostty_vt = cached_libghostty_vt(&manifest_dir, "lib/ghostty-vt-static.lib");
         generate_embedded_ghostty_themes(&libghostty_vt.themes_dir);
-        build_windows_app_resource(&manifest_dir);
+        build_windows_app_resource(&manifest_dir, &version);
         println!("cargo:rustc-link-arg={}", libghostty_vt.archive.display());
         let windows_manifest = manifest_dir
             .join("native")
@@ -919,6 +982,16 @@ fn main() {
         println!(
             "cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFESTINPUT:{}",
             windows_manifest.display()
+        );
+        let installer_manifest = manifest_dir
+            .join("native")
+            .join("windows")
+            .join("installer.exe.manifest");
+        println!("cargo:rerun-if-changed={}", installer_manifest.display());
+        println!("cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFESTINPUT:{}",
+            installer_manifest.display()
         );
         /*
         CDXC:CefRuntime 2026-09-28 WHY:
