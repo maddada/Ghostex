@@ -142,6 +142,9 @@ pub struct SessionState {
     pub secret_requests: Option<Value>,
     /// The session's Needs you to-dos (`extras::needs_you`); unchanged on omission.
     pub needs_you: Option<Value>,
+    /// The branch this chat last ran on and the folder's now, while they differ
+    /// (`extras::composer_cards`); unchanged on omission.
+    pub branch_change: Option<Value>,
     /// The session's own work items (`extras::work_source`); unchanged on omission. Stamped, so
     /// the kept parts built from it check it in one compare.
     pub session_work: crate::state::Stamped<Option<Value>>,
@@ -270,6 +273,7 @@ impl Default for SessionState {
             side_chat_of: None,
             secret_requests: None,
             needs_you: None,
+            branch_change: None,
             session_work: Default::default(),
             relayed_answers: None,
             autopilot: None,

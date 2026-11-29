@@ -73,6 +73,9 @@ pub enum ReferenceKind {
     PageRef,
     /// Words quoted from a message, `[first words](ghostex-quote:…)` (`quote_pills.rs`).
     Quote,
+    /// Text added from a terminal, `[Terminal, 18 lines](ghostex-terminal:…)`
+    /// (`terminal_snippets.rs`).
+    Terminal,
 }
 
 impl ReferenceKind {
@@ -94,6 +97,7 @@ impl ReferenceKind {
             Self::QuestionRef => "questionRef",
             Self::PageRef => "pageRef",
             Self::Quote => "quote",
+            Self::Terminal => "terminal",
         }
     }
 }
@@ -332,6 +336,7 @@ pub fn reference_path_label(label: &str, path: &str, kind: ReferenceKind) -> Opt
             | ReferenceKind::SideChat
             | ReferenceKind::Comment
             | ReferenceKind::Quote
+            | ReferenceKind::Terminal
             | ReferenceKind::Session
     ) {
         return None;
@@ -374,7 +379,10 @@ pub fn reference_path_label(label: &str, path: &str, kind: ReferenceKind) -> Opt
 ///
 /// A path label past the cap drops its parent folder, then its start, so the file name stays.
 pub fn reference_display_label(label: &str, path: &str, kind: ReferenceKind) -> String {
-    if kind == ReferenceKind::Skill || kind == ReferenceKind::Comment {
+    if kind == ReferenceKind::Skill
+        || kind == ReferenceKind::Comment
+        || kind == ReferenceKind::Terminal
+    {
         return label.to_string();
     }
     // CDXC:SessionChat 2026-11-02 DECISION: User: a session mentioned in the chat box shows its full name, as the sent message's pill does ("Restoring lost Main Coordinator thread", not "Restoring lost Ma…"). Only the chat box's own width may wrap it, never the 18-character cap other pills keep.
@@ -496,6 +504,9 @@ pub fn reference_kind(label: &str, path: &str) -> ReferenceKind {
     // U+0085, and Rust's `str::trim` does the exact opposite.
     if crate::composer::review_comments::is_review_comment_href(path) {
         return ReferenceKind::Comment;
+    }
+    if crate::composer::terminal_snippets::is_terminal_snippet_href(path) {
+        return ReferenceKind::Terminal;
     }
     if crate::composer::quote_pills::is_quote_href(path) {
         return ReferenceKind::Quote;
@@ -866,7 +877,8 @@ pub fn composer_references(text: &str) -> Vec<ComposerReference> {
         if destination.path.starts_with('#')
             || (has_uri_scheme(bare)
                 && !is_openable_scheme(bare)
-                && !crate::composer::review_comments::is_review_comment_href(bare))
+                && !crate::composer::review_comments::is_review_comment_href(bare)
+                && !crate::composer::terminal_snippets::is_terminal_snippet_href(bare))
         {
             continue;
         }

@@ -504,7 +504,7 @@ fn bound_continuations(
 /// after an account switch), as the send expands it (review-comment pills become their text).
 pub(crate) fn note_continuation(project: &str, session: &str, claim: &str, text: &str) {
     let typed_text = ghostex_gx_chat_core::composer::quote_pills::expand_quote_pills(
-        &ghostex_gx_chat_core::composer::review_comments::expand_review_comments(text),
+        &ghostex_gx_chat_core::composer::review_comments::expand_held_pills(text),
     );
     if let Ok(mut typed) = TYPED_CONTINUATIONS.lock() {
         typed.insert(

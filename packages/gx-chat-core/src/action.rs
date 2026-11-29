@@ -112,6 +112,8 @@ action_kinds! {
     BringBackSideChat => "bringBackSideChat",
     DeleteSideChat => "deleteSideChat",
     AnswerSecretRequest => "answerSecretRequest",
+    // The cards above the chat box the core makes itself (extras/composer_cards.rs).
+    ComposerCard => "composerCard",
     AnswerRelayedApproval => "answerRelayedApproval",
     SearchOpen => "searchOpen",
     SearchClose => "searchClose",

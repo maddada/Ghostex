@@ -204,6 +204,7 @@ pub fn row_detail(state: &ChatState, kind: &str, message_id: &str, index: usize)
         kind,
         message_id,
         index,
+        state.transcript_view.working_directory.as_deref(),
     )
 }
 

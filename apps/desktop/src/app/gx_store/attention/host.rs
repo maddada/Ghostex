@@ -43,6 +43,16 @@ impl GhostexGpuiApp {
         self.gx_store_attention_intent(Intent::TerminalEscape { session }, cx);
     }
 
+    /// Marks an idle session unread: sets the unseen dot locally and reports `markUnread` to the
+    /// session's daemon (Q5425).
+    pub(crate) fn gx_store_mark_session_unread(
+        &mut self,
+        session: SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.gx_store_attention_intent(Intent::MarkSessionUnread { session }, cx);
+    }
+
     fn gx_store_attention_intent(&mut self, intent: Intent, cx: &mut gpui::Context<Self>) {
         let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
         if !output.changes.is_empty() {
@@ -111,13 +121,13 @@ impl GhostexGpuiApp {
                     .spawn(acknowledge_coordinator_threads(remote, session))
                     .detach();
             }
-            Effect::SessionAttentionRaised { session } => {
+            Effect::SessionAttentionRaised { session, needs_you } => {
                 // Every window's store raises it; one sound plays, from the lead window
                 // (app/workspace_windows/).
                 if !self.is_lead_window() || !self.gx_store_attention_alerts(&session) {
                     return;
                 }
-                let Some(sound) = completion_sound() else {
+                let Some(sound) = attention_sound(needs_you) else {
                     return;
                 };
                 self.play_session_completion(sound, Some(session.to_sidebar_session_id()), cx);
@@ -197,20 +207,34 @@ impl GhostexGpuiApp {
     }
 }
 
-/// The completion sound the settings ask for, or `None` when it is off: `completionBellEnabled`
-/// false, or `completionSound` set to `off` (`normalizeCompletionSoundPreference` in
+/// The sound the settings ask for when an attention alerts, or `None` when muted:
+/// `completionBellEnabled` false, or the chosen sound set to `off`
+/// (`normalizeCompletionSoundPreference` in
 /// packages/shared/ghostex-settings/normalize-fields.ts (deleted 2026-10-01)).
-fn completion_sound() -> Option<&'static str> {
+/// When `needs_you` is true, `needsYouSound` picks the sound; `same` (the default) or an absent
+/// key follows `completionSound` so nothing changes for existing users.
+fn attention_sound(needs_you: bool) -> Option<&'static str> {
     let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
     let settings = settings.object();
     if settings.get("completionBellEnabled") == Some(&serde_json::Value::Bool(false)) {
         return None;
     }
-    let sound = settings
+    let finished = settings
         .get("completionSound")
         .and_then(serde_json::Value::as_str);
-    if sound == Some("off") {
+    let chosen = if needs_you {
+        match settings
+            .get("needsYouSound")
+            .and_then(serde_json::Value::as_str)
+        {
+            None | Some("same") => finished,
+            Some(other) => Some(other),
+        }
+    } else {
+        finished
+    };
+    if chosen == Some("off") {
         return None;
     }
-    Some(crate::app::helpers::gpui_normalize_completion_sound(sound))
+    Some(crate::app::helpers::gpui_normalize_completion_sound(chosen))
 }

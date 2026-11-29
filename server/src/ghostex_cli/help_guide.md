@@ -96,9 +96,9 @@ they ask for one.
      web app, not the phone.
    - Only the settings and colours `read` lists can change: say so instead of
      editing files for anything else.
-   - To make Ghostex look like a known theme, the presets on Settings >
-     Themes do it in one click (Catppuccin, Dracula, Solarized, Tokyo Night,
-     Nord, Kanagawa, Everforest, Gruvbox); `ghostex settings open --tab theme`
+   - For a ready-made look, `ghostex theme list` shows the themes of Settings >
+     Themes (dark and light art themes and agent-made looks) and `ghostex
+     theme apply <theme>` applies one; `ghostex settings open --tab theme`
      opens the page.
    - `ghostex theme` needs a Ghostex newer than 11.6.1. If it is unknown,
      change one look setting at a time with `ghostex settings set`; theme

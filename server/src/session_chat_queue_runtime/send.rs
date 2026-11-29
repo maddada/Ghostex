@@ -828,8 +828,8 @@ async fn send_session_chat_message_locked(
             &db, project_id, session_id, text, version,
         )?;
     }
-    // CDXC:Changes 2026-10-25 WHY: a Changes view review comment sits in the chat box as a pill; the agent reads it as the full block (file, comment, lines as a diff). It is expanded here, after the draft check, because gxserver sends only the exact text of the saved draft revision (the pills), and here every send and queued prompt passes on its way to the agent.
-    let expanded = ghostex_gx_chat_core::composer::review_comments::expand_review_comments(text);
+    // CDXC:Changes 2026-10-25 WHY: a Changes view review comment, or terminal output added from a terminal (CDXC:SessionChat 2026-11-29 in gx-chat-core terminal_snippets.rs), sits in the chat box as a pill; the agent reads it as the full block (file, comment, lines as a diff; the terminal text fenced). It is expanded here, after the draft check, because gxserver sends only the exact text of the saved draft revision (the pills), and here every send and queued prompt passes on its way to the agent.
+    let expanded = ghostex_gx_chat_core::composer::review_comments::expand_held_pills(text);
     // A quote pill reaches the agent as the plain `> ` quote it stands for (CDXC:SessionChat
     // 2026-11-28 in gx-chat-core composer/quote_pills.rs).
     let expanded = ghostex_gx_chat_core::composer::quote_pills::expand_quote_pills(&expanded);

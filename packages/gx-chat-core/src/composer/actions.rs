@@ -644,7 +644,7 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
         complete_composer_mention(
             &state.composer.suggestions.text,
             state.composer.suggestions.caret,
-            &format!("{replacement} "),
+            &replacement,
         )
     };
     match completed {

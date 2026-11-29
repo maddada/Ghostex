@@ -292,7 +292,12 @@ fn draw_at_enter(state: &mut ChatState, context: &ChatContext, submission: &mut 
         return;
     }
     let body = match submission.mode {
-        SubmissionMode::Send => Some(submission.text.clone()),
+        // gxserver turns each review comment, terminal and quote pill into its block before the agent
+        // reads it, so the echo draws the block the transcript will record; drawn with the pill,
+        // the echo never matched that row and stayed as a second bubble.
+        SubmissionMode::Send => Some(crate::composer::quote_pills::expand_quote_pills(
+            &crate::composer::review_comments::expand_held_pills(&submission.text),
+        )),
         SubmissionMode::Compact => Some("/compact".to_string()),
         // The queued row is drawn from the submission itself (`composer::document::queue`).
         SubmissionMode::Queue => None,
@@ -312,7 +317,7 @@ fn draw_at_enter(state: &mut ChatState, context: &ChatContext, submission: &mut 
             submission.pending_id = Some(sends::begin_send(state, context, "", &[]));
         }
         if let (Some(pending_id), true) = (submission.pending_id.as_deref(), attaching) {
-            sends::update_attaching_send(state, pending_id, &submission.text, false);
+            sends::update_attaching_send(state, pending_id, &body, false);
         }
     }
     submission.drawn = true;
@@ -328,6 +333,10 @@ pub(crate) fn start_or_wait(
     context: &ChatContext,
     submission: Submission,
 ) -> Vec<Effect> {
+    // A new message is what the Agent not responding card waits on next.
+    if submission.mode == SubmissionMode::Send {
+        crate::extras::composer_cards::end_stop_watch(state);
+    }
     if state.composer.submitting.is_some() {
         state.composer.waiting.push(submission);
         return Vec::new();
@@ -581,11 +590,11 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
                 ),
             };
             if !submission.drawn {
-                // gxserver turns each review comment pill into its block before the agent reads
+                // gxserver turns each review comment, terminal and quote pill into its block before the agent reads
                 // it (send_session_chat_message_with_draft), so the echo shows the same text the
                 // transcript will record.
                 let echoed = crate::composer::quote_pills::expand_quote_pills(
-                    &crate::composer::review_comments::expand_review_comments(&body),
+                    &crate::composer::review_comments::expand_held_pills(&body),
                 );
                 let drawn = draw_agent_send(state, context, &echoed, &images);
                 adopt_send(state, drawn);
@@ -1639,6 +1648,7 @@ pub fn interrupt(state: &mut ChatState, context: &ChatContext, confirm: bool) ->
     // User: "when the user interrupts show a red one that says 'Agent was interrupted' same spot and look as the 'Press escape again..' one". Raised by every interrupt that stopped a working turn (Escape or the Stop button, desktop and phone), for 2 seconds.
     if sends::begin_interrupt(state, context) {
         raise_interrupted_toast(state, context);
+        crate::extras::composer_cards::note_stop(state, context);
     }
     let request_id = state.core.allocate_request_id();
     effects.push(Effect::SendRpc {

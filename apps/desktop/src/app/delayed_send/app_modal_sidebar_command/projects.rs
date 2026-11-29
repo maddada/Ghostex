@@ -79,14 +79,30 @@ impl GhostexGpuiApp {
                     .get("sessionId")
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string)
-                    && self.dispatch_gpui_command_palette_session_focus(&session_id, cx)
                 {
-                    // Dismiss Quick Access before giving the floating sessions pane focus, in
-                    // the window the focus went to (workspace_windows/session_routing.rs).
-                    self.close_gpui_quick_access_window(cx);
-                    self.run_in_session_window(&session_id, cx, |app, cx| {
-                        app.reveal_floating_sessions(cx)
-                    });
+                    let chat_search_query = command
+                        .get("chatSearchQuery")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|query| !query.is_empty())
+                        .map(str::to_string);
+                    let focused = if chat_search_query.is_some() {
+                        self.dispatch_gpui_command_palette_session_focus_in_chat(&session_id, cx)
+                    } else {
+                        self.dispatch_gpui_command_palette_session_focus(&session_id, cx)
+                    };
+                    if focused {
+                        // Dismiss Quick Access before giving the floating sessions pane focus, in
+                        // the window the focus went to (workspace_windows/session_routing.rs).
+                        self.close_gpui_quick_access_window(cx);
+                        let target_id = session_id.clone();
+                        self.run_in_session_window(&session_id, cx, move |app, cx| {
+                            app.reveal_floating_sessions(cx);
+                            if let Some(query) = chat_search_query {
+                                app.request_open_chat_search(&target_id, &query, cx);
+                            }
+                        });
+                    }
                 }
             }
             "runSidebarCommand" => {

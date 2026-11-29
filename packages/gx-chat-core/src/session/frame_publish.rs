@@ -107,6 +107,10 @@ pub fn side_state_moves(
             .as_ref()
             .is_some_and(|rows| session.needs_you.as_ref() != Some(rows))
         || side
+            .branch_change
+            .as_ref()
+            .is_some_and(|change| session.branch_change.as_ref() != Some(change))
+        || side
             .session_work
             .as_ref()
             .is_some_and(|work| session.session_work.as_ref() != Some(work))

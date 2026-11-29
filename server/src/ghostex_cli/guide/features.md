@@ -833,7 +833,8 @@ sending a message on, sending to a parked session takes it out of Parked; turn
 off the Moving section for a list where working sessions stay put. Pinned sessions come
 first, in the order you give them (drag a pinned card above or below another
 pinned card of the same list or project group; the Project sidebar's Pinned
-keeps the same order; see Pinned order below), and above them a Drafts section holds every session nobody has sent a
+keeps the same order; on the phone, long-press a pinned session and use More ›
+Move to Top, Move Up, Move Down or Move to Bottom; see Pinned order below), and above them a Drafts section holds every session nobody has sent a
 message to yet (the pencil), newest first, until its first message is sent;
 it opens on its own whenever a new session lands in it.
 A coordinator's threads sit folded under its card (see Threads in the Unified
@@ -1818,8 +1819,10 @@ it is left out, and the original session carries on untouched. It works for
 Claude Code sessions; other agents fork only the whole conversation. From a
 terminal: `ghostex fork-session <selector> --message-id <id>`, with the id
 `ghostex read-session-chat <selector> --json` shows for the message.
-Once a conversation has forks, a small branch button in the chat's top right
-lists every session that shares the earlier history, including the thread you
+A forked chat shows a "Forked from <chat>" line where the fork happened (at the
+top when it was forked before any message); click or tap the chat's name to open
+the chat it came from. Once a conversation has forks, Branches in the chat box's ⋯
+menu lists every session that shares the earlier history, including the thread you
 forked away from, and switches to the one you pick; a stopped branch is resumed
 when you open it.
 
@@ -2042,7 +2045,8 @@ Related settings: `autoSleep*`, `keepViewsLoaded`, `clickToWakeSleepingSessions`
 
 Session Chat renders the same agent session as a chat GUI: composer with
 image paste and Ctrl+G rich prompt editor, a prompt queue that sends when the
-agent stops, transcript with thinking, tool, and edit cards, subagent
+agent stops (a queued message with pictures shows their count; click or tap a
+queued message to see all of it and its pictures), transcript with thinking, tool, and edit cards, subagent
 transcripts, question and approval cards, rewind, and a note per session (with
 the Session notes extension on).
 **Approvals above the chat box**: when the agent asks for permission (a Claude
@@ -2117,6 +2121,13 @@ for both). A ⋯ menu's Reply on an agent's reply quotes the whole reply the
 same way. With Copy on select on (`chatCopyOnSelect`,
 off by default, Settings > Chat > Power User Flags), the selected text is also copied
 to the clipboard right away, as in the terminal; the chat box is not affected.
+**Send terminal output to the chat** (on the computer): select text in a
+terminal, right-click and choose Add to Chat. It joins the chat box as a pill
+such as "Terminal, 18 lines"; point at the pill to see the text. The agent gets
+the text as a code block under "Terminal output:". It goes to the chat of the
+terminal's own agent session (which switches to its chat), else to the chat
+you used last on screen; the row shows only while a chat can take it. A chat
+of a session on another computer gets the code block as text instead of a pill.
 On the computer, pointing at a command in a
 reply shows Copy and Paste in terminal at the command's bottom right.
 **Tips on new chats**: a new chat shows a card of tips under "What should we
@@ -2150,6 +2161,11 @@ arrow beside it; the arrow (or Up in an empty chat box) puts the text back in th
 chat box until the message leaves, and the picture lands there instead. If the
 picture can't be saved, the message comes back to the chat box and its error card
 says why. The phone's Send works while a picture uploads, the same way.
+On the computer and in the browser, pasting more than 32 KB of text into the chat
+box (about 600 lines of code) saves it as a text file instead: it shows as a file
+tile and the agent reads the file. A short notice says so; its Keep inline button
+puts the pasted text back in the chat box as plain text. The phone pastes long
+text as text.
 A message you send is the chat's last message the moment you press Enter, with
 a spinner beside it while it is on its way (or the play button of a message
 waiting behind a working agent), and it reaches the agent once. If Ghostex's
@@ -2193,6 +2209,14 @@ or right edge for a round previous or next button; on the phone swipe sideways
 (when not zoomed in) or tap the buttons at the sides. A counter such as 3 / 6
 shows where you are, each picture opens fitted to the window, and Escape (or a
 click beside the picture) closes it.
+To draw on a picture before you send it, hover its thumbnail in the chat box and
+click the pencil in its top-left corner, or click **Mark up** (the pencil) in
+the picture viewer's toolbar or its right-click menu. The picture opens in the
+Ghostex Capture editor (crop, arrows, text, rectangles). **Save** puts the
+marked-up picture in place of the one in the chat box; a picture from the chat
+itself (a sent message or an agent's reply) comes back as a new attachment with
+**Add to chat box**. **Discard** or Escape leaves everything as it was. Mark up
+is on the computer app only, not in a browser or on the phone.
 When the agent opens a picture file (Claude's Read, Codex's view image,
 OpenCode's read, or any agent reading an image), its row in the chat shows a
 small thumbnail of it at the row's right, beside its duration. When the turn folds into "Worked for …" or "Previous
@@ -2544,7 +2568,10 @@ won't ask for permission before edits or commands (at your own risk). Claude can
 also put itself into Plan mode on its own, for example when a message asks it to
 plan something; Ghostex then switches the session straight back to the mode you
 had, so only you change it. Plan mode you pick yourself (the Mode button, `/plan`,
-or Shift+Tab in the terminal) stays on. In Terminal-based sessions, Claude can
+or Shift+Tab in the terminal) stays on. When Claude proposes a plan, the plan stays in the
+chat as a one-line Plan card: click it to read the whole plan, or use its Copy
+and Save to Markdown buttons to keep it. While Claude waits for your answer, the
+Ready to code? card below it shows only the choices. In Terminal-based sessions, Claude can
 only use Full permissions when it was started with it allowed (Settings > Agents >
 Agent approvals > Full permissions does that for new chats). For a chat started
 without it, the Mode menu greys Full permissions out and shows a Restart in Full
@@ -2800,7 +2827,10 @@ place of Show screenshots, whose pill still works); Second opinion, where an age
 model checks the answer and, when code changed, reviews the diff), Work (Triage,
 which puts issues, pull requests, tickets and messages on one Live page in Requests and Messages
 sections, with a decision per item. Messages since the last successful read are grouped by urgency
-with suggested replies and a note box; Plan with workers; Try
+with suggested replies and a note box; Plan with workers; Swarm, which asks for target
+computers, models and parallelism in a form, tracks each item in requirement files and a
+tracker, and runs parallel worktree pull requests while watching machine load; Auto balance,
+which spreads threads across reachable computers by picking the least busy one; Try
 it in a worktree; Ship it, which commits the work on a branch,
 pushes it and opens a pull request, never merging it; Save to Docs; Steps for me, which lists
 what only you can do under Needs you; Add to Pings, which files a Ping about the
@@ -3093,6 +3123,12 @@ without a keyboard shortcut. Both stop any
 ongoing scroll momentum so the conversation settles at the bottom. This takes
 priority over paragraph selection or adding a cursor in the composer; rebind or
 clear Scroll Chat to Bottom in Settings > Hotkeys (`scrollChatToBottom`).
+On desktop and web, a chat with two or more of your messages has a minimap down its
+right side: one dash per message you sent, shown while the pointer is over that edge.
+Click a dash to jump to that message, or hover it to preview it. The arrows above and
+below the dashes step to the previous or next of your messages. The Previous Prompt and
+Next Prompt hotkeys do the same and have no key until you set one in Settings > Hotkeys
+(`previousChatPrompt`, `nextChatPrompt`). The phone has no minimap.
 On mobile, choose Codex models and effort directly from the chat box dropdowns,
 including before sending the first message in a new draft. Model, effort, and mode choices wait until the agent can apply
 them. The connected computer needs a Ghostex version with
@@ -3112,13 +3148,17 @@ Escape interrupts the agent. While the agent is working, the first Escape shows
 within 2 seconds interrupts; Settings > Chat > Interrupt with: One Escape
 makes the first Escape interrupt (`sessionChatConfirmEscapeInterrupt`; Two Escapes
 by default). After an interrupt, a red "Agent was interrupted" notice shows
-in the same place for 2 seconds. If a Claude message is cancelled before it is
+in the same place for 2 seconds. If the agent is still working 10 seconds after
+Stop, an "Agent not responding" card shows above the chat box with Keep waiting
+and Force stop. Force stop ends the agent and everything it started, the way the
+sidebar's Sleep does, without closing the chat; your next message starts it again
+on the same conversation. If a Claude message is cancelled before it is
 accepted, its text returns to the chat composer for editing. Rewind to here
 also returns the selected text when the message was never accepted, keeping
 anything already in the composer (`ghostex interrupt-session-chat <session>`).
 To stop the agent and send a new message at once, press Ctrl+Enter in the chat box
-(on every platform, the same key Claude Code uses in the terminal), or choose Interrupt & Send in Send's popup; on the phone, hold Send and choose Interrupt & Send
-(the same menu has Compact & Send). It is offered while the agent is working; Send's popup opens over the chat box when you point at Send with words in the box, or when you right-click Send: Send (Enter), Queue (Tab), Interrupt & Send (Ctrl+Enter) and Compact & Send (Option+Enter, Alt+Enter on Windows and Linux), each dimmed while it can't run; Escape or a click elsewhere closes it. Claude Code stops its turn and
+(on every platform while Enter sends, and on macOS in both modes; on Linux and Windows when Settings > Chat > Send with is set to Ctrl+Enter, Ctrl+Enter sends normally and Ctrl+Shift+Enter interrupts and sends), or choose Interrupt & Send in Send's popup; on the phone, hold Send and choose Interrupt & Send
+(the same menu has Compact & Send). Settings > Chat > Send with (`chatEnterSends`, synced across your computers) switches between Enter to send (the default, Shift+Enter adds a new line) and Cmd+Enter (Ctrl+Enter on Linux and Windows) to send while Enter adds a new line. It is offered while the agent is working; Send's popup opens over the chat box when you point at Send with words in the box, or when you right-click Send: Send (Enter or Cmd+Enter/Ctrl+Enter), Queue (Tab), Interrupt & Send (Ctrl+Enter, or Ctrl+Shift+Enter on Linux/Windows when Ctrl+Enter sends) and Compact & Send (Option+Enter, Alt+Enter on Windows and Linux), each dimmed while it can't run; Escape or a click elsewhere closes it. Claude Code stops its turn and
 takes the message the way its own Ctrl+Enter does, and other agents are stopped as
 with Escape before the message is sent. While the agent is idle, Ctrl+Enter just sends.
 Codex rewind goes back to before the selected prompt in the same conversation,
@@ -3297,7 +3337,14 @@ each finished turn's "Worked for" log; close
 one with a click and it stays closed. A tool call the agent described (for
 example "Search for config files") is named by that description in every mode,
 in the reply's own font and a slightly dimmer colour, instead of the tool's name
-and its command; click the row to see the full command and its result. File writes and code
+and its command; click the row to see the full command and its result. An opened
+web search lists its results instead of the raw output: one row per result with its
+title and site; click a row to see the result's description, when the search gave
+one, and its link, which opens the page. An opened file search ("Searched for",
+"Found files") lists the files it found, with how many lines matched when the
+search counted them; click a file to open it at its first match, or right-click it
+(hold it on the phone) for its file menu. A long list shows its first 20 and a Show
+all button. File writes and code
 edits appear outside the tool groups while the agent works. As soon as the agent
 finishes a turn, its tool work folds away under "Worked for Xs" above the final
 reply (open by default in Detailed view); click that
@@ -3517,7 +3564,12 @@ Idle compaction (Claude Code) and compact before sending: Claude Code compacts a
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
 doesn't re-read the whole chat uncached. Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
-already-compacted chats and other agents sleep on the normal schedule. Expand Claude Code's row in
+already-compacted chats and other agents sleep on the normal schedule. A busy coordinator whose context
+reaches Compact chats above also compacts when it is idle between reports (while Compact idle chats
+before the prompt cache expires is on, for any agent with a compact command): Ghostex queues thread
+reports and notes that arrive while it compacts (urgent reports that need you or are blocked still go
+through right away) and delivers them in arrival order once compaction finishes and the
+coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
 default), Compact chats above (the smallest chat it compacts and the threshold Ghostex uses before
 offering to compact or carrying a session on, 100K to 500K, 200K by default), Offer to compact long
@@ -4047,8 +4099,15 @@ themselves: Ghostex stops the turn each one is stuck in and sends it one Continu
 the coordinator before its threads. That happens when a reset used from the
 account's usage panel (or by Auto-redeem) succeeds, and when a saved account's
 usage reading drops below 100% before its reset time. For a login Ghostex does
-not track (no saved account, or one served through your own proxy), press
-"I reset it, continue" on the session's usage-limit card. A Codex that reaches
+not track (no saved account, or one served through your own proxy), Autopilot
+reads the reset time from the agent's own limit message (both "resets in ..."
+and clock times such as "resets 3pm (Europe/Berlin)") and carries the session
+on right after the reset when no saved account can take over (unless the
+session's account policy is explicitly set to Do nothing), then tells the
+coordinator its threads resumed. Sessions on Wait for reset also use that reset
+time; sessions set to Do nothing, or on Switch accounts with Autopilot off,
+stay stopped and you can press "I reset it, continue" on the usage-limit card
+to carry them on yourself. A Codex that reaches
 its API through a local proxy shows the proxy's "last status: 429" as this same
 usage-limit card; if your proxy keeps the old limit after the reset, restart the
 proxy first.
@@ -4168,7 +4227,7 @@ Related settings: `hideAccountEmails`, `preferredAgentInterface`, `sessionChatTh
 slider that reads Auto until dragged; a percentage is the widest the transcript gets, taken of
 the window, so a side panel you open takes the empty space beside it first), `sessionChatDetailedView`,
 `sessionChatFileEditPreviews`, `sessionChatMutedThinking`,
-`sessionChatKeepComposerExpanded`, `sessionChatConfirmEscapeInterrupt`,
+`sessionChatKeepComposerExpanded`, `sessionChatConfirmEscapeInterrupt`, `chatEnterSends`,
 `terminalViewWidthMode` (`match-chat` makes the terminal body the same width
 as the chat transcript), `terminalWidthApplyToCommandPaneTerminals`.
 
@@ -4281,7 +4340,7 @@ inactive projects. The appearance override and light palette apply to Ghostex on
 Terminal background (Settings > Themes > Terminal colours) is Black / white by default: pure black
 behind dark terminals and pure white behind light ones. Choose Follow theme to use
 the theme's background color instead, or Custom color to pick your own for both
-dark and light mode. A theme preset (Settings > Themes, under Appearance) sets Follow theme.
+dark and light mode.
 
 Terminals are see-through only while the window is: set Transparency to Dark only
 or Always (Settings > Themes > Window transparency; it starts Off on Windows and Dark only on
@@ -5069,6 +5128,17 @@ version of the Projects features in Cursor and Claude Code.
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
   folder trust or an expired login, the coordinator is told what it is asking.
+  An in-between turn that carries no result yet (nothing finished, asked or
+  blocked, such as saying a build is still running or acknowledging a duplicate
+  event) is held instead of waking the coordinator, and rides along with the
+  thread's next real report (or is flushed if the thread closes, stays idle
+  without follow-up work, or after 30 minutes). When a coordinator's context
+  reaches **Compact chats above** while **Compact idle chats before the prompt
+  cache expires** is on, Ghostex lets it compact once idle between reports,
+  holds non-urgent thread reports and notes that arrive while it compacts
+  (questions, Needs you and Blocked reports still go through right away), and
+  delivers them in arrival order once compaction finishes and the coordinator is
+  idle.
   The coordinator then reads the report, commits the work (only that thread's
   files, and it never pushes unless you ask), starts the next step, and tells
   you what needs you. Nobody has to poll. A thread reports only this way: Ghostex
@@ -5395,7 +5465,11 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 - **Reloads** a session that still shows nothing a few minutes later, on its own
   conversation, and leaves it for you if that does not help either.
 - **Moves a session at a usage limit** to the ready account with the most room
-  when its own account policy would wait, and sends "." so it carries on.
+  when its own account policy would wait, and sends "." so it carries on. When
+  no saved account can take over (including a CLI login with no saved account)
+  and the session's account policy is not set to Do nothing, Autopilot reads the
+  reset time from the agent's limit message, schedules a carry-on right after
+  that reset, and tells the coordinator its threads resumed.
 - **Restarts a session whose terminal ended** when Ghostex's own restarts gave
   up, and **skips Codex's update prompt** when it holds a session.
 - **Answers questions for you**, as **When it asks a question** says: **Wait
@@ -7549,8 +7623,9 @@ panel: one row per session, newest first, saying whether the agent finished a
 turn, needs your input or failed, with the last thing it said. A Not sent row stays
 until you deal with it, so a session can also show a newer row next to it (for
 example Not sent and Failed). Click a row to jump to
-that session and mark it read; hover a row to dismiss it; the header has Mark all
-read and Clear all. Hotkeys: Cmd+I opens the panel,
+that session and mark it read; hover a row to dismiss it. The two buttons at the
+top right of the panel are Mark all read and Clear all (hover one for its name);
+Clear all also closes the panel. Hotkeys: Cmd+I opens the panel,
 Cmd+Shift+U jumps to the latest unread notification, and Cmd+Ctrl+U pushes the
 current session to the back of the unread queue and jumps to the next one.
 Clearing a session's attention by selecting it in the sidebar, focusing its
@@ -7578,12 +7653,11 @@ Continue automatically is off, ZCode and agents with no failure signal are not
 covered, and nothing is sent while Ghostex waits for the network to come back or
 for something on the agent's screen to let a retry through.
 The bell also covers your remote computers: its count includes unread
-notifications from every connected remote computer, and with a remote computer
-in the sidebar the panel has All, This computer, and Remote tabs, each with its
-own unread count. A remote row names its computer in a small chip next to the
-title; clicking it opens that session on its computer, and reading, dismissing
-or clearing it updates that computer's own list. Mark all read and Clear all act
-on the open tab. While a remote computer is offline its notifications are hidden and left out of the count, and
+notifications from every connected remote computer. With a remote computer in
+the sidebar, every row shows its computer's icon right after the title, as a
+sidebar row does; clicking a remote row opens that session on its computer, and
+reading, dismissing or clearing it updates that computer's own list. Mark all
+read and Clear all act on every computer shown. While a remote computer is offline its notifications are hidden and left out of the count, and
 the panel says so until it reconnects.
 
 In the phone app, tap the bell in the Sessions header (or its side bar) for
@@ -7601,8 +7675,8 @@ Done**. A question opens the chat at its question card when that session has
 Chat. A Done or Failed row reads **Ended** when its computer confirms the
 session has closed. Tap it for **Remove**, which takes it off this phone's list
 only, or **Restore** when the computer can restore it; Restore brings it back as
-a new session. The ⋯ menu has **Clear Done**, which marks the Done rows read on
-their computers. A computer that is offline keeps its last known rows;
+a new session. The two buttons at the top right are **Mark all read** and **Clear
+all**; Clear all also goes back out of the list. A computer that is offline keeps its last known rows;
 one that needs an update says so. iPhone and Android show the same list. On
 Android the ongoing notification lists your sessions in the same order (Needs
 you, then Done and Failed, then working ones), counts the ones that need you as
@@ -7739,9 +7813,12 @@ a row for every finished session; one that did not alert is already marked read.
 
 To hear and see alerts only when you are needed, set Alert me for under Settings >
 Notifications to Needs you only (`attentionAlertsFor`, `all` by default). The
-agent finished sound and the system notification then come only when an agent
+sound and the system notification then come only when an agent
 asks you something, waits for your permission or approval, shows a connector
-card, or ends its message with a 🛑 Blocked or ❓ Needs you section. The Notifications
+card, or ends its message with a 🛑 Blocked or ❓ Needs you section. You can also
+set a separate sound for when an agent needs you under Settings > Notifications >
+Agent needs you sound (`needsYouSound`, `same` by default to match Agent finished
+sound). The Notifications
 bell and the sidebar dots still show every finished session. The phone app has
 its own Alert me for under Settings > Notifications, with the same choices, for
 its attention sound and its Finished notifications. `ghostex sessions
@@ -7753,7 +7830,7 @@ needs you, until you look at it: turn on Finished-work border under Settings >
 Notifications (off by default) and pick its colour from the swatch beside the
 switch (`showFinishedWorkBorder`, `finishedWorkBorderColor`).
 
-Related settings: `completionSound`, `actionCompletionSound`, `copySound`,
+Related settings: `completionSound`, `needsYouSound`, `actionCompletionSound`, `copySound`,
 `showMacOSAttentionNotifications`, `attentionAlertsFor`, `resetExpirySystemNotifications`,
 `showFinishedWorkBorder`, `finishedWorkBorderColor`,
 `showNotificationOnTerminalBell` (Settings > Notifications),
@@ -7911,7 +7988,12 @@ folder stays put and the line under the bar offers New worktree from that
 branch instead. If the folder has uncommitted changes it asks first: Switch and
 take them (git carries them along, or says why it can't), New worktree from that
 branch, or Cancel. Idle sessions of the project simply find the new branch on
-their next turn. With a worktree picked, sending the first message
+their next turn. When you open a chat whose folder is now on another branch than
+the one its last turn ended on (something else switched it), a "Branch changed"
+card above the chat box names both, with Switch back to check the old branch out
+again (refused while another session of the project is working or the folder has
+uncommitted changes) and a close button; closed, it stays away until the folder
+moves to yet another branch. With a worktree picked, sending the first message
 creates it (Add Worktree's folder and setup command) and starts the chat there;
 the sidebar shows the chat under its project, with the worktree's branch on its row. The
 branch is named for you from the message: `spx-123-fix-copy-link` when it names
@@ -9203,19 +9285,21 @@ setting it would put back was changed again.
 Settings > Themes shows this in the Themes group, under Appearance. The themes row starts with
 **Default**, Ghostex's own look (it puts the shipped colours, glass and Animated background back),
 then the seven **Art** themes, Ghostex's main themes: Moonwater (a quiet mountain night in ink and
-silver), Polar (Polar Night, deep ink navy with a polar mountain artwork and crisp ice-blue accents),
-Glasshouse (a secret garden after dark), Red Earth (sculpted dunes in warm embers), Deep
+silver), Polar (Polar Night, a frozen sea of pack ice under a faint aurora, in cold graphite with
+ice-white text and an aurora green accent), Glasshouse (a Victorian conservatory in evening mist,
+in near-black evergreen with a muted sage accent), Red Earth (sculpted dunes in soft clay and dusty rose), Deep
 Current (luminous ocean currents), Night Garden (wildflowers in a plum dusk) and Nocturne Canyon
 (a desert under a hazy moon). An art theme paints its artwork behind the sidebar and the work
 area and keeps the window solid, so your desktop never shows through; its colours, text, grey
-text and accent come from the artwork. Then come five **Agent-made** looks (Firefly, Ember,
-Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84, Inkstone and Orchid
-Dusk) and the twenty presets (Catppuccin, Dracula, Solarized, Tokyo Night,
-Nord, Kanagawa, Everforest, Gruvbox Material), each of which also sets its theme's own text, grey
-text, accent, link, status, message, code and selection colours. Every tile is a screenshot of
-Ghostex in that theme.
+text and accent come from the artwork. Then four **Light** art themes: Tide (Morning Tide, a misty
+coastline in sea glass blue and sand), Sage (Sage Hill, soft meadows in sage and cream), Lilac
+(Lilac Hour, hills over a still lake at first light) and Paper (Rice Paper, an ink wash landscape
+on warm paper with a cinnabar accent); applying one switches Appearance to Light and sets light
+mode's colours and artwork, leaving dark mode as it was. Then come five **Agent-made** looks
+(Firefly, Ember, Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84,
+Inkstone and Orchid Dusk). Every tile is a screenshot of Ghostex in that theme.
 A theme starts with its own backdrop: its still artwork for Default, every Art theme and every Agent-made look
-(you can still switch any of them to Animated in Artwork below), and a preset keeps whatever you had. **Your themes**, under the row, keeps
+(you can still switch any of them to Animated in Artwork below). **Your themes**, under the row, keeps
 looks you save: **Save current theme** names the look on screen (its colours, artwork and
 transparency) and adds it as a tile showing a small Ghostex window in its colours, with its
 artwork behind; clicking one switches to it (with **Undo** until the next switch), and its …
@@ -9247,8 +9331,8 @@ want, generates a custom artwork image with Codex, applies it with
 `ghostex theme background image <path>` together with matching theme colours, and offers to tweak
 it or save it to **Your themes** (`ghostex theme save <name>`). **Describe a look**, under
 that, has **Ask an agent**, which opens a Help chat with a starter prompt as its draft. The
-looks are dark mode looks: applying one while the app shows light mode switches Appearance to
-Dark. A look never changes your fonts (nor does a preset). The looks share Inkstone's calm way:
+dark themes and looks switch an app showing light mode to Dark, and the light themes switch it to
+Light. No theme changes your fonts. The looks share Inkstone's calm way:
 a deep, muted colour, paper-white text, a muted accent, faint borders and an Animated
 background, each in its own hue. Inkstone is also how dark mode looks out of the box: the
 custom colour #46506a, Inkstone's theme colours (a cinnabar accent) and the Ink Animated background
@@ -9321,24 +9405,6 @@ Ghostex restarts. The first time Ghostex finds a display scale above 100% on
 COSMIC while UI Scale is raised, it offers once to set UI Scale back
 to 100%.
 Settings: `interfaceScalePercent`, `interfaceScaleAreasSeparately`, `linuxDisplayScale`, `agentManagerZoomPercent`, `sessionChatZoomPercent`, `filesZoomPercent`, `terminalFontSize`.
-The presets, in the Themes group under Appearance, are twenty theme cards in one row (after the
-agent-made looks) that scrolls sideways (swipe sideways, hold Shift and turn the wheel, or drag with a finger); a
-thin line separates families: Catppuccin (Mocha, Macchiato, Frappé, Latte), Dracula
-and Alucard, Solarized, Tokyo Night (Night, Storm, Moon, Day), Nord, Kanagawa (Wave,
-Dragon, Lotus), Everforest, and Gruvbox (Material); a moon or sun marks dark and
-light ones, and the picked card is brought into view when the page opens. Use Tab or Shift+Tab to focus a card, then Enter or Space to
-choose it. Clicking one or choosing it with the keyboard makes Ghostex look like
-that theme in one step: it switches Appearance to the preset's mode, sets that mode's colour to a custom colour
-and Colourfulness to Full so the work area, chat and terminals show the theme's own
-background, picks the theme's terminal palette, and sets Terminal background to
-Follow theme. The same family's preset for the other mode comes along: a light preset
-always brings its dark partner, a dark preset brings its light partner unless you
-picked a light colour yourself since opening Settings (Nord has no light partner).
-Chat theme, Terminal theme, transparency, fonts and text strength stay as they are,
-and every value stays editable afterwards; a card shows as picked while the settings
-still match it. Solarized Dark's work area is a shade redder than the theme's
-#002b36, the nearest the dark work area can draw. The palettes come from the themes'
-own projects (licences in the app's third-party notices).
 Colours: Appearance, three preview cards (System, Light, or Dark; System is the
 default and follows the operating system appearance); Dark mode colour and Light
 mode colour, each a row of sixteen small colour squares (Graphite, the light mode
@@ -9360,7 +9426,7 @@ is; it has no control of its own. More colour options can set the sidebar and
 work area colourfulness separately, and show the active pane outline and its
 colour.
 Picking a colour square never overwrites the custom values, so picking the + square again
-restores them (a theme preset does set them).
+restores them (a theme does set them).
 Layout (Settings > Window & Layout > Window frame, `windowLayout`) picks how the window is drawn.
 **Framed work area**, the default, draws the work area as a card inside the window: a thin margin
 all around it and a hairline border, framed with the sidebar hidden and in full screen, with web
@@ -9381,11 +9447,7 @@ the default starts on the custom colour. The accent color (status highlights,
 accent text, advanced-setting markers) has no setting of its own: it follows the
 dark theme's tint hue, and a neutral tint keeps the sky-blue accent.
 
-On the phone, **Settings > Interface > Presets** offers the Catppuccin,
-Dracula, Solarized, Tokyo Night, Nord, Kanagawa, Everforest and Gruvbox Material
-families. Tapping a preset sets the app colours, colourfulness, terminal
-palette and terminal background together; you can change each afterwards.
-**Colours** has Appearance (System, Light, Dark), Dark mode colour, Light mode
+On the phone, **Colours** has Appearance (System, Light, Dark), Dark mode colour, Light mode
 colour and Colourfulness from Subtle to Full; **Set the sidebar and work area
 separately** gives each its own slider, and a custom colour uses a hex field.
 **Chat theme** and **Terminal theme** can Follow app, System, Light or Dark
@@ -9769,7 +9831,9 @@ terminalViewWidthMode match-chat`.
 - "Run an agent on a schedule": see Automations; open the Automate view or
   drive `ghostex automation-save`.
 - "Play a sound and notify me when an agent finishes": `completionSound`
-  (any value except `off`), `showMacOSAttentionNotifications true`, the
+  (any value except `off`), `needsYouSound` (optional separate sound when an
+  agent needs you; `same` by default to match `completionSound`),
+  `showMacOSAttentionNotifications true`, the
   menu bar badges (always on; remove the item from the menu bar itself), and the
   sidebar bell (kept visible with `notificationsTitlebarButtonHidden false`)
   lists every finished turn with what the agent said.

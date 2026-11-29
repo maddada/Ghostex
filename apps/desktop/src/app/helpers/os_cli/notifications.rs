@@ -217,17 +217,26 @@ pub(crate) const GPUI_NOT_MOVING_SOUND_FILE_NAME: &str = "not-moving.mp3";
 /// quiet for 8 minutes) plays "a NEW sound made for this", distinct from the completion sounds.
 /// `not-moving.mp3` was synthesized for Ghostex with ffmpeg's `aevalsrc` (a soft "uh-oh": A#4
 /// falling to a wobbling G4, three harmonics each, 0.95 s, -15 dB mean like the other pings), so
-/// it is ours to ship. It plays unless agent sounds are off (Agent finished sound set to Off, or
-/// the older `completionBellEnabled` false), whichever finished sound is picked, since it means
-/// something else.
+/// it is ours to ship. It plays unless agent sounds are off (Agent finished sound set to Off with
+/// Agent needs you sound also Off or following it, or the older `completionBellEnabled` false),
+/// whichever finished sound is picked, since it means something else.
 pub(crate) fn gpui_play_not_moving_sound() {
     let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
     let settings = settings_snapshot.object();
+    let finished_off = settings
+        .get("completionSound")
+        .and_then(serde_json::Value::as_str)
+        == Some("off");
+    let needs_you_off = match settings
+        .get("needsYouSound")
+        .and_then(serde_json::Value::as_str)
+    {
+        None | Some("same") => finished_off,
+        Some("off") => true,
+        Some(_) => false,
+    };
     if settings.get("completionBellEnabled") == Some(&serde_json::Value::Bool(false))
-        || settings
-            .get("completionSound")
-            .and_then(serde_json::Value::as_str)
-            == Some("off")
+        || (finished_off && needs_you_off)
     {
         return;
     }

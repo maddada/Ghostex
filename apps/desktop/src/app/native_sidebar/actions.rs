@@ -171,6 +171,17 @@ impl GhostexGpuiApp {
             self.move_native_sidebar_session_to_project(&command["message"], cx);
             return;
         }
+        // Mark Unread on a session row or multi-selection (Q5425): sets the unseen attention dot
+        // locally and reports `markUnread` to the session's daemon.
+        if command["type"] == "command" && command["message"]["type"] == "markSessionUnread" {
+            if let Some(session) = command["message"]["sessionId"]
+                .as_str()
+                .and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id)
+            {
+                self.gx_store_mark_session_unread(session, cx);
+            }
+            return;
+        }
         // A pin call that carries a place in Pinned (a pinned drop in either sidebar, gx-core
         // sidebar_drag/pinned_order.rs) moves the local row first, on whichever machine the
         // session is, so the row lands under the pointer before gxserver answers.

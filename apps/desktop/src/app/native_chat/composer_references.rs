@@ -147,6 +147,13 @@ pub(super) fn replacements(
                         )
                         .map(|comment| comment.tooltip())
                         .unwrap_or_default()
+                    } else if reference.kind == "terminal" {
+                        // Terminal output's destination is its encoded text (terminal_snippets.rs).
+                        ghostex_gx_chat_core::composer::terminal_snippets::TerminalSnippet::from_href(
+                            &reference.path,
+                        )
+                        .map(|snippet| snippet.tooltip())
+                        .unwrap_or_default()
                     } else if reference.kind == "answer" {
                         // The question it answers, by its title (never its tags); its state is
                         // the sent pill's, which reads the document's `questionStates`.
@@ -381,8 +388,9 @@ impl NativeChatView {
             self.invoke(json!({"type":"toggleSideChat","text":draft}), cx);
             return true;
         }
-        // A review comment pill has nothing to open; it goes to the agent when the message is sent.
-        if reference.kind == "comment" {
+        // A review comment or terminal pill has nothing to open; it goes to the agent when the
+        // message is sent.
+        if reference.kind == "comment" || reference.kind == "terminal" {
             return true;
         }
         // A Boost pill turns into its prompt's text on a double click, as its hover says

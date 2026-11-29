@@ -101,6 +101,9 @@ enum EventJson {
     Visibility {
         shown: bool,
     },
+    Focus {
+        focused: bool,
+    },
     /// `{"type": "computerChanged", "computer": {"name": "Windows PC", "remote": true,
     /// "offline": true, "lastSeenMs": …}}`: the computer the session runs on.
     ComputerChanged {
@@ -210,6 +213,7 @@ pub(crate) fn parse(json: &str) -> Result<Event, String> {
         }
         EventJson::ReadAloud { event } => Event::ReadAloud(event),
         EventJson::Visibility { shown } => Event::Visibility { shown },
+        EventJson::Focus { focused } => Event::Focus { focused },
         EventJson::ComputerChanged { computer } => Event::ComputerChanged(computer),
         EventJson::ProjectOriginChanged { origin } => Event::ProjectOriginChanged { origin },
         EventJson::ChatViewChanged { chat_view } => Event::ChatViewChanged { chat_view },

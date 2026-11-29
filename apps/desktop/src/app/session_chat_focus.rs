@@ -23,7 +23,7 @@ impl GhostexGpuiApp {
                     });
             view.update(cx, |view, cx| {
                 if view.pane_focused != focused {
-                    view.pane_focused = focused;
+                    view.set_pane_focused(focused);
                     // Another pane took focus: a short pane's open chat box closes behind it.
                     if !focused && window.is_window_active() {
                         view.short_pane_composer_open = false;
@@ -41,7 +41,7 @@ impl GhostexGpuiApp {
             view.update(cx, |view, cx| {
                 let focused = side_chat_focused && on_screen == Some(view.config.shell_session_id);
                 if view.pane_focused != focused {
-                    view.pane_focused = focused;
+                    view.set_pane_focused(focused);
                     view.sync_suggestion_window(cx);
                     cx.notify();
                 }
