@@ -1095,6 +1095,11 @@ pub fn build_acp_server_argv(
     }
 
     if let Some(wrapper) = wrapper {
+        if spec.family == "codex" {
+            if let Some(real_codex) = xswap_real_codex_bin() {
+                envs.push(("XSWAP_CODEX_BIN".to_string(), real_codex));
+            }
+        }
         let mut args = vec!["run".to_string(), wrapper.slot];
         if spec.family == "claude" {
             args.push("--share-history".to_string());
@@ -1122,6 +1127,37 @@ pub fn build_acp_server_argv(
     Some((envs, program, args))
 }
 
+/// Real `codex` executable to hand `xswap` via `XSWAP_CODEX_BIN` for Native Codex sessions.
+///
+/// CDXC:PlatformSupport 2026-11-29 WHY:
+/// GitHub #825: every session puts `<state>/session-bin` first on `PATH` so interactive `codex`
+/// runs add `--no-daemon`. On Windows, `session-bin\codex.cmd` hands every call to Windows
+/// PowerShell 5.1 (`-File codex-wrapper.ps1 %*`), whose argument parsing merges Ghostex's quoted
+/// connector `-c` list arguments (`connectors/agent/launch.rs`) so `codex app-server` fails at
+/// startup with "invalid type: string ..., expected a sequence". Native Codex (`app-server`) never
+/// needs the wrapper, so both direct launches (`windows_batch_program`) and saved-account launches
+/// (`xswap run`) bypass it and start the real `codex` directly. Terminal Codex keeps using the
+/// wrapper. Preserves an explicit `XSWAP_CODEX_BIN` override unless it names bare `codex` or our
+/// own wrapper.
+fn xswap_real_codex_bin() -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    if let Some(existing) = std::env::var_os("XSWAP_CODEX_BIN").filter(|v| !v.is_empty()) {
+        let existing_path = std::path::Path::new(&existing);
+        let is_bare_codex = existing_path.components().count() <= 1
+            && existing.to_str().is_some_and(|s| {
+                s.eq_ignore_ascii_case("codex")
+                    || s.eq_ignore_ascii_case("codex.cmd")
+                    || s.eq_ignore_ascii_case("codex.bat")
+            });
+        if !is_bare_codex && !crate::zmx::is_codex_wrapper(existing_path) {
+            return None;
+        }
+    }
+    crate::zmx::find_real_codex_on_path().map(|path| path.to_string_lossy().into_owned())
+}
+
 /// The full path of `name`'s `.cmd` or `.bat` launcher on Windows, when that is what the PATH has.
 ///
 /// CDXC:PlatformSupport 2026-11-24 WHY:
@@ -1131,10 +1167,15 @@ fn windows_batch_program(name: &str) -> Option<String> {
         return None;
     }
     // The PATH `Command` searches: this process's own, not the registry's (`live_path::find`).
-    let directories: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).collect())
-        .unwrap_or_default();
-    let path = crate::platform::live_path::find_in(name, &directories)?;
+    // For `codex`, skip Ghostex's session-bin `codex.cmd` wrapper (CDXC:PlatformSupport 2026-11-29).
+    let path = if name == "codex" {
+        crate::zmx::find_real_codex_on_path()?
+    } else {
+        let directories: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect())
+            .unwrap_or_default();
+        crate::platform::live_path::find_in(name, &directories)?
+    };
     let extension = path.extension().and_then(|extension| extension.to_str())?;
     (extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat"))
         .then(|| path.to_string_lossy().into_owned())

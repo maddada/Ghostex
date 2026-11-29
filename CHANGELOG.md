@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: Native Codex chats on Windows now start Codex directly instead of going through Ghostex's PowerShell wrapper, so chats with Connectors enabled start cleanly with or without a saved account (#825).
+
 ## 12.5.0 - 2026-11-28
 
 **Ghostex 12.5.0 is out.** macOS 15 is now the minimum, the built-in browser moves to Chromium 158 with its security fixes, projects can span several repos, chats without a project get their own home in No project, Canvas is built in, Quick Access finds chats by what was said in them, one Triage Boost covers issues, pull requests and messages, coordinators warn before their accounts run out, and the voice agent knows your sessions from the start.
