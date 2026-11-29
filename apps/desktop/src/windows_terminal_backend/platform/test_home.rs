@@ -7,9 +7,12 @@ use super::*;
 
 const WSL_HOME_VARIABLE: &str = "GHOSTEX_WSL_HOME";
 const PORT_VARIABLE: &str = "GHOSTEX_GXSERVER_DEV_PORT";
-/// The ports the real gxserver uses: 58744 inside WSL (and on macOS and Linux), 58745 for its
-/// remote listener, 58746 for the native Windows one, which WSL2's localhost forwarding shares.
-const REAL_GXSERVER_PORTS: std::ops::RangeInclusive<u16> = 58744..=58746;
+/// The ports a test gxserver may use, the same range `cargo xtask test-server` draws from; none of
+/// the real gxserver's (58744 inside WSL, 58745 for its remote listener, 58746 for the native
+/// Windows one, which WSL2's localhost forwarding shares) is in it.
+const TEST_GXSERVER_PORTS: std::ops::RangeInclusive<u16> = 58900..=58999;
+/// The folder prefix every test home starts with (`/tmp/gxts-<name>`, as `cargo xtask test-server`).
+const TEST_WSL_HOME_PREFIX: &str = "/tmp/gxts-";
 /// zmx binds `<home>/zmx/<session>` and Linux caps a socket path at 107 bytes; session names run
 /// to about 20 bytes, so a longer home could not hold its own sessions.
 const MAX_WSL_HOME_LENGTH: usize = 80;
@@ -17,7 +20,7 @@ const MAX_WSL_HOME_LENGTH: usize = 80;
 const NO_SESSION_BUS: &str = "unix:path=/nonexistent/ghostex-test-home-has-no-session-bus";
 
 /// CDXC:PlatformSupport 2026-11-29 WHY:
-/// A Windows test copy started with its own `GHOSTEX_HOME` still used the user's real WSL Ghostex folders: every WSL script runs through `wsl.exe`, which does not forward `GHOSTEX_HOME`, so the copy wrote the real `~/.config/ghostex/native-sidebar-settings.json` and installed, started and used the real WSL gxserver in `~/.local/share/ghostex/gxserver/` (blocked the Windows test of PR #841). Forwarding the Windows `GHOSTEX_HOME` with WSLENV `/p` gives a `/mnt/c` path, where WSL2 cannot reliably make gxserver's Unix sockets, so a test copy names a Linux folder of its own (`/tmp/gxts-<name>`) in `GHOSTEX_WSL_HOME`. Every `wsl.exe` call into the distribution then runs under `env GHOSTEX_HOME=<it> ZMX_DIR=<it>/zmx GHOSTEX_GXSERVER_DEV_PORT=<port>`: the settings copy, the path resolution, the gxserver install and start, the CLI, terminals and zmx refreshes. ZMX_DIR inside the home keeps the copy's zmx sessions apart and makes them its own (`zmx_socket_directory_is_shared` in server/src/zmx/screen_capture.rs); gxserver itself keeps a separate profile's server id off the real server's and off live sockets (server/src/identity.rs). The port must be set and must not be a real gxserver port: a second gxserver on 58744 would find the real one there instead of starting its own. A bad value refuses the call instead of falling back to the real folders. Unset, nothing changes.
+/// A Windows test copy started with its own `GHOSTEX_HOME` still used the user's real WSL Ghostex folders: every WSL script runs through `wsl.exe`, which does not forward `GHOSTEX_HOME`, so the copy wrote the real `~/.config/ghostex/native-sidebar-settings.json` and installed, started and used the real WSL gxserver in `~/.local/share/ghostex/gxserver/` (blocked the Windows test of PR #841). Forwarding the Windows `GHOSTEX_HOME` with WSLENV `/p` gives a `/mnt/c` path, where WSL2 cannot reliably make gxserver's Unix sockets, so a test copy names a Linux folder of its own (`/tmp/gxts-<name>`) in `GHOSTEX_WSL_HOME`. Every `wsl.exe` call into the distribution then runs under `env GHOSTEX_HOME=<it> ZMX_DIR=<it>/zmx GHOSTEX_GXSERVER_DEV_PORT=<port>`: the settings copy, the path resolution, the gxserver install and start, the CLI, terminals and zmx refreshes. ZMX_DIR inside the home keeps the copy's zmx sessions apart and makes them its own (`zmx_socket_directory_is_shared` in server/src/zmx/screen_capture.rs); gxserver itself keeps a separate profile's server id off the real server's and off live sockets (server/src/identity.rs). The folder must start with `/tmp/gxts-` and the port must be set in the test range 58900-58999 (the one `cargo xtask test-server` draws from): a second gxserver on a real port such as 58744 would find the real one there instead of starting its own, and a typo must not point the copy at a real folder. A bad value refuses the call instead of falling back to the real folders. Unset, nothing changes.
 /// The home is also HOME, with the XDG folders inside it and a session bus address that reaches no bus, as a test server's own HOME (user rule 2026-11-27: test copies and test servers never touch the user's real agent logins or home files). Without it, the first proof run's model-picker check ran the real `~/.local/bin/claude` on the real login and added a `/tmp/gxts-…/cache/model-picker-scratch` project to the real `~/.claude.json`. HOME is the Ghostex home itself, not a folder inside it, because a separate profile's gxserver installs agent skills and config there (`agent_config_home_dir` in server/src/paths.rs), so its agents find them. Agents there have no login and nothing from the real `~/.local/bin` on PATH.
 /// SEE-ALSO: tooling/xtask/src/test_server.rs (the same isolation for a test gxserver on macOS and Linux), AGENTS.md "Test against a throwaway gxserver".
 pub(super) fn wsl_test_home_environment() -> Result<Vec<String>, String> {
@@ -28,22 +31,21 @@ pub(super) fn wsl_test_home_environment() -> Result<Vec<String>, String> {
     else {
         return Ok(Vec::new());
     };
-    if !home.starts_with('/')
-        || home.starts_with("/mnt/")
+    if !home.starts_with(TEST_WSL_HOME_PREFIX)
         || home.len() > MAX_WSL_HOME_LENGTH
         || home.chars().any(char::is_control)
     {
         return Err(format!(
-            "{WSL_HOME_VARIABLE} must be a Linux folder outside /mnt of at most {MAX_WSL_HOME_LENGTH} characters, such as /tmp/gxts-<name>."
+            "{WSL_HOME_VARIABLE} must be a Linux folder starting with {TEST_WSL_HOME_PREFIX} of at most {MAX_WSL_HOME_LENGTH} characters, such as /tmp/gxts-<name>."
         ));
     }
     let port = std::env::var(PORT_VARIABLE)
         .ok()
         .and_then(|value| value.trim().parse::<u16>().ok())
-        .filter(|port| *port != 0 && !REAL_GXSERVER_PORTS.contains(port))
+        .filter(|port| TEST_GXSERVER_PORTS.contains(port))
         .ok_or_else(|| {
             format!(
-                "{WSL_HOME_VARIABLE} needs {PORT_VARIABLE} set to a free port other than 58744-58746, so its WSL gxserver does not meet the real one."
+                "{WSL_HOME_VARIABLE} needs {PORT_VARIABLE} set to a free port in 58900-58999, so its WSL gxserver does not meet the real one."
             )
         })?;
     Ok(vec![
