@@ -8,6 +8,8 @@
 //! User: the Unified list can group its sessions by status across all projects, then by project: Needs you, Question, Error, Finished (not yet read), Working, Idle, in that default order, with set-off headers that count top-level cards; the order is the Session Tags list's, changed in Settings on a computer or on the phone; a coordinator stands where its most urgent thread stands; groups are open and empty ones are not shown; Drafts and Pinned stay above the groups and Snoozed and Parked below, also with Group by project on, where each group holds its projects' headings instead; no Moving section while grouping is on (build.rs `unified_shelf`). The maintainer asked for a new switch that reuses the tags system and leaves people who use tags as they are with no change, so it is off by default.
 //! SEE-ALSO: apps/mobile/app/src/contract/unified/ (the phone's port of this rule), apps/desktop/src/app/native_sidebar/unified/status_groups.rs (the drawing), packages/settings-catalog/src/general/sidebar.rs (the switch).
 
+use std::collections::HashMap;
+
 use ghostex_gx_protocol::presentation::AttentionKind;
 
 use crate::keys::MachineId;
@@ -222,11 +224,17 @@ pub fn group_unified_by_tags<'a>(
     repos: &[UnifiedFilterOption],
     order: &[String],
 ) -> UnifiedByTags<'a> {
+    // Each project's place comes from a map built once, not from a search of the order in every
+    // comparison; a key listed twice keeps its first place, as the search found it.
     let ranked = ordered_repo_keys(repos, order);
+    let mut places: HashMap<&str, usize> = HashMap::with_capacity(ranked.len());
+    for (place, key) in ranked.iter().enumerate() {
+        places.entry(*key).or_insert(place);
+    }
     let rank = |row: &UnifiedRow| {
-        ranked
-            .iter()
-            .position(|key| *key == row.repo.key)
+        places
+            .get(row.repo.key.as_str())
+            .copied()
             .unwrap_or(ranked.len())
     };
     let mut cards: Vec<&UnifiedRow> = active.iter().collect();
