@@ -77,6 +77,9 @@ pub(super) struct SupervisorMemory {
     /// In-between no-result thread reports held until the thread's next real report, close, or
     /// long idle (GitHub #809, coordinators/held_reports.rs).
     held_reports: HashMap<SessionKey, Vec<coordinators::HeldThreadReport>>,
+    /// Monotonic version of `held_reports` so concurrent delivery tasks never overwrite a newer
+    /// persisted snapshot with an older one.
+    held_reports_version: u64,
     /// Automatic compaction state and queued report order per coordinator (GitHub #810,
     /// server/coordinator_compaction.rs).
     pub(super) compactions: CoordinatorCompactionTracker,
@@ -268,13 +271,26 @@ struct PendingReport {
     session: Option<Value>,
 }
 
+enum DeliveryItem {
+    Note(QueuedCoordinatorNote),
+    Report { seq: u64, report: PendingReport },
+}
+
+impl DeliveryItem {
+    fn seq(&self) -> u64 {
+        match self {
+            Self::Note(note) => note.seq,
+            Self::Report { seq, .. } => *seq,
+        }
+    }
+}
+
 struct Delivery {
     coordinator: SessionKey,
-    reports: Vec<PendingReport>,
+    /// Reports and queued thread notes interleaved in true arrival order.
+    items: Vec<DeliveryItem>,
     /// The network is back: said first (`follow_network`).
     back_line: Option<String>,
-    /// Thread notes that arrived while this coordinator was compacting (GitHub #810).
-    queued_notes: Vec<QueuedCoordinatorNote>,
 }
 
 #[derive(Default)]
@@ -546,7 +562,12 @@ fn supervise(
         .held_reports
         .retain(|key, _| unresolved_keys.contains(key));
     if memory.held_reports.len() != held_before {
-        coordinators::save_held_reports(&state.paths, &memory.held_reports);
+        memory.held_reports_version = memory.held_reports_version.saturating_add(1);
+        coordinators::save_held_reports_versioned(
+            &state.paths,
+            &memory.held_reports,
+            memory.held_reports_version,
+        );
     }
     // A thread its coordinator's close took with it waits for the coordinator's restore, which
     // brings it back; reporting it closed meanwhile would mark it done.
@@ -915,15 +936,18 @@ fn supervise(
             ThreadState::Finished | ThreadState::Sleeping => {
                 idle_wait_report(db, memory, &thread, &session, turn_open, now).or_else(|| {
                     let held = memory.held_reports.get(&key)?;
-                    if held.is_empty()
-                        || crate::presentation::session_background_work_detected_at(&session)
-                            .is_some()
-                    {
+                    if held.is_empty() {
                         return None;
                     }
+                    let oldest_held_at = held.first().map(|item| item.held_at_ms).unwrap_or(now);
                     let last_held_at = held.last().map(|item| item.held_at_ms).unwrap_or(now);
-                    (now - last_held_at >= coordinators::held_report_idle_flush_ms())
-                        .then_some(ReportKind::HeldIdleFlush)
+                    let max_age_reached =
+                        now - oldest_held_at >= coordinators::held_report_max_age_ms();
+                    let idle_flush_due =
+                        crate::presentation::session_background_work_detected_at(&session)
+                            .is_none()
+                            && now - last_held_at >= coordinators::held_report_idle_flush_ms();
+                    (max_age_reached || idle_flush_due).then_some(ReportKind::HeldIdleFlush)
                 })
             }
             _ => None,
@@ -1039,6 +1063,30 @@ fn supervise(
     }
 }
 
+/// Whether a pending report is urgent (Needs you, question, approval, or Blocked) and must bypass
+/// the coordinator compaction queue so the coordinator handles it without waiting.
+fn is_urgent_report(report: &PendingReport, turns: &HashMap<SessionKey, TurnReading>) -> bool {
+    match &report.kind {
+        ReportKind::Waiting { .. } => true,
+        ReportKind::Finished { cut_off: false } => {
+            if let Some(words) = turns
+                .get(&report.thread.key())
+                .and_then(|turn| turn.last_words.as_deref())
+            {
+                if coordinators::report_needs_user_or_blocked(words) {
+                    return true;
+                }
+            }
+            report
+                .session
+                .as_ref()
+                .and_then(crate::notification_feed::body::last_assistant_message_text)
+                .is_some_and(|text| coordinators::report_needs_user_or_blocked(&text))
+        }
+        _ => false,
+    }
+}
+
 fn collect_deliveries(
     state: &AppState,
     repository: &DomainRepository<'_>,
@@ -1047,15 +1095,25 @@ fn collect_deliveries(
     now: i64,
 ) -> Vec<Delivery> {
     let mut deliveries = Vec::new();
-    for (coordinator, mut reports) in pending {
-        // GitHub #810 (CDXC in coordinator_compaction.rs): queue incoming thread reports in
-        // arrival order while this coordinator is waiting to compact or compacting.
-        if memory.compactions.is_holding(&coordinator) {
+    for (coordinator, reports) in pending {
+        let holding = memory.compactions.is_holding(&coordinator);
+        // GitHub #810 (CDXC in coordinator_compaction.rs): queue non-urgent thread reports in
+        // arrival order while this coordinator is compacting. Urgent reports (Needs you, question,
+        // Blocked) bypass the compaction gate and deliver right away.
+        let reports = if holding {
+            let (urgent, queueable): (Vec<_>, Vec<_>) = reports
+                .into_iter()
+                .partition(|report| is_urgent_report(report, &memory.turns));
             memory
                 .compactions
-                .record_queued_threads(&coordinator, reports.iter().map(|r| r.thread.key()));
-            continue;
-        }
+                .record_queued_threads(&coordinator, queueable.iter().map(|r| r.thread.key()));
+            if urgent.is_empty() {
+                continue;
+            }
+            urgent
+        } else {
+            reports
+        };
         if memory.in_flight.contains(&coordinator) {
             continue;
         }
@@ -1099,23 +1157,33 @@ fn collect_deliveries(
         if waits_for_retry(&mut memory.retry, &coordinator, now) {
             continue;
         }
-        let (thread_order, queued_notes) = memory.compactions.take_ready_queue(&coordinator);
-        if !thread_order.is_empty() {
-            reports.sort_by_key(|report| {
-                let key = report.thread.key();
-                thread_order
-                    .iter()
-                    .position(|queued| queued == &key)
-                    .unwrap_or(usize::MAX)
-            });
-        }
+        let (thread_seqs, queued_notes) = if holding {
+            (HashMap::new(), Vec::new())
+        } else {
+            memory.compactions.take_ready_queue(&coordinator)
+        };
+        let mut items: Vec<DeliveryItem> = queued_notes
+            .into_iter()
+            .map(DeliveryItem::Note)
+            .chain(reports.into_iter().map(|report| {
+                let seq = thread_seqs
+                    .get(&report.thread.key())
+                    .copied()
+                    .unwrap_or(u64::MAX);
+                DeliveryItem::Report { seq, report }
+            }))
+            .collect();
+        items.sort_by_key(DeliveryItem::seq);
         memory.in_flight.insert(coordinator.clone());
-        let back_line = memory.back_lines.get(&coordinator).cloned();
+        let back_line = if holding {
+            None
+        } else {
+            memory.back_lines.get(&coordinator).cloned()
+        };
         deliveries.push(Delivery {
             coordinator,
-            reports,
+            items,
             back_line,
-            queued_notes,
         });
     }
     deliveries
@@ -1307,6 +1375,22 @@ fn empryo_thread_state(
     ThreadState::Finished
 }
 
+fn push_unattempted(
+    item: DeliveryItem,
+    notes: &mut Vec<QueuedCoordinatorNote>,
+    seqs: &mut HashMap<SessionKey, u64>,
+) {
+    match item {
+        DeliveryItem::Note(note) => notes.push(note),
+        DeliveryItem::Report { seq, report } if seq != u64::MAX => {
+            seqs.entry(report.thread.key())
+                .and_modify(|existing| *existing = (*existing).min(seq))
+                .or_insert(seq);
+        }
+        DeliveryItem::Report { .. } => {}
+    }
+}
+
 async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, delivery: Delivery) {
     let round_started = now_ms();
     let coordinator = delivery.coordinator.clone();
@@ -1319,11 +1403,8 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             .unwrap_or(false);
     let mut failed = false;
     let mut delivered_any = false;
-    let reports = if coordinator_open {
-        delivery.reports
-    } else {
-        Vec::new()
-    };
+    let mut unattempted_notes: Vec<QueuedCoordinatorNote> = Vec::new();
+    let mut unattempted_seqs: HashMap<SessionKey, u64> = HashMap::new();
     if !coordinator_open && delivery.back_line.is_some() {
         // A closed coordinator hears its threads' reports when it is resumed; news of an outage
         // that ended is stale by then.
@@ -1354,32 +1435,46 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             Err(_) => failed = true,
         }
     }
-    if !failed && coordinator_open && !delivery.queued_notes.is_empty() {
-        let mut iter = delivery.queued_notes.into_iter();
-        while let Some(note) = iter.next() {
-            match send_to_coordinator(&state, &coordinator, &note.message, &note.send_request_id)
-                .await
-            {
-                Ok(()) => delivered_any = true,
-                Err(_) => {
-                    let mut remaining = vec![note];
-                    remaining.extend(iter);
-                    if let Ok(mut memory) = memory.lock() {
-                        memory
-                            .compactions
-                            .restore_ready_notes(&coordinator, remaining);
-                    }
-                    failed = true;
-                    break;
-                }
-            }
+    let items = if coordinator_open && !failed {
+        delivery.items
+    } else {
+        for item in delivery.items {
+            push_unattempted(item, &mut unattempted_notes, &mut unattempted_seqs);
         }
-    }
-    let reports = if failed { Vec::new() } else { reports };
+        Vec::new()
+    };
     // CDXC:Coordinators 2026-11-11 FIX:
     // GitHub #554 ("One failed report blocks every later report"): the round stopped at the first report that failed to send, so a report that keeps failing on its own held back every other thread's report to that coordinator for good. A failure now skips only that report; the round tries the next one, and stops at a second failure in a row, which says the coordinator itself is not taking messages (no point paying for every report's send then). The failed one is tried again on the next round, as before.
     let mut failed_in_a_row = 0usize;
-    for report in reports {
+    let mut item_iter = items.into_iter();
+    while let Some(item) = item_iter.next() {
+        let (report_seq, report) = match item {
+            DeliveryItem::Note(note) => {
+                match send_to_coordinator(
+                    &state,
+                    &coordinator,
+                    &note.message,
+                    &note.send_request_id,
+                )
+                .await
+                {
+                    Ok(()) => {
+                        delivered_any = true;
+                        failed_in_a_row = 0;
+                    }
+                    Err(_) => {
+                        unattempted_notes.push(note);
+                        failed = true;
+                        failed_in_a_row += 1;
+                        if failed_in_a_row >= 2 {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            DeliveryItem::Report { seq, report } => (seq, report),
+        };
         if let ReportKind::Waiting { key, .. } = &report.kind {
             let (check_state, thread, key) = (state.clone(), report.thread.clone(), key.clone());
             let waits =
@@ -1532,19 +1627,29 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     let held_text = message.unwrap_or_default();
                     let held_at = now_ms();
                     let thread_key = report.thread.key();
-                    let (held_snapshot, held_count) = memory
+                    let (held_snapshot, held_version, held_count) = memory
                         .lock()
                         .map(|mut memory| {
                             let list = memory.held_reports.entry(thread_key.clone()).or_default();
                             list.push(coordinators::HeldThreadReport::new(&held_text, held_at));
                             let len = list.len();
-                            (memory.held_reports.clone(), len)
+                            memory.held_reports_version =
+                                memory.held_reports_version.saturating_add(1);
+                            (
+                                memory.held_reports.clone(),
+                                memory.held_reports_version,
+                                len,
+                            )
                         })
                         .unwrap_or_default();
                     let (save_state, thread, settled_text) =
                         (state.clone(), report.thread.clone(), held_text.clone());
                     let _ = tokio::task::spawn_blocking(move || {
-                        coordinators::save_held_reports(&save_state.paths, &held_snapshot);
+                        coordinators::save_held_reports_versioned(
+                            &save_state.paths,
+                            &held_snapshot,
+                            held_version,
+                        );
                         settle_report(&save_state, &thread, Some(&settled_text), None, false);
                     })
                     .await;
@@ -1696,7 +1801,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                             if list.is_empty() {
                                 memory.held_reports.remove(&thread_key);
                             }
-                            held_snapshot_to_save = Some(memory.held_reports.clone());
+                            memory.held_reports_version =
+                                memory.held_reports_version.saturating_add(1);
+                            held_snapshot_to_save =
+                                Some((memory.held_reports.clone(), memory.held_reports_version));
                         }
                     }
                     if let ReportKind::Stalled { due } = &report.kind {
@@ -1717,10 +1825,14 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         }
                     }
                 }
-                if let Some(snapshot) = held_snapshot_to_save {
+                if let Some((snapshot, version)) = held_snapshot_to_save {
                     let save_state = state.clone();
                     let _ = tokio::task::spawn_blocking(move || {
-                        coordinators::save_held_reports(&save_state.paths, &snapshot);
+                        coordinators::save_held_reports_versioned(
+                            &save_state.paths,
+                            &snapshot,
+                            version,
+                        );
                     })
                     .await;
                 }
@@ -1812,6 +1924,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         })),
                     },
                 );
+                if report_seq != u64::MAX {
+                    unattempted_seqs
+                        .entry(report.thread.key())
+                        .and_modify(|existing| *existing = (*existing).min(report_seq))
+                        .or_insert(report_seq);
+                }
                 failed = true;
                 failed_in_a_row += 1;
                 if failed_in_a_row >= 2 {
@@ -1819,6 +1937,18 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 }
                 continue;
             }
+        }
+    }
+    for remaining in item_iter {
+        push_unattempted(remaining, &mut unattempted_notes, &mut unattempted_seqs);
+    }
+    if !unattempted_notes.is_empty() || !unattempted_seqs.is_empty() {
+        if let Ok(mut memory) = memory.lock() {
+            memory.compactions.restore_ready_queue(
+                &coordinator,
+                unattempted_notes,
+                unattempted_seqs,
+            );
         }
     }
     let paused_for_limit = if failed {

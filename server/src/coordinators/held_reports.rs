@@ -3,11 +3,12 @@
 //!
 //! CDXC:Coordinators 2026-11-29 DECISION:
 //! GitHub #809 (12.5.1 triage Q211): "a thread's in-between turns shouldn't cost a coordinator turn. We'll hold reports that carry no result (nothing finished, asked or blocked) and deliver them with the thread's next real report."
-//! Classification is conservative: a finished turn is held only when it carries no result signal (no Needs you, Blocked, question, PR link, finished or resolved outcome, error, or recent thread note) and positively matches an in-between update (waiting on a running job or check, duplicate wakeup, mid-task pause, or an ongoing-only handover).
-//! Held reports persist in SQLite metadata so a restart never loses them, and are delivered with the thread's next real report, when the thread closes, or when the thread stays idle without background work for HELD_REPORT_IDLE_FLUSH_MS.
+//! Classification is conservative: a finished turn is held only when it carries no result signal (no Needs you, Blocked, question, approval or decision ask, PR link, finished or resolved outcome, finding, error, or recent thread note) and positively matches an in-between update (waiting on a running job or check, duplicate wakeup with no new finding, mid-task pause, or an ongoing-only handover).
+//! Held reports persist in SQLite metadata with monotonic version ordering so a restart or concurrent delivery never loses or overwrites them, and are delivered with the thread's next real report, when the thread closes, after HELD_REPORT_IDLE_FLUSH_MS without background work, or after HELD_REPORT_MAX_AGE_MS whatever the background state.
 //! SEE-ALSO: server/src/server/coordinator_runtime.rs (holds and flushes reports), server/src/coordinators/idle_wait.rs (shared waiting and carrying-on checks).
 
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,10 @@ use super::stall::test_scaled;
 /// How long a thread with held in-between reports may sit idle without background work before
 /// Ghostex flushes those held reports to its coordinator so nothing is ever lost.
 pub const HELD_REPORT_IDLE_FLUSH_MS: i64 = 10 * 60_000;
+
+/// Maximum age any held in-between report may wait before Ghostex flushes it, even while
+/// background work still shows on the thread.
+pub const HELD_REPORT_MAX_AGE_MS: i64 = 30 * 60_000;
 
 /// Unmarked messages longer than this are treated as substantive reports and never held.
 const MAX_HELD_UNMARKED_CHARS: usize = 1_200;
@@ -47,6 +52,12 @@ const RESULT_HANDOVER_MARKERS: [char; 10] = [
 const ONGOING_HANDOVER_MARKERS: [char; 2] = [
     '\u{1f504}', // 🔄 In progress
     '\u{1f6eb}', // 🛫 Kicked off
+];
+
+/// Handover markers that signal urgent Needs you or Blocked reports.
+const URGENT_HANDOVER_MARKERS: [char; 2] = [
+    '\u{1f6d1}', // 🛑 Blocked
+    '\u{2753}',  // ❓ Needs you
 ];
 
 /// One in-between thread turn held back from waking the coordinator.
@@ -79,6 +90,26 @@ pub fn held_report_idle_flush_ms() -> i64 {
     test_scaled(HELD_REPORT_IDLE_FLUSH_MS)
 }
 
+/// Maximum age a held report may wait regardless of background work, scaled on test servers.
+pub fn held_report_max_age_ms() -> i64 {
+    test_scaled(HELD_REPORT_MAX_AGE_MS)
+}
+
+/// Whether a thread's message asks a question, needs a person, or reports being blocked.
+/// Used both to avoid holding asks in #809 and to let urgent reports bypass the compaction queue
+/// in #810.
+pub fn report_needs_user_or_blocked(message: &str) -> bool {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.contains(URGENT_HANDOVER_MARKERS) {
+        return true;
+    }
+    let lower = trimmed.to_lowercase();
+    has_question_or_needs_you(trimmed, &lower) || has_blocked_signal(&lower)
+}
+
 /// Conservatively decides whether a finished thread turn's message carries no result and should be
 /// held until the thread's next real report (or until the thread closes or goes idle long).
 pub fn should_hold_finished_report(message: &str, thread: &ThreadRecord) -> bool {
@@ -98,6 +129,7 @@ pub fn should_hold_finished_report(message: &str, thread: &ThreadRecord) -> bool
         || has_question_or_needs_you(trimmed, &lower)
         || has_blocker_or_error(&lower)
         || has_finished_outcome(&lower)
+        || has_substantive_finding(&lower)
     {
         return false;
     }
@@ -147,8 +179,8 @@ pub fn append_held_reports(mut body: String, held: &[HeldThreadReport]) -> Strin
     body
 }
 
-/// Report body when a thread with held in-between reports has sat idle long enough without a
-/// follow-up turn that Ghostex flushes them so nothing is lost.
+/// Report body when a thread with held in-between reports has waited long enough without a
+/// follow-up result that Ghostex flushes them so nothing is lost.
 pub fn idle_flush_report_body(held: &[HeldThreadReport], thread_ref: &str) -> String {
     if held.len() == 1 {
         let entry = without_foreign_agent_blocks(&held[0].text);
@@ -214,11 +246,26 @@ pub fn load_held_reports(
         .collect()
 }
 
-/// Persists the current held-reports map into SQLite metadata.
-pub fn save_held_reports(
+/// Serializes disk writes of held reports by monotonic version so an older concurrent snapshot can
+/// never overwrite a newer one.
+fn save_version_guard() -> &'static Mutex<u64> {
+    static LAST_SAVED_VERSION: OnceLock<Mutex<u64>> = OnceLock::new();
+    LAST_SAVED_VERSION.get_or_init(|| Mutex::new(0))
+}
+
+/// Persists a held-reports snapshot into SQLite metadata only if `version` is newer than the last
+/// saved snapshot.
+pub fn save_held_reports_versioned(
     paths: &crate::paths::GxserverPaths,
     held: &HashMap<SessionKey, Vec<HeldThreadReport>>,
+    version: u64,
 ) {
+    let Ok(mut last_saved) = save_version_guard().lock() else {
+        return;
+    };
+    if version <= *last_saved {
+        return;
+    }
     let Ok(db) = crate::storage::open_gxserver_database(paths) else {
         return;
     };
@@ -235,15 +282,20 @@ pub fn save_held_reports(
     let Ok(raw) = serde_json::to_string(&entries) else {
         return;
     };
-    let _ = db.execute(
-        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
-        rusqlite::params![
-            HELD_REPORTS_METADATA_KEY,
-            raw,
-            chrono::Utc::now().to_rfc3339()
-        ],
-    );
+    if db
+        .execute(
+            "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+            rusqlite::params![
+                HELD_REPORTS_METADATA_KEY,
+                raw,
+                chrono::Utc::now().to_rfc3339()
+            ],
+        )
+        .is_ok()
+    {
+        *last_saved = version;
+    }
 }
 
 fn has_note_since_last_report(thread: &ThreadRecord) -> bool {
@@ -296,7 +348,28 @@ fn has_question_or_needs_you(raw: &str, lower: &str) -> bool {
     if has_question_mark {
         return true;
     }
-    const PHRASES: [&str; 22] = [
+    const WORDS: [&str; 16] = [
+        "approve",
+        "approval",
+        "approved",
+        "confirm",
+        "confirmation",
+        "decide",
+        "decision",
+        "decisions",
+        "password",
+        "passcode",
+        "2fa",
+        "otp",
+        "credentials",
+        "signin",
+        "login",
+        "authenticate",
+    ];
+    if contains_any_word(lower, &WORDS) {
+        return true;
+    }
+    const PHRASES: [&str; 44] = [
         "needs you",
         "need you",
         "needs your",
@@ -305,8 +378,33 @@ fn has_question_or_needs_you(raw: &str, lower: &str) -> bool {
         "waiting on your",
         "waiting for you",
         "waiting for your",
-        "waiting on the user",
-        "waiting for the user",
+        "wait for you",
+        "wait for your",
+        "until you",
+        "before you",
+        "once you",
+        "if you want",
+        "if you'd like",
+        "go-ahead",
+        "go ahead",
+        "your call",
+        "up to you",
+        "your review",
+        "your feedback",
+        "your input",
+        "your ok",
+        "your okay",
+        "the user",
+        "user's",
+        "from the coordinator",
+        "coordinator to",
+        "touch id",
+        "face id",
+        "fingerprint",
+        "sign in",
+        "log in",
+        "sign-in",
+        "log-in",
         "waiting on review",
         "waiting for review",
         "let me know",
@@ -316,41 +414,44 @@ fn has_question_or_needs_you(raw: &str, lower: &str) -> bool {
         "do you want",
         "would you like",
         "which option",
-        "open question",
-        "needs decision",
-        "need a decision",
     ];
-    PHRASES.iter().any(|phrase| lower.contains(phrase))
+    PHRASES.iter().any(|phrase| lower.contains(phrase)) || lower.contains("open question")
 }
 
-fn has_blocker_or_error(lower: &str) -> bool {
-    const WORDS: [&str; 18] = [
-        "blocked", "blocker", "blocking", "failed", "failing", "failure", "error", "errors",
-        "crash", "crashed", "panic", "panicked", "timeout", "denied", "rejected", "stuck",
-        "broken", "aborted",
-    ];
+fn has_blocked_signal(lower: &str) -> bool {
+    const WORDS: [&str; 4] = ["blocked", "blocker", "blocking", "stuck"];
     if contains_any_word(lower, &WORDS) {
         return true;
     }
-    const PHRASES: [&str; 10] = [
+    const PHRASES: [&str; 8] = [
         "cannot proceed",
         "can't proceed",
         "unable to",
-        "timed out",
         "merge conflict",
         "need approval",
         "needs approval",
         "need permission",
         "needs permission",
-        "action required",
     ];
-    PHRASES.iter().any(|phrase| lower.contains(phrase))
+    PHRASES.iter().any(|phrase| lower.contains(phrase)) || lower.contains("action required")
+}
+
+fn has_blocker_or_error(lower: &str) -> bool {
+    if has_blocked_signal(lower) {
+        return true;
+    }
+    const WORDS: [&str; 14] = [
+        "failed", "failing", "failure", "error", "errors", "crash", "crashed", "panic", "panicked",
+        "timeout", "denied", "rejected", "broken", "aborted",
+    ];
+    contains_any_word(lower, &WORDS) || lower.contains("timed out")
 }
 
 fn has_finished_outcome(lower: &str) -> bool {
-    const WORDS: [&str; 13] = [
-        "finished",
+    const WORDS: [&str; 14] = [
+        "complete",
         "completed",
+        "finished",
         "resolved",
         "fixed",
         "shipped",
@@ -363,34 +464,81 @@ fn has_finished_outcome(lower: &str) -> bool {
         "implemented",
         "verified",
     ];
-    if contains_any_word(lower, &WORDS) {
+    if contains_any_word(lower, &WORDS) || has_non_future_done(lower) {
         return true;
     }
-    const PHRASES: [&str; 14] = [
+    const PHRASES: [&str; 10] = [
         "ready for review",
         "all tests pass",
         "all checks pass",
         "tests pass",
         "checks pass",
-        "task is done",
-        "work is done",
-        "i'm done",
-        "i am done",
-        "all done",
         "done:",
         "finished:",
         "shipped:",
         "blocked:",
+        "complete:",
+    ];
+    PHRASES.iter().any(|phrase| lower.contains(phrase))
+}
+
+/// Whether the word `done` appears as a completed state rather than future/negated phrasing
+/// ("report once done", "when it's done", "until it is done", "not done").
+fn has_non_future_done(lower: &str) -> bool {
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+        .collect();
+    for (idx, word) in words.iter().enumerate() {
+        if *word != "done" {
+            continue;
+        }
+        let prev1 = idx.checked_sub(1).and_then(|i| words.get(i)).copied();
+        let prev2 = idx.checked_sub(2).and_then(|i| words.get(i)).copied();
+        let prev3 = idx.checked_sub(3).and_then(|i| words.get(i)).copied();
+        let future_or_negated = matches!(
+            prev1,
+            Some("when" | "once" | "until" | "not" | "never" | "isn't" | "aren't" | "be")
+        ) || (matches!(prev1, Some("it's" | "that's" | "they're" | "yet"))
+            && matches!(prev2, Some("when" | "once" | "until" | "not" | "isn't")))
+            || (matches!(prev1, Some("is" | "are" | "was" | "be"))
+                && matches!(prev2, Some("it" | "that" | "this" | "not"))
+                && matches!(prev3, Some("when" | "once" | "until" | "not")));
+        if !future_or_negated {
+            return true;
+        }
+    }
+    false
+}
+
+/// Factual findings, diagnoses or contrast clauses ("no new updates, but ...") carry information
+/// the coordinator should see rather than pure in-between noise.
+fn has_substantive_finding(lower: &str) -> bool {
+    const WORDS: [&str; 4] = ["finding", "findings", "discovered", "identified"];
+    if contains_any_word(lower, &WORDS) {
+        return true;
+    }
+    const PHRASES: [&str; 12] = [
+        "root cause",
+        "found that",
+        "found the",
+        "turns out",
+        "caused by",
+        "so the fix",
+        "the fix is",
+        "the fix isn't",
+        "the bug is",
+        ", but ",
+        "; but ",
+        " however",
     ];
     PHRASES.iter().any(|phrase| lower.contains(phrase))
 }
 
 fn has_in_between_waiting_phrase(lower: &str) -> bool {
-    const PHRASES: [&str; 21] = [
+    const PHRASES: [&str; 19] = [
         "waiting on ",
         "waiting for ",
-        "is running",
-        "are running",
         "still in progress",
         "still building",
         "still compiling",

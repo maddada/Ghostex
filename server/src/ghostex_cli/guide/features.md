@@ -3510,7 +3510,8 @@ waits for a qualifying Claude chat's idle compaction to finish (or until its 1-h
 already-compacted chats and other agents sleep on the normal schedule. A busy coordinator whose context
 reaches Compact chats above also compacts when it is idle between reports (while Compact idle chats
 before the prompt cache expires is on, for any agent with a compact command): Ghostex queues thread
-reports and notes that arrive meanwhile and delivers them in order once compaction finishes and the
+reports and notes that arrive while it compacts (urgent reports that need you or are blocked still go
+through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
 default), Compact chats above (the smallest chat it compacts and the threshold Ghostex uses before
@@ -5066,12 +5067,14 @@ version of the Projects features in Cursor and Claude Code.
   An in-between turn that carries no result yet (nothing finished, asked or
   blocked, such as saying a build is still running or acknowledging a duplicate
   event) is held instead of waking the coordinator, and rides along with the
-  thread's next real report (or is flushed if the thread closes or stays idle
-  without follow-up work). When a coordinator's context reaches **Compact chats
-  above** while **Compact idle chats before the prompt cache expires** is on,
-  Ghostex lets it compact once idle between reports, holds thread reports and
-  notes that arrive while it compacts, and delivers them in arrival order once
-  compaction finishes and the coordinator is idle.
+  thread's next real report (or is flushed if the thread closes, stays idle
+  without follow-up work, or after 30 minutes). When a coordinator's context
+  reaches **Compact chats above** while **Compact idle chats before the prompt
+  cache expires** is on, Ghostex lets it compact once idle between reports,
+  holds non-urgent thread reports and notes that arrive while it compacts
+  (questions, Needs you and Blocked reports still go through right away), and
+  delivers them in arrival order once compaction finishes and the coordinator is
+  idle.
   The coordinator then reads the report, commits the work (only that thread's
   files, and it never pushes unless you ask), starts the next step, and tells
   you what needs you. Nobody has to poll. A thread reports only this way: Ghostex

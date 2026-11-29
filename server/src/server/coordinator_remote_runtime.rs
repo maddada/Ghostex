@@ -521,7 +521,9 @@ pub(super) fn tick_at(
                 );
             }
             if let Some(kind) = report {
-                if super::coordinator_compaction::is_holding_reports(&thread.coordinator_key()) {
+                if !matches!(kind, RemoteReport::Waiting)
+                    && super::coordinator_compaction::is_holding_reports(&thread.coordinator_key())
+                {
                     continue;
                 }
                 guard.in_flight.insert(key.clone());
@@ -682,7 +684,9 @@ async fn deliver(
     report: PendingRemoteReport,
 ) {
     let key = report.thread.key();
-    if super::coordinator_compaction::is_holding_reports(&report.thread.coordinator_key()) {
+    if !matches!(report.kind, RemoteReport::Waiting)
+        && super::coordinator_compaction::is_holding_reports(&report.thread.coordinator_key())
+    {
         if let Ok(mut memory) = memory.lock() {
             memory.in_flight.remove(&key);
         }
