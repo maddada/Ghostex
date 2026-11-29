@@ -304,61 +304,107 @@ fn repository_root(cwd: &Path) -> Option<PathBuf> {
     (main_git_dir.canonicalize().ok()? == common_dir).then(|| main_root.to_path_buf())
 }
 
-/// Why the thread Codex opened has more access than the Ghostex profile it was opened on
-/// (`plain`, the profile's plain name) gives, or `None` when the reply shows nothing extra.
+/// What Codex said a thread got, against what the Ghostex profile it was opened on gives.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ThreadReplyCheck {
+    /// The reply shows the profile's own shape, or something tighter.
+    AsAsked,
+    /// The reply shows more than the profile gives: what.
+    Wider(String),
+    /// Nothing to compare: the reply has no `sandbox`, or the profile has no fixed shape.
+    NotChecked(&'static str),
+}
+
+/// Compares the reply of a thread open with the shape of the Ghostex profile (`plain`, its plain
+/// name) the thread was opened on.
 ///
 /// CDXC:AgentSandbox 2026-11-30 WHY:
-/// Security review of PR #890, finding 2: the random profile names keep a config file from adding to Ghostex's profiles only while the names are unknown, and they are not secret from everything (the running app-server's command line, Codex's saved thread after the first reply). Codex says what the thread got in its reply to `thread/start`, `thread/resume` and `thread/fork`: with a writable home planted under `ghostex-ro` the reply said `workspaceWrite` with the home folder in `writableRoots`. So every thread open is checked against what its profile can look like, for Keep default chats and chats with a picked level alike, and a thread that got more is not used (`spawn_and_init_codex` stops the app-server and the start fails with the reason). The fix then no longer rests on the names.
-/// What each profile may show (measured on codex-cli 0.172.0, Linux): `ghostex-ro` and `ghostex-api-ro` are `readOnly`; `ghostex-ws` and `ghostex-api-ws` are `workspaceWrite` with no writable root beyond the chat's folder and the temporary folders `:workspace` includes, `ghostex-ws` with the network off; `ghostex-full` on Linux lists the home folder and `/tmp`. Not checked: `ghostex-full` on other systems, where the profile writes everywhere already; `ghostex-keep`, whose shape is the user's own profile (a project that could change it makes the pick read-only, `pick_from_layers`); and a reply without `sandbox` (an older Codex), which says nothing.
-pub(super) fn thread_reply_widens_profile(
+/// Security reviews of PR #890 (finding 2) and PR #893 (finding 1): the random profile names keep a config file from adding to Ghostex's profiles only while the names are unknown, and they are not secret (the app-server's command line, Codex's saved thread after the first reply). Codex says what the thread got in its reply to `thread/start`, `thread/resume` and `thread/fork`, so every thread open is compared with the exact shape its profile gives, for Keep default chats and chats with a picked level alike, and a thread that shows anything more is not used (`spawn_and_init_codex` stops the app-server and the start fails with the reason).
+/// Exact, not "no wider": a first version accepted any writable root under the chat's folder or a temporary folder, on the thought that those are writable anyway. A root is a path, and the agent decides what a path under a folder it can write points at: a root planted there and later made a link to the home folder made the home writable and uncovered the denied folders under it. So no extra root is accepted at all.
+/// The shapes (measured on codex-cli 0.172.0, Linux and macOS, in the home folder and in a project): `ghostex-ro` and `ghostex-api-ro` are `readOnly`; `ghostex-ws` is `workspaceWrite` with no `writableRoots`, the network off, both temporary folders in (`excludeSlashTmp` and `excludeTmpdirEnvVar` false) and `extends` `:workspace`; `ghostex-api-ws` is `workspaceWrite` with no `writableRoots` and both temporary folders out; `ghostex-full` lists only the home folder, `/tmp` and the chat's folder on Linux, with both temporary-folder flags true, and only `/` elsewhere. A `readOnly` reply is accepted for every profile: it is tighter than asked (a managed limit does that).
+/// Not compared: `ghostex-keep`, whose shape is the user's own profile (a project that could change that profile makes the pick read-only, `pick_from_layers`), and a reply without `sandbox`, which says nothing; the host writes a line to its terminal for both, and for every refusal with the reply's `sandbox`, so a wrong refusal after a Codex update can be told from a real one.
+pub(super) fn check_thread_reply(
     plain: &str,
     reply: &Value,
     cwd: &Path,
     home: Option<&Path>,
-) -> Option<String> {
-    let sandbox = reply.get("sandbox").filter(|sandbox| sandbox.is_object())?;
-    let kind = sandbox
+) -> ThreadReplyCheck {
+    use ThreadReplyCheck::{AsAsked, NotChecked, Wider};
+    // (may write, may use the network, both temporary-folder flags, `extends`, the roots it may list)
+    let linux = cfg!(target_os = "linux");
+    let (may_write, may_use_network, excludes_tmp, extends, roots): (
+        bool,
+        bool,
+        bool,
+        Option<&str>,
+        Vec<PathBuf>,
+    ) = match plain {
+        "ghostex-ro" | "ghostex-api-ro" => (false, false, false, None, Vec::new()),
+        "ghostex-ws" => (true, false, false, Some(":workspace"), Vec::new()),
+        "ghostex-api-ws" => (true, true, true, None, Vec::new()),
+        "ghostex-full" if linux => {
+            let mut roots = vec![PathBuf::from("/tmp"), cwd.to_path_buf()];
+            roots.extend(home.map(Path::to_path_buf));
+            (true, true, true, None, roots)
+        }
+        "ghostex-full" => (true, true, true, None, vec![PathBuf::from("/")]),
+        _ => return NotChecked("this profile has no fixed shape"),
+    };
+    let Some(sandbox) = reply.get("sandbox").filter(|sandbox| sandbox.is_object()) else {
+        return NotChecked("the reply has no sandbox");
+    };
+    let flag = |key: &str| sandbox.get(key).and_then(Value::as_bool);
+    if flag("networkAccess") == Some(true) && !may_use_network {
+        return Wider("the network is on".to_string());
+    }
+    match sandbox
         .get("type")
         .and_then(Value::as_str)
-        .unwrap_or_default();
-    let network = sandbox.get("networkAccess").and_then(Value::as_bool) == Some(true);
-    let (may_write, may_use_network, extra_roots): (bool, bool, Vec<PathBuf>) = match plain {
-        "ghostex-ro" | "ghostex-api-ro" => (false, false, Vec::new()),
-        "ghostex-ws" => (true, false, Vec::new()),
-        "ghostex-api-ws" => (true, true, Vec::new()),
-        "ghostex-full" if cfg!(target_os = "linux") => (
-            true,
-            true,
-            home.map(Path::to_path_buf).into_iter().collect(),
-        ),
-        _ => return None,
-    };
-    match kind {
-        "readOnly" => {}
-        "workspaceWrite" if may_write => {
-            let mut allowed: Vec<PathBuf> = vec![cwd.to_path_buf(), PathBuf::from("/tmp")];
-            allowed.extend(std::env::var_os("TMPDIR").map(PathBuf::from));
-            allowed.extend(extra_roots);
-            let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-            let allowed: Vec<PathBuf> = allowed.iter().map(|path| real(path)).collect();
-            let outside = sandbox
-                .get("writableRoots")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .find(|root| {
-                    let root = real(Path::new(root));
-                    !allowed.iter().any(|folder| root.starts_with(folder))
-                });
-            if let Some(root) = outside {
-                return Some(format!("{root} is writable"));
+        .unwrap_or_default()
+    {
+        "readOnly" => return AsAsked,
+        "workspaceWrite" if may_write => {}
+        "workspaceWrite" => return Wider("files are writable in a read-only chat".to_string()),
+        other => return Wider(format!("its sandbox is {other}")),
+    }
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let roots: Vec<PathBuf> = roots
+        .iter()
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|path| real(path))
+        .collect();
+    let extra = sandbox
+        .get("writableRoots")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|root| root.as_str().unwrap_or_default())
+        .find(|root| !roots.contains(&real(Path::new(root))));
+    if let Some(root) = extra {
+        return Wider(format!("{root} is writable"));
+    }
+    // The flags say whether `/tmp` and `$TMPDIR` are writable; on `/`-writable full (not Linux)
+    // they add nothing and are not compared.
+    if linux || plain != "ghostex-full" {
+        for key in ["excludeSlashTmp", "excludeTmpdirEnvVar"] {
+            if excludes_tmp && flag(key) == Some(false) {
+                return Wider("the temporary folders are writable".to_string());
             }
         }
-        "workspaceWrite" => return Some("files are writable in a read-only chat".to_string()),
-        other => return Some(format!("its sandbox is {other}")),
     }
-    (network && !may_use_network).then(|| "the network is on".to_string())
+    if let Some(profile) = reply
+        .get("activePermissionProfile")
+        .filter(|p| p.is_object())
+    {
+        // Only an `extends` the profile does not have is a sign of more: a lower layer cannot
+        // take away the one Ghostex wrote.
+        if let Some(reported) = profile.get("extends").and_then(Value::as_str) {
+            if Some(reported) != extends {
+                return Wider(format!("its profile extends {reported}"));
+            }
+        }
+    }
+    AsAsked
 }
 
 /// The `config` a Keep default thread opens with for `sandbox`: the Ghostex profile as tight as
