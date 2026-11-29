@@ -11,18 +11,16 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
-    ButtonVariant, SizedButtonSize, SizedButtonVariant, settings_icon, settings_icon_button,
-    settings_sized_button,
+    SizedButtonSize, SizedButtonVariant, settings_icon, settings_sized_button,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{SettingsValues, post_store_message, store_gxserver_rpc};
 use super::ThemeTab;
 use super::colours::preview_scheme_dark;
-use super::presets::{TileSpec, theme_tile};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Image, ImageFormat, IntoElement, ObjectFit, ParentElement as _,
-    SharedString, Styled as _, StyledImage as _, Window, div, img, px,
+    Styled as _, StyledImage as _, Window, div, img, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
@@ -57,10 +55,6 @@ fn has_codex_account(state: &Value) -> bool {
             })
         })
 }
-/// The captions over the first art theme and the first agent-made look in the themes row.
-const ART_CAPTION: &str = "Art";
-const LOOKS_CAPTION: &str = "Agent-made";
-const LIGHT_CAPTION: &str = "Light";
 const THEME_ENDPOINT: &str = "/api/theme";
 /// `/api/theme` waits up to 15s for the app to save, then 3s for the file to show it.
 const THEME_TIMEOUT: Duration = Duration::from_secs(20);
@@ -399,7 +393,12 @@ impl ThemeTab {
     /// Asks an agent: a Help chat opens with `draft` as its draft, and Settings closes so the chat
     /// shows. The window is removed here, as the shell's own close does (settings_modal/shell.rs):
     /// the store's close only tells the app the modal is gone.
-    fn ask_agent_to_theme(&mut self, draft: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_agent_to_theme(
+        &mut self,
+        draft: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         post_store_message(
             &self.store,
             json!({ "type": "askGhostexHelp", "question": draft }),
@@ -519,114 +518,10 @@ impl ThemeTab {
         Some(picture)
     }
 
-    /// The looks' tiles for the themes row, each with whether it is the applied one. `cut` is the
-    /// row's bits of the tiles an edge cuts; the looks are its first tiles.
-    pub(super) fn look_tiles(
-        &mut self,
-        p: &SettingsPalette,
-        values: &SettingsValues,
-        cut: u64,
-        cx: &mut Context<Self>,
-    ) -> Vec<(bool, AnyElement)> {
-        let themes: Vec<GalleryTheme> = gallery_themes();
-        let applied = applied_theme(&themes, values).map(|(theme, _, _)| theme.id.clone());
-        themes
-            .iter()
-            .enumerate()
-            .map(|(index, theme)| {
-                let selected = applied.as_deref() == Some(theme.id.as_str());
-                // Default leads the row on its own; the art themes, the light ones and the
-                // agent-made looks each get a caption over their first tile.
-                let previous = index.checked_sub(1).map(|previous| &themes[previous]);
-                let first_of_kind = theme.id != ghostex_settings_catalog::DEFAULT_LOOK_ID
-                    && previous.is_none_or(|previous| {
-                        previous.art != theme.art
-                            || previous.dark != theme.dark
-                            || previous.id == ghostex_settings_catalog::DEFAULT_LOOK_ID
-                    });
-                let caption = first_of_kind.then(|| {
-                    if !theme.dark {
-                        LIGHT_CAPTION
-                    } else if theme.art {
-                        ART_CAPTION
-                    } else {
-                        LOOKS_CAPTION
-                    }
-                    .to_string()
-                });
-                let tile = self.look_tile(p, theme, caption, selected, cut & (1 << index) != 0, cx);
-                (selected, tile)
-            })
-            .collect()
-    }
-
-    /// One look: its picture as the preview, its name's first word as the label, and Make it your
-    /// own on hover. A press applies it, unless it is the one applied already.
-    fn look_tile(
-        &mut self,
-        p: &SettingsPalette,
-        theme: &GalleryTheme,
-        caption: Option<String>,
-        selected: bool,
-        cut: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let busy = self.prompt_gallery.busy.as_deref() == Some(theme.id.as_str());
-        let preview = self
-            .gallery_picture(&theme.id)
-            .map(|picture| screenshot_preview(picture, busy))
-            .into_iter()
-            .collect();
-        let draft = format!("{} Then change this: ", theme.prompt);
-        // It floats over the picture, so it sits on the popups' own surface to stay readable on a
-        // dark picture in light mode.
-        let own = click_shield(div().rounded(px(7.0)).bg(hsla(p.popup_background)).child(
-            settings_icon_button(
-                p,
-                SharedString::from(format!("theme-look-own-{}", theme.id)),
-                "modals/settings/sparkles.svg",
-                12.0,
-                22.0,
-                ButtonVariant::Outline,
-                Some("Make it your own".into()),
-                false,
-                move |page: &mut Self, window, cx| page.ask_agent_to_theme(&draft, window, cx),
-                cx,
-            ),
-        ));
-        let id = theme.id.clone();
-        theme_tile(
-            p,
-            TileSpec {
-                id: SharedString::from(format!("theme-look-{}", theme.id)),
-                name: theme.name.clone().into(),
-                label: theme
-                    .label
-                    .clone()
-                    .unwrap_or_else(|| {
-                        theme
-                            .name
-                            .split_whitespace()
-                            .next()
-                            .unwrap_or_default()
-                            .to_string()
-                    })
-                    .into(),
-                dark: theme.dark,
-                caption,
-                selected,
-                cut,
-            },
-            preview,
-            // Default is Ghostex's own look; there is nothing of it to make your own.
-            (theme.id != ghostex_settings_catalog::DEFAULT_LOOK_ID).then_some(own),
-            move |page, _window, cx| {
-                if !selected {
-                    page.apply_gallery_theme(&id, cx);
-                }
-            },
-            cx,
-        )
+    /// A community theme was applied after the built-in theme last applied here: that one's Undo
+    /// no longer belongs to the look on screen.
+    pub(super) fn prompt_gallery_forget_applied(&mut self) {
+        self.prompt_gallery.applied = None;
     }
 
     /// The applied look's line, under the themes row.

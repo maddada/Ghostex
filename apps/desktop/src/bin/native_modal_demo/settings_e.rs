@@ -118,9 +118,41 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             settings.insert("themeSidebarContrast".into(), json!(-8));
             settings.insert("themeWorkAreaContrast".into(), json!(0));
         }
-        state if state.starts_with("theme-yours") => your_themes_settings(state, settings),
+        state if state.starts_with("theme-yours") || state == "theme-submit" => {
+            your_themes_settings(state, settings)
+        }
+        "theme-community-applied" => community_theme_settings(settings),
         _ => {}
     }
+}
+
+/// `theme-community-applied`: the settings of the community theme in the JSON file
+/// `GHOSTEX_NATIVE_MODAL_DEMO_THEME_SETTINGS` names (a catalog entry's `theme.settings`, as
+/// gxserver applied it on the test server), so the page wears it.
+fn community_theme_settings(settings: &mut Map<String, Value>) {
+    let path = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_THEME_SETTINGS");
+    let Some(theme) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
+    else {
+        return;
+    };
+    let mut roles = Map::new();
+    for (key, value) in theme {
+        match key.split_once('.') {
+            Some((appearance @ ("dark" | "light"), role)) => {
+                roles
+                    .entry(appearance.to_string())
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .map(|roles| roles.insert(role.to_string(), value));
+            }
+            _ => {
+                settings.insert(key, value);
+            }
+        }
+    }
+    settings.insert("themeRoles".into(), Value::Object(roles));
 }
 
 /// `theme-yours*`: a custom teal look with Your image behind the window (or Live), and four saved

@@ -2,7 +2,8 @@
 //! theme names the look on screen and keeps every Themes setting it is made of (`savedThemes`);
 //! each saved look is a tile showing a small Ghostex window in its own colours (sidebar, work
 //! area, accent, and its artwork when it has one); its … button opens Rename, Update to current
-//! look and Delete under the strip; switching keeps Undo until the next switch.
+//! look, Submit to Community themes (submit.rs) and Delete under the strip; switching keeps Undo
+//! until the next switch.
 //!
 //! CDXC:Theming 2026-11-22 DECISION:
 //! User (Q4473 note on the Themes reorganisation): "let the user save his current theme so he can return to it later and switch between themes; show a small preview for his themes: a low-fidelity Ghostex window in the theme's colours so he recognises it". A saved theme is a snapshot of the Themes page's own settings (the `theming` catalog section and the custom colours' depths), without the per-computer files a look does not own (the glass picture and videos, the terminal background image) and without Your themes itself. They are one `savedThemes` setting in the Appearance sync category, so they follow the user to their other computers; a Your image picture stays on the computer it was picked on (`windowArtImage` is left out of sync), so there a theme that uses it paints a solid window until a picture is chosen. Switching saves the snapshot in one settings save; nothing else on the page changes. There was no stored user theme before this (the theme editor and the agent-made looks write the settings directly), so this is the first schema: `[{ id, name, savedAt, settings: { <key>: <value> } }]`.
@@ -119,7 +120,7 @@ fn snapshot(values: &SettingsValues) -> Map<String, Value> {
 }
 
 /// Whether two saved values are the same (numbers by value, so 20, 20.0 and "20" match).
-fn same_value(a: &Value, b: &Value) -> bool {
+pub(super) fn same_value(a: &Value, b: &Value) -> bool {
     let number = |value: &Value| match value {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.trim().parse::<f64>().ok(),
@@ -401,6 +402,11 @@ impl ThemeTab {
         }
     }
 
+    /// Shows saved theme `id`'s actions (the preview binary's `theme-submit`).
+    pub(super) fn user_themes_manage(&mut self, id: &str) {
+        self.user_themes.managing = Some(id.to_string());
+    }
+
     fn cancel_naming(&mut self, cx: &mut Context<Self>) {
         self.user_themes.naming = None;
         self.user_themes.name_input = None;
@@ -445,7 +451,7 @@ impl ThemeTab {
     }
 
     /// Switches to saved theme `id` in one save, keeping the look before it for Undo.
-    fn switch_to_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn switch_to_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
         let values = self.store.read(cx).values();
         let Some(theme) = saved_themes(&values)
             .into_iter()
@@ -550,9 +556,9 @@ impl ThemeTab {
         let description = match (&undo, themes.is_empty()) {
             (Some(name), _) => format!("Switched to {name}. Undo goes back to the look you had before."),
             // Save current theme is off while the look on screen is already saved; this says why.
-            (None, false) if let Some(name) = &current_name => format!("The look on screen is saved as {name}. Click another to switch to it; its \u{2026} button renames, updates or deletes it."),
+            (None, false) if let Some(name) = &current_name => format!("The look on screen is saved as {name}. Click another to switch to it; its \u{2026} button renames, updates, deletes or submits it."),
             (None, true) => "Save the look you have now, with its colours, artwork and transparency, to switch back to it later.".to_string(),
-            (None, false) => "Your saved looks. Click one to switch to it; its \u{2026} button renames, updates or deletes it.".to_string(),
+            (None, false) => "Your saved looks. Click one to switch to it; its \u{2026} button renames, updates, deletes or submits it.".to_string(),
         };
         let mut actions: Vec<AnyElement> = Vec::new();
         if undo.is_some() {
@@ -644,7 +650,7 @@ impl ThemeTab {
                         12.0,
                         22.0,
                         ButtonVariant::Outline,
-                        Some("Rename, update or delete".into()),
+                        Some("Rename, update, delete or submit".into()),
                         false,
                         move |page: &mut Self, _window, cx| {
                             page.user_themes.managing = if managing {
@@ -653,6 +659,7 @@ impl ThemeTab {
                                 Some(manage_id.clone())
                             };
                             page.cancel_naming(cx);
+                            page.close_submit(cx);
                         },
                         cx,
                     ),
@@ -710,8 +717,13 @@ impl ThemeTab {
         {
             if self.user_themes.naming == Some(Some(id.clone())) {
                 rows.push(self.name_row(p, "Rename", window, cx));
+            } else if self.submit.theme() == Some(id.as_str()) {
+                let theme = theme.clone();
+                let current = current.as_deref() == Some(id.as_str());
+                rows.push(self.submit_rows(p, &theme, current, window, cx));
             } else {
-                rows.push(self.manage_row(p, theme, cx));
+                let current = current.as_deref() == Some(id.as_str());
+                rows.push(self.manage_row(p, theme, current, cx));
             }
         }
         rows
@@ -782,6 +794,7 @@ impl ThemeTab {
         &mut self,
         p: &SettingsPalette,
         theme: &SavedTheme,
+        current: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rename_id = theme.id.clone();
@@ -833,6 +846,22 @@ impl ThemeTab {
             Box::new(move |page, _window, cx| page.delete_saved_theme(&delete_id, cx)),
             cx,
         );
+        let submit_theme = theme.clone();
+        let submit = settings_sized_button(
+            p,
+            "theme-user-submit",
+            "Submit to Community themes\u{2026}",
+            Some("modals/settings/users-group.svg"),
+            None,
+            SizedButtonVariant::Secondary,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            move |page: &mut Self, window, cx| {
+                page.start_submit(&submit_theme, current, window, cx)
+            },
+            cx,
+        );
         let done = button(
             "theme-user-done",
             "Done",
@@ -863,6 +892,7 @@ impl ThemeTab {
             )
             .child(rename)
             .child(update)
+            .child(submit)
             .child(delete)
             .child(done)
             .into_any_element()
