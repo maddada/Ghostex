@@ -236,6 +236,14 @@ pub fn insert_path_references(
     edit
 }
 
+/// Whether a reference inserted at UTF-16 offset `start` gets a space before it: the text right
+/// before it is not whitespace.
+pub fn reference_needs_leading_space(current: &str, start: usize) -> bool {
+    let indexed = Utf16Text::new(current);
+    let start_index = indexed.index_of_offset(start);
+    start_index > 0 && !indexed.at(start_index - 1).is_some_and(is_js_whitespace)
+}
+
 /// The space after something a picker put in the chat box, given the text that follows it: one
 /// space, or none when a space is already right there. Answers the space to write and how far
 /// past the written text the caret goes (over the space that was already there).
@@ -257,8 +265,7 @@ pub fn insert_reference(current: &str, reference: &str, start: usize, end: usize
     let indexed = Utf16Text::new(current);
     let start_index = indexed.index_of_offset(start);
     let end_index = indexed.index_of_offset(end);
-    let needs_leading_space =
-        start_index > 0 && !indexed.at(start_index - 1).is_some_and(is_js_whitespace);
+    let needs_leading_space = reference_needs_leading_space(current, start);
     let after = indexed.slice(end_index, indexed.len());
     let (trail, past) = space_after_insert(&after);
     let inserted = format!(

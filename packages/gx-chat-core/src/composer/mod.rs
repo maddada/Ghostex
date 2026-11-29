@@ -23,6 +23,7 @@ pub mod json;
 pub mod keys;
 pub mod layout;
 pub mod links;
+pub mod long_paste;
 pub mod note;
 pub mod policy;
 pub mod queries;
