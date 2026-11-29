@@ -828,6 +828,9 @@ async fn run_heal(state: &Arc<AppState>, due: &HealDue) -> HealOutcome {
     .await
     .unwrap_or((false, false));
     if thread || coordinator {
+        // Before the send, so the transcript row the message makes is never older than it.
+        let carry_on_sent_at =
+            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let carry_on = super::coordinator_runtime::send_to_coordinator(
             state,
             key,
@@ -842,6 +845,7 @@ async fn run_heal(state: &Arc<AppState>, due: &HealDue) -> HealOutcome {
             // idle watch (its cut-off turn) instead of reading as a finished turn.
             let clear_state = state.clone();
             let clear_key = key.clone();
+            let watch_carry_on = carry_on.is_none();
             let _ = tokio::task::spawn_blocking(move || {
                 if let Ok(db) = open_gxserver_database(&clear_state.paths) {
                     let _ = coordinators::clear_thread_observed_working(
@@ -849,6 +853,9 @@ async fn run_heal(state: &Arc<AppState>, due: &HealDue) -> HealOutcome {
                         &clear_key.0,
                         &clear_key.1,
                     );
+                    if watch_carry_on {
+                        watch_carry_on_message(&db, &clear_key, &carry_on_sent_at);
+                    }
                 }
             })
             .await;
@@ -886,4 +893,15 @@ async fn run_heal(state: &Arc<AppState>, due: &HealDue) -> HealOutcome {
         .await;
     }
     HealOutcome::Restarted
+}
+
+/// Watches the "carry on" a restarted thread was sent as its pending message, so the turn it
+/// starts is reported (or, when the thread never takes it, the coordinator hears it was not
+/// delivered).
+///
+/// CDXC:Coordinators 2026-11-29 WHY:
+/// Every zmx daemon on the computer died at 08:58 and the Maestro Ed coordinator's thread G2tin was restarted twice; its resumed agent had lost its task, answered "carry on" in seconds with "What were you having me do?" and stopped. The supervisor skips a thread while its restart report is pending (the coordinator, restarted too, took a while to take it) and the restart cleared `observedWorking`, so it never saw that turn working: its end was never reported, and with no report yet (`reportedAt` empty) no idle watch started either. The coordinator had been told "Nothing to do: you hear from it when it finishes" and called the work in progress for eleven hours. Watching the carry-on the way a coordinator's own message is watched (`pending_delivery` in coordinator_runtime.rs) marks the thread seen working once its transcript records the message, whatever the timing, so the next idle tick reports that turn's final message.
+fn watch_carry_on_message(db: &rusqlite::Connection, key: &SessionKey, sent_at: &str) {
+    let excerpt = coordinators::pending_message_excerpt(heal::CARRY_ON_MESSAGE);
+    let _ = coordinators::set_thread_pending_message(db, &key.0, &key.1, &excerpt, sent_at, None);
 }

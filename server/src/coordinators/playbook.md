@@ -165,8 +165,10 @@ End your turn. Never poll, sleep or run `wait-for-text` to watch a thread: Ghost
   `idle for 10 minutes, though…` (it ended its turn owing work: a background job finished, it stopped
   mid-task, or its turn was cut off): Ghostex nudged it. Heal it.
 - `it stopped before its turn ended`: put to sleep mid-turn, so not finished.
-- `restarted after its session stopped unexpectedly`: Ghostex told it to carry on. Do nothing unless
-  a later report says it could not keep it running; then reload it once.
+- `restarted after its session stopped unexpectedly`: Ghostex told it to carry on, and its next
+  report is its answer. A restarted agent can lose its place: if that report asks what it was doing,
+  send it its task again. If a later report says Ghostex could not keep it running, reload it once.
+  Until that next report arrives, say the thread was restarted, not that its work is in progress.
 
 Before telling the user that work is still running, check what actually landed: run
 `ghostex coordinator status` (for each thread's latest push) and `git log origin/main` (or the

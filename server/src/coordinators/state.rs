@@ -205,11 +205,21 @@ pub fn classify_thread_session(
         return ThreadState::Waiting;
     }
     // A thread whose brief has not run yet is starting, not finished: its agent is still coming
-    // up, or its first message is waiting for the input box.
-    if !progress.has_run {
+    // up, or its first message is waiting for the input box. A session that has worked did run:
+    // a restart forgets `observedWorking` (CDXC:Coordinators 2026-11-29 in
+    // server/session_self_heal_runtime.rs), and a first turn cut off that way read as "starting",
+    // so `status`, the board and `item list --check` called it in progress all day.
+    if !progress.has_run && !session_has_seen_working(session) {
         return ThreadState::Working;
     }
     ThreadState::Finished
+}
+
+fn session_has_seen_working(session: &Value) -> bool {
+    session
+        .pointer("/runtimeSettings/agentActivity/hasSeenWorking")
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 fn attention_source(session: &Value) -> Option<String> {
