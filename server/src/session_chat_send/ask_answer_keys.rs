@@ -595,23 +595,40 @@ pub fn build_antigravity_ask_answer_keys(
 /// Whether Antigravity's ask_question panel is on screen at its first question, which is where
 /// the key plan starts. Esc on a screen without the panel would interrupt the agent's turn.
 ///
-/// Read from the live panel only: its `esc Skip` hint among the last lines of the screen (only
-/// agy's status line may follow it, as under its permission panel), and the nearest question
-/// header above that hint is `Question 1/N:`. A header or hint anywhere else on the screen (a
-/// command line holding both) is not the panel.
+/// CDXC:SessionChat 2026-11-29 WHY: The answer is digits, and Antigravity's permission panel reads the same digits ("1" is "Yes, run command"). The check took `esc Skip` on any of the last three lines and the nearest `Question n/N:` above it, so a status line under agy's that read `esc Skip` passed it over a permission panel the panel reader could not read (the security review of #869, finding A). Read from the panel's own lines as agy 1.5.20 draws them: the hint that starts `↑/↓ Navigate` and ends `esc Skip` among the last lines of the screen, the "Write-in..." row every question ends with directly above it (a permission panel's last row is its No), and above the rows the nearest question header, which must be `Question 1/N:`.
 pub fn antigravity_question_panel_at_start(
     questions: &[SessionChatQuestion],
     screen_text: &str,
 ) -> bool {
+    antigravity_question_panel_shows_first(questions.len(), screen_text)
+}
+
+pub(super) fn antigravity_question_panel_shows_first(
+    question_count: usize,
+    screen_text: &str,
+) -> bool {
     const TAIL_LINES: usize = 3;
+    const NAVIGATE_HINT: &str = "\u{2191}/\u{2193} Navigate";
+    const SKIP_HINT: &str = "esc Skip";
+    const WRITE_IN_ROW: &str = "Write-in";
     let lines: Vec<&str> = screen_text
         .lines()
         .filter(|line| !line.trim().is_empty())
         .collect();
-    let Some(hint) = lines.iter().rposition(|line| line.contains("esc Skip")) else {
+    let Some(hint) = lines
+        .iter()
+        .rposition(|line| line.trim_start().starts_with(NAVIGATE_HINT) && line.contains(SKIP_HINT))
+    else {
         return false;
     };
     if lines.len() - hint > TAIL_LINES {
+        return false;
+    }
+    let write_in_row_above = hint
+        .checked_sub(1)
+        .and_then(|row| crate::session_chat_resume_prompt::parse_picker_row(lines[row]))
+        .is_some_and(|(_, _, label)| label.starts_with(WRITE_IN_ROW));
+    if !write_in_row_above {
         return false;
     }
     let is_header = |line: &str| {
@@ -626,7 +643,7 @@ pub fn antigravity_question_panel_at_start(
                     && of.chars().all(|ch| ch.is_ascii_digit())
             })
     };
-    let header = format!("Question 1/{}:", questions.len());
+    let header = format!("Question 1/{question_count}:");
     lines[..hint]
         .iter()
         .rev()

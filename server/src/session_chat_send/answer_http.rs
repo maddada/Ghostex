@@ -1450,49 +1450,16 @@ async fn answer_session_chat_prompt(
                     &crate::session_chat_send::build_codex_ask_answer_keys(&questions, &selections),
                 ),
                 Some("antigravity") => {
-                    let screen =
-                        crate::session_chat_send::capture_session_terminal_text(&target.zmx_name)
-                            .await;
-                    // CDXC:SessionChat 2026-11-29 WHY: The answer is digits typed into the question panel, and Antigravity's permission panel reads the same digits ("1" is "Yes, run command"). A command line holding `Question 1/1:` and `esc Skip` passed the old check, which looked for both anywhere on the screen, so the question's first option approved the command (the security review of #866). An answer is refused while a permission panel is on screen, and the question panel must be the live one at the bottom.
-                    if screen.as_deref().is_some_and(|screen_text| {
-                        crate::session_chat_antigravity_permission::detect_antigravity_permission_picker(
-                            screen_text,
-                        )
-                        .is_some()
-                    }) {
-                        return domain_error_response(
-                            endpoint_path,
-                            request_id,
-                            DomainStateError {
-                                code: crate::session_chat_send::ANSWER_IN_TERMINAL,
-                                message: "Antigravity is asking for permission on its screen, so the answer to its question was not sent. Answer both in the terminal."
-                                    .to_string(),
-                            },
-                        );
-                    }
-                    let on_screen = screen.as_deref().is_some_and(|screen_text| {
-                        crate::session_chat_send::antigravity_question_panel_at_start(
-                            &questions,
-                            screen_text,
-                        )
-                    });
-                    if !on_screen {
-                        return domain_error_response(
-                            endpoint_path,
-                            request_id,
-                            DomainStateError {
-                                code: crate::session_chat_send::ANSWER_IN_TERMINAL,
-                                message: "Antigravity's question is not on screen at its first question, so the answer was not sent. Answer it in the terminal."
-                                    .to_string(),
-                            },
-                        );
-                    }
-                    crate::session_chat_send::build_ask_answer_steps(
-                        &crate::session_chat_send::build_antigravity_ask_answer_keys(
-                            &questions,
-                            &selections,
-                        ),
+                    if let Err(error) = crate::session_chat_send::answer_antigravity_question(
+                        &target,
+                        &questions,
+                        &selections,
                     )
+                    .await
+                    {
+                        return domain_error_response(endpoint_path, request_id, error);
+                    }
+                    Vec::new()
                 }
                 Some("copilot") => {
                     let keys =

@@ -80,6 +80,16 @@ const FULL_MAX_SHORT_MARKERS: usize = 2_000;
 /// The most kinds a short marker names; the rest it counts (`+2`).
 const FOLDED_RUN_NAMES: usize = 3;
 
+/// The kinds a short marker names first, wherever they sit in its run: the ones that move the
+/// cursor or change the order a line is read in, so what follows them does not draw where it is
+/// written.
+///
+/// CDXC:SessionChat 2026-11-29 WHY: A short marker named the first three kinds of its run and counted the rest, so three zero-width kinds in front of a carriage return drew `ZWSP ZWNJ ZWJ +1` and hid the one character that moves the cursor; `+N` counted the characters of the unnamed kinds instead of the kinds, and the count of the whole run was left off when it mattered (the security review of #869, finding C).
+const FOLDED_RUN_FIRST: &[&str] = &[
+    "CR", "BS", "ESC", "NEL", "LS", "PS", "LRE", "RLE", "PDF", "LRO", "RLO", "LRI", "RLI", "FSI",
+    "PDI", "LRM", "RLM", "ALM",
+];
+
 /// The most gxserver cut positions read for one text: gxserver writes at most a few (two notes
 /// and one count line).
 const MAX_SERVER_CUTS: usize = 8;
@@ -524,20 +534,29 @@ fn full_spans(tokens: &[Token]) -> Vec<ApprovalTextSpan> {
                 );
             }
             let mut run = 0usize;
-            let mut kinds: Vec<&str> = Vec::new();
-            let mut more_kinds = 0usize;
+            // Every kind the run holds, counted once; the kinds named first, then the first few
+            // others, each in the order it comes.
+            let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+            let mut first: Vec<&str> = Vec::new();
+            let mut others: Vec<&str> = Vec::new();
             while index < tokens.len() && tokens[index].is_marker() {
                 run = run.saturating_add(tokens[index].orig_chars);
                 let name = short_marker_name(tokens[index].marker.as_deref().unwrap_or_default());
-                if !kinds.contains(&name) {
-                    if kinds.len() < FOLDED_RUN_NAMES {
-                        kinds.push(name);
-                    } else {
-                        more_kinds += 1;
+                if seen.insert(name) {
+                    if FOLDED_RUN_FIRST.contains(&name) {
+                        first.push(name);
+                    } else if others.len() < FOLDED_RUN_NAMES {
+                        others.push(name);
                     }
                 }
                 index += 1;
             }
+            let kinds: Vec<&str> = first
+                .into_iter()
+                .chain(others)
+                .take(FOLDED_RUN_NAMES)
+                .collect();
+            let more_kinds = seen.len() - kinds.len();
             if short_spans >= FULL_MAX_SHORT_MARKERS {
                 // Written in the marker brackets, which text cannot hold unmarked, so no command
                 // can type a count of its own.
@@ -546,12 +565,14 @@ fn full_spans(tokens: &[Token]) -> Vec<ApprovalTextSpan> {
             }
             short_spans += 1;
             // A marker span like every other, so it keeps the marker's tint, named by the kinds
-            // it holds (`⟨CR⟩`, `⟨NBSP ×3⟩`, `⟨CR ZWSP⟩`, `⟨CR ZWSP RLO +2 ×9⟩`).
+            // it holds (`⟨CR⟩`, `⟨NBSP ×3⟩`, `⟨CR ZWSP⟩`, `⟨CR RLO ZWSP +2 ×9⟩`): up to three
+            // names, how many more kinds, and how many characters whenever the run holds more
+            // than the names written.
             let mut label = kinds.join(" ");
             if more_kinds > 0 {
                 label.push_str(&format!(" +{more_kinds}"));
             }
-            if run > kinds.len() + more_kinds {
+            if run > kinds.len() {
                 label.push_str(&format!(" \u{d7}{run}"));
             }
             spans.push(ApprovalTextSpan {

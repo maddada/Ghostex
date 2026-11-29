@@ -2674,7 +2674,10 @@ Antigravity asks questions, they appear as a card in the chat: pick options,
 write your own answer, or skip a question, and the answer goes to Antigravity
 as if you had answered in its terminal. When the screen doesn't show all of
 what Antigravity asks to run, its approval card reads **Answer this in the
-terminal** and offers only **Terminal view**. Autopilot never answers an
+terminal** and offers only **Terminal view**. That is the case when
+Antigravity hides part of a long or multi-line command or of a long change on
+its screen, and when its window is too small to show where the request
+starts. Autopilot never answers an
 approval Antigravity shows on its own screen (a chat that is not Native): it
 leaves every one for you.
 The mode button next to the model pill switches Antigravity between Default, Accept edits, Auto (edits and safe

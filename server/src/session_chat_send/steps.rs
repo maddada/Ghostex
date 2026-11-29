@@ -71,6 +71,12 @@ pub enum SessionChatSendStep {
     VerifyTerminalPicker {
         agent: String,
     },
+    /// Read the screen again before the keys of an answer to Antigravity's ask_question are
+    /// written, and stop the job unless its question panel is up at its first question with no
+    /// permission panel on screen (`antigravity_question_answer_refusal`).
+    VerifyAntigravityQuestion {
+        question_count: usize,
+    },
     /// Answer a chat card for OMP's tool approval at the front of the send queue: read the screen
     /// and type the Approve row's keys (`allow`) or Escape only while the dialog shows exactly the
     /// card's request (`omp_card_answer_key`), the keys read from that same screen; otherwise stop

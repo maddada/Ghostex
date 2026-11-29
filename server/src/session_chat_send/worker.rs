@@ -737,6 +737,18 @@ pub(super) async fn run_session_chat_send_worker(
                         break;
                     }
                 }
+                SessionChatSendStep::VerifyAntigravityQuestion { question_count } => {
+                    let screen = capture_session_terminal_text(&zmx_name).await;
+                    if let Some(reason) =
+                        crate::session_chat_send::antigravity_question_answer_refusal(
+                            question_count,
+                            screen.as_deref(),
+                        )
+                    {
+                        outcome = Err(SessionChatSendError::not_attempted(reason.to_string()));
+                        break;
+                    }
+                }
                 SessionChatSendStep::GuardOmpApprovalRequest {
                     tool,
                     summary,
