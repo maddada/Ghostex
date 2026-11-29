@@ -1,7 +1,7 @@
 //! The frosted window a native app modal's open dropdown draws in while the window is glass.
 //!
-//! CDXC:Theming 2026-09-27 DECISION:
-//! User, of the Session Automations dialog whose Trigger list was a solid near-black box inside the frosted dialog: "yes pls make all those that could be glass glass". Under window glass an open modal dropdown draws in a frosted window of its own over the dialog, on the dialog's frosted surface, so it blurs the dialog behind it like the app's other frosted menus. The dialog keeps keyboard focus and its arrow keys, a click on a row answers in the dialog, and a press anywhere else in the dialog closes the list. Glass off, the list draws inside the dialog as before.
+//! CDXC:Theming 2026-11-29 DECISION:
+//! On the floating-windows survey (2026-11-29) the user picked "blurred art" (Q228), "picture" (Q229) and "inside" (Q230), after: "in terms of transparency im fine if we jus show the art blurred in the bg of those modals/tooltips instead of showing them as separte windows". A dialog's open dropdown draws inside the dialog in its solid colour on every platform (`frosted_hosting_active` is off); this host stays until the move of the remaining menus deletes it. Supersedes the 2026-09-27 rule that drew it in a frosted window of its own under glass.
 //!
 //! CDXC:Theming 2026-09-27 WHY:
 //! The searchable dropdowns (Create Worktree's branch search, the space editor's icon search) stay inside the dialog: their filter field needs keyboard focus, and a list in another window would take it from the dialog.

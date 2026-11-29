@@ -1176,7 +1176,9 @@ pub(crate) async fn switch_to_cli(
                 code: "notFound",
                 message: "The session no longer exists.".to_string(),
             })?;
-        Ok::<_, DomainStateError>(crate::accounts::hub::session_hub_refusal(&paths, &session))
+        Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
+            &paths, &session,
+        ))
     })
     .await
     .map_err(|error| DomainStateError {
@@ -1716,7 +1718,7 @@ pub(crate) async fn switch_to_acp(
         let family = session_native_switch_family(&session)?;
         let already_acp = super::session_is_acp(&session);
         let hub_refusal = (!already_acp)
-            .then(|| crate::accounts::hub::session_hub_refusal(&paths, &session))
+            .then(|| crate::accounts::test_server_home::session_start_refusal(&paths, &session))
             .flatten();
         Ok::<_, DomainStateError>((session, family, already_acp, hub_refusal))
     })
@@ -2134,7 +2136,7 @@ pub(crate) async fn execute_switch_to_acp(
                 .flatten()
                 .is_some();
             let hub_refusal = (!already_acp)
-                .then(|| crate::accounts::hub::session_hub_refusal(&paths, &session))
+                .then(|| crate::accounts::test_server_home::session_start_refusal(&paths, &session))
                 .flatten();
             Ok::<_, DomainStateError>((session, family, already_acp, is_thread, hub_refusal))
         })
