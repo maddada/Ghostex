@@ -833,7 +833,8 @@ sending a message on, sending to a parked session takes it out of Parked; turn
 off the Moving section for a list where working sessions stay put. Pinned sessions come
 first, in the order you give them (drag a pinned card above or below another
 pinned card of the same list or project group; the Project sidebar's Pinned
-keeps the same order; see Pinned order below), and above them a Drafts section holds every session nobody has sent a
+keeps the same order; on the phone, long-press a pinned session and use More ›
+Move to Top, Move Up, Move Down or Move to Bottom; see Pinned order below), and above them a Drafts section holds every session nobody has sent a
 message to yet (the pencil), newest first, until its first message is sent;
 it opens on its own whenever a new session lands in it.
 A coordinator's threads sit folded under its card (see Threads in the Unified
@@ -2107,6 +2108,13 @@ The bar goes away when you click elsewhere, scroll or press Escape. The same
 three are in the right-click menu. With Copy on select on (`chatCopyOnSelect`,
 off by default, Settings > Chat > Power User Flags), the selected text is also copied
 to the clipboard right away, as in the terminal; the chat box is not affected.
+**Send terminal output to the chat** (on the computer): select text in a
+terminal, right-click and choose Add to Chat. It joins the chat box as a pill
+such as "Terminal, 18 lines"; point at the pill to see the text. The agent gets
+the text as a code block under "Terminal output:". It goes to the chat of the
+terminal's own agent session (which switches to its chat), else to the chat
+you used last on screen; the row shows only while a chat can take it. A chat
+of a session on another computer gets the code block as text instead of a pill.
 On the computer, pointing at a command in a
 reply shows Copy and Paste in terminal at the command's bottom right.
 **Tips on new chats**: a new chat shows a card of tips under "What should we
@@ -2140,6 +2148,11 @@ arrow beside it; the arrow (or Up in an empty chat box) puts the text back in th
 chat box until the message leaves, and the picture lands there instead. If the
 picture can't be saved, the message comes back to the chat box and its error card
 says why. The phone's Send works while a picture uploads, the same way.
+On the computer and in the browser, pasting more than 32 KB of text into the chat
+box (about 600 lines of code) saves it as a text file instead: it shows as a file
+tile and the agent reads the file. A short notice says so; its Keep inline button
+puts the pasted text back in the chat box as plain text. The phone pastes long
+text as text.
 A message you send is the chat's last message the moment you press Enter, with
 a spinner beside it while it is on its way (or the play button of a message
 waiting behind a working agent), and it reaches the agent once. If Ghostex's
@@ -2790,7 +2803,10 @@ place of Show screenshots, whose pill still works); Second opinion, where an age
 model checks the answer and, when code changed, reviews the diff), Work (Triage,
 which puts issues, pull requests, tickets and messages on one Live page in Requests and Messages
 sections, with a decision per item. Messages since the last successful read are grouped by urgency
-with suggested replies and a note box; Plan with workers; Try
+with suggested replies and a note box; Plan with workers; Swarm, which asks for target
+computers, models and parallelism in a form, tracks each item in requirement files and a
+tracker, and runs parallel worktree pull requests while watching machine load; Auto balance,
+which spreads threads across reachable computers by picking the least busy one; Try
 it in a worktree; Ship it, which commits the work on a branch,
 pushes it and opens a pull request, never merging it; Save to Docs; Steps for me, which lists
 what only you can do under Needs you; Add to Pings, which files a Ping about the
@@ -3507,7 +3523,12 @@ Idle compaction (Claude Code) and compact before sending: Claude Code compacts a
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
 doesn't re-read the whole chat uncached. Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
-already-compacted chats and other agents sleep on the normal schedule. Expand Claude Code's row in
+already-compacted chats and other agents sleep on the normal schedule. A busy coordinator whose context
+reaches Compact chats above also compacts when it is idle between reports (while Compact idle chats
+before the prompt cache expires is on, for any agent with a compact command): Ghostex queues thread
+reports and notes that arrive while it compacts (urgent reports that need you or are blocked still go
+through right away) and delivers them in arrival order once compaction finishes and the
+coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
 default), Compact chats above (the smallest chat it compacts and the threshold Ghostex uses before
 offering to compact or carrying a session on, 100K to 500K, 200K by default), Offer to compact long
@@ -4037,8 +4058,15 @@ themselves: Ghostex stops the turn each one is stuck in and sends it one Continu
 the coordinator before its threads. That happens when a reset used from the
 account's usage panel (or by Auto-redeem) succeeds, and when a saved account's
 usage reading drops below 100% before its reset time. For a login Ghostex does
-not track (no saved account, or one served through your own proxy), press
-"I reset it, continue" on the session's usage-limit card. A Codex that reaches
+not track (no saved account, or one served through your own proxy), Autopilot
+reads the reset time from the agent's own limit message (both "resets in ..."
+and clock times such as "resets 3pm (Europe/Berlin)") and carries the session
+on right after the reset when no saved account can take over (unless the
+session's account policy is explicitly set to Do nothing), then tells the
+coordinator its threads resumed. Sessions on Wait for reset also use that reset
+time; sessions set to Do nothing, or on Switch accounts with Autopilot off,
+stay stopped and you can press "I reset it, continue" on the usage-limit card
+to carry them on yourself. A Codex that reaches
 its API through a local proxy shows the proxy's "last status: 429" as this same
 usage-limit card; if your proxy keeps the old limit after the reset, restart the
 proxy first.
@@ -5059,6 +5087,17 @@ version of the Projects features in Cursor and Claude Code.
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
   folder trust or an expired login, the coordinator is told what it is asking.
+  An in-between turn that carries no result yet (nothing finished, asked or
+  blocked, such as saying a build is still running or acknowledging a duplicate
+  event) is held instead of waking the coordinator, and rides along with the
+  thread's next real report (or is flushed if the thread closes, stays idle
+  without follow-up work, or after 30 minutes). When a coordinator's context
+  reaches **Compact chats above** while **Compact idle chats before the prompt
+  cache expires** is on, Ghostex lets it compact once idle between reports,
+  holds non-urgent thread reports and notes that arrive while it compacts
+  (questions, Needs you and Blocked reports still go through right away), and
+  delivers them in arrival order once compaction finishes and the coordinator is
+  idle.
   The coordinator then reads the report, commits the work (only that thread's
   files, and it never pushes unless you ask), starts the next step, and tells
   you what needs you. Nobody has to poll. A thread reports only this way: Ghostex
@@ -5385,7 +5424,11 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 - **Reloads** a session that still shows nothing a few minutes later, on its own
   conversation, and leaves it for you if that does not help either.
 - **Moves a session at a usage limit** to the ready account with the most room
-  when its own account policy would wait, and sends "." so it carries on.
+  when its own account policy would wait, and sends "." so it carries on. When
+  no saved account can take over (including a CLI login with no saved account)
+  and the session's account policy is not set to Do nothing, Autopilot reads the
+  reset time from the agent's limit message, schedules a carry-on right after
+  that reset, and tells the coordinator its threads resumed.
 - **Restarts a session whose terminal ended** when Ghostex's own restarts gave
   up, and **skips Codex's update prompt** when it holds a session.
 - **Answers questions for you**, as **When it asks a question** says: **Wait
@@ -7539,8 +7582,9 @@ panel: one row per session, newest first, saying whether the agent finished a
 turn, needs your input or failed, with the last thing it said. A Not sent row stays
 until you deal with it, so a session can also show a newer row next to it (for
 example Not sent and Failed). Click a row to jump to
-that session and mark it read; hover a row to dismiss it; the header has Mark all
-read and Clear all. Hotkeys: Cmd+I opens the panel,
+that session and mark it read; hover a row to dismiss it. The two buttons at the
+top right of the panel are Mark all read and Clear all (hover one for its name);
+Clear all also closes the panel. Hotkeys: Cmd+I opens the panel,
 Cmd+Shift+U jumps to the latest unread notification, and Cmd+Ctrl+U pushes the
 current session to the back of the unread queue and jumps to the next one.
 Clearing a session's attention by selecting it in the sidebar, focusing its
@@ -7568,12 +7612,11 @@ Continue automatically is off, ZCode and agents with no failure signal are not
 covered, and nothing is sent while Ghostex waits for the network to come back or
 for something on the agent's screen to let a retry through.
 The bell also covers your remote computers: its count includes unread
-notifications from every connected remote computer, and with a remote computer
-in the sidebar the panel has All, This computer, and Remote tabs, each with its
-own unread count. A remote row names its computer in a small chip next to the
-title; clicking it opens that session on its computer, and reading, dismissing
-or clearing it updates that computer's own list. Mark all read and Clear all act
-on the open tab. While a remote computer is offline its notifications are hidden and left out of the count, and
+notifications from every connected remote computer. With a remote computer in
+the sidebar, every row shows its computer's icon right after the title, as a
+sidebar row does; clicking a remote row opens that session on its computer, and
+reading, dismissing or clearing it updates that computer's own list. Mark all
+read and Clear all act on every computer shown. While a remote computer is offline its notifications are hidden and left out of the count, and
 the panel says so until it reconnects.
 
 In the phone app, tap the bell in the Sessions header (or its side bar) for
@@ -7591,8 +7634,8 @@ Done**. A question opens the chat at its question card when that session has
 Chat. A Done or Failed row reads **Ended** when its computer confirms the
 session has closed. Tap it for **Remove**, which takes it off this phone's list
 only, or **Restore** when the computer can restore it; Restore brings it back as
-a new session. The ⋯ menu has **Clear Done**, which marks the Done rows read on
-their computers. A computer that is offline keeps its last known rows;
+a new session. The two buttons at the top right are **Mark all read** and **Clear
+all**; Clear all also goes back out of the list. A computer that is offline keeps its last known rows;
 one that needs an update says so. iPhone and Android show the same list. On
 Android the ongoing notification lists your sessions in the same order (Needs
 you, then Done and Failed, then working ones), counts the ones that need you as
@@ -9197,8 +9240,8 @@ Settings > Themes shows this in the Themes group, under Appearance. The themes r
 **Default**, Ghostex's own look (it puts the shipped colours, glass and Animated background back),
 then the seven **Art** themes, Ghostex's main themes: Moonwater (a quiet mountain night in ink and
 silver), Polar (Polar Night, a frozen sea of pack ice under a faint aurora, in cold graphite with
-ice-white text and an aurora green accent), Glasshouse (a few fronds against the fogged glass of a
-greenhouse at night), Red Earth (sculpted dunes in soft clay and dusty rose), Deep
+ice-white text and an aurora green accent), Glasshouse (a Victorian conservatory in evening mist,
+in near-black evergreen with a muted sage accent), Red Earth (sculpted dunes in soft clay and dusty rose), Deep
 Current (luminous ocean currents), Night Garden (wildflowers in a plum dusk) and Nocturne Canyon
 (a desert under a hazy moon). An art theme paints its artwork behind the sidebar and the work
 area and keeps the window solid, so your desktop never shows through; its colours, text, grey

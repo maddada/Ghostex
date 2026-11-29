@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::composer::references::next_file_reference_index;
+use crate::composer::references::{next_file_reference_index, space_after_insert};
 use crate::composer::slash_commands::{
     filter_slash_commands, slash_commands_for_agent, slash_commands_for_session,
     slash_heading_for_agent, slash_query, SlashCommand,
@@ -445,7 +445,9 @@ fn sections(
     (first, out)
 }
 
-/// Replaces the mention under the caret with `replacement`, answering the new text and caret.
+/// Replaces the mention under the caret with `replacement` and the one space after it (none when a
+/// space already follows, `space_after_insert`), answering the new text and the caret past that
+/// space.
 pub fn complete_composer_mention(
     draft: &str,
     caret: usize,
@@ -455,20 +457,19 @@ pub fn complete_composer_mention(
     let indexed = Utf16Text::new(draft);
     let start = indexed.index_of_offset(trigger.start);
     let end = indexed.index_of_offset(trigger.end);
+    let after = indexed.slice(end, indexed.len());
+    let (trail, past) = space_after_insert(&after);
+    let inserted = format!("{replacement}{trail}");
     Some((
-        format!(
-            "{}{replacement}{}",
-            indexed.slice(0, start),
-            indexed.slice(end, indexed.len())
-        ),
-        trigger.start + replacement.encode_utf16().count(),
+        format!("{}{inserted}{after}", indexed.slice(0, start)),
+        trigger.start + inserted.encode_utf16().count() + past,
     ))
 }
 
 /// Replaces the `+` mention under the caret with a session's `replacement`, kept apart from the
 /// words beside it by a real space on each side: one before it when the character before is not
-/// whitespace, one after it unless the text after already starts with one, the caret past that
-/// space (CDXC:SessionChat 2026-11-16 on `mention_card` in transcript/session_mentions.rs).
+/// whitespace, one after it unless a space already follows (`space_after_insert`), the caret past
+/// that space (CDXC:SessionChat 2026-11-16 on `mention_card` in transcript/session_mentions.rs).
 pub fn complete_spaced_mention(
     draft: &str,
     caret: usize,
@@ -485,13 +486,9 @@ pub fn complete_spaced_mention(
     } else {
         ""
     };
-    let trail = if after.starts_with(char::is_whitespace) {
-        ""
-    } else {
-        " "
-    };
+    let (trail, past) = space_after_insert(&after);
     let inserted = format!("{lead}{replacement}{trail}");
-    let caret = trigger.start + inserted.encode_utf16().count() + usize::from(trail.is_empty());
+    let caret = trigger.start + inserted.encode_utf16().count() + past;
     Some((format!("{before}{inserted}{after}"), caret))
 }
 
@@ -1022,7 +1019,7 @@ pub fn complete_reply_mention(
             let matches = crate::extras::boosts::filter_choices(&sources.boosts, &trigger.query);
             let (id, label, _) = matches.get(index)?;
             let replacement = crate::extras::boosts::boost_link(id, label);
-            complete_composer_mention(text, caret, &format!("{replacement} "))?
+            complete_composer_mention(text, caret, &replacement)?
         }
         TriggerKind::Session => {
             let matches = filter_session_choices(&sources.sessions, &trigger.query);
@@ -1035,7 +1032,7 @@ pub fn complete_reply_mention(
             let matches = ranked_skill_matches(&skills, &trigger.query);
             let skill = matches.get(index)?;
             let replacement = linked_skill_mention(skill);
-            complete_composer_mention(text, caret, &format!("{replacement} "))?
+            complete_composer_mention(text, caret, &replacement)?
         }
         TriggerKind::Path | TriggerKind::Message => return None,
     };
@@ -1182,8 +1179,7 @@ mod session_picker_tests {
         );
         let replacement =
             suggestion_replacement(&matches, SuggestionKind::Session, 0, draft).unwrap();
-        let (text, caret) =
-            complete_composer_mention(draft, caret, &format!("{replacement} ")).unwrap();
+        let (text, caret) = complete_composer_mention(draft, caret, &replacement).unwrap();
         assert_eq!(text, "ask [Fix login](S90:P3lv0:G1) ");
         assert_eq!(caret, text.encode_utf16().count());
     }

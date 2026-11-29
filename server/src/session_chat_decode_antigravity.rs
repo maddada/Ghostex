@@ -260,6 +260,7 @@ pub fn decode_antigravity_transcript_line(
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
 
     match part {

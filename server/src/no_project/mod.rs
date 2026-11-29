@@ -4,9 +4,11 @@
 //!   collides with Main Hub's project at the home folder), whose chats start in the home folder,
 //!   and the `no-project` alias a create may name it by.
 //! - [`upgrade`]: the one-time move of Main Hub's chats into it.
+//! - [`home_threads`]: a home coordinator's threads stay with it (and move back when they did not).
 //! - [`move_chat`]: Move to project, which takes one of its chats into a real project.
 //! - [`moved_refs`]: a moved session's old ref keeps working.
 
+mod home_threads;
 mod move_chat;
 mod moved_refs;
 mod project;
@@ -38,6 +40,8 @@ pub(crate) fn start_no_project_pass(state: Arc<AppState>) {
                 Ok(project) => {
                     if let Some(id) = project.get("projectId").and_then(serde_json::Value::as_str) {
                         moved_refs::backfill(&db, &state.metadata.server_id, id);
+                        // A home coordinator's threads that landed here go back under it.
+                        home_threads::move_home_threads_back(&state, &db, &repository, id);
                     }
                     upgrade::move_main_hub_chats(&state, &db, &repository, &project)
                 }

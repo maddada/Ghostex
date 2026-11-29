@@ -72,6 +72,11 @@ fn hook_failure_message(error: &str, remote_name: Option<&str>) -> String {
         .collect::<String>();
     if message.is_empty() || message == "Remote gxserver request failed." {
         "Could not reach the remote computer. Reconnect it and try again.".to_string()
+    } else if message == crate::app::helpers::GPUI_REMOTE_GXSERVER_BUSY {
+        format!(
+            "{} was busy. Try again in a moment.",
+            remote_name.unwrap_or("The remote computer")
+        )
     } else {
         message
     }
