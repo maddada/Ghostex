@@ -405,6 +405,10 @@ fn accept_all_default_raise_refused(
                     std::collections::HashMap::new();
                 let mut stored_cmds: std::collections::HashMap<String, String> =
                     std::collections::HashMap::new();
+                // Which CLI Ghostex reads a stored row as, by its icon: a row is judged as the
+                // CLI it was before the request as well as the one the request says.
+                let mut stored_icons: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::new();
                 if let Some(stored_arr) =
                     stored_project.get("customAgents").and_then(Value::as_array)
                 {
@@ -415,6 +419,9 @@ fn accept_all_default_raise_refused(
                                 .and_then(Value::as_str)
                                 .map(|s| s.trim().to_string());
                             stored_modes.insert(key.clone(), mode);
+                            if let Some(icon) = agent.get("icon").and_then(Value::as_str) {
+                                stored_icons.insert(key.clone(), icon.to_string());
+                            }
                             if let Some(cmd) = agent.get("command").and_then(Value::as_str) {
                                 stored_cmds.insert(key, cmd.to_string());
                             }
@@ -454,12 +461,10 @@ fn accept_all_default_raise_refused(
                     }
                     if let Some(cmd) = incoming_cmd {
                         let unchanged = stored_cmds.get(&key).map(String::as_str) == Some(cmd);
+                        let [id, icon] = agent_hints(agent);
+                        let hints = [id, icon, stored_icons.get(&key).map(String::as_str)];
                         if !unchanged
-                            && agent_command_widens_reach(
-                                cmd,
-                                &agent_hints(agent),
-                                AgentCommandUse::SavedRow,
-                            )
+                            && agent_command_widens_reach(cmd, &hints, AgentCommandUse::SavedRow)
                         {
                             return true;
                         }
