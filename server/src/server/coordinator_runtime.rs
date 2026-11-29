@@ -1885,6 +1885,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     && heading.is_none()
                     && message.as_deref().is_some_and(|text| {
                         coordinators::should_hold_finished_report(text, &report.thread)
+                            && !crate::visual_pages::has_page_blocks(text)
                     })
                 {
                     let held_text = message.unwrap_or_default();
@@ -1950,6 +1951,38 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     );
                     continue;
                 }
+                // A Live page the thread showed becomes the coordinator's own page, so the user
+                // answers it in the coordinator's Inbox (visual_pages/forward.rs,
+                // CDXC:Coordinators 2026-11-29).
+                let (message, page_note) = match message {
+                    Some(text) if crate::visual_pages::has_page_blocks(&text) => {
+                        let forward_state = state.clone();
+                        let coordinator_ref = crate::ids::create_global_session_ref(
+                            state.metadata.server_id.as_str(),
+                            &coordinator.0,
+                            &coordinator.1,
+                        );
+                        let original = text.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let forwarded = crate::visual_pages::forward_thread_pages(
+                                &forward_state,
+                                &coordinator_ref,
+                                &original,
+                                |id| {
+                                    crate::visual_pages::stored_page(
+                                        &forward_state.paths.root_dir,
+                                        id,
+                                    )
+                                },
+                            );
+                            let note = crate::visual_pages::forwarded_note(&forwarded);
+                            (Some(forwarded.message), note)
+                        })
+                        .await
+                        .unwrap_or((Some(text), None))
+                    }
+                    message => (message, None),
+                };
                 let body = report_body(
                     &if *cut_off {
                         ThreadReport::CutOff {
@@ -1962,6 +1995,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     },
                     &thread_ref,
                 );
+                let body = match page_note {
+                    Some(note) => format!("{body}\n\n{note}"),
+                    None => body,
+                };
                 let body = match slow_retry {
                     Some(note) => format!("{body}\n\n{note}"),
                     None => body,
