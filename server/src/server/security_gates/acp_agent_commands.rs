@@ -34,12 +34,14 @@ fn writes_acp_command(
 ) -> bool {
     let stored_icon = stored.and_then(|(icon, _)| icon);
     let stored_command = stored.map(|(_, command)| command.trim());
-    let icon = incoming_icon.or(stored_icon);
-    if !is_acp_icon(icon) {
-        return false;
-    }
     let command = incoming_command.map(str::trim).or(stored_command);
-    !is_acp_icon(stored_icon) || command != stored_command
+    // A saved Any ACP agent's command is refused to change whatever icon comes with it: the save
+    // handler drops an icon it does not know (`custom`, empty, any other word) and keeps the
+    // stored `acp`, so the icon as sent says nothing about what is saved (re-review R1).
+    if is_acp_icon(stored_icon) {
+        return command != stored_command;
+    }
+    is_acp_icon(incoming_icon)
 }
 
 fn agent_key(agent: &Value) -> Option<String> {

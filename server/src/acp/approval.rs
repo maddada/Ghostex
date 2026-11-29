@@ -276,10 +276,13 @@ pub fn command_widens_agent_reach(cmd: &str) -> bool {
             | "--trust-tools" => true,
             // A named agent (Kiro's `--agent`, Claude's) brings its own trusted tools, hooks and
             // MCP servers; Ghostex's own hooks agent is the one that may be passed.
+            // Compared as typed, as the Native Kiro reader does: `GHOSTEX` is another agent.
             "--agent" => {
-                let value =
-                    value.or_else(|| tokens.get(index + 1).map(|next| next.to_ascii_lowercase()));
-                value.as_deref() != Some("ghostex")
+                let typed = token
+                    .split_once('=')
+                    .map(|(_, value)| value)
+                    .or_else(|| tokens.get(index + 1).map(String::as_str));
+                typed != Some("ghostex")
             }
             "--permission-mode" => {
                 let value =

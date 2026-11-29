@@ -6,7 +6,7 @@
 //! CDXC:AgentProviders 2026-11-29 DECISION:
 //! User (mockup Q5528): the ACP agent form gets "the Check button only" as its extra. The check runs the command the owner typed on this computer and ends it as soon as it has answered (or after 20 seconds), so nothing is left running.
 //!
-//! CDXC:AgentProviders 2026-11-30 WHY: Only the user's own devices on this computer (the app's owner token and the terminal's token file) may ask, never an agent's session token: the check starts any program as a child of gxserver, outside the session's sandbox and sidebar, and hands its output back. The program runs with a clean environment (no API keys or Ghostex tokens from gxserver's own), in its own process group that is ended as a whole (an `npx`/`uvx`/`sh -c` wrapper's agent too), and every read is bounded: a line over 64 KB or 4 MB in all ends the check, stderr is drained alongside and only its last 4 KB kept, and names are cut to plain text (security review of PR #891, findings 2 and 3).
+//! CDXC:AgentProviders 2026-11-30 WHY: Only the user's own devices on this computer (the app's owner token and the terminal's token file) may ask, never an agent's session token: the check starts any program as a child of gxserver, outside the session's sandbox and sidebar, and hands its output back. The program runs with a clean environment (no API keys or Ghostex tokens from gxserver's own), in its own process group that is ended as a whole (an `npx`/`uvx`/`sh -c` wrapper's agent too), and every read is bounded: a line over 1 MB or 4 MB in all ends the check, stderr is drained alongside and only its last 4 KB kept, and names are cut to plain text (security review of PR #891, findings 2 and 3).
 
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -20,7 +20,7 @@ use crate::security::Principal;
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 /// A longer stdout line ends the check (no `initialize` or `session/new` answer is this big).
-const MAX_LINE_BYTES: usize = 64 * 1024;
+const MAX_LINE_BYTES: usize = 1024 * 1024;
 /// What the check reads from stdout in all before it gives up.
 const MAX_STDOUT_BYTES: usize = 4 * 1024 * 1024;
 /// The tail of stderr kept for the "It said:" line.
@@ -88,14 +88,13 @@ fn caller_kind(caller: &Principal) -> &'static str {
 
 static LOGGER: std::sync::OnceLock<crate::logging::GxserverLogger> = std::sync::OnceLock::new();
 
-/// One `acpCommandCheck` line per check (refused ones too): who asked, which program, how it
-/// ended. The arguments
-/// and leading variables are left out (a key can be one of them).
-fn log_check(caller: &Principal, program: &str, started: Instant, result: &Value) {
+/// One `acpCommandCheck` line per check (refused ones too): who asked, which program, and the
+/// outcome (`refused`, `works` or `failed`). The arguments, leading variables and the message
+/// are left out: a key can be in the command, and the message can quote the program's stderr.
+fn log_check(caller: &Principal, program: &str, started: Instant, outcome: &str) {
     let logger = LOGGER.get_or_init(|| {
         crate::logging::GxserverLogger::new(crate::paths::get_gxserver_paths(None))
     });
-    let ok = result.get("ok").and_then(Value::as_bool) == Some(true);
     let _ = logger.log(crate::logging::GxserverLogInput {
         // Every check starts a program outside any session, so it is always written (not a
         // routine line behind a diagnostic area).
@@ -109,8 +108,7 @@ fn log_check(caller: &Principal, program: &str, started: Instant, result: &Value
         details: Some(json!({
             "caller": caller_kind(caller),
             "program": program,
-            "ok": ok,
-            "message": result.get("message"),
+            "outcome": outcome,
         })),
     });
 }
@@ -119,12 +117,7 @@ fn log_check(caller: &Principal, program: &str, started: Instant, result: &Value
 /// it answered): a command that fails is a result to show, not a request error.
 pub(crate) async fn check(caller: &Principal, params: &Value) -> Result<Value, DomainStateError> {
     if let Err(error) = require_own_device(caller) {
-        log_check(
-            caller,
-            "",
-            Instant::now(),
-            &json!({ "ok": false, "message": "refused" }),
-        );
+        log_check(caller, "", Instant::now(), "refused");
         return Err(error);
     }
     let command = params
@@ -144,7 +137,12 @@ pub(crate) async fn check(caller: &Principal, params: &Value) -> Result<Value, D
     };
     let started = Instant::now();
     let result = run(program, args, envs).await;
-    log_check(caller, &cut_plain(program), started, &result);
+    let outcome = if result.get("ok").and_then(Value::as_bool) == Some(true) {
+        "works"
+    } else {
+        "failed"
+    };
+    log_check(caller, &cut_plain(program), started, outcome);
     Ok(result)
 }
 
@@ -317,7 +315,7 @@ impl BoundedLines {
             }
             // No ACP answer to `initialize` or `session/new` is this long.
             if self.buffer.len() > MAX_LINE_BYTES {
-                return Err("It printed a line too long to read (over 64 KB).".to_string());
+                return Err("It printed a line too long to read (over 1 MB).".to_string());
             }
             if self.done {
                 return Ok(None);
