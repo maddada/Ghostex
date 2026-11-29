@@ -1071,6 +1071,46 @@ async fn answer_session_chat_prompt(
                 })
                 .as_deref()
                 == Some("omp");
+            // CDXC:SessionChat 2026-11-29 WHY: An Allow that names no card (an older client, the CLI) was typed as `1` whatever the screen showed, so on an Antigravity panel whose card is answered only in the terminal it ran "Yes, run command" (the security review of #862). While the card shown, or a fresh reading of the screen, is such a panel, an Allow is refused; Deny stays an Escape.
+            if !approval_send.is_empty() && !omp {
+                let agent = session_chat_agent_for_session(&target.session);
+                let shown = crate::session_chat_options::cached_session_chat_terminal_notice(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                );
+                // Only Antigravity draws such a panel, so only its screen is read again.
+                let on_screen =
+                    if crate::session_chat_options::session_chat_option_agent(agent.as_deref())
+                        == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity)
+                    {
+                        crate::session_chat_send::capture_session_terminal_text(&target.zmx_name)
+                            .await
+                            .and_then(|text| {
+                                crate::session_chat_notice::classify_session_chat_terminal_notice(
+                                    agent.as_deref(),
+                                    &text,
+                                )
+                            })
+                    } else {
+                        None
+                    };
+                if shown
+                    .iter()
+                    .chain(on_screen.iter())
+                    .any(|notice| notice.is_answered_in_terminal())
+                {
+                    return domain_error_response(
+                        endpoint_path,
+                        request_id,
+                        DomainStateError {
+                            code: crate::session_chat_send::ANSWER_IN_TERMINAL,
+                            message: "This approval can only be answered in the terminal."
+                                .to_string(),
+                        },
+                    );
+                }
+            }
             // The hook's approval card (no `noticeDetectedAt`) is applied to OMP's dialog only when
             // that dialog shows the card's request (`verify_omp_hook_answer_targets_dialog`), its
             // Deny included: OMP's Deny is an Escape into whatever dialog is up.
