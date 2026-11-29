@@ -515,8 +515,7 @@ impl Render for ChatOptionMenuPanel {
                 continue;
             }
             if row["accounts"].is_object() {
-                body =
-                    body.child(self.render_accounts(&row["accounts"], window.bounds().origin, cx));
+                body = body.child(self.render_accounts(&row["accounts"], cx));
                 continue;
             }
             if row["separator"] == true {
