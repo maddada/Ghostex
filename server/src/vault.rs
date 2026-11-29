@@ -382,6 +382,7 @@ fn create_key_file(file: &Path) -> Result<[u8; 32], String> {
     }
     match options.open(file) {
         Ok(mut handle) => {
+            crate::platform::owner_only::restrict_file(file);
             handle
                 .write_all(hex_encode(&bytes).as_bytes())
                 .map_err(|error| format!("Couldn't write the vault key file: {error}"))?;

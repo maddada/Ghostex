@@ -124,7 +124,11 @@ fn write_runtime_metadata_file(path: &Path, bytes: &[u8]) -> Result<()> {
 
 #[cfg(not(unix))]
 fn write_runtime_metadata_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    fs::write(path, bytes)?;
+    use std::io::Write;
+
+    let mut file = fs::File::create(path)?;
+    crate::platform::owner_only::restrict_file(path);
+    file.write_all(bytes)?;
     Ok(())
 }
 

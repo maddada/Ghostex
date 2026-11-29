@@ -613,7 +613,9 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)?.write_all(bytes)
+    let mut file = options.open(path)?;
+    crate::platform::owner_only::restrict_file(path);
+    file.write_all(bytes)
 }
 
 /// The quota agy's status line got: `{bucket id: {remaining_fraction, reset_time, disabled}}`. The

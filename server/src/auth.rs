@@ -36,6 +36,8 @@ Authorization parsing must mirror Node's `authorization.split(" ")` behavior in 
 pub fn ensure_gxserver_auth_token(paths: &GxserverPaths) -> Result<GxserverAuthState> {
     fs::create_dir_all(&paths.auth_dir).with_context(|| "create gxserver auth directory")?;
     chmod_if_supported(&paths.auth_dir, AUTH_DIR_MODE)?;
+    // Windows: everything in the auth folder, the token made below included, is this account's only.
+    crate::platform::owner_only::restrict_dir(&paths.auth_dir);
 
     if let Some(existing) = read_gxserver_auth_token(paths)? {
         chmod_if_supported(&paths.auth_token_file, TOKEN_FILE_MODE)?;
@@ -405,7 +407,11 @@ fn write_new_file_with_mode(path: &Path, bytes: &[u8], mode: u32) -> Result<()> 
     }
     #[cfg(not(unix))]
     {
-        fs::write(path, bytes)?;
+        use std::io::Write;
+
+        let mut file = fs::File::create(path)?;
+        crate::platform::owner_only::restrict_file(path);
+        file.write_all(bytes)?;
         let _ = mode;
         Ok(())
     }

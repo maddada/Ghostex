@@ -109,9 +109,14 @@ pub(crate) fn secret_requests_identity(project_id: &str, session_id: &str) -> u6
     hasher.finish()
 }
 
-/// Deletes saved files older than a day; gxserver runs it when it starts.
+/// Deletes saved files older than a day; gxserver runs it when it starts. On Windows it also makes
+/// the folder (and the files an older gxserver left in it) this account's only.
 pub(crate) fn sweep_saved_files(paths: &crate::paths::GxserverPaths) -> usize {
-    store::sweep_expired_files(&store::files_dir(paths))
+    let dir = store::files_dir(paths);
+    if dir.is_dir() {
+        crate::platform::owner_only::restrict_dir(&dir);
+    }
+    store::sweep_expired_files(&dir)
 }
 
 fn republish(state: &AppState, project_id: &str, session_id: &str) {

@@ -102,6 +102,7 @@ pub(crate) fn write(paths: &GxserverPaths, accounts: &[UsageAccount]) -> std::io
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
+        crate::platform::owner_only::restrict_file(&temp);
         let body = serde_json::to_vec(&File {
             accounts: accounts.to_vec(),
         })

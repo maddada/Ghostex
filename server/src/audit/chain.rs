@@ -296,6 +296,7 @@ impl AuditLog {
             use std::os::unix::fs::PermissionsExt;
             let _ = file.set_permissions(std::fs::Permissions::from_mode(FILE_MODE));
         }
+        crate::platform::owner_only::restrict_file(&self.path);
         file.write_all(format!("{line}\n").as_bytes())
             .context("write the security log")?;
         file.sync_data().context("flush the security log")?;

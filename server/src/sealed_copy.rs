@@ -65,6 +65,7 @@ pub(crate) fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
+        crate::platform::owner_only::restrict_file(&temp);
         file.write_all(body)?;
         file.sync_all()
     })()

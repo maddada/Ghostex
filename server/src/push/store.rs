@@ -319,6 +319,7 @@ impl PushRegistrationStore {
                 options.mode(0o600);
             }
             let mut handle = options.open(temp_file)?;
+            crate::platform::owner_only::restrict_file(temp_file);
             handle.write_all(bytes)?;
             handle.sync_all()?;
         }

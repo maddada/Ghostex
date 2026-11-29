@@ -698,6 +698,7 @@ impl SpoolWriter {
             use std::os::unix::fs::PermissionsExt;
             let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
         }
+        crate::platform::owner_only::restrict_file(path);
         Some(file)
     }
 

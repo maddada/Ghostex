@@ -93,6 +93,7 @@ fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     }
     let written = (|| {
         let mut handle = options.open(&partial)?;
+        crate::platform::owner_only::restrict_file(&partial);
         handle.write_all(bytes)?;
         handle.sync_all()?;
         fs::rename(&partial, &file)

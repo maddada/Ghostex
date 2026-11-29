@@ -132,6 +132,7 @@ fn write_credentials(
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
+        crate::platform::owner_only::restrict_file(&temp);
         file.write_all(Value::Object(credentials.clone()).to_string().as_bytes())?;
         file.sync_all()?;
     }
