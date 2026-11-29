@@ -25,9 +25,11 @@ const USAGE: &str = "Usage: cargo xtask test-server <command>
                 add the projects, and print the env lines for the ghostex CLI and `ghostex web`;
                 --binaries runs the gxserver and ghostex in <dir> instead (an older release's, to check
                 compatibility); --network sets what its online check sees (online by default, probe for
-                the real check). By default it runs with a HOME of its own (<home>/user-home), so its
-                agents use no login of yours (~/.claude, ~/.claude.json, ~/.codex) and pairing
-                writes no SSH key line into your ~/.ssh; --real-home gives it your real HOME instead
+                the real check). By default it runs with a HOME of its own (<home>/user-home), the
+                XDG config, data, state and cache folders inside it and no session bus (so no desktop
+                keyring), so its agents use no login of yours (~/.claude, ~/.claude.json, ~/.codex,
+                saved accounts, keyring logins) and pairing writes no SSH key line into your ~/.ssh;
+                --real-home gives it your real HOME, XDG folders and session bus instead
                 (warned: its agents then run on your own logins and write into your home files)
   network <name> online|offline|probe
                 switch what a running test server's online check sees: offline holds Autopilot and
@@ -45,6 +47,60 @@ const PORT_RANGE: std::ops::RangeInclusive<u16> = 58900..=58999;
 const RECORD_FILE: &str = "test-server.json";
 /// Present (holding the tailcat helper's path) for a server with its own HOME: every server unless started with `--real-home`.
 const ISOLATED_HOME_MARKER: &str = "isolated-home";
+/// The session bus address a server with its own HOME gets: a socket that cannot exist (only root
+/// can make `/nonexistent`), so every D-Bus client, and through it the desktop keyring, fails at once.
+const NO_SESSION_BUS: &str = "unix:path=/nonexistent/ghostex-test-server-has-no-session-bus";
+/// Variables that lead to the caller's own logins outside HOME, dropped for a server with its own
+/// HOME (CLAUDE_* and CODEX_* go for every server, `INHERITED_PREFIXES`): gnome-keyring's control
+/// socket, a GnuPG home or old agent socket, the pass store, a forwarded p11-kit token server, and
+/// every other agent CLI's config or account folder gxserver knows (server/src/agents, accounts) and
+/// gh's. SSH_AUTH_SOCK stays (see AGENTS.md).
+const LOGIN_STORE_VARIABLES: &[&str] = &[
+    "GNOME_KEYRING_CONTROL",
+    "GNOME_KEYRING_PID",
+    "GNUPGHOME",
+    "GPG_AGENT_INFO",
+    "PASSWORD_STORE_DIR",
+    "P11_KIT_SERVER_ADDRESS",
+    "GH_CONFIG_DIR",
+    "XSWAP_HOME",
+    "GEMINI_CLI_HOME",
+    "OPENCODE_CONFIG",
+    "OPENCODE_CONFIG_DIR",
+    "COPILOT_HOME",
+    "CURSOR_CONFIG_DIR",
+    "CURSOR_DATA_DIR",
+    "PI_CODING_AGENT_DIR",
+    "PI_CONFIG_DIR",
+    "GROK_HOME",
+    "HERMES_HOME",
+    "KIRO_HOME",
+    "KIMI_CODE_HOME",
+    "QODER_CONFIG_DIR",
+    "CODEBUDDY_CONFIG_DIR",
+    "FREEBUFF_CONFIG_DIR",
+    "DSH_HOME",
+    "GOOGLE_WORKSPACE_CLI_CONFIG_DIR",
+    "GWS_CONFIG_DIR",
+    // Keys and tokens an agent or the tools it runs sign in with; every `*_API_KEY` goes too
+    // (`is_login_store_variable`).
+    "ANTHROPIC_AUTH_TOKEN",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_CONFIG_FILE",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "COPILOT_GITHUB_TOKEN",
+    "HF_TOKEN",
+    "SLACK_BOT_TOKEN",
+    "OP_SERVICE_ACCOUNT_TOKEN",
+];
 const MAX_NAME_LENGTH: usize = 20;
 
 pub fn run(args: &[String]) -> Res<i32> {
@@ -233,6 +289,7 @@ impl Server {
     fn server_id(&self) -> Option<String> {
         read_server_id(&self.identity_file())
     }
+    #[cfg(target_os = "macos")]
     fn label_prefix(&self) -> String {
         // ghostex_paths::launchd_label_prefix for a profile with GHOSTEX_HOME: every launchd job this server creates (zmx sessions, login recovery) starts with it.
         format!("com.madda.ghostex-isolated.{}.", self.port)
@@ -298,16 +355,35 @@ impl Server {
     CDXC:Build 2026-11-27 DECISION:
     User: "test copies and test servers never touch the user's real agent logins or home files." A server started without `--isolated-home` ran its model-picker check (and every agent session) as `claude` on the user's real login, which left 584 `/tmp/gxts-<uid>-<name>/cache/model-picker-scratch` project entries in the real ~/.claude.json. The own HOME is now the default and `--real-home` the warned opt-out; `--isolated-home` is still accepted and does nothing more.
     */
-    /// `HOME` and `GHOSTEX_TAILCAT_BIN` for a server with its own HOME (every server unless started with `--real-home`).
+    /*
+    CDXC:Build 2026-11-29 WHY:
+    The own HOME was not enough on Linux. The caller's XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME still named the real folders, so a test server's account list read the user's saved Claude and Codex logins (cswap's and xswap's `$XDG_DATA_HOME` registries) and their usage. Its DBUS_SESSION_BUS_ADDRESS reached the real session bus, so an agent it started (agy) signed in with the user's Google login from the desktop keyring (Secret Service). The four XDG folders now sit inside the own HOME, and the bus address is a socket path that cannot exist: unsetting it is not enough, because libdbus, GDBus and sd-bus then dial `$XDG_RUNTIME_DIR/bus`, the real bus, and `disabled:` is parsed differently by each library. Every client fails at once with "No such file or directory". XDG_RUNTIME_DIR stays real: gxserver's paths under GHOSTEX_HOME do not use it, and gxserver reads the default `$XDG_RUNTIME_DIR/zmx` folder to keep its server id away from the real server's live daemons; what else lives there (the bus, gnome-keyring's sockets) is reached only through the bus address or the keyring variables dropped here. gpg-agent is not covered: with the own HOME and no GNUPGHOME, `gpgconf --list-dirs agent-socket` still names the real `/run/user/<uid>/gnupg/S.gpg-agent`, because GnuPG puts the agent of its default home (`$HOME/.gnupg`, whatever HOME is) in that one folder, and `systemctl --user` / `systemd-run --user` reach the real user manager through XDG_RUNTIME_DIR the same way.
+    */
+    /// `HOME`, the XDG folders inside it, a session bus address that reaches no bus, and
+    /// `GHOSTEX_TAILCAT_BIN`, for a server with its own HOME (every server unless started with
+    /// `--real-home`, which keeps the caller's values).
     fn isolated_home_environment(&self) -> Vec<(&'static str, String)> {
         let Ok(tailcat) = fs::read_to_string(self.folder.join(ISOLATED_HOME_MARKER)) else {
             return Vec::new();
         };
-        let mut environment = vec![("HOME", self.home().join("user-home").display().to_string())];
+        let user_home = self.home().join("user-home");
+        let inside = |relative: &str| user_home.join(relative).display().to_string();
+        let mut environment = vec![
+            ("HOME", user_home.display().to_string()),
+            ("XDG_CONFIG_HOME", inside(".config")),
+            ("XDG_DATA_HOME", inside(".local/share")),
+            ("XDG_STATE_HOME", inside(".local/state")),
+            ("XDG_CACHE_HOME", inside(".cache")),
+            ("DBUS_SESSION_BUS_ADDRESS", NO_SESSION_BUS.into()),
+        ];
         if !tailcat.trim().is_empty() {
             environment.push(("GHOSTEX_TAILCAT_BIN", tailcat.trim().to_string()));
         }
         environment
+    }
+
+    fn has_isolated_home(&self) -> bool {
+        self.folder.join(ISOLATED_HOME_MARKER).is_file()
     }
 
     /// A command with this server's environment and none of the caller's inherited Ghostex, zmx or
@@ -317,6 +393,13 @@ impl Server {
         for (key, _) in std::env::vars_os() {
             if is_inherited_variable(&key.to_string_lossy()) {
                 command.env_remove(&key);
+            }
+        }
+        if self.has_isolated_home() {
+            for (key, _) in std::env::vars_os() {
+                if is_login_store_variable(&key.to_string_lossy()) {
+                    command.env_remove(&key);
+                }
             }
         }
         command.envs(self.environment());
@@ -335,7 +418,7 @@ impl Server {
             "# It first drops the GHOSTEX_*/ZMX_* variables an agent's shell carries for the real server, and".to_string(),
             "# the agent's own CLAUDE_*/CLAUDECODE/CODEX_* ones (its account folders).".to_string(),
             format!(
-                "unset $(env | awk -F= '/^({})/ {{print $1}}')",
+                "for gxts_name in $(env | awk -F= '/^({})/ {{print $1}}'); do unset \"$gxts_name\"; done; unset gxts_name",
                 INHERITED_PREFIXES
                     .iter()
                     .map(|prefix| if prefix.ends_with('_') { prefix.to_string() } else { format!("{prefix}=") })
@@ -343,6 +426,15 @@ impl Server {
                     .join("|")
             ),
         ];
+        if self.has_isolated_home() {
+            lines.push("# Its own HOME: no variable that leads to your real keyring, GnuPG, pass store, agent config folders or API keys.".to_string());
+            lines.push(format!("unset {}", LOGIN_STORE_VARIABLES.join(" ")));
+            lines.push(
+                // A loop, not `unset $(…)`: zsh prints "unset: not enough arguments" when nothing matches.
+                "for gxts_name in $(env | awk -F= '$1 ~ /_API_KEY$/ || $1 ~ /^OP_SESSION_/ {print $1}'); do unset \"$gxts_name\"; done; unset gxts_name"
+                    .to_string(),
+            );
+        }
         for (key, value) in self.environment() {
             lines.push(format!("export {key}={}", shell_quote(&value)));
         }
@@ -835,6 +927,15 @@ fn free_server_id(taken: &std::collections::HashSet<String>) -> Res<String> {
 /// prefix; any other is one exact name (`CLAUDECODE`, set by Claude Code beside its CLAUDE_CODE_*).
 const INHERITED_PREFIXES: [&str; 5] = ["GHOSTEX_", "ZMX_", "CLAUDE_", "CLAUDECODE", "CODEX_"];
 
+/// What `command` and `env.sh` drop for a server with its own HOME: `LOGIN_STORE_VARIABLES`, every
+/// `*_API_KEY` (ANTHROPIC_, OPENAI_, GEMINI_, GOOGLE_, OPENROUTER_, XAI_, CURSOR_ and the rest an
+/// agent reads), and the 1Password CLI's signed-in `OP_SESSION_*`.
+fn is_login_store_variable(key: &str) -> bool {
+    LOGIN_STORE_VARIABLES.contains(&key)
+        || key.ends_with("_API_KEY")
+        || key.starts_with("OP_SESSION_")
+}
+
 fn is_inherited_variable(key: &str) -> bool {
     // Collab's development switches (the component to install, a local relay, the unpinned guest
     // page) are meant for the test server (server/share-relay/README.md).
@@ -893,6 +994,44 @@ fn print_isolation(server: &Server) -> Res {
         String::from_utf8_lossy(&listed.stdout).split_whitespace().collect::<Vec<_>>().join(", ")
     );
     println!("{inherited}");
+    if server.has_isolated_home() {
+        // Names only: the values are keys and tokens.
+        let login_dropped = std::env::vars_os()
+            .map(|(key, _)| key.to_string_lossy().to_string())
+            .filter(|key| is_login_store_variable(key))
+            .collect::<Vec<_>>();
+        let login_leaked = String::from_utf8_lossy(&seen.stdout)
+            .lines()
+            .filter_map(|line| line.split_once('=').map(|(key, _)| key.to_string()))
+            .filter(|key| is_login_store_variable(key))
+            .collect::<Vec<_>>();
+        println!(
+            "  login, keyring and agent config variables, API keys and tokens dropped: {} [{}]; left in the server's environment: [{}]",
+            login_dropped.len(),
+            login_dropped.join(", "),
+            login_leaked.join(", ")
+        );
+    }
+    let seen_text = String::from_utf8_lossy(&seen.stdout);
+    let seen_value = |name: &str| {
+        seen_text
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}=")).map(str::to_string))
+            .unwrap_or_else(|| "(unset)".into())
+    };
+    println!(
+        "  login folders and bus it sees: {}",
+        [
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CACHE_HOME",
+            "DBUS_SESSION_BUS_ADDRESS"
+        ]
+        .map(|name| format!("{name}={}", seen_value(name)))
+        .join(", ")
+    );
     Ok(())
 }
 
