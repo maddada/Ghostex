@@ -132,6 +132,18 @@ impl GhostexGpuiApp {
         );
         let scaled = |value: f32| px(value * scale);
         let frosted = crate::app::window::frosted_host::frosted_hosting_active();
+        // Inside the window over an art theme the panel shows the blurred artwork under its colour
+        // (helpers/floating_glass.rs), in a frame of its own so the rows scroll over it.
+        let backdrop = (!frosted)
+            .then(|| {
+                crate::app::helpers::floating_glass_backdrop(
+                    gpui::Corners::all(scaled(8.0)),
+                    titlebar_popup_menu_background(),
+                    crate::app::helpers::chrome_uses_light_appearance(),
+                )
+            })
+            .flatten();
+        let frame = div().absolute().left(relative.x).top(relative.y);
         let mut content = v_flex()
             .on_children_prepainted(super::menus::measure_menu_panel(
                 view,
@@ -139,9 +151,6 @@ impl GhostexGpuiApp {
                 scaled(PANEL_PADDING * 2.0) + px(2.0),
             ))
             .id(format!("native-sidebar-menu-panel-{panel_index}"))
-            .absolute()
-            .left(relative.x)
-            .top(relative.y)
             .w(bounds.size.width)
             .max_h(bounds.size.height)
             .overflow_y_scroll()
@@ -154,6 +163,8 @@ impl GhostexGpuiApp {
             .border_color(titlebar_popup_menu_border_color())
             .bg(if frosted {
                 popup_window_surface(titlebar_popup_menu_background())
+            } else if backdrop.is_some() {
+                gpui::transparent_black()
             } else {
                 titlebar_popup_menu_background()
             })
@@ -222,7 +233,7 @@ impl GhostexGpuiApp {
             };
             content = content.child(row);
         }
-        content.into_any_element()
+        frame.children(backdrop).child(content).into_any_element()
     }
 
     fn render_agent_launcher_row(
