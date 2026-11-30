@@ -2321,7 +2321,12 @@ fn codex_file_change_summary(locations: &[Value], reason: Option<&str>) -> Strin
         .filter_map(|location| location.get("path").and_then(Value::as_str))
         .collect();
     if paths.is_empty() {
-        reason.unwrap_or("file changes").to_string()
+        // No file is named: the reason is the agent's own words, shown as words, so nothing
+        // reads them as the file the edit changes (server/autopilot_write_reach.rs).
+        match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
+            Some(reason) => format!("File changes: {reason}"),
+            None => "file changes".to_string(),
+        }
     } else {
         paths.join("\n")
     }
@@ -2369,6 +2374,11 @@ fn extract_codex_change_locations(changes: &Value) -> Vec<Value> {
                     if let Some(mp) = kind_obj.get(move_key).and_then(Value::as_str) {
                         push_path(&mut locations, mp);
                     }
+                }
+            }
+            for move_key in ["move_path", "movePath"] {
+                if let Some(mp) = val.get(move_key).and_then(Value::as_str) {
+                    push_path(&mut locations, mp);
                 }
             }
         }

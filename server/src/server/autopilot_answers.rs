@@ -866,9 +866,11 @@ pub(super) fn decide_prompt(
                 let class = if plan {
                     Class::Plain
                 } else {
-                    // Only a Native chat's host reports Claude's flag (acp/claude_flagged.rs); a
-                    // terminal chat's card carrying such a note came from somewhere else.
+                    // Only the host of a Native Claude chat reports Claude's flag
+                    // (acp/claude_flagged.rs). A terminal chat's card carrying such a note came
+                    // from somewhere else, and another agent's Native chat writes its own notes.
                     let claude_flagged_place = crate::acp::session_is_acp(session)
+                        && is_claude(session)
                         && crate::acp::is_claude_flagged_place(reason.as_deref());
                     classify_request(&tool, &text, project_path, claude_flagged_place)
                 };
@@ -1110,13 +1112,17 @@ pub(super) fn decide_prompt(
             Class::Safe
         } else {
             // A file change is judged by the file its panel names ("Edit file", then the path),
-            // not by the text it writes into it (autopilot_write_reach.rs).
-            let file = notice
-                .permission_request
-                .as_ref()
-                .filter(|_| super::autopilot_write_reach::changes_files(&tool.to_ascii_lowercase()))
-                .and_then(|request| request.subject.as_deref());
-            classify(&tool, file.unwrap_or(&text), project_path)
+            // not by the text it writes into it (autopilot_write_reach.rs). A panel that names
+            // no file is judged as naming none, never by what it shows instead.
+            if super::autopilot_write_reach::changes_files(&tool.to_ascii_lowercase()) {
+                let file = notice
+                    .permission_request
+                    .as_ref()
+                    .and_then(|request| request.subject.as_deref());
+                classify(&tool, file.unwrap_or_default(), project_path)
+            } else {
+                classify(&tool, &text, project_path)
+            }
         };
         let labels = notice_rows(&notice);
         let yes = approving_row(&labels);
@@ -1222,6 +1228,12 @@ pub(super) fn decide_prompt(
         );
     }
     None
+}
+
+/// Whether `session` runs Claude Code itself.
+fn is_claude(session: &Value) -> bool {
+    crate::session_chat_follower::session_chat_agent_for_session(session).as_deref()
+        == Some("claude")
 }
 
 /// Whether `session` runs Antigravity.

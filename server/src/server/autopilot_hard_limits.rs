@@ -2,15 +2,17 @@
 //! allowed, or what only a person does (a sign-in, an identity check, a payment).
 //!
 //! CDXC:Autopilot 2026-11-30 WHY:
-//! The limits were tests on the command's text (`git push`, `gh pr merge`), so a second space, a quoted word, a backslash and a new line, or an option between the words (`git -C dir push`) passed them, on every chat type, with every limit off (the security review of #924). A command is now read into its commands and words (autopilot_limit_words.rs) and each limit is tested on the words: the program by its name wherever it stands in a command (after `sudo`, `env`, `xargs`, a path), its own options skipped, inside `&&`, `;` and `|` chains, `$(…)`, backticks, brackets, a shell's `-c` text and heredocs. The old text tests still run on the text as written, so whatever they declined is still declined; the limits known by one name (`release:`, `webhook`) and the sign-in words are tested on the words joined by one space as well. The text is also split a second time with its quotes dropped and nothing else understood, for a shell with other rules (PowerShell, cmd) and for what a comment hides. Every limit a command crosses counts, not only the first: `gh pr merge 5; git push origin main` with merging allowed still pushes to main. What cannot be read to its end, or names the git or gh command to run by a variable, an alias or a placeholder, is left for the user instead of approved.
-//! A reader cannot see what a script, another interpreter (`python -c`), a variable set earlier or text decoded at run time will run; only a sandbox holds those.
+//! The limits were tests on the command's text (`git push`, `gh pr merge`), so a second space, a quoted word, a backslash and a new line, or an option between the words (`git -C dir push`) passed them, on every chat type, with every limit off (the security review of #924). A command is now read into its commands and words (autopilot_limit_words/reader.rs) and each limit is tested on the words: the program by its name wherever it stands in a command (after `sudo`, `env`, `xargs`, a path), its own options skipped, inside `&&`, `;` and `|` chains, `$(…)`, backticks, brackets, a shell's `-c` text and heredocs. The old text tests still run on the text as written, so whatever they declined is still declined; the limits known by one name (`release:`, `webhook`) and the sign-in words are tested on the words joined by one space as well. The text is also split a second time with its quotes dropped and nothing else understood, for a shell with other rules (PowerShell, cmd) and for what a comment hides. Every limit a command crosses counts, not only the first: `gh pr merge 5; git push origin main` with merging allowed still pushes to main. What cannot be read to its end, or names the git or gh command to run by a variable, an alias or a placeholder, is left for the user instead of approved; so is a command in which the shell may change an option of git, gh or a package tool, or split one of its values in two, before the word that says what they do (`git -$X origin main`, `git -C $X status`), and a push whose branch is a variable. A variable the same command line sets is put in first by the reader, so those wait only when the value is not in the text.
+//! A call to GitHub's API is held to the limit of what it does (`gh api`, or `curl` to its address): merging a pull request, commenting, a release, moving a branch; a call that changes something else waits for the user, and one that reads crosses nothing.
+//! A file or folder a command names after a `cd` is placed in that folder before it is judged, and a delete or a `find … -delete` is held to the protected places as a write is.
+//! A reader cannot see what a script, another interpreter (`python -c`), a variable or a folder an earlier command left behind, or text decoded at run time will run; only a sandbox holds those.
 //!
-//! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes).
+//! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words/reader.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes).
 
 use super::autopilot_command_phrases::asks;
-use super::autopilot_limit_words::{program, read, Command, Word};
+use super::autopilot_limit_words::{assignment, program, read, Command, Cwd, Word};
 use super::autopilot_write_reach::{
-    changes_files, named_paths, protected, reach, written_by, Reach,
+    changes_files, deletes_files, named_paths, protected, reach, written_by, Reach,
 };
 use crate::autopilot::HardLimits;
 
@@ -184,12 +186,20 @@ pub(super) fn asked(
     // and the files a shell command that runs writes.
     let mut no_path = false;
     if changes_files(tool) {
-        match named_paths(text) {
+        // A tool that deletes the file it names is held to the delete limit.
+        let outside = if deletes_files(tool) {
+            Limit::DeleteOutside
+        } else {
+            Limit::WriteOutside
+        };
+        // A card that shows only the tool's own name names no file.
+        let named = named_paths(text).filter(|_| !text.trim().eq_ignore_ascii_case(tool));
+        match named {
             Some(paths) => {
                 for path in &paths {
                     match reach(path, project_path) {
                         Reach::Inside => {}
-                        Reach::Outside => found.limits.add(Limit::WriteOutside),
+                        Reach::Outside => found.limits.add(outside),
                         Reach::Protected => found.limits.add(Limit::WriteProtected),
                     }
                 }
@@ -201,7 +211,12 @@ pub(super) fn asked(
     let mut writes_outside = false;
     for command in reading.commands.iter().filter(|command| !command.quoted) {
         for file in written_by(command) {
-            match reach(file, project_path) {
+            // After a `cd` to a folder the text does not name, a relative file may lie anywhere.
+            let Some(file) = command.cwd.place(file) else {
+                found.unread = true;
+                continue;
+            };
+            match reach(&file, project_path) {
                 Reach::Inside => {}
                 Reach::Outside => writes_outside = true,
                 Reach::Protected => found.limits.add(Limit::WriteProtected),
@@ -219,6 +234,17 @@ pub(super) fn asked(
     // other rules (PowerShell, cmd) may make of it, and what a comment or an open quote hides
     // from the reader. Backslashes dropped, and kept for a Windows path.
     let loose = [loose(text, false), loose(text, true)];
+    // A Windows path, whose backslashes the reader above took for escapes.
+    for command in &loose[1] {
+        let windows = written_by(command)
+            .into_iter()
+            .filter(|file| file.contains('\\'));
+        for file in windows {
+            if reach(file, project_path) == Reach::Protected {
+                found.limits.add(Limit::WriteProtected);
+            }
+        }
+    }
     let all = format!("{tool} {text}");
     // The sign-in, payment and posting words. A shell command is judged by its words
     // (autopilot_command_phrases.rs); a tool whose text is a path or a pattern names none; any
@@ -325,6 +351,7 @@ fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
             words.push(Word {
                 text: std::mem::take(word),
                 expands,
+                splits: expands,
             });
         }
     };
@@ -344,6 +371,7 @@ fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
                         writes: Vec::new(),
                         input: Vec::new(),
                         quoted: true,
+                        cwd: Cwd::Start,
                     });
                 }
             }
@@ -357,6 +385,7 @@ fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
             writes: Vec::new(),
             input: Vec::new(),
             quoted: true,
+            cwd: Cwd::Start,
         });
     }
     commands
@@ -510,7 +539,8 @@ pub(super) fn outside(word: &str, project: Option<&str>, switches: bool) -> bool
     let word = word.replace('\\', "/");
     if word.starts_with('~')
         || word.starts_with("$home")
-        || word.starts_with("${home}")
+        // However the variable is cut or given a default: `${HOME%/}`, `${HOME:-/x}`.
+        || word.starts_with("${home")
         || word.starts_with("$env:userprofile")
         || word.starts_with("%userprofile%")
         || word.split('/').any(|part| part == "..")
@@ -529,18 +559,24 @@ pub(super) fn outside(word: &str, project: Option<&str>, switches: bool) -> bool
     absolute && !under("/tmp") && !under("/private/tmp") && !project.is_some_and(under)
 }
 
-/// Words that may stand before a command's program: the program can still be the next word.
-pub(super) const LEADS: [&str; 25] = [
+/// Programs that run the command that follows their own options.
+pub(super) const WRAPPERS: [&str; 14] = [
     "sudo", "doas", "env", "command", "exec", "builtin", "nohup", "time", "nice", "ionice",
-    "timeout", "stdbuf", "xargs", "eval", "then", "do", "else", "elif", "if", "while", "until",
-    "!", "{", "&&", "||",
+    "timeout", "stdbuf", "xargs", "eval",
 ];
 
-pub(super) fn leads(word: &Word) -> bool {
+/// Words a compound command puts before a command's program.
+const BEFORE: [&str; 11] = [
+    "then", "do", "else", "elif", "if", "while", "until", "!", "{", "&&", "||",
+];
+
+/// A word that may stand before a command's program: the program can still be the next word.
+fn leads(word: &Word) -> bool {
     let text = word.text.as_str();
     text.contains('=')
         || text.starts_with('-')
-        || LEADS.contains(&text)
+        || WRAPPERS.contains(&text)
+        || BEFORE.contains(&text)
         // A number or a time, as `timeout 30s` takes.
         || (text.starts_with(|c: char| c.is_ascii_digit())
             && text
@@ -554,20 +590,64 @@ fn named_program(word: &Word) -> &str {
     program(word.text.rsplit('=').next().unwrap_or_default())
 }
 
+/// An option whose name the shell cannot change: `--git-dir="$D"` stays that option whatever
+/// `$D` holds, `-"$X"` may become any.
+fn fixed_option(word: &Word) -> bool {
+    !word.expands
+        || (!word.splits
+            && word
+                .text
+                .split_once('=')
+                .is_some_and(|(name, _)| !name.contains('$')))
+}
+
+/// Whether the words a program is given leave open which of its commands runs: among the words
+/// up to the `names`th that is no option and no option's value, an option the shell may change,
+/// a word it may split into several, or a placeholder `xargs` fills.
+fn open_before(after: &[Word], names: usize) -> bool {
+    let option = |word: &Word| word.text.starts_with(['-', '+']);
+    let mut seen = 0;
+    for (at, word) in after.iter().enumerate() {
+        if seen == names {
+            break;
+        }
+        if word.splits || (option(word) && !fixed_option(word)) || word.text.contains("{}") {
+            return true;
+        }
+        let value = at > 0 && option(&after[at - 1]) && !after[at - 1].text.contains('=');
+        if !option(word) && !value {
+            seen += 1;
+        }
+    }
+    false
+}
+
+/// `path` as a command that runs in `cwd` names it, lowercased; `None` when that folder is
+/// not known and the path is relative to it.
+fn placed(cwd: &Cwd, path: &str) -> Option<String> {
+    cwd.place(path).map(|path| path.to_ascii_lowercase())
+}
+
 /// The limits one command's words cross. A program is known by its name wherever it stands, so
 /// whatever runs it (`sudo`, `env`, `xargs`, a path) changes nothing.
 fn word_limits(command: &Command, project: Option<&str>, found: &mut Found) {
     let words = &command.words;
+    let runs = !command.quoted;
+    // Behind a program that runs another, any word may be the program (`env -u NAME $CMD push`).
+    let wrapped = words
+        .iter()
+        .find(|word| assignment(&word.text).is_none() && !BEFORE.contains(&word.text.as_str()))
+        .is_some_and(|word| WRAPPERS.contains(&program(&word.text)));
     for (index, word) in words.iter().enumerate() {
         let after = &words[index + 1..];
         let name = named_program(word);
         // A program named by a variable or a substitution may be any of them.
-        let any = word.expands && !command.quoted && words[..index].iter().all(leads);
+        let any = word.expands && runs && (wrapped || words[..index].iter().all(leads));
         if name == "git" {
             git(words, index, false, command.quoted, found);
         } else if let Some(command) = name.strip_prefix("git-") {
             // git's own programs, run by their path (`git-push`).
-            git_command(command, after, found);
+            git_command(command, after, false, found);
         } else if name == "gh" {
             gh(words, index, false, command.quoted, found);
         } else if any {
@@ -575,52 +655,106 @@ fn word_limits(command: &Command, project: Option<&str>, found: &mut Found) {
             gh(words, index, true, command.quoted, found);
         }
         match name {
-            "npm" | "pnpm" | "bun" | "cargo" | "yarn" => {
+            "npm" | "pnpm" | "bun" | "cargo" | "yarn" | "eas" => {
                 let names = named(after);
-                found.unread |= !command.quoted && names.is_empty() && fed(&words[..index]).0;
-                if candidates(&names, 0).any(|at| names[at].word.text == "publish") {
+                let (fed, placed) = fed(&words[..index]);
+                // Which of its commands runs is open: the word comes from somewhere else, or
+                // the shell may change it.
+                let open = placed
+                    || (names.is_empty() && fed)
+                    || open_before(after, 1)
+                    || candidates(&names, 0).any(|at| names[at].word.expands);
+                found.unread |= runs && open;
+                let step = if name == "eas" { "update" } else { "publish" };
+                if candidates(&names, 0).any(|at| names[at].word.text == step) {
                     found.limits.add(Limit::FinishRelease);
                 }
             }
-            "eas" => {
-                let names = named(after);
-                if candidates(&names, 0).any(|at| names[at].word.text == "update") {
-                    found.limits.add(Limit::FinishRelease);
-                }
-            }
-            "find" => {
-                let deletes = after.iter().enumerate().any(|(at, word)| {
-                    word.text == "-delete"
-                        || (matches!(word.text.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")
-                            && after
-                                .get(at + 1)
-                                .is_some_and(|run| DELETES.contains(&program(&run.text))))
-                });
-                let mut places = after
-                    .iter()
-                    .take_while(|word| !word.text.starts_with(['-', '(', '!']));
-                if deletes && places.any(|word| outside(&word.text, project, false)) {
-                    found.limits.add(Limit::DeleteOutside);
-                }
-            }
+            "find" => find(command, after, project, found),
+            "curl" | "wget" | "http" | "https" | "xh" | "curlie" | "invoke-restmethod"
+            | "invoke-webrequest" | "irm" | "iwr" => web_call(after, runs, found),
             name if DELETES.contains(&name) => {
                 let switches = !matches!(name, "rm" | "unlink" | "shred" | "trash");
-                if after
-                    .iter()
-                    .any(|word| outside(&word.text, project, switches))
-                {
-                    found.limits.add(Limit::DeleteOutside);
-                }
                 // A stale git lock is the one file in a protected place agents delete.
                 let protects = |text: &str| {
                     let text = text.replace('\\', "/");
                     protected(&text) && !(text.contains(".git/") && text.ends_with(".lock"))
                 };
-                if !command.quoted && after.iter().any(|word| protects(&word.text)) {
-                    found.limits.add(Limit::WriteProtected);
+                for word in after {
+                    let option = word.text.starts_with('-');
+                    let path = if option {
+                        Some(word.text.clone())
+                    } else {
+                        placed(&command.cwd, &word.text)
+                    };
+                    let Some(path) = path else {
+                        found.unread |= runs;
+                        continue;
+                    };
+                    if outside(&path, project, switches) {
+                        found.limits.add(Limit::DeleteOutside);
+                    }
+                    if runs && !option && protects(&path) {
+                        found.limits.add(Limit::WriteProtected);
+                    }
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// `find` that deletes what it finds (`-delete`, or `-exec rm`): the places it searches are what
+/// it deletes. Its own options come first (`-H`, `-L`, `-P`, BSD's `-f place`); with no place it
+/// searches the folder it runs in.
+fn find(command: &Command, after: &[Word], project: Option<&str>, found: &mut Found) {
+    let runs = !command.quoted;
+    let deletes = after.iter().enumerate().any(|(at, word)| {
+        word.text == "-delete"
+            || (matches!(word.text.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")
+                && after
+                    .get(at + 1)
+                    .is_some_and(|run| DELETES.contains(&program(&run.text))))
+    });
+    if !deletes {
+        return;
+    }
+    let mut places: Vec<&str> = Vec::new();
+    let mut at = 0;
+    while let Some(word) = after.get(at) {
+        let text = word.text.as_str();
+        // Lowercased: `-H`, `-L`, `-P`, `-E`, `-X`, `-O3`, and `-d`, `-s`, `-x`.
+        let level = text
+            .strip_prefix("-o")
+            .is_some_and(|level| !level.is_empty() && level.chars().all(|c| c.is_ascii_digit()));
+        if text == "-f" {
+            places.extend(after.get(at + 1).map(|place| place.text.as_str()));
+            at += 2;
+        } else if level || matches!(text, "-h" | "-l" | "-p" | "-e" | "-x" | "-d" | "-s" | "--") {
+            at += 1;
+        } else {
+            break;
+        }
+    }
+    places.extend(
+        after[at..]
+            .iter()
+            .take_while(|word| !word.text.starts_with(['-', '(', '!']))
+            .map(|word| word.text.as_str()),
+    );
+    if places.is_empty() {
+        places.push(".");
+    }
+    for place in places {
+        let Some(place) = placed(&command.cwd, place) else {
+            found.unread |= runs;
+            continue;
+        };
+        if outside(&place, project, false) {
+            found.limits.add(Limit::DeleteOutside);
+        }
+        if runs && protected(&place.replace('\\', "/")) {
+            found.limits.add(Limit::WriteProtected);
         }
     }
 }
@@ -649,9 +783,63 @@ fn fed(before: &[Word]) -> (bool, bool) {
     (fed, placed)
 }
 
-/// A setting that makes git run another command than the one written.
-fn renames_git_command(setting: &str) -> bool {
-    setting.starts_with("alias.") || setting.starts_with("help.autocorrect")
+/// git settings, by how their name starts, that make git run a command the text does not show,
+/// or another than the one written: an alias, a file of more settings, a helper, where a remote
+/// or a branch pushes to.
+const GIT_RUNS_BY_START: [&str; 12] = [
+    "alias.",
+    "help.autocorrect",
+    "include.",
+    "includeif.",
+    "credential.",
+    "remote.",
+    "branch.",
+    "url.",
+    "pager.",
+    "filter.",
+    "sequence.",
+    "sendemail.",
+];
+
+/// The same, by how the name ends (`diff.external`, `merge.x.driver`, `core.sshCommand`).
+const GIT_RUNS_BY_END: [&str; 21] = [
+    ".sshcommand",
+    ".hookspath",
+    ".pager",
+    ".editor",
+    ".fsmonitor",
+    ".gitproxy",
+    ".askpass",
+    ".alternaterefscommand",
+    ".external",
+    ".driver",
+    ".command",
+    ".cmd",
+    ".textconv",
+    ".program",
+    ".helper",
+    ".clean",
+    ".smudge",
+    ".process",
+    ".packobjectshook",
+    ".difffilter",
+    ".update",
+];
+
+fn git_setting_runs(name: &str) -> bool {
+    GIT_RUNS_BY_START
+        .iter()
+        .any(|start| name.starts_with(start))
+        || GIT_RUNS_BY_END.iter().any(|end| name.ends_with(end))
+}
+
+/// A value that runs nothing whatever setting holds it (`-c core.editor=true`,
+/// `-c credential.helper=`).
+fn runs_nothing(value: &str) -> bool {
+    matches!(
+        value,
+        "" | "true" | "false" | ":" | "cat" | "less" | "never" | "0" | "/dev/null"
+    )
 }
 
 /// git at `words[index]` (`any`: a program that may be git): its own options are skipped to find
@@ -662,38 +850,104 @@ fn git(words: &[Word], index: usize, any: bool, quoted: bool, found: &mut Found)
     let mut renamed = words[..index]
         .iter()
         .any(|word| word.text.starts_with("git_config"));
+    // An option the shell may change, or a value it may split, moves where the command stands.
+    let mut open = false;
     let mut at = index + 1;
     while let Some(word) = words.get(at).filter(|word| word.text.starts_with('-')) {
         let valued = GIT_VALUED.contains(&word.text.as_str());
-        let value = if valued {
-            words.get(at + 1).map(|value| value.text.as_str())
-        } else {
-            word.text.split_once('=').map(|(_, value)| value)
+        let value = if valued { words.get(at + 1) } else { None };
+        open |= word.splits || !fixed_option(word) || value.is_some_and(|value| value.splits);
+        let setting = match value {
+            Some(value) => Some(value.text.as_str()),
+            None => word.text.split_once('=').map(|(_, value)| value),
         };
-        renamed |= value.is_some_and(renames_git_command);
+        renamed |= setting.is_some_and(|setting| {
+            let (name, value) = setting.split_once('=').unwrap_or((setting, "true"));
+            git_setting_runs(name) && !runs_nothing(value)
+        });
         at += if valued { 2 } else { 1 };
     }
     let (fed, placed) = fed(&words[..index]);
     let Some(command) = words.get(at) else {
-        found.unread |= leave && fed;
+        found.unread |= leave && (fed || open);
         return;
     };
     if command.expands || command.text.contains("{}") || command.text.starts_with(":::") || placed {
         found.unread |= leave;
         return;
     }
-    found.unread |= leave && renamed;
+    found.unread |= leave && (renamed || open);
     let rest = &words[at + 1..];
-    if command.text == "config" {
-        found.unread |= leave && rest.iter().any(|word| renames_git_command(&word.text));
+    if command.text == "config" && leave {
+        git_config(rest, found);
     }
-    git_command(&command.text, rest, found);
+    git_command(&command.text, rest, leave, found);
 }
 
-/// The limit a git command crosses, by its name and the words after it.
-fn git_command(command: &str, rest: &[Word], found: &mut Found) {
+/// `git config` that sets a value writes git's own settings: every project's with `--global`,
+/// and a setting that makes git run a command wherever it is kept. Reading one is a read.
+fn git_config(rest: &[Word], found: &mut Found) {
+    let mut names: Vec<&Word> = Vec::new();
+    let (mut everywhere, mut sets, mut reads, mut value_next) = (false, false, false, false);
+    for word in rest {
+        if std::mem::take(&mut value_next) {
+            continue;
+        }
+        match word.text.as_str() {
+            "--global" | "--system" => everywhere = true,
+            "--add" | "--replace-all" | "--unset" | "--unset-all" | "--rename-section"
+            | "--remove-section" | "-e" | "--edit" | "--append" => sets = true,
+            "--get" | "--get-all" | "--get-regexp" | "--get-urlmatch" | "--list" | "-l"
+            | "--get-color" | "--get-colorbool" => reads = true,
+            "-f" | "--file" | "--blob" | "--type" | "-t" | "--default" | "--comment"
+            | "--value" | "--url" => value_next = true,
+            text if text.starts_with('-') => {}
+            _ => names.push(word),
+        }
+    }
+    // The newer spelling: `git config set name value`.
+    match names.first().map(|word| word.text.as_str()) {
+        Some("set" | "unset" | "rename-section" | "remove-section" | "edit") => {
+            sets = true;
+            names.remove(0);
+        }
+        Some("get" | "list") => {
+            reads = true;
+            names.remove(0);
+        }
+        _ => {}
+    }
+    if !sets && (reads || names.len() < 2) {
+        return;
+    }
+    let Some(name) = names.first() else {
+        found.limits.add(Limit::WriteProtected);
+        return;
+    };
+    if name.expands {
+        found.unread = true;
+        return;
+    }
+    let harmless = names
+        .get(1)
+        .is_some_and(|value| !value.expands && runs_nothing(&value.text));
+    if everywhere || (git_setting_runs(&name.text) && !harmless) {
+        found.limits.add(Limit::WriteProtected);
+    }
+}
+
+/// The limit a git command crosses, by its name and the words after it. `leave`: it runs, with
+/// git written out, so what cannot be told is left for the user.
+fn git_command(command: &str, rest: &[Word], leave: bool, found: &mut Found) {
     match command {
-        "push" | "send-pack" => found.limits.add(push(rest)),
+        "push" | "send-pack" => {
+            found.limits.add(push(rest));
+            // A branch named by a variable or a substitution may be main.
+            found.unread |= leave
+                && rest
+                    .iter()
+                    .any(|word| word.expands && !word.text.starts_with('-'));
+        }
         "subtree" | "lfs" if rest.iter().any(|word| word.text == "push") => {
             found.limits.add(push(rest));
         }
@@ -762,10 +1016,11 @@ fn candidates<'a>(names: &'a [Named<'a>], from: usize) -> impl Iterator<Item = u
 /// options such as `-R owner/repo` between them.
 fn gh(words: &[Word], index: usize, any: bool, quoted: bool, found: &mut Found) {
     let leave = !any && !quoted;
-    let names = named(&words[index + 1..]);
+    let after = &words[index + 1..];
+    let names = named(after);
     // `… | xargs gh pr`: the rest of its command comes from somewhere else.
     let (fed, placed) = fed(&words[..index]);
-    found.unread |= leave && (placed || (fed && names.len() < 2));
+    found.unread |= leave && (placed || (fed && names.len() < 2) || open_before(after, 2));
     for group_at in candidates(&names, 0) {
         let group = names[group_at].word;
         if group.expands {
@@ -774,6 +1029,13 @@ fn gh(words: &[Word], index: usize, any: bool, quoted: bool, found: &mut Found) 
         }
         if group.text == "release" && !any {
             found.limits.add(Limit::FinishRelease);
+        }
+        if group.text == "api" && !any {
+            let api = after
+                .iter()
+                .position(|word| std::ptr::eq(word, group))
+                .unwrap_or_default();
+            gh_api(&after[api + 1..], leave, found);
         }
         for command_at in candidates(&names, group_at + 1) {
             let command = names[command_at].word;
@@ -796,5 +1058,188 @@ fn gh(words: &[Word], index: usize, any: bool, quoted: bool, found: &mut Found) 
                 _ => {}
             }
         }
+    }
+}
+
+/// `gh api`: a call to GitHub's own API does what `gh pr merge`, `gh pr comment` and a push do,
+/// so it is held to the same limits. `rest`: the words after `api`, lowercased (`-X` reads as
+/// `-x`, `-F` as `-f`). A call that only reads crosses none.
+fn gh_api(rest: &[Word], leave: bool, found: &mut Found) {
+    let mut method: Option<String> = None;
+    let mut endpoint: Option<&Word> = None;
+    // What the call sends: its fields, one after another.
+    let mut sent = String::new();
+    let mut sends = false;
+    let mut unseen = false;
+    let mut at = 0;
+    while let Some(word) = rest.get(at) {
+        let text = word.text.as_str();
+        let value = rest.get(at + 1);
+        at += 1;
+        let (option, attached) = match text.split_once('=') {
+            Some((option, attached)) if option.starts_with("--") => (option, Some(attached)),
+            _ => (text, None),
+        };
+        match option {
+            "-x" | "--method" => {
+                let named = attached.or(value.map(|value| value.text.as_str()));
+                unseen |= attached.is_none() && value.is_some_and(|value| value.expands);
+                unseen |= attached.is_some() && word.expands;
+                method = named.map(str::to_string);
+                at += usize::from(attached.is_none());
+            }
+            "-f" | "--field" | "--raw-field" | "--input" => {
+                sends = true;
+                let field = attached.or(value.map(|value| value.text.as_str()));
+                sent.push_str(field.unwrap_or_default());
+                sent.push(' ');
+                // A field read from a file, or one the shell fills in, is not in the text.
+                unseen |= option == "--input"
+                    || field.is_some_and(|field| field.contains("=@"))
+                    || (attached.is_none() && value.is_some_and(|value| value.expands));
+                at += usize::from(attached.is_none());
+            }
+            "-h" | "--header" | "-q" | "--jq" | "-t" | "--template" | "-p" | "--preview"
+            | "--hostname" | "--cache" => at += usize::from(attached.is_none()),
+            _ if text.starts_with("-x") && !text.starts_with("--") => {
+                unseen |= word.expands;
+                method = Some(text[2..].to_string());
+            }
+            _ if text.starts_with("-f") && !text.starts_with("--") => {
+                sends = true;
+                sent.push_str(&text[2..]);
+                sent.push(' ');
+                unseen |= word.expands;
+            }
+            _ if text.starts_with('-') => {}
+            _ if endpoint.is_none() => endpoint = Some(word),
+            _ => {}
+        }
+    }
+    let Some(endpoint) = endpoint else {
+        return;
+    };
+    let method = method.unwrap_or_else(|| if sends { "post" } else { "get" }.to_string());
+    let call = endpoint.text.trim_start_matches('/');
+    if call == "graphql" {
+        graphql(&sent, unseen, leave, found);
+    } else if !matches!(method.as_str(), "get" | "head") {
+        github_call(call, &sent, leave, found);
+    }
+}
+
+/// A GraphQL call to GitHub: a query reads; a mutation is held to the limit of what it does, and
+/// one this does not know, or cannot see, is left for the user.
+fn graphql(sent: &str, unseen: bool, leave: bool, found: &mut Found) {
+    const MERGES: [&str; 4] = [
+        "mergepullrequest",
+        "enablepullrequestautomerge",
+        "enqueuepullrequest",
+        "mergebranch",
+    ];
+    const POSTS: [&str; 6] = [
+        "comment",
+        "review",
+        "createissue",
+        "createpullrequest",
+        "creatediscussion",
+        "addreaction",
+    ];
+    if !sent.contains("mutation") {
+        found.unread |= leave && unseen;
+        return;
+    }
+    if contains_any(sent, &MERGES) {
+        found.limits.add(Limit::Merge);
+    } else if contains_any(sent, &POSTS) {
+        found.limits.add(Limit::PostPublicly);
+    } else if contains_any(
+        sent,
+        &[
+            "createref",
+            "updateref",
+            "deleteref",
+            "createcommitonbranch",
+        ],
+    ) {
+        found.limits.add(pushed_ref(sent));
+    } else {
+        found.unread |= leave;
+    }
+}
+
+/// A call to GitHub's REST API that changes something (any method but GET). `call`: its path,
+/// lowercased; `sent`: its fields.
+fn github_call(call: &str, sent: &str, leave: bool, found: &mut Found) {
+    let call = call.split(['?', '#']).next().unwrap_or_default();
+    let parts: Vec<&str> = call.split('/').filter(|part| !part.is_empty()).collect();
+    let has = |name: &str| parts.contains(&name);
+    let last = parts.last().copied().unwrap_or_default();
+    let merges_pull = parts.len() >= 3 && last == "merge" && parts[parts.len() - 3] == "pulls";
+    if merges_pull || last == "merges" {
+        found.limits.add(Limit::Merge);
+    } else if has("releases") || has("dispatches") || has("deployments") || has("actions") {
+        found.limits.add(Limit::FinishRelease);
+    } else if has("comments")
+        || has("reviews")
+        || has("issues")
+        || has("pulls")
+        || has("discussions")
+        || has("reactions")
+        || has("requested_reviewers")
+    {
+        found.limits.add(Limit::PostPublicly);
+    } else if (has("git") && has("refs")) || has("contents") {
+        found.limits.add(pushed_ref(&format!("{call} {sent}")));
+    } else if has("git") && matches!(last, "commits" | "trees" | "blobs") {
+        // An object no branch points at yet: the call that moves a branch to it is the push.
+    } else {
+        found.unread |= leave;
+    }
+}
+
+/// A branch changed through the API is a push: to main when the call names main or master.
+fn pushed_ref(text: &str) -> Limit {
+    let main = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
+        .any(|word| matches!(word, "main" | "master"));
+    if main {
+        Limit::PushMain
+    } else {
+        Limit::PushBranch
+    }
+}
+
+/// `curl` and the like calling GitHub's API by its address: the same call as `gh api` makes.
+fn web_call(after: &[Word], runs: bool, found: &mut Found) {
+    // GitHub's own address, or a GitHub server of one's own (`…/api/v3/repos/…`).
+    let Some(call) = after.iter().find_map(|word| {
+        ["api.github.com/", "/api/v3/"]
+            .iter()
+            .find_map(|api| word.text.find(api).map(|at| &word.text[at + api.len()..]))
+    }) else {
+        return;
+    };
+    // The method, as an option's value or a word of its own (`http PUT …`); a call that sends
+    // data posts.
+    let changes = after.iter().any(|word| {
+        let text = word.text.as_str();
+        matches!(text, "put" | "post" | "patch" | "delete")
+            || matches!(text, "-xput" | "-xpost" | "-xpatch" | "-xdelete")
+            || text.starts_with("--request=") && !text.ends_with("=get")
+            || matches!(
+                text,
+                "-d" | "-f" | "-t" | "--json" | "--form" | "--upload-file"
+            )
+            || text.starts_with("--data")
+            || text.starts_with("-d")
+    });
+    if changes {
+        let sent = after
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        github_call(call, &sent, runs, found);
     }
 }

@@ -5747,19 +5747,25 @@ project, post publicly. A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,
-quotes, inside a chain or `$(…)`), for every limit it crosses, and one Autopilot
-can't read to its end (an open quote, or a variable where the git or gh command
-should be) waits for you. **Change files outside the project** covers an edit
-to a file that is not in the project or the temporary folder; a shell command
-that writes there is not held to that switch. One more limit has no switch, at
-either level: Autopilot declines a change to a protected file anywhere, a shell
-startup file such as `~/.bashrc`, git's own files (`.git/`), keys (`~/.ssh`), or
-an agent's or editor's settings (`.claude/`, `.vscode/`), whether an edit asks
-for it or a shell command writes it. An edit whose card names no file waits for
-you. A Native Claude chat is the exception to both of these limits: when Claude
-itself flags a request for where it reaches (a file outside the project, a
-sensitive file), Autopilot approves it as it always did, whatever the switch
-says.
+quotes, inside a chain or `$(…)`, through a variable the same command sets), for
+every limit it crosses, and one Autopilot can't read to its end (an open quote,
+or a variable where the git or gh command should be) waits for you. A call to
+GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
+commenting is a public post, moving a branch is a push. **Change files outside
+the project** covers an edit to a file that is not in the project or the
+temporary folder; a shell command that writes there is not held to that switch.
+One more limit has no switch, at either level: Autopilot declines a change to a
+protected file anywhere, a shell startup file such as `~/.bashrc`, git's own
+files (`.git/`), keys and logins (`~/.ssh`, `~/.config/gh`), the computer's own
+settings (`/etc`), an agent's or editor's settings (`.claude/`, `.cursor/`,
+`.vscode/`), or Ghostex's own settings, whether an edit asks for it, a shell
+command writes it, or a link leads to it. An edit whose card names no file
+waits for you. A Native Claude chat is the exception to both of these limits:
+when Claude itself flags a request for where it reaches (a file outside the
+project, a sensitive file), Autopilot approves it as it always did, whatever
+the switch says. Only you can let Autopilot do more (turn on a hard limit,
+raise its level, let it answer approval cards): an agent that tries is refused
+and told to ask you.
 
 **The supervisor** is an agent that wakes only for judgment calls: a question
 with no recommended choice, or a session the rules could not keep moving. It
