@@ -1,8 +1,10 @@
 // Runs in an isolated world of every document a Browser tab loads (browser_page_colours.rs).
-// In dark mode it gives a page that sets no background of its own light text on black, or white
-// under it when the page's own text is dark. `globalThis.__gxPageDark` is the Browser's mode and
-// `globalThis.__gxPageBaseDark` the mode the tab was opened in, which is the colour Chromium
-// itself puts under a page after each navigation.
+// In dark mode it gives a page that sets no background of its own light text on the Browser's
+// dark page colour, or white under it when the page's own text is dark. `globalThis.__gxPageDark`
+// is the Browser's mode, `globalThis.__gxPageBaseDark` the mode the tab was opened in, which is
+// the colour Chromium itself puts under a page after each navigation, and
+// `globalThis.__gxPageDarkBackground` the dark page colour as `#rrggbb`
+// (`BROWSER_PAGE_DARK_BACKGROUND`); all three are set before this script runs.
 (() => {
   const state = globalThis;
   if (state.__gxPageColoursRefresh) {
@@ -19,10 +21,11 @@
   // every selector. `screen` keeps printed pages dark text on paper.
   const rule = (declarations) =>
     `@layer ghostex-page-defaults{@media screen{:where(:root){${declarations}}}}`;
-  const DARK = rule('color-scheme:dark;background-color:#000');
-  // For a page that asks for the dark scheme itself (a text file does): Chromium's own dark
-  // backdrop is a grey, the Browser's is black.
-  const BLACK_UNDER = rule('background-color:#000');
+  const darkColour = state.__gxPageDarkBackground;
+  const DARK = rule(`color-scheme:dark;background-color:${darkColour}`);
+  // The dark colour alone, for a page that brings its own light text: one that asks for the
+  // dark scheme itself (a text file does), or one drawn inside a dark box of its own.
+  const DARK_UNDER = rule(`background-color:${darkColour}`);
   const LIGHT = rule('background-color:#fff');
   // After the page or the mode changes, every frame is looked at for this long.
   const SETTLE_MS = 3000;
@@ -97,14 +100,15 @@
   const hasBackground = (style) =>
     style.backgroundImage !== 'none' || alpha(style.backgroundColor) > 0;
 
-  const BLACK = 'rgb(0, 0, 0)';
+  // The dark colour the way a computed style spells it.
+  const DARK_RGB = `rgb(${[1, 3, 5].map((at) => parseInt(darkColour.slice(at, at + 2), 16)).join(', ')})`;
   const WHITE = 'rgb(255, 255, 255)';
   // Read with this script's own rule in place (taking it out restyles the whole page), so a
   // root colour or scheme equal to the rule's counts as the rule's.
   const rootHasBackground = (style) =>
     style.backgroundImage !== 'none' ||
     (alpha(style.backgroundColor) > 0 &&
-      style.backgroundColor !== (applied === LIGHT ? WHITE : applied ? BLACK : ''));
+      style.backgroundColor !== (applied === LIGHT ? WHITE : applied ? DARK_RGB : ''));
   const pageDeclaresScheme = (style) =>
     style.colorScheme !== (applied === DARK ? 'dark' : 'normal') ||
     !!document.querySelector('meta[name="color-scheme" i][content]:not([content=""])');
@@ -241,14 +245,16 @@
       return;
     }
     if (!state.__gxPageDark) {
-      // Light mode in a tab opened in dark mode: black is under the page, so white goes on it.
+      // Light mode in a tab opened in dark mode: the dark colour is under the page, so white goes
+      // on it.
       apply(LIGHT);
       return;
     }
     const wrapper = wrapperBackground(root, body);
     if (wrapper === 'own') {
-      // The page's own dark or pictured box: black around it, also in a tab opened in light mode.
-      apply(BLACK_UNDER);
+      // The page's own dark or pictured box: the dark colour around it, also in a tab opened in
+      // light mode.
+      apply(DARK_UNDER);
       return;
     }
     if (wrapper === 'light') {
@@ -257,7 +263,7 @@
     }
     // A page that names its own colour scheme keeps it; Chromium colours its text from there.
     const declared = pageDeclaresScheme(rootStyle);
-    apply(declared ? BLACK_UNDER : DARK);
+    apply(declared ? DARK_UNDER : DARK);
     if (textUnderDarkScheme(root, body) !== 'light') {
       apply(LIGHT);
     }

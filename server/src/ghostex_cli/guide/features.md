@@ -421,7 +421,7 @@ view from the strip.
   has **History**, **Page Size**, **Toggle DevTools** and the page appearance
   (System, Light or Dark). The appearance is what pages are told you prefer, and
   it also colours a page that sets no background of its own: in Dark such a page
-  loads on black and gets light text (or white under it when its own text is
+  loads dark (#121212) and gets light text (or white under it when its own text is
   dark), in Light it is white with dark text as in any browser. A site that sets
   its own background looks the same in both.
   Right-click a link or image in a page to open it in a new tab, save it
