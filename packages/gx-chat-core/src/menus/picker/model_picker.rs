@@ -22,6 +22,10 @@ pub enum ModelPickerProvider {
     Dsh,
     Kiro,
     Fx,
+    /// An Any ACP agent: a Settings agent that works like Any ACP agent, or one added with
+    /// `ghostex acp-agents add`, which runs as `acp-<id>`. Its tab lists that agent's own models,
+    /// in its own chat only.
+    Acp,
 }
 
 impl ModelPickerProvider {
@@ -41,6 +45,7 @@ impl ModelPickerProvider {
             Self::Dsh => "dsh",
             Self::Kiro => "kiro",
             Self::Fx => "fx",
+            Self::Acp => "acp",
         }
     }
 
@@ -60,6 +65,7 @@ impl ModelPickerProvider {
             "dsh" => Some(Self::Dsh),
             "kiro" => Some(Self::Kiro),
             "fx" => Some(Self::Fx),
+            "acp" => Some(Self::Acp),
             _ => None,
         }
     }
@@ -148,7 +154,8 @@ pub fn model_picker_scope_reason(provider: ModelPickerProvider) -> &'static str 
         | ModelPickerProvider::Pi
         | ModelPickerProvider::Omp
         | ModelPickerProvider::Kiro
-        | ModelPickerProvider::Fx => MODEL_PICKER_SESSION_SCOPE_ONLY_REASON,
+        | ModelPickerProvider::Fx
+        | ModelPickerProvider::Acp => MODEL_PICKER_SESSION_SCOPE_ONLY_REASON,
         _ => MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON,
     }
 }
@@ -169,6 +176,10 @@ pub fn model_picker_provider(icon: Option<&str>) -> Option<ModelPickerProvider> 
         "dsh" => Some(ModelPickerProvider::Dsh),
         "kiro" => Some(ModelPickerProvider::Kiro),
         "fx" => Some(ModelPickerProvider::Fx),
+        "acp" => Some(ModelPickerProvider::Acp),
+        icon if ghostex_gx_protocol::session_chat_agents::is_local_acp_agent_label(icon) => {
+            Some(ModelPickerProvider::Acp)
+        }
         _ => None,
     }
 }

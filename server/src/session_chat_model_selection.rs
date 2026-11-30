@@ -293,7 +293,7 @@ pub(crate) fn validate_selection(
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-._[]():/@+".contains(&byte))
     };
-    if !matches!(
+    if (!matches!(
         provider,
         "codex"
             | "claude"
@@ -308,7 +308,8 @@ pub(crate) fn validate_selection(
             | "dsh"
             | "kiro"
             | "fx"
-    ) || !token(model)
+    ) && !crate::acp::local_command::is_local_family(provider))
+        || !token(model)
         || (!effort.is_empty() && !token(effort))
     {
         return Err(DomainStateError {
