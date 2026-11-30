@@ -76,8 +76,8 @@ pub(super) enum WaitReason {
     InputBox(InputBoxStep),
     /// The send path found no input box a moment ago and put the row back.
     Retrying,
-    /// The send path found only a shell in the terminal of an agent whose input box Ghostex
-    /// can't read (session_chat_send/guarded_write.rs): the agent isn't running.
+    /// In a GBot chat, the send path found only a shell, or another program, in the terminal of an
+    /// agent whose input box Ghostex can't read (session_chat_send/guarded_write.rs).
     AgentNotRunning,
     /// A GBot chat's first message waits for the user's Start (gbots/user_start.rs).
     FirstMessage,
@@ -109,7 +109,7 @@ impl WaitReason {
                 "Waiting: the agent's input box can't be read yet, trying to send anyway."
             }
             Self::AgentNotRunning => {
-                "Waiting: the agent isn't running in its terminal. This goes out once it starts."
+                "Waiting: the agent isn't running in its terminal, or another program is in front of it. This goes out once the agent is back."
             }
             Self::FirstMessage => "Waiting for you to start the first message.",
         }
@@ -296,7 +296,7 @@ pub(super) fn stuck_input_box_text(waited_minutes: i64, screen_tail: &[String]) 
 /// What a row says once it has waited this long on an agent that isn't running in its terminal.
 pub(super) fn stuck_agent_not_running_text(waited_minutes: i64) -> String {
     format!(
-        "Not sent yet: the agent hasn't been running in its terminal for {}. Open the terminal and start it again; Ghostex sends this once it runs.",
+        "Not sent yet: the agent hasn't been running in its terminal for {}. Start it again with Full Reload, or Sleep and Wake; Ghostex sends this once it runs.",
         minutes(waited_minutes)
     )
 }
@@ -304,7 +304,7 @@ pub(super) fn stuck_agent_not_running_text(waited_minutes: i64) -> String {
 /// The bell notification for a row stuck on an agent that isn't running in its terminal.
 pub(super) fn stuck_agent_not_running_body(waited_minutes: i64) -> String {
     format!(
-        "A message has waited {} to reach this agent because the agent isn't running in its terminal. Open the terminal to start it again.",
+        "A message has waited {} to reach this agent because the agent isn't running in its terminal. Start it again with Full Reload, or Sleep and Wake.",
         minutes(waited_minutes)
     )
 }

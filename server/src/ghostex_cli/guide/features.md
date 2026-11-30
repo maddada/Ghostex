@@ -5963,9 +5963,10 @@ you turn them back on.
   on agents whose screen Ghostex can read (Claude Code, Codex, OpenCode, Pi, Cursor CLI,
   Copilot, Antigravity, Grok Build, Hermes and a few more). On an agent whose screen Ghostex
   can't read (Amp, Kiro, custom agents and others), a GBot chat's first message, and any
-  message that would be the first after the agent starts again or that finds it not running,
-  waits in a First message card in the chat box: start the agent if needed, then press Start
-  once it is ready. Whatever agent it runs on, every
+  message that would be the first after the agent starts again or that finds it not running
+  (or another program in front of it), waits in a card in the chat box: start the agent again
+  if needed (Full Reload, or Sleep and Wake), then press Start once it is ready. Ghostex types it once the agent has been running
+  for a few seconds. Whatever agent it runs on, every
   chat starts by reading its brief with `ghostex gbots brief` (its name, instructions
   and memory), and its folder's CLAUDE.md and AGENTS.md hold the same brief for agents
   that read them. Turning off Computer use takes the screen tools away from Claude

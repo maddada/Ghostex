@@ -941,6 +941,7 @@ impl ClaimedDelivery {
                 ))
             })?;
         if outcome.is_ok() {
+            crate::gbots::forget_user_started(project_id, session_id);
             crate::session_chat_queue_attachments::mark_delivered(paths, prompt_id);
             crate::session_chat_queue_attachments::sweep(paths, &db);
         }
@@ -949,20 +950,22 @@ impl ClaimedDelivery {
                 project_id, session_id, prompt_id, reason,
             );
         }
-        let held_agent_not_running = held
-            && outcome
-                .as_ref()
-                .err()
-                .is_some_and(crate::session_chat_send::refused_agent_not_running);
-        // In a GBot chat Ghostex can't watch, a message that found its agent not running waits for
-        // the user's Start, so restarting the agent never sends it on its own (gbots/user_start.rs).
+        let not_in_front = outcome
+            .as_ref()
+            .err()
+            .filter(|_| held)
+            .and_then(crate::session_chat_send::refused_not_in_front);
+        let held_agent_not_running = not_in_front.is_some();
+        // In a GBot chat Ghostex can't watch, a message that found its agent not running, or
+        // another program in front of it, waits for the user's Start, so restarting the agent
+        // never sends it on its own (gbots/user_start.rs).
         let mut snapshot = snapshot;
-        if held_agent_not_running && hold_when_composer_missing {
+        if let (Some(front), true) = (not_in_front, hold_when_composer_missing) {
             let session = DomainRepository::new(&db, server_id).get_session(project_id, session_id);
             if let Ok(Some(session)) = session {
                 let handed = with_write_tx(&db, |db| {
                     let handed = crate::gbots::hand_waiting_row_to_user(
-                        db, &session, project_id, session_id, prompt_id,
+                        db, &session, project_id, session_id, prompt_id, front,
                     )?;
                     if handed {
                         bump_queue_version(db, project_id, session_id)?;

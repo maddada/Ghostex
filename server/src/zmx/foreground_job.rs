@@ -29,7 +29,11 @@ pub(crate) fn zmx_session_runs_foreground_command(zmx_name: &str) -> Option<bool
     #[cfg(unix)]
     {
         let commands = foreground_commands(zmx_name)?;
-        Some(commands.iter().any(|command| !is_shell_command(command)))
+        Some(
+            commands
+                .iter()
+                .any(|(_, command)| !is_shell_command(command)),
+        )
     }
     #[cfg(not(unix))]
     {
@@ -119,25 +123,60 @@ fn process_runs(process_command: &str, program: &str) -> bool {
             .is_some_and(|first| named(&program_name(first.trim_start_matches('-'))))
 }
 
+/// The variable an agent's own run starts with (zmx/scripts.rs `build_zmx_run_command`, and
+/// zsh_startup.rs, which takes it away even when the agent is interrupted): every process of that
+/// run inherits it, whatever it is named, and a program the user starts later at the prompt does
+/// not.
+pub(crate) const AGENT_LAUNCH_MARK: &str = "GHOSTEX_SESSION_AGENT";
+
+/// How long the agent's program must have been running before a GBot chat types into it, so an
+/// agent that gives up a few seconds after it starts (not signed in, no network) does not leave
+/// the message to the shell.
+#[cfg(unix)]
+const AGENT_SETTLED_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What holds a session's terminal, for a send to an agent whose input box Ghostex can't read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentFront {
+    /// The agent's own program, running long enough to be reading.
+    Ready,
+    /// The agent's own program, started moments ago.
+    Starting,
+    /// Another program the session's shell runs (`sleep`, `ssh`, an installer).
+    OtherProgram,
+    /// Only the session's shell, at its prompt.
+    ShellOnly,
+}
+
 /*
 CDXC:SessionChat 2026-11-30 WHY:
-GBots on every agent (PR #918 review): a chat send to an agent whose input box Ghostex can't read typed the message whenever anything but a shell at its prompt held the terminal. Any other program counted as the agent: `sleep`, an installer, `ssh`, `sudo -s`, or the agent's own sign-in check that then gave up. What was typed stayed in the terminal's input and the shell ran it when that program ended, on another computer or as root with `ssh` or `sudo -s`. A shell's own command line can't say whether it is at its prompt either: fish starts as `fish -l -i -C <init>`. So the send now types only when the program in front is the one the session's command runs (`command_program`: the agent's binary, the script a custom agent runs, the package `npx` fetches), and the session's own shell is told apart by its process id, never its arguments (`foreground_commands`).
+GBots on every agent (PR #918 reviews): a GBot chat's send to an agent whose input box Ghostex can't read typed the message whenever anything but a shell at its prompt held the terminal, so `sleep`, `ssh`, `sudo -s` or an agent's own sign-in check that then gave up took it, and the shell ran it when that program ended. A shell's command line can't say whether it is at its prompt either (fish starts as `fish -l -i -C <init>`). Matching the program's name alone missed agents started through a launcher script or a tool that replaces itself with the agent (`mise exec --`, `nix run`), so they never got a message. So the agent is what the session's own launch started, marked by `AGENT_LAUNCH_MARK` in its environment, or, when the user started it again by hand, a program named as the session's command names it (`command_program`); the session's own shell is told apart by its process id, never its arguments (`foreground_commands`); and a program started moments ago waits `AGENT_SETTLED_AFTER`. Only GBot chats use this (session_chat_send/guarded_write.rs); other chats type as before.
 */
-/// `Some(true)` when the program `agent_command` runs is in the session's terminal's foreground
-/// (not the session's own shell, not another program the user started there), `Some(false)` when
-/// something else is, or only the shell is, `None` when it can't be read.
-pub(crate) fn zmx_session_agent_in_front(zmx_name: &str, agent_command: &str) -> Option<bool> {
+/// What holds the session's terminal, judged against the command the session runs its agent
+/// with; `None` when it can't be read.
+pub(crate) fn zmx_session_agent_front(zmx_name: &str, agent_command: &str) -> Option<AgentFront> {
     #[cfg(unix)]
     {
-        let commands = foreground_commands(zmx_name)?;
-        let Some(program) = command_program(agent_command) else {
-            return Some(false);
-        };
-        Some(
-            commands
-                .iter()
-                .any(|command| process_runs(command, &program)),
-        )
+        let processes = foreground_commands(zmx_name)?;
+        if processes.is_empty() {
+            return Some(AgentFront::ShellOnly);
+        }
+        let program = command_program(agent_command);
+        let ages: Vec<std::time::Duration> = processes
+            .iter()
+            .filter(|(pid, command)| {
+                launched_by_session(*pid)
+                    || program
+                        .as_deref()
+                        .is_some_and(|program| process_runs(command, program))
+            })
+            .map(|(pid, _)| process_age(*pid).unwrap_or_default())
+            .collect();
+        Some(match ages.iter().max() {
+            None => AgentFront::OtherProgram,
+            Some(age) if *age >= AGENT_SETTLED_AFTER => AgentFront::Ready,
+            Some(_) => AgentFront::Starting,
+        })
     }
     #[cfg(not(unix))]
     {
@@ -146,15 +185,62 @@ pub(crate) fn zmx_session_agent_in_front(zmx_name: &str, agent_command: &str) ->
     }
 }
 
-/// The command lines of the session's processes that are in their terminal's foreground group,
-/// the session's own shell left out.
+/// Whether `pid` belongs to the agent's own run (it started with `AGENT_LAUNCH_MARK`).
+#[cfg(unix)]
+fn launched_by_session(pid: i64) -> bool {
+    #[cfg(target_os = "macos")]
+    let value = super::process_table_macos::process_environment_value(pid, AGENT_LAUNCH_MARK);
+    #[cfg(not(target_os = "macos"))]
+    let value = std::fs::read(format!("/proc/{pid}/environ"))
+        .ok()
+        .and_then(|environment| {
+            let entry = format!("{AGENT_LAUNCH_MARK}=");
+            environment
+                .split(|byte| *byte == 0)
+                .find_map(|item| item.strip_prefix(entry.as_bytes()))
+                .map(|value| String::from_utf8_lossy(value).into_owned())
+        });
+    value.as_deref() == Some("1")
+}
+
+/// How long `pid` has been running.
+#[cfg(unix)]
+fn process_age(pid: i64) -> Option<std::time::Duration> {
+    #[cfg(target_os = "macos")]
+    {
+        let (seconds, micros) = super::process_table_macos::process_start_time(pid)?;
+        let started = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs(seconds)
+            + std::time::Duration::from_micros(micros);
+        std::time::SystemTime::now().duration_since(started).ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // `/proc/<pid>/stat` field 22 is the start in clock ticks after boot; /proc/uptime is now.
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let rest = &stat[stat.rfind(')')? + 1..];
+        let started_ticks = rest.split_whitespace().nth(19)?.parse::<f64>().ok()?;
+        // SAFETY: sysconf only reads a configuration value.
+        let ticks_per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        if ticks_per_second <= 0 {
+            return None;
+        }
+        let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
+        let uptime = uptime.split_whitespace().next()?.parse::<f64>().ok()?;
+        let age = uptime - started_ticks / ticks_per_second as f64;
+        Some(std::time::Duration::from_secs_f64(age.max(0.0)))
+    }
+}
+
+/// The process ids and command lines of the session's processes that are in their terminal's
+/// foreground group, the session's own shell left out.
 ///
 /// WHY: `zmx list` names the session's own process as its `pid=`: the shell zmx started (`bash
 /// -li`, `zsh -li`, `fish -l -i -C <init>`), which the agent runs under and which is in front
 /// whenever the shell shows its prompt. It is left out by that id on every platform, on purpose:
 /// an empty list is "only the session's shell is in front".
 #[cfg(unix)]
-fn foreground_commands(zmx_name: &str) -> Option<Vec<String>> {
+fn foreground_commands(zmx_name: &str) -> Option<Vec<(i64, String)>> {
     let zmx = require_zmx().ok()?;
     let result = run_zmx_probe_script(
         super::provider::build_zmx_process_snapshot_command(&zmx.executable_path),
@@ -179,7 +265,7 @@ fn foreground_commands(zmx_name: &str) -> Option<Vec<String>> {
                     super::process_table_macos::process_group_and_foreground(row.pid())
                         .is_some_and(|(group, foreground)| group == foreground)
                 })
-                .map(|row| row.command().to_string())
+                .map(|row| (row.pid(), row.command().to_string()))
                 .collect(),
         )
     }
@@ -194,7 +280,7 @@ fn foreground_commands(zmx_name: &str) -> Option<Vec<String>> {
                     linux_group_and_foreground(row.pid())
                         .is_some_and(|(group, foreground)| group == foreground)
                 })
-                .map(|row| row.command().to_string())
+                .map(|row| (row.pid(), row.command().to_string()))
                 .collect(),
         )
     }

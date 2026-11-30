@@ -180,9 +180,9 @@ pub fn global_accept_all_enabled_in_shared_settings(paths: &crate::paths::Gxserv
 /// above `ask`, `danger-full-access`, `bypassPermissions`, `--full-auto`, `--ask-for-approval never`,
 /// Kiro's `--trust-all-tools`, Muse Code's `--disable-approval` and `--disable-sandbox`, Grok
 /// Build's `--always-approve`, OpenCode's `--auto`, Amp's `--dangerously-allow-all`, Kimi's
-/// `--auto-approve` and `-y`/`--yes`, Cursor CLI's `--force`, `-f` and `--auto-review`, Copilot's
-/// `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls` and `COPILOT_ALLOW_ALL`, Codex's
-/// `--approve-for-me`, and Mastra Code's `MASTRACODE_YOLO=1`). The short or common forms
+/// `--auto-approve` and `-y`/`--yes`, Cursor CLI's (`cursor-agent` or `agent`) `--force`, `-f` and
+/// `--auto-review`, Copilot's `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls` and
+/// `COPILOT_ALLOW_ALL`, Codex's `--approve-for-me`, and Mastra Code's `MASTRACODE_YOLO=1`). The short or common forms
 /// (`-f`, `-y`, `--yes`) count only when the command runs that agent's program.
 ///
 /// CDXC:GBots 2026-11-30 WHY: GBots on every agent (PR #918 review): a GBot set to Ask is refused
@@ -217,7 +217,8 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
             })
     };
     let is_kiro = runs(&["kiro-cli", "kiro"]);
-    let is_cursor = runs(&["cursor-agent"]);
+    // Cursor installs its CLI as both `cursor-agent` and `agent` (its own messages say `agent login`).
+    let is_cursor = runs(&["cursor-agent", "agent"]);
     let is_kimi = runs(&["kimi"]);
     for (idx, tok) in tokens.iter().enumerate() {
         let next = tokens.get(idx + 1).map(String::as_str);

@@ -45,9 +45,10 @@ pub(crate) enum GuardRefusal {
     InputBox(String),
     /// The screen could not be read, for an agent that needs it read.
     Unreadable,
-    /// The agent's own program doesn't hold the terminal (a shell or another program does), for an
-    /// agent whose input box Ghostex can't read.
-    AgentNotInFront,
+    /// In a GBot chat on an agent whose input box Ghostex can't read: the agent's own program
+    /// doesn't hold the terminal yet (only the shell, or another program, does), or started
+    /// moments ago.
+    AgentNotInFront(crate::zmx::AgentFront),
 }
 
 impl GuardRefusal {
@@ -55,7 +56,13 @@ impl GuardRefusal {
         match self {
             Self::Prompt(reason) | Self::InputBox(reason) => reason,
             Self::Unreadable => "The agent's screen could not be read before typing.",
-            Self::AgentNotInFront => "The agent's own program wasn't running in its terminal.",
+            Self::AgentNotInFront(crate::zmx::AgentFront::Starting) => {
+                "The agent's own program had only just started."
+            }
+            Self::AgentNotInFront(crate::zmx::AgentFront::OtherProgram) => {
+                "Another program held the agent's terminal."
+            }
+            Self::AgentNotInFront(_) => "The agent's own program wasn't running in its terminal.",
         }
     }
 }
@@ -64,10 +71,27 @@ impl GuardRefusal {
 const AGENT_NOT_RUNNING: &str =
     "The agent isn't running in its terminal, so nothing was typed. Your message goes out once it starts.";
 
-/// Whether a send's error is the guard finding only a shell in the agent's terminal, so the
-/// queued row says the agent isn't running rather than that its input box is hidden.
-pub(crate) fn refused_agent_not_running(error: &crate::domain::DomainStateError) -> bool {
-    error.message.contains(AGENT_NOT_RUNNING)
+/// What a sender is told when another program holds the agent's terminal.
+const OTHER_PROGRAM_IN_FRONT: &str = "Another program is running in the agent's terminal, so nothing was typed. Your message goes out once the agent is back in front.";
+
+/// What a sender is told while the agent's program has only just started.
+const AGENT_STARTING: &str =
+    "The agent is still starting, so nothing was typed yet. Your message goes out in a few seconds.";
+
+/// What a send's error says about the agent's terminal: only the shell (`ShellOnly`) or another
+/// program (`OtherProgram`) held it, so the GBot chat hands the message back to the user and the
+/// queued row says why rather than that its input box is hidden. `None` for every other error,
+/// a program still starting included (the queue tries again).
+pub(crate) fn refused_not_in_front(
+    error: &crate::domain::DomainStateError,
+) -> Option<crate::zmx::AgentFront> {
+    if error.message.contains(AGENT_NOT_RUNNING) {
+        Some(crate::zmx::AgentFront::ShellOnly)
+    } else if error.message.contains(OTHER_PROGRAM_IN_FRONT) {
+        Some(crate::zmx::AgentFront::OtherProgram)
+    } else {
+        None
+    }
 }
 
 /// How often a session's "only the shell" refusal is logged while its message keeps retrying.
@@ -91,50 +115,57 @@ fn not_in_front_log_due(project_id: &str, session_id: &str) -> bool {
     true
 }
 
-/// The command the session runs its agent with, as stored when it started (the row's own command
-/// for a custom agent), else the agent's default command.
-fn session_agent_command(project_id: &str, session_id: &str, agent: &str) -> Option<String> {
+/// For a GBot chat, the command the session runs its agent with, as stored when it started (the
+/// row's own command for a custom agent), else the agent's default command. `None` for any other
+/// chat.
+fn gbot_chat_agent_command(
+    project_id: &str,
+    session_id: &str,
+    agent: &str,
+) -> Option<Option<String>> {
     let db =
         crate::storage::open_gxserver_database(&crate::paths::get_gxserver_paths(None)).ok()?;
-    let stored: Option<String> = db
+    let (gbot, stored): (bool, Option<String>) = db
         .query_row(
-            "SELECT COALESCE(NULLIF(TRIM(json_extract(runtimeSettingsJson, '$.agentCommand')), ''), NULLIF(TRIM(json_extract(launchSettingsJson, '$.agentLaunchPlan.command')), ''), NULLIF(TRIM(json_extract(launchSettingsJson, '$.agentCommand')), '')) FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
+            "SELECT json_extract(runtimeSettingsJson, ?3) IS NOT NULL, COALESCE(NULLIF(TRIM(json_extract(runtimeSettingsJson, '$.agentCommand')), ''), NULLIF(TRIM(json_extract(launchSettingsJson, '$.agentLaunchPlan.command')), ''), NULLIF(TRIM(json_extract(launchSettingsJson, '$.agentCommand')), '')) FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+            rusqlite::params![project_id, session_id, format!("$.{}", crate::gbots::CHAT_KEY)],
+            |row| Ok((row.get::<_, bool>(0)?, row.get(1)?)),
         )
-        .ok()
-        .flatten();
-    stored.or_else(|| crate::agents::default_agent_command(agent).map(str::to_string))
+        .ok()?;
+    gbot.then(|| stored.or_else(|| crate::agents::default_agent_command(agent).map(str::to_string)))
 }
 
-/// Whether the terminal of an agent whose input box Ghostex can't read does not have that
-/// agent's own program in front (or can't be read), so a message typed now could reach a shell
-/// or another program (CDXC:SessionChat 2026-11-30 in zmx/foreground_job.rs). A read that fails
-/// refuses too; the queue tries again. Windows can't read it, so GBots there run only on agents
+/// In a GBot chat on an agent whose input box Ghostex can't read, what holds its terminal when it
+/// is not the agent's own program, settled (CDXC:SessionChat 2026-11-30 in
+/// zmx/foreground_job.rs). A read that fails refuses as "only the shell"; the queue tries again.
+/// Other chats type as they always have. Windows can't read it, so GBots there run only on agents
 /// with a reader (gbots/session.rs `bot_agent_rows_from_projects`).
-fn agent_not_in_front(
+fn gbot_agent_not_in_front(
     project_id: &str,
     session_id: &str,
     agent: Option<&str>,
     zmx_name: &str,
-) -> bool {
-    let Some(agent) = agent else {
-        return false;
-    };
+) -> Option<crate::zmx::AgentFront> {
+    let agent = agent?;
     if crate::session_chat_composer::has_session_chat_composer_signature(Some(agent)) {
-        return false;
+        return None;
     }
     #[cfg(unix)]
     {
-        let Some(command) = session_agent_command(project_id, session_id, agent) else {
-            return true;
+        let command = gbot_chat_agent_command(project_id, session_id, agent)?;
+        let Some(command) = command else {
+            return Some(crate::zmx::AgentFront::ShellOnly);
         };
-        crate::zmx::zmx_session_agent_in_front(zmx_name, &command) != Some(true)
+        match crate::zmx::zmx_session_agent_front(zmx_name, &command) {
+            Some(crate::zmx::AgentFront::Ready) => None,
+            Some(front) => Some(front),
+            None => Some(crate::zmx::AgentFront::ShellOnly),
+        }
     }
     #[cfg(not(unix))]
     {
         let _ = (project_id, session_id, zmx_name);
-        false
+        None
     }
 }
 
@@ -383,9 +414,10 @@ pub(crate) async fn write_session_chat_payload_guarded(
                 .and_then(|()| {
                     if prompt_card_arrived_since(&project, &session, since) {
                         Err(GuardRefusal::Prompt(PROMPT_CARD_ARRIVED.to_string()))
-                    } else if agent_not_in_front(&project, &session, check_agent.as_deref(), &name)
+                    } else if let Some(front) =
+                        gbot_agent_not_in_front(&project, &session, check_agent.as_deref(), &name)
                     {
-                        Err(GuardRefusal::AgentNotInFront)
+                        Err(GuardRefusal::AgentNotInFront(front))
                     } else {
                         Ok(())
                     }
@@ -458,13 +490,15 @@ fn refused(
     refusal: &GuardRefusal,
     screen: Option<&str>,
 ) -> SessionChatSendError {
-    if *refusal != GuardRefusal::AgentNotInFront || not_in_front_log_due(project_id, session_id) {
+    if !matches!(refusal, GuardRefusal::AgentNotInFront(_))
+        || not_in_front_log_due(project_id, session_id)
+    {
         crate::session_chat_send_diagnostics::record_send_recovery_from_worker(
             match refusal {
                 GuardRefusal::Prompt(_) => "sessionChatSendHeldForPrompt",
                 GuardRefusal::InputBox(_)
                 | GuardRefusal::Unreadable
-                | GuardRefusal::AgentNotInFront => "sessionChatSendGuardRefused",
+                | GuardRefusal::AgentNotInFront(_) => "sessionChatSendGuardRefused",
             },
             project_id,
             session_id,
@@ -487,9 +521,14 @@ fn refused(
             SessionChatSendFailure::ComposerNotReady,
             SCREEN_UNREADABLE_HELD.to_string(),
         ),
-        GuardRefusal::AgentNotInFront => SessionChatSendError::new(
+        GuardRefusal::AgentNotInFront(front) => SessionChatSendError::new(
             SessionChatSendFailure::ComposerNotReady,
-            AGENT_NOT_RUNNING.to_string(),
+            match front {
+                crate::zmx::AgentFront::Starting => AGENT_STARTING,
+                crate::zmx::AgentFront::OtherProgram => OTHER_PROGRAM_IN_FRONT,
+                _ => AGENT_NOT_RUNNING,
+            }
+            .to_string(),
         ),
     }
 }

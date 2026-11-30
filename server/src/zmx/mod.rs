@@ -60,7 +60,9 @@ mod zsh_startup;
 
 pub use endpoint::*;
 pub(crate) use env::*;
-pub(crate) use foreground_job::{zmx_session_agent_in_front, zmx_session_runs_foreground_command};
+pub(crate) use foreground_job::{
+    zmx_session_agent_front, zmx_session_runs_foreground_command, AgentFront,
+};
 pub(crate) use guarded_send::{send_after_screen_check, ZmxCheckedSend};
 pub(crate) use launch::*;
 pub use probe_cache::*;

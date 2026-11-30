@@ -59,6 +59,12 @@ pub struct FirstMessage {
     pub text: String,
     pub state: String,
     pub created_at: String,
+    /// The card's title and the line beside it, for a GBot chat's message handed back to the user
+    /// that is not the chat's first (gbots/user_start.rs); older clients ignore them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// When the state last changed; not sent to the chat.
     #[serde(skip)]
     pub updated_at: String,
@@ -74,12 +80,23 @@ pub fn read(db: &Connection, project_id: &str, session_id: &str) -> Option<First
                 state: row.get(1)?,
                 created_at: row.get(2)?,
                 updated_at: row.get(3)?,
+                title: None,
+                note: None,
             })
         },
     )
     .optional()
     .ok()
     .flatten()
+    .map(|mut message| {
+        if let Some((title, note)) =
+            crate::gbots::handed_card_words(project_id, session_id, &message.text)
+        {
+            message.title = Some(title.to_string());
+            message.note = Some(note.to_string());
+        }
+        message
+    })
 }
 
 fn read_now(state: &AppState, project_id: &str, session_id: &str) -> Option<FirstMessage> {

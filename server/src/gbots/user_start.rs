@@ -26,6 +26,13 @@ const STARTED_FOR: Duration = Duration::from_secs(30 * 60);
 
 static STARTED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
+/// The card's title for a message handed back to the user, which is not the chat's first.
+const HANDED_TITLE: &str = "Message not sent";
+
+/// Why each session's waiting message was handed back, with its text, for the card's words.
+static HANDED: LazyLock<Mutex<HashMap<String, (String, &'static str)>>> =
+    LazyLock::new(Default::default);
+
 fn key(project_id: &str, session_id: &str) -> String {
     format!("{project_id}|{session_id}")
 }
@@ -44,7 +51,8 @@ pub(crate) fn chat_waits_for_user_start(session: &Value) -> bool {
     !crate::session_chat_composer::has_session_chat_composer_signature(agent.as_deref())
 }
 
-/// The user pressed Start on the chat's first message: the startup send it queues goes out.
+/// The user pressed Start on the chat's first message: the startup send it queues goes out,
+/// however often it waits for the agent to settle first.
 pub(crate) fn note_started(project_id: &str, session_id: &str) {
     if let Ok(mut started) = STARTED.lock() {
         started.retain(|_, at| at.elapsed() < STARTED_FOR);
@@ -52,12 +60,34 @@ pub(crate) fn note_started(project_id: &str, session_id: &str) {
     }
 }
 
-fn take_started(project_id: &str, session_id: &str) -> bool {
-    STARTED.lock().is_ok_and(|mut started| {
+/// A message went out to the agent: the next startup send needs another Start.
+pub(crate) fn forget_started(project_id: &str, session_id: &str) {
+    if let Ok(mut started) = STARTED.lock() {
+        started.remove(&key(project_id, session_id));
+    }
+}
+
+fn started(project_id: &str, session_id: &str) -> bool {
+    STARTED.lock().is_ok_and(|started| {
         started
-            .remove(&key(project_id, session_id))
+            .get(&key(project_id, session_id))
             .is_some_and(|at| at.elapsed() < STARTED_FOR)
     })
+}
+
+/// The card's title and note for a waiting message that was handed back to the user, while
+/// `text` is still the one waiting; `None` for the chat's own first message.
+///
+/// WHY: kept in memory, not in the first-message table, so this PR adds no migration; after a
+/// gxserver restart the card shows the first message's words again, as it did before.
+pub(crate) fn card_words(
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+) -> Option<(&'static str, &'static str)> {
+    let handed = HANDED.lock().ok()?;
+    let (handed_text, note) = handed.get(&key(project_id, session_id))?;
+    (handed_text == text).then_some((HANDED_TITLE, *note))
 }
 
 /// Before the queue delivers a row: a startup send in such a chat that no Start let through
@@ -81,25 +111,31 @@ pub(crate) fn hand_startup_send_to_user(
         .optional()
         .map_err(storage_error)?
         .is_some_and(|flag| flag != 0);
-    if !startup || take_started(project_id, session_id) {
+    if !startup || started(project_id, session_id) {
         return Ok(false);
     }
-    hand_to_user(db, project_id, session_id, prompt_id)
+    hand_to_user(db, project_id, session_id, prompt_id, "Agent just started")
 }
 
-/// After a delivery found the agent not running: the row, back in the queue, becomes the chat's
-/// first message, so restarting the agent never sends it on its own. Answers whether it did.
+/// After a delivery found the agent not running, or another program in front of it: the row,
+/// back in the queue, becomes the chat's waiting message, so restarting the agent never sends it
+/// on its own. Answers whether it did.
 pub(crate) fn hand_waiting_row_to_user(
     db: &Connection,
     session: &Value,
     project_id: &str,
     session_id: &str,
     prompt_id: &str,
+    front: crate::zmx::AgentFront,
 ) -> Result<bool, DomainStateError> {
     if !chat_waits_for_user_start(session) {
         return Ok(false);
     }
-    hand_to_user(db, project_id, session_id, prompt_id)
+    let note = match front {
+        crate::zmx::AgentFront::OtherProgram => "Another program is in front of the agent",
+        _ => "Agent not running",
+    };
+    hand_to_user(db, project_id, session_id, prompt_id, note)
 }
 
 /// Moves a queued row without pictures into the chat's first message, when it has none waiting.
@@ -108,6 +144,7 @@ fn hand_to_user(
     project_id: &str,
     session_id: &str,
     prompt_id: &str,
+    note: &'static str,
 ) -> Result<bool, DomainStateError> {
     if crate::session_chat_first_message::read(db, project_id, session_id).is_some() {
         return Ok(false);
@@ -128,6 +165,9 @@ fn hand_to_user(
     }
     crate::session_chat_first_message::hold_in(db, project_id, session_id, &text)
         .map_err(storage_error)?;
+    if let Ok(mut handed) = HANDED.lock() {
+        handed.insert(key(project_id, session_id), (text, note));
+    }
     db.execute(
         "DELETE FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3",
         params![prompt_id, project_id, session_id],
