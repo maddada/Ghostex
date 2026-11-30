@@ -308,6 +308,7 @@ pub(crate) fn validate_selection(
             | "dsh"
             | "kiro"
             | "fx"
+            | "muse"
     ) && !crate::acp::local_command::is_local_family(provider))
         || !token(model)
         || (!effort.is_empty() && !token(effort))

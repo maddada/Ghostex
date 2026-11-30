@@ -272,6 +272,18 @@
     }
   },
   {
+    "agentId": "muse",
+    "binary": "muse",
+    "docsUrl": "https://dev.meta.ai/docs/muse-code",
+    "native": {
+      "install": "curl -fsSL https://dev.meta.ai/install.sh | bash",
+      "windowsInstall": "irm https://dev.meta.ai/install.ps1 | iex"
+    },
+    "installDirs": {
+      "unix": ["~/.local/bin"]
+    }
+  },
+  {
     "agentId": "kimi",
     "binary": "kimi",
     "docsUrl": "https://github.com/MoonshotAI/kimi-code/tree/main/apps/kimi-code#readme",

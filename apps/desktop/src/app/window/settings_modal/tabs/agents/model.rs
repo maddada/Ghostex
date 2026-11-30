@@ -304,6 +304,7 @@ pub(super) fn non_cli_mode_family(agent_id: &str, icon: Option<&str>) -> Option<
         "pi" | "pi-agent" => Some("pi"),
         "omp" | "oh-my-pi" => Some("omp"),
         "kiro" | "kiro-cli" => Some("kiro"),
+        "muse" | "muse-code" => Some("muse"),
         _ => None,
     };
     check(agent_id).or_else(|| icon.and_then(check))

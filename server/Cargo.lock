@@ -1493,6 +1493,7 @@ dependencies = [
  "libc",
  "markdown",
  "md-5 0.11.0",
+ "muse-code-sdk",
  "opentunnel",
  "percent-encoding",
  "portable-pty",
@@ -2336,6 +2337,20 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "muse-code-sdk"
+version = "1.4.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4690233a9f9d2e012b21a06e9406d101593d0e135f3122413889ad4f9361ce45"
+dependencies = [
+ "nix 0.28.0",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

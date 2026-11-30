@@ -1241,11 +1241,12 @@ fn apply_requested_agent_model(
                     | "empryo"
                     | "antigravity"
                     | "opencode"
+                    | "muse"
             )
         })
         .ok_or_else(|| {
             DomainStateError::bad_request(
-                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo and Antigravity agents; Cursor CLI takes a model only, ZCode only a coordinator's model, and OpenCode only a coordinator's or its thread's model and variant.",
+                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo, Muse Code and Antigravity agents; Cursor CLI takes a model only, ZCode only a coordinator's model, and OpenCode only a coordinator's or its thread's model and variant.",
             )
         })?;
     if effort.is_some() {
@@ -1663,6 +1664,7 @@ pub(crate) fn default_agent_session_title_name(agent_id: &str) -> Option<&'stati
         "kimi" => Some("Kimi Code"),
         "kiro" => Some("Kiro"),
         "fx" => Some("fx"),
+        "muse" => Some("Muse Code"),
         "omp" => Some("OMP"),
         "openclaude" => Some("OpenClaude"),
         "opencode" => Some("OpenCode"),
