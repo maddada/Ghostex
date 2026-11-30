@@ -50,10 +50,20 @@ pub fn sidebar_agent_row_refusal(
             .iter()
             .any(|agent| agent.agent_id.trim().eq_ignore_ascii_case(agent_id.trim()))
     };
+    // The stored rows as they are, not as the list reads them: a row the list does not read
+    // (no name, no command, its id under another key) is one the write would remove too. Only
+    // the rows of the two agents Ghostex dropped are left out, as the list leaves them out.
     let would_drop_a_row = projects.iter().any(|project| {
-        normalized_stored_sidebar_agents(project.get("customAgents"))
-            .iter()
-            .any(|agent| !listed(&agent.agent_id))
+        project
+            .get("customAgents")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    let agent_id = row.get("agentId").and_then(Value::as_str).map(str::trim);
+                    !matches!(agent_id, Some("campfire" | "gemini"))
+                        && !agent_id.is_some_and(listed)
+                })
+            })
     });
     if would_drop_a_row {
         return Some(AGENT_ROW_USER_ONLY_MESSAGE);

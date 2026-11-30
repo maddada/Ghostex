@@ -430,6 +430,14 @@ pub(crate) fn default_sidebar_agent_identity(
     default_sidebar_agent_by_id(agent_id).map(|agent| (agent.name, agent.icon))
 }
 
+/// The ids of the agents Settings > Agents lists from a project's stored rows, as written.
+pub(crate) fn listed_sidebar_agent_ids(custom_agents: &Value) -> Vec<String> {
+    normalized_stored_sidebar_agents(Some(custom_agents))
+        .into_iter()
+        .map(|agent| agent.agent_id)
+        .collect()
+}
+
 /// The command a built-in agent starts with when the user never changed it.
 pub(crate) fn default_sidebar_agent_command(agent_id: &str) -> Option<&'static str> {
     default_sidebar_agent_by_id(agent_id).map(|agent| agent.command)

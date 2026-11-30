@@ -198,6 +198,21 @@ fn agent_list_refusal(
         };
         let stored_row = stored.get(&key).copied();
         seen.insert(key.clone());
+        // A stored row comes back as the row it is: its id written the same way, and with a
+        // name, without which the sidebar no longer lists it.
+        if let Some(stored_row) = stored_row {
+            let text = |row: &Value, field: &str| {
+                row.get(field)
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.trim().is_empty())
+                    .map(str::to_string)
+            };
+            if text(agent, "agentId") != text(stored_row, "agentId")
+                || (text(stored_row, "name").is_some() && text(agent, "name").is_none())
+            {
+                return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+            }
+        }
         let stored_icon = stored_row
             .and_then(|row| row.get("icon"))
             .and_then(Value::as_str);
@@ -231,9 +246,21 @@ fn agent_list_refusal(
             }
         }
     }
-    own.iter()
+    if own
+        .iter()
         .filter_map(custom_agent_identity_key)
         .any(|key| !seen.contains(&key))
+    {
+        return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+    }
+    // And by the sidebar's own reading: every agent Settings > Agents lists from the rows today
+    // is still listed from the rows sent.
+    let listed =
+        |rows: &[Value]| crate::sidebar_hud::listed_sidebar_agent_ids(&Value::Array(rows.to_vec()));
+    let after = listed(incoming);
+    listed(own)
+        .iter()
+        .any(|agent_id| !after.contains(agent_id))
         .then_some(AGENT_ROW_USER_ONLY_MESSAGE)
 }
 
@@ -255,8 +282,12 @@ fn agent_row_change_refusal(
         return None;
     }
     let sidebar = endpoint_path == "/api/mutateSidebarHudSettings";
-    let project_list = matches!(endpoint_path, "/api/createProject" | "/api/updateProject")
-        && (params.contains_key("customAgents") || params.contains_key("customAgentOrder"));
+    // `/api/addProjectPath` makes a new project from the request as `/api/createProject` does.
+    let project_list = matches!(
+        endpoint_path,
+        "/api/createProject" | "/api/addProjectPath" | "/api/updateProject"
+    ) && (params.contains_key("customAgents")
+        || params.contains_key("customAgentOrder"));
     if !sidebar && !project_list {
         return None;
     }
@@ -449,10 +480,10 @@ fn record_allowed(caller: &Principal, request: &ActionRequest) {
     );
 }
 
+/// A row's id as every reader takes it (a start, the sidebar): its `agentId`, and nothing else.
 fn custom_agent_identity_key(agent: &Value) -> Option<String> {
     agent
         .get("agentId")
-        .or_else(|| agent.get("id"))
         .and_then(Value::as_str)
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
@@ -501,7 +532,8 @@ fn accept_all_default_raise_refused(
             .any(|ptr| payload.pointer(ptr).and_then(Value::as_bool) == Some(true))
         }
         "/api/undoSettingsSyncChange" | "/api/restoreSettingsSyncComputer" => true,
-        "/api/createProject" => {
+        // `/api/addProjectPath` makes a new project from the request as `/api/createProject` does.
+        "/api/createProject" | "/api/addProjectPath" => {
             if is_elevated_mode(params.get("acceptAllMode").and_then(Value::as_str))
                 || is_elevated_mode(
                     params

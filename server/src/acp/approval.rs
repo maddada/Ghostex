@@ -337,7 +337,9 @@ pub fn agent_command_changes_agent(stored: &str, cmd: &str) -> bool {
         && !matches!(stored_program.as_str(), "cswap" | "xswap")
         && program_agent(&stored_program).is_some();
     let words: Vec<&str> = cmd.trim_matches(' ').split(' ').collect();
-    !plain_cli || command_program(&words).1 != stored_program
+    // The same program word in the same place: `command claude` is not `claude` (it skips a
+    // shell function or alias the user gave that name).
+    !plain_cli || command_program(&words) != (stored_at, stored_program)
 }
 
 /// Where a command's program stands in its words (after an optional `command`) and its name.
@@ -454,13 +456,7 @@ fn other_cli_words_allowed(agent: &str, program: &str, words: &[&str]) -> bool {
             None => (words[at], None),
         };
         let allowed = match flag {
-            // A model is a name, `provider/id` or `name:tag`: never an address or a path up.
-            "--model" | "-m" => flag_value(glued, words, &mut at).is_some_and(|value| {
-                is_model_name(value)
-                    && !value.starts_with('/')
-                    && !value.contains("//")
-                    && !value.contains("..")
-            }),
+            "--model" | "-m" => flag_value(glued, words, &mut at).is_some_and(is_model_name),
             "--provider" => flag_value(glued, words, &mut at).is_some_and(|value| {
                 !value.is_empty()
                     && !value.starts_with(['-', '.'])
@@ -494,10 +490,18 @@ fn is_plain_word(word: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_./=:+%-".contains(&byte))
 }
 
-/// A model name: letters, digits and `. _ : / -`, not starting with a dash.
+/// A model name: letters, digits and `. _ : / -`, not starting with a dash. It is a name,
+/// `provider/id` or `name:tag`, for every CLI: never an address or a path.
 fn is_model_name(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let address = ["http:", "https:", "file:", "ftp:", "ws:", "wss:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme));
     !value.is_empty()
-        && !value.starts_with('-')
+        && !value.starts_with(['-', '/', '.'])
+        && !value.contains("//")
+        && !value.contains("..")
+        && !address
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._:/-".contains(&byte))
@@ -1084,7 +1088,16 @@ pub fn guard_update_session_params(
                 ];
                 // The session keeps the program its command runs now. One that has no command
                 // of its own takes one only when its id or icon says which agent it is.
-                let another_agent = match stored_cmd.filter(|stored| !stored.trim().is_empty()) {
+                // A built-in agent's session that stores none has that agent's own command.
+                let built_in_command = current_session
+                    .and_then(|s| s.get("agentId"))
+                    .and_then(Value::as_str)
+                    .map(|id| id.trim().to_ascii_lowercase())
+                    .and_then(|id| crate::sidebar_hud::default_sidebar_agent_command(&id));
+                let another_agent = match stored_cmd
+                    .filter(|stored| !stored.trim().is_empty())
+                    .or(built_in_command)
+                {
                     Some(stored) => agent_command_changes_agent(stored, incoming_cmd),
                     None => !hints
                         .iter()

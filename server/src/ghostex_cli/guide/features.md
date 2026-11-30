@@ -4463,11 +4463,11 @@ computer's own command; a custom command that is no built-in agent runs only on
 this computer. Custom agents can be turned off, or deleted from their
 expanded row; built-in agents are only turned off. An agent you ask can add a
 custom agent that runs a built-in agent's own CLI with a model and an effort,
-and set those on an agent that already runs that CLI. Anything else is yours to
-do here, from your own computer or phone: a command with your own script or
-wrapper, a path, a variable or other flags, changing an agent's icon, and
-deleting a custom agent. An agent asked to do one of these for you is refused
-and told to ask you. Expand an agent row to edit
+and set those on an agent that already runs that CLI; it can also rename an
+agent, turn one off and reorder the list. These are yours to do here, from your
+own computer or phone: a command with your own script or wrapper, a path, a
+variable or other flags, changing an agent's icon, and deleting a custom agent.
+An agent asked to do one of these for you is refused and told to ask you. Expand an agent row to edit
 its name, command, permission mode, **Default model** (`agentDefaultModels`,
 which overrides the last model picked in chat for new chats and threads of that
 agent) and default view, duplicate it as a custom
