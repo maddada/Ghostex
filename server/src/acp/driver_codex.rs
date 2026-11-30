@@ -1184,7 +1184,7 @@ fn spawn_and_init_codex(
         .args(
             deny_profiles
                 .is_some()
-                .then_some(["-c", keep_default::LAUNCH_DEFAULT_FLAG])
+                .then(|| keep_default::deny_launch_flags(cfg!(target_os = "linux")))
                 .into_iter()
                 .flatten(),
         )
