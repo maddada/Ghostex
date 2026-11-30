@@ -69,6 +69,7 @@ fn transcript_message(
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     }
 }
 
@@ -87,12 +88,19 @@ pub fn decode_commandcode_transcript_entry(
     match record.get("type").and_then(Value::as_str) {
         Some("compaction") => extract_string(record.get("summary"))
             .map(|summary| {
-                vec![transcript_message(
-                    id,
-                    SessionChatRole::System,
-                    vec![text_block(summary)],
-                    timestamp,
-                )]
+                vec![SessionChatMessage {
+                    // Command Code records how large the conversation was before it compacted.
+                    compaction: SessionChatCompaction::from_counts(
+                        record.get("tokensBefore").and_then(Value::as_u64),
+                        None,
+                    ),
+                    ..transcript_message(
+                        id,
+                        SessionChatRole::System,
+                        vec![text_block(summary)],
+                        timestamp,
+                    )
+                }]
             })
             .unwrap_or_default(),
         Some("message") => {
@@ -178,10 +186,12 @@ pub fn decode_commandcode_turn_lifecycle(
                     .any(|item| item.get("type").and_then(Value::as_str) == Some("tool_use"))
             })
     };
-    let has_content = message
-        .get("content")
-        .and_then(Value::as_array)
-        .is_some_and(|items| !items.is_empty());
+    // A reply can be plain text instead of a list of blocks (`commandcode_content` shows both).
+    let has_content = match message.get("content") {
+        Some(Value::String(text)) => !text.trim().is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        _ => false,
+    };
     let state = match message.get("role").and_then(Value::as_str)? {
         "user" if is_compaction_summary(message) => return None,
         "user" => match user_source(message) {

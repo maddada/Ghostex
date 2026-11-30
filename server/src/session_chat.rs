@@ -1328,9 +1328,9 @@ pub fn boundary_fingerprint(file_path: &Path, offset: u64) -> std::io::Result<St
 pub use crate::session_chat_decode_antigravity::*;
 pub use crate::session_chat_decode_claude::*;
 pub use crate::session_chat_decode_codex::*;
+pub use crate::session_chat_decode_commandcode::*;
 pub use crate::session_chat_decode_copilot::*;
 pub use crate::session_chat_decode_cursor::*;
-pub use crate::session_chat_decode_commandcode::*;
 pub use crate::session_chat_decode_dsh::*;
 pub use crate::session_chat_decode_empryo::*;
 pub use crate::session_chat_decode_freebuff::*;

@@ -190,7 +190,7 @@ pub fn settle(
 pub const DRAFT_HANDOFF_MODEL_MS: i64 = 60_000;
 
 /// CDXC:AgentProviders 2026-11-30 WHY:
-/// A model picked in a draft for OpenCode or dsh cannot ride the draft switch (gxserver refuses OpenCode's launch model outside a coordinator, and dsh has none; every other agent's pick rides the switch, CDXC:Drafts 2026-11-30 in `picker::actions`). It waits until the session runs the exact agent it was picked for, then goes into the durable outbox, and gxserver keeps it pending until that agent's own Native host is connected (`acp::channel::set_model`). OpenCode takes it for this session only, so the pick saves no default; dsh's picker takes the default scope only. This narrows the 2026-11-02 OpenCode-only version.
+/// A model picked in a draft for OpenCode, dsh or Command Code cannot ride the draft switch (gxserver refuses OpenCode's launch model outside a coordinator, and sets none for dsh or Command Code; every other agent's pick rides the switch, CDXC:Drafts 2026-11-30 in `picker::actions`). It waits until the session runs the exact agent it was picked for, then goes into the durable outbox, and gxserver keeps it pending until that agent's own Native host is connected (`acp::channel::set_model`). OpenCode takes it for this session only, so the pick saves no default; dsh's and Command Code's pickers take the default scope only. This narrows the 2026-11-02 OpenCode-only version.
 fn deliver_draft_handoff_model(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let Some(pending) = state.pickers.draft_handoff_model.clone() else {
         return Vec::new();

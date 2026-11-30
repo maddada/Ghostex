@@ -214,7 +214,8 @@ pub(crate) fn follower_drain_once(
             state.watched_version = Some(current);
             return FollowerDrainOutcome::Idle;
         }
-        let Ok(tail) = read_pi_session_chat_transcript_tail_file(agent, file_path, limit, false, None)
+        let Ok(tail) =
+            read_pi_session_chat_transcript_tail_file(agent, file_path, limit, false, None)
         else {
             return FollowerDrainOutcome::Missing;
         };

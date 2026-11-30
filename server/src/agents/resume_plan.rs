@@ -1312,14 +1312,12 @@ pub(crate) fn build_agent_resume_copy_command(input: &AgentResumeInput) -> Optio
             )
         }),
         "codebuddy" | "command-code" | "copilot" | "droid" | "dsh" | "hermes-agent" | "qoder"
-        | "zcode" => {
-            exact_reference.map(|reference| {
-                format!(
-                    "{agent_command} --resume {}",
-                    quote_shell_double_arg(&reference)
-                )
-            })
-        }
+        | "zcode" => exact_reference.map(|reference| {
+            format!(
+                "{agent_command} --resume {}",
+                quote_shell_double_arg(&reference)
+            )
+        }),
         "grok" => exact_reference
             .map(|reference| format!("{agent_command} -r {}", quote_shell_double_arg(&reference))),
         "muse" => exact_reference.map(|reference| {
