@@ -581,11 +581,12 @@ impl AgentsTab {
                 let rows = self.claude_context_rows(p, window, cx);
                 children.extend(rows.into_iter().map(panel_child));
             }
-            // Compact idle chats, for the agents Ghostex compacts itself (idle_compaction.rs).
+            // Compact idle chats and the shared size, for the agents Ghostex compacts itself
+            // (idle_compaction.rs).
             if let Some(row) = super::idle_compaction::row_for(agent) {
                 children.push(group_title(p, "Context"));
-                let row = self.idle_compaction_row(p, row, cx);
-                children.push(panel_child(row));
+                let rows = self.idle_compaction_rows(p, row, window, cx);
+                children.extend(rows.into_iter().map(panel_child));
             }
             // What a message sent to a busy OMP or Pi does (pi_messages.rs). A Power User Flag
             // that stays in the panel and shows only with the page's flags (CDXC:Settings

@@ -11200,7 +11200,7 @@
     {
       "key": "antigravityIdleCompaction",
       "title": "Compact idle Antigravity chats",
-      "subtitle": "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above (in Claude Code's row). Auto Sleep waits for it. In Antigravity's row.",
+      "subtitle": "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above. Auto Sleep waits for it. In Antigravity's row.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -11212,7 +11212,7 @@
     {
       "key": "opencodeIdleCompaction",
       "title": "Compact idle OpenCode chats",
-      "subtitle": "Ghostex compacts a long OpenCode chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above (in Claude Code's row). Auto Sleep waits for it. In OpenCode's row.",
+      "subtitle": "Ghostex compacts a long OpenCode chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above. Auto Sleep waits for it. In OpenCode's row.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -11224,7 +11224,7 @@
     {
       "key": "grokIdleCompaction",
       "title": "Compact idle Grok Build chats",
-      "subtitle": "Ghostex compacts a long Grok Build chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above (in Claude Code's row). Auto Sleep waits for it. In Grok Build's row.",
+      "subtitle": "Ghostex compacts a long Grok Build chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above. Auto Sleep waits for it. In Grok Build's row.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
