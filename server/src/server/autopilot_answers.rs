@@ -866,9 +866,7 @@ pub(super) fn decide_prompt(
                 let class = if plan {
                     Class::Plain
                 } else {
-                    // Only the host of a Native Claude chat reports Claude's flag
-                    // (acp/claude_flagged.rs). A terminal chat's card carrying such a note came
-                    // from somewhere else, and another agent's Native chat writes its own notes.
+                    // CDXC:Autopilot 2026-11-30 DECISION: user (Q299, "Leave it"): Claude's file changes outside the project in a terminal chat stay under the outside-the-project limit and its switch; the approval they got before file changes were judged by what they reach is not restored. Only the host of a Native Claude chat reports Claude's flag (acp/claude_flagged.rs), so the Q291 exception (autopilot_hard_limits.rs `asked`) is for that chat alone: a terminal chat's card carrying such a note came from somewhere else, and another agent's Native chat writes its own notes.
                     let claude_flagged_place = crate::acp::session_is_acp(session)
                         && is_claude(session)
                         && crate::acp::is_claude_flagged_place(reason.as_deref());
