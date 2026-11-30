@@ -880,6 +880,7 @@ fn main() {
                 cx.quit();
                 return;
             }
+            app::helpers::apply_gpui_component_theme(demo.palette.light, cx);
             // A background or snapshot run never takes focus from the app the user is typing in.
             if env("GHOSTEX_NATIVE_MODAL_DEMO_BACKGROUND") != "1"
                 && env("GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT").is_empty()
@@ -909,7 +910,9 @@ fn headless_snapshot(demo: &DemoEnv) {
     let opened = cx.update(|cx| {
         gpui_component::init(cx);
         ui_fonts::register(cx);
-        open_demo(demo, cx)
+        let opened = open_demo(demo, cx);
+        app::helpers::apply_gpui_component_theme(demo.palette.light, cx);
+        opened
     });
     if !opened {
         return;
