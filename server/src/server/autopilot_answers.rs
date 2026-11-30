@@ -927,10 +927,15 @@ pub(super) fn decide_prompt(
                     Verdict::Wait => wait(),
                     Verdict::Hold(after_ms) => hold(after_ms),
                     Verdict::Approve if terminal => {
+                        let folder = crate::session_git_status::effective_session_git_cwd(
+                            session,
+                            project_path.map(|path| json!({ "path": path })).as_ref(),
+                        );
                         let shown = super::autopilot_terminal_card::shown_card_request(
                             notice.as_ref(),
                             &tool,
                             summary.as_deref(),
+                            folder.as_deref(),
                         );
                         let yes = notice
                             .as_ref()

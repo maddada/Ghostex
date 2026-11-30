@@ -23,6 +23,7 @@ pub(super) fn shown_card_request(
     notice: Option<&SessionChatTerminalNotice>,
     tool: &str,
     summary: Option<&str>,
+    folder: Option<&str>,
 ) -> Option<ShownRequest> {
     let notice = notice.filter(|notice| notice.kind == "permissionPrompt")?;
     let summary = summary.filter(|summary| !summary.trim().is_empty())?;
@@ -30,20 +31,34 @@ pub(super) fn shown_card_request(
         return None;
     }
     let card_tool = normalize_session_chat_tool_name(tool);
-    // A file's path as the prompt shows it (relative to the project), which must end the card's.
+    // A file's path as the prompt shows it: relative to the chat's folder, or whole.
     let same_file = |path: &str| {
         let path = path.trim();
-        !path.is_empty()
-            && !path.contains('\n')
-            && (summary == path || summary.ends_with(&format!("/{path}")))
+        if path.is_empty() || path.contains('\n') {
+            return false;
+        }
+        let shown = match (path.starts_with('/'), folder) {
+            (true, _) => std::path::PathBuf::from(path),
+            (false, Some(folder)) => std::path::Path::new(folder).join(path),
+            (false, None) => return false,
+        };
+        std::path::Path::new(summary) == shown
     };
     match &notice.permission_request {
         // Claude Code's panel: its first line names the tool (measured on 2.1.332: "Bash command",
         // "Create file", "Edit file"); any other panel waits.
         Some(request) => {
-            // A line of rule characters inside what it asks could pass for the panel's own border,
-            // and a line that fills the panel may go on mid-word, so neither is read as the card's.
-            if request.content.as_deref().is_some_and(has_rule_line) || request.content_fills_a_line
+            // What may not be all the prompt asks is never read as the card's: a line of rule
+            // characters could pass for the panel's own border, a line that fills the panel may go
+            // on mid-word, and a `│` (left in a line, or cut at as a side panel the panel's rules
+            // do not stop at) may hide the rest of a line.
+            if request.content.as_deref().is_some_and(has_rule_line)
+                || request.content_fills_a_line
+                || request.side_panel_unproven
+                || request
+                    .content
+                    .as_deref()
+                    .is_some_and(|content| content.contains('\u{2502}'))
             {
                 return None;
             }

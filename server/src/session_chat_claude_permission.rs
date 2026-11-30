@@ -56,6 +56,9 @@ pub struct ClaudePermissionRequest {
     /// A line of the content fills the panel, so the line after it may go on in the middle of a
     /// word (Claude Code cuts a word longer than the line), not after a space or a new line.
     pub content_fills_a_line: bool,
+    /// The screen was read without a side panel whose divider the panel's own rules do not stop
+    /// at, so the column cut off may belong to the command.
+    pub side_panel_unproven: bool,
 }
 
 impl ClaudePermissionRequest {
@@ -114,6 +117,8 @@ fn block(lines: &[&str]) -> Vec<String> {
 /// The permission prompt on `screen`, when its heading is painted. Liveness (the Yes and No rows,
 /// no composer after them) is `detect_session_chat_terminal_picker`'s to prove.
 pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermissionRequest> {
+    let side_panel = crate::session_chat_resume_prompt::claude_side_panel_column(screen);
+    let raw = screen;
     let screen = crate::session_chat_resume_prompt::strip_claude_side_panel(screen);
     let lines: Vec<String> = screen
         .lines()
@@ -140,6 +145,18 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
         }
     }
     let top = top?;
+    // Claude Code's side panel cuts its rules short at its divider (measured on 2.1.311 at 200
+    // columns); a column of `│` that a command draws runs through rules that span the panel.
+    let side_panel_unproven = side_panel.is_some_and(|column| {
+        let raw: Vec<&str> = raw.lines().collect();
+        std::iter::once(top)
+            .chain(dashed.iter().copied())
+            .any(|index| {
+                raw.get(index)
+                    .map(|line| normalize_spaces(&strip_ansi_sgr(line)).chars().nth(column))
+                    != Some(Some('\u{2502}'))
+            })
+    });
     let (header_end, content, note) = match dashed.as_slice() {
         [below, above] => (
             *above,
@@ -205,6 +222,7 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
         note: (!note.is_empty()).then_some(note),
         question: lines[heading].trim().to_string(),
         content_fills_a_line,
+        side_panel_unproven,
     })
 }
 
