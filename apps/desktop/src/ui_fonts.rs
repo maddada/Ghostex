@@ -69,6 +69,11 @@ pub(crate) fn files_line_number_size() -> f32 {
     FILES_LINE_NUMBER_SIZE * files_zoom_scale()
 }
 
+/// Inter Bold, shared with the Windows taskbar badge's digits (app_icon_badge/render.rs) so the
+/// face is linked into the app once.
+pub(crate) const INTER_BOLD_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Bold.ttf");
+
 /// CDXC:DesignSystem 2026-09-26 WHY:
 /// The bundled static faces identify as Inter, not Inter Variable. Register them before the first window so chrome and Docs use the same metrics without relying on fonts installed on the host.
 pub(crate) fn register(cx: &App) {
@@ -87,9 +92,7 @@ pub(crate) fn register(cx: &App) {
             include_bytes!("../../../.dependencies/app-fonts/inter/Inter-SemiBold.ttf")
                 .as_slice()
                 .into(),
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Bold.ttf")
-                .as_slice()
-                .into(),
+            INTER_BOLD_TTF.into(),
             include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Italic.ttf")
                 .as_slice()
                 .into(),
