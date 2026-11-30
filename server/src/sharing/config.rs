@@ -193,6 +193,7 @@ pub(crate) fn save_config(state_dir: &Path, config: &SharingConfig) -> Result<()
     let mut file = options
         .open(&temp)
         .map_err(|error| format!("Could not write sharing settings: {error}"))?;
+    crate::platform::owner_only::restrict_file(&temp);
     file.write_all(&bytes)
         .and_then(|()| file.sync_all())
         .map_err(|error| format!("Could not flush sharing settings: {error}"))?;

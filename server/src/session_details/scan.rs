@@ -87,22 +87,27 @@ pub(super) struct TranscriptFacts {
     /// Kept apart from `background` so the panel's Background tasks list is unchanged.
     running_agents: HashSet<String>,
     pending_agent_launches: HashSet<String>,
+    /// TaskStop calls waiting for their result: a stopped shell gets no task notification
+    /// (CDXC:SessionDetails 2026-11-29 at `stopped_task` in session_chat_claude_background.rs).
+    pending_stops: HashSet<String>,
     last_at: i64,
     /// How far the process starts Ghostex recorded for this conversation are applied.
     starts: crate::hookless_activity::ProcessStartCursor,
 }
 
 impl TranscriptFacts {
-    /// A background command, monitor or subagent the session started is still running.
+    /// A background command, monitor or subagent the session started is still running, leaving out
+    /// the commands in `ended` (ones Stop background work found no process for,
+    /// `session_chat_claude_background::ended_ids`).
     ///
     /// CDXC:SessionSleep 2026-11-27 DECISION: Coordinator follow-up: "a Native chat must never be released while Claude subagents started with run_in_background (or background Bash/Monitor) are still running". A background subagent's result says `isAsync`/`async_launched` with its `agentId`, and its end is the `<task-notification>` naming that id, like a background shell's.
-    pub(super) fn has_running_background(&self) -> bool {
+    pub(super) fn has_running_background_except(&self, ended: &HashSet<String>) -> bool {
         !self.running_agents.is_empty()
             || !self.pending_agent_launches.is_empty()
             || self
                 .background
                 .values()
-                .any(|run| run.ended_at_ms.is_none())
+                .any(|run| run.ended_at_ms.is_none() && !ended.contains(&run.id))
     }
 
     /// Finished background commands, newest first.
@@ -368,6 +373,12 @@ impl TranscriptFacts {
         for block in blocks {
             match block.get("type").and_then(Value::as_str) {
                 Some("tool_use") => {
+                    if block.get("name").and_then(Value::as_str) == Some("TaskStop") {
+                        if let Some(id) = block.get("id").and_then(Value::as_str) {
+                            self.pending_stops.insert(id.to_string());
+                        }
+                        continue;
+                    }
                     if matches!(
                         block.get("name").and_then(Value::as_str),
                         Some("Agent" | "Task")
@@ -424,6 +435,17 @@ impl TranscriptFacts {
                 }
                 Some("tool_result") => {
                     if let Some(id) = block.get("tool_use_id").and_then(Value::as_str) {
+                        if self.pending_stops.remove(id) {
+                            if let Some(run) =
+                                crate::session_chat_claude_background::stopped_task(record)
+                                    .and_then(|task| self.background.get_mut(task))
+                                    .filter(|run| run.ended_at_ms.is_none())
+                            {
+                                run.ended_at_ms = Some(self.last_at);
+                                run.status = Some("stopped".to_string());
+                            }
+                            continue;
+                        }
                         if self.pending_agent_launches.remove(id) {
                             let launched = record.pointer("/toolUseResult/isAsync")
                                 == Some(&Value::Bool(true))
@@ -482,6 +504,7 @@ impl TranscriptFacts {
         self.pending_launches.clear();
         self.pending_agent_launches.clear();
         self.running_agents.clear();
+        self.pending_stops.clear();
         let unfinished: Vec<String> = self
             .background
             .iter()
@@ -547,6 +570,8 @@ impl TranscriptFacts {
             "async_launched",
             "\"isAsync\"",
             "<task-notification>",
+            "\"TaskStop\"",
+            "\"task_id\"",
         ];
         if !wanted.iter().any(|marker| text.contains(marker)) {
             return;

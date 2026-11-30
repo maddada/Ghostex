@@ -172,7 +172,6 @@ pub struct ProjectHeaderRows {
     /// Create Linear Ticket… or Create GitHub Issue….
     pub create_ticket: Option<MenuItem>,
     pub history: Option<MenuItem>,
-    pub new_tab: Option<MenuItem>,
     pub new_terminal: Option<MenuItem>,
     pub pinned_actions: Vec<MenuItem>,
     /// No project's New Chat, the first row of its short menu (project.rs).
@@ -186,7 +185,6 @@ impl ProjectHeaderRows {
             &self.create_ticket,
             &self.worktree,
             &self.history,
-            &self.new_tab,
             &self.new_terminal,
         ]
         .into_iter()
@@ -198,14 +196,13 @@ impl ProjectHeaderRows {
     }
 
     /// The rows for a place of the project menu's layout (`addWorktree`, `createTicket`,
-    /// `history`, `newTab`, `newTerminal`, `pinnedActions`), `None` for any other place.
+    /// `history`, `newTerminal`, `pinnedActions`), `None` for any other place.
     pub fn place(&self, place: &str) -> Option<Vec<MenuItem>> {
         let one = |row: &Option<MenuItem>| row.iter().cloned().collect();
         Some(match place {
             "addWorktree" => one(&self.worktree),
             "createTicket" => one(&self.create_ticket),
             "history" => one(&self.history),
-            "newTab" => one(&self.new_tab),
             "newTerminal" => one(&self.new_terminal),
             "pinnedActions" => self.pinned_actions.clone(),
             _ => return None,
@@ -213,7 +210,7 @@ impl ProjectHeaderRows {
     }
 }
 
-/// The project header buttons that live in the project's ⋯ menu: Add Worktree or Create PR, History, New Tab, New Terminal and the pinned Actions. Empty for a bot or a sessions group.
+/// The project header buttons that live in the project's ⋯ menu: Add Worktree or Create PR, History, New Terminal and the pinned Actions. Empty for a bot or a sessions group.
 ///
 /// CDXC:Sidebar 2026-10-08 DECISION:
 /// User (for the phone, applied to the desktop header too): move most per-project buttons into the 3-dots menu, keeping only the agent picker and New agent (New Terminal came back to the header on 2026-10-20, see `project_header_actions`). A header that shows six buttons on hover pushed the project name out of a 200px sidebar. A bot row keeps its own few buttons.
@@ -252,8 +249,12 @@ pub fn project_header_rows(
         };
     }
     let worktree = if project.worktree.is_some() {
+        let provider = group
+            .git_remote_origin_url
+            .and_then(ghostex_gx_protocol::git_provider::detect_provider_from_remote_url)
+            .unwrap_or_default();
         MenuItem::row(
-            "Create PR",
+            provider.terms().create_short_label,
             "git-pull-request",
             MenuCommand::command(message::run_sidebar_git_action(group_id, "pr")),
         )
@@ -264,13 +265,6 @@ pub fn project_header_rows(
             MenuCommand::project_action(group_id, "worktree", None),
         )
     };
-    let new_tab = (!settings.browser_view_tab_hidden).then(|| {
-        entry_row(
-            "newTab",
-            false,
-            MenuCommand::command(message::open_browser_pane_in_group(group_id)),
-        )
-    });
     // The session menu's New Terminal row has no key of its own; here it is the header's.
     let new_terminal = entry_row(
         "newTerminal",
@@ -297,6 +291,20 @@ pub fn project_header_rows(
                 icon,
                 MenuCommand::project_action(group_id, "createLinearTicket", None),
             )
+        })
+        // CDXC:WorkMode 2026-11-28 DECISION: with Jira as the tracker, Create ticket opens Jira's own Create page (the repository owner's pick on the Jira mock), not a Ghostex dialog.
+        .or_else(|| {
+            project
+                .work_jira_create_url
+                .as_deref()
+                .filter(|_| !group.is_stale)
+                .map(|url| {
+                    MenuItem::row(
+                        "Create Jira Issue…",
+                        "external-link",
+                        MenuCommand::command(message::open_external_url(url)),
+                    )
+                })
         });
     ProjectHeaderRows {
         worktree: Some(worktree),
@@ -306,7 +314,6 @@ pub fn project_header_rows(
             false,
             MenuCommand::project_action(group_id, "history", None),
         )),
-        new_tab,
         new_terminal: Some(new_terminal),
         pinned_actions: pinned_actions(group_id, project, settings, host),
         new_chat: None,

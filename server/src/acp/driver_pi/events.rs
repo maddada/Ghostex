@@ -87,7 +87,7 @@ pub(super) fn spawn_pi_stdout_reader(
                             .to_string();
                         let detail = msg
                             .get("args")
-                            .map(|args| summarize_pi_tool_input(&tool_name, args))
+                            .map(|args| summarize_pi_tool_input(&tool_name, args, 240, " ").0)
                             .filter(|d| !d.is_empty() && d != &tool_name);
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.working = true;

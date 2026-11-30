@@ -42,9 +42,10 @@ pub mod update_checks;
 pub use search_keywords::{search_keywords, section_search_keywords};
 
 pub use data::{
-    art_id_paints, artwork_by_id, artwork_file_name, theme_gallery, your_image_key, Artwork,
-    ARTWORKS, ARTWORK_RELEASE, BACKGROUNDS, BACKGROUND_KEYS, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME,
-    MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM, YOUR_IMAGE_ART_ID,
+    art_background_defaults, art_id_paints, artwork_by_id, artwork_file_name, clean_theme_fill,
+    theme_gallery, your_image_key, Artwork, ARTWORKS, ARTWORK_RELEASE, BACKGROUNDS,
+    BACKGROUND_KEYS, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
+    YOUR_IMAGE_ART_ID,
 };
 pub use hotkey_chords::{
     customized_normal_hotkey, hotkey_keystroke, platform_hotkey, terminal_hotkey,
@@ -378,7 +379,7 @@ pub fn switch_existing_settings_to_rail(
 }
 
 /// Agent families that currently support Native mode (`agentSessionMode = "non-cli"`).
-pub const NATIVE_MODE_FAMILIES: [&str; 9] = [
+pub const NATIVE_MODE_FAMILIES: [&str; 10] = [
     "antigravity",
     "claude",
     "codex",
@@ -388,6 +389,7 @@ pub const NATIVE_MODE_FAMILIES: [&str; 9] = [
     "cursor",
     "pi",
     "omp",
+    "muse",
 ];
 
 /// True when `preferredAgentInterface` selects Chat (or is absent, since Chat is the default).
@@ -737,6 +739,20 @@ const REMOVED_PRESET_LIGHT_TINTS: &[&str] = &[
     "#d7d8df", "#e6e4d6", "#eaecf2", "#eee6a6", "#efecde", "#f8f3e5", "#faecb4", "#fdfaeb",
     "#fffae4",
 ];
+
+/// Whether `colour` (`#rrggbb`) is a window colour a removed named preset wrote, for dark mode or
+/// light mode: [`migrate_removed_theme_presets`] takes Custom with such a colour to mean "still on
+/// the preset" and puts that appearance back to Default, and so does every phone
+/// (`removedThemePresets.ts`, which also knows `#fcf3da`). A community theme may not carry one
+/// (server/src/theme/community_rules.rs), or it would undo itself on the next settings read.
+pub fn is_removed_preset_window_colour(dark: bool, colour: &str) -> bool {
+    let colour = colour.trim().to_ascii_lowercase();
+    if dark {
+        REMOVED_PRESET_DARK_TINTS.contains(&colour.as_str())
+    } else {
+        colour == "#fcf3da" || REMOVED_PRESET_LIGHT_TINTS.contains(&colour.as_str())
+    }
+}
 
 /// The artworks of the removed presets (`windowArt`, `windowArtLight` values).
 const REMOVED_PRESET_ARTWORKS: &[&str] = &[

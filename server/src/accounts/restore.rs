@@ -412,6 +412,7 @@ fn save_profile_login(home: &Path, slot: &ClaudeSlot) -> bool {
     let Ok(directory) = directory else {
         return false;
     };
+    crate::platform::owner_only::restrict_dir(directory.path());
     let config = directory.path().join(".claude.json");
     if std::fs::write(&config, identity).is_err() {
         return false;

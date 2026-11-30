@@ -292,6 +292,11 @@ fn set_private_mode(path: &std::path::Path, mode: u32) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn set_private_mode(_path: &std::path::Path, _mode: u32) -> Result<()> {
+fn set_private_mode(path: &std::path::Path, _mode: u32) -> Result<()> {
+    if path.is_dir() {
+        crate::platform::owner_only::restrict_dir(path);
+    } else {
+        crate::platform::owner_only::restrict_file(path);
+    }
     Ok(())
 }

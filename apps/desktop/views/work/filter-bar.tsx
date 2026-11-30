@@ -73,7 +73,7 @@ export function WorkFilterBar({
 }) {
   const set = (patch: Partial<WorkFilters>) => onFiltersChange({ ...filters, ...patch });
   const type = typeChoiceOf(filters);
-  const issuesLabel = tracker === 'github' ? 'GitHub issues' : 'Linear issues';
+  const issuesLabel = tracker === 'github' ? 'GitHub issues' : tracker === 'jira' ? 'Jira issues' : 'Linear issues';
   const count = menuFilterCount(filters);
   const groupByLabel = GROUP_BY_OPTIONS.find((option) => option.value === groupBy)?.label ?? 'None';
   const typeButton = (choice: WorkTypeChoice, className: string, label: string, content: ReactNode) => (
@@ -268,27 +268,30 @@ function FilterMenu({
           </MenuItem>
         ))}
       </FilterRow>
-      <FilterRow
-        className='filter-tracker-project'
-        icon={<IconBox size={13} className={tracker === 'linear' ? 'c-linear' : undefined} />}
-        label={tracker === 'github' ? 'GitHub Project' : 'Linear project'}
-        value={filters.trackerProject || 'All'}
-        expanded={expanded === 'project'}
-        onToggle={() => toggle('project')}
-      >
-        <MenuItem checked={!filters.trackerProject} onSelect={() => pick({ trackerProject: '' })}>
-          All projects
-        </MenuItem>
-        {trackerProjects.map((name) => (
-          <MenuItem
-            key={name}
-            checked={filters.trackerProject === name}
-            onSelect={() => pick({ trackerProject: name })}
-          >
-            {name}
+      {/* Jira issues carry no Linear or GitHub project to filter by. */}
+      {tracker !== 'jira' ? (
+        <FilterRow
+          className='filter-tracker-project'
+          icon={<IconBox size={13} className={tracker === 'linear' ? 'c-linear' : undefined} />}
+          label={tracker === 'github' ? 'GitHub Project' : 'Linear project'}
+          value={filters.trackerProject || 'All'}
+          expanded={expanded === 'project'}
+          onToggle={() => toggle('project')}
+        >
+          <MenuItem checked={!filters.trackerProject} onSelect={() => pick({ trackerProject: '' })}>
+            All projects
           </MenuItem>
-        ))}
-      </FilterRow>
+          {trackerProjects.map((name) => (
+            <MenuItem
+              key={name}
+              checked={filters.trackerProject === name}
+              onSelect={() => pick({ trackerProject: name })}
+            >
+              {name}
+            </MenuItem>
+          ))}
+        </FilterRow>
+      ) : null}
       <div className='w-menu-sep' />
       <button
         type='button'

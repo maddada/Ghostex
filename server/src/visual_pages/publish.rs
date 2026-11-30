@@ -76,42 +76,13 @@ pub(crate) fn handle_publish_visual_page_http(
     let source = text("sourcePath")
         .map(std::path::Path::new)
         .filter(|path| path.is_absolute() && path.is_file());
-    let publisher = text("sessionRef")
-        .map(crate::agent_hooks::probing::parse_global_session_ref)
-        .and_then(|parts| match parts {
-            (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
-            _ => None,
-        });
-    let tags = super::questions::page_tags(html);
-    if let (Some(key), false) = (&publisher, tags.is_empty()) {
-        if let Some(refusal) = taken_tag_refusal(state, key, &tags) {
-            return bad_request(endpoint_path, request_id, &refusal);
+    let awaits_seen = params.get("awaitsSeen").and_then(Value::as_bool) == Some(true);
+    let id = match publish_page(state, &title, html, text("sessionRef"), source, awaits_seen) {
+        Ok(id) => id,
+        Err(PublishError::Refused(refusal)) => {
+            return bad_request(endpoint_path, request_id, &refusal)
         }
-    }
-    let id = match write_page(
-        &state.paths.root_dir,
-        &title,
-        html,
-        text("sessionRef"),
-        source,
-    ) {
-        Ok(id) => {
-            if params.get("awaitsSeen").and_then(Value::as_bool) == Some(true) {
-                let _ = note_awaits_seen(&state.paths.root_dir, &id);
-            }
-            if let Some(source) = source {
-                super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
-            }
-            // Its tags are taken from now on, before the chat even shows the page: an ask or
-            // `next-tag` right after gives the tag after them.
-            if let (Some(key), Some(highest)) = (&publisher, highest_tag(&tags)) {
-                if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                    let _ = crate::session_needs_you::hold_tags(&db, key, highest);
-                }
-            }
-            id
-        }
-        Err(error) => {
+        Err(PublishError::Io(error)) => {
             return domain_error_response(
                 endpoint_path,
                 request_id,
@@ -134,6 +105,54 @@ pub(crate) fn handle_publish_visual_page_http(
             }),
         ),
     )
+}
+
+/// Why [`publish_page`] did not store the page.
+pub(crate) enum PublishError {
+    /// One of its question tags already belongs to another question in that chat.
+    Refused(String),
+    Io(std::io::Error),
+}
+
+/// Stores a prepared page for the session `session_ref` (a global ref) and returns its id: the
+/// steps `/api/publishVisualPage` takes, also used to show a coordinator's thread's page in the
+/// coordinator's own chat (forward.rs).
+pub(crate) fn publish_page(
+    state: &Arc<AppState>,
+    title: &str,
+    html: &str,
+    session_ref: Option<&str>,
+    source: Option<&std::path::Path>,
+    awaits_seen: bool,
+) -> Result<String, PublishError> {
+    let publisher = session_ref
+        .map(crate::agent_hooks::probing::parse_global_session_ref)
+        .and_then(|parts| match parts {
+            (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
+            _ => None,
+        });
+    let tags = super::questions::page_tags(html);
+    if let (Some(key), false) = (&publisher, tags.is_empty()) {
+        if let Some(refusal) = taken_tag_refusal(state, key, &tags) {
+            return Err(PublishError::Refused(refusal));
+        }
+    }
+    let id = write_page(&state.paths.root_dir, title, html, session_ref, source)
+        .map_err(PublishError::Io)?;
+    if awaits_seen {
+        let _ = note_awaits_seen(&state.paths.root_dir, &id);
+    }
+    if let Some(source) = source {
+        super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
+    }
+    // Its tags are taken from now on, before the chat even shows the page: an ask or `next-tag`
+    // right after gives the tag after them.
+    if let (Some(key), Some(highest)) = (&publisher, highest_tag(&tags)) {
+        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            let _ = crate::session_needs_you::hold_tags(&db, key, highest);
+        }
+    }
+    Ok(id)
 }
 
 /// The highest `Q` number among `tags`.

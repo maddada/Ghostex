@@ -236,6 +236,7 @@ pub(super) fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<(
         options.mode(0o600);
     }
     let mut file = options.open(path)?;
+    crate::platform::owner_only::restrict_file(path);
     file.write_all(bytes)?;
     file.flush()
 }

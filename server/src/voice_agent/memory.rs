@@ -265,6 +265,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
+        crate::platform::owner_only::restrict_file(&temp);
         file.write_all(bytes)?;
         file.sync_all()?;
     }

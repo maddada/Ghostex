@@ -162,6 +162,12 @@ impl GhostexGpuiApp {
                         #[cfg(all(target_os = "macos", not(ghostex_web)))]
                         super::pointer::track_bounds(app.native_sidebar.bounds, window);
                     });
+                    // A sidebar that narrowed or widened under an open menu refits its tiles.
+                    bounds_view.update(cx, |app, cx| {
+                        if app.fit_native_sidebar_menu_tiles() {
+                            cx.notify();
+                        }
+                    });
                 }
                 // After every part of the sidebar prepainted, the bottom bar's stops included.
                 bounds_view.update(cx, |app, cx| {

@@ -63,7 +63,10 @@ pub(crate) fn read(paths: &GxserverPaths) -> std::io::Result<Vec<Hub>> {
             .map_err(|error| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    format!("{FILE_NAME} can't be read ({error})"),
+                    format!(
+                        "{FILE_NAME} can't be read {}",
+                        crate::sealed_copy::parse_error_place(&error)
+                    ),
                 )
             }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -85,6 +88,7 @@ pub(crate) fn write(paths: &GxserverPaths, hubs: &[Hub]) -> std::io::Result<()> 
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
+        crate::platform::owner_only::restrict_file(&temp);
         let body = serde_json::to_vec(&File {
             hubs: hubs.to_vec(),
         })

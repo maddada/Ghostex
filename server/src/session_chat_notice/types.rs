@@ -27,6 +27,10 @@ pub const SESSION_CHAT_NOTICE_UPDATE_PROMPT: &str = "updatePrompt";
 pub const SESSION_CHAT_NOTICE_AGENT_EXITED: &str = "agentExited";
 /// The agent reported an error; this alone does not establish that it exited.
 pub const SESSION_CHAT_NOTICE_AGENT_ERROR: &str = "agentError";
+/// Something the agent reported beside its reply that needs no answer and is no failure of the
+/// reply (a Native Codex chat's MCP server that did not start, a hook that stopped it, a command
+/// Auto-review denied). No recovery or queue rule reads this kind.
+pub const SESSION_CHAT_NOTICE_AGENT_NOTE: &str = "agentNote";
 /// Input accepted but held client-side until the running turn ends.
 pub const SESSION_CHAT_NOTICE_QUEUED_INPUT: &str = "queuedInput";
 /*
@@ -282,6 +286,10 @@ pub struct SessionChatTerminalNotice {
     pub error_lines: Option<String>,
     /// The command an approval card asks to run, drawn under its title while the card is folded (`approvalCommand`, read by the chat core's `collapsedDetail`).
     pub approval_command: Option<String>,
+    /// Where gxserver wrote lines of its own into `approval_command` (a count of what it left out,
+    /// a note that the start is not on the screen), sent as `approvalCommandCuts` so the chat draws
+    /// them as gxserver's (session_chat_approval_cut.rs). Old clients ignore the field.
+    pub approval_command_cuts: Vec<crate::session_chat_approval_cut::CharCut>,
     /// What a Claude Code permission prompt asks (`permissionRequest`), which the chat core turns into the approval card's title, command and warning.
     pub permission_request: Option<crate::session_chat_claude_permission::ClaudePermissionRequest>,
     /// The whole plan Claude's "Ready to code?" asks to approve, as Markdown from its plan file (`plan`); the screen shows only a scrolled window of it (session_chat_claude_plan.rs).
@@ -346,6 +354,7 @@ impl SessionChatTerminalNotice {
             screen_tail: None,
             error_lines: None,
             approval_command: None,
+            approval_command_cuts: Vec::new(),
             permission_request: None,
             plan: None,
             auto_block_at: None,
@@ -391,7 +400,33 @@ impl SessionChatTerminalNotice {
 
     pub fn with_approval_command(mut self, command: Option<String>) -> Self {
         self.approval_command = command.filter(|command| !command.trim().is_empty());
+        self.approval_command_cuts.clear();
         self
+    }
+
+    /// [`Self::with_approval_command`] for a command read off a panel, with the lines gxserver
+    /// wrote into it.
+    pub(crate) fn with_approval_command_text(
+        mut self,
+        command: Option<crate::session_chat_approval_cut::ApprovalCommandText>,
+    ) -> Self {
+        let command = command.filter(|command| !command.text.trim().is_empty());
+        self.approval_command_cuts = command
+            .as_ref()
+            .map(|command| command.cuts.clone())
+            .unwrap_or_default();
+        self.approval_command = command.map(|command| command.text);
+        self
+    }
+
+    /// Whether what the card shows as the command is not all of it as the agent asked: gxserver
+    /// cut its middle, could not see its start, or saw more than one place it could start
+    /// (`approval_command_cuts`), or a Claude panel's command is longer than the card carries.
+    pub fn approval_text_was_cut(&self) -> bool {
+        !self.approval_command_cuts.is_empty()
+            || self.permission_request.as_ref().is_some_and(|request| {
+                request.content_hidden_lines > 0 || request.content_cut_at.is_some()
+            })
     }
 
     pub fn with_permission_request(
@@ -440,10 +475,13 @@ impl SessionChatTerminalNotice {
     /// CDXC:SessionChat 2026-10-11 WHY: the chat cannot read these screens row by row (other agents' pickers and dialogs, and Codex's own screens its dialog reader does not know), so while one owns the input the chat passes keys through to the terminal and shows the screen region (`screenTail`) live; see the DECISION in session_chat_resume_picker.rs.
     /// OMP's tool approval is marked so too, which hides a hook card's Allow and Deny beside it in
     /// every chat core, but its keys are refused (`is_omp_tool_approval`).
+    ///
+    /// CDXC:SessionChat 2026-11-29 WHY: A Hermes approval read from its gateway (hermes_gateway.rs `enrich_notice`) is one the chat can read: it names its command and answers with its own buttons. Passed through, it drew only the terminal's keys over the screen, so neither the command nor Allow showed on the desktop, the web or the phone. A notice with an approval command and actions is a card of its own.
     pub fn passes_keys_through(&self) -> bool {
         self.dialog.is_none()
             && self.choices.is_empty()
             && self.conversation_lock.is_none()
+            && !(self.approval_command.is_some() && !self.actions.is_empty())
             && matches!(
                 self.kind.as_str(),
                 SESSION_CHAT_NOTICE_CODEX_INPUT_BLOCKED
@@ -461,6 +499,12 @@ impl SessionChatTerminalNotice {
         !self.choices.is_empty() || self.dialog.is_some()
     }
 
+    /// A permission prompt the chat cannot answer: the screen does not show for sure what it asks
+    /// (an ambiguous Antigravity panel), so its card has no rows and only Terminal view.
+    pub fn is_answered_in_terminal(&self) -> bool {
+        self.kind == SESSION_CHAT_NOTICE_PERMISSION_PROMPT && !self.is_answerable()
+    }
+
     /// True when two detections say the SAME thing. `detectedAt` and the raw
     /// screen tail are ignored on purpose: a re-detect every probe must not
     /// emit a frame (and must not churn the long-poll fingerprint) while the
@@ -474,6 +518,7 @@ impl SessionChatTerminalNotice {
                 && self.details == other.details
                 && self.error_lines == other.error_lines
                 && self.approval_command == other.approval_command
+                && self.approval_command_cuts == other.approval_command_cuts
                 && self.permission_request == other.permission_request
                 && self.plan == other.plan
                 && self.source == other.source
@@ -686,6 +731,16 @@ impl SessionChatTerminalNotice {
         }
         if let Some(command) = self.approval_command.as_deref() {
             map.insert("approvalCommand".to_string(), json!(command));
+            if !self.approval_command_cuts.is_empty() {
+                map.insert(
+                    "approvalCommandCuts".to_string(),
+                    json!(self
+                        .approval_command_cuts
+                        .iter()
+                        .map(|cut| json!({ "at": cut.at, "omittedChars": cut.omitted }))
+                        .collect::<Vec<_>>()),
+                );
+            }
         }
         if let Some(request) = self.permission_request.as_ref() {
             map.insert("permissionRequest".to_string(), request.to_value());

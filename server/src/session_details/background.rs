@@ -1,104 +1,382 @@
-//! Stopping a background command a Claude session started.
+//! A session's background commands: which agents can stop them, the agent's own process, and each
+//! command's latest activity line. The stop itself is `background_stop.rs`.
 //!
-//! CDXC:SessionDetails 2026-10-25 DECISION:
-//! User (Q11): background tasks get stop buttons like Claude Desktop's, with the finished ones under a fold. Claude has no way to be asked from outside, so the stop ends the command's own processes: the shell under the session's Claude whose output file is the task's (`…/tasks/<task id>.output`, which Claude opens as the shell's output), and everything that shell started. Tested 2026-10-25: Claude then reports "Background command … failed with exit code 143" and takes a short turn to react, as when a command ends by itself. Only processes under the session's own Claude are ever touched.
+//! CDXC:SessionDetails 2026-11-29 DECISION:
+//! User (Q11): background tasks get stop buttons like Claude Desktop's, with the finished ones under a fold. User (Q172, "No button on watches", supersedes Q11 for watches only): Claude's watches (its Monitor tool) get no stop button and Stop background work leaves them, because no process can be proved to be a watch; the row says to ask Claude to stop them. Claude has no way to be asked from outside, so the stop ends the command's own processes: the shell under the session's Claude whose output file is the task's (`…/tasks/<task id>.output`, which Claude opens as the shell's output), and everything that shell started. Tested 2026-11-28: Claude then reports "Background command … failed with exit code 144" and takes a short turn to react, as when a command ends by itself. Only processes under the session's own Claude are ever touched.
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+#![cfg_attr(not(unix), allow(dead_code))]
 
-/// The processes below `root`, nearest first.
-#[cfg(unix)]
-fn descendants(root: i64) -> Result<Vec<i64>, String> {
-    let output = std::process::Command::new("ps")
-        .args(["-axo", "pid=,ppid="])
-        .output()
-        .map_err(|error| format!("The process list couldn't be read: {error}"))?;
-    let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let mut columns = line.split_whitespace();
-        if let (Some(Ok(pid)), Some(Ok(ppid))) = (
-            columns.next().map(str::parse::<i64>),
-            columns.next().map(str::parse::<i64>),
-        ) {
-            children.entry(ppid).or_default().push(pid);
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::session_chat_terminal_activity::SessionChatBackgroundTask;
+
+/// Maximum bytes read from the tail of a background task's output file for its latest activity.
+const LATEST_ACTIVITY_TAIL_BYTES: u64 = 4096;
+/// Maximum visible characters kept for a task's latest activity line.
+const MAX_LATEST_ACTIVITY_CHARS: usize = 120;
+
+fn cut_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => format!("{}\u{2026}", text[..end].trim_end()),
+        None => text.to_string(),
+    }
+}
+
+/// Extracts the most recent non-empty output line from raw task output, stripping ANSI sequences
+/// and collapsing carriage-return progress updates.
+pub(crate) fn latest_activity_from_text(text: &str) -> Option<String> {
+    let cleaned = crate::session_chat_options::strip_ansi_sgr(text);
+    for raw_line in cleaned.lines().rev() {
+        let segment = raw_line
+            .rsplit('\r')
+            .map(str::trim)
+            .find(|part| !part.is_empty());
+        let Some(segment) = segment else {
+            continue;
+        };
+        let normalized: String = segment
+            .chars()
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .collect();
+        let collapsed = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !collapsed.is_empty() {
+            return Some(cut_chars(&collapsed, MAX_LATEST_ACTIVITY_CHARS));
         }
     }
-    let mut found = Vec::new();
-    let mut seen = HashSet::from([root]);
-    let mut queue = VecDeque::from([root]);
-    while let Some(pid) = queue.pop_front() {
-        for child in children.get(&pid).into_iter().flatten() {
-            if seen.insert(*child) {
-                found.push(*child);
-                queue.push_back(*child);
+    None
+}
+
+/// The latest output line of background task `task_id`, read from the output file `path` names.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// The path can come from the transcript (the launch's result text, which for a command that went to the background late also holds what the command printed), so it is read only when it is that task's own `…/tasks/<task id>.output` and a regular file: any other path would show the last line of a file the task never wrote, and opening a named pipe waits for a writer and never returns. The file is opened without waiting and the check is made on the opened file, so a path swapped for a pipe between a check and the open cannot hold the read either. The open does not follow a link in the file's place, and a transcript's path is read only from a folder the agent's own processes keep task files in (`confined_transcript_path`): a command could print "Output is being written to: /x/tasks/<its id>.output" with a link there to any file, and its last line showed in the chat (reviews of GitHub #824).
+fn read_task_latest_activity(path: &Path, task_id: &str) -> Option<String> {
+    if !is_task_output(path, task_id) {
+        return None;
+    }
+    read_latest_activity_from_file(path)
+}
+
+/// Opens `path` for reading when it is a regular file, never through a link in the file's place
+/// and without ever waiting on a pipe or a device.
+fn open_regular_file(path: &Path) -> Option<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
+/// Reads the latest non-empty output line from the tail of `path`, if it is a regular file.
+fn read_latest_activity_from_file(path: &Path) -> Option<String> {
+    let mut file = open_regular_file(path)?;
+    let len = file.metadata().ok()?.len();
+    if len == 0 {
+        return None;
+    }
+    let start = len.saturating_sub(LATEST_ACTIVITY_TAIL_BYTES);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start)).ok()?;
+    }
+    let mut bytes = Vec::with_capacity((len - start) as usize);
+    file.take(LATEST_ACTIVITY_TAIL_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    // When we started mid-file, drop the partial first line unless there is only one line.
+    let slice = if start > 0 {
+        text.split_once('\n').map(|(_, rest)| rest).unwrap_or(&text)
+    } else {
+        &text
+    };
+    latest_activity_from_text(slice)
+}
+
+/// User-facing name for an agent id when wording stop-support notes.
+pub(crate) fn agent_display_name(agent: Option<&str>) -> &'static str {
+    match crate::agents::identity::normalize_agent_id(agent).as_deref() {
+        Some("claude") => "Claude Code",
+        Some("openclaude") => "OpenClaude",
+        Some("codex") => "Codex",
+        Some("opencode") => "OpenCode",
+        Some("grok") => "Grok",
+        Some("pi") => "Pi",
+        Some("omp") => "OMP",
+        Some("antigravity") => "Antigravity",
+        Some("cursor") => "Cursor",
+        Some("hermes") => "Hermes",
+        Some("empryo") => "Empryo",
+        Some("gemini") => "Gemini",
+        Some("copilot") => "Copilot",
+        _ => "This agent",
+    }
+}
+
+/// Whether Ghostex can stop background work for `agent` on this platform, and why not when false.
+pub(crate) fn agent_stop_support(agent: Option<&str>) -> (bool, Option<String>) {
+    let normalized = crate::agents::identity::normalize_agent_id(agent);
+    match normalized.as_deref() {
+        Some("opencode") => (true, None),
+        Some("claude" | "openclaude") => {
+            #[cfg(unix)]
+            {
+                (true, None)
+            }
+            #[cfg(not(unix))]
+            {
+                (
+                    false,
+                    Some("Stopping background work isn't available on Windows yet.".to_string()),
+                )
             }
         }
+        _ => {
+            let name = agent_display_name(agent);
+            (
+                false,
+                Some(format!("{name} doesn't support stopping background work.")),
+            )
+        }
     }
-    Ok(found)
+}
+
+/// What the chat is told when the only background work left is watches.
+pub(crate) const WATCHES_NOT_STOPPABLE: &str =
+    "Ghostex can't stop Claude's watches. Ask Claude to stop them.";
+
+/// Whether the chat offers "Stop background work" for `agent`'s running background `tasks`
+/// (`count` is how many the agent says are running), and why not when false.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// Review of GitHub #824. A watch (Claude's Monitor) sends what it prints straight to Claude and writes no `…/tasks/<id>.output`, so there is no process a stop can tell is its own: the stop answered "already ended" for a running watch, and Stop background work counted it as stopped. Reporting it as still running would tell the user to try again something that can never work, so stopping is not offered for watches at all: with only watches running the row says why, a watch's own row has no stop button (packages/gx-chat-core/src/extras/session_details/document.rs), and Stop background work ends the commands and leaves the watches (http.rs).
+pub(crate) fn stop_support_for_tasks(
+    agent: Option<&str>,
+    tasks: &[SessionChatBackgroundTask],
+    count: u64,
+) -> (bool, Option<String>) {
+    let (supported, reason) = agent_stop_support(agent);
+    let only_watches = !tasks.is_empty()
+        && count <= tasks.len() as u64
+        && tasks.iter().all(|task| task.kind == "monitor");
+    if supported && only_watches {
+        return (false, Some(WATCHES_NOT_STOPPABLE.to_string()));
+    }
+    (supported, reason)
+}
+
+/// The process of the session's own Claude, for a Native chat (the host's child) and a Terminal
+/// one (the agent the process scan finds below the session's zmx daemon).
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// Review of GitHub #824: this pid is the root every stop works below, so it is only ever a live Claude. A Native host that says its child exited gives none (its `childPid` is cleared a moment later), and a Terminal session whose scan names another agent (Codex started in the same terminal after Claude was quit) gives none, rather than reading that agent's tree as Claude's.
+pub(crate) fn agent_pid_for_session(
+    home: &Path,
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+) -> Option<i64> {
+    if let Some(state) = crate::acp::channel::channel_state(project_id, session_id) {
+        if state.get("childExited").and_then(Value::as_bool) == Some(true) {
+            return None;
+        }
+        return state
+            .get("childPid")
+            .and_then(Value::as_i64)
+            .filter(|pid| *pid > 0);
+    }
+    let zmx_name = crate::zmx::provider_zmx_session_name(session).ok()?;
+    let identities =
+        crate::zmx::read_zmx_session_process_identities(&[zmx_name.clone()], home).ok()?;
+    let identity = identities.get(&zmx_name)?;
+    matches!(
+        crate::agents::identity::normalize_agent_id(identity.agent_id.as_deref()).as_deref(),
+        Some("claude" | "openclaude")
+    )
+    .then_some(identity.process_id)
+    .flatten()
+    .filter(|pid| *pid > 0)
 }
 
 fn is_task_output(path: &Path, task_id: &str) -> bool {
-    path.file_name().and_then(|name| name.to_str()) == Some(format!("{task_id}.output").as_str())
-        && path
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            == Some("tasks")
+    super::background_stop::task_id_from_output_path(path) == Some(task_id)
 }
 
-/// Ends background command `task_id` of the Claude running in zmx session `zmx_name`.
+/// Maps each Claude task id currently held open by a descendant of `agent_pid` to its output file.
 #[cfg(unix)]
-pub(super) fn stop_background_task(
-    home: &Path,
-    zmx_name: &str,
-    task_id: &str,
-) -> Result<(), String> {
-    let identities = crate::zmx::read_zmx_session_process_identities(&[zmx_name.to_string()], home)
-        .map_err(|_| "The session's agent couldn't be found.".to_string())?;
-    let agent = identities
-        .get(zmx_name)
-        .and_then(|identity| identity.process_id)
-        .ok_or_else(|| "The session's agent isn't running.".to_string())?;
-    let below = descendants(agent)?;
-    let holders: Vec<i64> = below
-        .iter()
-        .copied()
-        .filter(|pid| {
-            crate::zmx::process_open_file_paths(*pid)
-                .iter()
-                .any(|path| is_task_output(path, task_id))
-        })
-        .collect();
-    if holders.is_empty() {
-        return Err("That command has already ended.".to_string());
-    }
-    // The shell and everything it started; the shell first so it cannot start anything new.
-    let mut targets: Vec<i64> = Vec::new();
-    for holder in &holders {
-        if !targets.contains(holder) {
-            targets.push(*holder);
-        }
-        for pid in descendants(*holder)? {
-            if !targets.contains(&pid) {
-                targets.push(pid);
+fn find_task_output_paths(agent_pid: i64) -> HashMap<String, PathBuf> {
+    let tree = super::background_stop::ProcessTree::read(&[agent_pid]);
+    let mut paths = HashMap::new();
+    for pid in tree.below(agent_pid, |_, _| true) {
+        for path in crate::zmx::process_open_file_paths(pid) {
+            if let Some(task_id) = super::background_stop::task_id_from_output_path(&path) {
+                paths.entry(task_id.to_string()).or_insert(path);
             }
         }
     }
-    for pid in targets {
-        if let Ok(pid) = i32::try_from(pid) {
-            unsafe {
-                libc::kill(pid, libc::SIGTERM);
-            }
-        }
-    }
-    Ok(())
+    paths
 }
 
 #[cfg(not(unix))]
-pub(super) fn stop_background_task(
-    _home: &Path,
-    _zmx_name: &str,
-    _task_id: &str,
-) -> Result<(), String> {
-    Err("Stopping a background command isn't available on Windows yet.".to_string())
+fn find_task_output_paths(_agent_pid: i64) -> HashMap<String, PathBuf> {
+    HashMap::new()
+}
+
+/// How long one session's map of open task output files is reused.
+const OPEN_OUTPUTS_FRESH_FOR: Duration = Duration::from_secs(5);
+
+/// The open task output files under the session's Claude, by task id.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// A background command that has printed nothing yet has no latest line, so every read of the chat's activity (each poll of each client) looked it up again: a question to the Native host or a `zmx list`, the process table, and the open files of every process under the agent. The files a task writes to do not change, so the map is kept for a few seconds per session; the line itself is still read from the file each time.
+fn open_task_outputs(
+    home: &Path,
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+) -> HashMap<String, PathBuf> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, String), (Instant, HashMap<String, PathBuf>)>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(Mutex::default);
+    let key = (project_id.to_string(), session_id.to_string());
+    if let Some((read_at, paths)) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned()) {
+        if read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR {
+            return paths;
+        }
+    }
+    let paths = agent_pid_for_session(home, project_id, session_id, session)
+        .map(find_task_output_paths)
+        .unwrap_or_default();
+    remember_task_folders(&key, &paths);
+    if let Ok(mut cache) = cache.lock() {
+        cache.retain(|_, (read_at, _)| read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR);
+        cache.insert(key, (Instant::now(), paths.clone()));
+    }
+    paths
+}
+
+type SessionKey = (String, String);
+
+/// How many sessions' task folders are remembered before the oldest knowledge is dropped.
+const TASK_FOLDER_SESSIONS: usize = 512;
+
+/// The folders each session's agent keeps its task output files in, as the kernel named them: the
+/// folders of the files its processes held open. A transcript's path is only read inside one.
+fn task_folders() -> &'static Mutex<HashMap<SessionKey, Vec<PathBuf>>> {
+    static FOLDERS: OnceLock<Mutex<HashMap<SessionKey, Vec<PathBuf>>>> = OnceLock::new();
+    FOLDERS.get_or_init(Mutex::default)
+}
+
+fn remember_task_folders(key: &SessionKey, open_paths: &HashMap<String, PathBuf>) {
+    let Ok(mut folders) = task_folders().lock() else {
+        return;
+    };
+    for folder in open_paths.values().filter_map(|path| path.parent()) {
+        if folders.len() >= TASK_FOLDER_SESSIONS && !folders.contains_key(key) {
+            folders.clear();
+        }
+        let known = folders.entry(key.clone()).or_default();
+        if !known.iter().any(|at| at == folder) {
+            known.push(folder.to_path_buf());
+        }
+    }
+}
+
+fn known_task_folders(key: &SessionKey) -> Vec<PathBuf> {
+    task_folders()
+        .lock()
+        .ok()
+        .and_then(|folders| folders.get(key).cloned())
+        .unwrap_or_default()
+}
+
+/// The file the transcript names for `task`, when it is the task's own output file inside one of
+/// `folders`: the path to open, through the folder's real location so that a link on the way
+/// cannot lead elsewhere.
+fn confined_transcript_path(
+    task: &SessionChatBackgroundTask,
+    folders: &[PathBuf],
+) -> Option<PathBuf> {
+    let path = Path::new(task.output_file.as_deref()?);
+    if folders.is_empty() || !path.is_absolute() || !is_task_output(path, &task.id) {
+        return None;
+    }
+    let folder = std::fs::canonicalize(path.parent()?).ok()?;
+    folders
+        .contains(&folder)
+        .then(|| folder.join(path.file_name().unwrap_or_default()))
+}
+
+/// Fills the `latest_activity` line of each running Claude background task that has none, from
+/// the task's `…/tasks/<task_id>.output` file.
+///
+/// CDXC:SessionDetails 2026-11-29 WHY:
+/// The file read is always one inside the agent's own tasks folder: the path its processes hold open, or the transcript's path when it is in a folder those processes were seen to use. The transcript's path is tried first because it costs no look at the process table once the folder is known; a task with no line yet, or a folder not seen before, asks the kernel (a few seconds apart at most, `open_task_outputs`). Windows has no such list of open files, so there the transcript's path is read as before, when it is the task's own file name and a regular file.
+pub(crate) fn enrich_claude_tasks_latest_activity(
+    tasks: &mut [SessionChatBackgroundTask],
+    home: &Path,
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+) {
+    let missing = |tasks: &[SessionChatBackgroundTask]| {
+        tasks.iter().any(|task| task.latest_activity.is_none())
+    };
+    if !missing(tasks) {
+        return;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (home, project_id, session_id, session);
+        for task in tasks
+            .iter_mut()
+            .filter(|task| task.latest_activity.is_none())
+        {
+            if let Some(path) = task.output_file.clone() {
+                task.latest_activity = read_task_latest_activity(Path::new(&path), &task.id);
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        let key = (project_id.to_string(), session_id.to_string());
+        let read_confined = |tasks: &mut [SessionChatBackgroundTask], folders: &[PathBuf]| {
+            for task in tasks
+                .iter_mut()
+                .filter(|task| task.latest_activity.is_none())
+            {
+                if let Some(path) = confined_transcript_path(task, folders) {
+                    task.latest_activity = read_task_latest_activity(&path, &task.id);
+                }
+            }
+        };
+        let folders = known_task_folders(&key);
+        read_confined(tasks, &folders);
+        if !missing(tasks) {
+            return;
+        }
+        let open_paths = open_task_outputs(home, project_id, session_id, session);
+        for task in tasks
+            .iter_mut()
+            .filter(|task| task.latest_activity.is_none())
+        {
+            if let Some(path) = open_paths.get(&task.id) {
+                task.latest_activity = read_task_latest_activity(path, &task.id);
+            }
+        }
+        let now_known = known_task_folders(&key);
+        if now_known != folders {
+            read_confined(tasks, &now_known);
+        }
+    }
 }

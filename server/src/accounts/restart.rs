@@ -254,6 +254,7 @@ pub(crate) fn prepare_non_cli_in_place_launch_command(
         }
         use std::io::Write as _;
         let mut f = opts.open(&file).map_err(super::store::error)?;
+        crate::platform::owner_only::restrict_file(&file);
         f.write_all(script.as_bytes())
             .map_err(super::store::error)?;
         f.flush().map_err(super::store::error)?;

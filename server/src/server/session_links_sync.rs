@@ -450,8 +450,8 @@ fn refresh_link_caches(
                         }
                     }
                 }
-                // The command's own card pass queues its reads (work_mode/command/jobs.rs).
-                SessionLinkRef::Command { .. } => {}
+                // The Jira source's own card pass reads them (work_mode/source_jira.rs).
+                SessionLinkRef::Jira { .. } => {}
             }
         }
         // The PRs, issues and Linear tickets this session's chat only mentioned, for the

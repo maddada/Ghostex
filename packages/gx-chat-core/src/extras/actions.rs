@@ -30,8 +30,9 @@ pub fn handle_with_ids(
         | ActionKind::SessionDetailsSection
         | ActionKind::SessionDetailsList
         | ActionKind::SessionDetailsStop
-        | ActionKind::SessionDetailsOpen => {
-            crate::extras::session_details::actions::handle(state, action, next_request_id)
+        | ActionKind::SessionDetailsOpen
+        | ActionKind::StopBackgroundWork => {
+            crate::extras::session_details::actions::handle(state, action, context, next_request_id)
         }
         ActionKind::WherePill => crate::extras::where_pill::handle(state, action),
         ActionKind::ToggleBoost

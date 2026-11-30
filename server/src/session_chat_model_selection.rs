@@ -40,6 +40,23 @@ impl SelectionOptions {
     }
 }
 
+/// Whether a `mode` value on a Native chat is Codex's Plan collaboration mode (`plan`, or
+/// `default` for Plan off) and not one of the Native approval levels.
+///
+/// CDXC:SessionChat 2026-11-29 DECISION:
+/// User (agent GUI picks, item 1): "Plan off must no longer become Ask." A Native Codex chat has two controls that send `mode`: the Mode button's approval level and the Plan mode row, which sends `plan` and `default` as it does for a Codex terminal. Every Native `mode` was read as an approval level, where `default` is an old name for Ask, so turning Plan off put the chat on Ask and turning it on was refused. For a Native Codex chat those two values are now the collaboration mode; the approval levels keep their own names (`ask`, `auto-edits`, `auto`, `full-access`), and phones and desktops that predate this send the same two values, so their Plan row works too.
+/// SEE-ALSO: `CodexTurnOptions` in server/src/acp/driver_codex_turn_options.rs.
+pub(crate) fn native_codex_plan_mode(provider: &str, is_acp: bool, mode: &str) -> Option<bool> {
+    if !is_acp || provider != "codex" {
+        return None;
+    }
+    match mode.trim() {
+        "plan" => Some(true),
+        "default" => Some(false),
+        _ => None,
+    }
+}
+
 pub(crate) fn read_options(
     provider: &str,
     is_acp: bool,
@@ -75,12 +92,16 @@ pub(crate) fn read_options(
             }
         }
         if let Some(mode) = options.mode.as_deref() {
-            let level =
-                crate::acp::AcpApprovalLevel::parse(mode).ok_or_else(|| DomainStateError {
-                    code: "invalidParams",
-                    message: "That approval level is not available for this agent.".into(),
-                })?;
-            options.mode = Some(level.as_str().to_string());
+            if let Some(plan) = native_codex_plan_mode(provider, is_acp, mode) {
+                options.mode = Some(if plan { "plan" } else { "default" }.to_string());
+            } else {
+                let level =
+                    crate::acp::AcpApprovalLevel::parse(mode).ok_or_else(|| DomainStateError {
+                        code: "invalidParams",
+                        message: "That approval level is not available for this agent.".into(),
+                    })?;
+                options.mode = Some(level.as_str().to_string());
+            }
         }
     }
     let valid_mode = is_acp
@@ -275,6 +296,7 @@ pub(crate) fn validate_selection(
             | "omp"
             | "empryo"
             | "dsh"
+            | "muse"
     ) || !token(model)
         || (!effort.is_empty() && !token(effort))
     {

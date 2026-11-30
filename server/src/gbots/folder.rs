@@ -38,6 +38,7 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let temporary = path.with_extension("ghostex-tmp");
     {
         let mut file = std::fs::File::create(&temporary)?;
+        crate::platform::owner_only::restrict_file(&temporary);
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
     }

@@ -10662,7 +10662,7 @@
     {
       "key": "accounts",
       "title": "Accounts, usage stats and automatic continuation",
-      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.",
+      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts",
@@ -11059,6 +11059,10 @@
         {
           "label": "OMP",
           "value": "OMP"
+        },
+        {
+          "label": "Muse Code",
+          "value": "Muse Code"
         },
         {
           "label": "Kimi Code",
@@ -14556,7 +14560,7 @@
     {
       "key": "workspaceTracker",
       "title": "Primary tracker",
-      "subtitle": "Linear tickets & projects, or GitHub issues & projects: what Create ticket, the Issues view, Link to and Slack use. Shows the command that lets Ghostex read GitHub Projects when it can't yet.",
+      "subtitle": "Linear, GitHub or Jira: what Create ticket, the Issues view, Link to and Slack use (a team picks Linear or GitHub). Shows the command that lets Ghostex read GitHub Projects when it can't yet.",
       "tab": "workspaces",
       "tabTitle": "Workspaces",
       "section": "workspaces",
@@ -14568,6 +14572,17 @@
       "key": "workspaceLinearApiKey",
       "title": "Linear API key",
       "subtitle": "The Linear key this workspace's projects use, unless a project sets its own.",
+      "tab": "workspaces",
+      "tabTitle": "Workspaces",
+      "section": "workspaces",
+      "sectionTitle": "Workspaces",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "workspaceJira",
+      "title": "Jira",
+      "subtitle": "Sign in to Jira Cloud with your site (like acme.atlassian.net), email and an API token, so this workspace's projects show their Jira issues.",
       "tab": "workspaces",
       "tabTitle": "Workspaces",
       "section": "workspaces",
@@ -15655,7 +15670,7 @@
     {
       "id": "newChatPickAgent",
       "title": "New Chat: Agent",
-      "description": "While a new chat's message box has focus, open the agent list in the bar above it. It takes Option+A from the message box on a Mac (no å there): if your keyboard types a letter with Option+A, pick another key.",
+      "description": "While a new chat's message box has focus, open the model picker at the bottom left, where each agent has a tab. It takes Option+A from the message box on a Mac (no å there): if your keyboard types a letter with Option+A, pick another key.",
       "defaultKey": "alt+a",
       "noTerminalBinding": true
     },

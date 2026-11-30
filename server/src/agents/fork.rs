@@ -324,6 +324,16 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
         claude_chrome_off: fam == "claude"
             && plan.get("acpClaudeChromeOff").and_then(Value::as_bool) == Some(true),
         hermes_profile: None,
+        claude_add_dirs: plan
+            .get("acpClaudeAddDirs")
+            .and_then(Value::as_array)
+            .map(|folders| {
+                folders
+                    .iter()
+                    .filter_map(|folder| folder.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -540,6 +550,7 @@ pub(crate) fn build_agent_fork_plan(
             claude_chrome_off: fam == "claude"
                 && crate::acp::claude_chrome::is_claude_chrome_off(source_runtime),
             hermes_profile: None,
+            claude_add_dirs: super::resume_plan::session_claude_add_dirs(project, session, fam),
         }
     };
     let mut acp_fork_family: Option<String> = None;
@@ -594,6 +605,27 @@ pub(crate) fn build_agent_fork_plan(
                 let profile = build_fork_profile("opencode");
                 crate::acp::spec::build_acp_host_launch_command_with_profile(
                     "opencode",
+                    Some(command),
+                    Some(&reference),
+                    source_acp_level,
+                    &[],
+                    acp_model.as_deref(),
+                    acp_effort.as_deref(),
+                    true,
+                    source_read_only,
+                    &profile,
+                )
+            }),
+        // Muse Code copies the conversation itself (MSP `session/fork`, `driver_muse`).
+        (Some("muse"), Some(command)) if is_acp_source => exact_reference
+            .clone()
+            .filter(|id| crate::acp::driver_muse::mirror::is_safe_session_id(id))
+            .map(|reference| {
+                acp_fork_family = Some("muse".to_string());
+                acp_fork_reference = Some(reference.clone());
+                let profile = build_fork_profile("muse");
+                crate::acp::spec::build_acp_host_launch_command_with_profile(
+                    "muse",
                     Some(command),
                     Some(&reference),
                     source_acp_level,
@@ -720,6 +752,12 @@ pub(crate) fn build_agent_fork_plan(
         }
         if profile.claude_chrome_off {
             plan.insert("acpClaudeChromeOff".to_string(), json!(true));
+        }
+        if !profile.claude_add_dirs.is_empty() {
+            plan.insert(
+                "acpClaudeAddDirs".to_string(),
+                json!(profile.claude_add_dirs),
+            );
         }
     }
     if let Some(command) = primary_command {
@@ -929,6 +967,10 @@ pub(crate) fn create_agent_fork_session_params(
     Value::Object(params)
 }
 
+/// Set by the route, never by a client, on a rename a session's token asks for another session:
+/// the rename gives that session a title and does not make a terminal an agent's session.
+pub(crate) const RENAME_TITLE_ONLY_KEY: &str = "renameTitleOnly";
+
 pub(crate) fn request_session_rename(
     repository: &DomainRepository<'_>,
     lifecycle: &LifecycleParams,
@@ -1032,11 +1074,14 @@ pub(crate) fn request_session_rename(
             json!(read_text(params, "titleSource").unwrap_or_else(|| "user".to_string())),
         );
         let mut update = lifecycle_update(lifecycle);
-        if session.get("kind").and_then(Value::as_str) == Some("terminal") {
-            update.insert("kind".to_string(), json!("agent"));
-        }
-        if session.get("agentId").and_then(Value::as_str).is_none() {
-            insert_optional_string(&mut update, "agentId", identity.agent_id);
+        let title_only = params.get(RENAME_TITLE_ONLY_KEY) == Some(&Value::Bool(true));
+        if !title_only {
+            if session.get("kind").and_then(Value::as_str) == Some("terminal") {
+                update.insert("kind".to_string(), json!("agent"));
+            }
+            if session.get("agentId").and_then(Value::as_str).is_none() {
+                insert_optional_string(&mut update, "agentId", identity.agent_id);
+            }
         }
         update.insert(
             "runtimeSettings".to_string(),

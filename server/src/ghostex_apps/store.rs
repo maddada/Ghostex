@@ -140,6 +140,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt as _;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
+    crate::platform::owner_only::restrict_file(path);
     file.write_all(bytes)
 }
 

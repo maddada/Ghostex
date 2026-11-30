@@ -246,6 +246,7 @@ impl LiveActivityStore {
                 options.mode(0o600);
             }
             let mut file = options.open(&self.temp_file)?;
+            crate::platform::owner_only::restrict_file(&self.temp_file);
             file.write_all(bytes)?;
             file.sync_all()?;
         }

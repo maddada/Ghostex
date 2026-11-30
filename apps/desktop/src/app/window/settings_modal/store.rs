@@ -1355,6 +1355,28 @@ pub(crate) fn store_copy_to_clipboard(store: &Entity<SettingsStore>, text: Strin
     host(SettingsModalCommand::CopyToClipboard(text), cx);
 }
 
+/// A picture of the app's main window (see `SettingsModalCommand::CaptureAppWindow`); `reply`
+/// runs on the main thread with the PNG bytes.
+pub(crate) fn store_capture_app_window(
+    store: &Entity<SettingsStore>,
+    reply: impl FnOnce(Result<Vec<u8>, String>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let host = store.read(cx).host.clone();
+    host(
+        SettingsModalCommand::CaptureAppWindow {
+            reply: Box::new(reply),
+        },
+        cx,
+    );
+}
+
+/// Puts PNG `bytes` on the clipboard (see `SettingsModalCommand::CopyImageToClipboard`).
+pub(crate) fn store_copy_image(store: &Entity<SettingsStore>, bytes: Vec<u8>, cx: &mut App) {
+    let host = store.read(cx).host.clone();
+    host(SettingsModalCommand::CopyImageToClipboard(bytes), cx);
+}
+
 /// A plain HTTP GET (see `SettingsModalCommand::HttpGet`); `reply` runs on the main thread.
 pub(crate) fn store_http_get(
     store: &Entity<SettingsStore>,

@@ -50,8 +50,15 @@ pub(super) async fn route_chat_http(
                     .to_string()
             };
             let (project_id, session_id) = (ids("projectId"), ids("sessionId"));
-            let routed =
-                handle_read_session_chat_http(&state, endpoint.path, request_id, &body_json).await;
+            let owner_view = caller.has(crate::security::Capability::OwnerSecrets);
+            let routed = handle_read_session_chat_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                owner_view,
+            )
+            .await;
             if cut {
                 crate::session_chat_tool_outputs::cut_read_answer(routed, &project_id, &session_id)
                     .await
@@ -827,6 +834,28 @@ pub(super) async fn route_chat_http(
                 request_id,
                 &body_json,
             )
+        }
+        // It may read and prepare an HTML file (visual_pages/forward.rs).
+        crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT => {
+            let state = state.clone();
+            let path = endpoint.path.clone();
+            let body = body_json.clone();
+            let id = request_id.clone();
+            match tokio::task::spawn_blocking(move || {
+                crate::visual_pages::handle_read_visual_page_http(&state, path, id, &body)
+            })
+            .await
+            {
+                Ok(routed) => routed,
+                Err(_) => crate::server::domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    crate::domain::DomainStateError {
+                        code: "internalError",
+                        message: "Could not read the page.".to_string(),
+                    },
+                ),
+            }
         }
         // It may read the page from another computer over its tunnel (exported.rs `export_url`).
         crate::visual_pages::EXPORT_VISUAL_PAGE_ENDPOINT => {

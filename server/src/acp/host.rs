@@ -251,6 +251,12 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                     profile.hermes_profile = Some(raw.to_string());
                 }
             }
+            "--add-dir" => {
+                i += 1;
+                if let Some(folder) = args.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    profile.claude_add_dirs.push(folder.to_string());
+                }
+            }
             "--channel-secret-file" => {
                 i += 1;
                 channel_secret_file = args.get(i).cloned();
@@ -543,6 +549,46 @@ impl GxserverEndpoint {
         let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(5));
     }
 
+    /// The files and folders this session's coordinator handed it to read, as `(path, is a
+    /// folder)` (coordinators/read_grants.rs). Empty when gxserver does not answer.
+    pub(super) fn read_grants(&self, family: &str) -> Vec<(PathBuf, bool)> {
+        let mut params = json!({
+            "action": "readGrants",
+            "sessionRef": self.session_ref,
+            "agent": format!("acp:{family}"),
+        });
+        if let Some(secret) = self.channel_secret.as_deref() {
+            params["channelSecret"] = json!(secret);
+        }
+        let body = json!({
+            "requestId": format!("acp-read-grants-{}", now_ms()),
+            "params": params,
+        });
+        let Ok(response) = self.post_json("/api/agentChatChannel", body, Duration::from_secs(3))
+        else {
+            return Vec::new();
+        };
+        response
+            .pointer("/result/grants")
+            .or_else(|| response.get("grants"))
+            .and_then(Value::as_array)
+            .map(|grants| {
+                grants
+                    .iter()
+                    .filter_map(|grant| {
+                        let path = PathBuf::from(grant.get("path")?.as_str()?);
+                        path.is_absolute().then(|| {
+                            (
+                                path,
+                                grant.get("folder").and_then(Value::as_bool) == Some(true),
+                            )
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(super) fn close_channel(&self) {
         let mut params = json!({
             "action": "close",
@@ -698,6 +744,7 @@ impl SpoolWriter {
             use std::os::unix::fs::PermissionsExt;
             let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
         }
+        crate::platform::owner_only::restrict_file(path);
         Some(file)
     }
 
@@ -2158,6 +2205,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     if spec.family == "pi" {
         return super::driver_pi::run(spec, parsed);
+    }
+    if spec.family == "muse" {
+        return super::driver_muse::run(spec, parsed);
     }
     let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cwd_path.to_string_lossy().to_string();

@@ -694,6 +694,11 @@ fn parse_day_word(token: &str) -> Option<i8> {
     (1..=31).contains(&day).then_some(day)
 }
 
+/// The card of an Antigravity permission panel whose request the screen does not show for sure.
+const ANTIGRAVITY_ANSWER_IN_TERMINAL_TITLE: &str = "Answer this in the terminal";
+const ANTIGRAVITY_ANSWER_IN_TERMINAL_DETAIL: &str =
+    "The screen doesn't show all of what Antigravity asks to run. Check it in the terminal and answer there.";
+
 /*
 CDXC:SessionChat 2026-08-21:
 The picker as a notice. `detail` is Claude's OWN prose (the session's age and
@@ -1077,19 +1082,33 @@ pub fn classify_session_chat_terminal_notice(
         }
     }
     if agent == SessionChatOptionAgent::Antigravity {
-        if let Some(picker) =
-            crate::session_chat_antigravity_permission::detect_antigravity_permission_picker(
+        // The request is the card's command too, so a folded card and the dock row name it as
+        // Grok's do.
+        if let Some((picker, command)) =
+            crate::session_chat_antigravity_permission::detect_antigravity_permission_picker_with_command(
                 screen_text,
             )
         {
-            return Some(notice_from_picker(&screen, picker));
+            // A panel whose request the screen does not show for sure has no rows: it is answered
+            // in the terminal (CDXC:AgentScreenDetection 2026-11-29 in
+            // session_chat_antigravity_permission.rs).
+            let answered_in_terminal = picker.rows.is_empty();
+            let mut notice =
+                notice_from_picker(&screen, picker).with_approval_command_text(command);
+            if answered_in_terminal {
+                notice.title = ANTIGRAVITY_ANSWER_IN_TERMINAL_TITLE.to_string();
+                notice = notice.with_detail(ANTIGRAVITY_ANSWER_IN_TERMINAL_DETAIL);
+            }
+            return Some(notice);
         }
     }
     if agent == SessionChatOptionAgent::Copilot {
-        if let Some(picker) =
-            crate::session_chat_copilot_permission::detect_copilot_permission_picker(screen_text)
+        if let Some((picker, command)) =
+            crate::session_chat_copilot_permission::detect_copilot_permission_picker_with_command(
+                screen_text,
+            )
         {
-            return Some(notice_from_picker(&screen, picker));
+            return Some(notice_from_picker(&screen, picker).with_approval_command_text(command));
         }
     }
     if agent == SessionChatOptionAgent::Codex {
@@ -1216,9 +1235,11 @@ pub fn classify_session_chat_terminal_notice(
         if let Some(picker) =
             crate::session_chat_grok_permission::detect_grok_permission_picker(screen_text)
         {
-            return Some(notice_from_picker(&screen, picker).with_approval_command(
-                crate::session_chat_grok_permission::grok_permission_command(screen_text),
-            ));
+            return Some(
+                notice_from_picker(&screen, picker).with_approval_command_text(
+                    crate::session_chat_grok_permission::grok_permission_command(screen_text),
+                ),
+            );
         }
         if let Some(blocking) =
             crate::session_chat_grok_blocking::detect_grok_blocking_screen(screen_text)

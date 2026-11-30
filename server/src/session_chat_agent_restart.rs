@@ -18,6 +18,9 @@ use crate::session_chat_notice::{
 use crate::session_chat_send::resolve_session_chat_send_target;
 use crate::storage::open_gxserver_database;
 
+/// The chat closed one of a Native host's own notices (`agentNote`).
+pub(crate) const ACTION_DISMISS_AGENT_NOTE: &str = "dismissAgentNote";
+
 fn invalid(message: impl Into<String>) -> DomainStateError {
     DomainStateError {
         code: "invalidState",
@@ -52,6 +55,32 @@ pub(crate) async fn restart(
         }
         Some(crate::accounts::quota_wait::ACTION_DISMISS_USAGE_LIMIT) => {
             return crate::accounts::quota_wait::answer_dismiss(state, params).await
+        }
+        // One of the Native host's own notices was closed (server/src/acp/driver_codex_notices.rs).
+        // The answer route takes this only from one of the person's own devices, and it must
+        // name the notice it closes.
+        Some(ACTION_DISMISS_AGENT_NOTE) => {
+            let text = |key: &str| {
+                params
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            };
+            if let (Some(project_id), Some(session_id), Some(detected_at)) = (
+                text("projectId"),
+                text("sessionId"),
+                text("noticeDetectedAt"),
+            ) {
+                crate::acp::channel::dismiss_notice(project_id, session_id, detected_at).await;
+                if let Ok(mut cache) = state.session_chat_option_cache.lock() {
+                    cache.remove(&crate::server::session_observer_key(project_id, session_id));
+                }
+                crate::session_chat_options::schedule_session_chat_option_redetect(
+                    state, project_id, session_id, None,
+                );
+            }
+            return Ok(());
         }
         Some(crate::acp::ignored_flags::ACTION_DISMISS) => {
             return crate::acp::ignored_flags::answer_dismiss(state, params, false).await
@@ -94,6 +123,9 @@ pub(crate) async fn restart(
         }
         Some(crate::session_chat_conversation_unreported::ACTION_RESTART) => {
             return crate::session_chat_conversation_unreported::answer(state, params, false).await
+        }
+        Some(crate::acp::codex_update_to_start::ACTION_UPDATE_CODEX_TO_START) => {
+            return crate::acp::codex_update_to_start::answer(state, params).await
         }
         Some(crate::hookless_activity::ACTION_UPDATE_CODEX) => {
             return crate::hookless_activity::answer_codex_update(state, params).await

@@ -1250,7 +1250,8 @@ pub fn session_option_catalog(
         // CDXC:AgentProviders 2026-10-06 DECISION:
         // Sven (Empryo harness spec): "As a Ghostex user, I want to pick Empryo's model and effort in the chat, so that I switch lanes without typing slash commands", from "the models my Empryo actually has". Empryo's lineup is `empryo --list-models`, grouped by provider; a pick types Empryo's own `/models` and `/effort`.
         // SEE-ALSO: server/src/session_chat_pi_models.rs reads the lineups, server/src/session_chat_empryo_picker.rs types an Empryo pick.
-        id @ ("pi" | "omp" | "empryo") => {
+        // Muse Code picks a model and a reasoning effort per session through MSP, the same shape.
+        id @ ("pi" | "omp" | "empryo" | "muse") => {
             return Some(match catalog.agents.get(id) {
                 Some(agent) => build_pi_family_catalog(catalog, agent, id),
                 None => cli_lineup_handoff_catalog(id),

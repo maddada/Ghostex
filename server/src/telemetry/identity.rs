@@ -75,4 +75,6 @@ fn set_file_mode_0600(path: &std::path::Path) {
 }
 
 #[cfg(not(unix))]
-fn set_file_mode_0600(_path: &std::path::Path) {}
+fn set_file_mode_0600(path: &std::path::Path) {
+    crate::platform::owner_only::restrict_file(path);
+}

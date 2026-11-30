@@ -537,9 +537,9 @@ pub(crate) struct NativeDocsState {
     /// shown file's tab moving, without undoing a scroll by hand.
     pub(crate) tab_scroll: ScrollHandle,
     pub(crate) tab_revealed: Option<(String, usize)>,
-    /// What the browser area last showed (file, revision) and whether it was covered.
+    /// What the browser area last showed (file, revision).
     #[allow(clippy::type_complexity)]
-    pub(crate) browser_area_key: Option<(Option<(SharedString, u64)>, bool)>,
+    pub(crate) browser_area_key: Option<Option<(SharedString, u64)>>,
     /// The poll that watches the open file and the files list.
     pub(crate) watch_task: Option<Task<()>>,
     pub(crate) stat_in_flight: bool,

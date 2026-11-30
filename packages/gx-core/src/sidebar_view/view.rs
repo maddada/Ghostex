@@ -436,6 +436,9 @@ pub struct ProjectContextView {
     pub work_github: bool,
     /// The workspace's primary tracker is GitHub, so the Linear parts stay hidden even with a key.
     pub work_tracker_github: bool,
+    /// The workspace's primary tracker is Jira and it is signed in: Jira's own Create issue page,
+    /// which the menu's Create Jira Issue opens.
+    pub work_jira_create_url: Option<String>,
     /// The home project: its header is Main Hub's row (`SidebarView::home_headers`).
     pub is_home: bool,
     /// The No project project (server/src/no_project/): every chat without a project.
@@ -947,6 +950,9 @@ pub struct SessionRow {
     /// A session in an Autopilot supervisor system project (`autopilotSupervisorProject`), listed
     /// under Main Hub's Autopilot section (`SectionId::Autopilot`).
     pub is_autopilot_supervisor: bool,
+    /// The one Ghostex AI or Autopilot supervisor row of its computer that reads the computer's
+    /// name and draws its icon (chief.rs `name_home_chief_rows`).
+    pub named_by_computer: bool,
     /// A GBot chat Chief of Staff opened (gxserver's `gbotsChat.openedBy`): its row carries a small
     /// "Chief" tag under the bot (apps/desktop/src/app/native_sidebar/gbots_rows.rs).
     pub opened_by_chief: bool,

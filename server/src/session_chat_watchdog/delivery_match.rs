@@ -312,6 +312,7 @@ pub(super) fn classify_watchdog_record(
         | SessionChatTranscriptAgent::Cursor
         | SessionChatTranscriptAgent::Empryo
         | SessionChatTranscriptAgent::Hermes
+        | SessionChatTranscriptAgent::Muse
         | SessionChatTranscriptAgent::OpenCode
         | SessionChatTranscriptAgent::Pi
         | SessionChatTranscriptAgent::Zcode

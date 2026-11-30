@@ -37,9 +37,8 @@ ghostex-gx-chat-core = { path = "../packages/gx-chat-core" }
 # clients use, and paints it to a PNG with resvg (the renderer the desktop's diagrams use).
 ghostex-gx-visual = { path = "../packages/gx-visual" }
 resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
-# CDXC:WorkMode 2026-10-28 WHY:
-# A command ticket source's SVG icon is parsed with the XML reader resvg already compiles in and
-# rebuilt from an allowlist (work_mode/command/icon.rs). Keep it at usvg's version.
+# An app's SVG icon is parsed with the XML reader resvg already compiles in and rebuilt from an
+# allowlist (ghostex_apps/icon.rs). Keep it at usvg's version.
 roxmltree = "0.21.2"
 # PNG encoding for the check's picture (tiny-skia's `png-format`, on by default).
 tiny-skia = "0.12"
@@ -68,6 +67,8 @@ ureq = { version = "3.5", features = ["json"] }
 opentunnel = "0.6.2"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+# Native Muse Code speaks MSP through Meta's own Rust SDK; pin the exact Muse Code release it pairs with (acp/driver_muse/).
+muse-code-sdk = "=1.4.25"
 # `fallible_uint`: rusqlite 0.38 moved the u64 column reads and writes (session counts, the scan cache) behind it.
 # CDXC:Deps 2026-11-27 DECISION: SQLite is compiled in (`bundled`) on every platform, macOS included. This replaces the CDXC:Release 2026-10-23 decision to link macOS's own /usr/lib/libsqlite3.dylib, which saved about 1.2 MB of DMG. rusqlite 0.41 and later (the fix for RUSTSEC-2026-0459, a SQLite page-cache bug) call `sqlite3_set_clientdata`, which needs SQLite 3.44, newer than any SQLite macOS ships (3.39 on macOS 13, 3.43.2 on macOS 15, checked in the 24A335 dyld shared cache). The user chose a compiled-in SQLite over staying on the vulnerable rusqlite 0.40. User: "forget about macos 13 and 14 we dont support those. 15 minimum is fine with me". This replaces Q4463. Ghostex requires macOS 15.0.
 # SEE-ALSO: apps/desktop/Cargo.toml, packages/find/Cargo.toml, packages/project-docs/Cargo.toml, packages/client-storage-native/Cargo.toml.
@@ -114,6 +115,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_System_WindowsProgramming",
     "Win32_UI_WindowsAndMessaging",
 ] }

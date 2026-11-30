@@ -580,8 +580,8 @@ fn omp_request_identity(dialog: &OmpPermissionDialog) -> String {
 }
 
 /// How OMP's live approval dialog relates to the request a chat card names by its summary
-/// (`summarize_approval_input`: the command, path, URL or pattern, else the input's JSON, cut at
-/// 200 characters with an ellipsis).
+/// (`summarize_approval_input`: the command, path, URL or pattern, else the input's JSON; one
+/// too long to carry whole holds an ellipsis where it is cut).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OmpRequestMatch {
     /// The dialog shows exactly the card's request.

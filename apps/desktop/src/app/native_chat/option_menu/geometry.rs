@@ -284,7 +284,7 @@ pub(super) fn measure_rows(
 
 /// A session menu's quick row (gx-core sidebar_menu/layout.rs): tiles side by side, an icon over a
 /// label of up to two lines.
-pub(super) const QUICK_TILE_GAP: f32 = 4.0;
+pub(super) const QUICK_TILE_GAP: f32 = ghostex_gx_core::quick_tiles::QUICK_TILE_GAP;
 pub(super) const QUICK_TILE_TEXT: f32 = 11.0;
 const QUICK_TILE_HEIGHT: f32 = 54.0;
 const QUICK_TILE_LINE: f32 = 14.0;

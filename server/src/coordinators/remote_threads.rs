@@ -11,6 +11,36 @@ use crate::domain::DomainStateError;
 /// A thread's computer, project and session.
 pub type RemoteThreadKey = (String, String, String);
 
+/// What a waiting thread on another computer waits on, as the supervisor's last pass saw it:
+/// `"approval"` (only its own chat can answer it) or `"question"` (a question card or an open page
+/// or form, which its coordinator answers). In memory: the next pass after a restart sets it again.
+fn remote_waits(
+) -> &'static std::sync::Mutex<std::collections::HashMap<RemoteThreadKey, &'static str>> {
+    static WAITS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<RemoteThreadKey, &'static str>>,
+    > = std::sync::OnceLock::new();
+    WAITS.get_or_init(Default::default)
+}
+
+/// Records what the thread `key` waits on (`None`: it waits on nothing).
+pub fn note_remote_thread_wait(key: &RemoteThreadKey, kind: Option<&'static str>) {
+    if let Ok(mut waits) = remote_waits().lock() {
+        match kind {
+            Some(kind) => {
+                waits.insert(key.clone(), kind);
+            }
+            None => {
+                waits.remove(key);
+            }
+        }
+    }
+}
+
+/// What the thread `key` waits on, when a pass saw it waiting.
+pub fn remote_thread_wait(key: &RemoteThreadKey) -> Option<&'static str> {
+    remote_waits().lock().ok()?.get(key).copied()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteThreadRecord {
     pub server_id: String,

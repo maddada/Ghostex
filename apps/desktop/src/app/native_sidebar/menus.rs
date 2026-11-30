@@ -537,6 +537,7 @@ impl GhostexGpuiApp {
                         rail,
                         opened_at: web_time::Instant::now(),
                     });
+                    app.fit_native_sidebar_menu_tiles();
                     if let Some(command) = on_open {
                         app.dispatch_native_sidebar_ui(command, cx);
                     }
@@ -1078,9 +1079,13 @@ impl GhostexGpuiApp {
         }
         hide_sidebar_menu_hosts(0, menu.window, cx);
         Some(
-            deferred(layers.child(panels))
-                .with_priority(20)
-                .into_any_element(),
+            deferred(
+                layers
+                    .child(panels)
+                    .child(crate::app::element::page_cover()),
+            )
+            .with_priority(20)
+            .into_any_element(),
         )
     }
 
@@ -2002,7 +2007,7 @@ fn close_child_panel(menu: &mut SidebarMenuState, panel_index: usize, item_index
 /// Every panel stack cut goes through here: an answer still on its way to a panel that is gone
 /// (closed, popped with Left, or replaced by another row's submenu at the same index) would
 /// otherwise land in whatever panel sits at that index now.
-fn truncate_panels(menu: &mut SidebarMenuState, len: usize) {
+pub(super) fn truncate_panels(menu: &mut SidebarMenuState, len: usize) {
     menu.panels.truncate(len);
     if menu
         .account_panel

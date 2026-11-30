@@ -205,11 +205,21 @@ pub fn classify_thread_session(
         return ThreadState::Waiting;
     }
     // A thread whose brief has not run yet is starting, not finished: its agent is still coming
-    // up, or its first message is waiting for the input box.
-    if !progress.has_run {
+    // up, or its first message is waiting for the input box. A session that has worked did run:
+    // a restart forgets `observedWorking` (CDXC:Coordinators 2026-11-29 in
+    // server/session_self_heal_runtime.rs), and a first turn cut off that way read as "starting",
+    // so `status`, the board and `item list --check` called it in progress all day.
+    if !progress.has_run && !session_has_seen_working(session) {
         return ThreadState::Working;
     }
     ThreadState::Finished
+}
+
+fn session_has_seen_working(session: &Value) -> bool {
+    session
+        .pointer("/runtimeSettings/agentActivity/hasSeenWorking")
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 fn attention_source(session: &Value) -> Option<String> {
@@ -492,11 +502,13 @@ fn short_prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
     match prompt {
         SessionChatInteractivePrompt::Approval { tool, summary, .. } => match summary {
             Some(summary) if !summary.trim().is_empty() => {
-                let first = summary.trim().lines().next().unwrap_or_default().trim();
+                // Drawn as a plain line in the Work panel and the board, so its hidden characters
+                // are written out (packages/gx-chat-core/src/questions/approval_text.rs).
+                let first = visible(summary.trim().lines().next().unwrap_or_default().trim());
                 if tool.eq_ignore_ascii_case("bash") || tool.eq_ignore_ascii_case("shell") {
                     format!("Run command: {first}")
                 } else {
-                    format!("{tool}: {first}")
+                    format!("{}: {first}", visible(tool))
                 }
             }
             _ => format!("Approval for {tool}"),
@@ -564,13 +576,25 @@ pub(crate) fn prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
+        // CDXC:SessionChat 2026-11-29 WHY: This text is the body of the thread's "waiting for an answer" report, which the coordinator's chat draws as Markdown right above the card that answers it. The command went in raw, so its hidden characters stayed hidden and its own Markdown (links, a code block of its choosing) was drawn. It now goes in with its hidden characters written out, in a code block no line of it can close.
         SessionChatInteractivePrompt::Approval { tool, summary, .. } => match summary {
             Some(summary) if !summary.trim().is_empty() => {
-                format!("Approval for {tool}: {}", summary.trim())
+                format!(
+                    "Approval for {}:\n{}",
+                    visible(tool),
+                    ghostex_gx_chat_core::questions::approval_text::markdown_fenced(&visible(
+                        summary.trim()
+                    ))
+                )
             }
-            _ => format!("Approval for {tool}"),
+            _ => format!("Approval for {}", visible(tool)),
         },
     }
+}
+
+/// `text` with its hidden, direction-changing and control characters written out as markers.
+fn visible(text: &str) -> String {
+    ghostex_gx_chat_core::questions::approval_text::plain_visible(text)
 }
 
 /// What the chat last read off a thread's screen that only a person can answer.
@@ -638,7 +662,7 @@ fn notice_short_summary(notice: &SessionChatTerminalNotice, kind: ThreadWaitKind
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        return subject.lines().next().unwrap_or(subject).trim().to_string();
+        return visible(subject.lines().next().unwrap_or(subject).trim());
     }
     if let Some(cmd) = notice
         .approval_command
@@ -646,7 +670,7 @@ fn notice_short_summary(notice: &SessionChatTerminalNotice, kind: ThreadWaitKind
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let first = cmd.lines().next().unwrap_or(cmd).trim();
+        let first = visible(cmd.lines().next().unwrap_or(cmd).trim());
         return format!("Run command: {first}");
     }
     match kind {
@@ -754,13 +778,26 @@ impl ThreadScreenWait {
             (notice.blocks_input() || at_limit(notice) || is_sign_in(notice)) && !notice.auto_trust
         }) {
             let kind = notice_wait_kind(notice);
-            let title = notice.title.trim();
+            // What the screen asks, with its hidden characters written out; an approval's detail
+            // (which holds the command) in a code block, like a hook approval's (`prompt_summary`).
+            let title = visible(notice.title.trim());
             let detail = notice
                 .detail
                 .as_deref()
                 .map(str::trim)
                 .filter(|detail| !detail.is_empty())
-                .map(|detail| format!("{detail}\n\n"))
+                .map(|detail| {
+                    if matches!(kind, ThreadWaitKind::Approval) {
+                        format!(
+                            "{}\n\n",
+                            ghostex_gx_chat_core::questions::approval_text::markdown_fenced(
+                                &visible(detail)
+                            )
+                        )
+                    } else {
+                        format!("{}\n\n", visible(detail))
+                    }
+                })
                 .unwrap_or_default();
             let next = screen_fix(notice, thread_ref)
                 .unwrap_or_else(|| "Someone has to answer it in that thread.".to_string());

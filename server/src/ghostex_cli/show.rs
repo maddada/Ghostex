@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 
 use crate::ghostex_cli::args::parse_args;
 use crate::ghostex_cli::rpc::{
-    request_gxserver_rpc, resolve_gxserver_server_target, CliError, CliResult,
+    request_gxserver_rpc, resolve_gxserver_server_target, resolve_local_gxserver_target, CliError,
+    CliResult,
 };
 use crate::ghostex_cli::visual_page_check;
 use crate::visual_pages::{
@@ -48,36 +49,48 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
                 .to_string(),
         ));
     };
-    let path = absolute_path(file);
-    let source = read_source(&path)?;
-    let base_dir = path.parent().unwrap_or(Path::new("/"));
-    let prepared = prepare_page(&source, base_dir).map_err(CliError::Other)?;
+    let computer = parsed
+        .flags
+        .text("computer")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty() && value != "true");
+    let page = match &computer {
+        Some(computer) => remote_page(&parsed.flags, computer, file)?,
+        None => local_page(file)?,
+    };
+    let path = page.path.clone();
     let title = parsed
         .flags
         .string_value("title")
         .map(str::trim)
         .filter(|title| !title.is_empty())
         .map(str::to_string)
-        .or(prepared.title)
+        .or(page.title)
         .unwrap_or_else(|| file_stem(&path));
-    // gxserver keeps the file's path so the desktop's page window can offer to refresh the page
-    // when the file changes (visual_pages/source.rs).
     let mut params = json!({
         "title": title,
-        "html": prepared.html,
-        "sourcePath": path.to_string_lossy(),
+        "html": page.html,
     });
+    // gxserver keeps the file's path so the desktop's page window can offer to refresh the page
+    // when the file changes (visual_pages/source.rs); a file on another computer cannot be.
+    if computer.is_none() {
+        params["sourcePath"] = json!(path.to_string_lossy());
+    }
     if let Some(session_ref) = calling_session_ref() {
         params["sessionRef"] = Value::String(session_ref);
     }
     // A page that asks nothing waits until the reader marks it seen (CDXC:SessionChat 2026-11-11
     // DECISION in server/src/visual_pages/publish.rs).
-    let question_tags = page_question_tags(&source);
+    let question_tags = page.questions;
     let awaits_seen = question_tags.is_none();
     if awaits_seen {
         params["awaitsSeen"] = Value::Bool(true);
     }
-    let target = resolve_gxserver_server_target(&parsed.flags, &params)?;
+    // A file on another computer is published here, in the chat of the session that runs this.
+    let target = match &computer {
+        Some(_) => resolve_local_gxserver_target()?,
+        None => resolve_gxserver_server_target(&parsed.flags, &params)?,
+    };
     let result = request_gxserver_rpc(
         &target,
         PUBLISH_VISUAL_PAGE_ENDPOINT,
@@ -109,12 +122,13 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         question_tags.as_deref(),
         awaits_seen,
     );
-    let hint = old_layout_hint(&source);
-    let visual_page_check::ShowFindings { phone, picks } = if parsed.flags.contains("no-check") {
-        visual_page_check::ShowFindings::default()
-    } else {
-        visual_page_check::findings_for_show(&path)
-    };
+    let hint = old_layout_hint(page.current_layout);
+    let visual_page_check::ShowFindings { phone, picks } =
+        if parsed.flags.contains("no-check") || computer.is_some() {
+            visual_page_check::ShowFindings::default()
+        } else {
+            visual_page_check::findings_for_show(&path)
+        };
     if parsed.flags.truthy("json") {
         let hint = hint
             .as_deref()
@@ -150,6 +164,84 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         }
     }
     Ok(())
+}
+
+/// A page file ready to publish.
+struct ShowPage {
+    path: PathBuf,
+    html: String,
+    title: Option<String>,
+    /// The tags it asks, or `None` when it asks nothing (`page_question_tags`).
+    questions: Option<Vec<String>>,
+    current_layout: bool,
+}
+
+fn local_page(file: &str) -> CliResult<ShowPage> {
+    let path = absolute_path(file);
+    let source = read_source(&path)?;
+    let base_dir = path.parent().unwrap_or(Path::new("/"));
+    let prepared = prepare_page(&source, base_dir).map_err(CliError::Other)?;
+    Ok(ShowPage {
+        questions: crate::visual_pages::page_question_tags(&source),
+        current_layout: is_current_layout(&source),
+        html: prepared.html,
+        title: prepared.title,
+        path,
+    })
+}
+
+/// `--computer <name>`: the file is on that computer, which prepares it (with the images it embeds
+/// from beside it) the way `ghostex show` does there; the page is then published on this one
+/// (visual_pages/forward.rs, CDXC:Coordinators 2026-11-29).
+fn remote_page(
+    flags: &crate::ghostex_cli::args::Flags,
+    computer: &str,
+    file: &str,
+) -> CliResult<ShowPage> {
+    let path = PathBuf::from(file);
+    if !path.is_absolute() {
+        return Err(CliError::Other(format!(
+            "Give the file's full path on {computer}: ghostex show --computer {computer} /path/to/page.html"
+        )));
+    }
+    let params = json!({ "file": file });
+    let target = resolve_gxserver_server_target(flags, &params)?;
+    let answer = request_gxserver_rpc(
+        &target,
+        crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT,
+        &params,
+        flags,
+    )
+    .map_err(|error| match error {
+        CliError::Other(message) if message.contains("No gxserver endpoint") || message.contains("404") => {
+            CliError::Other(format!(
+                "{computer} runs a Ghostex too old to send its page files here. Update Ghostex there and run this again."
+            ))
+        }
+        other => other,
+    })?;
+    let html = answer
+        .get("html")
+        .and_then(Value::as_str)
+        .filter(|html| !html.trim().is_empty())
+        .ok_or_else(|| CliError::Other(format!("{computer} sent no page for {file}.")))?;
+    Ok(ShowPage {
+        path,
+        html: html.to_string(),
+        title: answer
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        questions: answer.get("questions").and_then(|tags| {
+            tags.as_array().map(|tags| {
+                tags.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+        }),
+        current_layout: answer.get("currentLayout").and_then(Value::as_bool) != Some(false),
+    })
 }
 
 /// What the publishing agent is told when its page did not fit a phone (visual_page_check.rs): fix
@@ -191,62 +283,12 @@ fn picks_note(findings: &[String], file: &str) -> String {
 ///
 /// CDXC:SessionChat 2026-10-27 DECISION:
 /// User: tell the sessions that still write old pages ("mention it again to his sessions"). The agent that publishes is the one that can change, so `ghostex show` says it right where the agent reads its result; it covers customers' agents too, whatever skill copy they loaded.
-fn old_layout_hint(source: &str) -> Option<String> {
-    (!is_current_layout(source)).then(|| {
+fn old_layout_hint(current_layout: bool) -> Option<String> {
+    (!current_layout).then(|| {
         format!(
             "Note: this page has no {PAGE_VERSION_META_TAG}, so it was written for the old page layout and the reader sees a notice saying so. Run `ghostex visual guide pages` and start your next page from its skeleton."
         )
     })
-}
-
-/// The tags of the questions a page asks (`<gx-question tag="Q1">`), or `None` when it asks none:
-/// the page holds the question kit (`<gx-questions>`) or sends answers of its own
-/// (`ghostex.submit`).
-///
-/// CDXC:SessionChat 2026-10-14 WHY:
-/// The chat counts a question page as unanswered until its answers come back, and links its tags, but the card only knows what the block says; the page's HTML is not in the transcript. So the block names the tags it asks (`"questions": [...]`), read here from the file being published.
-fn page_question_tags(source: &str) -> Option<Vec<String>> {
-    if !source.contains("<gx-questions") && !source.contains("ghostex.submit(") {
-        return None;
-    }
-    let mut tags: Vec<String> = Vec::new();
-    for (at, _) in source.match_indices("<gx-question") {
-        let rest = &source[at + "<gx-question".len()..];
-        if !rest.starts_with(|character: char| character.is_whitespace() || character == '>') {
-            continue;
-        }
-        let head = &rest[..rest.find('>').unwrap_or(rest.len())];
-        if let Some(tag) = attribute(head, "tag").filter(|tag| !tag.is_empty()) {
-            if !tags.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
-                tags.push(tag);
-            }
-        }
-    }
-    Some(tags)
-}
-
-/// An attribute's value in a start tag's text (`tag="Q1"` or `tag='Q1'`).
-fn attribute(head: &str, name: &str) -> Option<String> {
-    let mut search = head;
-    while let Some(at) = search.find(name) {
-        let before = search[..at].chars().next_back();
-        let after = search[at + name.len()..].trim_start();
-        search = &search[at + name.len()..];
-        if !before.is_some_and(char::is_whitespace) {
-            continue;
-        }
-        let Some(value) = after.strip_prefix('=') else {
-            continue;
-        };
-        let value = value.trim_start();
-        let quote = value
-            .chars()
-            .next()
-            .filter(|quote| *quote == '"' || *quote == '\'')?;
-        let value = &value[1..];
-        return Some(value[..value.find(quote)?].trim().to_string());
-    }
-    None
 }
 
 /// CDXC:SessionChat 2026-10-06 SEE-ALSO:
@@ -366,17 +408,19 @@ mod tests {
 
     #[test]
     fn a_page_without_the_v2_marker_gets_the_old_layout_hint() {
-        let hint = old_layout_hint("<html><head><title>t</title></head><body></body></html>")
-            .expect("a hint");
+        let hint = old_layout_hint(is_current_layout(
+            "<html><head><title>t</title></head><body></body></html>",
+        ))
+        .expect("a hint");
         assert!(hint.contains(PAGE_VERSION_META_TAG));
         assert!(hint.contains("ghostex visual guide pages"));
     }
 
     #[test]
     fn a_v2_page_gets_no_hint() {
-        assert!(old_layout_hint(
+        assert!(old_layout_hint(is_current_layout(
             "<html><head><meta name=\"ghostex-page\" content=\"v2\"></head><body><gx-page></gx-page></body></html>"
-        )
+        ))
         .is_none());
     }
 }

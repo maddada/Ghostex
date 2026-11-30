@@ -203,9 +203,10 @@ pub fn read(paths: &GxserverPaths) -> LinksFile {
 /// `Err` when the file is there but can't be read or parsed.
 fn read_unlocked(paths: &GxserverPaths) -> Result<LinksFile, String> {
     match std::fs::read_to_string(file_path(paths)) {
-        Ok(text) => serde_json::from_str(&text).map_err(|error| format!("{error}")),
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|error| crate::sealed_copy::parse_error_place(&error)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(LinksFile::default()),
-        Err(error) => Err(format!("{error}")),
+        Err(error) => Err(format!("({error})")),
     }
 }
 
@@ -220,7 +221,7 @@ pub fn update<T>(paths: &GxserverPaths, change: impl FnOnce(&mut LinksFile) -> T
         Ok(file) => (file, true),
         Err(error) => {
             eprintln!(
-                "[gxserver] {} can't be read ({error}); server links are off until it is fixed or removed, and it is not written over",
+                "[gxserver] {} can't be read {error}; server links are off until it is fixed or removed, and it is not written over",
                 file_path(paths).display()
             );
             (LinksFile::default(), false)
@@ -254,9 +255,10 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        options
-            .open(&temp)
-            .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        options.open(&temp).and_then(|mut file| {
+            crate::platform::owner_only::restrict_file(&temp);
+            file.write_all(bytes).and_then(|()| file.sync_all())
+        })
     };
     if written.is_ok() {
         let _ = std::fs::rename(&temp, path);
