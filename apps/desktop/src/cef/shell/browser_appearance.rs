@@ -1,10 +1,5 @@
 use super::*;
 
-/// CDXC:Browser 2026-09-09 DECISION:
-/// User: make the browser's white startup flashes full black.
-/// Keep CEF's initial background and the renderer's default canvas override identical so appearance updates cannot reintroduce the flash.
-pub(crate) const CEF_BROWSER_PAGE_BACKGROUND_COLOR: u32 = 0xFF00_0000;
-
 /// CDXC:Browser 2026-09-08 DECISION:
 /// User: replace the three new-tab/split options in the Browser overflow menu with System, Light, and Dark appearance detection, defaulting to System.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,6 +34,16 @@ impl BrowserPageAppearance {
             #[cfg(not(target_os = "macos"))]
             Self::System => None,
         }
+    }
+}
+
+/// Whether Browser pages are in dark mode: the menu's Light or Dark, or what System resolves to.
+/// Outside macOS Chromium reads the desktop's setting itself on System (see `apply_page_color_scheme`),
+/// so this takes the desktop appearance the app reads for its own System theme.
+pub(crate) fn browser_pages_use_dark_mode() -> bool {
+    match browser_page_appearance().media_value() {
+        Some(value) => value == "dark",
+        None => !crate::app::helpers::gpui_system_uses_light_appearance(),
     }
 }
 
