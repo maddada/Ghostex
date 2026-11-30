@@ -112,6 +112,12 @@ pub(crate) async fn restart(
         Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT) => {
             return crate::session_chat_account_sign_in::reconnect(state, params).await
         }
+        Some(crate::session_chat_agent_sign_in::ACTION_SIGN_IN) => {
+            return crate::session_chat_agent_sign_in::start(state, params).await
+        }
+        Some(crate::session_chat_agent_sign_in::ACTION_CANCEL) => {
+            return crate::session_chat_agent_sign_in::cancel(state, params).await
+        }
         Some(crate::agent_cli::opencode::ACTION_INSTALL) => {
             return install_opencode2(state, params).await
         }
@@ -470,6 +476,22 @@ pub(crate) async fn heal_failed_start(
                 .unwrap_or(true);
         if host_running {
             return None;
+        }
+        // CDXC:AgentProviders 2026-11-30 WHY:
+        // A Native chat whose agent isn't signed in on the computer's own login restarted its host on every check allowance, and each start failed the same way. It waits on the sign-in card instead (session_chat_agent_sign_in.rs) and restarts once the agent says it is signed in.
+        if crate::acp::startup_error::get(project_id, session_id)
+            .is_some_and(|failed| failed.is_auth)
+        {
+            let owned = state.clone();
+            let (pid, sid) = (project_id.to_string(), session_id.to_string());
+            let would_fail = tokio::task::spawn_blocking(move || {
+                crate::session_chat_agent_sign_in::restart_would_fail(&owned, &pid, &sid)
+            })
+            .await
+            .unwrap_or(true);
+            if would_fail {
+                return None;
+            }
         }
         let refusal =
             crate::session_chat_queue_runtime::restart_agent_for_send(state, &target, false)

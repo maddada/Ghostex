@@ -1277,6 +1277,25 @@ fn approval_level_rank(level: AcpApprovalLevel) -> u8 {
     }
 }
 
+/// Why a Codex that `account/read` reports signed out did not start. "sign in" makes the host
+/// report it as a sign-in failure (`looks_like_auth_error`).
+const CODEX_SIGNED_OUT_MESSAGE: &str =
+    "Codex isn't signed in on this computer (account/read: no account). Codex needs you to sign in.";
+
+/// Whether Codex says it has no account and needs an OpenAI sign-in. `false` when it can't tell.
+fn codex_signed_out(transport: &CodexTransport) -> bool {
+    transport
+        .call(
+            "account/read",
+            json!({ "refreshToken": false }),
+            CODEX_RPC_TIMEOUT,
+        )
+        .is_ok_and(|answer| {
+            answer.get("account").is_some_and(Value::is_null)
+                && answer.get("requiresOpenaiAuth").and_then(Value::as_bool) == Some(true)
+        })
+}
+
 /// Spawn a fresh `codex app-server --stdio` process, run `initialize`/`initialized`, populate
 /// models if needed, and open/resume/fork the thread under the requested profile. Never falls back
 /// to a deny-dropping `sandboxPolicy`: if `thread/resume` fails (other than `"no rollout found"` on
@@ -1415,6 +1434,16 @@ fn spawn_and_init_codex(
         return Err(startup_failure_message(&err, exited, &said));
     }
     let _ = transport.notify("initialized", json!({}));
+
+    // CDXC:AgentProviders 2026-11-30 WHY:
+    // A signed-out Codex opened its thread and failed only on the first message ("unauthorized"). `account/read` says so at start (`account: null`, `requiresOpenaiAuth: true`), so the chat shows its sign-in card before anything is sent and the message waits for the sign-in (session_chat_agent_sign_in.rs). Only the first start asks: a restart mid-chat keeps today's path. A Codex that can't answer `account/read` starts as before.
+    if my_gen == 1 && codex_signed_out(&transport) {
+        process_gen.fetch_add(1, Ordering::AcqRel);
+        *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+        stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+        return Err(CODEX_SIGNED_OUT_MESSAGE.to_string());
+    }
 
     let need_models = state
         .lock()

@@ -314,7 +314,16 @@ pub(crate) async fn send(
     )
     .await
     {
-        Ok(result) => Ok(result),
+        Ok(result) => {
+            // The message a sign-in failure ate goes out once more after the chat's sign-in.
+            crate::session_chat_agent_sign_in::remember_sent(
+                &target.project_id,
+                &target.session_id,
+                text,
+                !image_paths.is_empty(),
+            );
+            Ok(result)
+        }
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
             message: "The Native host is reconnecting. Your message will be retried automatically."

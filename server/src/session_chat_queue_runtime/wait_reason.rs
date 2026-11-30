@@ -92,7 +92,9 @@ impl WaitReason {
             Self::ModelChange => "Waiting for the model change before it to apply.",
             Self::ModelChangeFailed => crate::session_chat_queue::MODEL_CHANGE_FAILED_WAIT_REASON,
             Self::AccountRecovery => "Waiting for the agent's account to be ready again.",
-            Self::MissingLogin => "Waiting for the agent's account to be signed in.",
+            // The mockup's words for a message held behind the chat's sign-in card
+            // (session_chat_agent_sign_in.rs).
+            Self::MissingLogin => "Sends once you're signed in.",
             Self::StartFailed => "Waiting: the agent couldn't start. Start it again to send this.",
             Self::Starting => "Waiting for the agent to start.",
             Self::Compacting => "Waiting for the agent to finish compacting the conversation.",

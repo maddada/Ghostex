@@ -2719,8 +2719,9 @@ coordinator hitting quota also sends one Grok Bot alert when Grok Bot is
 connected. Ghostex never switches Antigravity accounts on its own: at a limit the
 chat waits for the reset, or you switch model. To see Antigravity's limits, add
 Antigravity in Settings > Accounts (below). When Antigravity isn't
-signed in, its chat shows Finish signing in: sign in through Terminal view, then
-send your message. When Google stops a turn until you confirm your account, a
+signed in, its chat shows Sign in to Antigravity: Sign in opens Google's
+sign-in page in the browser on the computer, and your message goes out once
+you're signed in. When Google stops a turn until you confirm your account, a
 Native Antigravity chat shows **Verify your Google account**: press **Verify
 account** to open Google's page in your browser, finish there, then come back
 and press **I've verified, continue**, which sends "Continue" for you. Nothing
@@ -4316,6 +4317,18 @@ the error, and new sessions and automatic switches skip it until it signs in
 again or one of its sessions answers again. A Claude session on its own login
 (not a saved account) gets Reconnect as `/login` typed into Claude, whose
 sign-in steps then show in the chat.
+A chat whose agent (Claude Code, Codex, Cursor or Antigravity) isn't signed in
+on the computer's own login, not a saved account, says so with **Sign in**,
+which opens the agent's own sign-in page in the browser on the computer, also
+when you press it on your phone. The card then shows **Finish signing in**
+with **Cancel** (and the page's link on the computer, for when the browser
+didn't open). Once the agent is signed in, the chat restarts by itself and your
+held message goes out; a Native Claude Code or Codex message that failed
+because the agent was signed out is sent once more. If you cancel, the sign-in
+fails, or the browser stays open for 15 minutes, the card says **Sign-in didn't
+finish** with **Try again**. A Terminal-based chat showing Codex's or
+Antigravity's own sign-in menu gets **Sign in** too, which picks the browser
+sign-in in that menu.
 Reconnecting a Codex account works while that account's sessions keep running.
 When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and

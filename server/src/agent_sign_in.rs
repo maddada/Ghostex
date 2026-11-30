@@ -101,6 +101,8 @@ struct SignIn {
     url: Option<String>,
     /// Set once the login command exited: whether it said it succeeded.
     finished: Option<bool>,
+    /// The login was stopped because the browser sign-in stayed open past [`SIGN_IN_LIMIT`].
+    timed_out: bool,
 }
 
 static SIGN_INS: LazyLock<Mutex<HashMap<String, SignIn>>> = LazyLock::new(Default::default);
@@ -365,8 +367,16 @@ fn reading(home: &Path, agent_id: &str, now: bool) -> Reading {
 /// started here is running, `signingIn` with the page it opened, and `needsUpdate` with the update
 /// instruction when the CLI is too old for Ghostex (`update_needed`). `now` reads the CLI even
 /// when the last read is recent (Check again).
+///
+/// This is setup's answer: with a Claude or Codex account saved in Settings > Accounts it says
+/// signed in without reading the CLI (`has_saved_account`). A chat on the computer's own login
+/// asks [`chat_progress`], which always reads the CLI.
 fn status(state: &AppState, home: &Path, agent_id: &str, now: bool) -> Value {
-    let saved_account = has_saved_account(state, agent_id);
+    status_reading(home, agent_id, now, has_saved_account(state, agent_id))
+}
+
+/// [`status`], with `saved_account` saying whether to answer signed in without reading the CLI.
+fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -> Value {
     let Reading {
         signed_in,
         needs_update,
@@ -390,6 +400,7 @@ fn status(state: &AppState, home: &Path, agent_id: &str, now: bool) -> Value {
                     let _ = killer.kill();
                 }
                 sign_in.finished = Some(false);
+                sign_in.timed_out = true;
             }
         }
         sign_ins
@@ -411,15 +422,18 @@ fn status(state: &AppState, home: &Path, agent_id: &str, now: bool) -> Value {
             "needsUpdate": needs_update,
         });
     }
-    let failed = {
+    let (failed, timed_out) = {
         let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
         // A finished sign-in is reported once, then forgotten.
-        match sign_ins.get(agent_id).and_then(|sign_in| sign_in.finished) {
-            Some(_) => {
+        match sign_ins
+            .get(agent_id)
+            .and_then(|sign_in| sign_in.finished.map(|_| sign_in.timed_out))
+        {
+            Some(timed_out) => {
                 sign_ins.remove(agent_id);
-                signed_in != Some(true)
+                (signed_in != Some(true), timed_out)
             }
-            None => false,
+            None => (false, false),
         }
     };
     json!({
@@ -428,8 +442,61 @@ fn status(state: &AppState, home: &Path, agent_id: &str, now: bool) -> Value {
         "signingIn": running.is_some() && signed_in != Some(true),
         "signInUrl": running.flatten(),
         "signInFailed": failed,
+        "signInTimedOut": failed && timed_out,
         "needsUpdate": needs_update,
     })
+}
+
+/// Where the agent's own sign-in stands, for a chat's sign-in card (session_chat_agent_sign_in.rs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ChatSignIn {
+    /// The CLI says it is signed in.
+    SignedIn,
+    /// The login runs; the page it printed, when it printed one.
+    Running { url: Option<String> },
+    /// The login ended still signed out: stopped at the time limit, or it failed or was closed.
+    Ended { timed_out: bool },
+    /// No login runs and the CLI is not signed in (or can't tell).
+    Idle,
+}
+
+/// Starts the agent's own browser sign-in for a chat. An agy too old for Ghostex is not signed in
+/// to: the error is the update instruction.
+pub(crate) fn chat_start(home: &Path, agent_id: &str) -> Result<(), String> {
+    if let Some(message) = reading(home, agent_id, false).needs_update {
+        return Err(message);
+    }
+    start(home, agent_id).map_err(|error| error.message)
+}
+
+/// Stops the agent's sign-in started here, if one runs.
+pub(crate) fn chat_stop(agent_id: &str) {
+    stop(agent_id);
+}
+
+/// The agent's sign-in as a chat waits on it. Reads the CLI on the computer's own login, never the
+/// saved-account shortcut setup uses; agy's read is reused as [`reading`] says.
+pub(crate) fn chat_progress(home: &Path, agent_id: &str) -> ChatSignIn {
+    let status = status_reading(home, agent_id, false, false);
+    if status["signedIn"] == true {
+        ChatSignIn::SignedIn
+    } else if status["signingIn"] == true {
+        ChatSignIn::Running {
+            url: status["signInUrl"].as_str().map(str::to_string),
+        }
+    } else if status["signInFailed"] == true {
+        ChatSignIn::Ended {
+            timed_out: status["signInTimedOut"] == true,
+        }
+    } else {
+        ChatSignIn::Idle
+    }
+}
+
+/// Whether the agent's CLI says it is signed in now, without starting anything; `None` when it
+/// can't tell. agy's read is reused as [`reading`] says.
+pub(crate) fn chat_signed_in(home: &Path, agent_id: &str) -> Option<bool> {
+    reading(home, agent_id, false).signed_in
 }
 
 /// WHY: a computer with a Claude or Codex account saved in Settings > Accounts starts sessions on
@@ -604,6 +671,7 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
             killer: Some(child.clone_killer()),
             url: None,
             finished: None,
+            timed_out: false,
         },
     );
     let id = agent_id.to_string();
@@ -665,6 +733,14 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
                 return;
             }
             if started.elapsed() > SIGN_IN_LIMIT {
+                if let Some(sign_in) = SIGN_INS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&watched_id)
+                    .filter(|sign_in| sign_in.id == sign_in_id)
+                {
+                    sign_in.timed_out = true;
+                }
                 let _ = watched_killer.kill();
                 return;
             }

@@ -818,6 +818,25 @@ async fn answer_session_chat_prompt(
                 },
             );
         }
+        // CDXC:Security 2026-11-30 WHY:
+        // Sign in on a chat's sign-in card opens the agent's sign-in in the computer's browser, and its finish sends the user's failed message again (session_chat_agent_sign_in.rs). A session's token could press it on its own chat; only one of the person's own devices presses Sign in or Cancel.
+        if matches!(
+            params.get("actionId").and_then(Value::as_str),
+            Some(
+                crate::session_chat_agent_sign_in::ACTION_SIGN_IN
+                    | crate::session_chat_agent_sign_in::ACTION_CANCEL
+            )
+        ) && !caller.is_some_and(crate::security::Principal::is_user_device)
+        {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "forbidden",
+                    message: "Only you can press this, on one of your own devices.".to_string(),
+                },
+            );
+        }
         return match crate::session_chat_agent_restart::restart(state, &params).await {
             Ok(()) => routed_json(
                 Some(endpoint_path),
