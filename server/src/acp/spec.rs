@@ -151,6 +151,32 @@ const OMP_SPEC: AcpAgentSpec = AcpAgentSpec {
     supports_mid_turn_prompt: true,
 };
 
+const KIRO_SPEC: AcpAgentSpec = AcpAgentSpec {
+    family: "kiro",
+    display_name: "Kiro CLI",
+    // Kiro's V3 engine over ACP (its default engine speaks a v2 server); `--auth-method=cli`
+    // keeps the access tokens inside Kiro. Model, effort, agent and autopilot are session config
+    // options (`family_options.rs`).
+    acp_argv: &["kiro-cli", "acp", "--agent-engine=v3", "--auth-method=cli"],
+    default_cli_bin: "kiro-cli",
+    cli_resume_flag: "--resume-id",
+    cli_accept_all_flag: Some("--trust-all-tools"),
+    // Kiro joins a follow-up to the running turn after its current step.
+    supports_mid_turn_prompt: true,
+};
+
+const FX_SPEC: AcpAgentSpec = AcpAgentSpec {
+    family: "fx",
+    display_name: "fx",
+    // fx 0.0.13+ ACP server over stdio.
+    acp_argv: &["fx", "acp"],
+    default_cli_bin: "fx",
+    cli_resume_flag: "",
+    cli_accept_all_flag: None,
+    // A second `session/prompt` stops fx's running turn, so follow-ups wait for it to end.
+    supports_mid_turn_prompt: false,
+};
+
 const MUSE_SPEC: AcpAgentSpec = AcpAgentSpec {
     family: "muse",
     display_name: "Muse Code",
@@ -167,6 +193,8 @@ const MUSE_SPEC: AcpAgentSpec = AcpAgentSpec {
 
 pub fn spec_for_family(family: &str) -> Option<&'static AcpAgentSpec> {
     match family.trim().to_ascii_lowercase().as_str() {
+        "kiro" | "kiro-cli" => Some(&KIRO_SPEC),
+        "fx" => Some(&FX_SPEC),
         "antigravity" | "antigravity-cli" | "agy" => Some(&ANTIGRAVITY_SPEC),
         "claude" | "claude-code" => Some(&CLAUDE_SPEC),
         "codex" | "codex-cli" => Some(&CODEX_SPEC),
@@ -177,7 +205,7 @@ pub fn spec_for_family(family: &str) -> Option<&'static AcpAgentSpec> {
         "pi" | "pi-agent" => Some(&PI_SPEC),
         "omp" | "oh-my-pi" => Some(&OMP_SPEC),
         "muse" | "muse-code" => Some(&MUSE_SPEC),
-        _ => None,
+        other => super::local_command::spec_for(other),
     }
 }
 
@@ -186,6 +214,9 @@ pub fn spec_for_family(family: &str) -> Option<&'static AcpAgentSpec> {
 pub fn transcript_path_for_session(family: &str, native_session_id: &str) -> Option<PathBuf> {
     if native_session_id.trim().is_empty() {
         return None;
+    }
+    if super::acp_mirror::uses_ghostex_mirror(family) {
+        return super::acp_mirror::mirror_path(native_session_id);
     }
     match family {
         "antigravity" => {
@@ -280,13 +311,16 @@ pub struct AcpAccountWrapper {
     pub slot: String,
 }
 
-/// Server-generated structured launch profile for `ghostex acp-host`. Non-CLI launches build the
-/// agent subprocess argv exclusively from these Ghostex-owned fields and Ghostex's own settings,
-/// NEVER forwarding flags or leading env vars from a user- or agent-supplied command string.
-/// Two things are read out of the owner's saved command, by name and nothing else: a bypass flag
-/// as the Full permissions choice (`owner_command_requests_full_access`), and Claude's
-/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs). Only the user's own devices
-/// can save a command with either (`approval::command_widens_agent_reach`).
+/// Server-generated structured launch profile for `ghostex acp-host`. Native launches of the
+/// built-in agents build the agent subprocess argv from these Ghostex-owned fields and Ghostex's
+/// own settings, not from flags or leading env vars in a user- or agent-supplied command string.
+/// Three things are read out of the owner's saved command, by name and nothing else: a bypass
+/// flag as the Full permissions choice (`owner_command_requests_full_access`), Claude's
+/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs) and Kiro's `--agent`
+/// (`kiro_agent`). A saved local ACP agent (`acp-<id>`) is the exception: its whole command,
+/// variables included, is the agent, run from the ACP store (acp/local_command.rs). Only the
+/// user's own devices can save any of these (`approval::command_widens_agent_reach`,
+/// server/src/server/security_gates/acp_agent_commands.rs).
 #[derive(Clone, Debug, Default)]
 pub struct AcpLaunchProfile {
     pub account_wrapper: Option<AcpAccountWrapper>,
@@ -302,6 +336,8 @@ pub struct AcpLaunchProfile {
     /// The chat turned Chrome off (`--no-chrome`), whatever its account's default (claude_chrome.rs).
     pub claude_chrome_off: bool,
     pub hermes_profile: Option<String>,
+    /// The Kiro agent a Native Kiro session runs (`--agent <name>` in the owner's Kiro command).
+    pub kiro_agent: Option<String>,
     /// The folders `--add-dir` names in the owner's Claude command, as typed (claude_add_dirs.rs).
     pub claude_add_dirs: Vec<String>,
 }
@@ -476,6 +512,15 @@ fn build_acp_host_launch_command_for_platform(
     {
         parts.push("--hermes-profile".to_string());
         parts.push(quote_acp_launch_arg(hermes_profile, windows));
+    }
+    if let Some(agent) = profile
+        .kiro_agent
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| family == "kiro" && super::family_options::is_valid_kiro_agent_name(a))
+    {
+        parts.push("--kiro-agent".to_string());
+        parts.push(quote_acp_launch_arg(agent, windows));
     }
     if family == "claude" {
         for folder in &profile.claude_add_dirs {
@@ -823,6 +868,8 @@ pub(crate) fn extract_safe_model_and_effort_from_command(
             | "cursor"
             | "pi"
             | "omp"
+            | "kiro"
+            | "fx"
             | "muse"
     ) {
         return (None, None);
@@ -904,6 +951,8 @@ pub(crate) fn ignored_owner_command_tokens(
         "cursor" => "cursor-agent",
         "pi" => "pi",
         "omp" => "omp",
+        "kiro" => "kiro-cli",
+        "fx" => "fx",
         "muse" => "muse",
         _ => return Vec::new(),
     };
@@ -931,8 +980,19 @@ pub(crate) fn ignored_owner_command_tokens(
         ignored.push(cmd_tok.to_string());
     }
     let mut i = rest_start;
+    // Terminal Kiro's saved command is `kiro-cli chat --agent <name>`; Native honors the agent.
+    if family == "kiro" && base_tokens.get(i).map(String::as_str) == Some("chat") {
+        i += 1;
+    }
     while i < base_tokens.len() {
         let tok = base_tokens[i].as_str();
+        if family == "kiro" && (tok == "--agent" || tok.starts_with("--agent=")) {
+            if tok == "--agent" {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
         if let Some(v) = tok
             .strip_prefix("--model=")
             .or_else(|| tok.strip_prefix("-m="))
@@ -1034,6 +1094,10 @@ pub(crate) fn full_access_flag_width(family: &str, tok: &str, next: Option<&str>
             "--yolo" | "--force" | "-f" => 1,
             _ => 0,
         },
+        "kiro" => match tok {
+            "--trust-all-tools" => 1,
+            _ => 0,
+        },
         _ => 0,
     }
 }
@@ -1093,16 +1157,22 @@ pub(crate) fn resolve_hub_profile_dir(family: &str, hub_id: &str) -> Option<Path
 /// SEE-ALSO: server/src/agent_hooks/nested_agent.rs `is_headless_claude_entrypoint` (a Native Claude's hooks, and a `claude -p` its tools start, inherit this name and stay headless).
 pub(crate) const GHOSTEX_CLAUDE_ENTRYPOINT: &str = "ghostex";
 
-/// Build `(envs, program, args)` to launch the agent's stdio ACP/SDK subprocess strictly from
-/// Ghostex's static per-agent spec and server-generated `AcpLaunchProfile`.
+/// Build `(envs, program, args)` to launch the agent's stdio ACP/SDK subprocess from Ghostex's
+/// static per-agent spec and server-generated `AcpLaunchProfile`.
 ///
-/// NEVER forwards arbitrary flags, leading environment assignments, custom binary paths, or account
-/// wrappers parsed from a user- or agent-supplied command string (`cli_command`).
+/// For the built-in agents it does not forward arbitrary flags, leading environment assignments,
+/// custom binary paths, or account wrappers parsed from a user- or agent-supplied command string
+/// (`cli_command`); the profile carries the few values read from the owner's saved command by
+/// name. A saved local ACP agent runs its stored command as it is (`local_command::argv_for`),
+/// which only the user's own devices can save.
 pub fn build_acp_server_argv(
     spec: &AcpAgentSpec,
     _cli_command: Option<&str>,
     profile: &AcpLaunchProfile,
 ) -> Option<(Vec<(String, String)>, String, Vec<String>)> {
+    if super::local_command::is_local_family(spec.family) {
+        return super::local_command::argv_for(spec.family);
+    }
     let (default_prog, acp_args) = spec.acp_argv.split_first()?;
 
     let wrapper = profile
@@ -1427,6 +1497,18 @@ pub fn build_cli_switch_argv_with_options(
     }
 
     let mut inner_args: Vec<String> = Vec::new();
+    if spec.family == "kiro" {
+        // Terminal Kiro runs `kiro-cli chat` with Ghostex's hooks agent (or the session's own).
+        inner_args.push("chat".to_string());
+        inner_args.push("--agent".to_string());
+        inner_args.push(
+            profile
+                .kiro_agent
+                .clone()
+                .filter(|a| super::family_options::is_valid_kiro_agent_name(a))
+                .unwrap_or_else(|| "ghostex".to_string()),
+        );
+    }
     if spec.family == "hermes" {
         if let Some(hermes_profile) = profile
             .hermes_profile
@@ -1583,7 +1665,7 @@ pub fn build_cli_switch_argv_with_options(
                 inner_args.push(e.to_string());
             }
         }
-    } else if spec.family == "cursor" {
+    } else if spec.family == "cursor" || spec.family == "kiro" {
         if let Some(m) = model {
             inner_args.push("--model".to_string());
             inner_args.push(m.to_string());

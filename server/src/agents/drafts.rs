@@ -556,6 +556,9 @@ pub(crate) fn switch_draft_agent(
         crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY,
         // A draft that leaves a CLIProxyAPI hub no longer waits on that hub at a limit.
         crate::accounts::hub::launch::RUNTIME_KEY,
+        // The old agent's model: kept, a Claude draft switched to fx without a model started fx
+        // with `--model sonnet`. A model picked for the new agent rides `agentModel` below.
+        crate::agent_model_pins::SESSION_PIN_KEY,
     ] {
         runtime_settings.remove(key);
     }

@@ -91,6 +91,7 @@ fn picking_a_codex_mode_queues_it_for_gxserver() {
             mode: None,
             fast_mode: None,
             permissions: Some("full-access".to_string()),
+            agent: None,
         })
     );
 }

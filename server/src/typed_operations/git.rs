@@ -180,7 +180,7 @@ pub(crate) fn build_git_command(
             "git",
             vec![
                 "switch".to_string(),
-                normalize_git_branch_name(params.get("branch"), "branch")?,
+                normalize_git_branch_name(params.get("branch"), "branch", false)?,
             ],
             cwd,
         ),
@@ -193,7 +193,7 @@ pub(crate) fn build_git_command(
             vec![
                 "switch".to_string(),
                 "--track".to_string(),
-                normalize_git_branch_name(params.get("branch"), "branch")?,
+                normalize_git_branch_name(params.get("branch"), "branch", false)?,
             ],
             cwd,
         ),
@@ -202,7 +202,7 @@ pub(crate) fn build_git_command(
             vec![
                 "switch".to_string(),
                 "-c".to_string(),
-                normalize_git_branch_name(params.get("branch"), "branch")?,
+                normalize_git_branch_name(params.get("branch"), "branch", true)?,
             ],
             cwd,
         ),

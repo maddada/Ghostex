@@ -218,6 +218,32 @@ pub(super) async fn working_now(
     .flatten()
 }
 
+/// git's own reason for a refused switch, without its `hint:` lines: they tell a terminal user
+/// which option or setting to try ("See 'git help check-ref-format'", "Disable this message
+/// with ..."), which is no use on a card (review of PR #943).
+pub(super) fn git_refusal(result: &Value, fallback: &str) -> String {
+    let reason = operation_failure_message(result, fallback);
+    let kept: Vec<&str> = reason
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("hint:"))
+        .collect();
+    let kept = kept.join("\n").trim().to_string();
+    if kept.is_empty() {
+        fallback.to_string()
+    } else {
+        kept
+    }
+}
+
+/// BLOCKING. Whether `reference` (`refs/heads/x`, `refs/remotes/origin/x`) exists in `folder`.
+fn ref_exists(folder: &str, reference: &str) -> bool {
+    crate::worktree_sessions::worktree_git_succeeds(
+        folder,
+        &["show-ref", "--verify", "--quiet", reference],
+        crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
+    )
+}
+
 /// Runs the switch and says how it went: `{state: "done", branch}` only when the folder's HEAD
 /// is on the asked branch afterwards, else `{state: "failed", branch, message}` with git's reason.
 pub(super) async fn run_switch(
@@ -226,21 +252,51 @@ pub(super) async fn run_switch(
     switch: &FolderSwitch,
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let local = switch.local_name();
+    let failed =
+        |message: String| json!({ "state": "failed", "branch": switch.name, "message": message });
     // A remote row whose local branch does not exist yet is switched to by its full name
     // (`git switch --track origin/docs`), so a branch two remotes have can be picked. When the
-    // local branch is there after all (the list was a moment old), the pick lands on it.
-    let track = switch.remote && !switch.create && {
-        let (path, name) = (folder.to_string(), format!("refs/heads/{local}"));
-        !tokio::task::spawn_blocking(move || {
-            crate::worktree_sessions::worktree_git_succeeds(
-                &path,
-                &["show-ref", "--verify", "--quiet", &name],
-                crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
-            )
+    // local branch is there after all (the list was a moment old), the pick lands on it. A remote
+    // row must name a branch of a remote: `--track` on a local branch's name would make a new
+    // branch tracking that local one (review of PR #943).
+    let track = if switch.remote && !switch.create {
+        let (path, remote, name) = (
+            folder.to_string(),
+            format!("refs/remotes/{}", switch.name),
+            format!("refs/heads/{local}"),
+        );
+        let (on_remote, has_local) = tokio::task::spawn_blocking(move || {
+            (ref_exists(&path, &remote), ref_exists(&path, &name))
         })
         .await
-        .unwrap_or(false)
+        .unwrap_or((false, false));
+        if !on_remote {
+            return Ok(failed(format!(
+                "{} is not a branch on a remote of this folder.",
+                switch.name
+            )));
+        }
+        !has_local
+    } else {
+        false
     };
+    // A new branch must not read like one that is there (CDXC:Git 2026-11-30 WHY on
+    // `typed_operations::branch_name_skeleton`). "Too close", not "reads the same": the compare
+    // form also joins names that look a little different (`v3` and `v³`).
+    if switch.create {
+        let (path, name) = (folder.to_string(), local.clone());
+        let twin = tokio::task::spawn_blocking(move || {
+            super::session_branch::look_alike_branch(&path, &name)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(twin) = twin {
+            return Ok(failed(format!(
+                "The branch {twin} is too close to that name. Pick another name."
+            )));
+        }
+    }
     let (action, branch) = if switch.create {
         ("switchNewBranch", local.clone())
     } else if track {
@@ -251,13 +307,8 @@ pub(super) async fn run_switch(
     let mut params = Map::new();
     params.insert("branch".to_string(), json!(branch));
     let result = run_project_git_action(projects, action, folder, params).await?;
-    let failed =
-        |message: String| json!({ "state": "failed", "branch": switch.name, "message": message });
     if exit_code(&result) != 0 {
-        return Ok(failed(operation_failure_message(
-            &result,
-            "Could not switch the branch.",
-        )));
+        return Ok(failed(git_refusal(&result, "Could not switch the branch.")));
     }
     let path = folder.to_string();
     let on = tokio::task::spawn_blocking(move || crate::session_branch_change::head_branch(&path))
@@ -286,9 +337,21 @@ impl FolderSwitch {
             .get("name")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|name| crate::typed_operations::is_git_branch_name(name))
-            .ok_or_else(|| DomainStateError::bad_request("That is not a branch name Git accepts."))?
-            .to_string();
+            .unwrap_or_default();
+        // Each kind of name Ghostex does not take has its own sentence for the card.
+        if let Some(problem) =
+            crate::typed_operations::git_branch_name_problem(name, flag("create"))
+        {
+            return Err(DomainStateError::bad_request(problem));
+        }
+        // A new branch whose name mixes look-alike letters of two alphabets reads like another
+        // name (`typed_operations::mixes_look_alike_letters`).
+        if flag("create") && crate::typed_operations::mixes_look_alike_letters(name) {
+            return Err(DomainStateError::bad_request(
+                "This name mixes letters of two alphabets that look the same. Pick another name.",
+            ));
+        }
+        let name = name.to_string();
         Ok(Self {
             name,
             remote: flag("remote"),
@@ -402,17 +465,35 @@ pub(crate) async fn switch_session_folder_back(
     context_params.insert("projectId".to_string(), json!(project_id));
     let context = resolve_project_worktree_operation_context(state, &context_params)
         .map_err(|_| refused("Could not find this chat's project.".to_string()))?;
+    // Said here, with what to do: a card that only said "Could not switch the branch." left the
+    // user with nothing (review of PR #943).
+    if let Some(problem) = crate::typed_operations::git_branch_name_problem(branch, false) {
+        return Err(refused(problem.to_string()));
+    }
     let mut params = Map::new();
     params.insert("branch".to_string(), json!(branch));
     let result = run_project_git_action(&context.projects, "switchBranch", folder, params)
         .await
-        .map_err(|_| refused("Could not switch the branch.".to_string()))?;
+        .map_err(|error| {
+            // The refusal's own first line, which names no path.
+            let message = match error {
+                ProjectWorktreeOperationError::Domain(error) => error.message,
+                ProjectWorktreeOperationError::Typed(error) => error.message,
+                ProjectWorktreeOperationError::ProjectPath(_) => String::new(),
+            };
+            let line = message.lines().next().unwrap_or_default().trim();
+            refused(if line.is_empty() {
+                "Ghostex could not run the switch in this chat's folder.".to_string()
+            } else {
+                line.to_string()
+            })
+        })?;
     if exit_code(&result) == 0 {
         Ok(())
     } else {
-        Err(refused(operation_failure_message(
+        Err(refused(git_refusal(
             &result,
-            "Could not switch the branch.",
+            "Git could not switch back, and gave no reason.",
         )))
     }
 }

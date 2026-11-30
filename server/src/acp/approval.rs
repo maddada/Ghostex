@@ -330,9 +330,10 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
 }
 
 /// True when an agent command carries anything that widens what its CLI does without asking:
-/// an accept-all flag (`command_has_accept_all_flag`), or `--add-dir`, `--allowedTools`,
-/// `--settings`, `--mcp-config`, a `--permission-mode` other than default or plan, a variable
-/// set in front of the command, or anything else `agent_command_widens_reach` refuses.
+/// an accept-all flag (`command_has_accept_all_flag`, Kiro's `--trust-all-tools` included), or
+/// `--add-dir`, `--allowedTools`, `--settings`, `--mcp-config`, Kiro's `--trust-tools`, an
+/// `--agent` other than Ghostex's own, a `--permission-mode` other than default or plan, a
+/// variable set in front of the command, or anything else `agent_command_widens_reach` refuses.
 ///
 /// CDXC:NativeApprovals 2026-11-30 WHY:
 /// The security review of PR #880 found the save gates refused only accept-all flags, so an agent's own session token could save `claude --add-dir /` (which a Native chat now honors, acp/claude_add_dirs.rs, and which turns off its cards for reads outside the project), and the other flags that pre-approve tools or load other settings (`--allowedTools`, `--settings <file or JSON>`, `--permission-mode acceptEdits`, `--mcp-config`, `ANTHROPIC_BASE_URL=… claude`), which a Terminal-based chat types as written. The gates that decide who may save an agent's command or pass one to a new session ask this instead; only the user's own devices pass. `command_has_accept_all_flag` keeps its meaning, because it also says how a stored session ran.

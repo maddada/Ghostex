@@ -317,6 +317,7 @@ pub(super) fn classify_watchdog_record(
         | SessionChatTranscriptAgent::Pi
         | SessionChatTranscriptAgent::Zcode
         | SessionChatTranscriptAgent::Freebuff
+        | SessionChatTranscriptAgent::Acp
         | SessionChatTranscriptAgent::Dsh => None,
     }
 }

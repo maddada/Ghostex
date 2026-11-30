@@ -287,14 +287,15 @@ pub fn settle(state: &mut ChatState) {
 }
 
 /// git's own reason as a sentence or two: its lines joined, without the `error:` and `fatal:`
-/// marks and the closing "Aborting".
+/// marks, the closing "Aborting" and its `hint:` lines, which tell a terminal user which option or
+/// setting to try.
 fn git_reason(message: &str) -> String {
     message
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && *line != "Aborting")
+        .filter(|line| !line.is_empty() && *line != "Aborting" && !line.starts_with("hint:"))
         .map(|line| {
-            ["error: ", "fatal: ", "hint: "]
+            ["error: ", "fatal: "]
                 .iter()
                 .find_map(|mark| line.strip_prefix(mark))
                 .unwrap_or(line)

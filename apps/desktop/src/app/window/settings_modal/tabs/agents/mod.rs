@@ -412,7 +412,21 @@ impl AgentsTab {
                 self.expanded = vec!["grok".into()]
             }
             "agents-editor-new" => self.open_editor(None, window, cx),
+            "agents-editor-acp" | "agents-editor-acp-checked" => {
+                let form = serde_json::json!({
+                    "icon": "acp", "name": "My agent", "command": "my-agent acp",
+                });
+                self.restore_editor(&form, window, cx);
+                if state == "agents-editor-acp-checked" {
+                    self.check_acp_command(cx);
+                }
+            }
             "agents-editor-edit" => self.expanded = vec!["codex".into()],
+            "agents-acp-works-like" => {
+                self.expanded = vec!["custom-my-agent".into()];
+                self.pending_open_dropdown = Some("agent-works-like-custom-my-agent".to_string());
+            }
+            "agents-acp-turned-plain" => self.expanded = vec!["custom-my-agent".into()],
             "agents-skip-confirm" => self.confirming_bypass = true,
             "agents-prompt-dropdown" => {
                 self.pending_open_dropdown = Some("defaultPromptAgent".to_string())

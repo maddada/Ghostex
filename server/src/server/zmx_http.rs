@@ -737,7 +737,11 @@ pub(crate) async fn handle_renderer_command_http(
             .map(|patch| crate::settings_agent_writable::refused_keys_for_caller(patch, is_user))
             .unwrap_or_default();
         if !refused.is_empty() {
-            let message = crate::settings_agent_writable::refusal_message(&refused);
+            let sent = payload
+                .get("patch")
+                .and_then(Value::as_object)
+                .map_or(0, Map::len);
+            let message = crate::settings_agent_writable::refusal_message(&refused, sent);
             crate::audit::record(
                 crate::audit::Action::new(
                     "settings.ownerOnly",

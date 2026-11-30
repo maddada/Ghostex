@@ -481,7 +481,8 @@ pub fn catalog() -> Catalog {
     }
 }
 
-const INTERNAL_STATE_SECTION: &str = "internalState";
+/// The section of the catalog's app-state rows: saved with the settings, not settings a user changes.
+pub const INTERNAL_STATE_SECTION: &str = "internalState";
 
 /// Keep every row of a tab, group, and section together in first-seen
 /// order, so supplemental rows land beside the page they belong to.

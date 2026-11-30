@@ -667,27 +667,122 @@ const MAX_GIT_BRANCH_NAME_BYTES: usize = 200;
 /// CDXC:Git 2026-11-30 WHY:
 /// The stricter `is_allowed_git_ref` (ASCII letters, digits and `._/-`) hid such branches from the chat's branch list and refused them when typed (review of PR #934). It stays as it is for every other Git action.
 pub(crate) fn is_git_branch_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_GIT_BRANCH_NAME_BYTES
-        && name != "@"
-        && name != "HEAD"
-        && !name.starts_with('-')
-        && !name.starts_with('/')
-        && !name.starts_with("refs/")
+    git_branch_name_problem(name, false).is_none()
+}
+
+/// Why `name` is not taken as a branch name, in a sentence a card can show, or `None` when it is.
+/// `creating`: the name was typed for a new branch.
+///
+/// Each kind of refusal has its own sentence: "it has a character it does not take" also
+/// answered `-f`, `HEAD` and a name with a space, which have no such character (review of PR #946).
+pub(crate) fn git_branch_name_problem(name: &str, creating: bool) -> Option<&'static str> {
+    if name.is_empty() {
+        return Some("A branch needs a name.");
+    }
+    if name.len() > MAX_GIT_BRANCH_NAME_BYTES {
+        return Some("That branch name is too long. Pick a shorter one.");
+    }
+    if name.starts_with('-') {
+        return Some("A branch name can't start with a dash. Pick another name.");
+    }
+    if name == "@" || name == "HEAD" || name.starts_with("refs/") {
+        return Some("That name is one Git keeps for itself. Pick another name.");
+    }
+    if name.chars().any(char::is_whitespace) {
+        return Some("A branch name can't have a space or a line break. Pick another name.");
+    }
+    if has_stray_invisible_char(name) {
+        // A name typed for a new branch is no branch yet, so there is nothing to switch to in a
+        // terminal: Create is told to pick another name.
+        return Some(if creating {
+            "This name has a character that draws nothing, so Ghostex does not take it. Pick another name."
+        } else {
+            "This name has a character that draws nothing, so Ghostex does not take it. Switch to that branch in a terminal instead."
+        });
+    }
+    let git_takes_it = !name.starts_with('/')
         && !name.ends_with('/')
         && !name.ends_with('.')
         && !name.contains("..")
         && !name.contains("//")
         && !name.contains("@{")
-        && !name.chars().any(|ch| {
-            ch.is_control()
-                || ch.is_whitespace()
-                || is_invisible_char(ch)
-                || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
-        })
+        && !name
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
         && name
             .split('/')
-            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"));
+    if git_takes_it {
+        None
+    } else {
+        Some("Git does not take that as a branch name. Pick another name.")
+    }
+}
+
+/// `name` without the three characters that may sit inside an emoji and draw nothing on their own
+/// (the two variation selectors and the zero-width joiner): what two names are compared by to
+/// tell whether they read the same.
+///
+/// CDXC:Git 2026-11-30 WHY:
+/// Review of PR #946, finding 2 (the coordinator chose to close it): after a symbol or an emoji a selector or a joiner may draw nothing, so a name with a fire emoji and the same name with U+FE0F after it, or an arrow with one, read alike. Names are compared in this form. Create is refused when it equals another branch's, and of two branches that read alike only one is listed, the one without the extra characters (`keep_one_of_look_alikes` in server/worktree_ops/session_branch.rs).
+pub(crate) fn branch_name_skeleton(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization as _;
+    // One spelling for an accented letter too: `é` as one character and as `e` plus a combining
+    // accent draw the same, so both spellings of `café` are one name here (review of PR #946).
+    // The compatibility forms of a letter fold into it as well (NFKC): the small Roman numeral
+    // `ⅿ`, the mathematical and fullwidth letters and the `ﬁ` ligature count as the plain
+    // letters, so `ⅿain` is `main` here (review of PR #948).
+    name.chars()
+        .filter(|ch| !matches!(ch, '\u{FE0E}' | '\u{FE0F}' | '\u{200D}'))
+        .nfkc()
+        .collect()
+}
+
+/// Whether a part of `name` (between slashes and dashes) reads as a Latin word but has a Cyrillic
+/// or Greek letter that draws like a Latin one in it: `main` with a Cyrillic `а`, `docs` with a
+/// Greek `ο`, `e2e` with two Cyrillic `е`.
+///
+/// CDXC:Git 2026-11-30 WHY:
+/// Review of PR #946, round 2, and of PR #948 (the coordinator chose: "hide, and refuse in Create, a name whose part mixes Latin letters with Cyrillic or Greek look-alike letters, same treatment as the selector/joiner twins", then "judge mixed alphabets per name part (between slashes and dashes), not per run of letters, so `е2е-tests`, `і18n`, `k8ѕ`, `m_а_in` are caught; `add-русский-locale` still passes"): such a name reads exactly like another one and no compare form catches it. It is left out of the branch lists and refused in Create; a branch that already has such a name can still be switched to by name and by Switch back. A part is one of these when it has a look-alike letter, every letter in it is Latin or a look-alike (so the whole part reads as Latin), and it has a Latin letter or a digit beside them. So a part with a real Cyrillic or Greek word in it passes (`русский` has letters Latin has no twin for), and so does a word written wholly in one of those alphabets with no digit. Plain-ASCII look-alikes (`rnain`) and ones that depend on the font (a Latin alpha, a dotless i, Armenian letters) are not judged: the coordinator chose to stop there.
+pub(crate) fn mixes_look_alike_letters(name: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization as _;
+    fn reads_as_latin(name: &str) -> bool {
+        name.split(['/', '-']).any(|part| {
+            let letters = || part.chars().filter(|ch| ch.is_alphabetic());
+            letters().any(is_latin_look_alike)
+                && letters().all(|ch| is_latin_letter(ch) || is_latin_look_alike(ch))
+                && part
+                    .chars()
+                    .any(|ch| is_latin_letter(ch) || ch.is_ascii_digit())
+        })
+    }
+    // Judged on the folded name too (NFKC, as the compare form is): the small Roman numeral `ⅿ`
+    // and the `ﬁ` ligature are neither Latin letters nor look-alikes as typed, so `ⅿаіn` and
+    // `ﬁх/login` passed until they were folded to `m` and `fi` first (review of PR #948). The
+    // name as typed is judged as well, because folding turns the lunate sigma `ϲ` into a final
+    // sigma, which draws like no Latin letter.
+    let folded: String = name.nfkc().collect();
+    reads_as_latin(name) || reads_as_latin(&folded)
+}
+
+fn is_latin_letter(ch: char) -> bool {
+    ch.is_ascii_alphabetic()
+        || (matches!(ch, '\u{00C0}'..='\u{024F}') && !matches!(ch, '\u{00D7}' | '\u{00F7}'))
+}
+
+/// A Cyrillic or Greek letter that draws like a Latin one in the usual fonts.
+fn is_latin_look_alike(ch: char) -> bool {
+    matches!(
+        ch,
+        // Cyrillic: а в е к м н о р с т у х and their capitals where those match, plus the
+        // letters Latin took whole (ѕ і ј һ ԁ ԛ ԝ, the palochka) and the izhitsa (ѵ for v).
+        'а' | 'е' | 'о' | 'р' | 'с' | 'у' | 'х' | 'к' | 'ѕ' | 'і' | 'ј' | 'һ' | 'ԁ' | 'ԛ' | 'ԝ' | 'ӏ' | 'ѵ'
+            | 'А' | 'В' | 'Е' | 'К' | 'М' | 'Н' | 'О' | 'Р' | 'С' | 'Т' | 'У' | 'Х' | 'Ѕ' | 'І' | 'Ј' | 'Ӏ' | 'Ѵ'
+            // Greek: ο ν ι κ α ρ υ, the lunate sigma (ϲ for c) and the yot (ϳ for j), and the
+            // capitals that match Latin ones.
+            | 'ο' | 'ν' | 'ι' | 'κ' | 'α' | 'ρ' | 'υ' | 'ϲ' | 'ϳ'
+            | 'Α' | 'Β' | 'Ε' | 'Ζ' | 'Η' | 'Ι' | 'Κ' | 'Μ' | 'Ν' | 'Ο' | 'Ρ' | 'Τ' | 'Υ' | 'Χ' | 'Ϲ' | 'Ϳ'
+    )
 }
 
 /// A character that draws nothing or only steers how its neighbours draw: zero-width spaces and
@@ -696,6 +791,72 @@ pub(crate) fn is_git_branch_name(name: &str) -> bool {
 ///
 /// CDXC:Git 2026-11-30 WHY:
 /// Git takes these in a branch name, so Create with a zero-width space after `main` made a second branch that reads exactly `main` in every list (review of PR #934). A name carrying one is refused, and a branch that already has one is left out of the chat's branch list, where it could not be told from its twin. Accents written as a letter and a combining mark are not in here: they draw.
+///
+/// Two of them are part of how emoji are written, and there they are taken: the variation selector
+/// right after an emoji (`❤️`, `⚠️`, `🛠️` carry U+FE0F) and the zero-width joiner between two
+/// emoji (`👨‍💻`, `🏳️‍🌈`). After plain letters either one is still refused, which is where a
+/// twin name would hide it (review of PR #943: `fix/❤️-heart` and `dev/👨‍💻-coder` were hidden).
+fn has_stray_invisible_char(name: &str) -> bool {
+    let chars: Vec<char> = name.chars().collect();
+    let emoji_at = |index: Option<usize>| {
+        index
+            .and_then(|index| chars.get(index))
+            .is_some_and(|ch| is_emoji_char(*ch))
+    };
+    chars.iter().enumerate().any(|(index, ch)| {
+        if !is_invisible_char(*ch) {
+            return false;
+        }
+        let before = index.checked_sub(1);
+        match ch {
+            '\u{FE0E}' | '\u{FE0F}' => !emoji_at(before),
+            '\u{200D}' => {
+                // The emoji before the joiner may carry its own selector (`🏳️‍🌈`).
+                let selected = before.is_some_and(|before| {
+                    matches!(chars[before], '\u{FE0E}' | '\u{FE0F}')
+                        && emoji_at(before.checked_sub(1))
+                });
+                !((emoji_at(before) || selected) && emoji_at(Some(index + 1)))
+            }
+            _ => true,
+        }
+    })
+}
+
+/// A character of the blocks emoji come from: the symbol and pictograph blocks, the dingbats, the
+/// arrows and shapes that have an emoji form, and the few lone ones (`©`, `®`, `‼`, `™`). Wide on
+/// purpose: it only decides where a selector or a joiner may sit.
+fn is_emoji_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00A9}'
+            | '\u{00AE}'
+            | '\u{203C}'
+            | '\u{2049}'
+            | '\u{2122}'
+            | '\u{2139}'
+            | '\u{2190}'..='\u{21FF}'
+            | '\u{2300}'..='\u{23FF}'
+            | '\u{24C2}'
+            | '\u{25A0}'..='\u{27BF}'
+            | '\u{2900}'..='\u{297F}'
+            | '\u{2B00}'..='\u{2BFF}'
+            | '\u{3030}'
+            | '\u{303D}'
+            | '\u{3297}'
+            | '\u{3299}'
+            | '\u{1F000}'..='\u{1FAFF}'
+    )
+}
+
+/// Whether a branch belongs in a chat's branch list: a name [`is_git_branch_name`] takes that does
+/// not mix look-alike letters of two alphabets ([`mixes_look_alike_letters`]). The remote rows
+/// that can never be picked are left out where the list is read
+/// (`worktree::parse_git_branch_list_with`).
+pub(crate) fn is_listed_git_branch_name(name: &str) -> bool {
+    is_git_branch_name(name) && !mixes_look_alike_letters(name)
+}
+
 fn is_invisible_char(ch: char) -> bool {
     matches!(
         ch,
@@ -726,14 +887,13 @@ fn is_invisible_char(ch: char) -> bool {
 pub(crate) fn normalize_git_branch_name(
     input: Option<&Value>,
     field: &str,
+    creating: bool,
 ) -> Result<String, TypedOperationError> {
     let value = normalize_required_text(input, field)?;
-    if !is_git_branch_name(&value) {
-        return Err(TypedOperationError::bad_request(format!(
-            "{field} is not a branch name Git accepts."
-        )));
+    match git_branch_name_problem(&value, creating) {
+        Some(problem) => Err(TypedOperationError::bad_request(problem)),
+        None => Ok(value),
     }
-    Ok(value)
 }
 
 pub(crate) fn normalize_git_remote_name(

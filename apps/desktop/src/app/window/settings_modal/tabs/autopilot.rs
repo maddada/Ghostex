@@ -346,7 +346,12 @@ impl AutopilotTab {
     ///
     /// CDXC:Autopilot 2026-11-14 DECISION:
     /// User, on the Autopilot design page: layout C, a preset on top with one plain row per situation under it (Q3030), the level merged into those rows (Q3031), and Heal and decide's words fixed rather than its behaviour (Q3032): "Safe steps" says it approves reads, builds, tests, edits and local commits inside the project. SEE-ALSO: server/src/autopilot/config.rs (`Tier`), apps/mobile/app/src/screens/settings/AutopilotPage.tsx.
-    fn allowed_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
+    fn allowed_section(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let config = self.config();
         let mut rows = vec![padded_text(
             p,
@@ -414,6 +419,41 @@ impl AutopilotTab {
                 },
                 cx,
             ));
+        }
+        // CDXC:Autopilot 2026-11-30 in server/src/autopilot/config.rs (`flagged_removals`, Q248).
+        // Only All but limits hands these to the supervisor, so the row shows only there. An older
+        // gxserver sends no `flaggedRemovals`, so the row stays hidden there.
+        if permission == "all" {
+            if let Some(flagged) = config["flaggedRemovals"].as_str() {
+                let flagged = flagged.to_string();
+                rows.push(select_field(
+                    self,
+                    p,
+                    "autopilotFlaggedRemovals",
+                    RowSpec::new("Removals Claude flags as dangerous")
+                        .description(if flagged == "askSupervisor" {
+                            "After a minute without your answer, the supervisor checks the whole command first: it approves it, or declines it and tells the agent to do it another way. If the supervisor can't answer, the card waits for you."
+                        } else {
+                            "Commands like rm -rf . that Claude's own safety check stops always wait for you."
+                        })
+                        .dependent(),
+                    None,
+                    &[
+                        option("Leave for me", "leaveForMe"),
+                        option(
+                            "Approve dangerous commands after checking with supervisor model",
+                            "askSupervisor",
+                        ),
+                    ],
+                    flagged.as_str(),
+                    Some(520.0),
+                    |page: &mut Self, value, _, cx| {
+                        page.set(json!({ "flaggedRemovals": value }), cx)
+                    },
+                    window,
+                    cx,
+                ));
+            }
         }
         // CDXC:Autopilot 2026-11-21 in server/src/autopilot/config.rs (`use_limit_resets`): off by
         // default, and only this page, your terminal or your phone turns it on.
@@ -1021,7 +1061,7 @@ impl Render for AutopilotTab {
         }
         if enabled
             && shown("allowed")
-            && let Some(section) = self.allowed_section(&p, cx)
+            && let Some(section) = self.allowed_section(&p, window, cx)
         {
             blocks.push(PageBlock::section("allowed", section));
         }

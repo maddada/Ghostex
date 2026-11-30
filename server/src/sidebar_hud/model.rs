@@ -220,6 +220,13 @@ pub(super) const DEFAULT_SIDEBAR_AGENTS: &[DefaultSidebarAgent] = &[
         name: "Kiro CLI",
     },
     DefaultSidebarAgent {
+        agent_id: "fx",
+        command: "fx",
+        hidden_by_default: true,
+        icon: "fx",
+        name: "fx",
+    },
+    DefaultSidebarAgent {
         agent_id: "omp",
         command: "omp",
         hidden_by_default: true,

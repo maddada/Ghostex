@@ -1,7 +1,7 @@
 //! A new chat's picker: one tab per agent the chat can start with, in Settings > Agents order.
 //!
 //! CDXC:Drafts 2026-11-30 DECISION:
-//! User (Q264, option A "One tab per agent"): "We shouldn't have two places where I can click to set the agent. Please only let me set the agent from the bottom left there in the chat box." and "If too many agents to fit the we need to make the list of agents scrollable. Also we need to make the list of tabs match the order we have in settings - Agents page." A new chat's model picker has a tab for every agent of its agent list (`availableAgents`, which gxserver sends in Settings > Agents order; a new chat reads it again each time its picker opens, `actions::model_menu_view`, so a reorder made on another computer or window shows at once), so the agent chip above the chat box is gone. An agent whose models chat can list shows them; any other agent (Copilot, Kiro, fx, an Any ACP agent, Pi before its models are known) shows one "Start with <agent>" row and starts on its own default model. A second agent of the same family (Claude (work)) gets its own tab, and a pick there starts that agent. A started chat's family tabs follow the same order. The tab row scrolls when it does not fit (desktop `option_menu/model_menu/render.rs`, phone `ModelMenuSheet.tsx`).
+//! User (Q264, option A "One tab per agent"): "We shouldn't have two places where I can click to set the agent. Please only let me set the agent from the bottom left there in the chat box." and "If too many agents to fit the we need to make the list of agents scrollable. Also we need to make the list of tabs match the order we have in settings - Agents page." A new chat's model picker has a tab for every agent of its agent list (`availableAgents`, which gxserver sends in Settings > Agents order; a new chat reads it again each time its picker opens, `actions::model_menu_view`, so a reorder made on another computer or window shows at once), so the agent chip above the chat box is gone. An agent whose models chat can list shows them; any other agent (Copilot, another Any ACP agent than the one the chat runs, Pi before its models are known) shows one "Start with <agent>" row and starts on its own default model. A second agent of the same family (Claude (work)) gets its own tab, and a pick there starts that agent. A started chat's family tabs follow the same order. The tab row scrolls when it does not fit (desktop `option_menu/model_menu/render.rs`, phone `ModelMenuSheet.tsx`). The examples changed on 2026-11-30 with the Kiro, fx and Any ACP model lists the user OK'd (Q253): Kiro and fx tabs list their models once chat knows them (only in a chat that ran that agent; elsewhere they show "Start with"), and so does the tab of the Any ACP agent the chat runs, since only its models are known.
 //! SEE-ALSO: `actions::model_menu_pick_action` (what a pick on an agent tab starts), server/src/agents/drafts.rs `available_draft_agents` and `enabled_agent_icons` (the order).
 
 use serde_json::{json, Value};
@@ -32,12 +32,22 @@ pub fn agent_tabs(state: &ChatState) -> Vec<ModelMenuAgentTab> {
     DraftAgent::list(state.session.available_agents.as_ref())
         .unwrap_or_default()
         .into_iter()
-        .map(|agent| ModelMenuAgentTab {
-            provider: model_picker_provider(agent.icon.as_deref())
-                .or_else(|| model_picker_provider(agent.base_agent_id.as_deref())),
-            agent_id: agent.agent_id,
-            name: agent.name,
-            icon: agent.icon,
+        .map(|agent| {
+            let provider = model_picker_provider(agent.icon.as_deref())
+                .or_else(|| model_picker_provider(agent.base_agent_id.as_deref()))
+                // The Any ACP tab lists the models of the agent this chat runs, so only that
+                // agent's tab is the Any ACP tab; another Any ACP agent starts on its own default.
+                .filter(|provider| {
+                    *provider != ModelPickerProvider::Acp
+                        || state.session.session_agent_id.as_deref()
+                            == Some(agent.agent_id.as_str())
+                });
+            ModelMenuAgentTab {
+                provider,
+                agent_id: agent.agent_id,
+                name: agent.name,
+                icon: agent.icon,
+            }
         })
         .collect()
 }

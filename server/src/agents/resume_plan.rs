@@ -392,7 +392,15 @@ pub(crate) fn to_agent_resume_input(
     Supersedes the 2026-08-29 note: saved commands from a different known CLI must not win after live identity adoption, which otherwise pairs the old binary with the new family's grammar and conversation id.
     Commands with no inferable CLI remain usable so custom wrappers keep working; this also repairs previously saved mismatches without modifying the stored row.
     */
-    let agent_id = resume_agent_family_id(configured_agent_id, &agent_config, &launch_settings);
+    let agent_id =
+        resume_agent_family_id(configured_agent_id.clone(), &agent_config, &launch_settings);
+    // A Settings "Any ACP agent" wakes on the command Settings shows (launch_plan.rs).
+    if let (Some(family), Some(configured)) = (agent_id.as_deref(), configured_agent_id.as_deref())
+    {
+        if crate::acp::local_command::is_local_family(family) {
+            super::launch_plan::sync_saved_acp_agent(project, configured);
+        }
+    }
     let stored_agent_command = read_text_from_map(&runtime_settings, "agentCommand");
     // A custom Empryo row whose launch settings lost the command still names it here.
     let agent_id = agent_id.map(|id| {
@@ -610,21 +618,25 @@ pub(crate) fn to_agent_resume_input(
                 .then_some(crate::acp::AcpApprovalLevel::Auto)
         })
     };
-    let acp_mode = crate::acp::channel::session_is_switch_eligible(session)
-        && match runtime_settings
-            .get(crate::acp::SESSION_NON_CLI_ACTIVE_KEY)
-            .and_then(Value::as_bool)
-            .or_else(|| {
-                runtime_settings
-                    .get(crate::acp::SESSION_ACP_ACTIVE_KEY)
-                    .and_then(Value::as_bool)
-            }) {
-            Some(flag) => flag,
-            None => agent_id.as_deref().is_some_and(|fam| {
-                crate::acp::agent_acp_setting(settings, fam)
-                    .unwrap_or_else(|| crate::acp::agent_acp_enabled_in_shared_settings(fam))
-            }),
-        };
+    let local_acp = agent_id
+        .as_deref()
+        .is_some_and(crate::acp::family_options::native_only);
+    let acp_mode = local_acp
+        || crate::acp::channel::session_is_switch_eligible(session)
+            && match runtime_settings
+                .get(crate::acp::SESSION_NON_CLI_ACTIVE_KEY)
+                .and_then(Value::as_bool)
+                .or_else(|| {
+                    runtime_settings
+                        .get(crate::acp::SESSION_ACP_ACTIVE_KEY)
+                        .and_then(Value::as_bool)
+                }) {
+                Some(flag) => flag,
+                None => agent_id.as_deref().is_some_and(|fam| {
+                    crate::acp::agent_acp_setting(settings, fam)
+                        .unwrap_or_else(|| crate::acp::agent_acp_enabled_in_shared_settings(fam))
+                }),
+            };
     let (acp_profile, acp_model, acp_effort) = if acp_mode {
         if let Some(raw_fam) = agent_id.as_deref() {
             let fam = crate::acp::canonical_native_family(raw_fam).unwrap_or(raw_fam);
@@ -724,6 +736,19 @@ pub(crate) fn to_agent_resume_input(
                     claude_chrome_off: fam == "claude"
                         && crate::acp::claude_chrome::is_claude_chrome_off(Some(&runtime_settings)),
                     hermes_profile,
+                    kiro_agent: (fam == "kiro")
+                        .then(|| {
+                            crate::acp::family_options::kiro_agent_for_launch(
+                                super::launch_plan::gated_owner_command(
+                                    project,
+                                    configured_agent_id.as_deref().unwrap_or(""),
+                                    &launch_settings,
+                                )
+                                .as_deref(),
+                                runtime_command.as_deref(),
+                            )
+                        })
+                        .flatten(),
                     claude_add_dirs: claude_add_dirs::owner_claude_add_dirs(
                         fam,
                         &agent_config,
@@ -1028,11 +1053,18 @@ pub(crate) fn build_agent_resume_command(
             )
         }),
         "kiro" => exact_reference.map(|reference| {
-            format!(
-                "{agent_command} --resume-id {}",
-                quote_shell_double_arg(&reference)
-            )
+            if input.acp_mode {
+                native_acp_resume_command("kiro", agent_command, &reference, input)
+            } else {
+                format!(
+                    "{agent_command} --resume-id {}",
+                    quote_shell_double_arg(&reference)
+                )
+            }
         }),
+        // fx and a saved local ACP command run only in Chat View.
+        "fx" => exact_reference
+            .map(|reference| native_acp_resume_command("fx", agent_command, &reference, input)),
         "muse" => {
             if input.acp_mode {
                 return Some(
@@ -1057,6 +1089,8 @@ pub(crate) fn build_agent_resume_command(
                 )
             })
         }
+        local if crate::acp::local_command::is_local_family(local) => exact_reference
+            .map(|reference| native_acp_resume_command(local, agent_command, &reference, input)),
         // CDXC:AgentProviders 2026-10-06 DECISION: "Resume. `empryo --session <id>`. The process-identity scan reads `--session` from argv." SEE-ALSO: extract_agent_process_session_id in server/src/zmx/process_identity.rs.
         // A session with no written folder: see `get_empryo_session_reference`.
         "omp" | "empryo" => {
@@ -1314,6 +1348,27 @@ pub(crate) fn build_agent_resume_command(
     }
 }
 
+/// The `ghostex acp-host` line that resumes Native session `reference` of `family`.
+fn native_acp_resume_command(
+    family: &str,
+    agent_command: &str,
+    reference: &str,
+    input: &AgentResumeInput,
+) -> String {
+    crate::acp::spec::build_acp_host_launch_command_with_profile(
+        family,
+        Some(agent_command),
+        Some(reference),
+        input.acp_approval_level,
+        &[],
+        input.acp_model.as_deref(),
+        input.acp_effort.as_deref(),
+        false,
+        input.acp_read_only,
+        &input.acp_profile,
+    )
+}
+
 pub(crate) fn build_agent_resume_copy_command(input: &AgentResumeInput) -> Option<String> {
     let agent_id = restorable_agent_id(input.agent_id.as_deref())?;
     let agent_command = input.agent_command.as_deref()?;
@@ -1467,9 +1522,15 @@ pub(crate) fn resume_agent_family_id(
     ]
     .iter()
     .any(|command| command_runs_empryo(command.as_deref()));
-    read_text_from_map(agent_config, "icon")
-        .or_else(|| read_text_from_map(launch_settings, "icon"))
-        .and_then(|icon| agent_icon_family(&icon))
+    let icon = read_text_from_map(agent_config, "icon")
+        .or_else(|| read_text_from_map(launch_settings, "icon"));
+    if icon.as_deref() == Some("acp") {
+        // "Works like: Any ACP agent" (acp/local_command.rs).
+        if let Some(family) = crate::acp::local_command::family_for_custom_agent(&configured) {
+            return Some(family);
+        }
+    }
+    icon.and_then(|icon| agent_icon_family(&icon))
         .or_else(|| runs_empryo.then(|| "empryo".to_string()))
         .or(Some(configured))
 }
@@ -1488,7 +1549,8 @@ pub(crate) fn restorable_agent_id(value: Option<&str>) -> Option<&str> {
         "amp" | "antigravity" | "claude" | "codebuddy" | "codex" | "command-code" | "copilot"
         | "cursor" | "devin" | "droid" | "dsh" | "empryo" | "freebuff" | "grok"
         | "hermes-agent" | "kimi" | "kiro" | "muse" | "omp" | "openclaude" | "opencode" | "pi"
-        | "qoder" | "rovodev" | "zcode" => Some(value),
+        | "qoder" | "rovodev" | "zcode" | "fx" => Some(value),
+        _ if crate::acp::local_command::is_local_family(value) => Some(value),
         _ => None,
     }
 }
