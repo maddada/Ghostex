@@ -62,6 +62,20 @@ pub(crate) fn gate(
             ));
         }
     }
+    if other_session_event_refused(caller, endpoint_path, body) {
+        return Some(forbidden(
+            endpoint_path,
+            request_id,
+            "A session's token can post events only for its own session.",
+        ));
+    }
+    if other_session_rename_refused(caller, endpoint_path, body) {
+        return Some(forbidden(
+            endpoint_path,
+            request_id,
+            "A session's token renames another session by its title only.",
+        ));
+    }
     // Before the early return below, so no caller kind slips past it.
     if tracker_sign_in_refused(caller, endpoint_path) {
         return Some(forbidden(
@@ -347,6 +361,88 @@ fn agent_row_change_refusal(
         .cloned()
         .unwrap_or_default();
     agent_list_refusal(&own, &elsewhere.iter().collect::<Vec<_>>(), &incoming)
+}
+
+/// The routes a running session's own events arrive on: what its agent's hooks report (its
+/// conversation and transcript, its turns, its questions), its terminal's title, its activity,
+/// and the stop of its first prompt's automatic title.
+const SESSION_EVENT_ROUTES: &[&str] = &[
+    "/api/ingestAgentHookEvent",
+    "/api/updateAgentActivity",
+    "/api/ingestTerminalTitleEvent",
+    "/api/cancelFirstPromptAutoTitle",
+];
+
+/// Whether a session's token posts one of `SESSION_EVENT_ROUTES` for a session other than its
+/// own.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// These routes write to the session the request names: a hook event sets which conversation and transcript the session has (a wake then opens that conversation) and may settle a question or an approval it waits on, an activity event sets what the session is doing and marks its attention seen, and a title event names it. They say what a session's own agent did, so a session's token posts them for that session only, the rule `/api/agentChatChannel` has for a session's chat channel. The agents' hook programs post with the token file and Ghostex's own apps with the user's devices, neither of which is a session's token, and gxserver's own watchers call the handlers directly, so all of those post as before.
+/// SEE-ALSO: server/src/server/route_http/agents.rs (the routes, and the chat channel's rule), server/src/agent_hooks/notify_runtime.rs (the hook program's post), server/src/acp/host.rs (a Native chat's host, which posts for its own session).
+fn other_session_event_refused(caller: &Principal, endpoint_path: &str, body: &Value) -> bool {
+    let Principal::Session {
+        project_id: own_project,
+        session_id: own_session,
+        ..
+    } = caller
+    else {
+        return false;
+    };
+    if !SESSION_EVENT_ROUTES.contains(&endpoint_path) {
+        return false;
+    }
+    // A body the route cannot read is answered by the route itself.
+    let Ok(params) = read_domain_rpc_params(body) else {
+        return false;
+    };
+    let named = |key: &str| params.get(key).and_then(Value::as_str).map(str::trim);
+    named("projectId") != Some(own_project.as_str())
+        || named("sessionId") != Some(own_session.as_str())
+}
+
+/// Whether `caller` is a session's token and `params` name a session other than its own.
+pub(crate) fn session_token_names_another_session(
+    caller: &Principal,
+    params: &Map<String, Value>,
+) -> bool {
+    let Principal::Session {
+        project_id: own_project,
+        session_id: own_session,
+        ..
+    } = caller
+    else {
+        return false;
+    };
+    let named = |key: &str| params.get(key).and_then(Value::as_str).map(str::trim);
+    named("projectId") != Some(own_project.as_str())
+        || named("sessionId") != Some(own_session.as_str())
+}
+
+/// The fields of `/api/requestSessionRename` that say which agent and conversation the renamed
+/// session is, beside its title.
+const RENAME_IDENTITY_FIELDS: &[&str] = &["agentName", "agentSessionId", "agentSessionPath"];
+
+/// Whether a session's token asks `/api/requestSessionRename` to rename another session and
+/// sends more than a title.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// A rename request may carry the agent and the conversation of the session it renames, which the route stores for a session that is not a Native chat. Renaming another session is something a session's token does (a coordinator names its threads), so the title is taken; which agent and conversation another session is, is not that token's to say, the same as on the event routes above. Such a request is refused, as those are, and the route marks a title-only one so it never makes a terminal an agent's session (`agents::RENAME_TITLE_ONLY_KEY`). A session's token on its own session, the token file and the user's devices send these fields as before (a phone's rename does).
+/// SEE-ALSO: server/src/agents/fork.rs (`request_session_rename`), server/src/server/route_http/agents.rs (sets the mark).
+fn other_session_rename_refused(caller: &Principal, endpoint_path: &str, body: &Value) -> bool {
+    if endpoint_path != "/api/requestSessionRename" {
+        return false;
+    }
+    let Ok(params) = read_domain_rpc_params(body) else {
+        return false;
+    };
+    session_token_names_another_session(caller, &params)
+        && RENAME_IDENTITY_FIELDS.iter().any(|field| {
+            params.get(*field).is_some_and(|value| match value {
+                Value::Null => false,
+                Value::String(text) => !text.trim().is_empty(),
+                _ => true,
+            })
+        })
 }
 
 fn requests_mode_change(params: &Map<String, Value>) -> bool {

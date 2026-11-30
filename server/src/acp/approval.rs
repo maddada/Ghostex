@@ -749,6 +749,10 @@ const SESSION_CONVERSATION_KEYS: &[&str] = &[
     "externalAgentHome",
     "agentSessionId",
     "agentSessionPath",
+    // The agent gxserver read the session as running (agents/identity): with one of these a
+    // plain terminal counts as an agent's session, and a rename then makes it one.
+    "agentName",
+    "agentId",
 ];
 
 /// The launch setting that names the Hermes profile a session starts on
