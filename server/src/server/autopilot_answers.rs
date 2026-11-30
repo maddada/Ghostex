@@ -110,8 +110,21 @@ fn contains_any(text: &str, needles: &[&str]) -> bool {
 /// CDXC:Autopilot 2026-11-07 DECISION:
 /// User: the hard limits Autopilot may cross are each a toggle, off by default ("push a branch, finish a release, push main, merge, delete outside the project, post publicly"), and "Sign-ins, 2FA, identity checks and payments are never done". The allow list of the Heal and decide tier follows the design page: builds, tests, reads, edits and deletes inside the project, local commits.
 fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
+    classify_request(tool, text, project_path, false)
+}
+
+/// [`classify`] for a stored approval card. `claude_flagged_place`: a Native Claude chat's host
+/// says Claude itself flagged the request for where it reaches (outside the project, a sensitive
+/// file), which Autopilot keeps approving (autopilot_hard_limits.rs `asked`).
+fn classify_request(
+    tool: &str,
+    text: &str,
+    project_path: Option<&str>,
+    claude_flagged_place: bool,
+) -> Class {
     let tool = tool.to_ascii_lowercase();
-    let asked = super::autopilot_hard_limits::asked(&tool, text, project_path);
+    let asked =
+        super::autopilot_hard_limits::asked(&tool, text, project_path, claude_flagged_place);
     let text = text.to_ascii_lowercase();
     let all = format!("{tool} {text}");
     if asked.never {
@@ -853,7 +866,11 @@ pub(super) fn decide_prompt(
                 let class = if plan {
                     Class::Plain
                 } else {
-                    classify(&tool, &text, project_path)
+                    // Only a Native chat's host reports Claude's flag (acp/claude_flagged.rs); a
+                    // terminal chat's card carrying such a note came from somewhere else.
+                    let claude_flagged_place = crate::acp::session_is_acp(session)
+                        && crate::acp::is_claude_flagged_place(reason.as_deref());
+                    classify_request(&tool, &text, project_path, claude_flagged_place)
                 };
                 /*
                 CDXC:Autopilot 2026-11-28 DECISION:

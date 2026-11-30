@@ -84,6 +84,10 @@ impl Limits {
         self.0 |= 1 << limit as u8;
     }
 
+    fn remove(&mut self, limit: Limit) {
+        self.0 &= !(1 << limit as u8);
+    }
+
     pub(super) fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -159,8 +163,14 @@ const NOT_SHELL: [&str; 14] = [
 
 /// `tool` lowercased; `text` as the approval gave it. Names are compared lowercased, as they
 /// always were (a file system that ignores case runs `GIT`), but the text is read first: `$'\x43'`
-/// is a `C` only before it is lowercased.
-pub(super) fn asked(tool: &str, text: &str, project_path: Option<&str>) -> Asked {
+/// is a `C` only before it is lowercased. `claude_flagged_place`: a Native Claude chat's request
+/// that Claude itself flagged for where it reaches.
+pub(super) fn asked(
+    tool: &str,
+    text: &str,
+    project_path: Option<&str>,
+    claude_flagged_place: bool,
+) -> Asked {
     let project = project_path.map(|path| {
         path.to_ascii_lowercase()
             .replace('\\', "/")
@@ -265,12 +275,17 @@ pub(super) fn asked(tool: &str, text: &str, project_path: Option<&str>) -> Asked
     {
         found.limits.add(Limit::DeleteOutside);
     }
+    // CDXC:Autopilot 2026-11-30 DECISION: user (Q291, "Keep approving them"): Autopilot keeps approving the file changes Claude itself flags, outside the project and to protected files, as it did before file changes were judged by what they reach. So a request a Native Claude chat's host marks as flagged for its place (acp/claude_flagged.rs; only a Native chat's host can say so) is not held to the two limits on file changes, with or without their switch. A removal Claude flagged as dangerous keeps its own rule.
+    if claude_flagged_place {
+        found.limits.remove(Limit::WriteOutside);
+        found.limits.remove(Limit::WriteProtected);
+    }
     Asked {
         never,
         limits: found.limits,
         unread: shell && (!reading.whole || found.unread),
-        no_path,
-        writes_outside,
+        no_path: no_path && !claude_flagged_place,
+        writes_outside: writes_outside && !claude_flagged_place,
     }
 }
 

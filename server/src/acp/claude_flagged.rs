@@ -328,27 +328,23 @@ fn note(
     if full_access {
         let why = match flag {
             ClaudeFlag::None => "Claude asks about it in every mode.".to_string(),
-            ClaudeFlag::OutsideFolders => "it is outside the project folder.".to_string(),
+            ClaudeFlag::OutsideFolders => super::CLAUDE_FULL_OUTSIDE_FOLDER.to_string(),
             ClaudeFlag::AskRule => "one of your Claude ask rules matches it.".to_string(),
             ClaudeFlag::PersonOnly => "it needs your own answer.".to_string(),
             ClaudeFlag::SensitiveFile | ClaudeFlag::SafetyCheck | ClaudeFlag::DangerousRemoval => {
                 let detail = safety();
                 if detail.is_empty() {
-                    "Claude's own safety check flagged it.".to_string()
+                    format!("{}.", super::CLAUDE_FULL_SAFETY_CHECK)
                 } else {
-                    format!("Claude's own safety check flagged it{detail}")
+                    format!("{}{detail}", super::CLAUDE_FULL_SAFETY_CHECK)
                 }
             }
         };
-        return Some(format!(
-            "Full permissions didn't approve this automatically because {why}"
-        ));
+        return Some(format!("{}{why}", super::CLAUDE_FULL_PERMISSIONS_NOTE));
     }
     match flag {
         ClaudeFlag::None => None,
-        ClaudeFlag::OutsideFolders => {
-            Some("Claude asked because this is outside the project folder.".to_string())
-        }
+        ClaudeFlag::OutsideFolders => Some(super::CLAUDE_OUTSIDE_FOLDER_NOTE.to_string()),
         ClaudeFlag::AskRule => {
             Some("Claude asked because one of your Claude ask rules matches this.".to_string())
         }
@@ -358,9 +354,9 @@ fn note(
         ClaudeFlag::SensitiveFile | ClaudeFlag::SafetyCheck | ClaudeFlag::DangerousRemoval => {
             let detail = safety();
             Some(if detail.is_empty() {
-                "Claude's own safety check flagged this.".to_string()
+                format!("{}.", super::CLAUDE_SAFETY_CHECK_NOTE)
             } else {
-                format!("Claude's own safety check flagged this{detail}")
+                format!("{}{detail}", super::CLAUDE_SAFETY_CHECK_NOTE)
             })
         }
     }
