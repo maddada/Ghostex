@@ -341,9 +341,18 @@ impl GpuiGbotSettingsModalWindow {
                     .text_size(px(12.5))
                     .line_height(px(17.5))
                     .text_color(hsla(p.muted))
-                    .child(format!(
-                        "{bot_name} may open and drive apps on the computer it works on, on its own virtual display (SpaceO) or in the background (cua-driver). macOS only. Off starts its chats without those tools; a Codex GBot at Full permissions can still run their command-line tools from a shell."
-                    )),
+                    .child(if self.screen_held_agents.contains(&self.draft.agent_id) {
+                        format!(
+                            "{bot_name} may open and drive apps on the computer it works on, on its own virtual display (SpaceO) or in the background (cua-driver). macOS only. Off starts its chats without those tools; a Codex GBot at Full permissions can still run their command-line tools from a shell."
+                        )
+                    } else {
+                        // Only Claude Code's and Codex's launches can be held to it
+                        // (server/src/agents/gbot_computer_use.rs); the brief still asks.
+                        format!(
+                            "{bot_name} may open and drive apps on the computer it works on, on its own virtual display (SpaceO) or in the background (cua-driver). macOS only. On {}, Off only asks {bot_name} not to use them: Ghostex can take them away from Claude Code and Codex only.",
+                            self.agent_name()
+                        )
+                    }),
             );
         }
         let elsewhere = answer["remoteChats"].as_array().map(Vec::len).unwrap_or(0);

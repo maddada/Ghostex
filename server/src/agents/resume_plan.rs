@@ -30,6 +30,14 @@ pub(crate) fn build_agent_resume_plan(
         return hub_refused_resume_plan(read_text_value(session, "agentId"), &reason);
     }
     let input = to_agent_resume_input(project, session, settings);
+    if input.agent_command.is_none()
+        && super::is_gbot_api_chat(session.get("runtimeSettings").and_then(Value::as_object))
+    {
+        return hub_refused_resume_plan(
+            input.agent_id.clone(),
+            super::launch_plan::GBOT_API_CHAT_UNSANDBOXED,
+        );
+    }
     // CDXC:Sessions 2026-09-08 WHY:
     // Detected conversations already have an exact transcript and provider home; resolving by title or the current account could open a different conversation.
     if session
@@ -466,6 +474,11 @@ pub(crate) fn to_agent_resume_input(
                         // Autopilot's supervisor, by gxserver's own record of it.
                         || crate::autopilot::starts_without_asking(session))
                     .then(|| "enabled".to_string())
+                    // A GBot below Full wakes asking first, as it starts (launch_plan.rs).
+                    .or_else(|| {
+                        super::launch_plan::gbot_asks_first(&runtime_settings, &launch_settings)
+                            .then(|| super::launch_plan::GBOT_ASKS_MODE.to_string())
+                    })
                     .or_else(|| read_text_from_map(&agent_config, "acceptAllMode"))
                     .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode"))
                     .as_deref(),
@@ -543,14 +556,14 @@ pub(crate) fn to_agent_resume_input(
         )
     });
     // A GBot API chat is always held to the secret folders and gxserver's own files
-    // (home_secret_folders.rs `with_api_chat_sandbox`).
-    let runtime_command = runtime_command.map(|command| {
+    // (home_secret_folders.rs `with_api_chat_sandbox`); without the sandbox it has no command, and
+    // its wake is refused (`build_agent_resume_plan`), as its start is.
+    let runtime_command = runtime_command.and_then(|command| {
         if !super::is_gbot_api_chat(session.get("runtimeSettings").and_then(Value::as_object)) {
-            return command;
+            return Some(command);
         }
         let cwd = read_text_value(session, "cwd").or_else(|| read_text_value(project, "path"));
         super::with_api_chat_sandbox(agent_id.as_deref(), cwd.as_deref(), &command)
-            .unwrap_or(command)
     });
     let runtime_command = match agent_id.as_deref() {
         Some("dsh") => runtime_command.map(|command| with_dsh_launch_env(&command)),
