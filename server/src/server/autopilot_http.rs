@@ -5,8 +5,9 @@
 //!   summary since the switch went on, and the newest log lines (`limit`, 200 by default).
 //! - `op: "set"`: `patch` holds the choices to change (`enabled`, `scope`, `tier`, `limits`,
 //!   `answerQuestions`, `answerAfterMinutes`, `answerApprovals`, `readOnlyLeavePlan`,
-//!   `useLimitResets`, `supervisor`, `supervisorPick`, `supervisorFallbacks`, `sweepSeconds`,
-//!   `checkupMinutes`). `supervisorPick` is `{agent, model, effort}` (effort empty for a model
+//!   `flaggedRemovals` (`leaveForMe` or `askSupervisor`; the old `leaveFlaggedRemovals: true |
+//!   false` still sets it), `useLimitResets`, `supervisor`, `supervisorPick`,
+//!   `supervisorFallbacks`, `sweepSeconds`, `checkupMinutes`). `supervisorPick` is `{agent, model, effort}` (effort empty for a model
 //!   with none); `supervisor` is the old `opusMedium` / `solHigh` (`custom` for any other pick).
 //!   Only the user's own computer or phone may turn `useLimitResets` on or change
 //!   `supervisorPick` / `supervisorFallbacks`; an agent's call is refused.
@@ -16,9 +17,10 @@
 //! - `op: "setSession"`: `projectId`, `sessionId` and `on` (`toggle: true` flips it).
 //! - `op: "decide"`: the supervisor's decision for one session (`ghostex autopilot decide`):
 //!   `projectId`, `sessionId`, and `answers` (one pick per open question, in order), `message`
-//!   (sent to it as the user's), `reload: true` (reload it on its own conversation) or `leave` (a
-//!   note: left for the user). Ghostex applies it and logs
-//!   it; the supervisor never answers a prompt or types into a session itself.
+//!   (sent to it as the user's), `reload: true` (reload it on its own conversation), `leave` (a
+//!   note: left for the user), or for a removal Claude flagged as dangerous that Autopilot handed
+//!   it, `approve: true` or `decline` (a note telling the agent what to do instead). Ghostex
+//!   applies it and logs it; the supervisor never answers a prompt or types into a session itself.
 //!
 //! Every change republishes the projects (the sidebar's Advanced > Autopilot row) and the open
 //! chats (their pill).
@@ -47,7 +49,7 @@ pub(crate) async fn handle_autopilot_http(
         }
     };
     let result = if params.get("op").and_then(Value::as_str) == Some("decide") {
-        decide(state, &params).await
+        decide(state, caller, &params).await
     } else {
         handle(state, caller, &params)
     };
@@ -308,8 +310,13 @@ fn autopilot_widening(before: &AutopilotConfig, after: &AutopilotConfig) -> Opti
     if after.read_only_leave_plan && !before.read_only_leave_plan {
         changes.push("Autopilot may take read-only threads out of plan mode".to_string());
     }
-    if before.leave_flagged_removals && !after.leave_flagged_removals {
-        changes.push("Autopilot may answer removals Claude flagged as dangerous".to_string());
+    if after.flagged_removals() == autopilot::FlaggedRemovals::AskSupervisor
+        && before.flagged_removals() != autopilot::FlaggedRemovals::AskSupervisor
+    {
+        changes.push(
+            "Autopilot may approve removals Claude flagged as dangerous once its supervisor approves them"
+                .to_string(),
+        );
     }
     let limits = |config: &AutopilotConfig| {
         serde_json::to_value(&config.limits)
@@ -480,6 +487,7 @@ pub(super) fn republish_open_chats(state: &AppState, repository: &DomainReposito
 /// Applies the supervisor's decision for one session and logs it.
 async fn decide(
     state: &Arc<AppState>,
+    caller: &crate::security::Principal,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let project_id = text(params, "projectId")
@@ -503,6 +511,11 @@ async fn decide(
     let message = text(params, "message");
     let leave = text(params, "leave");
     let reload = params.get("reload").and_then(Value::as_bool) == Some(true);
+    let approve = params.get("approve").and_then(Value::as_bool) == Some(true);
+    let decline = text(params, "decline");
+    if approve || decline.is_some() {
+        return decide_flagged(state, caller, &key, approve, decline).await;
+    }
     let (title, project, bot) = {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
             code: "internalError",
@@ -558,7 +571,7 @@ async fn decide(
         format!("Left it for you: {note}")
     } else {
         return Err(DomainStateError::bad_request(
-            "Give --answer (once per question), --message, --reload or --leave.",
+            "Give --answer (once per question), --message, --reload, --leave, or for a flagged removal --approve or --decline.",
         ));
     };
     autopilot::append_log(
@@ -580,5 +593,148 @@ async fn decide(
         },
     );
     super::autopilot_judge::forget_session(&key);
+    Ok(json!({ "did": did }))
+}
+
+/// What the agent is told when the supervisor declines a removal Claude flagged as dangerous.
+const FLAGGED_DECLINE_MESSAGE: &str = "Ghostex: [Autopilot] I declined that command: Claude's safety check flagged it as a dangerous removal, and Autopilot's supervisor didn't approve it. {note} Do it another way: remove the files or folders you need gone by name, not with a wildcard, `.` or the whole folder. If it really must go as it is, leave it for the user and say so at the end.";
+
+/// The supervisor's `--approve` or `--decline` for the removal Claude flagged as dangerous that
+/// Autopilot handed it (autopilot_judge.rs `FlaggedCheck`).
+///
+/// CDXC:Autopilot 2026-11-30 WHY:
+/// An approval is the one decision here that lets an agent run something, so it is held to the card Autopilot handed over: only the supervisor's own session (or the user) may give it, only while that card is still the one open in the session and its check has not run out, and only while Autopilot still covers the session with "Approve dangerous commands after checking with supervisor model" on. Otherwise an agent could approve its own flagged removal with `ghostex autopilot decide`, or a late answer could approve a card the user had already left waiting. Anything that does not fit is refused and the card stays with the user.
+async fn decide_flagged(
+    state: &Arc<AppState>,
+    caller: &crate::security::Principal,
+    key: &crate::coordinators::SessionKey,
+    approve: bool,
+    decline: Option<String>,
+) -> Result<Value, DomainStateError> {
+    let refused = |message: &str| DomainStateError {
+        code: "invalidState",
+        message: message.to_string(),
+    };
+    let supervisor = super::autopilot_judge::supervisor_key(&state.paths);
+    let from_supervisor = matches!(
+        caller,
+        crate::security::Principal::Session { project_id, session_id, .. }
+            if supervisor.as_ref() == Some(&(project_id.clone(), session_id.clone()))
+    );
+    if !from_supervisor && !is_user(caller, crate::audit::token_file_names_session()) {
+        return Err(DomainStateError {
+            code: "forbidden",
+            message: "Only Autopilot's supervisor answers a removal Claude flagged as dangerous. Leave the card for the user.".to_string(),
+        });
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    let check = super::autopilot_judge::take_flagged_check(key, now).ok_or_else(|| {
+        refused("No flagged removal waits for the supervisor in that session (it was answered, or its time ran out and it waits for the user).")
+    })?;
+    let config = autopilot::read_config(&state.paths);
+    let (title, project, still_open, covered) = {
+        let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
+            code: "internalError",
+            message: error.to_string(),
+        })?;
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let session = repository
+            .get_session(&key.0, &key.1)?
+            .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
+        let project = repository.get_project(&key.0)?;
+        let covered = config.covers(
+            &key.0,
+            project
+                .as_ref()
+                .and_then(autopilot::main_project_of)
+                .as_deref(),
+            &key.1,
+        );
+        let still_open = crate::agents::session_chat_prompt_setting(&session)
+            .as_deref()
+            .and_then(crate::session_chat_interactive::parse_stored_session_chat_prompt)
+            .is_some_and(|prompt| match prompt {
+                crate::session_chat_interactive::SessionChatInteractivePrompt::Approval {
+                    tool_use_id,
+                    summary,
+                    reason,
+                    summary_omitted_chars,
+                    ..
+                } => {
+                    tool_use_id.as_deref() == Some(check.tool_use_id.as_str())
+                        && summary.as_deref().unwrap_or_default() == check.command
+                        && crate::acp::is_claude_flagged_removal(reason.as_deref())
+                        && !summary_omitted_chars.is_some_and(|count| count > 0)
+                }
+                _ => false,
+            });
+        (
+            session["title"].as_str().unwrap_or_default().to_string(),
+            project
+                .and_then(|project| project["name"].as_str().map(str::to_string))
+                .unwrap_or_default(),
+            still_open,
+            covered,
+        )
+    };
+    if !still_open {
+        return Err(refused(
+            "That card isn't open any more (it was answered, or another one replaced it).",
+        ));
+    }
+    if !covered || config.flagged_removals() != autopilot::FlaggedRemovals::AskSupervisor {
+        return Err(refused("Autopilot no longer checks this session's flagged removals with the supervisor, so the card waits for the user."));
+    }
+    let failed = |message: String| DomainStateError {
+        code: "invalidState",
+        message,
+    };
+    let did = if approve {
+        super::autopilot_runtime::answer(state, key, &check.approve)
+            .await
+            .map_err(failed)?;
+        "The supervisor checked the removal Claude flagged as dangerous and approved it."
+            .to_string()
+    } else {
+        let note = decline.unwrap_or_default();
+        super::autopilot_runtime::answer(
+            state,
+            key,
+            &json!({ "kind": "approval", "approvalSend": "" }),
+        )
+        .await
+        .map_err(failed)?;
+        let said = note.trim().trim_end_matches('.');
+        let message = FLAGGED_DECLINE_MESSAGE.replace(
+            "{note} ",
+            &if said.is_empty() {
+                String::new()
+            } else {
+                format!("The supervisor says: {said}. ")
+            },
+        );
+        super::autopilot_runtime::send_after_prompt_closes(state, key, &message)
+            .await
+            .map_err(failed)?;
+        format!("The supervisor declined the removal Claude flagged as dangerous and told the agent to do it another way: \"{said}\"")
+    };
+    autopilot::append_log(
+        &state.paths,
+        &autopilot::LogEntry {
+            at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            project_id: key.0.clone(),
+            session_id: key.1.clone(),
+            title,
+            project,
+            saw: format!(
+                "Claude's safety check called this removal dangerous: {}",
+                check.command.chars().take(160).collect::<String>()
+            ),
+            did: did.clone(),
+            rule: "flagged-removal".to_string(),
+            outcome: autopilot::Outcome::Done,
+        },
+    );
+    super::autopilot_judge::forget_session(key);
     Ok(json!({ "did": did }))
 }

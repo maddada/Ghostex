@@ -4551,7 +4551,9 @@ command that one of your Claude ask rules matches is asked; with an ask rule for
 commands, a `cd` followed by other commands is asked too, because Claude does not say
 which part matched. Autopilot answers these cards like any other, except one: a card
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
-with "This removal was flagged as dangerous.") waits for you instead of being approved.
+with "This removal was flagged as dangerous.") is never approved by its rules; it waits
+for you, or goes to Autopilot's supervisor first (Settings > Autopilot, **Removals
+Claude flags as dangerous**).
 
 Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
 agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a
@@ -5599,6 +5601,19 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   the plan with **Yes, manually approve edits** (or auto-accept edits on **All
   but limits** when Claude offers it, never auto mode) and judges the thread's
   edits and commands like any other session's.
+- **Removals Claude flags as dangerous** (shown while Autopilot answers
+  permission prompts): a command like `rm -rf .` that Claude's own safety check
+  stops is never approved by Autopilot's rules. **Leave for me** (the default)
+  leaves the card for you. **Approve dangerous commands after checking with
+  supervisor model** hands it, after the card's minute, to the supervisor with
+  the whole command, the folder it runs in, the project folder and Claude's
+  warning: it approves the card, or declines it and tells the agent the command
+  was flagged as dangerous and to do it another way (for example remove the
+  named files, not a wildcard or the whole folder). If the supervisor can't
+  answer within 10 minutes (at its limit, failing, or Autopilot turned off), the
+  card waits for you. Hard limits and commands too long to read whole are still
+  settled first, as above. Also `ghostex autopilot flagged-removals
+  leave|supervisor`.
 - **Use a limit reset when an account hits its limit** (off by default): when a
   session Autopilot covers waits on its Claude account's usage limit and no
   other account has room, Autopilot uses one of that account's limit resets,
@@ -5630,7 +5645,10 @@ started). It keeps notes
 (one running file, and one per session) that every wake reads first, so it
 never starts from scratch, and it acts only through Ghostex: it answers a
 question, tells a session how to carry on, reloads it, or leaves it for you
-with a note. It never approves a prompt itself.
+with a note. It never approves a prompt itself; the one card it answers is a
+removal Claude flagged as dangerous that Autopilot handed it (with **Approve
+dangerous commands after checking with supervisor model**), which Ghostex
+approves or declines on its word.
 
 How often it wakes: only when something needs it. Besides the judgment calls
 above, **Supervisor check-up** under **Advanced** (every 10 minutes by default;
