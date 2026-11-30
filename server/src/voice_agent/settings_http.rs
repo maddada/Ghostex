@@ -5,8 +5,8 @@
 //! `read_out.rs`), which only the user's own devices may send (`voice_read_out_refused` in
 //! server/security_gates.rs).
 //!
-//! CDXC:VoiceMode 2026-10-20 WHY:
-//! The voice and the speed are the computer's settings, shared by every client, so the phone saves them here instead of keeping its own. The write goes through the running desktop app's `updateSettingsPatch` (CDXC:Settings 2026-09-09: settings writes go through the app, never a direct file write); this endpoint only checks the values first, so a remote client can change these two settings and nothing else.
+//! CDXC:VoiceMode 2026-11-30 WHY:
+//! The voice, the speed and the other voice settings are the computer's, shared by every client, so the phone saves them here instead of keeping its own. This endpoint checks the values and hands the patch to the save every API settings write uses (`save_settings_patch` in server/zmx_http.rs): the running desktop app's `updateSettingsPatch` (CDXC:Settings 2026-09-09: settings writes go through the app), or gxserver itself on a computer that never had the app (headless_settings.rs, the user's Q1653). So the phone's Settings › Voice also saves on a computer that runs gxserver only, which matters most for the six read-out settings: this route is the only one in Ghostex that changes them there. Supersedes the 2026-10-20 note, when this route reached the desktop app only and answered 503 without it.
 
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
@@ -200,15 +200,7 @@ pub(crate) async fn handle_set_voice_agent_settings_http(
     let mut payload = Map::new();
     payload.insert("patch".to_string(), Value::Object(patch.clone()));
     payload.insert("source".to_string(), json!("voiceAgent:remote"));
-    match state
-        .event_hub
-        .dispatch_renderer_command(
-            "updateSettingsPatch".to_string(),
-            payload,
-            RENDERER_TIMEOUT_MS,
-        )
-        .await
-    {
+    match crate::server::save_settings_patch(state, payload, RENDERER_TIMEOUT_MS).await {
         Ok(_) => {
             // Every running call follows the new mode at once (`Conversation::set_call_mode`).
             if let Some(mode) = patch.get(keys::CALL_MODE_SETTING).and_then(Value::as_str) {
@@ -226,10 +218,10 @@ pub(crate) async fn handle_set_voice_agent_settings_http(
                 ),
             )
         }
-        Err(error) => routed_json(
+        Err(failure) => routed_json(
             Some(endpoint_path),
-            StatusCode::SERVICE_UNAVAILABLE,
-            rpc_error(error.code, error.message, Some(request_id)),
+            failure.status,
+            rpc_error(failure.code, failure.message, Some(request_id)),
         ),
     }
 }
