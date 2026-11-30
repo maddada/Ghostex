@@ -43,9 +43,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             "SOUL.md was edited outside Ghostex, so Researcher still follows the instructions saved in Ghostex. Save new instructions with `ghostex gbots edit Researcher --soul-file <file>`."
         ),
     });
-    let status = json!({ "agents": [
-        { "agentId": "claude", "name": "Claude Code" },
-        { "agentId": "codex", "name": "Codex" },
+    let status = json!({ "gbotAgents": [
+        { "agentId": "claude", "name": "Claude Code", "family": "claude" },
+        { "agentId": "codex", "name": "Codex", "family": "codex" },
+        { "agentId": "opencode", "name": "OpenCode", "family": "opencode" },
+        { "agentId": "kiro", "name": "Kiro CLI", "family": "kiro" },
     ]});
     let record = GbotSettingsRecord::from_show(&bot).expect("the demo bot");
     let fail = demo.state == "failed";
@@ -141,6 +143,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .starts_with("memory")
             .then(|| memory_fixture(&demo.state)),
         agents: gbot_agent_choices(Some(&status), &record.agent_id),
+        screen_held_agents: gbot_screen_held_agents(Some(&status)),
         record,
         palette: demo.palette,
         tab: match demo.state.as_str() {

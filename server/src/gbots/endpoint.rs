@@ -672,11 +672,10 @@ pub(super) fn create(
     let rows = super::session::bot_agent_rows(repository)?;
     let agent_id = match fields.agent_id.as_deref().map(str::trim) {
         Some(agent_id) if !agent_id.is_empty() => agent_id.to_string(),
-        _ => crate::coordinators::default_coordinator_launcher(&rows).ok_or_else(|| {
-            DomainStateError::bad_request(format!(
-                "No agent a GBot can run on is set up here. Set up {} first.",
-                crate::coordinators::coordinator_agent_families_text()
-            ))
+        _ => super::session::default_bot_agent(&rows).ok_or_else(|| {
+            DomainStateError::bad_request(
+                "No agent is turned on here. Turn one on in Settings > Agents first.",
+            )
         })?,
     };
     super::session::check_agent(&rows, &agent_id)?;

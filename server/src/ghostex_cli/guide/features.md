@@ -5901,7 +5901,10 @@ Setting: `botAutomationsHidden` (on by default, which keeps the feed hidden).
 
 GBots (beta) are your own team of bots, led by Ghostex AI. Each GBot
 has a name, a role, standing instructions, an icon and a colour, and a memory
-it keeps in every chat; its chats run on your own Claude Code or Codex. Turn
+it keeps in every chat; its chats run on any agent you have turned on in
+Settings > Agents (Claude Code, Codex, OpenCode, Pi, Cursor CLI, Copilot,
+Antigravity, Kiro CLI, a custom agent and the rest, terminal or Native), and each
+GBot can run on a different one. Turn
 them on in Settings > Extensions, on the Experimental tab (for a connected
 computer, pick it at the top of that page first): they are off by
 default, and turning them on asks for your approval (Touch
@@ -5926,7 +5929,11 @@ you turn them back on.
   Department, Memory, Routines, Computer and Bot API, each described below. A
   new GBot starts at Ask; a Codex GBot starts at Full permissions, because Codex's
   sandbox below Full permissions can't reach Ghostex, and Codex still keeps it out of your
-  secret folders. Only you can let a GBot do more.
+  secret folders. Only you can let a GBot do more. Whatever agent it runs on, every
+  chat starts by reading its brief with `ghostex gbots brief` (its name, instructions
+  and memory), and its folder's CLAUDE.md and AGENTS.md hold the same brief for agents
+  that read them. Turning off Computer use takes the screen tools away from Claude
+  Code and Codex only; on other agents it asks the GBot not to use them.
 - **Adding a GBot**: press + on the GBots heading, ask Ghostex AI for one, or run
   `ghostex gbots create --name <name> --title <role>` (add `--soul-file
   <file>` for its instructions, `--agent <id>` for what it runs on, `--icon`

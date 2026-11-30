@@ -158,6 +158,8 @@ pub(crate) struct GbotSettingsModalConfig {
     pub(crate) record: GbotSettingsRecord,
     /// `(agentId, name)` the bot may run on (`gbot_agent_choices`).
     pub(crate) agents: Vec<(String, String)>,
+    /// The agent ids Computer use off keeps off the screen tools (`gbot_screen_held_agents`).
+    pub(crate) screen_held_agents: Vec<String>,
     pub(crate) palette: ModalPalette,
     /// The tab it opens on.
     pub(crate) tab: GbotSettingsTab,
@@ -175,6 +177,7 @@ pub(crate) struct GpuiGbotSettingsModalWindow {
     pub(super) original: GbotSettingsRecord,
     pub(super) draft: GbotSettingsRecord,
     pub(super) agents: Vec<(String, String)>,
+    pub(super) screen_held_agents: Vec<String>,
     pub(super) tab: GbotSettingsTab,
     pub(super) name_input: Entity<InputState>,
     pub(super) title_input: Entity<InputState>,
@@ -344,6 +347,7 @@ impl GpuiGbotSettingsModalWindow {
             original: record.clone(),
             draft: record,
             agents: config.agents,
+            screen_held_agents: config.screen_held_agents,
             tab: config.tab,
             name_input,
             title_input,
@@ -484,6 +488,14 @@ impl GpuiGbotSettingsModalWindow {
         self.agents
             .iter()
             .position(|(id, _)| *id == self.draft.agent_id)
+    }
+
+    /// The name of the agent the bot runs on (its id when the list lacks it).
+    pub(super) fn agent_name(&self) -> String {
+        self.agent_index()
+            .and_then(|index| self.agents.get(index))
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| self.draft.agent_id.clone())
     }
 
     pub(super) fn choose_agent(&mut self, index: usize, cx: &mut Context<Self>) {

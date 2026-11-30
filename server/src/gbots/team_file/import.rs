@@ -171,13 +171,12 @@ pub(crate) fn plan(
             crate::gbots::session::check_agent(&rows, agent_id)?;
             Some(agent_id.to_string())
         }
-        _ => crate::coordinators::default_coordinator_launcher(&rows),
+        _ => crate::gbots::session::default_bot_agent(&rows),
     };
     if agent_id.is_none() {
-        read.problems.push(format!(
-            "No agent a GBot can run on is set up here. Set up {} first.",
-            crate::coordinators::coordinator_agent_families_text()
-        ));
+        read.problems.push(
+            "No agent is turned on here. Turn one on in Settings > Agents first.".to_string(),
+        );
     }
     let approval = agent_id
         .as_deref()

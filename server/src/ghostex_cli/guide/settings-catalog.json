@@ -12787,7 +12787,7 @@
     {
       "key": "gbots",
       "title": "GBots",
-      "subtitle": "Your own team of bots under Ghostex AI, each with its own instructions and memory, running on your Claude Code or Codex.",
+      "subtitle": "Your own team of bots under Ghostex AI, each with its own instructions and memory, running on any agent you have turned on.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -12986,7 +12986,7 @@
     {
       "key": "gbotsEnabled",
       "title": "GBots",
-      "subtitle": "Turn GBots on or off: your own team of bots under Ghostex AI, running on your Claude Code or Codex. Off by default.",
+      "subtitle": "Turn GBots on or off: your own team of bots under Ghostex AI, running on any agent you have turned on. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

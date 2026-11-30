@@ -222,12 +222,34 @@ impl GbotSettingsRecord {
     }
 }
 
-/// The agents a GBot may run on, as `(agentId, name)`: the rows of `/api/chief {op:"status"}`
-/// (the list gxserver checks a GBot's agent against), plus the bot's own agent when that list
-/// lacks it, so the picker always shows what the bot runs on now.
+/// The rows of `/api/chief {op:"status"}` a GBot may run on: `gbotAgents` (every agent turned
+/// on, CDXC:GBots 2026-11-30 in server/src/gbots/session.rs), or `agents` from a gxserver that
+/// predates it (Chief of Staff's list, which was the GBots' list then).
+fn gbot_agent_rows(status: Option<&Value>) -> Option<&Vec<Value>> {
+    let status = status?;
+    status["gbotAgents"]
+        .as_array()
+        .or_else(|| status["agents"].as_array())
+}
+
+/// The agents whose launch Ghostex can keep off the screen tools when Computer use is off
+/// (server/src/agents/gbot_computer_use.rs: Claude Code and Codex).
+pub(crate) fn gbot_screen_held_agents(status: Option<&Value>) -> Vec<String> {
+    gbot_agent_rows(status)
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| matches!(row["family"].as_str(), Some("claude" | "codex")))
+                .filter_map(|row| row["agentId"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The agents a GBot may run on, as `(agentId, name)`: [`gbot_agent_rows`] (the list gxserver
+/// checks a GBot's agent against), plus the bot's own agent when that list lacks it, so the picker
+/// always shows what the bot runs on now.
 pub(crate) fn gbot_agent_choices(status: Option<&Value>, current: &str) -> Vec<(String, String)> {
-    let mut agents: Vec<(String, String)> = status
-        .and_then(|status| status["agents"].as_array())
+    let mut agents: Vec<(String, String)> = gbot_agent_rows(status)
         .map(|rows| {
             rows.iter()
                 .filter_map(|row| {

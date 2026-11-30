@@ -103,6 +103,7 @@ impl GhostexGpuiApp {
             memory,
             departments: None,
             agents: gbot_agent_choices(status.as_ref(), &record.agent_id),
+            screen_held_agents: gbot_screen_held_agents(status.as_ref()),
             record,
             palette: self.gpui_native_panel_palette(),
             tab,

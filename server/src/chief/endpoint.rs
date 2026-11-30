@@ -215,17 +215,40 @@ fn status(state: &AppState) -> Result<Value, DomainStateError> {
     let earlier_chats = super::session::earlier_chats(&repository, &db);
     // Only agents whose CLI is installed are offered (CDXC:AgentLauncher 2026-11-21 in
     // agents/cli_missing.rs).
-    let agents: Vec<Value> = chief_agent_rows(&repository.list_projects()?)
+    let projects = repository.list_projects()?;
+    let installed = |rows: Vec<Value>| -> Vec<Value> {
+        rows.into_iter()
+            .filter(|row| {
+                !crate::agents::launcher_row_cli_missing(row, state.paths.agent_config_home_dir())
+            })
+            .collect()
+    };
+    let agents: Vec<Value> = installed(chief_agent_rows(&projects))
         .into_iter()
-        .filter(|row| {
-            !crate::agents::launcher_row_cli_missing(row, state.paths.agent_config_home_dir())
-        })
         .map(|row| {
             json!({
                 "agentId": row.get("agentId").cloned().unwrap_or(Value::Null),
                 "name": row.get("name").cloned().unwrap_or(Value::Null),
                 "icon": row.get("icon").cloned().unwrap_or(Value::Null),
                 "family": crate::coordinators::coordinator_launcher_family(&row),
+            })
+        })
+        .collect();
+    // The agents a GBot may run on: every agent turned on (gbots/session.rs `bot_agent_rows`,
+    // CDXC:GBots 2026-11-30). A new field, so older clients keep reading `agents`.
+    let gbot_rows = installed(crate::gbots::bot_agent_rows_from_projects(&projects));
+    let gbot_agents: Vec<Value> = gbot_rows
+        .iter()
+        .map(|row| {
+            let agent_id = row
+                .get("agentId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            json!({
+                "agentId": agent_id,
+                "name": row.get("name").cloned().unwrap_or(Value::Null),
+                "icon": row.get("icon").cloned().unwrap_or(Value::Null),
+                "family": crate::gbots::bot_agent_family(&gbot_rows, agent_id),
             })
         })
         .collect();
@@ -245,9 +268,10 @@ fn status(state: &AppState) -> Result<Value, DomainStateError> {
         "defaultAgentId": super::model::agent_for_next_chat(
             &state.paths,
             &db,
-            &chief_agent_rows(&repository.list_projects()?),
+            &chief_agent_rows(&projects),
         ),
         "agents": agents,
+        "gbotAgents": gbot_agents,
         // Its earlier chats still open (asleep), newest first, for the row's Earlier Chats.
         "earlierChats": earlier_chats,
     }))

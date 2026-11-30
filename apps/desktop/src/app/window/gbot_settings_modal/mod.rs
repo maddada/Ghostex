@@ -29,7 +29,7 @@ pub(crate) use department::GbotDepartmentReply;
 pub(crate) use memory::GbotMemoryReply;
 pub(crate) use model::{
     GBOT_SETTINGS_MODAL_INITIAL_HEIGHT, GBOT_SETTINGS_MODAL_WIDTH, GbotSettingsRecord,
-    gbot_agent_choices,
+    gbot_agent_choices, gbot_screen_held_agents,
 };
 pub(crate) use routines::GbotRoutinesReply;
 pub(crate) use window::{
