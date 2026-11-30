@@ -5928,8 +5928,15 @@ you turn them back on.
   model it runs on, how much it may do without asking), Instructions,
   Department, Memory, Routines, Computer and Bot API, each described below. A
   new GBot starts at Ask; a Codex GBot starts at Full permissions, because Codex's
-  sandbox below Full permissions can't reach Ghostex, and Codex still keeps it out of your
-  secret folders. Only you can let a GBot do more. Whatever agent it runs on, every
+  sandbox below Full permissions can't reach Ghostex. Only Codex at Full permissions is
+  kept out of your secret folders. Only you can let a GBot do more, and moving a GBot to
+  another agent starts it again at that agent's own level, with the agent's default model.
+  Allow edits edits without asking only on Claude Code and Codex; elsewhere the agent may
+  still ask. Full permissions stops an agent asking only where Ghostex has a switch for it;
+  an agent whose command in Settings > Agents already runs without asking can only run a
+  GBot at Full permissions. Claude (cloud) can't run a GBot, and on Windows a GBot runs only
+  on agents whose screen Ghostex can read (Claude Code, Codex, OpenCode, Pi, Cursor CLI,
+  Copilot, Antigravity, Grok Build, Hermes and a few more). Whatever agent it runs on, every
   chat starts by reading its brief with `ghostex gbots brief` (its name, instructions
   and memory), and its folder's CLAUDE.md and AGENTS.md hold the same brief for agents
   that read them. Turning off Computer use takes the screen tools away from Claude

@@ -236,8 +236,9 @@ fn status(state: &AppState) -> Result<Value, DomainStateError> {
         .collect();
     // The agents a GBot may run on: every agent turned on (gbots/session.rs `bot_agent_rows`,
     // CDXC:GBots 2026-11-30), with `installed: false` on one whose CLI is missing, so a picker
-    // can still name a bot's own agent while it offers only installed ones. A new field, so older
-    // clients keep reading `agents`.
+    // can still name a bot's own agent while it offers only installed ones, and `skipsAsking`
+    // when Ghostex has a switch that stops that agent asking (Full permissions does something
+    // there). A new field, so older clients keep reading `agents`.
     let gbot_rows = crate::gbots::bot_agent_rows_from_projects(&projects);
     let gbot_agents: Vec<Value> = gbot_rows
         .iter()
@@ -246,11 +247,21 @@ fn status(state: &AppState) -> Result<Value, DomainStateError> {
                 .get("agentId")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            let family = crate::gbots::bot_agent_family(&gbot_rows, agent_id);
             json!({
                 "agentId": agent_id,
                 "name": row.get("name").cloned().unwrap_or(Value::Null),
                 "icon": row.get("icon").cloned().unwrap_or(Value::Null),
-                "family": crate::gbots::bot_agent_family(&gbot_rows, agent_id),
+                // Read as the launch reads it (agents/accept_all.rs `apply_accept_all_spec`).
+                "skipsAsking": crate::agents::accept_all_spec(agent_id)
+                    .or_else(|| {
+                        row.get("icon")
+                            .and_then(Value::as_str)
+                            .and_then(crate::agents::default_agent_icon_to_id)
+                            .and_then(crate::agents::accept_all_spec)
+                    })
+                    .is_some(),
+                "family": family,
                 "installed": !crate::agents::launcher_row_cli_missing(
                     row,
                     state.paths.agent_config_home_dir(),

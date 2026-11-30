@@ -109,7 +109,7 @@ pub(crate) use routine_runs::{
     SettledRoutineRun,
 };
 pub(crate) use session::{
-    bot_agent_family, bot_agent_rows_from_projects, rewrite_queued_gbots_first_lines,
+    bot_agent_family, bot_agent_rows_from_projects, rewrite_queued_gbots_first_lines, CHAT_KEY,
 };
 pub(crate) use skill::install_for_visiting_chat as install_gbots_skill_for_visiting_chat;
 pub(crate) use skill::{is_gbots_skill_openai_yaml, is_unedited_gbots_skill_md};

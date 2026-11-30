@@ -45,6 +45,8 @@ pub(crate) enum GuardRefusal {
     InputBox(String),
     /// The screen could not be read, for an agent that needs it read.
     Unreadable,
+    /// Only a shell holds the terminal, for an agent whose input box Ghostex can't read.
+    ShellInFront,
 }
 
 impl GuardRefusal {
@@ -52,7 +54,40 @@ impl GuardRefusal {
         match self {
             Self::Prompt(reason) | Self::InputBox(reason) => reason,
             Self::Unreadable => "The agent's screen could not be read before typing.",
+            Self::ShellInFront => "Only the shell was running in the agent's terminal.",
         }
+    }
+}
+
+/// What a sender is told when the agent's program isn't running in its terminal.
+const AGENT_NOT_RUNNING: &str =
+    "The agent isn't running in its terminal, so nothing was typed. Your message goes out once it starts.";
+
+/// Whether the terminal of an agent whose input box Ghostex can't read has only a shell in front
+/// (or can't be read), so a message typed now would be run by the shell.
+///
+/// CDXC:SessionChat 2026-11-30 WHY: GBots on every agent (PR #918 review): for an agent with no
+/// input-box reader (Amp, Kiro, Droid, custom agents and the rest) the screen says nothing, so a
+/// message was typed whatever held the terminal. When the agent program had exited or never
+/// started, the shell ran the message line by line, backticks and all. The terminal knows which
+/// process is in front (zmx/foreground_job.rs), so the write waits for something other than a
+/// shell there. A read that fails refuses too; the queue tries again. Windows can't read it, so
+/// GBots there run only on agents with a reader (gbots/session.rs `bot_agent_rows_from_projects`).
+fn shell_in_front(agent: Option<&str>, zmx_name: &str) -> bool {
+    let Some(agent) = agent else {
+        return false;
+    };
+    if crate::session_chat_composer::has_session_chat_composer_signature(Some(agent)) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        crate::zmx::zmx_session_runs_foreground_command(zmx_name) != Some(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = zmx_name;
+        false
     }
 }
 
@@ -301,6 +336,8 @@ pub(crate) async fn write_session_chat_payload_guarded(
                 .and_then(|()| {
                     if prompt_card_arrived_since(&project, &session, since) {
                         Err(GuardRefusal::Prompt(PROMPT_CARD_ARRIVED.to_string()))
+                    } else if shell_in_front(check_agent.as_deref(), &name) {
+                        Err(GuardRefusal::ShellInFront)
                     } else {
                         Ok(())
                     }
@@ -376,7 +413,9 @@ fn refused(
     crate::session_chat_send_diagnostics::record_send_recovery_from_worker(
         match refusal {
             GuardRefusal::Prompt(_) => "sessionChatSendHeldForPrompt",
-            GuardRefusal::InputBox(_) | GuardRefusal::Unreadable => "sessionChatSendGuardRefused",
+            GuardRefusal::InputBox(_) | GuardRefusal::Unreadable | GuardRefusal::ShellInFront => {
+                "sessionChatSendGuardRefused"
+            }
         },
         project_id,
         session_id,
@@ -397,6 +436,10 @@ fn refused(
         GuardRefusal::Unreadable => SessionChatSendError::new(
             SessionChatSendFailure::ComposerNotReady,
             SCREEN_UNREADABLE_HELD.to_string(),
+        ),
+        GuardRefusal::ShellInFront => SessionChatSendError::new(
+            SessionChatSendFailure::ComposerNotReady,
+            AGENT_NOT_RUNNING.to_string(),
         ),
     }
 }

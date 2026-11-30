@@ -160,6 +160,10 @@ pub(crate) struct GbotSettingsModalConfig {
     pub(crate) agents: Vec<(String, String)>,
     /// The agent ids Computer use off keeps off the screen tools (`gbot_screen_held_agents`).
     pub(crate) screen_held_agents: Vec<String>,
+    /// The agent ids Full permissions stops asking (`gbot_skips_asking_agents`).
+    pub(crate) skips_asking_agents: Vec<String>,
+    /// The Codex agent ids (`gbot_codex_agents`).
+    pub(crate) codex_agents: Vec<String>,
     pub(crate) palette: ModalPalette,
     /// The tab it opens on.
     pub(crate) tab: GbotSettingsTab,
@@ -178,6 +182,8 @@ pub(crate) struct GpuiGbotSettingsModalWindow {
     pub(super) draft: GbotSettingsRecord,
     pub(super) agents: Vec<(String, String)>,
     pub(super) screen_held_agents: Vec<String>,
+    pub(super) skips_asking_agents: Vec<String>,
+    pub(super) codex_agents: Vec<String>,
     pub(super) tab: GbotSettingsTab,
     pub(super) name_input: Entity<InputState>,
     pub(super) title_input: Entity<InputState>,
@@ -348,6 +354,8 @@ impl GpuiGbotSettingsModalWindow {
             draft: record,
             agents: config.agents,
             screen_held_agents: config.screen_held_agents,
+            skips_asking_agents: config.skips_asking_agents,
+            codex_agents: config.codex_agents,
             tab: config.tab,
             name_input,
             title_input,

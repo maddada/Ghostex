@@ -53,9 +53,11 @@ pub(crate) fn bot_agent_rows(
     Ok(bot_agent_rows_from_projects(&repository.list_projects()?))
 }
 
-/// [`bot_agent_rows`] from the project list.
+/// [`bot_agent_rows`] from the project list. Claude (cloud) is left out: its chats run on
+/// claude.ai's computers from a GitHub repository, and a GBot's folder is none, so every chat of
+/// a GBot on it would fail.
 pub(crate) fn bot_agent_rows_from_projects(projects: &[Value]) -> Vec<Value> {
-    crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
+    let rows: Vec<Value> = crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -64,8 +66,28 @@ pub(crate) fn bot_agent_rows_from_projects(projects: &[Value]) -> Vec<Value> {
             row.get("command")
                 .and_then(Value::as_str)
                 .is_some_and(|command| !command.trim().is_empty())
+                && row.get("agentId").and_then(Value::as_str) != Some("claude-cloud")
         })
-        .collect()
+        .collect();
+    // Windows can't tell whether the agent or its shell holds the terminal, so a GBot there runs
+    // only on agents whose input box Ghostex reads before it types (CDXC:SessionChat 2026-11-30
+    // in session_chat_send/guarded_write.rs).
+    #[cfg(not(unix))]
+    let rows = {
+        let all = rows.clone();
+        rows.into_iter()
+            .filter(|row| {
+                let id = row
+                    .get("agentId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                crate::session_chat_composer::has_session_chat_composer_signature(
+                    bot_agent_family(&all, id).as_deref(),
+                )
+            })
+            .collect()
+    };
+    rows
 }
 
 /// The agent a new bot runs on when none is named: the first coordinator family turned on

@@ -144,6 +144,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .then(|| memory_fixture(&demo.state)),
         agents: gbot_agent_choices(Some(&status), &record.agent_id),
         screen_held_agents: gbot_screen_held_agents(Some(&status)),
+        skips_asking_agents: gbot_skips_asking_agents(Some(&status)),
+        codex_agents: gbot_codex_agents(Some(&status)),
         record,
         palette: demo.palette,
         tab: match demo.state.as_str() {

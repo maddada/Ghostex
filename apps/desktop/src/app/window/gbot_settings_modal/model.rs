@@ -245,6 +245,74 @@ pub(crate) fn gbot_screen_held_agents(status: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The Codex agents among the GBot's choices: their GBots start at Full (`GBOT_CODEX_APPROVAL_NOTE`).
+pub(crate) fn gbot_codex_agents(status: Option<&Value>) -> Vec<String> {
+    gbot_agent_rows(status)
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row["family"].as_str() == Some("codex"))
+                .filter_map(|row| row["agentId"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The agents Ghostex can start without asking, so Full permissions does what it says: rows with
+/// `skipsAsking` (server/src/chief/endpoint.rs), or Claude Code and Codex from a gxserver that
+/// predates it.
+pub(crate) fn gbot_skips_asking_agents(status: Option<&Value>) -> Vec<String> {
+    gbot_agent_rows(status)
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| {
+                    row["skipsAsking"].as_bool().unwrap_or_else(|| {
+                        matches!(row["family"].as_str(), Some("claude" | "codex"))
+                    })
+                })
+                .filter_map(|row| row["agentId"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The approval line under the control for a GBot on `agent` (named `agent_name`): what the level
+/// does there. Allow edits is an accept-edits mode only Claude Code and Codex have (`edits_held`);
+/// Full only stops an agent asking when Ghostex has a switch for it (`skips_asking`), and only
+/// Codex at Full is kept out of the secret folders (server/src/agents/home_secret_folders.rs).
+pub(crate) fn gbot_approval_hint(
+    approval: &str,
+    agent_name: &str,
+    edits_held: bool,
+    skips_asking: bool,
+    codex: bool,
+) -> String {
+    let base = GBOT_APPROVALS
+        .iter()
+        .find(|(id, _, _)| *id == approval)
+        .map(|(_, _, hint)| *hint)
+        .unwrap_or(GBOT_APPROVALS[0].2);
+    let mut lines = vec![match approval {
+        "edits" | "auto" if !edits_held => format!(
+            "{agent_name} may still ask before edits: only Claude Code and Codex get an edit-without-asking mode from Ghostex."
+        ),
+        "full" if !skips_asking => format!(
+            "Ghostex has no switch that stops {agent_name} asking, so it asks as its own settings say."
+        ),
+        _ => base.to_string(),
+    }];
+    if approval == "full" {
+        lines.push(GBOT_SECRET_FOLDERS_NOTE.to_string());
+    }
+    if codex {
+        lines.push(GBOT_CODEX_APPROVAL_NOTE.to_string());
+    }
+    lines.join("\n")
+}
+
+/// Which GBots Full permissions keeps out of the secret folders.
+pub(crate) const GBOT_SECRET_FOLDERS_NOTE: &str =
+    "Only Codex at Full permissions is kept out of your secret folders.";
+
 /// What follows the name of a GBot's agent whose CLI is missing, in its picker.
 pub(crate) const GBOT_AGENT_NOT_INSTALLED: &str = " (not installed)";
 
