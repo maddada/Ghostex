@@ -256,3 +256,31 @@ fn held_folders(writable: &[PathBuf], deny_paths: &[String]) -> Vec<String> {
         .map(|folder| folder.to_string_lossy().into_owned())
         .collect()
 }
+
+/// A profile's inline TOML table (the text a `-c permissions.<name>=...` flag carries) as the JSON
+/// value a Codex app-server request takes for the same table. `None` when the text is not one
+/// inline table of strings, booleans, whole numbers, arrays and tables.
+pub(crate) fn codex_profile_table(body: &str) -> Option<serde_json::Value> {
+    fn json(value: &toml_edit::Value) -> Option<serde_json::Value> {
+        Some(match value {
+            toml_edit::Value::String(text) => serde_json::Value::String(text.value().clone()),
+            toml_edit::Value::Boolean(flag) => serde_json::Value::Bool(*flag.value()),
+            toml_edit::Value::Integer(number) => serde_json::Value::from(*number.value()),
+            toml_edit::Value::Array(items) => {
+                serde_json::Value::Array(items.iter().map(json).collect::<Option<Vec<_>>>()?)
+            }
+            toml_edit::Value::InlineTable(table) => serde_json::Value::Object(
+                table
+                    .iter()
+                    .map(|(key, value)| Some((key.to_string(), json(value)?)))
+                    .collect::<Option<serde_json::Map<_, _>>>()?,
+            ),
+            toml_edit::Value::Float(_) | toml_edit::Value::Datetime(_) => return None,
+        })
+    }
+    let document = format!("profile = {body}")
+        .parse::<toml_edit::DocumentMut>()
+        .ok()?;
+    let table = document.get("profile")?.as_value()?;
+    table.is_inline_table().then(|| json(table)).flatten()
+}

@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 /// defined themselves: it extends theirs and adds Ghostex's denies.
 pub(super) const KEEP_CUSTOM_PROFILE: &str = "ghostex-keep";
 
-/// The name Codex knows one of Ghostex's profiles by for one start of the app-server.
+/// The name Codex knows one of Ghostex's profiles by for one thread open.
 ///
 /// CDXC:AgentSandbox 2026-11-30 WHY:
-/// Security review of PR #877, finding N1: Codex merges config tables across layers key by key, so a lower layer can add keys to a table a higher one defines. Ghostex's profiles had fixed names (`ghostex-ro`, `ghostex-ws`, ...), and a trusted project's `.codex/config.toml` holding `[permissions.ghostex-ro.filesystem]` with `"<home>" = "write"` made the home folder writable in a read-only chat, without naming a sandbox anywhere, in Keep default chats and in chats with a picked level alike. Each start of the app-server now defines the profiles under names ending in 122 random bits (`fresh_profile_suffix`), which are used in the launch flags and wherever a thread names its profile, so no file written beforehand can name one. The plain names stay the host's own way to tell the profiles apart. A saved thread resumes under the new names because `thread/resume` always names its profile (checked on codex-cli 0.172.0; without a name Codex refuses a thread whose saved profile no longer exists).
+/// Security review of PR #877, finding N1: Codex merges config tables across layers key by key, so a lower layer can add keys to a table a higher one defines. Ghostex's profiles had fixed names (`ghostex-ro`, `ghostex-ws`, ...), and a trusted project's `.codex/config.toml` holding `[permissions.ghostex-ro.filesystem]` with `"<home>" = "write"` made the home folder writable in a read-only chat, without naming a sandbox anywhere, in Keep default chats and in chats with a picked level alike. Each start of the app-server gives the profile its thread opens on a name ending in 122 random bits (`fresh_profile_suffix`), so no file written beforehand can name it. The name was first on Codex's command line with the profile's table; both now travel only in the request that opens the thread (`thread_profile_config`). The plain names stay the host's own way to tell the profiles apart. A saved thread resumes under the new name because `thread/resume` always defines and names its profile (checked on codex-cli 0.172.0; without a name Codex refuses a thread whose saved profile no longer exists).
 pub(super) fn profile_name(plain: &str, suffix: &str) -> String {
     format!("{plain}-{suffix}")
 }
@@ -431,36 +431,76 @@ pub(super) fn keep_default_thread_config(
     sandbox: &CodexOwnSandbox,
     api: bool,
     deny_paths: &[String],
-    suffix: &str,
-) -> (&'static str, Value) {
-    let named = |profile: &'static str| {
-        (
-            profile,
-            json!({ "default_permissions": profile_name(profile, suffix) }),
-        )
-    };
+) -> (&'static str, Option<Value>) {
     match (sandbox, api) {
-        (CodexOwnSandbox::ReadOnly | CodexOwnSandbox::Custom(_), true) => named("ghostex-api-ro"),
-        (CodexOwnSandbox::Workspace | CodexOwnSandbox::FullAccess, true) => named("ghostex-api-ws"),
-        (CodexOwnSandbox::ReadOnly, false) => named("ghostex-ro"),
-        (CodexOwnSandbox::Workspace, false) => named("ghostex-ws"),
-        (CodexOwnSandbox::FullAccess, false) => named("ghostex-full"),
+        (CodexOwnSandbox::ReadOnly | CodexOwnSandbox::Custom(_), true) => ("ghostex-api-ro", None),
+        (CodexOwnSandbox::Workspace | CodexOwnSandbox::FullAccess, true) => {
+            ("ghostex-api-ws", None)
+        }
+        (CodexOwnSandbox::ReadOnly, false) => ("ghostex-ro", None),
+        (CodexOwnSandbox::Workspace, false) => ("ghostex-ws", None),
+        (CodexOwnSandbox::FullAccess, false) => ("ghostex-full", None),
         (CodexOwnSandbox::Custom(parent), false) => {
             let filesystem: Map<String, Value> = deny_paths
                 .iter()
                 .map(|path| (path.clone(), json!("deny")))
                 .collect();
-            let name = profile_name(KEEP_CUSTOM_PROFILE, suffix);
             (
                 KEEP_CUSTOM_PROFILE,
-                json!({
-                    format!("permissions.{name}"): {
-                        "extends": parent,
-                        "filesystem": filesystem,
-                    },
-                    "default_permissions": name,
-                }),
+                Some(json!({ "extends": parent, "filesystem": filesystem })),
             )
         }
     }
+}
+
+/// The `config` of a thread open that defines the profile `table` under `name` and runs the
+/// thread on it.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security re-review of PR #896, item A: the profiles were defined on Codex's command line, under a name made for that start, and each thread open named one. Codex merges a `[permissions.<name>]` table across its config layers key by key, and an entry added under the live name for the chat's own folder does not show in the thread's reply (Codex never lists the folder a thread runs in), so `check_thread_reply` could not see it. The command line is where a name can be read while Codex starts. The table now travels in the request that opens the thread, under a name made for that request: no file can hold the name before the open, and Codex resolves a thread's profile once, when it opens (measured, codex-cli 0.172.0: the reply shows the same sandbox as with the profile on the command line, for all five profiles). `ghostex-keep` was always sent this way.
+/// SEE-ALSO: `profile_named_in_files`, the second look after the open.
+pub(super) fn thread_profile_config(name: &str, table: Value) -> Value {
+    json!({
+        format!("permissions.{name}"): table,
+        "default_permissions": name,
+    })
+}
+
+/// The one config flag Codex is started with for a chat on Ghostex's profiles: its default
+/// permission profile is Codex's built-in read-only one.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// With the profiles in the thread open, Codex's command line names none. Codex refuses to load a config that has a `[permissions]` table and no `default_permissions` (measured, codex-cli 0.172.0: `config/read` answers "config defines `[permissions]` profiles but does not set `default_permissions`"), so one table in any config file, left from an earlier start or put there, made `config/read` fail: the look after the open (`profile_named_in_files`) saw nothing, and a Keep default chat started read-only. A default on the command line keeps the config loadable whatever the files hold. It is the tightest built-in, so a thread opened without a profile of its own would be read-only; every thread the host opens for these chats defines its own.
+pub(super) const LAUNCH_DEFAULT_FLAG: &str = "default_permissions=\":read-only\"";
+
+/// What Codex's config files hold under `name`, the name a thread was just opened on: `None`
+/// when they hold nothing, else the keys they add, for the host's terminal.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// The second look at a thread open (`thread_profile_config` is the first): the profile lives only in the request, so `config/read` for the chat's folder, which shows what the files and Codex's command line say, must have no table at all under the thread's name. One that is there was merged into the profile the thread got, whatever the reply shows, so the thread is not used. Compared as a whole: any table under the name is refused, not only one with known keys.
+pub(super) fn profile_named_in_files(config_read: &Value, name: &str) -> Option<String> {
+    let table = config_read
+        .pointer("/config/permissions")
+        .and_then(|profiles| profiles.get(name))
+        .filter(|table| !table.is_null())?;
+    let mut keys: Vec<String> = Vec::new();
+    // `config/read` fills in every key Codex knows with null; only what is set is named.
+    for (key, value) in table.as_object().into_iter().flatten() {
+        match value.as_object() {
+            Some(inner) => keys.extend(
+                inner
+                    .iter()
+                    .filter(|(_, set)| !set.is_null())
+                    .map(|(inner_key, _)| format!("{key}.{inner_key}")),
+            ),
+            None if value.is_null() => {}
+            None => keys.push(key.clone()),
+        }
+    }
+    keys.truncate(6);
+    Some(if keys.is_empty() {
+        "a table".to_string()
+    } else {
+        keys.join(", ")
+    })
 }
