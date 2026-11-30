@@ -501,8 +501,11 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
                 .enumerate()
                 .filter_map(|(position, action)| {
                     let answer = terminal_notice_action_answer(notice, action);
-                    if !matches!(action.kind.as_str(), "switchToTerminal" | "openModelPicker")
-                        && answer.is_none()
+                    // `openLink` opens the action's `url` in the browser (the renderers do it).
+                    if !matches!(
+                        action.kind.as_str(),
+                        "switchToTerminal" | "openModelPicker" | "openLink"
+                    ) && answer.is_none()
                     {
                         return None;
                     }

@@ -143,6 +143,9 @@ pub enum SessionChatTerminalNoticeActionKind {
     /// Server-side: sleep and wake a session whose agent exited to the shell
     /// (session_chat_agent_restart.rs).
     RestartAgent,
+    /// Client-side: open the action's `url` in the browser. A client from before this kind
+    /// leaves the button out, so a notice that has one also says where the link is.
+    OpenLink,
 }
 
 impl SessionChatTerminalNoticeActionKind {
@@ -153,6 +156,7 @@ impl SessionChatTerminalNoticeActionKind {
             Self::RecoverCodexConversation => "recoverCodexConversation",
             Self::TrustAndRemember => "trustAndRemember",
             Self::RestartAgent => "restartAgent",
+            Self::OpenLink => "openLink",
         }
     }
 }
@@ -162,7 +166,8 @@ pub struct SessionChatTerminalNoticeAction {
     pub id: String,
     pub label: String,
     pub kind: SessionChatTerminalNoticeActionKind,
-    /// Raw bytes for `SendKeys`; never set for `SwitchToTerminal`.
+    /// Raw bytes for `SendKeys`, sent as `send`; the page an `OpenLink` action opens, sent as
+    /// `url`; never set for `SwitchToTerminal`.
     pub send: Option<String>,
 }
 
@@ -217,6 +222,16 @@ impl SessionChatTerminalNoticeAction {
         }
     }
 
+    /// A button that opens `url` in the browser.
+    pub fn open_link(id: &str, label: &str, url: &str) -> Self {
+        Self {
+            id: id.to_string(),
+            label: label.to_string(),
+            kind: SessionChatTerminalNoticeActionKind::OpenLink,
+            send: Some(url.to_string()),
+        }
+    }
+
     pub fn trust_and_remember() -> Self {
         Self {
             id: "trustAndRemember".to_string(),
@@ -232,7 +247,11 @@ impl SessionChatTerminalNoticeAction {
         map.insert("label".to_string(), json!(self.label));
         map.insert("kind".to_string(), json!(self.kind.as_str()));
         if let Some(send) = self.send.as_deref() {
-            map.insert("send".to_string(), json!(send));
+            let key = match self.kind {
+                SessionChatTerminalNoticeActionKind::OpenLink => "url",
+                _ => "send",
+            };
+            map.insert(key.to_string(), json!(send));
         }
         Value::Object(map)
     }

@@ -496,6 +496,15 @@ impl AgentsTab {
                     cx,
                 );
                 children.push(panel_child(session_mode_row));
+                // Antigravity's private profile, on the computers gxserver runs it on (Linux:
+                // server/src/acp/antigravity_profile.rs `supported_here`).
+                // It applies to Native chats only, so it shows only while Session mode is Native.
+                if family == "antigravity" && current_mode == "non-cli" && cfg!(target_os = "linux")
+                {
+                    for row in self.antigravity_profile_rows(p, cx) {
+                        children.push(panel_child(row));
+                    }
+                }
             }
             if let Some(catalog) = crate::app::gx_chat::current_model_catalog() {
                 let model_family = ghostex_gx_chat_core::menus::catalog::canonical_model_family(
