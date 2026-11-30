@@ -875,7 +875,7 @@ pub fn guard_create_session_params(
 /// when none is stored).
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// The card is written only by the agent's own reports (hooks, its Native host) and gxserver's own cards; `getSession` leaves it out, so a client saving a whole row erased an open card, and another session's token could rewrite what the card said the agent asked.
+/// The card is written only by the agent's own reports (hooks, its Native host) and gxserver's own cards. `/api/updateSession` replaces `runtimeSettings` whole, so an update that named it without the card erased an open card, and one with another card in it, from any session's token, rewrote what the card said the agent asked.
 fn keep_stored_session_chat_prompt(
     stored_runtime: Option<&Map<String, Value>>,
     incoming_runtime: &mut Map<String, Value>,

@@ -8,37 +8,74 @@ use serde_json::{json, Value};
 
 use crate::session_chat::SessionChatInteractivePrompt;
 
-/// BLOCKING (up to the channel's pickup timeout). The card for the request this chat's Native host
-/// answers first, built from the host's own request the way its activity report stores it; `None`
-/// when the host waits on nothing, is not running, or does not answer.
+/// What a Native chat's host says it waits on first.
+pub(crate) enum HostRequest {
+    Waiting(SessionChatInteractivePrompt),
+    Nothing,
+    /// The host is not running, did not answer in time, or holds a request this can't read.
+    NoAnswer,
+}
+
+/// BLOCKING (up to the channel's pickup timeout). The request this chat's Native host answers
+/// first, as a card built the way its activity report stores it.
+pub(crate) fn host_front_request(project_id: &str, session_id: &str) -> HostRequest {
+    let Some(state) = super::channel::channel_state(project_id, session_id) else {
+        return HostRequest::NoAnswer;
+    };
+    match state
+        .get("pendingPermission")
+        .filter(|request| !request.is_null())
+    {
+        None => HostRequest::Nothing,
+        Some(request) => match prompt_from_host_request(request) {
+            Some(prompt) => HostRequest::Waiting(prompt),
+            None => HostRequest::NoAnswer,
+        },
+    }
+}
+
+/// BLOCKING. [`host_front_request`]'s card, `None` when there is none or the host gave no answer.
 pub(crate) fn host_front_prompt(
     project_id: &str,
     session_id: &str,
 ) -> Option<SessionChatInteractivePrompt> {
-    let state = super::channel::channel_state(project_id, session_id)?;
-    prompt_from_host_request(state.get("pendingPermission")?)
+    match host_front_request(project_id, session_id) {
+        HostRequest::Waiting(prompt) => Some(prompt),
+        HostRequest::Nothing | HostRequest::NoAnswer => None,
+    }
 }
+
+/// The host of a Native chat whose row shows an approval gave no answer: nothing can be judged
+/// about the chat until it does.
+pub(crate) struct HostSilent;
 
 /// BLOCKING. The stored card a decision about this session's waiting prompt reads, in the stored
 /// text form: for a Native chat that shows an approval, the host's own front request (`None` when
-/// it waits on none); a question (which only a question request takes, and which some agents ask
-/// at the end of their turn with nothing left waiting in the host), a chat that shows no card
-/// (nothing to decide, so the host is not asked), and every other chat's card as stored.
+/// it waits on none, [`HostSilent`] when it gave no answer); a question (which only a question
+/// request takes, and which some agents ask at the end of their turn with nothing left waiting in
+/// the host), a chat that shows no card (nothing to decide, so the host is not asked), and every
+/// other chat's card as stored.
 pub(crate) fn decision_prompt_setting(
     project_id: &str,
     session_id: &str,
     session: &Value,
-) -> Option<String> {
-    let stored = crate::agents::session_chat_prompt_setting(session)?;
+) -> Result<Option<String>, HostSilent> {
+    let Some(stored) = crate::agents::session_chat_prompt_setting(session) else {
+        return Ok(None);
+    };
     if !super::session_is_acp(session)
         || !matches!(
             crate::session_chat::parse_stored_session_chat_prompt(&stored),
             Some(SessionChatInteractivePrompt::Approval { .. })
         )
     {
-        return Some(stored);
+        return Ok(Some(stored));
     }
-    serde_json::to_string(&host_front_prompt(project_id, session_id)?).ok()
+    match host_front_request(project_id, session_id) {
+        HostRequest::Waiting(prompt) => Ok(serde_json::to_string(&prompt).ok()),
+        HostRequest::Nothing => Ok(None),
+        HostRequest::NoAnswer => Err(HostSilent),
+    }
 }
 
 /// The host's `pendingPermission` (its `to_ghostex_prompt`) as a stored card: an approval is the
