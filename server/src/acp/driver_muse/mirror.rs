@@ -18,17 +18,25 @@ use crate::session_chat::{
     SessionChatSource,
 };
 
-/// Where the chat rows of Muse Code session `session_id` live.
-pub(crate) fn mirror_path(session_id: &str) -> PathBuf {
+/// The folder of every Muse Code chat's rows (Search by Prompt reads it too).
+pub(crate) fn mirror_dir() -> PathBuf {
     ghostex_paths::GhostexPaths::resolve()
         .gxserver_state_dir()
         .join("muse-chat-mirror")
-        .join(format!("{session_id}.jsonl"))
 }
 
-/// MSP session ids are UUIDs; anything else never names a file.
+/// Where the chat rows of Muse Code session `session_id` live.
+pub(crate) fn mirror_path(session_id: &str) -> PathBuf {
+    mirror_dir().join(format!("{session_id}.jsonl"))
+}
+
+/// MSP session ids are UUIDs; anything else never names a file or a `muse resume` word. It starts
+/// with a hex digit, so it never reads as a flag.
+/// SEE-ALSO: `is_muse_session_id` in packages/find/src/scan/muse.rs (the same rule for Search by Prompt).
 pub(crate) fn is_safe_session_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    id.len() <= 64
+        && id.as_bytes().first().is_some_and(u8::is_ascii_hexdigit)
+        && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
 fn append_line(path: &Path, line: &Value) {
@@ -50,7 +58,8 @@ fn append_row(path: &Path, row: &SessionChatMessage) {
 }
 
 /// A fork's chat starts as a copy of its source's rows, because MSP `session/fork` copies every
-/// completed turn. A turn the source was still running is left out, as Muse Code leaves it out.
+/// completed turn. A turn the source was still running is left out, as Muse Code leaves it out,
+/// and so is the source's `museSession` line: the fork writes its own folder and model.
 pub(super) fn copy_for_fork(source_id: &str, fork_id: &str) {
     let target = mirror_path(fork_id);
     if target.exists() {
@@ -59,7 +68,13 @@ pub(super) fn copy_for_fork(source_id: &str, fork_id: &str) {
     let Ok(text) = fs::read_to_string(mirror_path(source_id)) else {
         return;
     };
-    let mut lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let mut lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter(|l| {
+            serde_json::from_str::<Value>(l).map_or(true, |v| v.get("museSession").is_none())
+        })
+        .collect();
     let last_lifecycle = lines.iter().rposition(|line| {
         serde_json::from_str::<Value>(line)
             .ok()
@@ -94,6 +109,19 @@ pub(super) fn copy_for_fork(source_id: &str, fork_id: &str) {
         out.push('\n');
     }
     let _ = fs::write(target, out);
+}
+
+/// Records the folder and model a chat runs on, once, so Search by Prompt can show where a
+/// prompt was typed (`scan_muse` in packages/find reads the `museSession` line; the chat
+/// reader skips it). A chat started before this line existed gets it on its next open.
+pub(super) fn note_session(path: &Path, cwd: &str, model: Option<&str>) {
+    if fs::read_to_string(path).is_ok_and(|text| text.contains("\"museSession\"")) {
+        return;
+    }
+    append_line(
+        path,
+        &json!({ "museSession": { "cwd": cwd, "model": model.unwrap_or_default() } }),
+    );
 }
 
 /// A turn started or ended; `user_row` is the id of the turn's first user row.

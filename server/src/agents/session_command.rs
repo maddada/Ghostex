@@ -387,7 +387,7 @@ pub(crate) fn with_agent_model_options(
             _ if !is_flag => (false, false),
             (
                 "claude" | "codex" | "cursor" | "antigravity" | "copilot" | "grok" | "hermes"
-                | "hermes-agent",
+                | "hermes-agent" | "muse",
                 "--model",
             )
             | ("codex" | "grok" | "hermes" | "hermes-agent", "-m")
@@ -397,11 +397,11 @@ pub(crate) fn with_agent_model_options(
             }
             (
                 "claude" | "codex" | "cursor" | "antigravity" | "copilot" | "grok" | "hermes"
-                | "hermes-agent",
+                | "hermes-agent" | "muse",
                 value,
             ) if model.is_some() && value.starts_with("--model=") => (true, false),
             ("claude" | "antigravity" | "grok", "--effort")
-            | ("copilot" | "grok", "--reasoning-effort")
+            | ("copilot" | "grok" | "muse", "--reasoning-effort")
             | ("hermes" | "hermes-agent", "--reasoning")
                 if effort.is_some() =>
             {
@@ -412,7 +412,7 @@ pub(crate) fn with_agent_model_options(
             {
                 (true, false)
             }
-            ("copilot" | "grok", value)
+            ("copilot" | "grok" | "muse", value)
                 if effort.is_some() && value.starts_with("--reasoning-effort=") =>
             {
                 (true, false)
@@ -488,7 +488,8 @@ pub(crate) fn with_agent_model_options(
                 shell_word(&format!("model_reasoning_effort={effort}"))
             )),
             "pi" | "omp" => result.push_str(&format!(" --thinking {}", shell_word(effort))),
-            "copilot" | "grok" => {
+            // Muse Code's effort flag is `--reasoning-effort` (dev.meta.ai/docs/muse-code/configuration).
+            "copilot" | "grok" | "muse" => {
                 result.push_str(&format!(" --reasoning-effort {}", shell_word(effort)))
             }
             "hermes" | "hermes-agent" => {
