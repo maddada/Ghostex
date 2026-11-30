@@ -346,7 +346,8 @@ fn report(plan: &ImportPlan, stopped: Option<&Stopped>, dry_run: bool, as_json: 
         }
         if stopped.may_still_change {
             println!("The app may still make these changes. Check with --dry-run, then import the file again if it still lists them.");
-        } else {
+        } else if !plan.changes.is_empty() {
+            // With nothing changed there is no rest, and the reason already says what to do.
             println!("Import the file again to change the rest.");
         }
     }

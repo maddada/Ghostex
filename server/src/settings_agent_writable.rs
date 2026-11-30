@@ -85,17 +85,43 @@ pub(crate) fn refused_keys_for_caller(
         .collect()
 }
 
-/// Settings the catalog lists only as app state (its About page), with the page whose own
-/// controls change them: what the refusal names instead.
-const EDITED_ON_PAGE: &[(&str, &str, &str)] = &[("remoteMachines", "Remote machines", "Remote")];
+/// What the refusal calls a setting when the catalog's own words don't fit a sentence, with its
+/// page: Remote machines, which the catalog lists only as app state (its About page), and the
+/// analytics switch, whose catalog title is the whole sentence the Settings row shows (that title
+/// stays as it is for the row, search and Help).
+const EDITED_ON_PAGE: &[(&str, &str, &str)] = &[
+    ("remoteMachines", "Remote machines", "Remote"),
+    ("analyticsEnabled", "Usage analytics", "About"),
+];
 
 /// What a refused change of the read-out settings answers, on this route and on the voice settings
 /// route (server/security_gates.rs): what was not done and where it is done, and nothing about who
 /// asked, since a check knows a caller only by what the request carries.
 pub(crate) const READ_OUT_NOT_CHANGED: &str = "What the voice agent reads out wasn't changed. Change it in Settings > Voice Agent, or in Settings > Voice on your phone.";
 
-/// The refusal's words: what can't be changed and where the user changes it.
-pub(crate) fn refusal_message(keys: &[String]) -> String {
+/// Added to a refusal when the request carried more than what was refused: a refused request
+/// saves none of it.
+const NOTHING_SAVED: &str = "Nothing in this request was saved.";
+
+/// `message`, and, when the refused request also carried something that would have been taken
+/// (`carried_more`), that none of it was saved.
+///
+/// CDXC:Copy 2026-11-30 WHY: a refusal names only what was refused ("… wasn't changed"), and a request with a refused key saves nothing at all, so without this an allowed setting sent beside it reads as saved.
+pub(crate) fn with_nothing_saved(message: &str, carried_more: bool) -> String {
+    if carried_more {
+        format!("{message} {NOTHING_SAVED}")
+    } else {
+        message.to_string()
+    }
+}
+
+/// The refusal's words for a settings patch of `sent` keys of which `keys` were refused: what
+/// wasn't changed and where the user changes it.
+pub(crate) fn refusal_message(keys: &[String], sent: usize) -> String {
+    with_nothing_saved(&refused_words(keys), sent > keys.len())
+}
+
+fn refused_words(keys: &[String]) -> String {
     if !keys.is_empty()
         && keys.iter().all(|key| {
             ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS.contains(&key.as_str())

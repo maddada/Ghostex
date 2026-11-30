@@ -233,7 +233,7 @@ pub(super) async fn save(
     if !refused.is_empty() {
         return Err(error(
             "forbidden",
-            crate::settings_agent_writable::refusal_message(&refused),
+            crate::settings_agent_writable::refusal_message(&refused, patch.len()),
         ));
     }
     let mut payload = Map::new();
