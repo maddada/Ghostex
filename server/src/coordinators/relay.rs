@@ -285,6 +285,14 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
             if let (Some(card), Some(identity)) = (card.as_object_mut(), identity.as_object()) {
                 card.extend(identity.clone());
             }
+            // An Any ACP agent's own name, so the card names it as its chat does. Optional: a
+            // client without it title-cases `agent`.
+            if let Some(name) = card["agent"]
+                .as_str()
+                .and_then(crate::acp::local_command::saved_name_for_agent)
+            {
+                card["agentName"] = json!(name);
+            }
             card["status"] = json!("open");
             card["askedAt"] = json!(iso(live.asked_ms));
             live.card = card.clone();
