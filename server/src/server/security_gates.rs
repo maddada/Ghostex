@@ -47,6 +47,13 @@ pub(crate) fn gate(
             if let Some(message) = relayed_card_refusal(caller, endpoint_path, &params) {
                 return Some(forbidden(endpoint_path, request_id, message));
             }
+            if commandcode_mode_key_refused(state, caller, endpoint_path, &params) {
+                return Some(forbidden(
+                    endpoint_path,
+                    request_id,
+                    "Only your own devices can raise a session's approval level.",
+                ));
+            }
         }
     }
     // Defense-in-depth: enforce accept-all default gating before the early return for
@@ -450,6 +457,41 @@ fn other_session_rename_refused(caller: &Principal, endpoint_path: &str, body: &
                 Value::String(text) => !text.trim().is_empty(),
                 _ => true,
             })
+        })
+}
+
+/// Whether this is the chat's Shift+Tab key for a Command Code session from a caller that is not
+/// one of the user's own devices: there the key walks into Accept edits and Bypass
+/// (CDXC:Security 2026-11-30 at `mode_needs_owner` in session_chat_model_selection.rs).
+fn commandcode_mode_key_refused(
+    state: &AppState,
+    caller: &Principal,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+) -> bool {
+    if caller.is_user_device()
+        || endpoint_path != "/api/sendSessionChatMessage"
+        || !text(params, "key").is_some_and(|key| key.eq_ignore_ascii_case("shift-tab"))
+    {
+        return false;
+    }
+    let (Some(project_id), Some(session_id)) =
+        (text(params, "projectId"), text(params, "sessionId"))
+    else {
+        return false;
+    };
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return false;
+    };
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    repository
+        .get_session(project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some_and(|session| {
+            !crate::acp::session_is_acp(&session)
+                && crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref()
+                    == Some("command-code")
         })
 }
 

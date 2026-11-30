@@ -1577,24 +1577,17 @@ pub(crate) async fn handle_select_session_chat_model_http(
                 }
             }
         }
-        // CDXC:Security 2026-11-30 WHY:
-        // Command Code's Shift+Tab reaches every mode in any session, whatever flags it started with, so a pick of a mode that asks less (Accept edits, Bypass) is the user's own to make, as a raised approval level of a Native chat is above. Any caller may pick Default or Plan.
         if !is_user_device
-            && !is_acp
-            && provider == "command-code"
-            && matches!(
-                parsed_options.mode.as_deref().map(str::trim),
-                Some("accept-edits" | "bypass")
+            && crate::session_chat_model_selection::mode_needs_owner(
+                &provider,
+                is_acp,
+                parsed_options.mode.as_deref(),
             )
         {
             return domain_error_response(
                 endpoint_path,
                 request_id,
-                DomainStateError {
-                    code: "forbidden",
-                    message: "Only your own devices can raise a session's approval level."
-                        .to_string(),
-                },
+                crate::session_chat_model_selection::owner_only_mode_error(),
             );
         }
     }
@@ -1967,6 +1960,16 @@ pub(crate) async fn select_session_chat_model(
         false,
         params,
     )?;
+    // Checked where the pick is applied too: a queued pick carries who asked for its mode.
+    if !is_user_device
+        && crate::session_chat_model_selection::mode_needs_owner(
+            agent.as_deref().unwrap_or_default(),
+            false,
+            options.mode.as_deref(),
+        )
+    {
+        return Err(crate::session_chat_model_selection::owner_only_mode_error());
+    }
     let scope = crate::session_chat_model_selection::read_scope(
         agent.as_deref().unwrap_or_default(),
         params,
