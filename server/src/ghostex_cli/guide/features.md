@@ -2633,7 +2633,10 @@ Ghostex update the copy of Codex your sessions actually run, with the tool that
 installed it (mise, npm, pnpm, bun, Homebrew or the official installer, the same
 update as Settings > Agents), and restart Codex on the same conversation once it
 is idle; the chat shows the update's progress. When Ghostex can't tell which tool
-installed that copy, the card says where it is and how to update it. When Codex
+installed that copy, the card says where it is and how to update it. A Native
+Codex chat that cannot start because the installed Codex is too old shows Codex
+needs an update: Update Codex runs the same update and then starts the chat, and
+Try again starts it after you updated Codex yourself. When Codex
 quits to the terminal (after `/logout`, or an update Codex ran itself), the chat
 says so and offers Restart Codex, which starts it again on the same conversation.
 When Cursor isn't signed in, its chat shows Sign in to Cursor: Sign in opens
@@ -4473,13 +4476,16 @@ which overrides the last model picked in chat for new chats and threads of that
 agent) and default view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
-that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build, Hermes
-Agent, Cursor CLI, Pi, OMP and Kiro CLI), the row also offers
+that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,
+Hermes Agent, Cursor CLI, Pi Agent, OMP and Kiro CLI), the row also offers
 **Session mode** (`agentSessionMode`): **Native** (default on new Chat-first installs;
 structured host inside `zmx` that is faster, more stable, and survives Ghostex reloads
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
 instant switching between Chat and Terminal; fully supported). Existing installs and
 Terminal-first new installs keep their existing mode (existing installs see the one-time Native mode prompt).
+An agent set to Native needs no session resume hook, so its row and expanded panel
+show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
+status` lists its hook as not needed; switching it back to Terminal-based brings them back.
 Rewind to here works in Native Claude Code and Codex chats too: the agent goes back to
 before that message, the message returns to the chat box for editing, and files stay as
 they are. Native Antigravity chats do not offer it, because Antigravity has no way to go back.
