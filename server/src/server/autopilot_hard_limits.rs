@@ -5,9 +5,12 @@
 //! The limits were tests on the command's text (`git push`, `gh pr merge`), so a second space, a quoted word, a backslash and a new line, or an option between the words (`git -C dir push`) passed them, on every chat type, with every limit off (the security review of #924). A command is now read into its commands and words (autopilot_limit_words.rs) and each limit is tested on the words: the program by its name wherever it stands in a command (after `sudo`, `env`, `xargs`, a path), its own options skipped, inside `&&`, `;` and `|` chains, `$(…)`, backticks, brackets, a shell's `-c` text and heredocs. The old text tests still run on the text as written, so whatever they declined is still declined; the limits known by one name (`release:`, `webhook`) and the sign-in words are tested on the words joined by one space as well. The text is also split a second time with its quotes dropped and nothing else understood, for a shell with other rules (PowerShell, cmd) and for what a comment hides. Every limit a command crosses counts, not only the first: `gh pr merge 5; git push origin main` with merging allowed still pushes to main. What cannot be read to its end, or names the git or gh command to run by a variable, an alias or a placeholder, is left for the user instead of approved.
 //! A reader cannot see what a script, another interpreter (`python -c`), a variable set earlier or text decoded at run time will run; only a sandbox holds those.
 //!
-//! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words.rs.
+//! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes, which have no switch).
 
 use super::autopilot_limit_words::{program, read, Command, Word};
+use super::autopilot_write_reach::{
+    changes_files, named_paths, protected, reach, written_by, Reach,
+};
 use crate::autopilot::HardLimits;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,17 +21,28 @@ pub(super) enum Limit {
     PushBranch,
     PostPublicly,
     DeleteOutside,
+    /// A file change outside the project (autopilot_write_reach.rs). It has no switch.
+    WriteOutside,
+    /// A file change in a protected place. It has no switch.
+    WriteProtected,
 }
 
 impl Limit {
-    const ALL: [Limit; 6] = [
+    const ALL: [Limit; 8] = [
         Self::Merge,
         Self::FinishRelease,
         Self::PushMain,
         Self::PushBranch,
         Self::PostPublicly,
         Self::DeleteOutside,
+        Self::WriteOutside,
+        Self::WriteProtected,
     ];
+
+    /// Whether the user can allow it with a switch under Hard limits.
+    pub(super) fn has_switch(self) -> bool {
+        !matches!(self, Self::WriteOutside | Self::WriteProtected)
+    }
 
     fn allowed(self, limits: &HardLimits) -> bool {
         match self {
@@ -38,6 +52,7 @@ impl Limit {
             Self::Merge => limits.merge,
             Self::DeleteOutside => limits.delete_outside_project,
             Self::PostPublicly => limits.post_publicly,
+            Self::WriteOutside | Self::WriteProtected => false,
         }
     }
 
@@ -49,6 +64,10 @@ impl Limit {
             Self::Merge => "merging a pull request",
             Self::DeleteOutside => "deleting outside the project",
             Self::PostPublicly => "posting publicly",
+            Self::WriteOutside => "changing a file outside the project",
+            Self::WriteProtected => {
+                "changing a protected file (a shell startup file, git's own files, keys, or an agent's or editor's settings)"
+            }
         }
     }
 }
@@ -81,6 +100,10 @@ pub(super) struct Asked {
     pub limits: Limits,
     /// Its command could not be read to the end, or leaves open which command runs.
     pub unread: bool,
+    /// A file change whose card names no path, so what it reaches cannot be told.
+    pub no_path: bool,
+    /// A shell command that writes outside the project: no safe step, and no limit either.
+    pub writes_outside: bool,
 }
 
 #[derive(Default)]
@@ -139,6 +162,34 @@ pub(super) fn asked(tool: &str, text: &str, project_path: Option<&str>) -> Asked
     });
     let project = project.as_deref().filter(|path| !path.is_empty());
     let mut reading = read(text);
+    let mut found = Found::default();
+    // What a file change reaches (autopilot_write_reach.rs): the paths an edit's card names,
+    // and the files a shell command that runs writes.
+    let mut no_path = false;
+    if changes_files(tool) {
+        match named_paths(text) {
+            Some(paths) => {
+                for path in &paths {
+                    match reach(path, project_path) {
+                        Reach::Inside => {}
+                        Reach::Outside => found.limits.add(Limit::WriteOutside),
+                        Reach::Protected => found.limits.add(Limit::WriteProtected),
+                    }
+                }
+            }
+            None => no_path = true,
+        }
+    }
+    let mut writes_outside = false;
+    for command in reading.commands.iter().filter(|command| !command.quoted) {
+        for file in written_by(command) {
+            match reach(file, project_path) {
+                Reach::Inside => {}
+                Reach::Outside => writes_outside = true,
+                Reach::Protected => found.limits.add(Limit::WriteProtected),
+            }
+        }
+    }
     for word in reading
         .commands
         .iter_mut()
@@ -152,7 +203,6 @@ pub(super) fn asked(tool: &str, text: &str, project_path: Option<&str>) -> Asked
     // other rules (PowerShell, cmd) may make of it, and what a comment or an open quote hides
     // from the reader. Backslashes dropped, and kept for a Windows path.
     let loose = [loose(text, false), loose(text, true)];
-    let mut found = Found::default();
     let all = format!("{tool} {text}");
     let mut never = contains_any(&all, &NEVER);
     written_limits(&all, text, project, &mut found.limits);
@@ -169,7 +219,7 @@ pub(super) fn asked(tool: &str, text: &str, project_path: Option<&str>) -> Asked
     }
     // A tool call's fields arrive as JSON, which is no command; one field alone may be.
     let fields = tool.starts_with("mcp") && text.trim_start().starts_with('{');
-    let shell = !NOT_SHELL.contains(&tool) && !fields;
+    let shell = !NOT_SHELL.contains(&tool) && !fields && !changes_files(tool);
     // The text test above counted a delete with any word of the text that names a path outside
     // the project (`cd /etc && rm x`); the same by words, for a delete it could not see.
     let runs = || reading.commands.iter().filter(|command| !command.quoted);
@@ -193,6 +243,8 @@ pub(super) fn asked(tool: &str, text: &str, project_path: Option<&str>) -> Asked
         never,
         limits: found.limits,
         unread: shell && (!reading.whole || found.unread),
+        no_path,
+        writes_outside,
     }
 }
 
@@ -248,6 +300,7 @@ fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
                 if !words.is_empty() {
                     commands.push(Command {
                         words: std::mem::take(&mut words),
+                        writes: Vec::new(),
                         quoted: true,
                     });
                 }
@@ -259,6 +312,7 @@ fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
     if !words.is_empty() {
         commands.push(Command {
             words,
+            writes: Vec::new(),
             quoted: true,
         });
     }
@@ -413,7 +467,7 @@ fn outside_as_written(word: &str, project: Option<&str>) -> bool {
 /// a parent folder in it (`/tmp/../etc`), or an absolute path that is not the project, the
 /// temporary folder or under one of them (`<project>-old` is not). `switches` reads `/s` or `/q`
 /// as a cmd switch.
-fn outside(word: &str, project: Option<&str>, switches: bool) -> bool {
+pub(super) fn outside(word: &str, project: Option<&str>, switches: bool) -> bool {
     let word = word.replace('\\', "/");
     if word.starts_with('~')
         || word.starts_with("$home")
@@ -517,6 +571,14 @@ fn word_limits(command: &Command, project: Option<&str>, found: &mut Found) {
                     .any(|word| outside(&word.text, project, switches))
                 {
                     found.limits.add(Limit::DeleteOutside);
+                }
+                // A stale git lock is the one file in a protected place agents delete.
+                let protects = |text: &str| {
+                    let text = text.replace('\\', "/");
+                    protected(&text) && !(text.contains(".git/") && text.ends_with(".lock"))
+                };
+                if !command.quoted && after.iter().any(|word| protects(&word.text)) {
+                    found.limits.add(Limit::WriteProtected);
                 }
             }
             _ => {}

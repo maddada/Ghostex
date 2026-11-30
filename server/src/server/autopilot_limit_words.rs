@@ -26,6 +26,8 @@ pub(super) struct Word {
 #[derive(Debug, Default)]
 pub(super) struct Command {
     pub words: Vec<Word>,
+    /// The files its redirects write (`> file`, `>> file`, `&> file`).
+    pub writes: Vec<Word>,
     /// Read out of a quoted word, a heredoc or a redirect's text: it runs only when something
     /// hands that text to a shell.
     pub quoted: bool,
@@ -75,8 +77,10 @@ impl Building {
 /// What becomes of the next word.
 enum Next {
     Word,
-    /// A redirect's file: not one of the command's words.
-    Target,
+    /// A redirect's file: not one of the command's words. `writes`: output goes to it.
+    Target {
+        writes: bool,
+    },
     /// The text after `<<<`, which the command reads.
     Text,
     /// A heredoc's delimiter (`<<-` strips leading tabs).
@@ -106,6 +110,8 @@ struct Reader<'a> {
     shell_on_line: bool,
     /// The words of the command before a `|`, in case a shell reads them (`echo '…' | sh`).
     piped: Option<Vec<String>>,
+    /// The files the redirects read since the last command ended write.
+    writes: Vec<Word>,
 }
 
 impl<'a> Reader<'a> {
@@ -121,6 +127,7 @@ impl<'a> Reader<'a> {
             heredocs: Vec::new(),
             shell_on_line: false,
             piped: None,
+            writes: Vec::new(),
         }
     }
 
@@ -241,7 +248,11 @@ impl<'a> Reader<'a> {
                     expands: built.expands || unknown,
                 }));
             }
-            Next::Target => {}
+            Next::Target { writes: false } => {}
+            Next::Target { writes: true } => self.writes.push(Word {
+                text: built.text(),
+                expands: built.expands,
+            }),
             // `bash <<< "git push"` hands the text to a shell.
             Next::Text => {
                 let text = built.text();
@@ -270,7 +281,8 @@ impl<'a> Reader<'a> {
     ) -> i32 {
         self.end_word(word, words, next);
         *next = Next::Word;
-        if words.is_empty() {
+        // `> file` alone still empties the file.
+        if words.is_empty() && self.writes.is_empty() {
             return 0;
         }
         let words = std::mem::take(words);
@@ -306,6 +318,7 @@ impl<'a> Reader<'a> {
         }
         self.out.push(Command {
             words,
+            writes: std::mem::take(&mut self.writes),
             quoted: self.quoted,
         });
         cases
@@ -632,7 +645,12 @@ impl<'a> Reader<'a> {
             "<<" => Next::Heredoc { strip: false },
             "<<-" => Next::Heredoc { strip: true },
             "<<<" => Next::Text,
-            _ => Next::Target,
+            // `>&2` and `>&-` name a stream, not a file.
+            _ => Next::Target {
+                writes: op.contains('>')
+                    && !(op.ends_with('&')
+                        && self.peek(0).is_some_and(|c| c.is_ascii_digit() || c == '-')),
+            },
         };
     }
 

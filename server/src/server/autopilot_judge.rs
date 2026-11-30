@@ -780,6 +780,12 @@ fn wake_body(config: &AutopilotConfig, items: &[JudgmentItem], n: u64) -> String
         (!limits.merge, "merge pull requests"),
         (!limits.delete_outside_project, "delete outside the project"),
         (!limits.post_publicly, "post publicly"),
+        // No switch allows these two (autopilot_write_reach.rs).
+        (true, "change a file outside the project"),
+        (
+            true,
+            "change a protected file (a shell startup file, git's own files, keys, an agent's or editor's settings)",
+        ),
     ]
     .into_iter()
     .filter_map(|(blocked, what)| blocked.then_some(what))

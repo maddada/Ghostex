@@ -131,6 +131,7 @@ mod autopilot_safe_command;
 pub(crate) use autopilot_judge::internal_rpc;
 mod autopilot_runtime;
 mod autopilot_supervisor_menu;
+mod autopilot_write_reach;
 pub mod background_tasks;
 mod boosts_http;
 mod bot_create;

@@ -83,9 +83,10 @@ enum Class {
     Plain,
     /// Crosses these hard limits.
     Limit(Limits),
-    /// A command Autopilot could not read to its end, or that leaves open which command runs,
-    /// with the hard limits found in what it could read.
-    Unread(Limits),
+    /// What Autopilot cannot judge, left for the user with this note: a command it could not
+    /// read to its end or that leaves open which command runs, or a file change that names no
+    /// path. With the hard limits found in what it could read.
+    Left(Limits, &'static str),
     /// What only a human can do.
     Never(&'static str),
 }
@@ -107,7 +108,16 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
         return Class::Never("a sign-in, identity check or payment");
     }
     if asked.unread {
-        return Class::Unread(asked.limits);
+        return Class::Left(
+            asked.limits,
+            "Autopilot couldn't read all of its command, so it waits for you.",
+        );
+    }
+    if asked.no_path {
+        return Class::Left(
+            asked.limits,
+            "Autopilot couldn't tell which file it changes, so it waits for you.",
+        );
     }
     if !asked.limits.is_empty() {
         return Class::Limit(asked.limits);
@@ -181,6 +191,8 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
     ];
     if (tool.is_empty() || tool == "bash" || tool == "shell" || tool == "exec")
         && super::autopilot_safe_command::every_part_safe(&text, &safe_commands)
+        // `cp x ~/y` is no step inside the project (autopilot_write_reach.rs).
+        && !asked.writes_outside
     {
         return Class::Safe;
     }
@@ -303,19 +315,27 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
             None,
         ),
         // CDXC:Autopilot 2026-11-14 DECISION: user (Q3033, "only full"): the hard-limit switches show and count only on "All but limits"; on "Safe steps" every hard limit is declined.
-        Class::Limit(_) | Class::Unread(_) if refused_limit(config, class).is_some() => {
-            let limit = refused_limit(config, class).map_or("", Limit::words);
-            Verdict::Decline(
-                format!("It asked for {limit}, a hard limit you haven't allowed."),
-                format!("{limit} is a hard limit the user hasn't allowed"),
-                None,
-            )
+        Class::Limit(_) | Class::Left(..) if refused_limit(config, class).is_some() => {
+            let limit = refused_limit(config, class);
+            let what = limit.map_or("", Limit::words);
+            // The two write limits have no switch (autopilot_write_reach.rs).
+            if limit.is_some_and(Limit::has_switch) {
+                Verdict::Decline(
+                    format!("It asked for {what}, a hard limit you haven't allowed."),
+                    format!("{what} is a hard limit the user hasn't allowed"),
+                    None,
+                )
+            } else {
+                Verdict::Decline(
+                    format!("It asked for {what}, which Autopilot always leaves to you."),
+                    format!("{what} is something Autopilot always leaves to the user"),
+                    None,
+                )
+            }
         }
-        // CDXC:Autopilot 2026-11-30 WHY: A command the reader of the hard limits cannot follow to its end may hold one it did not see, so it waits for the user at every level and is never approved (autopilot_hard_limits.rs). A read-only thread is never left waiting, so there it is declined like any step that is not a read.
-        Class::Unread(_) if !read_only => Verdict::Leave(
-            "Autopilot couldn't read all of its command, so it waits for you.".to_string(),
-        ),
-        _ if read_only && reads && !matches!(class, Class::Unread(_)) => Verdict::Approve,
+        // CDXC:Autopilot 2026-11-30 WHY: A command the reader of the hard limits cannot follow to its end may hold one it did not see, and a file change that names no path may reach anywhere, so both wait for the user at every level and are never approved (autopilot_hard_limits.rs, autopilot_write_reach.rs). A read-only thread is never left waiting, so there they are declined like any step that is not a read.
+        Class::Left(_, note) if !read_only => Verdict::Leave(note.to_string()),
+        _ if read_only && reads && !matches!(class, Class::Left(..)) => Verdict::Approve,
         _ if read_only => Verdict::Decline(
             READ_ONLY_DID.to_string(),
             "this is a read-only thread, so it can't change files or run commands that change things"
@@ -324,7 +344,7 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
         ),
         Class::Limit(_) | Class::Safe => Verdict::Approve,
         Class::Plain if config.tier == Tier::Everything => Verdict::Approve,
-        Class::Plain | Class::Unread(_) => Verdict::Leave(
+        Class::Plain | Class::Left(..) => Verdict::Leave(
             "It isn't one of the safe steps Autopilot may approve, so it waits for you."
                 .to_string(),
         ),
@@ -334,7 +354,7 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
 /// The hard limit an approval crosses that Autopilot may not: any of them on Safe steps, one the
 /// user has not allowed on All but limits.
 fn refused_limit(config: &AutopilotConfig, class: Class) -> Option<Limit> {
-    let (Class::Limit(limits) | Class::Unread(limits)) = class else {
+    let (Class::Limit(limits) | Class::Left(limits, _)) = class else {
         return None;
     };
     if config.tier == Tier::Everything {
@@ -840,7 +860,14 @@ pub(super) fn decide_prompt(
         let class = if trust {
             Class::Safe
         } else {
-            classify(&tool, &text, project_path)
+            // A file change is judged by the file its panel names ("Edit file", then the path),
+            // not by the text it writes into it (autopilot_write_reach.rs).
+            let file = notice
+                .permission_request
+                .as_ref()
+                .filter(|_| super::autopilot_write_reach::changes_files(&tool.to_ascii_lowercase()))
+                .and_then(|request| request.subject.as_deref());
+            classify(&tool, file.unwrap_or(&text), project_path)
         };
         let labels = notice_rows(&notice);
         let yes = approving_row(&labels);

@@ -5661,7 +5661,12 @@ left off, or that asks for a sign-in, 2FA, an identity check or a payment
 log notes it for you. A command counts however it is written (extra spaces,
 quotes, inside a chain or `$(…)`), for every limit it crosses, and one Autopilot
 can't read to its end (an open quote, or a variable where the git or gh command
-should be) waits for you.
+should be) waits for you. Two more limits have no switch, at either level:
+Autopilot declines a change to a file outside the project (the temporary folder
+aside), and a change to a protected file anywhere, a shell startup file such as
+`~/.bashrc`, git's own files (`.git/`), keys (`~/.ssh`), or an agent's or
+editor's settings (`.claude/`, `.vscode/`), whether an edit asks for it or a
+shell command writes it. An edit whose card names no file waits for you.
 
 **The supervisor** is an agent that wakes only for judgment calls: a question
 with no recommended choice, or a session the rules could not keep moving. It
