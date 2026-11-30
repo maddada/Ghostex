@@ -178,7 +178,11 @@ pub fn global_accept_all_enabled_in_shared_settings(paths: &crate::paths::Gxserv
 /// True when a shell command or startup text contains flags that bypass approvals or launch ACP
 /// above `Ask` (`--dangerously-skip-permissions`, `--yolo`, `--accept-all`, `--approval-level`
 /// above `ask`, `danger-full-access`, `bypassPermissions`, `--full-auto`, `--ask-for-approval never`,
-/// Kiro's `--trust-all-tools`).
+/// Kiro's `--trust-all-tools`, Muse Code's `--disable-approval` and `--disable-sandbox`, Grok
+/// Build's `--always-approve`, OpenCode's `--auto`, Amp's `--dangerously-allow-all`, Kimi's
+/// `--auto-approve` and Cursor CLI's `--force`, and Mastra Code's `MASTRACODE_YOLO=1`).
+/// SEE-ALSO: `accept_all_spec` in agents/accept_all.rs and `cli_accept_all_flag` in acp/spec.rs,
+/// the flags Ghostex itself adds for accept-all, which this must keep seeing.
 pub fn command_has_accept_all_flag(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
     let tokens: Vec<String> = lower
@@ -215,6 +219,21 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
                 | "--bypass-permissions"
                 // Kiro CLI: every tool trusted, nothing asked.
                 | "--trust-all-tools"
+                // Muse Code: no approval prompts, or no sandbox.
+                | "--disable-approval"
+                | "--disable-sandbox"
+                // Grok Build: every tool call approved.
+                | "--always-approve"
+                // OpenCode 2: approves what is not explicitly denied.
+                | "--auto"
+                // Amp: every tool call allowed.
+                | "--dangerously-allow-all"
+                // Kimi: every action approved.
+                | "--auto-approve"
+                // Cursor CLI: every command allowed unless denied.
+                | "--force"
+                // Mastra Code: the variable Ghostex puts in front of its command (lowercased here).
+                | "mastracode_yolo=1"
         ) {
             return true;
         }
