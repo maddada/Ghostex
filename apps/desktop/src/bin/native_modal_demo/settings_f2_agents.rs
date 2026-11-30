@@ -44,7 +44,13 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     }
     // The form sits under the agent list: open scrolled down to it (GHOSTEX_NATIVE_MODAL_DEMO_SCROLL
     // moves it when the roster changes length).
-    if matches!(state, "agents-editor-acp" | "agents-editor-acp-checked") {
+    if matches!(
+        state,
+        "agents-editor-acp"
+            | "agents-editor-acp-checked"
+            | "agents-acp-works-like"
+            | "agents-acp-turned-plain"
+    ) {
         let scroll = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SCROLL")
             .ok()
             .and_then(|value| value.trim().parse::<f64>().ok())
@@ -107,6 +113,27 @@ pub(super) fn extend_sidebar_state(message: &mut Value) {
             "agentId": "agy-reviewer", "command": custom, "icon": "antigravity-cli",
             "isDefault": false, "name": "Antigravity reviewer"
         }));
+    }
+    extend_acp_agent(message);
+}
+
+/// An Any ACP agent saved in Settings, for its "Works like" list (`agents-acp-works-like`), and
+/// the same agent turned into a plain command (`agents-acp-turned-plain`).
+fn extend_acp_agent(message: &mut Value) {
+    let plain = state() == "agents-acp-turned-plain";
+    if state() != "agents-acp-works-like" && !plain {
+        return;
+    }
+    if let Some(agents) = message["hud"]["agents"].as_array_mut() {
+        let mut agent = json!({
+            "agentId": "custom-my-agent", "command": "my-agent acp", "icon": "acp",
+            "isDefault": false, "name": "My agent"
+        });
+        // After Works like > Plain command: the same agent with no type.
+        if plain {
+            agent.as_object_mut().map(|agent| agent.remove("icon"));
+        }
+        agents.push(agent);
     }
 }
 

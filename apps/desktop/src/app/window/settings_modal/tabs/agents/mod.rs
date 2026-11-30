@@ -416,6 +416,11 @@ impl AgentsTab {
                 }
             }
             "agents-editor-edit" => self.expanded = vec!["codex".into()],
+            "agents-acp-works-like" => {
+                self.expanded = vec!["custom-my-agent".into()];
+                self.pending_open_dropdown = Some("agent-works-like-custom-my-agent".to_string());
+            }
+            "agents-acp-turned-plain" => self.expanded = vec!["custom-my-agent".into()],
             "agents-skip-confirm" => self.confirming_bypass = true,
             "agents-prompt-dropdown" => {
                 self.pending_open_dropdown = Some("defaultPromptAgent".to_string())

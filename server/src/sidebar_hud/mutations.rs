@@ -155,6 +155,10 @@ fn sidebar_agent_save_mutation(
         .and_then(Value::as_str)
         .and_then(strict_sidebar_agent_icon)
         .map(str::to_string);
+    let requested_plain = params
+        .get("icon")
+        .and_then(Value::as_str)
+        .is_some_and(|icon| icon.trim() == "custom");
     let accept_all_mode = sidebar_agent_accept_all_mode_update(params)?;
     let (stored_agents, stored_order) = sidebar_agent_state_from_projects(projects);
     let selected_default_agent_id = requested_icon
@@ -196,15 +200,24 @@ fn sidebar_agent_save_mutation(
         agent_id: agent_id.clone(),
         command,
         hidden,
-        icon: requested_icon
-            .or_else(|| {
-                previous_agent
-                    .and_then(|agent| agent.icon.as_ref())
-                    .cloned()
-            })
-            .or_else(|| default_agent.map(|agent| agent.icon.to_string())),
+        icon: if requested_plain && default_agent.is_none() {
+            None
+        } else {
+            requested_icon
+                .or_else(|| {
+                    previous_agent
+                        .and_then(|agent| agent.icon.as_ref())
+                        .cloned()
+                })
+                .or_else(|| default_agent.map(|agent| agent.icon.to_string()))
+        },
         name,
     };
+    if previous_agent.is_some_and(|agent| is_acp_icon(agent.icon.as_deref()))
+        && !is_acp_icon(next_agent.icon.as_deref())
+    {
+        forget_saved_acp_command(&agent_id);
+    }
     let mut next_agents = stored_agents.clone();
     if let Some(existing_index) = existing_index {
         next_agents[existing_index] = next_agent;
@@ -225,6 +238,22 @@ fn sidebar_agent_save_mutation(
     sidebar_agent_projects_mutation(projects, next_agents, next_order, params)
 }
 
+fn is_acp_icon(icon: Option<&str>) -> bool {
+    icon.is_some_and(|icon| icon.trim().eq_ignore_ascii_case("acp"))
+}
+
+/// An agent that stops being an "Any ACP agent" (deleted, or turned into a plain command or
+/// another type) leaves nothing startable behind in the ACP store (the next start of a kept one
+/// copies its command back, launch_plan.rs `sync_saved_acp_agent`).
+fn forget_saved_acp_command(agent_id: &str) {
+    if let Some(id) = crate::acp::local_command::family_for_custom_agent(agent_id)
+        .as_deref()
+        .and_then(|family| family.strip_prefix("acp-"))
+    {
+        let _ = crate::acp::local_command::remove(id);
+    }
+}
+
 fn sidebar_agent_delete_mutation(
     projects: &[Value],
     params: &Map<String, Value>,
@@ -234,19 +263,11 @@ fn sidebar_agent_delete_mutation(
     if !is_default_sidebar_agent_id(&agent_id) {
         // A deleted "Any ACP agent" leaves nothing startable behind in the ACP store (the next
         // start of a kept one copies its command back, launch_plan.rs `sync_saved_acp_agent`).
-        if stored_agents.iter().any(|agent| {
-            agent.agent_id == agent_id
-                && agent
-                    .icon
-                    .as_deref()
-                    .is_some_and(|icon| icon.eq_ignore_ascii_case("acp"))
-        }) {
-            if let Some(id) = crate::acp::local_command::family_for_custom_agent(&agent_id)
-                .as_deref()
-                .and_then(|family| family.strip_prefix("acp-"))
-            {
-                let _ = crate::acp::local_command::remove(id);
-            }
+        if stored_agents
+            .iter()
+            .any(|agent| agent.agent_id == agent_id && is_acp_icon(agent.icon.as_deref()))
+        {
+            forget_saved_acp_command(&agent_id);
         }
         let next_agents = stored_agents
             .into_iter()

@@ -308,14 +308,14 @@ impl AgentsTab {
             )));
             if !agent.is_default {
                 let current = agent.icon.clone().unwrap_or_else(|| "custom".to_string());
-                let mut options: Vec<DropdownOption> = Vec::new();
-                if current == "custom" {
-                    options.push(DropdownOption {
-                        value: "custom".to_string(),
-                        label: "Nothing (plain command)".to_string(),
-                        icon: Some("custom".to_string()),
-                    });
-                }
+                // Offered for every custom agent, so an Any ACP agent (or one that works like
+                // another agent) can go back to a plain command; gxserver reads `custom` as "no
+                // type" (sidebar_hud/mutations.rs).
+                let mut options = vec![DropdownOption {
+                    value: "custom".to_string(),
+                    label: "Plain command".to_string(),
+                    icon: Some("custom".to_string()),
+                }];
                 // "Any ACP agent" (CDXC:AgentProviders 2026-11-29 in editor.rs).
                 options.push(DropdownOption {
                     value: "acp".to_string(),
@@ -339,9 +339,7 @@ impl AgentsTab {
                     false,
                     None,
                     move |page, value, _window, cx| {
-                        if value != "custom" {
-                            page.save_agent_fields(&works_agent, None, None, Some(value), cx);
-                        }
+                        page.save_agent_fields(&works_agent, None, None, Some(value), cx);
                     },
                     window,
                     cx,

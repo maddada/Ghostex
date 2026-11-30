@@ -4572,7 +4572,8 @@ the robot as its logo. From a terminal, `ghostex acp-agents add --name "My Agent
 deletes one. These chats run only Native (no Terminal-based switch). Only your own
 computer or phone can save or change such a command (an agent can't). One added with
 `ghostex acp-agents add` stays on this computer; one saved in Settings is part of the agent
-list, which Settings Sync copies to your other computers.
+list, which Settings Sync copies to your other computers. To turn one back into a plain
+command, set its Works like to Plain command.
 
 Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
 agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a

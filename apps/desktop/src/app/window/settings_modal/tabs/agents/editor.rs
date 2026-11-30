@@ -1,5 +1,5 @@
 //! The "Add custom agent" form at the end of the Agents list: Works like (the searchable select
-//! with each agent's logo; "Nothing (plain command)" is a plain custom command), Name, Command,
+//! with each agent's logo; "Plain command" is a plain custom command), Name, Command,
 //! Permission mode, Cancel and Add agent. Picking a built-in fills the name and command while
 //! they are empty or still the previous choice's. Existing agents are edited in their own row.
 //!
@@ -335,7 +335,7 @@ impl AgentsTab {
         let mut rows = Vec::new();
         let mut type_options = vec![DropdownOption {
             value: "custom".to_string(),
-            label: "Nothing (plain command)".to_string(),
+            label: "Plain command".to_string(),
             icon: Some("custom".to_string()),
         }];
         type_options.push(DropdownOption {

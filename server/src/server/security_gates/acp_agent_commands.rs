@@ -1,6 +1,6 @@
 //! Who may save or change the command of an "Any ACP agent" (a custom agent with icon `acp`).
 //!
-//! CDXC:AgentProviders 2026-11-30 WHY: For an Any ACP agent the command is the whole agent: Ghostex runs that program as it is and no approval card ever covers it, and every later start of the agent (by the user, a coordinator or an automation) runs it. So only the user's own devices (the app, the terminal's token file, a paired phone) may save one, turn an agent into one, or change its command; an agent's session token, another computer, a guest or an extension is refused on every route that writes the agent list (security review of PR #891, finding 4). Deleting one and changes that leave the command as it is stay open.
+//! CDXC:AgentProviders 2026-11-30 WHY: For an Any ACP agent the command is the whole agent: Ghostex runs that program as it is and no approval card ever covers it, and every later start of the agent (by the user, a coordinator or an automation) runs it. So only the user's own devices (the app, the terminal's token file, a paired phone) may save one, turn an agent into one or one into another type, or change its command; an agent's session token, another computer, a guest or an extension is refused on every route that writes the agent list (security review of PR #891, finding 4). Deleting one and changes that leave the command as it is stay open.
 //! SEE-ALSO: server/src/acp/local_command.rs (the store the command is copied to), server/src/ghostex_cli/acp_agents.rs (`ghostex acp-agents add`, refused the same way in gxserver).
 
 use serde_json::{Map, Value};
@@ -10,7 +10,7 @@ use crate::security::Principal;
 use super::AppState;
 
 pub(super) const REFUSED_MESSAGE: &str =
-    "Only you, from Ghostex on your computer or phone or from a terminal, can save or change an Any ACP agent's command.";
+    "Only you, from Ghostex on your computer or phone or from a terminal, can save or change an Any ACP agent.";
 
 /// Whether `caller` may write an Any ACP agent's command.
 pub(crate) fn may_write_acp_agent_command(caller: &Principal) -> bool {
@@ -26,7 +26,7 @@ fn is_acp_icon(icon: Option<&str>) -> bool {
 }
 
 /// Whether a write that leaves an agent with `incoming_icon`/`incoming_command` (each `None` when
-/// the write keeps the stored one) makes or changes an Any ACP agent's command.
+/// the write keeps the stored one) makes an Any ACP agent, changes its command or its type.
 fn writes_acp_command(
     stored: Option<(Option<&str>, &str)>,
     incoming_icon: Option<&str>,
@@ -36,10 +36,12 @@ fn writes_acp_command(
     let stored_command = stored.map(|(_, command)| command.trim());
     let command = incoming_command.map(str::trim).or(stored_command);
     // A saved Any ACP agent's command is refused to change whatever icon comes with it: the save
-    // handler drops an icon it does not know (`custom`, empty, any other word) and keeps the
-    // stored `acp`, so the icon as sent says nothing about what is saved (re-review R1).
+    // handler drops an icon it does not know (empty, any other word) and keeps the stored `acp`,
+    // so the icon as sent says nothing about what is saved (re-review R1). Turning it into
+    // another type (`custom` makes it a plain command) is the user's too.
     if is_acp_icon(stored_icon) {
-        return command != stored_command;
+        return command != stored_command
+            || incoming_icon.is_some_and(|icon| !is_acp_icon(Some(icon)));
     }
     is_acp_icon(incoming_icon)
 }
