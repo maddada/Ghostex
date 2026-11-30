@@ -540,6 +540,12 @@ impl GhostexGpuiApp {
                 ProjectEditorPlaceholderAction::RetryWebRuntime => {
                     ("ghostex-gpui-web-runtime-retry", "Retry")
                 }
+                ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails => (
+                    "ghostex-gpui-web-runtime-details",
+                    crate::app::render::web_runtime_prompt::web_runtime_details_button_label(
+                        crate::app::helpers::web_runtime::web_runtime_details_shown(),
+                    ),
+                ),
             };
             action_row = action_row.child(
                 view_card_button(label.to_string())
@@ -610,6 +616,9 @@ impl GhostexGpuiApp {
                                 }
                                 ProjectEditorPlaceholderAction::RetryWebRuntime => {
                                     this.retry_web_runtime(cx);
+                                }
+                                ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails => {
+                                    this.toggle_web_runtime_details(cx);
                                 }
                             }
                         }),

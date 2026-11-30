@@ -26,6 +26,18 @@ pub fn init_permanently_failed() -> bool {
     false
 }
 
+pub fn loaded_library_path() -> Option<std::path::PathBuf> {
+    None
+}
+
+pub fn library_held_by_process() -> bool {
+    false
+}
+
+pub fn refused_library_notice() -> Option<String> {
+    None
+}
+
 pub fn init_failed_process_notified() -> bool {
     false
 }

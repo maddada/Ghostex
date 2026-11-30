@@ -450,12 +450,15 @@ view from the strip.
   the runtime starts quietly a few seconds after Ghostex opens, so pages open
   fast. When an app update brings a new version of the runtime, an installed
   runtime updates by itself in the background after Ghostex opens (web views
-  show Updating web runtime until it is done). Settings > Integrations >
-  Embedded browser (Chromium runtime (CEF))
+  show Updating web runtime until it is done). Settings > Browser > Web
+  runtime (Chromium runtime (CEF))
   installs, reinstalls or uninstalls it; the Install button on the first view
   that needs it does the same. Uninstall while the runtime is running removes
   it the next time Ghostex starts (Keep installed undoes that until then); on
-  Windows a Reinstall while it runs is done at the next start too.
+  Windows a Reinstall while it runs is done at the next start too. If the
+  runtime does not start, the view says why: Retry downloads a clean copy and
+  starts it, Details shows the exact reason, and a notice without Retry
+  (Browser features unavailable) says what to do and needs Ghostex restarted.
   Annotate the current page
   with Agentation (the pen) in the Browser toolbar; GitHub pages disallow that tool.
   Each element, text or area you pick is captured as a picture along with
@@ -8952,8 +8955,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   any time with its x. SpaceO is macOS only: on Windows and Linux its rows
   are hidden. Ask agents to use SpaceO; they read `ghostex spaceo guide` to
   drive a Mac app on its hidden display.
-  The Embedded browser section holds the Chromium runtime (CEF); agents control
-  Ghostex's browser panes with `ghostex browser` (`ghostex browser --help`).
+  The Embedded browser section points to Settings > Browser, which holds the
+  Chromium runtime (CEF); agents control Ghostex's browser panes with
+  `ghostex browser` (`ghostex browser --help`).
   Commands: `ghostex spaceo guide`, `spaceo doctor`.
 - OpenCode Browse (websites in your own browser) lets agents use your real,
   signed-in Chrome (or Edge, Brave, Arc, Helium, Vivaldi, Opera, Chromium, or
