@@ -2633,7 +2633,10 @@ Ghostex update the copy of Codex your sessions actually run, with the tool that
 installed it (mise, npm, pnpm, bun, Homebrew or the official installer, the same
 update as Settings > Agents), and restart Codex on the same conversation once it
 is idle; the chat shows the update's progress. When Ghostex can't tell which tool
-installed that copy, the card says where it is and how to update it. When Codex
+installed that copy, the card says where it is and how to update it. A Native
+Codex chat that cannot start because the installed Codex is too old shows Codex
+needs an update: Update Codex runs the same update and then starts the chat, and
+Try again starts it after you updated Codex yourself. When Codex
 quits to the terminal (after `/logout`, or an update Codex ran itself), the chat
 says so and offers Restart Codex, which starts it again on the same conversation.
 When Cursor isn't signed in, its chat shows Sign in to Cursor: Sign in opens
