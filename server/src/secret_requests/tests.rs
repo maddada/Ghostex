@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::atomic::AtomicBool, time::Duration};
 
 use super::store::{self, NewSecretRequest, SecretAnswer, SecretRequestError, SecretRequestStatus};
 use crate::paths::get_gxserver_paths;
@@ -41,7 +41,7 @@ fn a_saved_secret_reaches_only_an_owner_only_file() {
     assert!(!shown.contains("not-a-real-token-123"));
     assert!(!shown.contains("secret-requests"));
 
-    let outcome = store::wait(&id, Duration::from_millis(50)).unwrap();
+    let outcome = store::wait(&id, Duration::from_millis(50), &AtomicBool::new(true)).unwrap();
     assert_eq!(outcome.status, SecretRequestStatus::Saved);
     let file = outcome.file.expect("a saved request names its file");
     assert_eq!(
@@ -60,9 +60,11 @@ fn a_saved_secret_reaches_only_an_owner_only_file() {
             & 0o777;
         assert_eq!(dir_mode, 0o700);
     }
-    // Handed over once.
-    let again = store::wait(&id, Duration::from_millis(10)).unwrap();
-    assert_eq!(again.file, None);
+    // A CLI that lost the reply gets the file again; a wait whose caller left gets nothing.
+    let again = store::wait(&id, Duration::from_millis(10), &AtomicBool::new(true)).unwrap();
+    assert_eq!(again.file.as_ref(), Some(&file));
+    let gone = store::wait(&id, Duration::from_millis(10), &AtomicBool::new(false)).unwrap();
+    assert_eq!(gone.file, None);
     // A second answer is refused.
     assert_eq!(
         store::answer(&paths, "Ptest", "save", &id, SecretAnswer::Decline),
@@ -80,7 +82,7 @@ fn an_answer_must_come_from_the_asking_session() {
         Err(SecretRequestError::NotFound)
     );
     store::answer(&paths, "Ptest", "owner", &id, SecretAnswer::Decline).unwrap();
-    let outcome = store::wait(&id, Duration::from_millis(10)).unwrap();
+    let outcome = store::wait(&id, Duration::from_millis(10), &AtomicBool::new(true)).unwrap();
     assert_eq!(outcome.status, SecretRequestStatus::Declined);
     assert_eq!(outcome.file, None);
 }
@@ -112,7 +114,9 @@ fn a_waiter_wakes_when_the_user_answers() {
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
     let id = request("wake");
     let waiting_id = id.clone();
-    let waiter = std::thread::spawn(move || store::wait(&waiting_id, Duration::from_secs(10)));
+    let waiter = std::thread::spawn(move || {
+        store::wait(&waiting_id, Duration::from_secs(10), &AtomicBool::new(true))
+    });
     std::thread::sleep(Duration::from_millis(100));
     store::answer(&paths, "Ptest", "wake", &id, SecretAnswer::Decline).unwrap();
     let outcome = waiter.join().unwrap().unwrap();
@@ -148,7 +152,9 @@ fn cancelling_closes_the_card() {
     assert!(store::cancel(&id));
     assert!(!store::cancel(&id));
     assert_eq!(
-        store::wait(&id, Duration::from_millis(10)).unwrap().status,
+        store::wait(&id, Duration::from_millis(10), &AtomicBool::new(true))
+            .unwrap()
+            .status,
         SecretRequestStatus::Cancelled
     );
 }

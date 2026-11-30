@@ -8,7 +8,10 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Condvar, LazyLock, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Condvar, LazyLock, Mutex, MutexGuard,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -61,6 +64,9 @@ struct SecretRequest {
     status: SecretRequestStatus,
     answered_at_ms: Option<i64>,
     file: Option<PathBuf>,
+    /// The user closed the saved card: no chat lists it any more, though the waiting CLI can
+    /// still collect its file.
+    dismissed: bool,
 }
 
 /// What a chat client draws: never the value, never the file path.
@@ -78,6 +84,11 @@ pub(crate) struct SecretRequestView {
     /// A 1Password provider was set up when the agent asked, so the card may say an `op://`
     /// reference works too.
     pub(crate) accepts_reference: bool,
+    /// A saved card the user may close (`answer` with [`SecretAnswer::Dismiss`]); clients that
+    /// do not know the field show no close button, which is how a newer client knows an older
+    /// gxserver cannot close one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) dismissible: bool,
 }
 
 /// What the waiting CLI gets back.
@@ -123,6 +134,8 @@ pub(crate) struct NewSecretRequest {
 pub(crate) enum SecretAnswer {
     Save(String),
     Decline,
+    /// Closes a saved card on every client.
+    Dismiss,
 }
 
 #[derive(Default)]
@@ -246,6 +259,7 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<String, SecretRequestErr
             status: SecretRequestStatus::Pending,
             answered_at_ms: None,
             file: None,
+            dismissed: false,
         },
     );
     Ok(id)
@@ -268,7 +282,11 @@ pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<Secret
     let mut views: Vec<SecretRequestView> = registry
         .requests
         .values()
-        .filter(|request| request.project_id == project_id && request.session_id == session_id)
+        .filter(|request| {
+            request.project_id == project_id
+                && request.session_id == session_id
+                && !request.dismissed
+        })
         .map(|request| SecretRequestView {
             id: request.id.clone(),
             label: request.label.clone(),
@@ -278,6 +296,7 @@ pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<Secret
             created_at_ms: request.created_at_ms,
             expires_at_ms: request.expires_at_ms,
             accepts_reference: request.accepts_reference,
+            dismissible: request.status == SecretRequestStatus::Saved,
         })
         .collect();
     views.sort_by(|left, right| {
@@ -305,6 +324,16 @@ pub(crate) fn answer(
         .get_mut(id)
         .filter(|request| request.project_id == project_id && request.session_id == session_id)
         .ok_or(SecretRequestError::NotFound)?;
+    if let SecretAnswer::Dismiss = answer {
+        // Only a saved card closes this way; an open one is answered, the others leave alone.
+        if request.status != SecretRequestStatus::Saved {
+            return Err(SecretRequestError::Invalid(
+                "Only a saved secret's card can be closed.",
+            ));
+        }
+        request.dismissed = true;
+        return Ok(());
+    }
     match request.status {
         SecretRequestStatus::Pending => {}
         SecretRequestStatus::Saved | SecretRequestStatus::Declined => {
@@ -332,6 +361,7 @@ pub(crate) fn answer(
             request.file = Some(file);
             request.status = SecretRequestStatus::Saved;
         }
+        SecretAnswer::Dismiss => {}
     }
     request.answered_at_ms = Some(now);
     drop(registry);
@@ -340,11 +370,27 @@ pub(crate) fn answer(
 }
 
 /// Waits up to `max_wait` for an answer and counts as the CLI still being there. A saved
-/// request is handed over once: the next wait finds it gone.
-pub(crate) fn wait(id: &str, max_wait: Duration) -> Result<WaitOutcome, SecretRequestError> {
+/// request's file goes to every wait for 30 seconds after the first one gets it, then the request
+/// is dropped; `caller_waiting` going false (the HTTP call that asked is gone) returns without
+/// handing anything over.
+///
+/// CDXC:Secrets 2026-11-30 WHY:
+/// The review of #913 found a secret saved right after the agent's CLI was killed went to nobody: the dead CLI's last wait was still parked here, took the file's path when the save woke it and sent it to a closed connection, so the agent's next wait got "saved" with no file. A wait now hands over only while its caller is still waiting, and the path stays on the request, so a CLI that retries after a dropped connection gets it again.
+pub(crate) fn wait(
+    id: &str,
+    max_wait: Duration,
+    caller_waiting: &AtomicBool,
+) -> Result<WaitOutcome, SecretRequestError> {
     let deadline = std::time::Instant::now() + max_wait;
     let mut guard = registry();
     loop {
+        let pending = WaitOutcome {
+            status: SecretRequestStatus::Pending,
+            file: None,
+        };
+        if !caller_waiting.load(Ordering::SeqCst) {
+            return Ok(pending);
+        }
         let now = now_ms();
         settle(&mut guard, now);
         let request = guard
@@ -353,22 +399,21 @@ pub(crate) fn wait(id: &str, max_wait: Duration) -> Result<WaitOutcome, SecretRe
             .ok_or(SecretRequestError::NotFound)?;
         request.last_heard_ms = now;
         if request.status != SecretRequestStatus::Pending {
-            let outcome = WaitOutcome {
-                status: request.status,
-                file: request.file.take(),
-            };
-            if outcome.status == SecretRequestStatus::Saved {
-                // Collected: it now only lingers so other clients see the card close.
-                request.expires_at_ms = now;
+            if request.status == SecretRequestStatus::Saved {
+                // Collected: it now only lingers so other clients see the card close, and a CLI
+                // that lost this reply can ask again.
+                request.expires_at_ms = request
+                    .expires_at_ms
+                    .min(now + ANSWERED_LINGER.as_millis() as i64);
             }
-            return Ok(outcome);
+            return Ok(WaitOutcome {
+                status: request.status,
+                file: request.file.clone(),
+            });
         }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            return Ok(WaitOutcome {
-                status: SecretRequestStatus::Pending,
-                file: None,
-            });
+            return Ok(pending);
         }
         let until_expiry = Duration::from_millis((request.expires_at_ms - now).max(0) as u64);
         let (next, _) = REGISTRY
@@ -377,6 +422,11 @@ pub(crate) fn wait(id: &str, max_wait: Duration) -> Result<WaitOutcome, SecretRe
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard = next;
     }
+}
+
+/// Wakes every parked [`wait`], so one whose caller went away returns.
+pub(crate) fn wake_waiters() {
+    REGISTRY.1.notify_all();
 }
 
 /// The CLI gave up (Ctrl+C); the card closes.
