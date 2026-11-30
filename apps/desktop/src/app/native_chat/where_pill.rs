@@ -388,6 +388,7 @@ impl NativeChatView {
         // The branch half is its own button while gxserver offers the branch list.
         let branch_menu = Some(&pill["branchMenu"]).filter(|menu| menu.is_object());
         let switchable = branch_menu.is_some();
+        let detached = pill["detached"] == true;
         let branch_busy = branch_menu.is_some_and(|menu| menu["busy"] == true);
         let branch_open = self.pending_branch_picker.is_some() || self.draft_card_open();
         let branch_bounds = self.where_branch_bounds.clone();
@@ -461,7 +462,12 @@ impl NativeChatView {
                 .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 .when(switchable, |half| {
                     half.role(gpui::Role::Button)
-                        .aria_label(format!("Switch branch, now on {name}"))
+                        // Off a branch the half reads "No branch" (the core's `detached`).
+                        .aria_label(if detached {
+                            "Pick a branch, the folder is on none".to_string()
+                        } else {
+                            format!("Switch branch, now on {name}")
+                        })
                         .aria_expanded(branch_open)
                         .when(branch_open, |half| half.bg(p.foreground.opacity(0.08)))
                 })

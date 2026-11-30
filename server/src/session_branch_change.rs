@@ -153,6 +153,25 @@ fn git_dir(folder: &str) -> Option<PathBuf> {
     None
 }
 
+/// The checkout `folder` is in: the nearest folder above it (or itself) that holds `.git`, a
+/// repository's own folder or one of its worktrees. Two chats share a checkout, and so a branch
+/// and its files, exactly when this is the same for both (`shop` and `shop/docs` do; a worktree and
+/// its repository do not). Symbolic links are followed, so one folder reached two ways is one.
+pub(crate) fn checkout_root(folder: &str) -> Option<PathBuf> {
+    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| PathBuf::from(folder));
+    folder
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
+/// The chat was removed: gxserver keeps nothing about it.
+pub(crate) fn forget(project_id: &str, session_id: &str) {
+    if let Ok(mut records) = records().lock() {
+        records.remove(&record_key(project_id, session_id));
+    }
+}
+
 /// The branch checked out in `folder`, read from its HEAD file; `None` off a branch (a detached
 /// HEAD) or outside a repository.
 pub(crate) fn head_branch(folder: &str) -> Option<String> {

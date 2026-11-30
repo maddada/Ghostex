@@ -507,21 +507,27 @@ pub fn document(state: &ChatState) -> Value {
         rows.push(row("terminal", "terminal-2", "Terminal", terminal, None));
     }
 
+    // The branch half opens the branch picker while gxserver offers it.
+    let branch_menu = if git.is_some() {
+        crate::extras::branch_picker::menu(state)
+    } else {
+        Value::Null
+    };
+    // Off a branch (a detached HEAD) the half stays while it can pick one, reading "No branch",
+    // so the list can bring the folder back onto a branch (review of PR #934).
+    let detached = branch.is_none() && branch_menu.is_object();
     let aria = match &branch {
         Some(branch) => format!("{project} on {machine_name}, branch {branch}"),
+        None if detached => format!("{project} on {machine_name}, on no branch"),
         None => format!("{project} on {machine_name}"),
     };
     json!({
         "project": project,
         "mainHub": main_hub,
         "machine": machine,
-        "branch": branch,
-        // The branch half opens the branch picker while gxserver offers it.
-        "branchMenu": if branch.is_some() {
-            crate::extras::branch_picker::menu(state)
-        } else {
-            Value::Null
-        },
+        "branch": if detached { json!("No branch") } else { json!(branch) },
+        "detached": detached,
+        "branchMenu": if branch.is_some() || detached { branch_menu } else { Value::Null },
         "worktree": worktree.is_some(),
         "ariaLabel": aria,
         "card": {

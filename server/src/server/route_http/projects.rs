@@ -494,6 +494,7 @@ pub(super) async fn route_projects_http(
         "/api/sessionBranch" => {
             session_branch::handle_session_branch_http(
                 &state,
+                &caller,
                 endpoint.path,
                 request_id,
                 &body_json,
