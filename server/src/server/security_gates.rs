@@ -86,10 +86,15 @@ pub(crate) fn gate(
         ));
     }
     if voice_read_out_refused(caller, endpoint_path, body) {
+        // A speed or a call mode sent beside `readOut` is not saved either.
+        let carried_more = read_domain_rpc_params(body).is_ok_and(|params| params.len() > 1);
         return Some(forbidden(
             endpoint_path,
             request_id,
-            crate::settings_agent_writable::READ_OUT_NOT_CHANGED,
+            &crate::settings_agent_writable::with_nothing_saved(
+                crate::settings_agent_writable::READ_OUT_NOT_CHANGED,
+                carried_more,
+            ),
         ));
     }
     // Guests and extensions keep their own endpoint allow-lists, checked at the auth gate; agents
