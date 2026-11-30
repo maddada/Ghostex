@@ -427,7 +427,7 @@ fn codex_lacks_method(err: &CodexRpcError, method: &str) -> bool {
 }
 
 /// Whether what Codex printed before it exited is its refusal of `--stdio`, the argument every
-/// release before 0.140.0 lacks: a line that starts with the argument parser's own
+/// release before 0.136.0 lacks: a line that starts with the argument parser's own
 /// "error: unexpected argument '--stdio'". Codex quotes config lines on stderr after a timestamp
 /// or a `1 | ` margin, so a config file holding the text does not match.
 fn codex_refused_stdio(stderr_head: &str) -> bool {
@@ -1407,7 +1407,7 @@ fn spawn_and_init_codex(
         let _ = stderr_done.recv_timeout(Duration::from_secs(2));
         let said = super::startup_error::stderr_head_text(&stderr_head);
         // CDXC:AgentProviders 2026-11-30 WHY:
-        // Review of PR #904: every Codex release before 0.140.0 refuses `--stdio` and exits before `initialize`, so the "Codex needs an update" card (keyed on `CODEX_TOO_OLD_TAIL`) was never reached on a real old Codex; those chats showed "Codex couldn't start". Such a start now ends with the too-old message, which only picks the card: the start has already failed. `--stdio` stays on the command line: the host only runs a Codex that takes it (0.140.0 and newer), and the profile check after the thread opens relies on what those releases report.
+        // Review of PR #904: every Codex release before 0.136.0 refuses `--stdio` and exits before `initialize`, so the "Codex needs an update" card (keyed on `CODEX_TOO_OLD_TAIL`) was never reached on a real old Codex; those chats showed "Codex couldn't start". Such a start now ends with the too-old message, which only picks the card: the start has already failed. `--stdio` stays on the command line: the host only runs a Codex that takes it (0.136.0 and newer), and the profile check after the thread opens relies on what those releases report.
         if codex_refused_stdio(&said) {
             eprintln!("[Codex Native] This Codex is too old for the chat: {said}");
             return Err(codex_too_old_message("for this chat"));
@@ -1773,7 +1773,7 @@ fn spawn_and_init_codex(
 
     let live_profile_name = sent_profile_name.into_inner();
     // CDXC:AgentSandbox 2026-11-30 WHY:
-    // Review of PR #904: the reply's sandbox shape alone does not say which profile the thread runs on (a `readOnly` reply fits every profile, and the denied folders are not in it). So the reply's `activePermissionProfile.id` must be the name of the answered request, the profile the request defined. Every release from 0.140.0 reports it on `thread/start`, `thread/resume` and `thread/fork` (measured on 0.140.0 to 0.172.0; a resume in a fresh app-server reports the new request's name), and only those take `--stdio`, so a reply without it is not an old Codex: it is a Codex that opened the thread on its own sandbox instead, which an administrator's limit does (`allowed_sandbox_modes = ["read-only"]` makes 0.140.0 to 0.172.0 open a writable profile's thread plain read-only and name no profile). Both a missing and a different name are refused; a missing one says the computer's Codex settings do not allow the level, without Update Codex, which cannot help.
+    // Review of PR #904: the reply's sandbox shape alone does not say which profile the thread runs on (a `readOnly` reply fits every profile, and the denied folders are not in it). So the reply's `activePermissionProfile.id` must be the name of the answered request, the profile the request defined. Every release from 0.136.0 reports it on `thread/start`, `thread/resume` and `thread/fork` (measured on 0.136.0 to 0.172.0; a resume in a fresh app-server reports the new request's name), and only those take `--stdio`, so a reply without it is not an old Codex: it is a Codex that opened the thread on its own sandbox instead, which an administrator's limit does (`allowed_sandbox_modes = ["read-only"]` makes 0.140.0 to 0.172.0 open a writable profile's thread plain read-only and name no profile). Both a missing and a different name are refused; a missing one says the computer's Codex settings do not allow the level, without Update Codex, which cannot help.
     if let Some(name) = live_profile_name.as_deref() {
         let refusal = match thread_res
             .pointer("/activePermissionProfile/id")
@@ -1796,9 +1796,14 @@ fn spawn_and_init_codex(
                         .map(Value::to_string)
                         .unwrap_or_else(|| "no sandbox".to_string())
                 );
-                Some(
-                    "Codex's settings on this computer don't allow this level for the chat, so it was not started. Pick a lower level, then try again.".to_string(),
-                )
+                // Every level a Native chat can pick is writable, so the way that works is a chat
+                // on Keep default, which follows Codex's own settings (measured under
+                // `allowed_sandbox_modes = ["read-only"]`: it starts read-only).
+                Some(if keep_sandbox.is_some() {
+                    "Codex's settings on this computer don't allow the access this folder's Codex config asks for, so the chat was not started. Ask whoever manages Codex here, then try again.".to_string()
+                } else {
+                    "Codex's settings on this computer don't allow this level, so the chat was not started. Start a new chat on Keep default instead.".to_string()
+                })
             }
         };
         if let Some(refusal) = refusal {
