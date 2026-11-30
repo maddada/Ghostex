@@ -118,7 +118,7 @@ fn layer_sandbox(layer: &Value) -> Option<(CodexOwnSandbox, bool)> {
 /// named a permission profile (`default_permissions`) and not a `sandbox_mode`.
 ///
 /// CDXC:AgentSandbox 2026-11-30 DECISION:
-/// User (W58 Q247, on whether a config file inside the folder may widen a chat Ghostex put on its deny profiles): "Match Codex exactly no need to be more secure than them". A trusted project's layer counts the way Codex counts it, so it can widen the chat as well as tighten it: `sandbox_mode = "danger-full-access"` there gives a gbot chat a writable home folder and the network, as it would in Codex, and a project that names a profile of its own or adds to the user's profile is followed too (`ghostex-keep` extends the merged profile). This replaces the tighten-only rule of PR #877's security review (finding 2), under which a project layer could only lower the pick and anything that could not be compared became read-only. What the decision does not touch: the secret folders stay denied on every level, the managed limits apply (`limit_to_requirements`), and the profile Ghostex writes for the thread is its own (`thread_profile_config`, `profile_named_in_files`), which no config file adds to.
+/// User (W58 Q247, on whether a config file inside the folder may widen a chat Ghostex put on its deny profiles): "Match Codex exactly no need to be more secure than them". A trusted project's layer counts the way Codex counts it, so it can widen the chat as well as tighten it: `sandbox_mode = "danger-full-access"` there gives a gbot chat a writable home folder and the network, as it would in Codex, and a project that names a profile of its own or adds to the user's profile is followed too (`ghostex-keep` extends the merged profile). This replaces the tighten-only rule of PR #877's security review (finding 2), under which a project layer could only lower the pick and anything that could not be compared became read-only. What the decision does not touch: the secret folders stay denied on every level (a profile of the user's or the folder's own that cannot be run with them kept closed starts the chat read-only, `keep_hold_candidates`), the managed limits apply (`limit_to_requirements`), and the profile Ghostex writes for the thread is its own (`thread_profile_config`, `profile_named_in_files`), which no config file adds to.
 fn pick_from_layers(config_read: &Value, cwd: &Path) -> (CodexOwnSandbox, bool) {
     let Some(layers) = config_read.get("layers").and_then(Value::as_array) else {
         return (CodexOwnSandbox::ReadOnly, false);
@@ -444,113 +444,215 @@ pub(super) fn keep_default_thread_config(
     }
 }
 
-/// The folders a chat on `ghostex-keep` holds in place: the ones between a folder the extended
-/// profile (`parent`) makes writable and a denied path. `reply` is the answer to the thread open,
-/// `config_read` Codex's config for the chat's folder, `had` the folders the thread's own table
-/// listed for this already. Nothing outside Linux.
+/// Prints the sandbox's mount table, for [`keep_hold_candidates`].
+pub(super) const KEEP_MOUNTS_SCRIPT: &str = "cat /proc/self/mountinfo; echo END";
+
+/// Prints `W <path>` for each argument the sandbox lets a command write, for [`keep_profile_held`].
+pub(super) const KEEP_ACCESS_SCRIPT: &str =
+    "for p in \"$@\"; do if [ -w \"$p\" ]; then printf 'W %s\\n' \"$p\"; fi; done; echo END";
+
+/// The folders that may need holding in place for a chat on `ghostex-keep`: every folder above a
+/// denied path, above a place the extended profile mounts writable, and above the chat's folder,
+/// by real path. `mountinfo` is what [`KEEP_MOUNTS_SCRIPT`] printed in a command run on that
+/// profile. With them, the mount points of that sandbox.
 ///
 /// CDXC:AgentSandbox 2026-11-30 WHY:
-/// `ghostex-keep` extends a profile of the user's or the folder's own, so what it makes writable is not Ghostex's to know beforehand, and the folders it holds in place like the other profiles do (`CodexProfileRoots` in server/src/agents/codex_profile_roots.rs) are worked out once a thread is open. The thread's reply says which folders the profile makes writable; Codex never lists the folder the thread runs in, so whether that one is writable is read from the profile's merged table in `config/read`: its `extends` chain ends in `:workspace`, it sets `":project_roots"` to write, or its closest entry for the folder says write (measured on codex-cli 0.172.0 for each form, and for a profile that leaves the folder read-only). The host opens the thread, works these out and starts Codex once more with them in the table before any turn runs (`spawn_and_init_codex`). They widen nothing: a folder is held only inside a place the profile already makes writable, and never at or under an entry of the profile that says anything but write.
-pub(super) fn keep_profile_held(
-    reply: &Value,
-    config_read: &Value,
-    parent: &str,
+/// `ghostex-keep` extends a profile of the user's or the folder's own, so what it makes writable is not Ghostex's to know, and the folders it holds in place like the other profiles do (`CodexProfileRoots` in server/src/agents/codex_profile_roots.rs) cannot be worked out from Ghostex's side. A first version read the profile's merged table from `config/read` and the thread's reply; a table has too many forms to read reliably (`"/" = "read"` beside a writable home, `":project_roots"` as a string or a table, `":workspace_roots"`, star entries). So Codex is asked instead: before the thread opens, the host runs two commands on the extended profile itself (`command/exec`, no thread needed, a few milliseconds) and reads from inside that sandbox what is mounted and what a command can write. A folder is held when a command can write both it and the folder above it: that is exactly a folder a command could rename, and listing it as writable changes nothing a command could not already do. A folder a command can rename but not write, that is no mount point either, cannot be held without widening it, so such a chat starts read-only and says so, as does one whose sandbox cannot be asked (`keep_profile_held` answers the reason).
+/// SEE-ALSO: `spawn_and_init_codex` in driver_codex.rs runs the two commands and, once the thread is open, `keep_reply_roots`.
+pub(super) fn keep_hold_candidates(
+    mountinfo: &str,
     cwd: &Path,
     home: Option<&Path>,
     deny_paths: &[String],
-    had: &[String],
-) -> Vec<String> {
-    if !cfg!(target_os = "linux") {
-        return Vec::new();
-    }
-    let Some(sandbox) = reply.get("sandbox").filter(|sandbox| sandbox.is_object()) else {
-        return Vec::new();
-    };
-    if sandbox.get("type").and_then(Value::as_str) != Some("workspaceWrite") {
-        return Vec::new();
+) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
+    if !mountinfo.lines().any(|line| line.trim() == "END") {
+        return None;
     }
     let real = |path: &Path| path.canonicalize().ok();
-    // The profile's own path entries, the closest profile in the chain first, and whether the
-    // chain gives the thread's folder to write.
-    let profiles = config_read.pointer("/config/permissions");
-    let mut entries: Vec<(PathBuf, bool)> = Vec::new();
-    let mut project_roots: Option<bool> = None;
-    let mut workspace = false;
-    let mut name = parent.to_string();
-    for _ in 0..8 {
-        if name.starts_with(':') {
-            workspace = name == ":workspace";
-            break;
-        }
-        let Some(table) = profiles.and_then(|profiles| profiles.get(&name)) else {
-            break;
+    let denied: Vec<PathBuf> = deny_paths
+        .iter()
+        .filter_map(|path| match path.strip_prefix("~/") {
+            Some(rest) => home.map(|home| home.join(rest)),
+            None => Some(PathBuf::from(path)).filter(|path| path.is_absolute()),
+        })
+        .filter_map(|path| real(&path))
+        .collect();
+    // `<id> <parent> <dev> <root> <mount point> <options> ...`; a space in a path is `\040`.
+    let mut mounts: Vec<PathBuf> = Vec::new();
+    let mut writable_mounts: Vec<PathBuf> = Vec::new();
+    for line in mountinfo.lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let (Some(point), Some(options)) = (fields.get(4), fields.get(5)) else {
+            continue;
         };
-        for (key, access) in table
-            .get("filesystem")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-        {
-            let Some(access) = access.as_str() else {
-                continue;
-            };
-            if key == ":project_roots" {
-                project_roots.get_or_insert(access == "write");
-                continue;
-            }
-            let path = match (key.as_str(), key.strip_prefix("~/"), home) {
-                ("~", _, Some(home)) => home.to_path_buf(),
-                (_, Some(rest), Some(home)) => home.join(rest),
-                _ => PathBuf::from(key),
-            };
-            if !path.is_absolute() || key.contains('*') {
-                continue;
-            }
-            if let Some(path) = real(&path) {
-                if !entries.iter().any(|(known, _)| known == &path) {
-                    entries.push((path, access == "write"));
-                }
-            }
+        let point = PathBuf::from(unescape_mount_path(point));
+        if !point.is_absolute() {
+            continue;
         }
-        match table.get("extends").and_then(Value::as_str) {
-            Some(next) => name = next.to_string(),
-            None => break,
+        let system = ["/proc", "/sys", "/dev"]
+            .iter()
+            .any(|prefix| point.starts_with(prefix));
+        if !system
+            && options.split(',').any(|option| option == "rw")
+            && !denied.iter().any(|path| point.starts_with(path))
+        {
+            writable_mounts.push(point.clone());
+        }
+        mounts.push(point);
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let below: Vec<PathBuf> = denied
+        .iter()
+        .cloned()
+        .chain(writable_mounts)
+        .chain(real(cwd))
+        .collect();
+    for path in &below {
+        for above in path.ancestors().skip(1) {
+            if above.parent().is_none() || denied.iter().any(|path| above.starts_with(path)) {
+                continue;
+            }
+            if !candidates.iter().any(|known| known == above) {
+                candidates.push(above.to_path_buf());
+            }
         }
     }
-    let mut writable: Vec<PathBuf> = sandbox
-        .get("writableRoots")
+    // Outermost first, the order the other profiles list theirs in.
+    candidates.sort_by_key(|folder| folder.components().count());
+    Some((candidates, mounts))
+}
+
+/// A mount point as `/proc/self/mountinfo` writes it, with its `\NNN` octal escapes read back.
+fn unescape_mount_path(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let octal = (bytes[at] == b'\\' && at + 3 < bytes.len())
+            .then(|| std::str::from_utf8(&bytes[at + 1..at + 4]).ok())
+            .flatten()
+            .and_then(|digits| u8::from_str_radix(digits, 8).ok());
+        match octal {
+            Some(byte) => {
+                out.push(byte);
+                at += 4;
+            }
+            None => {
+                out.push(bytes[at]);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The paths [`KEEP_ACCESS_SCRIPT`] is asked about: each candidate and the folder above it.
+pub(super) fn keep_access_paths(candidates: &[PathBuf]) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for folder in candidates
+        .iter()
+        .flat_map(|folder| [Some(folder.as_path()), folder.parent()])
+        .flatten()
+    {
+        let text = folder.to_string_lossy().into_owned();
+        if !paths.contains(&text) {
+            paths.push(text);
+        }
+    }
+    paths
+}
+
+/// The folders a chat on `ghostex-keep` holds in place, from what [`KEEP_ACCESS_SCRIPT`] printed
+/// for [`keep_access_paths`]. `Err` says why the profile cannot be run with the secret folders
+/// kept closed; the chat then starts read-only.
+pub(super) fn keep_profile_held(
+    candidates: &[PathBuf],
+    mounts: &[PathBuf],
+    access: &str,
+) -> Result<Vec<String>, String> {
+    if !access.lines().any(|line| line.trim() == "END") {
+        return Err("Codex did not report what this profile lets a command write".to_string());
+    }
+    let writable: Vec<&Path> = access
+        .lines()
+        .filter_map(|line| line.strip_prefix("W "))
+        .map(Path::new)
+        .collect();
+    let writes = |path: &Path| writable.iter().any(|known| *known == path);
+    let mut held = Vec::new();
+    for folder in candidates {
+        let above_writable = folder.parent().is_some_and(writes);
+        if !above_writable {
+            continue;
+        }
+        if writes(folder) {
+            held.push(folder.to_string_lossy().into_owned());
+        } else if !mounts.iter().any(|point| point == folder) {
+            return Err(format!(
+                "the profile lets a command rename {} but not write it, so it cannot be kept in place",
+                folder.display()
+            ));
+        }
+    }
+    Ok(held)
+}
+
+/// What became of the writable folders a thread on `ghostex-keep` reports.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum KeepReplyRoots {
+    /// Every held folder is in force, and every other root is a real folder with nothing above
+    /// it left for a command to rename.
+    AsAsked,
+    /// Codex did not apply a folder Ghostex asked it to hold: the thread is not used.
+    NotApplied(String),
+    /// A root of the profile is one a command could point somewhere else: the chat is started
+    /// again read-only, with this reason.
+    ReadOnly(String),
+}
+
+/// Checks the roots a thread opened on `ghostex-keep` reports against the folders it was asked to
+/// hold (`held`) and the folders whose access was read before it opened (`candidates`).
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Codex resolves a profile's writable folder each time it builds a command's sandbox, and mounts it after the denied paths. A root named by a path that is a link, or that does not exist yet, is not a fixed folder: what it names can change while the chat runs. Such a root cannot be kept in place, so a profile that has one is not run: the chat starts read-only and says why. A root that is a real folder is kept in place like a denied path: the folders above it are among the candidates, and one that was not asked about before the open counts as not kept.
+pub(super) fn keep_reply_roots(
+    reply: &Value,
+    held: &[String],
+    candidates: &[PathBuf],
+) -> KeepReplyRoots {
+    let roots: Vec<&str> = reply
+        .pointer("/sandbox/writableRoots")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|root| !had.iter().any(|folder| folder == root))
-        .filter_map(|root| real(Path::new(root)))
         .collect();
-    if sandbox.get("excludeSlashTmp").and_then(Value::as_bool) != Some(true) {
-        writable.extend(real(Path::new("/tmp")));
+    if let Some(missing) = held.iter().find(|folder| !roots.contains(&folder.as_str())) {
+        return KeepReplyRoots::NotApplied(format!("{missing} is not held in place"));
     }
-    if let Some(chat) = real(cwd) {
-        // The closest entry at or above the folder decides; with none, the chain does.
-        let closest = entries
-            .iter()
-            .filter(|(path, _)| chat.starts_with(path))
-            .max_by_key(|(path, _)| path.components().count());
-        let chat_writable = match closest {
-            Some((_, writes)) => *writes,
-            None => project_roots.unwrap_or(workspace),
-        };
-        if chat_writable {
-            writable.push(chat);
+    for root in roots.iter().filter(|root| !held.iter().any(|h| h == *root)) {
+        let path = Path::new(root);
+        let own_real_path = path
+            .canonicalize()
+            .is_ok_and(|real| real == path && real.is_dir());
+        if !own_real_path {
+            return KeepReplyRoots::ReadOnly(format!(
+                "its writable folder {root} is a link or does not exist"
+            ));
+        }
+        let unasked = path
+            .ancestors()
+            .skip(1)
+            .filter(|above| above.parent().is_some())
+            .find(|above| !candidates.iter().any(|known| known == above));
+        if let Some(above) = unasked {
+            return KeepReplyRoots::ReadOnly(format!(
+                "its writable folder {root} lies under {}, which was not checked",
+                above.display()
+            ));
         }
     }
-    crate::agents::codex_held_folders(&writable, deny_paths)
-        .into_iter()
-        .filter(|folder| {
-            !entries
-                .iter()
-                .any(|(path, writes)| !writes && Path::new(folder).starts_with(path))
-        })
-        .collect()
+    KeepReplyRoots::AsAsked
 }
 
 /// The `config` of a thread open that defines the profile `table` under `name` and runs the

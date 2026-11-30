@@ -507,9 +507,10 @@ struct CodexState {
     /// True when a mid-turn upgrade needs a different Ghostex deny profile; applied deterministically
     /// at the next turn boundary (by restarting `app-server` and resuming the thread).
     pending_profile_reload: bool,
-    /// The folders the chat's `ghostex-keep` table holds in place, as worked out after the last
-    /// thread open (`keep_default::keep_profile_held`).
-    keep_held: Vec<String>,
+    /// The profile of the user's own (by name) a chat may not run on, and why: a thread opened on
+    /// it showed a writable folder that cannot be kept in place (`keep_default::keep_reply_roots`).
+    /// The chat starts read-only while Codex's config names that profile.
+    keep_blocked: Option<(String, String)>,
     /// Non-empty when restarting/resuming `app-server` under the new approval profile failed
     /// (fail-closed: refuses new turns and surfaces a visible error notice instead of running looser).
     fatal_error: Option<String>,
@@ -575,7 +576,7 @@ impl CodexState {
             deny_mode,
             active_profile,
             pending_profile_reload: false,
-            keep_held: Vec::new(),
+            keep_blocked: None,
             fatal_error: None,
             developer_instructions,
             cwd,
@@ -1004,9 +1005,58 @@ fn read_codex_own_sandbox(
     }
 }
 
+/// The folders a chat on `ghostex-keep` holds in place, with the folders whose access was read for
+/// that: two commands run on the extended profile (`parent`) itself, in Codex's own sandbox
+/// (`keep_default::keep_hold_candidates` says why). `Err` is why the profile cannot be run with
+/// the secret folders kept closed.
+fn read_keep_held(
+    transport: &CodexTransport,
+    cwd: &str,
+    parent: &str,
+    deny_paths: &[String],
+) -> Result<(Vec<String>, Vec<std::path::PathBuf>), String> {
+    let run = |script: &str, paths: &[String]| -> Result<String, String> {
+        let mut command = vec![json!("/bin/sh"), json!("-c"), json!(script), json!("sh")];
+        command.extend(paths.iter().map(|path| json!(path)));
+        transport
+            .call(
+                "command/exec",
+                json!({ "command": command, "cwd": cwd, "permissionProfile": parent, "timeoutMs": 10_000 }),
+                CODEX_RPC_TIMEOUT,
+            )
+            .map(|answer| {
+                answer
+                    .get("stdout")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .map_err(|err| {
+                format!(
+                    "Codex could not run a command on it ({})",
+                    shown_codex_error(&err)
+                )
+            })
+    };
+    let mounts = run(keep_default::KEEP_MOUNTS_SCRIPT, &[])?;
+    let (candidates, mounts) = keep_default::keep_hold_candidates(
+        &mounts,
+        std::path::Path::new(cwd),
+        crate::accounts::launch::home().ok().as_deref(),
+        deny_paths,
+    )
+    .ok_or_else(|| "Codex did not report which folders it mounts".to_string())?;
+    let access = run(
+        keep_default::KEEP_ACCESS_SCRIPT,
+        &keep_default::keep_access_paths(&candidates),
+    )?;
+    let held = keep_default::keep_profile_held(&candidates, &mounts, &access)?;
+    Ok((held, candidates))
+}
+
 /// What a Keep default chat reads from Codex's own config for its folder: the sandbox, and what
 /// `[sandbox_workspace_write]` adds when that is the workspace level.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct KeepDefaultPick {
     sandbox: keep_default::CodexOwnSandbox,
     workspace: crate::agents::CodexWorkspaceExtras,
@@ -1419,37 +1469,89 @@ fn spawn_and_init_codex(
             keep_sandbox.as_ref().and_then(|(_, failed)| failed.clone()),
             &now_iso_rfc3339(),
         );
+    // What Codex's config asks for, as read (compared again once the thread is open), and what
+    // the chat runs on, which is read-only when a profile of the user's own cannot be run with
+    // the secret folders kept closed.
     let keep_sandbox = keep_sandbox.map(|(pick, _)| pick);
+    let mut keep_pick = keep_sandbox.clone();
+    let keep_api = deny_mode == CodexDenyMode::GbotApi;
+    let keep_deny_paths = deny_profiles
+        .as_ref()
+        .map_or(&[][..], |profiles| profiles.deny_paths.as_slice());
+    // The folders a chat on `ghostex-keep` holds in place, and the folders whose access was read
+    // for that (driver_codex_keep_default.rs, `keep_hold_candidates`).
+    let mut keep_held: Vec<String> = Vec::new();
+    let mut keep_candidates: Vec<std::path::PathBuf> = Vec::new();
+    let keep_parent = match keep_sandbox.as_ref().map(|pick| &pick.sandbox) {
+        Some(keep_default::CodexOwnSandbox::Custom(parent)) if !keep_api => Some(parent.clone()),
+        _ => None,
+    };
+    {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        if s.keep_blocked
+            .as_ref()
+            .is_some_and(|(parent, _)| Some(parent) != keep_parent.as_ref())
+        {
+            s.keep_blocked = None;
+        }
+    }
+    if let (Some(parent), true) = (keep_parent.as_deref(), cfg!(target_os = "linux")) {
+        let blocked = state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keep_blocked
+            .as_ref()
+            .map(|(_, reason)| reason.clone());
+        let read = match blocked {
+            Some(reason) => Err(reason),
+            None => read_keep_held(&transport, &cfg.cwd, parent, keep_deny_paths),
+        };
+        match read {
+            Ok((held, candidates)) => {
+                keep_held = held;
+                keep_candidates = candidates;
+            }
+            Err(reason) => {
+                eprintln!(
+                    "[Codex Native] The chat starts read-only: the Codex profile {parent} cannot be run with the secret folders kept closed ({reason})."
+                );
+                state
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .notices
+                    .set_sandbox_unreadable(
+                        Some(format!(
+                            "Ghostex could not keep your secret folders closed on the Codex profile {parent}: {reason}."
+                        )),
+                        &now_iso_rfc3339(),
+                    );
+                if let Some(pick) = keep_pick.as_mut() {
+                    pick.sandbox = keep_default::CodexOwnSandbox::ReadOnly;
+                }
+            }
+        }
+    }
     // The profile the thread opens on, and its table when it is not one of the written ones: a
     // Keep default chat whose own Codex setting is a profile of the user's, or the workspace level
     // with what the user's `[sandbox_workspace_write]` adds (`codex_workspace_extras`).
     let mut keep_workspace_roots: Option<crate::agents::CodexProfileRoots> = None;
-    let (effective_profile, own_table) = match keep_sandbox.as_ref() {
+    let (effective_profile, own_table) = match keep_pick.as_ref() {
         Some(pick) => {
-            let api = deny_mode == CodexDenyMode::GbotApi;
-            let deny_paths = deny_profiles
-                .as_ref()
-                .map_or(&[][..], |profiles| profiles.deny_paths.as_slice());
-            let keep_held = state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .keep_held
-                .clone();
             let (plain, mut table) = keep_default::keep_default_thread_config(
                 &pick.sandbox,
-                api,
-                deny_paths,
+                keep_api,
+                keep_deny_paths,
                 &keep_held,
             );
             if plain == "ghostex-ws" && pick.workspace != Default::default() {
                 let roots = crate::agents::codex_workspace_roots_with(
                     Some(&cfg.cwd),
-                    deny_paths,
+                    keep_deny_paths,
                     cfg!(target_os = "linux"),
                     &pick.workspace,
                 );
                 table = crate::agents::codex_profile_table(
-                    &crate::agents::codex_workspace_profile(&roots, deny_paths, true),
+                    &crate::agents::codex_workspace_profile(&roots, keep_deny_paths, true),
                 );
                 keep_workspace_roots = Some(roots);
             }
@@ -1582,6 +1684,41 @@ fn spawn_and_init_codex(
         }
     };
 
+    // A thread on `ghostex-keep`: the folders it was asked to hold must be in force, and its other
+    // writable folders must be ones that stay where they are (`keep_default::keep_reply_roots`).
+    let mut keep_block_now: Option<(String, String)> = None;
+    if let (Some(keep_default::KEEP_CUSTOM_PROFILE), Some(parent), true) = (
+        effective_profile,
+        keep_parent.as_deref(),
+        cfg!(target_os = "linux"),
+    ) {
+        match keep_default::keep_reply_roots(&thread_res, &keep_held, &keep_candidates) {
+            keep_default::KeepReplyRoots::AsAsked => {}
+            keep_default::KeepReplyRoots::NotApplied(what) => {
+                eprintln!(
+                    "[Codex Native] The thread opened on ghostex-keep was refused ({what}); Codex reported: {}",
+                    thread_res
+                        .get("sandbox")
+                        .map(Value::to_string)
+                        .unwrap_or_else(|| "none".to_string())
+                );
+                process_gen.fetch_add(1, Ordering::AcqRel);
+                *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                return Err(format!(
+                    "Codex opened this chat without a folder Ghostex asked it to keep in place ({what}), so it was not started. Try again."
+                ));
+            }
+            keep_default::KeepReplyRoots::ReadOnly(reason) => {
+                eprintln!(
+                    "[Codex Native] The chat starts again read-only: on the Codex profile {parent}, {reason}."
+                );
+                keep_block_now = Some((parent.to_string(), reason));
+            }
+        }
+    }
+
     // The thread must show exactly what the profile it was opened on gives (`check_thread_reply`):
     // a config file that adds to that profile is refused here.
     if let Some(plain) = effective_profile {
@@ -1633,7 +1770,6 @@ fn spawn_and_init_codex(
     }
     // The second look: no config file may hold a table under the name the thread was opened on
     // (`keep_default::profile_named_in_files`).
-    let mut keep_held_now: Option<Vec<String>> = None;
     if let Some(name) = live_profile_name.as_deref() {
         match transport.call(
             "config/read",
@@ -1652,29 +1788,6 @@ fn spawn_and_init_codex(
                     return Err(
                         "A Codex config file adds to the sandbox profile Ghostex wrote for this chat, so it was not started. Check the .codex/config.toml files in this folder and in your home folder, then try again.".to_string(),
                     );
-                }
-                // A chat on a profile of the user's or the folder's own: the folders that
-                // profile needs held in place are known only now (`keep_profile_held`).
-                if let (Some(keep_default::CodexOwnSandbox::Custom(parent)), true) = (
-                    keep_sandbox.as_ref().map(|pick| &pick.sandbox),
-                    effective_profile == Some(keep_default::KEEP_CUSTOM_PROFILE),
-                ) {
-                    let had = state
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .keep_held
-                        .clone();
-                    keep_held_now = Some(keep_default::keep_profile_held(
-                        &thread_res,
-                        &config,
-                        parent,
-                        std::path::Path::new(&cfg.cwd),
-                        crate::accounts::launch::home().ok().as_deref(),
-                        deny_profiles
-                            .as_ref()
-                            .map_or(&[][..], |profiles| profiles.deny_paths.as_slice()),
-                        &had,
-                    ));
                 }
             }
             // No answer is no look: with the default Codex was started on, the config that just
@@ -1777,15 +1890,13 @@ fn spawn_and_init_codex(
                 .unwrap_or_else(|p| p.into_inner())
                 .pending_profile_reload = true;
         }
-        // The same restart when the chat's `ghostex-keep` table did not list exactly the folders its
-        // profile needs held in place: the next start writes them, and no turn runs before it.
-        if let Some(held) = keep_held_now {
-            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-            if held != s.keep_held {
-                s.keep_held = held;
-                s.pending_profile_reload = true;
-            }
-        }
+    }
+    // A profile of the user's own with a writable folder that cannot be kept in place: the chat
+    // starts again read-only before a turn runs (`keep_blocked`).
+    if let Some(blocked) = keep_block_now {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.keep_blocked = Some(blocked);
+        s.pending_profile_reload = true;
     }
 
     if fork_session && thread_id.is_none() {

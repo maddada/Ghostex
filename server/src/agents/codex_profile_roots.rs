@@ -116,7 +116,7 @@ pub(crate) fn codex_workspace_roots(
 /// [`codex_workspace_roots`] with what the user's own Codex config adds to the workspace level.
 ///
 /// CDXC:AgentSandbox 2026-11-30 DECISION:
-/// User (W58 Q247): "Match Codex exactly no need to be more secure than them", which the coordinator confirmed covers `[sandbox_workspace_write]`: a Keep default chat on the workspace level gets the network, the extra writable folders and the two temporary-folder exclusions Codex gives for that table. They sit in Ghostex's own workspace profile, so the deny list and the held folders stay on top: a writable folder of the user's is listed by its real path on Linux, the folders between it and a denied path are held in place like any other, and one that is a denied path or lies inside one is left out. A folder that does not exist is left out on Linux too (its real path cannot be read; Codex lists it).
+/// User (W58 Q247): "Match Codex exactly no need to be more secure than them", which the coordinator confirmed covers `[sandbox_workspace_write]`: a Keep default chat on the workspace level gets the network, the extra writable folders and the two temporary-folder exclusions Codex gives for that table. They sit in Ghostex's own workspace profile, so the deny list and the held folders stay on top: a writable folder of the user's is listed by its real path on Linux, the folders between it and a denied path are held in place like any other, and one that is a denied path or lies inside one is left out. A folder that does not exist is left out on Linux too (its real path cannot be read; Codex lists it). So is one that lies inside a place the chat can already write (its folder, `/tmp`, another extra root: nothing is lost), and one whose path follows a link kept in such a place: the chat's own commands could point that link at another folder, and Codex itself refuses to run a command with such a root ("crosses writable symlink", measured on codex-cli 0.172.0).
 pub(crate) fn codex_workspace_roots_with(
     cwd: Option<&str>,
     deny_paths: &[String],
@@ -124,21 +124,51 @@ pub(crate) fn codex_workspace_roots_with(
     extras: &CodexWorkspaceExtras,
 ) -> CodexProfileRoots {
     let denied = denied_places(deny_paths);
+    let chat = cwd
+        .map(str::trim)
+        .filter(|cwd| !cwd.is_empty())
+        .and_then(|cwd| real(Path::new(cwd)));
+    // Where each extra root is now. On Linux the places the chat can write decide which of them
+    // are listed: its folder, `/tmp` unless that is kept out, and the extra roots themselves.
+    let places: Vec<(PathBuf, Option<PathBuf>)> = extras
+        .writable_roots
+        .iter()
+        .map(|root| PathBuf::from(root.trim()))
+        .filter(|root| root.is_absolute())
+        .map(|root| {
+            let place = real(&root);
+            (root, place)
+        })
+        .collect();
+    let mut chat_writes: Vec<PathBuf> = chat.iter().cloned().collect();
+    if !extras.exclude_slash_tmp {
+        chat_writes.extend(real(Path::new("/tmp")));
+    }
     let mut user_roots: Vec<PathBuf> = Vec::new();
-    for root in &extras.writable_roots {
-        let root = Path::new(root.trim());
-        if !root.is_absolute() {
-            continue;
-        }
-        let place = real(root);
-        let shown = match (&place, linux) {
+    for (index, (root, place)) in places.iter().enumerate() {
+        let shown = match (place, linux) {
             (Some(place), true) => place.clone(),
             (None, true) => continue,
-            (_, false) => root.to_path_buf(),
+            (_, false) => root.clone(),
         };
-        let compared = place.unwrap_or_else(|| root.to_path_buf());
+        let compared = place.clone().unwrap_or_else(|| root.clone());
         if denied.iter().any(|path| compared.starts_with(path)) || user_roots.contains(&shown) {
             continue;
+        }
+        if linux {
+            // A root inside a place the chat can write is writable already, and one named
+            // through a link kept in such a place is the chat's to point at another folder.
+            let others = places
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .filter_map(|(_, (_, place))| place.as_ref())
+                .filter(|other| **other != compared);
+            let writes: Vec<&PathBuf> = chat_writes.iter().chain(others).collect();
+            let inside = writes.iter().any(|folder| compared.starts_with(folder));
+            if inside || crosses_writable_link(root, &writes) {
+                continue;
+            }
         }
         user_roots.push(shown);
     }
@@ -370,4 +400,37 @@ fn denied_places(deny_paths: &[String]) -> Vec<PathBuf> {
         })
         .filter_map(|path| real(&path))
         .collect()
+}
+
+/// Whether resolving `path` follows a link that is kept in one of the `writable` folders (real
+/// paths), where a command of the chat can point it somewhere else.
+fn crosses_writable_link(path: &Path, writable: &[&PathBuf]) -> bool {
+    // `at` is always a real path: a plain part is added to one, a link is resolved.
+    let mut at = PathBuf::from("/");
+    for part in path.components() {
+        match part {
+            std::path::Component::Normal(name) => {
+                let next = at.join(name);
+                let is_link = next
+                    .symlink_metadata()
+                    .is_ok_and(|entry| entry.file_type().is_symlink());
+                if !is_link {
+                    at = next;
+                    continue;
+                }
+                if writable.iter().any(|folder| at.starts_with(folder)) {
+                    return true;
+                }
+                match real(&next) {
+                    Some(target) => at = target,
+                    None => return true,
+                }
+            }
+            std::path::Component::ParentDir => {
+                at.pop();
+            }
+            _ => {}
+        }
+    }
+    false
 }

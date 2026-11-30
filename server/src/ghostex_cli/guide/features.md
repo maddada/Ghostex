@@ -4507,7 +4507,8 @@ permission profile is followed too. Codex trusts a folder by itself the first ti
 may write there, so treat a config file in a gbot's folder like your own. With
 `sandbox_mode = "workspace-write"` (or nothing set in a trusted folder), your
 `[sandbox_workspace_write]` settings count too: its network access, extra writable
-folders and temporary-folder exclusions. A gbot API chat keeps its own two profiles
+folders and temporary-folder exclusions (an extra folder is left out when it is one of
+the secret folders, does not exist, or is named through a link the chat could change). A gbot API chat keeps its own two profiles
 (read-only, or its folder and the network) whatever the file says. The secret
 folders stay hidden whatever the file says. This is about the sandbox
 setting only: MCP servers a project's config defines still start as Codex starts them,
@@ -4516,7 +4517,9 @@ When an MCP server fails to start, one of your hooks stops a reply, or Auto mode
 reviewer denies a command, a Native Codex chat shows a card that says so, with the
 server's error, the hook's reason or the reviewer's words under Details.
 When Codex cannot report its sandbox settings for one of these chats, the chat starts
-read-only and a card says so; the Mode button changes it.
+read-only and a card says so; the Mode button changes it. The same happens when a
+permission profile of your own has a writable folder that Ghostex cannot keep in place
+(one named through a link, or not there yet, inside a folder the chat can write).
 Native Claude Code sessions honor Claude Code's own "Enabled by default" Claude in Chrome setting (`claudeInChromeDefaultEnabled: true` in that account's `.claude.json`) by launching and resuming with `--chrome` when your installed `claude` CLI accepts it. The Mode menu's Claude in Chrome switch changes it for one chat.
 For a Native session, **Switch to Terminal-based** lives in the chat's
 More actions (`•••`) menu instead of the composer toolbar; choosing it asks
