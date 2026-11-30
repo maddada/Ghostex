@@ -172,6 +172,7 @@ pub mod project_paths;
 mod project_picker;
 mod route_http;
 mod security_gates;
+pub(crate) use security_gates::may_write_acp_agent_command;
 mod security_http;
 mod session_auto_sleep_sweep;
 mod session_clear_http;

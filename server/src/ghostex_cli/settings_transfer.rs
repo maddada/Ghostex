@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_core::settings_transfer::{
     describe_transfer_value, export_file_name, export_settings_document, plan_settings_import,
-    ExportSource, ImportPlan,
+    ExportSource, ImportChange, ImportPlan,
 };
 use serde_json::{json, Map, Value};
 
@@ -94,23 +94,126 @@ pub(super) fn import_command(args: &[String]) -> CliResult<()> {
         plan.left_out.extend(refused);
     }
     let dry_run = parsed.flags.truthy("dryRun");
+    let mut stopped = None;
     if !dry_run {
-        let mut saved = patch.clone();
-        send_patch(&patch, &parsed.flags)?;
-        if !read_out.is_empty() {
-            match send_read_out(&read_out, &parsed.flags) {
-                Ok(()) => saved.extend(read_out),
-                // gxserver took this call for an agent's: the rest is imported, these are left.
-                Err(error) if is_forbidden(&error) => plan.leave_user_only_to_the_user(),
-                Err(error) => return Err(error),
+        let (saved, failure) = send_import(&patch, &read_out, &mut plan, &parsed.flags);
+        if !saved.is_empty() {
+            let shown = wait_until_saved(&saved);
+            // A stopped import reports from the settings file below, whatever this wait saw.
+            if failure.is_none() {
+                shown?;
             }
         }
-        if !saved.is_empty() {
-            wait_until_saved(&saved)?;
+        if let Some(failure) = failure {
+            // The settings file says what was saved: a call the app answered late may still have
+            // been saved, and one gxserver took may not show yet.
+            let now = read_settings_file()?;
+            let (kept, not_changed) =
+                std::mem::take(&mut plan.changes)
+                    .into_iter()
+                    .partition(|change| {
+                        now.get(&change.key)
+                            .is_some_and(|value| values_equal(value, &change.to))
+                    });
+            plan.changes = kept;
+            stopped = Some(Stopped {
+                why: failure.why,
+                may_still_change: failure.late,
+                not_changed,
+            });
         }
     }
-    report(&plan, dry_run, parsed.flags.truthy("json"));
+    report(
+        &plan,
+        stopped.as_ref(),
+        dry_run,
+        parsed.flags.truthy("json"),
+    );
+    if stopped.is_some() {
+        crate::ghostex_cli::set_exit_code(1);
+    }
     Ok(())
+}
+
+/// An import gxserver stopped part of the way: why, and the changes the settings file does not
+/// show.
+struct Stopped {
+    why: String,
+    /// The app took a save and had not answered in time, so it may still make it.
+    may_still_change: bool,
+    not_changed: Vec<ImportChange>,
+}
+
+/// Why a call of the import failed, in plain words.
+struct Failure {
+    why: String,
+    /// The desktop app had the save and did not answer in time (or went away before answering).
+    late: bool,
+}
+
+impl Failure {
+    /// CDXC:SettingsSync 2026-11-30 SEE-ALSO: gxserver answers `dependencyUnavailable` both when no app is open, with `NO_RENDERER_MESSAGE` (server/src/events.rs, already plain words), and when the app had the save and did not answer; the second kind keeps wording the phone matches, so it is put in plain words here, as `ghostex session-groups` does (session_groups.rs `explain_no_answer`).
+    fn of(error: &CliError) -> Self {
+        let unanswered = match error {
+            CliError::Timeout { .. } => true,
+            CliError::Rpc { response, .. } => {
+                ["error", "code"].iter().any(|field| {
+                    response.get(*field).and_then(Value::as_str) == Some("dependencyUnavailable")
+                }) && response.get("message").and_then(Value::as_str)
+                    != Some(crate::events::NO_RENDERER_MESSAGE)
+            }
+            _ => false,
+        };
+        if unanswered {
+            Self {
+                why: "The Ghostex app did not answer in time.".to_string(),
+                late: true,
+            }
+        } else {
+            Self {
+                why: error.to_string(),
+                late: false,
+            }
+        }
+    }
+}
+
+/// Sends the import: the patch in pieces the settings route takes, then the read-out settings to
+/// the voice settings route. Answers what gxserver took and, when one call failed, why; nothing
+/// after the failed call is sent.
+///
+/// CDXC:SettingsSync 2026-11-30 WHY: the file is saved with several calls, and one of them can fail after others were saved (the desktop app closed on a computer that has it, gxserver going away). The command used to end with that call's error alone, so nobody could tell that part of the file had been imported. It now reports both parts and ends with exit code 1.
+fn send_import(
+    patch: &Map<String, Value>,
+    read_out: &Map<String, Value>,
+    plan: &mut ImportPlan,
+    flags: &Flags,
+) -> (Map<String, Value>, Option<Failure>) {
+    let mut saved = Map::new();
+    let entries: Vec<(&String, &Value)> = patch.iter().collect();
+    for chunk in entries.chunks(ghostex_gx_core::SETTINGS_PATCH_MAX_KEYS) {
+        let piece: Map<String, Value> = chunk
+            .iter()
+            .map(|(key, value)| ((*key).clone(), (*value).clone()))
+            .collect();
+        if let Err(error) = send_gxserver_cli_action(
+            "updateSettingsPatch",
+            &json!({ "patch": piece, "source": SETTINGS_UPDATE_SOURCE }),
+            flags,
+        ) {
+            return (saved, Some(Failure::of(&error)));
+        }
+        saved.extend(piece);
+    }
+    if !read_out.is_empty() {
+        match send_read_out(read_out, flags) {
+            Ok(()) => saved.extend(read_out.clone()),
+            // gxserver took this call for an agent's: the rest is imported, these are left.
+            Err(error) if is_forbidden(&error) => plan.leave_user_only_to_the_user(),
+            Err(error) => return (saved, Some(Failure::of(&error))),
+        }
+    }
+    (saved, None)
 }
 
 /// Whether this CLI speaks as a Ghostex session: it holds the session's token, or the variables
@@ -125,23 +228,6 @@ fn is_forbidden(error: &CliError) -> bool {
     if ["error", "code"].iter().any(|field| {
         response.get(*field).and_then(Value::as_str) == Some("forbidden")
     }))
-}
-
-/// Sends the patch in pieces the settings route takes.
-fn send_patch(patch: &Map<String, Value>, flags: &Flags) -> CliResult<()> {
-    let entries: Vec<(&String, &Value)> = patch.iter().collect();
-    for chunk in entries.chunks(ghostex_gx_core::SETTINGS_PATCH_MAX_KEYS) {
-        let piece: Map<String, Value> = chunk
-            .iter()
-            .map(|(key, value)| ((*key).clone(), (*value).clone()))
-            .collect();
-        send_gxserver_cli_action(
-            "updateSettingsPatch",
-            &json!({ "patch": piece, "source": SETTINGS_UPDATE_SOURCE }),
-            flags,
-        )?;
-    }
-    Ok(())
 }
 
 /// Sends the read-out settings to the voice settings route, keyed by its fields.
@@ -181,17 +267,17 @@ fn wait_until_saved(patch: &Map<String, Value>) -> CliResult<()> {
     }
 }
 
-fn report(plan: &ImportPlan, dry_run: bool, as_json: bool) {
+fn change_json(change: &ImportChange) -> Value {
+    json!({ "key": change.key, "title": change.title, "from": change.from, "to": change.to })
+}
+
+/// Prints what the import changed (or would), what it skipped and, for an import gxserver stopped
+/// part of the way, what was not changed and why.
+fn report(plan: &ImportPlan, stopped: Option<&Stopped>, dry_run: bool, as_json: bool) {
     if as_json {
-        let changes: Vec<Value> = plan
-            .changes
-            .iter()
-            .map(|change| {
-                json!({ "key": change.key, "title": change.title, "from": change.from, "to": change.to })
-            })
-            .collect();
-        print_json(&json!({
-            "ok": true,
+        let changes: Vec<Value> = plan.changes.iter().map(change_json).collect();
+        let mut document = json!({
+            "ok": stopped.is_none(),
             "applied": !dry_run && !plan.changes.is_empty(),
             "changes": changes,
             "unchanged": plan.unchanged,
@@ -207,16 +293,27 @@ fn report(plan: &ImportPlan, dry_run: bool, as_json: bool) {
                 "ghostexVersion": plan.from_version,
                 "platform": plan.from_platform,
             },
-        }));
+        });
+        if let Some(stopped) = stopped {
+            document["error"] = json!(stopped.why);
+            document["mayStillChange"] = json!(stopped.may_still_change);
+            document["notChanged"] =
+                Value::Array(stopped.not_changed.iter().map(change_json).collect());
+        }
+        print_json(&document);
         return;
     }
     let count = plan.changes.len();
-    let headline = match (count, dry_run) {
-        (0, _) => "Nothing to change: this computer already has these settings.".to_string(),
-        (1, true) => "Importing would change 1 setting:".to_string(),
-        (_, true) => format!("Importing would change {count} settings:"),
-        (1, false) => "Changed 1 setting:".to_string(),
-        (_, false) => format!("Changed {count} settings:"),
+    if let Some(stopped) = stopped {
+        println!("The import stopped before it finished. {}", stopped.why);
+    }
+    let headline = match (count, dry_run, stopped.is_some()) {
+        (0, _, true) => "No settings were changed.".to_string(),
+        (0, _, false) => "Nothing to change: this computer already has these settings.".to_string(),
+        (1, true, _) => "Importing would change 1 setting:".to_string(),
+        (_, true, _) => format!("Importing would change {count} settings:"),
+        (1, false, _) => "Changed 1 setting:".to_string(),
+        (_, false, _) => format!("Changed {count} settings:"),
     };
     println!("{headline}");
     for change in &plan.changes {
@@ -227,6 +324,32 @@ fn report(plan: &ImportPlan, dry_run: bool, as_json: bool) {
             describe_transfer_value(&change.key, change.from.as_ref()),
             describe_transfer_value(&change.key, Some(&change.to))
         );
+    }
+    if let Some(stopped) = stopped {
+        println!(
+            "{} ({}):",
+            if stopped.may_still_change {
+                "Not changed so far"
+            } else {
+                "Not changed"
+            },
+            ghostex_gx_protocol::plural(stopped.not_changed.len(), "setting", "settings")
+        );
+        for change in &stopped.not_changed {
+            println!(
+                "  {} ({}): still {}, the file has {}",
+                change.title,
+                change.key,
+                describe_transfer_value(&change.key, change.from.as_ref()),
+                describe_transfer_value(&change.key, Some(&change.to))
+            );
+        }
+        if stopped.may_still_change {
+            println!("The app may still make these changes. Check with --dry-run, then import the file again if it still lists them.");
+        } else if !plan.changes.is_empty() {
+            // With nothing changed there is no rest, and the reason already says what to do.
+            println!("Import the file again to change the rest.");
+        }
     }
     for note in plan.skipped_notes() {
         println!("{note}");

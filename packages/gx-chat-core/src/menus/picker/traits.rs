@@ -251,7 +251,10 @@ fn option(
                     value: choice.value.clone(),
                     label: choice.label.clone(),
                     selected: Some(choice.value.as_str()) == current.as_deref(),
-                    is_default: Some(choice.value.as_str()) == descriptor.default_value.as_deref(),
+                    // Kiro's agent list: its default value is the agent the chat runs, which the
+                    // check already marks, and one agent is itself named Default.
+                    is_default: descriptor.id != crate::menus::option_catalog::KIRO_AGENT_OPTION_ID
+                        && Some(choice.value.as_str()) == descriptor.default_value.as_deref(),
                     exit_plan: None,
                 })
                 .collect(),

@@ -136,6 +136,9 @@ pub fn resolve_session_chat_transcript_path(
         | SessionChatTranscriptAgent::Zcode
         | SessionChatTranscriptAgent::Freebuff
         | SessionChatTranscriptAgent::Dsh => None,
+        SessionChatTranscriptAgent::Acp => {
+            crate::acp::acp_mirror::mirror_path(session_id).filter(|path| path.is_file())
+        }
         SessionChatTranscriptAgent::OpenCode => None,
         SessionChatTranscriptAgent::Muse => {
             crate::acp::driver_muse::mirror::is_safe_session_id(session_id)

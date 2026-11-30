@@ -368,7 +368,16 @@ fn body_and_cut(card: &Value) -> (CardBody, Vec<crate::questions::approval_text:
                     (
                         "Permission".to_string(),
                         crate::questions::notice_tone::approval_title(
-                            Some(text(card, "agent")).filter(|agent| !agent.is_empty()),
+                            // An Any ACP agent's saved name (`agentName`, newer gxservers), else
+                            // its id title-cased.
+                            Some(text(card, "agentName").to_string())
+                                .filter(|name| !name.is_empty())
+                                .or_else(|| {
+                                    crate::extras::welcome::welcome_agent_name(
+                                        Some(text(card, "agent")).filter(|agent| !agent.is_empty()),
+                                    )
+                                })
+                                .as_deref(),
                             tool,
                         ),
                         tool.clone(),

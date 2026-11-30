@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::composer::delivery_card::send_failure_prompt_id;
 use crate::document::Document;
-use crate::extras::welcome::welcome_agent_name;
+use crate::extras::welcome::chat_agent_name;
 use crate::questions::gates::{notice_visible, prompt_key, question_card_visible};
 use crate::questions::model::{InteractivePrompt, TerminalNotice};
 use crate::questions::notice_state::notice_dismiss_key;
@@ -606,7 +606,7 @@ fn agent_display_name(state: &ChatState) -> String {
         .agent
         .as_deref()
         .or(state.session.session_agent_id.as_deref());
-    welcome_agent_name(raw).unwrap_or_else(|| "The agent".to_string())
+    chat_agent_name(state, raw).unwrap_or_else(|| "The agent".to_string())
 }
 
 fn disarm(state: &mut ChatState) {

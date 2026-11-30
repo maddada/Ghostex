@@ -239,6 +239,7 @@ pub(super) fn agent_display_name(agent: SessionChatTranscriptAgent) -> &'static 
         SessionChatTranscriptAgent::Pi => "Pi",
         SessionChatTranscriptAgent::Zcode => "ZCode",
         SessionChatTranscriptAgent::Freebuff => "Freebuff",
+        SessionChatTranscriptAgent::Acp => "ACP agent",
         SessionChatTranscriptAgent::Dsh => "DeepSeek Harness",
     }
 }

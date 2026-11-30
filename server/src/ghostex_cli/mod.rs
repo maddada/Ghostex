@@ -2,6 +2,7 @@ mod account_login;
 mod account_login_codex;
 mod accounts;
 mod accounts_hub;
+pub mod acp_agents;
 pub mod actions;
 mod agent_cli;
 mod agent_guide;
@@ -276,6 +277,7 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "previous-sessions",
     "restore-previous-session",
     "saved-prompts",
+    "acp-agents",
     "session-chat-rpc",
     "server",
     "settings",
@@ -421,6 +423,7 @@ fn is_known_command(name: &str) -> bool {
         "editor-daemon",
         "extensions",
         "acp-host",
+        "acp-agents",
         "acp-child-watch",
         "prompt-editor",
         "state",
@@ -926,6 +929,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             run_bridge_action(action, parser, fail_on_not_ok, rest)
         }
         "saved-prompts" => saved_prompts::saved_prompts_command(args),
+        "acp-agents" => acp_agents::acp_agents_command(args),
         "previous-sessions" => previous_sessions::previous_sessions_command(args),
         "restore-previous-session" => previous_sessions::restore_previous_session_command(args),
         "paired-device-seen" => paired_device::paired_device_seen_command(args),

@@ -311,14 +311,20 @@ impl AgentsTab {
             )));
             if !agent.is_default {
                 let current = agent.icon.clone().unwrap_or_else(|| "custom".to_string());
-                let mut options: Vec<DropdownOption> = Vec::new();
-                if current == "custom" {
-                    options.push(DropdownOption {
-                        value: "custom".to_string(),
-                        label: "Nothing (plain command)".to_string(),
-                        icon: Some("custom".to_string()),
-                    });
-                }
+                // Offered for every custom agent, so an Any ACP agent (or one that works like
+                // another agent) can go back to a plain command; gxserver reads `custom` as "no
+                // type" (sidebar_hud/mutations.rs).
+                let mut options = vec![DropdownOption {
+                    value: "custom".to_string(),
+                    label: "Plain command".to_string(),
+                    icon: Some("custom".to_string()),
+                }];
+                // "Any ACP agent" (CDXC:AgentProviders 2026-11-29 in editor.rs).
+                options.push(DropdownOption {
+                    value: "acp".to_string(),
+                    label: "Any ACP agent".to_string(),
+                    icon: Some("acp".to_string()),
+                });
                 options.extend(default_agents().iter().map(|default| DropdownOption {
                     value: default.icon.clone(),
                     label: default.name.clone(),
@@ -336,9 +342,7 @@ impl AgentsTab {
                     false,
                     None,
                     move |page, value, _window, cx| {
-                        if value != "custom" {
-                            page.save_agent_fields(&works_agent, None, None, Some(value), cx);
-                        }
+                        page.save_agent_fields(&works_agent, None, None, Some(value), cx);
                     },
                     window,
                     cx,
@@ -383,6 +387,7 @@ impl AgentsTab {
                 command_input,
                 cx,
             )));
+            let acp_agent = agent.icon.as_deref() == Some("acp");
             let accept_supported = supports_accept_all(&agent.agent_id, agent.icon.as_deref());
             let mode = agent
                 .accept_all_mode
@@ -404,16 +409,20 @@ impl AgentsTab {
                 window,
                 cx,
             );
-            children.push(panel_child(setting_row(
-                p,
-                SharedString::from(format!("agent-permission-row-{agent_id}")),
-                RowSpec::new("Permission mode")
-                    .description("How the agent handles approvals when Ghostex starts it."),
-                None,
-                mode_select,
-                cx,
-            )));
-            if supports_chat_view(&agent.agent_id, agent.icon.as_deref()) {
+            // An ACP agent takes the chat's own Mode menu instead.
+            if !acp_agent {
+                children.push(panel_child(setting_row(
+                    p,
+                    SharedString::from(format!("agent-permission-row-{agent_id}")),
+                    RowSpec::new("Permission mode")
+                        .description("How the agent handles approvals when Ghostex starts it."),
+                    None,
+                    mode_select,
+                    cx,
+                )));
+            }
+            // An ACP agent runs only in Chat View, so it has no choice to make here.
+            if !acp_agent && supports_chat_view(&agent.agent_id, agent.icon.as_deref()) {
                 let (global, overrides) = {
                     let store = self.store.read(cx);
                     (

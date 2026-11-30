@@ -81,6 +81,8 @@ pub(crate) fn workspace_tab_agent_icon_path(agent_icon: &str) -> Option<&'static
         "empryo" => Some("agent-icons/empryo.svg"),
         "factory-droid" => Some("agent-icons/factory-droid.svg"),
         "freebuff" => Some("agent-icons/freebuff.svg"),
+        "fx" => Some("agent-icons/fx.svg"),
+        "acp" => Some("agent-icons/acp.svg"),
         "grok-build" => Some("agent-icons/grok-build.svg"),
         "hermes-agent" => Some("agent-icons/hermes-agent.svg"),
         "kimi" => Some("agent-icons/kimi.svg"),
