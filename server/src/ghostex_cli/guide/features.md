@@ -4461,7 +4461,11 @@ permission handling. In a remote computer's project, a custom agent starts as
 the built-in agent it works like (or whose command it runs), with that
 computer's own command; a custom command that is no built-in agent runs only on
 this computer. Custom agents can be turned off, or deleted from their
-expanded row; built-in agents are only turned off. Expand an agent row to edit
+expanded row; built-in agents are only turned off. Adding a custom agent,
+changing an agent's command to anything but a built-in agent's own CLI with a
+model and an effort, changing its icon and deleting it are yours to do here, from
+your own computer or phone: an agent asked to do one of these for you is refused
+and told to ask you. Expand an agent row to edit
 its name, command, permission mode, **Default model** (`agentDefaultModels`,
 which overrides the last model picked in chat for new chats and threads of that
 agent) and default view, duplicate it as a custom
