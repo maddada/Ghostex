@@ -3635,7 +3635,7 @@ started or woken afterwards. Claude only for now. Settings:
 `sessionDetailsClaudeTaskTools`, `workareaHeaderPins` (the header's pins). Command:
 `ghostex read-session-details <selector> [--refresh] --json`.
 
-Idle compaction (Claude Code) and compact before sending: Claude Code compacts a long chat that has
+Idle compaction and compact before sending: Claude Code compacts a long chat that has
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
 doesn't re-read the whole chat uncached. Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
@@ -3663,8 +3663,18 @@ or resumed afterwards. On the phone they are in Settings › Chat › Claude Cod
 picked there (a computer needs this Ghostex version or later). The Session details Cache card shows
 the cache length, when the chat will be compacted if it stays idle, or that a 5-minute cache never
 compacts while idle; a compaction shows in the chat as Context compacted with a note saying it
-happened while idle. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
-`offerCompactBeforeSending`, `compactWorkersBeforeReturn`, `claudeOneHourPromptCache`.
+happened while idle. Antigravity, OpenCode and Grok Build do not compact an idle chat themselves, so
+Ghostex does it for them: a chat of theirs at or above Compact chats above that has sat idle for 25
+minutes (counted from the end of its last turn) gets the agent's own compact command, once, and
+shows the compaction like one you asked for. It raises no notification and leaves the chat read or
+unread as it was. Each of the three has Compact idle chats (on by default) in its row's Context group in
+Settings > Agents; a custom agent that works like one of them follows that agent's switch. A chat
+idle for more than 30 minutes is left as it is, a Terminal-based chat with text typed in its
+terminal is not touched, and Auto Sleep and Ghostex's own idle stop of a Native chat wait for a
+chat that is about to be compacted. Copilot has no such switch: Ghostex cannot read the size of a
+Copilot chat. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
+`offerCompactBeforeSending`, `compactWorkersBeforeReturn`, `claudeOneHourPromptCache`,
+`antigravityIdleCompaction`, `opencodeIdleCompaction`, `grokIdleCompaction`.
 
 Files & Links: More actions > Files & Links (or its shortcut, Option+Ctrl+L
 on macOS and Ctrl+Alt+Shift+L on Windows and Linux, changeable in Settings >
