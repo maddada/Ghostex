@@ -47,8 +47,6 @@ const PICTURE_RATIO: f32 = 0.56;
 const META_HEIGHT: f32 = 79.0;
 /// How many rows of cards the grid's area shows before it scrolls.
 const ROWS_IN_VIEW: f32 = 2.5;
-/// The little window the Your theme card draws, inside its picture.
-const MINI_WINDOW: (f32, f32) = (150.0, 90.0);
 /// Below this width the search field and All / Dark / Light stack.
 const TOOLS_SIDE_BY_SIDE: f32 = 460.0;
 const AUTHOR_BUILT_IN: &str = "Ghostex";
@@ -212,9 +210,11 @@ impl ThemeTab {
     }
 
     /// The Your theme card, while the look from before trying themes is kept.
-    fn your_theme_card(&mut self, values: &SettingsValues) -> Option<Card> {
+    fn your_theme_card(&mut self, values: &SettingsValues, width: f32) -> Option<Card> {
         let kept = look_before_trying(values)?;
-        let (drawn, dark) = self.look_before_trying_preview(&kept, values);
+        let (_, card_width) = grid_columns(width);
+        let picture_height = (card_width * PICTURE_RATIO).round();
+        let (drawn, dark) = self.look_before_trying_preview(&kept, values, picture_height);
         Some(Card {
             key: "your-theme".to_string(),
             name: "Your theme".to_string(),
@@ -274,7 +274,6 @@ impl ThemeTab {
             .into_iter()
             .filter(|card| card.matches(&query, mode))
             .collect();
-        let your_theme = self.your_theme_card(values);
         let community_count = match self.community.catalog {
             CatalogState::Ready(_) => Some(community.len().to_string().into()),
             _ => None,
@@ -318,6 +317,7 @@ impl ThemeTab {
             measured if measured > 1.0 => measured,
             _ => 640.0,
         };
+        let your_theme = self.your_theme_card(values, width);
         let modes = [
             ModalSegmentedItem {
                 icon: None,
@@ -541,13 +541,7 @@ impl ThemeTab {
             .bg(hsla(card.tint.unwrap_or(p.raised)))
             .when(card.busy, |this| this.opacity(0.55))
             .when_some(card.drawn, |this, drawn| {
-                this.flex().items_center().justify_center().child(
-                    div()
-                        .w(px(MINI_WINDOW.0))
-                        .h(px(MINI_WINDOW.1))
-                        .flex_shrink_0()
-                        .child(drawn),
-                )
+                this.child(div().absolute().top_0().left_0().size_full().child(drawn))
             })
             .when_some(card.picture, |this, picture| {
                 this.child(

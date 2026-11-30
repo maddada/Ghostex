@@ -267,12 +267,24 @@ fn mini_colours(values: &SettingsValues, dark: bool, backdrop_shows: bool) -> Mi
 /// A low-fidelity Ghostex window in a theme's colours: the sidebar with its rows, the work area
 /// with a reply, your message in the accent and the chat box, over the theme's backdrop.
 fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElement {
+    mini_window_scaled(colours, backdrop, 1.0, 7.0)
+}
+
+/// [`mini_window`] drawn `scale` times as large, with `corner` rounding (the Your theme card fills
+/// its picture with one, square, as the other cards' pictures do).
+fn mini_window_scaled(
+    colours: &MiniColours,
+    backdrop: Option<AnyElement>,
+    scale: f32,
+    corner: f32,
+) -> AnyElement {
+    let s = |value: f32| px(value * scale);
     let ink = hsla(colours.ink);
     let bar = |width: f32, alpha: f32| {
         div()
-            .h(px(2.5))
+            .h(s(2.5))
             .w(gpui::relative(width))
-            .rounded(px(1.5))
+            .rounded(s(1.5))
             .bg(ink.opacity(alpha))
     };
     let accent = hsla(colours.accent);
@@ -280,7 +292,7 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
         .relative()
         .size_full()
         .overflow_hidden()
-        .rounded(px(7.0))
+        .rounded(px(corner))
         .bg(hsla(colours.work))
         .children(backdrop)
         .child(
@@ -291,23 +303,23 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
                 .size_full()
                 .child(
                     v_flex()
-                        .w(px(24.0))
+                        .w(s(24.0))
                         .h_full()
                         .flex_shrink_0()
-                        .px(px(3.0))
-                        .py(px(4.0))
-                        .gap(px(3.0))
+                        .px(s(3.0))
+                        .py(s(4.0))
+                        .gap(s(3.0))
                         .bg(hsla(colours.sidebar).opacity(colours.sidebar_cover))
                         .border_r_1()
                         .border_color(ink.opacity(0.08))
-                        .child(h_flex().gap(px(1.5)).children(
-                            (0..3).map(|_| div().size(px(2.5)).rounded_full().bg(ink.opacity(0.3))),
+                        .child(h_flex().gap(s(1.5)).children(
+                            (0..3).map(|_| div().size(s(2.5)).rounded_full().bg(ink.opacity(0.3))),
                         ))
                         .child(
                             div()
                                 .w_full()
-                                .h(px(6.0))
-                                .rounded(px(2.0))
+                                .h(s(6.0))
+                                .rounded(s(2.0))
                                 .bg(ink.opacity(0.16)),
                         )
                         .child(bar(0.8, 0.22))
@@ -319,8 +331,8 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
                         .flex_1()
                         .h_full()
                         .min_w_0()
-                        .p(px(4.0))
-                        .gap(px(3.0))
+                        .p(s(4.0))
+                        .gap(s(3.0))
                         .bg(hsla(colours.work).opacity(colours.work_cover))
                         .child(bar(0.7, 0.28))
                         .child(bar(0.5, 0.2))
@@ -328,8 +340,8 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
                             h_flex().w_full().justify_end().child(
                                 div()
                                     .w(gpui::relative(0.55))
-                                    .h(px(7.0))
-                                    .rounded(px(3.0))
+                                    .h(s(7.0))
+                                    .rounded(s(3.0))
                                     .bg(accent.opacity(0.4))
                                     .border_1()
                                     .border_color(accent.opacity(0.8)),
@@ -339,8 +351,8 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
                             div()
                                 .mt_auto()
                                 .w_full()
-                                .h(px(8.0))
-                                .rounded(px(3.0))
+                                .h(s(8.0))
+                                .rounded(s(3.0))
                                 .border_1()
                                 .border_color(ink.opacity(0.2))
                                 .bg(ink.opacity(0.05)),
@@ -534,12 +546,13 @@ impl ThemeTab {
         }
     }
 
-    /// The Your theme card's picture: the look from before trying as a little Ghostex window over
-    /// its backdrop, and whether it is dark.
+    /// The Your theme card's picture: the look from before trying as a Ghostex window over its
+    /// backdrop, filling a picture `height` tall, and whether it is dark.
     pub(super) fn look_before_trying_preview(
         &mut self,
         kept: &Map<String, Value>,
         values: &SettingsValues,
+        height: f32,
     ) -> (AnyElement, bool) {
         let mut map = values.map().clone();
         map.extend(kept.clone());
@@ -547,7 +560,12 @@ impl ThemeTab {
         let dark = preview_scheme_dark(&kept_values.string("sidebarTheme"), self.scheme_dark);
         let backdrop_element = self.mini_backdrop(&kept_values, dark);
         let colours = mini_colours(&kept_values, dark, backdrop_element.is_some());
-        (mini_window(&colours, backdrop_element), dark)
+        // Your themes' tiles draw it 48 tall.
+        let scale = (height / 48.0).max(1.0);
+        (
+            mini_window_scaled(&colours, backdrop_element, scale, 0.0),
+            dark,
+        )
     }
 
     fn undo_switch(&mut self, cx: &mut Context<Self>) {
