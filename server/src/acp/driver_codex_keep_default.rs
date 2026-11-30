@@ -473,6 +473,20 @@ pub(super) fn thread_profile_config(name: &str, table: Value) -> Value {
 /// With the profiles in the thread open, Codex's command line names none. Codex refuses to load a config that has a `[permissions]` table and no `default_permissions` (measured, codex-cli 0.172.0: `config/read` answers "config defines `[permissions]` profiles but does not set `default_permissions`"), so one table in any config file, left from an earlier start or put there, made `config/read` fail: the look after the open (`profile_named_in_files`) saw nothing, and a Keep default chat started read-only. A default on the command line keeps the config loadable whatever the files hold. It is the tightest built-in, so a thread opened without a profile of its own would be read-only; every thread the host opens for these chats defines its own.
 pub(super) const LAUNCH_DEFAULT_FLAG: &str = "default_permissions=\":read-only\"";
 
+/// The config flags Codex is started with for a chat on Ghostex's profiles: the built-in
+/// default profile, and on Linux `TMPDIR=/tmp` for the commands the chat runs.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// The chat's Codex is started without a `TMPDIR` of its own on Linux (`spawn_and_init_codex`), and Codex's config can also set the variable for the commands it runs (`[shell_environment_policy.set]`, in the user's file or a trusted folder's). The command line outranks every config file, so with `CODEX_TMPDIR_FLAG` there a command's `TMPDIR` is `/tmp` whatever the files say (measured, codex-cli 0.172.0), the same as on a Terminal-based launch.
+/// SEE-ALSO: `CODEX_TMPDIR_FLAG` in server/src/agents/codex_profile_roots.rs, and the Terminal-based launch in server/src/acp/spec.rs and server/src/agents/home_secret_folders.rs.
+pub(super) fn deny_launch_flags(linux: bool) -> Vec<&'static str> {
+    let mut flags = vec!["-c", LAUNCH_DEFAULT_FLAG];
+    if linux {
+        flags.extend(["-c", crate::agents::CODEX_TMPDIR_FLAG]);
+    }
+    flags
+}
+
 /// What Codex's config files hold under `name`, the name a thread was just opened on: `None`
 /// when they hold nothing, else the keys they add, for the host's terminal.
 ///

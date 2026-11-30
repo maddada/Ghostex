@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 /// The folders Codex itself keeps read-only, and in place, right under every writable root.
 const KEPT_BY_CODEX: [&str; 3] = [".git", ".codex", ".agents"];
 
-/// The Codex config flag a Terminal-based launch on a deny profile gets on Linux: the chat's
-/// commands run with `TMPDIR=/tmp`.
+/// The Codex config flag a launch on a deny profile gets on Linux, Terminal-based or Native: the
+/// chat's commands run with `TMPDIR=/tmp`.
 ///
 /// CDXC:AgentSandbox 2026-11-30 WHY:
-/// Security review of PR #896, finding 2: `:workspace` has a `":tmpdir"` entry, which Codex resolves from the command's `TMPDIR` each time it builds a sandbox. A `TMPDIR` two or more folders deep inside the home folder is a path the chat's own commands can rename or re-link, and one that then led into a denied folder opened it (measured, codex-cli 0.172.0). A Native chat's Codex is started without `TMPDIR` (`spawn_and_init_codex`); a launch line cannot unset a variable without changing its first word, which the launch code reads as the program, so it sets the variable for the commands instead: with this flag the entry names `/tmp`, which the profile makes writable anyway and no command can replace (measured: the denied folder stayed closed with `TMPDIR` a link to it before the start, and with the folder above `TMPDIR` swapped during the chat). A dotted key, so a `shell_environment_policy` of the user's own keeps its other keys.
+/// Security review of PR #896, finding 2: `:workspace` has a `":tmpdir"` entry, which Codex resolves from the command's `TMPDIR` each time it builds a sandbox. A `TMPDIR` two or more folders deep inside the home folder is a path the chat's own commands can rename or re-link, and one that then led into a denied folder opened it (measured, codex-cli 0.172.0). A Native chat's Codex is started without `TMPDIR` (`spawn_and_init_codex`) and gets this flag as well (`deny_launch_flags` in server/src/acp/driver_codex_keep_default.rs); a launch line cannot unset a variable without changing its first word, which the launch code reads as the program, so it sets the variable for the commands instead: with this flag the entry names `/tmp`, which the profile makes writable anyway and no command can replace (measured: the denied folder stayed closed with `TMPDIR` a link to it before the start, and with the folder above `TMPDIR` swapped during the chat). A dotted key, so a `shell_environment_policy` of the user's own keeps its other keys.
 pub(crate) const CODEX_TMPDIR_FLAG: &str = "shell_environment_policy.set.TMPDIR=\"/tmp\"";
 
 /// What one of Ghostex's Codex profiles lists as writable besides its fixed entries. Empty outside
