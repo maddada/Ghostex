@@ -5614,8 +5614,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 - **Answers approval cards** (permission prompts, Connectors cards and folder
   trust), as **When it asks permission** says: **Wait for me** (only your click
   answers them), **Safe steps** (approves reads, builds, tests, edits and local
-  commits inside the project; anything else waits for you and every hard limit
-  is declined) or **All but limits** (the default; approves anything that
+  commits inside the project, and a chained or piped command only when every
+  part of it is one; anything else waits for you and every hard limit is
+  declined) or **All but limits** (the default; approves anything that
   crosses no hard limit). Each card waits a minute for you first, so at your
   desk you answer it yourself. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
