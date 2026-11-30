@@ -192,14 +192,21 @@ pub(crate) fn dispatch(
 /// Antigravity entry after agy signed out (accounts/usage_only/antigravity.rs).
 pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
     antigravity_ready_to_sign_in(home)?;
+    // Switch Google account has just signed agy out: a kept "signed in" from before would let the
+    // next status read take the new sign-in for finished and stop it (the re-review of PR #953).
+    READINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove("antigravity");
     start(home, "antigravity").map_err(|error| error.message)
 }
 
 /// Whether this computer's agy can take a sign-in: the update instruction when it is too old.
 /// Switch Google account asks before agy's sign-out, so an agy that is refused here is never
-/// signed out first (the security review of PR #953, item 6).
+/// signed out first (the security review of PR #953, item 6). Only `agy --version`: asking
+/// whether agy is signed in here would keep a "signed in" from just before the sign-out.
 pub(crate) fn antigravity_ready_to_sign_in(home: &Path) -> Result<(), String> {
-    match reading(home, "antigravity", false).needs_update {
+    match update_needed(home, "antigravity") {
         Some(message) => Err(message),
         None => Ok(()),
     }
