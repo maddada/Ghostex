@@ -72,6 +72,54 @@ pub(crate) fn applied_id(looks: &[Value], settings: &Map<String, Value>) -> Opti
     best.map(|(_, look)| text(look, "id").to_string())
 }
 
+/// The theme the settings show now, of Ghostex's own and the community's.
+pub(crate) enum Applied {
+    BuiltIn(String),
+    Community(String),
+}
+
+/// The one theme applied now among Ghostex's own and `community` (community themes as looks,
+/// community.rs), so a theme shows as Applied in one tab only. A dark theme and a light theme can
+/// both have their colours saved (each sets its own appearance): the one for the appearance the
+/// app is set to is the applied one. Among those left, the best match, a built-in theme winning
+/// a tie.
+pub(crate) fn applied(settings: &Map<String, Value>, community: &[Value]) -> Option<Applied> {
+    let own = looks();
+    let mut matches: Vec<(usize, &Value, bool)> = own
+        .iter()
+        .map(|look| (look, false))
+        .chain(community.iter().map(|look| (look, true)))
+        .filter_map(|(look, is_community)| {
+            match_score(look, settings).map(|score| (score, look, is_community))
+        })
+        .collect();
+    let shown = match look::current(settings, "sidebarTheme").as_str() {
+        Some("plain-light") => Some("light"),
+        Some("dark-2") => Some("dark"),
+        _ => None,
+    };
+    if let Some(shown) = shown {
+        let is_shown = |look: &Value| (text(look, "mode") == "light") == (shown == "light");
+        if matches.iter().any(|(_, look, _)| is_shown(look)) {
+            matches.retain(|(_, look, _)| is_shown(look));
+        }
+    }
+    let mut best: Option<(usize, &Value, bool)> = None;
+    for found in matches {
+        if best.is_none_or(|(top, ..)| found.0 > top) {
+            best = Some(found);
+        }
+    }
+    best.map(|(_, look, is_community)| {
+        let id = text(look, "id").to_string();
+        if is_community {
+            Applied::Community(id)
+        } else {
+            Applied::BuiltIn(id)
+        }
+    })
+}
+
 /// The background the settings show now in `light` mode: art, solid, live or transparent.
 pub(crate) fn current_background(settings: &Map<String, Value>, light: bool) -> &'static str {
     let art = look::current(settings, if light { "windowArtLight" } else { "windowArt" });
@@ -95,10 +143,13 @@ pub(crate) fn current_background(settings: &Map<String, Value>, light: bool) -> 
 }
 
 /// Every theme of the row: id, name, kind, appearance, its backgrounds and which it starts with,
-/// and whether it is applied now.
-pub(crate) fn themes(settings: &Map<String, Value>) -> Vec<Value> {
+/// and whether it is applied now (none is while one of the `community` themes is).
+pub(crate) fn themes(settings: &Map<String, Value>, community: &[Value]) -> Vec<Value> {
     let looks = looks();
-    let applied = applied_id(&looks, settings);
+    let applied = match applied(settings, community) {
+        Some(Applied::BuiltIn(id)) => Some(id),
+        _ => None,
+    };
     looks
         .iter()
         .map(|look| {

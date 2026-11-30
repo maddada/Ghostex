@@ -972,6 +972,11 @@ fn is_inherited_variable(key: &str) -> bool {
     if key.starts_with("GHOSTEX_COLLAB_") {
         return false;
     }
+    // Where a test server reads the community themes catalog from: a local folder served over
+    // HTTP, so the Themes page can be tried before a theme is published (server/src/theme/community_fetch.rs).
+    if key == "GHOSTEX_COMMUNITY_THEMES_CATALOG_URL" {
+        return false;
+    }
     // The memory guard's test pressure level and thresholds, read only by a debug gxserver
     // (server/src/memory_guard/pressure.rs and usage.rs).
     if key.starts_with("GHOSTEX_MEMORY_GUARD_TEST_") {

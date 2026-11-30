@@ -194,7 +194,7 @@ fn parse_percent(raw: &str, label: &str) -> Result<f32, String> {
 }
 
 fn parse_base_value(text: &str) -> Result<RoleValue, String> {
-    let rest = text[4..].trim();
+    let rest = text.get(4..).unwrap_or_default().trim();
     let (step_part, alpha_part) = match rest.split_once('/') {
         Some((step, alpha)) => (step.trim(), Some(alpha.trim())),
         None => (rest, None),
@@ -218,9 +218,14 @@ fn parse_base_value(text: &str) -> Result<RoleValue, String> {
 }
 
 /// Reads `"6%"`, `"base+4%"` (or `"base-15%"`, `"base+4%/80%"`), `"#rrggbb"`, `"#rgb"` or `"#rrggbbaa"`.
+///
+/// CDXC:Theming 2026-11-29 WHY: this reads text from outside Ghostex (a community theme's catalog entry, a settings file, `ghostex theme set`), so it must answer an error for any text and never slice by byte position: `"#fff"` followed by an invisible U+FEFF, or `"aéé"`, used to panic here ("byte index is not a char boundary"), which took the whole community themes list down with one entry (security review of PR 878). Text is only cut with `get` or `strip_prefix`, and a colour's digits are checked to be ASCII hex before they are read.
 pub fn parse_role_value(raw: &str) -> Result<RoleValue, String> {
     let text = raw.trim();
-    if text.len() >= 4 && text[..4].eq_ignore_ascii_case("base") {
+    if text
+        .get(..4)
+        .is_some_and(|head| head.eq_ignore_ascii_case("base"))
+    {
         return parse_base_value(text);
     }
     if let Some(percent) = text.strip_suffix('%') {
@@ -236,25 +241,30 @@ pub fn parse_role_value(raw: &str) -> Result<RoleValue, String> {
     let digits = text.strip_prefix('#').ok_or_else(|| {
         format!("\"{text}\" is not a role value: give an opacity such as 6%, a base step such as base+4%, or a colour such as #7dd3fc.")
     })?;
-    let expanded: String = match digits.len() {
-        3 => digits.chars().flat_map(|digit| [digit, digit]).collect(),
-        6 | 8 => digits.to_string(),
-        _ => {
-            return Err(format!(
-                "\"{text}\" is not a colour: use #rrggbb or #rrggbbaa."
-            ))
-        }
+    let not_a_colour = || format!("\"{text}\" is not a colour: use #rrggbb or #rrggbbaa.");
+    // Hex digits only (so every digit is one byte), three, six or eight of them.
+    let nibbles: Vec<u8> = digits
+        .chars()
+        .map(|digit| {
+            digit
+                .to_digit(16)
+                .filter(|_| digit.is_ascii())
+                .map(|value| value as u8)
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(not_a_colour)?;
+    let channels: Vec<u8> = match nibbles.len() {
+        3 => nibbles.iter().map(|nibble| nibble * 17).collect(),
+        6 | 8 => nibbles
+            .chunks_exact(2)
+            .map(|pair| pair[0] * 16 + pair[1])
+            .collect(),
+        _ => return Err(not_a_colour()),
     };
-    let byte = |index: usize| {
-        u8::from_str_radix(&expanded[index..index + 2], 16)
-            .map_err(|_| format!("\"{text}\" is not a colour: use #rrggbb or #rrggbbaa."))
-    };
-    let rgb = [byte(0)?, byte(2)?, byte(4)?];
-    let alpha = if expanded.len() == 8 {
-        f32::from(byte(6)?) / 255.0
-    } else {
-        1.0
-    };
+    let rgb = [channels[0], channels[1], channels[2]];
+    let alpha = channels
+        .get(3)
+        .map_or(1.0, |alpha| f32::from(*alpha) / 255.0);
     Ok(RoleValue::Colour { rgb, alpha })
 }
 
