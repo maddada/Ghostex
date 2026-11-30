@@ -116,7 +116,7 @@ pub(crate) fn codex_workspace_roots(
 /// [`codex_workspace_roots`] with what the user's own Codex config adds to the workspace level.
 ///
 /// CDXC:AgentSandbox 2026-11-30 DECISION:
-/// User (W58 Q247): "Match Codex exactly no need to be more secure than them", which the coordinator confirmed covers `[sandbox_workspace_write]`: a Keep default chat on the workspace level gets the network, the extra writable folders and the two temporary-folder exclusions Codex gives for that table. They sit in Ghostex's own workspace profile, so the deny list and the held folders stay on top: a writable folder of the user's is listed by its real path on Linux, the folders between it and a denied path are held in place like any other, and one that is a denied path or lies inside one is left out. A folder that does not exist is left out on Linux too (its real path cannot be read; Codex lists it). So is one that lies inside a place the chat can already write (its folder, `/tmp`, another extra root: nothing is lost), and one whose path follows a link kept in such a place: the chat's own commands could point that link at another folder, and Codex itself refuses to run a command with such a root ("crosses writable symlink", measured on codex-cli 0.172.0).
+/// User (W58 Q247): "Match Codex exactly no need to be more secure than them", which the coordinator confirmed covers `[sandbox_workspace_write]`: a Keep default chat on the workspace level gets the network, the extra writable folders and the two temporary-folder exclusions Codex gives for that table. They sit in Ghostex's own workspace profile, so the deny list and the held folders stay on top: a writable folder of the user's is listed by its real path on Linux, the folders between it and a denied path are held in place like any other, and one that is a denied path or lies inside one is left out. A folder that does not exist is left out on Linux too (its real path cannot be read; Codex lists it). So is one that lies inside a place the chat can already write (its folder, `/tmp`, another extra root). That folder is writable either way; the one difference from Codex is `.git`, `.codex` and `.agents` right under a writable folder, which Codex keeps read-only unless they are listed and which stay read-only here. Also left out is one whose path follows a link kept in such a place: the chat's own commands could point that link at another folder, and Codex itself refuses to run a command with such a root ("crosses writable symlink", measured on codex-cli 0.172.0).
 pub(crate) fn codex_workspace_roots_with(
     cwd: Option<&str>,
     deny_paths: &[String],
@@ -180,7 +180,9 @@ pub(crate) fn codex_workspace_roots_with(
             .collect(),
         network: extras.network_access,
         excludes_slash_tmp: extras.exclude_slash_tmp,
-        excludes_tmpdir: extras.exclude_tmpdir_env_var,
+        // On Linux the only `TMPDIR` a command of these chats can have is `/tmp`
+        // (`CODEX_TMPDIR_FLAG`), so keeping `/tmp` out keeps `":tmpdir"` out with it.
+        excludes_tmpdir: extras.exclude_tmpdir_env_var || (linux && extras.exclude_slash_tmp),
         ..roots
     };
     if !linux {
