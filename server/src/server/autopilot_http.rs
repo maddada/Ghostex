@@ -9,8 +9,9 @@
 //!   false` still sets it), `useLimitResets`, `supervisor`, `supervisorPick`,
 //!   `supervisorFallbacks`, `sweepSeconds`, `checkupMinutes`). `supervisorPick` is `{agent, model, effort}` (effort empty for a model
 //!   with none); `supervisor` is the old `opusMedium` / `solHigh` (`custom` for any other pick).
-//!   Only the user's own computer or phone may turn `useLimitResets` on or change
-//!   `supervisorPick` / `supervisorFallbacks`; an agent's call is refused.
+//!   Only the user's own computer or phone may turn `useLimitResets` on, change
+//!   `supervisorPick` / `supervisorFallbacks`, or let Autopilot do more (a `limits` switch on, a
+//!   wider `tier`, `answerApprovals` or `readOnlyLeavePlan` on); an agent's call is refused.
 //! - `op: "supervisorMenu"` / `op: "supervisorPick"`: the Supervisor model and When it's at its
 //!   limit rows' pickers (autopilot_supervisor_menu.rs).
 //! - `op: "setProject"`: `projectId` and `on`; a worktree's main project is changed instead.
@@ -99,6 +100,9 @@ const SUPERVISOR_ONLY_YOU: &str = "Only the user can change the agent, model or 
 /// Lets Autopilot's supervisor approve removals Claude flagged as dangerous.
 const FLAGGED_SUPERVISOR_ONLY_YOU: &str = "Only the user can turn on \"Approve dangerous commands after checking with supervisor model\", in Settings > Autopilot or with ghostex autopilot flagged-removals supervisor in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
 
+/// What Autopilot may approve without the user is the user's to widen.
+const MORE_ONLY_YOU: &str = "Only the user can let Autopilot do more: allow a hard limit, raise its level, let it answer approval cards, or let it take read-only threads out of plan mode. They change it in Settings > Autopilot, or with ghostex autopilot in their own terminal outside Ghostex. Tell the user; never change it for them.";
+
 /// While "Use a limit reset when an account hits its limit" is on, turning Autopilot on arms it.
 const AUTOPILOT_ON_ONLY_YOU: &str = "While \"Use a limit reset when an account hits its limit\" is on, only the user can turn Autopilot on, in Settings > Autopilot or with ghostex autopilot on in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
 
@@ -148,6 +152,9 @@ fn refuses_limit_resets(
     // CDXC:Autopilot 2026-11-30 DECISION: user (Q262), "Yes, you and the supervisor only": turning on "Approve dangerous commands after checking with supervisor model" (`flaggedRemovals: askSupervisor`, or the old `leaveFlaggedRemovals: false`) is the user's alone, like the limit resets; turning it off stays open to everyone. See server/src/server/flagged_card_gate.rs.
     let mut after = before.clone();
     autopilot::apply_patch(&mut after, patch);
+    if let Some(summary) = lets_autopilot_do_more(before, &after) {
+        return Some((summary, MORE_ONLY_YOU));
+    }
     if after.flagged_removals() == autopilot::FlaggedRemovals::AskSupervisor
         && before.flagged_removals() != autopilot::FlaggedRemovals::AskSupervisor
     {
@@ -163,6 +170,40 @@ fn refuses_limit_resets(
         ));
     }
     None
+}
+
+/// CDXC:Security 2026-11-30 WHY:
+/// The switches under Hard limits, the level (Safe steps or All but limits) and the two choices for approval cards and read-only threads decide what Autopilot approves without the user. An agent that could change them with its own session token would decide for itself what it may do unasked, so a change toward more is the user's alone, like the limit resets above: the desktop app, a paired phone of any version, or the user's own terminal outside Ghostex. A change toward less stays open to everyone, and so do turning Autopilot on and which projects and sessions it covers, as before. The refusal is kept in the security log.
+fn lets_autopilot_do_more(
+    before: &AutopilotConfig,
+    after: &AutopilotConfig,
+) -> Option<&'static str> {
+    let level = |tier: autopilot::Tier| match tier {
+        autopilot::Tier::Heal => 0,
+        autopilot::Tier::Decide => 1,
+        autopilot::Tier::Everything => 2,
+    };
+    let limits = |config: &AutopilotConfig| {
+        serde_json::to_value(config.limits)
+            .ok()
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default()
+    };
+    let allowed_before = limits(before);
+    let allows_a_limit = limits(after).iter().any(|(limit, allowed)| {
+        *allowed == Value::Bool(true) && allowed_before.get(limit) != Some(&Value::Bool(true))
+    });
+    if allows_a_limit {
+        Some("Let Autopilot cross a hard limit")
+    } else if level(after.tier) > level(before.tier) {
+        Some("Raise the level of what Autopilot approves")
+    } else if after.answer_approvals && !before.answer_approvals {
+        Some("Let Autopilot answer approval cards")
+    } else if after.read_only_leave_plan && !before.read_only_leave_plan {
+        Some("Let Autopilot take read-only threads out of plan mode")
+    } else {
+        None
+    }
 }
 
 fn handle(
