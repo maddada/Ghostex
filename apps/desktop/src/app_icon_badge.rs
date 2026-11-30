@@ -135,29 +135,154 @@ pub(crate) fn refresh_for_display_scale() {
     windows_badge::refresh_for_display_scale();
 }
 
+/// Lets a window that can carry the Windows taskbar badge put it back when Explorer recreates
+/// its taskbar button (an Explorer restart drops every overlay icon), and gives it the badge now
+/// if one is showing and the window does not have it yet. Call it once per main or pop-out
+/// window, on the thread that owns the window.
+#[cfg(target_os = "windows")]
+pub(crate) fn watch_window(window: &gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+        windows_badge::watch_window(handle.hwnd.get() as windows_sys::Win32::Foundation::HWND);
+    }
+}
+
+/// The count the Windows badge should show right now (after the setting gate), or 0.
+#[cfg(target_os = "windows")]
+fn applied_count() -> usize {
+    STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .applied
+        .unwrap_or(0)
+}
+
 #[cfg(target_os = "windows")]
 mod windows_badge {
     use std::collections::BTreeMap;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, OnceLock};
 
     use super::render::render_badge_bgra;
     use ::windows::Win32::Foundation::HWND;
     use ::windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
     };
     use ::windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
     use ::windows::Win32::UI::WindowsAndMessaging::HICON;
     use ::windows::core::PCWSTR;
-    use windows_sys::Win32::Foundation::{HWND as SysHWND, LPARAM};
+    use windows_sys::Win32::Foundation::{HWND as SysHWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-        DeleteObject,
+        DeleteObject, HGDIOBJ,
     };
     use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateIconIndirect, DestroyIcon, EnumWindows, GW_OWNER, GetWindow,
-        GetWindowThreadProcessId, HICON as SysHICON, ICONINFO, IsWindowVisible, SM_CXSMICON,
+        ChangeWindowMessageFilterEx, CreateIconIndirect, DestroyIcon, EnumWindows, GW_OWNER,
+        GetWindow, GetWindowThreadProcessId, HICON as SysHICON, ICONINFO, IsWindowVisible,
+        MSGFLT_ALLOW, RegisterWindowMessageW, SM_CXSMICON, WM_NCDESTROY,
     };
+
+    /// Deletes a GDI object when dropped, so every return path frees it exactly once.
+    struct GdiObject(HGDIOBJ);
+
+    impl Drop for GdiObject {
+        fn drop(&mut self) {
+            unsafe { DeleteObject(self.0) };
+        }
+    }
+
+    /// Balances a successful `CoInitializeEx` on this thread (S_OK and S_FALSE both count).
+    struct ComApartment(bool);
+
+    impl Drop for ComApartment {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    const TASKBAR_BUTTON_SUBCLASS_ID: usize = 0x6758_6261_6467; // "gxbadg"
+
+    /// The message Explorer sends a window when it (re)creates the window's taskbar button.
+    fn taskbar_button_created_message() -> u32 {
+        static MESSAGE: OnceLock<u32> = OnceLock::new();
+        *MESSAGE.get_or_init(|| {
+            let name: Vec<u16> = "TaskbarButtonCreated".encode_utf16().chain([0]).collect();
+            unsafe { RegisterWindowMessageW(name.as_ptr()) }
+        })
+    }
+
+    /// CDXC:Notifications 2026-11-30 WHY:
+    /// GPUI's Windows window lets the app see none of its messages, so the badge listens for
+    /// `TaskbarButtonCreated` through a comctl32 subclass, the same way the CEF hosts paint their
+    /// background (`cef/windows.rs`). Explorer sends it when it restarts (dropping every overlay)
+    /// and when a new window's button appears, so both get the current badge back. The message
+    /// filter lets it through when Ghostex runs elevated and Explorer does not.
+    pub(super) fn watch_window(hwnd: SysHWND) {
+        if hwnd.is_null() {
+            return;
+        }
+        let message = taskbar_button_created_message();
+        if message == 0 {
+            return;
+        }
+        unsafe {
+            ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, std::ptr::null_mut());
+            SetWindowSubclass(
+                hwnd,
+                Some(taskbar_button_subclass_proc),
+                TASKBAR_BUTTON_SUBCLASS_ID,
+                0,
+            );
+        }
+        let count = super::applied_count();
+        let already_shown = SHOWN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|shown| {
+                shown
+                    .windows
+                    .iter()
+                    .any(|&(shown, _)| shown == hwnd as usize)
+            });
+        if count > 0 && !already_shown {
+            apply(count);
+        }
+    }
+
+    unsafe extern "system" fn taskbar_button_subclass_proc(
+        hwnd: SysHWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _subclass_id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if message == WM_NCDESTROY {
+            unsafe {
+                RemoveWindowSubclass(
+                    hwnd,
+                    Some(taskbar_button_subclass_proc),
+                    TASKBAR_BUTTON_SUBCLASS_ID,
+                );
+            }
+        } else if message != 0 && message == taskbar_button_created_message() {
+            let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+            let count = super::applied_count();
+            if count > 0 {
+                apply(count);
+            }
+            return result;
+        }
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
 
     /// The count last shown and the DPI each window's badge was drawn for (window handles kept
     /// as integers so the record can live in a static).
@@ -229,29 +354,34 @@ mod windows_badge {
                 0,
             )
         };
-        if color_bitmap.is_null() || bits.is_null() {
+        if color_bitmap.is_null() {
+            return None;
+        }
+        let color_bitmap = GdiObject(color_bitmap);
+        if bits.is_null() {
             return None;
         }
         unsafe {
             std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), bgra.len());
         }
-        let mask_bitmap = unsafe { CreateBitmap(size, size, 1, 1, std::ptr::null()) };
+        // An icon with an alpha channel takes its shape from the alpha; the AND mask must be all
+        // zero (opaque). Monochrome bitmap rows are padded to 16 bits.
+        let mask_stride = (size as usize).div_ceil(16) * 2;
+        let mask_bits = vec![0u8; mask_stride * size as usize];
+        let mask_bitmap = unsafe { CreateBitmap(size, size, 1, 1, mask_bits.as_ptr().cast()) };
         if mask_bitmap.is_null() {
-            unsafe { DeleteObject(color_bitmap) };
             return None;
         }
+        let mask_bitmap = GdiObject(mask_bitmap);
         let icon_info = ICONINFO {
             fIcon: 1,
             xHotspot: 0,
             yHotspot: 0,
-            hbmMask: mask_bitmap,
-            hbmColor: color_bitmap,
+            hbmMask: mask_bitmap.0,
+            hbmColor: color_bitmap.0,
         };
+        // CreateIconIndirect copies both bitmaps, so the guards free ours right after.
         let hicon = unsafe { CreateIconIndirect(&icon_info) };
-        unsafe {
-            DeleteObject(color_bitmap);
-            DeleteObject(mask_bitmap);
-        }
         (!hicon.is_null()).then_some(hicon)
     }
 
@@ -286,7 +416,8 @@ mod windows_badge {
             return None;
         }
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            // Declared before `taskbar` so the COM object is released before the apartment.
+            let _apartment = ComApartment(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
             let Ok(taskbar): ::windows::core::Result<ITaskbarList3> =
                 CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)
             else {
