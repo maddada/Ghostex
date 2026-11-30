@@ -265,12 +265,16 @@ impl GpuiGbotSettingsModalWindow {
             },
             cx,
         );
-        wide_row(
-            &p,
-            "Approval",
-            control,
-            Some(format!("{}\n{GBOT_CODEX_APPROVAL_NOTE}", GBOT_APPROVALS[selected].2).into()),
-        )
+        let agent = &self.draft.agent_id;
+        let hint = gbot_approval_hint(
+            GBOT_APPROVALS[selected].0,
+            &self.agent_name(),
+            self.screen_held_agents.contains(agent),
+            self.skips_asking_agents.contains(agent),
+            self.codex_agents.contains(agent),
+            self.never_asks_agents.contains(agent),
+        );
+        wide_row(&p, "Approval", control, Some(hint.into()))
     }
 }
 

@@ -20,10 +20,15 @@ pub(in crate::app::native_chat::option_menu) struct ModelMenuState {
     pub(super) active: usize,
     pub(super) flyout: Option<usize>,
     pub(super) scroll: UniformListScrollHandle,
+    /// The tab row, which scrolls sideways when the agents do not fit.
+    pub(super) tab_scroll: gpui::ScrollHandle,
+    /// The open tab (its place and id) the row last scrolled into view, so a new one, or one a
+    /// reorder moved, is brought into view once.
+    pub(super) tab_in_view: Option<String>,
     /// The model row the cursor last rested on, which the Reasoning button follows while the cursor is on the footer.
     pub(super) last_row: Option<String>,
     /// When Left or Right last hit an end, which plays the Reasoning button's shake.
-    pub(super) shake_at: Option<std::time::Instant>,
+    pub(super) shake_at: Option<web_time::Instant>,
     /// The search field a list longer than six models shows (`searchEnabled`); its text is the
     /// core's `modelMenuView` query.
     pub(super) search: Entity<InputState>,
@@ -165,6 +170,8 @@ impl ModelMenuState {
             view,
             flyout: None,
             scroll: UniformListScrollHandle::new(),
+            tab_scroll: gpui::ScrollHandle::new(),
+            tab_in_view: None,
             last_row: None,
             shake_at: None,
             search,

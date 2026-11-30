@@ -18,6 +18,8 @@ pub(crate) const WEB_RUNTIME_PROMPT_MODAL_INITIAL_HEIGHT: f32 = 220.0;
 pub(crate) enum WebRuntimePromptModalCommand {
     Install,
     Retry,
+    /// Details / Hide details: open or close the failure's exact reason.
+    ToggleDetails,
     /// Not now, Escape or Close: forget the waiting modal.
     Dismiss,
 }
@@ -31,6 +33,9 @@ pub(crate) struct WebRuntimePromptModalContent {
     pub(crate) message: String,
     /// `Some(true)` offers Retry, `Some(false)` Install, `None` only Close (installing).
     pub(crate) retry: Option<bool>,
+    /// `Some` while a failure has an exact reason to show: whether Details has it open (it is
+    /// then the second paragraph of `message`).
+    pub(crate) details_shown: Option<bool>,
 }
 
 pub(crate) struct GpuiWebRuntimePromptModalWindow {
@@ -122,6 +127,20 @@ impl Render for GpuiWebRuntimePromptModalWindow {
             |this: &mut Self, window, cx| this.dismiss(window, cx),
             cx,
         )];
+        if let Some(shown) = self.content.details_shown {
+            buttons.push(modal_action_button(
+                &p,
+                "web-runtime-prompt-details",
+                if shown { "Hide details" } else { "Details" },
+                None,
+                ModalButtonTone::Neutral,
+                false,
+                |this: &mut Self, _window, cx| {
+                    this.send(WebRuntimePromptModalCommand::ToggleDetails, cx)
+                },
+                cx,
+            ));
+        }
         if let Some(retry) = self.content.retry {
             buttons.push(modal_action_button(
                 &p,

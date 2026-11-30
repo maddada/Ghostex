@@ -90,13 +90,6 @@ impl FoldKeys {
         changed
     }
 
-    pub(crate) fn clear(&mut self) {
-        if !self.keys.is_empty() {
-            self.keys.clear();
-            self.revision += 1;
-        }
-    }
-
     pub(crate) fn retain(&mut self, keep: impl FnMut(&String) -> bool) {
         let before = self.keys.len();
         self.keys.retain(keep);
@@ -314,6 +307,11 @@ pub(crate) struct NativeChatView {
     pub(super) send_popup: super::send_popup::SendPopupState,
     /// A model pop-up asked for before this view had its first snapshot: the trigger and its window.
     pub(super) pending_model_menu: Option<(gpui::Bounds<gpui::Pixels>, gpui::AnyWindowHandle)>,
+    /// The where pill's branch half was pressed and its list is being read: the list's revision
+    /// at the press and the window to open it in (where_pill.rs `open_pending_branch_picker`).
+    pub(super) pending_branch_picker: Option<(u64, gpui::AnyWindowHandle)>,
+    /// Where the where pill's branch half was last painted, which the branch list opens above.
+    pub(super) where_branch_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(crate) window_subscription: Option<Subscription>,
     /// Redraws the view when an app modal opens or closes over the window (`AppModalOverChat`).
     _app_modal_subscription: Subscription,
@@ -540,13 +538,12 @@ pub(crate) struct NativeChatView {
     pub(super) draft_project_picker: Option<super::draft_project_picker::DraftProjectPicker>,
     pub(super) draft_project_chip_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) draft_machine_chip_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-    /// The new chat bar's where, detail and agent parts, which their menus open from (`worktree_tray.rs`).
+    /// The new chat bar's where and detail parts, which their menus open from (`worktree_tray.rs`).
     pub(super) worktree_tray_where_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) worktree_tray_detail_bounds:
         std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The repos part, in a project that spans several repos.
     pub(super) worktree_tray_repos_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-    pub(super) worktree_tray_agent_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(crate) draft_revision: u64,
     pub(crate) draft_id: String,
     /// A send left this composer and has not settled; Enter does not wait for it (the core holds
@@ -774,7 +771,6 @@ impl NativeChatView {
             worktree_tray_where_bounds: Default::default(),
             worktree_tray_detail_bounds: Default::default(),
             worktree_tray_repos_bounds: Default::default(),
-            worktree_tray_agent_bounds: Default::default(),
             menu_toggle: Default::default(),
             pill_bounds: Default::default(),
             stat_room: Default::default(),
@@ -830,6 +826,8 @@ impl NativeChatView {
             send_tip_open: false,
             send_popup: Default::default(),
             pending_model_menu: None,
+            pending_branch_picker: None,
+            where_branch_bounds: Default::default(),
             window_subscription: None,
             _app_modal_subscription: cx
                 .observe_global::<super::frosted_overlay_window::AppModalOverChat>(|_, cx| {
@@ -1584,6 +1582,7 @@ impl NativeChatView {
                 }
                 self.adopt_status_line_reservation();
                 self.open_pending_model_menu(cx);
+                self.open_pending_branch_picker(cx);
                 self.sync_context_editor_window(cx);
                 self.sync_save_markdown_window(cx);
                 self.sync_rewind_window(cx);

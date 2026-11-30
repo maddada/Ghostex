@@ -222,32 +222,150 @@ impl GbotSettingsRecord {
     }
 }
 
-/// The agents a GBot may run on, as `(agentId, name)`: the rows of `/api/chief {op:"status"}`
-/// (the list gxserver checks a GBot's agent against), plus the bot's own agent when that list
-/// lacks it, so the picker always shows what the bot runs on now.
-pub(crate) fn gbot_agent_choices(status: Option<&Value>, current: &str) -> Vec<(String, String)> {
-    let mut agents: Vec<(String, String)> = status
-        .and_then(|status| status["agents"].as_array())
+/// The rows of `/api/chief {op:"status"}` a GBot may run on: `gbotAgents` (every agent turned
+/// on, CDXC:GBots 2026-11-30 in server/src/gbots/session.rs), or `agents` from a gxserver that
+/// predates it (Chief of Staff's list, which was the GBots' list then).
+fn gbot_agent_rows(status: Option<&Value>) -> Option<&Vec<Value>> {
+    let status = status?;
+    status["gbotAgents"]
+        .as_array()
+        .or_else(|| status["agents"].as_array())
+}
+
+/// The agents whose launch Ghostex can keep off the screen tools when Computer use is off
+/// (server/src/agents/gbot_computer_use.rs: Claude Code and Codex).
+pub(crate) fn gbot_screen_held_agents(status: Option<&Value>) -> Vec<String> {
+    gbot_agent_rows(status)
         .map(|rows| {
             rows.iter()
-                .filter_map(|row| {
-                    let id = row["agentId"].as_str()?.trim();
-                    if id.is_empty() {
-                        return None;
-                    }
-                    let name = row["name"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or(id);
-                    Some((id.to_string(), name.to_string()))
-                })
+                .filter(|row| matches!(row["family"].as_str(), Some("claude" | "codex")))
+                .filter_map(|row| row["agentId"].as_str().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The Codex agents among the GBot's choices: their GBots start at Full (`GBOT_CODEX_APPROVAL_NOTE`).
+pub(crate) fn gbot_codex_agents(status: Option<&Value>) -> Vec<String> {
+    gbot_agent_rows(status)
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row["family"].as_str() == Some("codex"))
+                .filter_map(|row| row["agentId"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The agents that never ask before they act (Pi and OMP), so no level makes them ask.
+pub(crate) fn gbot_never_asks_agents(status: Option<&Value>) -> Vec<String> {
+    gbot_agent_rows(status)
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| matches!(row["family"].as_str(), Some("pi" | "omp")))
+                .filter_map(|row| row["agentId"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The agents Ghostex can start without asking, so Full permissions does what it says: rows with
+/// `skipsAsking` (server/src/chief/endpoint.rs), or Claude Code and Codex from a gxserver that
+/// predates it.
+pub(crate) fn gbot_skips_asking_agents(status: Option<&Value>) -> Vec<String> {
+    gbot_agent_rows(status)
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| {
+                    row["skipsAsking"].as_bool().unwrap_or_else(|| {
+                        matches!(row["family"].as_str(), Some("claude" | "codex"))
+                    })
+                })
+                .filter_map(|row| row["agentId"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The approval line under the control for a GBot on `agent` (named `agent_name`): what the level
+/// does there. Allow edits is an accept-edits mode only Claude Code and Codex have (`edits_held`);
+/// Full only stops an agent asking when Ghostex has a switch for it (`skips_asking`), and only
+/// Codex at Full is kept out of the secret folders (server/src/agents/home_secret_folders.rs).
+pub(crate) fn gbot_approval_hint(
+    approval: &str,
+    agent_name: &str,
+    edits_held: bool,
+    skips_asking: bool,
+    codex: bool,
+    never_asks: bool,
+) -> String {
+    let base = GBOT_APPROVALS
+        .iter()
+        .find(|(id, _, _)| *id == approval)
+        .map(|(_, _, hint)| *hint)
+        .unwrap_or(GBOT_APPROVALS[0].2);
+    let mut lines = vec![match approval {
+        _ if never_asks => {
+            format!("{agent_name} never asks before it acts, whichever level you pick.")
+        }
+        "edits" | "auto" if !edits_held => format!(
+            "{agent_name} may still ask before edits: only Claude Code and Codex get an edit-without-asking mode from Ghostex."
+        ),
+        "full" if !skips_asking => format!(
+            "Ghostex has no switch that stops {agent_name} asking, so it asks as its own settings say."
+        ),
+        _ => base.to_string(),
+    }];
+    if approval == "full" {
+        lines.push(GBOT_SECRET_FOLDERS_NOTE.to_string());
+    }
+    if codex {
+        lines.push(GBOT_CODEX_APPROVAL_NOTE.to_string());
+    }
+    lines.join("\n")
+}
+
+/// Which GBots Full permissions keeps out of the secret folders.
+pub(crate) const GBOT_SECRET_FOLDERS_NOTE: &str =
+    "Only Codex at Full permissions is kept out of your secret folders.";
+
+/// What follows the name of a GBot's agent whose CLI is missing, in its picker.
+pub(crate) const GBOT_AGENT_NOT_INSTALLED: &str = " (not installed)";
+
+/// The agents a GBot may run on, as `(agentId, name)`: the installed rows of [`gbot_agent_rows`]
+/// (the list gxserver checks a GBot's agent against), plus the bot's own agent when that list lacks
+/// it, named "(not installed)" when its CLI is missing, so the picker always shows what the bot
+/// runs on now.
+pub(crate) fn gbot_agent_choices(status: Option<&Value>, current: &str) -> Vec<(String, String)> {
     let current = current.trim();
+    let mut own: Option<(String, String)> = None;
+    let mut agents: Vec<(String, String)> = Vec::new();
+    for row in gbot_agent_rows(status).into_iter().flatten() {
+        let Some(id) = row["agentId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let name = row["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(id);
+        if row["installed"] == false {
+            if id == current {
+                own = Some((id.to_string(), format!("{name}{GBOT_AGENT_NOT_INSTALLED}")));
+            }
+            continue;
+        }
+        agents.push((id.to_string(), name.to_string()));
+    }
     if !current.is_empty() && !agents.iter().any(|(id, _)| id == current) {
-        agents.insert(0, (current.to_string(), current.to_string()));
+        agents.insert(
+            0,
+            own.unwrap_or_else(|| (current.to_string(), current.to_string())),
+        );
     }
     agents
 }

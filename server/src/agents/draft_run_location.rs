@@ -157,6 +157,21 @@ pub(crate) fn rebuild_draft_for_location(
     for key in REBUILT_RUNTIME_KEYS {
         runtime_settings.remove(*key);
     }
+    // A box launch is never Native, so a Native draft moved into one drops its Native marks (the
+    // non-Native launch does not clear them). A `false` stays: it is the person's Terminal-based
+    // choice, kept for when the draft comes back to this computer.
+    if provider.is_some() {
+        runtime_settings.remove(crate::acp::SESSION_ACP_FAMILY_KEY);
+        runtime_settings.remove(crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY);
+        for key in [
+            crate::acp::SESSION_NON_CLI_ACTIVE_KEY,
+            crate::acp::SESSION_ACP_ACTIVE_KEY,
+        ] {
+            if runtime_settings.get(key).and_then(Value::as_bool) == Some(true) {
+                runtime_settings.remove(key);
+            }
+        }
+    }
     let mut launch_settings = object_field(session, "launchSettings");
     for key in REBUILT_LAUNCH_KEYS {
         launch_settings.remove(*key);

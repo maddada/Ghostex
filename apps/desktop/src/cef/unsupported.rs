@@ -26,6 +26,18 @@ pub fn init_permanently_failed() -> bool {
     false
 }
 
+pub fn loaded_library_path() -> Option<std::path::PathBuf> {
+    None
+}
+
+pub fn library_held_by_process() -> bool {
+    false
+}
+
+pub fn refused_library_notice() -> Option<String> {
+    None
+}
+
 pub fn init_failed_process_notified() -> bool {
     false
 }
@@ -246,6 +258,10 @@ impl CefBrowser {
         None
     }
 
+    pub fn capture_viewport(&self) -> Option<PageScreenshot> {
+        None
+    }
+
     pub fn wait_for_page_settled(&self, _timeout_ms: u64) -> Option<PageSettled> {
         None
     }
@@ -288,6 +304,8 @@ impl CefBrowser {
     }
 
     pub fn set_motion_hidden(&self, _hidden: bool, _fade_in: std::time::Duration) {}
+
+    pub fn set_covered(&self, _covered: bool) {}
 
     pub fn order_front(&self) {}
 

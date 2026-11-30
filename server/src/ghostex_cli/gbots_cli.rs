@@ -11,7 +11,8 @@ use crate::ghostex_cli::{
 
 const HELP_HEAD: &str =
     "GBots: your own team of bots, led by Ghostex AI in Main Hub. Each GBot keeps
-its name, instructions and memory in every chat; its chats run on your own Claude Code or Codex.
+its name, instructions and memory in every chat; its chats run on any agent
+you have turned on in Settings > Agents.
 
 USAGE
   ghostex gbots list [--json]                    Your GBots

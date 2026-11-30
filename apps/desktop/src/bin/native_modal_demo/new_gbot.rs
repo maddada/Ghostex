@@ -73,6 +73,17 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let config = NewGbotModalConfig {
         palette: demo.palette,
         presets,
+        agents: [
+            ("claude", "Claude Code"),
+            ("codex", "Codex"),
+            ("opencode", "OpenCode"),
+            ("cursor", "Cursor CLI"),
+            ("kiro", "Kiro CLI"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (id.to_string(), name.to_string()))
+        .collect(),
+        default_agent: None,
     };
     let _ = super::open_modal_window(
         NEW_GBOT_MODAL_WIDTH,

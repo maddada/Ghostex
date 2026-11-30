@@ -41,11 +41,110 @@ pub(crate) fn chat_of(session: &Value) -> Option<(&str, &str)> {
     ))
 }
 
-/// The launcher rows a bot can run on (the same list as Chief of Staff's agent picker).
+/// The launcher rows a bot can run on: every agent turned on in Settings > Agents that has a
+/// command, Native and terminal, custom agents included.
+///
+/// CDXC:GBots 2026-11-30 DECISION:
+/// User, on a request to run GBots on agents other than Claude Code and Codex: "allow all please". So a GBot runs on any agent Ghostex can start, not only Chief of Staff's picker list (`chief_agent_rows`, the coordinator families). Its name, instructions and memory reach every agent the same way: the first message names it and has it run `ghostex gbots guide` and `ghostex gbots brief`, and the bot folder's CLAUDE.md and AGENTS.md hold the brief for agents that read them. Supersedes the 2026-11-06 "Claude Code or Codex" choice in New GBot (apps/desktop/src/app/window/new_gbot_modal.rs). The Bot API stays on Claude Code and Codex (api/chat.rs `check_agent`).
+/// SEE-ALSO: apps/desktop/src/app/window/new_gbot_modal.rs and gbot_settings_modal/ (the pickers), apps/mobile/app/src/contract/chief.ts (`parseGbotAgents`), server/src/chief/endpoint.rs (`gbotAgents` in the status).
 pub(crate) fn bot_agent_rows(
     repository: &DomainRepository<'_>,
 ) -> Result<Vec<Value>, DomainStateError> {
-    Ok(crate::chief::chief_agent_rows(&repository.list_projects()?))
+    Ok(bot_agent_rows_from_projects(&repository.list_projects()?))
+}
+
+/// [`bot_agent_rows`] from the project list. Claude (cloud) is left out: its chats run on
+/// claude.ai's computers from a GitHub repository, and a GBot's folder is none, so every chat of
+/// a GBot on it would fail.
+pub(crate) fn bot_agent_rows_from_projects(projects: &[Value]) -> Vec<Value> {
+    let rows: Vec<Value> = crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|row| {
+            row.get("command")
+                .and_then(Value::as_str)
+                .is_some_and(|command| !command.trim().is_empty())
+                && row.get("agentId").and_then(Value::as_str) != Some("claude-cloud")
+        })
+        .collect();
+    // Windows can't tell whether the agent or its shell holds the terminal, so a GBot there runs
+    // only on agents whose input box Ghostex reads before it types (CDXC:SessionChat 2026-11-30
+    // in session_chat_send/guarded_write.rs).
+    #[cfg(not(unix))]
+    let rows = {
+        let all = rows.clone();
+        rows.into_iter()
+            .filter(|row| {
+                let id = row
+                    .get("agentId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                crate::session_chat_composer::has_session_chat_composer_signature(
+                    bot_agent_family(&all, id).as_deref(),
+                )
+            })
+            .collect()
+    };
+    rows
+}
+
+/// The agent a new bot runs on when none is named: the first coordinator family turned on
+/// (Claude Code first), else the first agent turned on.
+pub(crate) fn default_bot_agent(rows: &[Value]) -> Option<String> {
+    crate::coordinators::default_coordinator_launcher(rows).or_else(|| {
+        rows.first()
+            .and_then(|row| row.get("agentId"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+}
+
+/// The agent family a launcher row starts (`claude`, `codex`, `kiro`, …): a coordinator family
+/// when it is one, else what its icon, id or command names. `None` for a custom agent Ghostex
+/// can't name.
+pub(crate) fn bot_agent_family(rows: &[Value], agent_id: &str) -> Option<String> {
+    let row = rows
+        .iter()
+        .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))?;
+    if let Some(family) = coordinator_launcher_family(row) {
+        return Some(family.to_string());
+    }
+    let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
+    crate::agents::default_agent_icon_to_id(text("icon"))
+        .map(str::to_string)
+        .or_else(|| crate::agents::infer_agent_id_from_command_executable(text("command")))
+        .or_else(|| (!agent_id.starts_with("custom-")).then(|| agent_id.to_string()))
+}
+
+/// Refuses a bot below Full permissions on an agent whose command in Settings > Agents runs
+/// without asking once Ghostex has taken its own switch off: the launch would refuse every chat
+/// (agents/launch_plan.rs `gbot_asks_first`), so the add or the move says so up front.
+pub(crate) fn check_agent_asks(
+    rows: &[Value],
+    agent_id: &str,
+    approval: &str,
+) -> Result<(), DomainStateError> {
+    if approval == "full" {
+        return Ok(());
+    }
+    let Some(row) = rows
+        .iter()
+        .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))
+    else {
+        return Ok(());
+    };
+    let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
+    let icon = Some(text("icon")).filter(|icon| !icon.is_empty());
+    let command =
+        crate::agents::apply_accept_all_spec(text("command"), agent_id, false, icon, true);
+    if crate::agents::command_skips_asking(&command) {
+        return Err(DomainStateError::bad_request(
+            crate::agents::GBOT_COMMAND_SKIPS_ASKING,
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses an agent id no bot can run on.
@@ -60,23 +159,21 @@ pub(crate) fn check_agent(rows: &[Value], agent_id: &str) -> Result<(), DomainSt
         .iter()
         .filter_map(|row| row.get("agentId").and_then(Value::as_str))
         .collect();
-    Err(DomainStateError::bad_request(format!(
-        "A GBot can't run on {agent_id}. Pick one of: {}.",
-        if ids.is_empty() {
-            crate::coordinators::coordinator_agent_families_text().to_string()
-        } else {
+    Err(DomainStateError::bad_request(if ids.is_empty() {
+        format!("{agent_id} isn't turned on here. Turn an agent on in Settings > Agents first.")
+    } else {
+        format!(
+            "{agent_id} isn't turned on here. Pick one of: {}, or turn it on in Settings > Agents.",
             ids.join(", ")
-        }
-    )))
+        )
+    }))
 }
 
 /// The first message of every chat of `bot`: the playbook from `ghostex gbots guide` (the old skill
 /// in the agent's own spelling for an older computer), who it is, then the task.
-pub(super) fn first_message(bot: &Bot, family: &str, task: Option<&str>) -> String {
-    let skill = ghostex_gx_chat_core::composer::skill_invocation::skill_invocation(
-        GBOTS_SKILL,
-        Some(family),
-    );
+pub(super) fn first_message(bot: &Bot, family: Option<&str>, task: Option<&str>) -> String {
+    let skill =
+        ghostex_gx_chat_core::composer::skill_invocation::skill_invocation(GBOTS_SKILL, family);
     let who = if bot.title.is_empty() {
         bot.name.clone()
     } else {
@@ -323,10 +420,7 @@ pub(crate) fn create_bot_chat_with(
         .to_string();
     // A chat starts with the memory as it is now, edits made by hand included.
     super::brief::refresh_instruction_files(&state.paths, db, bot);
-    let family = agent_rows
-        .iter()
-        .find(|row| row.get("agentId").and_then(Value::as_str) == Some(bot.agent_id.as_str()))
-        .and_then(coordinator_launcher_family);
+    let family = bot_agent_family(&agent_rows, &bot.agent_id);
     let task = task.map(str::trim).filter(|task| !task.is_empty());
     let goal = if bot.title.is_empty() {
         format!("Be {}, one of the user's GBots.", bot.name)
@@ -386,7 +480,7 @@ pub(crate) fn create_bot_chat_with(
     apply_approval(
         &mut params,
         opening.approval.unwrap_or(&bot.approval),
-        family,
+        family.as_deref(),
     );
     let params = prepare_coordinator_create_params(&params)?;
     let create_params = create_agent_session_params_for_project(db, &project, &params)?;
@@ -422,16 +516,18 @@ pub(crate) fn create_bot_chat_with(
             task,
         );
     }
-    if let Some(family) = family {
-        // The session exists: a message that would not queue is reported by the chat, not a
-        // reason to leave a session nobody started. Its playbook comes from `ghostex gbots guide`.
-        let _ = queue_session_chat_prompt(
-            state,
-            &project_id,
-            &session_id,
-            &first_message(bot, family, task),
-            true,
-        );
+    // Every agent gets it, a custom one Ghostex can't name included: it is how the bot's name,
+    // instructions and memory reach an agent that reads no instruction file. The session exists:
+    // a message that would not queue is reported by the chat, not a reason to leave a session
+    // nobody started. Its playbook comes from `ghostex gbots guide`.
+    let family = crate::agents::session_agent_family_id(&project, &session).or(family);
+    let first = first_message(bot, family.as_deref(), task);
+    // On an agent Ghostex can't watch, the first message waits for the user's Start
+    // (CDXC:GBots 2026-11-30 in user_start.rs).
+    if super::chat_waits_for_user_start(&session) {
+        let _ = crate::session_chat_first_message::hold(state, &project_id, &session_id, &first);
+    } else {
+        let _ = queue_session_chat_prompt(state, &project_id, &session_id, &first, true);
     }
     restore_parked_project_for_new_session(state, db, repository, &project_id)?;
     schedule_presentation_session_delta(state, db, repository, &project_id, &session_id)?;

@@ -45,6 +45,10 @@ pub(crate) enum GuardRefusal {
     InputBox(String),
     /// The screen could not be read, for an agent that needs it read.
     Unreadable,
+    /// In a GBot chat on an agent whose input box Ghostex can't read: the agent's own program
+    /// doesn't hold the terminal yet (only the shell, or another program, does), or started
+    /// moments ago.
+    AgentNotInFront(crate::zmx::AgentFront),
 }
 
 impl GuardRefusal {
@@ -52,7 +56,116 @@ impl GuardRefusal {
         match self {
             Self::Prompt(reason) | Self::InputBox(reason) => reason,
             Self::Unreadable => "The agent's screen could not be read before typing.",
+            Self::AgentNotInFront(crate::zmx::AgentFront::Starting) => {
+                "The agent's own program had only just started."
+            }
+            Self::AgentNotInFront(crate::zmx::AgentFront::OtherProgram) => {
+                "Another program held the agent's terminal."
+            }
+            Self::AgentNotInFront(_) => "The agent's own program wasn't running in its terminal.",
         }
+    }
+}
+
+/// What a sender is told when the agent's program isn't running in its terminal.
+const AGENT_NOT_RUNNING: &str =
+    "The agent isn't running in its terminal, so nothing was typed. Your message goes out once it starts.";
+
+/// What a sender is told when another program holds the agent's terminal.
+const OTHER_PROGRAM_IN_FRONT: &str = "Another program is running in the agent's terminal, so nothing was typed. Your message goes out once the agent is back in front.";
+
+/// What a sender is told while the agent's program has only just started.
+const AGENT_STARTING: &str =
+    "The agent is still starting, so nothing was typed yet. Your message goes out in a few seconds.";
+
+/// What a send's error says about the agent's terminal: only the shell (`ShellOnly`) or another
+/// program (`OtherProgram`) held it, so the GBot chat hands the message back to the user and the
+/// queued row says why rather than that its input box is hidden. `None` for every other error,
+/// a program still starting included (the queue tries again).
+pub(crate) fn refused_not_in_front(
+    error: &crate::domain::DomainStateError,
+) -> Option<crate::zmx::AgentFront> {
+    if error.message.contains(AGENT_NOT_RUNNING) {
+        Some(crate::zmx::AgentFront::ShellOnly)
+    } else if error.message.contains(OTHER_PROGRAM_IN_FRONT) {
+        Some(crate::zmx::AgentFront::OtherProgram)
+    } else {
+        None
+    }
+}
+
+/// How often a session's "only the shell" refusal is logged while its message keeps retrying.
+const NOT_IN_FRONT_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether this session's "only the shell" refusal is due in the log: the first one, then once
+/// a minute. A message waiting on an agent that never started retries every few seconds, and
+/// each retry logged the same line (PR #918: 39 lines in four minutes).
+fn not_in_front_log_due(project_id: &str, session_id: &str) -> bool {
+    static LOGGED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    let Ok(mut logged) = LOGGED.get_or_init(Mutex::default).lock() else {
+        return true;
+    };
+    let now = Instant::now();
+    logged.retain(|_, at| now.duration_since(*at) < NOT_IN_FRONT_LOG_EVERY);
+    let key = format!("{project_id}:{session_id}");
+    if logged.contains_key(&key) {
+        return false;
+    }
+    logged.insert(key, now);
+    true
+}
+
+/// For a GBot chat, the command the session runs its agent with, as stored when it started (the
+/// row's own command for a custom agent), else the agent's default command. `None` for any other
+/// chat.
+fn gbot_chat_agent_command(
+    project_id: &str,
+    session_id: &str,
+    agent: &str,
+) -> Option<Option<String>> {
+    let db =
+        crate::storage::open_gxserver_database(&crate::paths::get_gxserver_paths(None)).ok()?;
+    let (gbot, stored): (bool, Option<String>) = db
+        .query_row(
+            "SELECT json_extract(runtimeSettingsJson, ?3) IS NOT NULL, COALESCE(NULLIF(TRIM(json_extract(runtimeSettingsJson, '$.agentCommand')), ''), NULLIF(TRIM(json_extract(launchSettingsJson, '$.agentLaunchPlan.command')), ''), NULLIF(TRIM(json_extract(launchSettingsJson, '$.agentCommand')), '')) FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+            rusqlite::params![project_id, session_id, format!("$.{}", crate::gbots::CHAT_KEY)],
+            |row| Ok((row.get::<_, bool>(0)?, row.get(1)?)),
+        )
+        .ok()?;
+    gbot.then(|| stored.or_else(|| crate::agents::default_agent_command(agent).map(str::to_string)))
+}
+
+/// In a GBot chat on an agent whose input box Ghostex can't read, what holds its terminal when it
+/// is not the agent's own program, settled (CDXC:SessionChat 2026-11-30 in
+/// zmx/foreground_job.rs). A read that fails refuses as "only the shell"; the queue tries again.
+/// Other chats type as they always have. Windows can't read it, so GBots there run only on agents
+/// with a reader (gbots/session.rs `bot_agent_rows_from_projects`).
+fn gbot_agent_not_in_front(
+    project_id: &str,
+    session_id: &str,
+    agent: Option<&str>,
+    zmx_name: &str,
+) -> Option<crate::zmx::AgentFront> {
+    let agent = agent?;
+    if crate::session_chat_composer::has_session_chat_composer_signature(Some(agent)) {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        let command = gbot_chat_agent_command(project_id, session_id, agent)?;
+        let Some(command) = command else {
+            return Some(crate::zmx::AgentFront::ShellOnly);
+        };
+        match crate::zmx::zmx_session_agent_front(zmx_name, &command) {
+            Some(crate::zmx::AgentFront::Ready) => None,
+            Some(front) => Some(front),
+            None => Some(crate::zmx::AgentFront::ShellOnly),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (project_id, session_id, zmx_name);
+        None
     }
 }
 
@@ -301,6 +414,10 @@ pub(crate) async fn write_session_chat_payload_guarded(
                 .and_then(|()| {
                     if prompt_card_arrived_since(&project, &session, since) {
                         Err(GuardRefusal::Prompt(PROMPT_CARD_ARRIVED.to_string()))
+                    } else if let Some(front) =
+                        gbot_agent_not_in_front(&project, &session, check_agent.as_deref(), &name)
+                    {
+                        Err(GuardRefusal::AgentNotInFront(front))
                     } else {
                         Ok(())
                     }
@@ -373,18 +490,24 @@ fn refused(
     refusal: &GuardRefusal,
     screen: Option<&str>,
 ) -> SessionChatSendError {
-    crate::session_chat_send_diagnostics::record_send_recovery_from_worker(
-        match refusal {
-            GuardRefusal::Prompt(_) => "sessionChatSendHeldForPrompt",
-            GuardRefusal::InputBox(_) | GuardRefusal::Unreadable => "sessionChatSendGuardRefused",
-        },
-        project_id,
-        session_id,
-        refusal.reason(),
-        &screen
-            .map(crate::session_chat_composer::composer_terminal_preview_tail)
-            .unwrap_or_default(),
-    );
+    if !matches!(refusal, GuardRefusal::AgentNotInFront(_))
+        || not_in_front_log_due(project_id, session_id)
+    {
+        crate::session_chat_send_diagnostics::record_send_recovery_from_worker(
+            match refusal {
+                GuardRefusal::Prompt(_) => "sessionChatSendHeldForPrompt",
+                GuardRefusal::InputBox(_)
+                | GuardRefusal::Unreadable
+                | GuardRefusal::AgentNotInFront(_) => "sessionChatSendGuardRefused",
+            },
+            project_id,
+            session_id,
+            refusal.reason(),
+            &screen
+                .map(crate::session_chat_composer::composer_terminal_preview_tail)
+                .unwrap_or_default(),
+        );
+    }
     match refusal {
         GuardRefusal::Prompt(_) => SessionChatSendError::new(
             SessionChatSendFailure::PromptWaiting,
@@ -397,6 +520,15 @@ fn refused(
         GuardRefusal::Unreadable => SessionChatSendError::new(
             SessionChatSendFailure::ComposerNotReady,
             SCREEN_UNREADABLE_HELD.to_string(),
+        ),
+        GuardRefusal::AgentNotInFront(front) => SessionChatSendError::new(
+            SessionChatSendFailure::ComposerNotReady,
+            match front {
+                crate::zmx::AgentFront::Starting => AGENT_STARTING,
+                crate::zmx::AgentFront::OtherProgram => OTHER_PROGRAM_IN_FRONT,
+                _ => AGENT_NOT_RUNNING,
+            }
+            .to_string(),
         ),
     }
 }

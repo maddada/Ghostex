@@ -21,7 +21,19 @@ use crate::app::model::*;
 use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
 use crate::*;
 
+/// The button that opens and closes a failure's exact reason, on every card and dialog that
+/// shows the failure.
+pub(crate) fn web_runtime_details_button_label(shown: bool) -> &'static str {
+    if shown { "Hide details" } else { "Details" }
+}
+
 impl GhostexGpuiApp {
+    /// Details / Hide details on a failed web runtime card: every view that shows it follows.
+    pub(crate) fn toggle_web_runtime_details(&mut self, cx: &mut gpui::Context<Self>) {
+        toggle_web_runtime_details();
+        self.refresh_web_runtime_views(cx);
+    }
+
     /// The whole-view prompt for the web view `mode`, or `None` while the runtime can show pages.
     pub(crate) fn web_runtime_placeholder_signature(
         &self,
@@ -38,6 +50,9 @@ impl GhostexGpuiApp {
                 actions.push(ProjectEditorPlaceholderAction::InstallWebRuntime);
             }
             Some(WebRuntimePromptAction::Retry) => {
+                if prompt.details_shown.is_some() {
+                    actions.push(ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails);
+                }
                 actions.push(ProjectEditorPlaceholderAction::RetryWebRuntime);
             }
             None => {}
@@ -76,6 +91,20 @@ impl GhostexGpuiApp {
                             window.prevent_default();
                             cx.stop_propagation();
                             this.native_docs_open_with_system_app(&path, cx);
+                        }),
+                    ),
+            );
+        }
+        if let Some(shown) = prompt.details_shown {
+            buttons = buttons.child(
+                view_card_button(web_runtime_details_button_label(shown))
+                    .id("ghostex-gpui-web-runtime-details")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.toggle_web_runtime_details(cx);
                         }),
                     ),
             );

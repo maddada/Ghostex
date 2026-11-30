@@ -12,6 +12,7 @@ pub mod agents;
 pub mod autopilot;
 pub mod background_tasks;
 pub mod boosts;
+pub mod branch_picker;
 pub mod chat_pills;
 pub mod chief_welcome;
 pub mod collab;

@@ -67,7 +67,8 @@ pub struct PickersState {
     pub context: ContextState,
     /// The held-messages card and what it was built from (`menus/picker/hold_card.rs`).
     pub model_hold: Option<crate::menus::picker::hold_card::ModelHoldMemo>,
-    /// An OpenCode model picked in a draft running another agent, waiting for the switch to land.
+    /// A model picked in a draft for an agent whose launch cannot carry one (OpenCode, dsh),
+    /// waiting for the switch to that agent to land.
     pub draft_handoff_model: Option<DraftHandoffModel>,
     /// The model picker's Fetch latest models request in flight (`menus/picker/refresh.rs`).
     pub model_menu_refresh: Option<u64>,
@@ -77,6 +78,9 @@ pub struct PickersState {
 /// agent (`crate::menus::picker::settle`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DraftHandoffModel {
+    /// The agent the pick was made for: only a session running this exact agent takes it, not
+    /// another agent of its family.
+    pub agent_id: String,
     pub provider: crate::menus::picker::model_picker::ModelPickerProvider,
     pub selection: crate::menus::picker::model_picker::ModelPickerSelection,
     /// Past this the switch is taken to have failed and the pick is dropped.
