@@ -132,7 +132,10 @@ pub(super) fn refused(
                 incoming_command,
             )
         }
-        "/api/createProject" => list_writes_acp_command(None, params.get("customAgents")),
+        // `/api/addProjectPath` makes a new project from the request as `/api/createProject` does.
+        "/api/createProject" | "/api/addProjectPath" => {
+            list_writes_acp_command(None, params.get("customAgents"))
+        }
         "/api/updateProject" => {
             if !params.contains_key("customAgents") {
                 return false;
