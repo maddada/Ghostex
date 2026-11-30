@@ -245,31 +245,43 @@ pub(crate) fn gbot_screen_held_agents(status: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The agents a GBot may run on, as `(agentId, name)`: [`gbot_agent_rows`] (the list gxserver
-/// checks a GBot's agent against), plus the bot's own agent when that list lacks it, so the picker
-/// always shows what the bot runs on now.
+/// What follows the name of a GBot's agent whose CLI is missing, in its picker.
+pub(crate) const GBOT_AGENT_NOT_INSTALLED: &str = " (not installed)";
+
+/// The agents a GBot may run on, as `(agentId, name)`: the installed rows of [`gbot_agent_rows`]
+/// (the list gxserver checks a GBot's agent against), plus the bot's own agent when that list lacks
+/// it, named "(not installed)" when its CLI is missing, so the picker always shows what the bot
+/// runs on now.
 pub(crate) fn gbot_agent_choices(status: Option<&Value>, current: &str) -> Vec<(String, String)> {
-    let mut agents: Vec<(String, String)> = gbot_agent_rows(status)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| {
-                    let id = row["agentId"].as_str()?.trim();
-                    if id.is_empty() {
-                        return None;
-                    }
-                    let name = row["name"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or(id);
-                    Some((id.to_string(), name.to_string()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     let current = current.trim();
+    let mut own: Option<(String, String)> = None;
+    let mut agents: Vec<(String, String)> = Vec::new();
+    for row in gbot_agent_rows(status).into_iter().flatten() {
+        let Some(id) = row["agentId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let name = row["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(id);
+        if row["installed"] == false {
+            if id == current {
+                own = Some((id.to_string(), format!("{name}{GBOT_AGENT_NOT_INSTALLED}")));
+            }
+            continue;
+        }
+        agents.push((id.to_string(), name.to_string()));
+    }
     if !current.is_empty() && !agents.iter().any(|(id, _)| id == current) {
-        agents.insert(0, (current.to_string(), current.to_string()));
+        agents.insert(
+            0,
+            own.unwrap_or_else(|| (current.to_string(), current.to_string())),
+        );
     }
     agents
 }

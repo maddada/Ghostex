@@ -494,7 +494,10 @@ impl GpuiGbotSettingsModalWindow {
     pub(super) fn agent_name(&self) -> String {
         self.agent_index()
             .and_then(|index| self.agents.get(index))
-            .map(|(_, name)| name.clone())
+            .map(|(_, name)| {
+                name.trim_end_matches(super::model::GBOT_AGENT_NOT_INSTALLED)
+                    .to_string()
+            })
             .unwrap_or_else(|| self.draft.agent_id.clone())
     }
 

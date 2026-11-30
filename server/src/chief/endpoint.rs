@@ -235,8 +235,10 @@ fn status(state: &AppState) -> Result<Value, DomainStateError> {
         })
         .collect();
     // The agents a GBot may run on: every agent turned on (gbots/session.rs `bot_agent_rows`,
-    // CDXC:GBots 2026-11-30). A new field, so older clients keep reading `agents`.
-    let gbot_rows = installed(crate::gbots::bot_agent_rows_from_projects(&projects));
+    // CDXC:GBots 2026-11-30), with `installed: false` on one whose CLI is missing, so a picker
+    // can still name a bot's own agent while it offers only installed ones. A new field, so older
+    // clients keep reading `agents`.
+    let gbot_rows = crate::gbots::bot_agent_rows_from_projects(&projects);
     let gbot_agents: Vec<Value> = gbot_rows
         .iter()
         .map(|row| {
@@ -249,6 +251,10 @@ fn status(state: &AppState) -> Result<Value, DomainStateError> {
                 "name": row.get("name").cloned().unwrap_or(Value::Null),
                 "icon": row.get("icon").cloned().unwrap_or(Value::Null),
                 "family": crate::gbots::bot_agent_family(&gbot_rows, agent_id),
+                "installed": !crate::agents::launcher_row_cli_missing(
+                    row,
+                    state.paths.agent_config_home_dir(),
+                ),
             })
         })
         .collect();
