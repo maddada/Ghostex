@@ -89,6 +89,7 @@ impl NativeChatView {
             } else {
                 format!("titlebar/{icon}.svg")
             },
+            icon_on_title: false,
         };
         let title = if undone {
             text(card, "removedTitle")

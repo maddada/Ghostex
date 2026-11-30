@@ -967,6 +967,10 @@ pub(crate) fn create_agent_fork_session_params(
     Value::Object(params)
 }
 
+/// Set by the route, never by a client, on a rename a session's token asks for another session:
+/// the rename gives that session a title and does not make a terminal an agent's session.
+pub(crate) const RENAME_TITLE_ONLY_KEY: &str = "renameTitleOnly";
+
 pub(crate) fn request_session_rename(
     repository: &DomainRepository<'_>,
     lifecycle: &LifecycleParams,
@@ -1070,11 +1074,14 @@ pub(crate) fn request_session_rename(
             json!(read_text(params, "titleSource").unwrap_or_else(|| "user".to_string())),
         );
         let mut update = lifecycle_update(lifecycle);
-        if session.get("kind").and_then(Value::as_str) == Some("terminal") {
-            update.insert("kind".to_string(), json!("agent"));
-        }
-        if session.get("agentId").and_then(Value::as_str).is_none() {
-            insert_optional_string(&mut update, "agentId", identity.agent_id);
+        let title_only = params.get(RENAME_TITLE_ONLY_KEY) == Some(&Value::Bool(true));
+        if !title_only {
+            if session.get("kind").and_then(Value::as_str) == Some("terminal") {
+                update.insert("kind".to_string(), json!("agent"));
+            }
+            if session.get("agentId").and_then(Value::as_str).is_none() {
+                insert_optional_string(&mut update, "agentId", identity.agent_id);
+            }
         }
         update.insert(
             "runtimeSettings".to_string(),

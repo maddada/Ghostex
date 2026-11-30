@@ -1979,9 +1979,10 @@ first, and repeats send only turns added since the last Bring back:
   pull down rebuilds the index, and tapping a result shows the whole prompt
   with Resume, Fork, Copy and Star. It lists prompts from Claude, Codex, Pi,
   OpenCode, Cursor, Grok, Empryo (from every repository Empryo has run in),
-  Antigravity, Hermes Agent (every profile), Copilot CLI, Factory Droid, OMP
-  and ZCode, and a prompt can be forked into Claude, Codex, Pi, OpenCode,
-  Cursor or Grok.
+  Antigravity, Hermes Agent (every profile), Copilot CLI, Factory Droid, OMP,
+  ZCode and Muse Code (the Muse Code chats you ran in Ghostex, read from the
+  copy Ghostex keeps of each), and a prompt can be forked into Claude, Codex,
+  Pi, OpenCode, Cursor or Grok.
 - Delayed Send opens Session Automations. Send Enter defaults to **When all
   agents finish**. It can also run after a delay, when this agent finishes, or
   **When a specific agent finishes**. Choose the specific agent from the Agent sessions
@@ -4520,18 +4521,29 @@ does the chat. On a managed computer the organization's allowed sandbox modes ap
 they do in Codex: a mode they do not allow becomes read-only.
 In No project and gbot chats, where Ghostex also hides your secret folders, the chat
 starts on the matching one of Ghostex's own profiles (read-only, workspace or full), or
-on your own profile with those folders hidden. In these chats a `.codex/config.toml`
-inside the folder can only tighten the sandbox setting, never widen it. One that names a
-profile of its own makes the chat read-only, and so does one that holds permission
-profiles while the chat runs on a profile of yours. To widen such a chat, change your own
-`~/.codex/config.toml` or pick a level on the Mode button. This is about the sandbox
+on your own profile with those folders hidden. A `.codex/config.toml` inside the chat's
+folder counts here as it does in Codex, once Codex trusts the folder: it can tighten the
+sandbox and it can widen it. One that sets `sandbox_mode = "danger-full-access"` gives a
+gbot chat a writable home folder and the network, and one that names or adds to a
+permission profile is followed too. Codex trusts a folder by itself the first time a chat
+may write there, so treat a config file in a gbot's folder like your own. With
+`sandbox_mode = "workspace-write"` (or nothing set in a trusted folder), your
+`[sandbox_workspace_write]` settings count too: its network access, extra writable
+folders and temporary-folder exclusions (an extra folder is left out when it is one of
+the secret folders, does not exist, or is named through a link the chat could change). A gbot API chat keeps its own two profiles
+(read-only, or its folder and the network) whatever the file says. Ghostex's list of
+secret folders applies on every one of these levels: a config file cannot take a folder
+off it. This is about the sandbox
 setting only: MCP servers a project's config defines still start as Codex starts them,
 outside the sandbox, once Codex trusts the project.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
 reviewer denies a command, a Native Codex chat shows a card that says so, with the
 server's error, the hook's reason or the reviewer's words under Details.
 When Codex cannot report its sandbox settings for one of these chats, the chat starts
-read-only and a card says so; the Mode button changes it.
+read-only and a card says so; the Mode button changes it. The same happens when a
+permission profile of your own has a writable folder that Ghostex cannot keep in place
+(one named through a link, or not there yet), or when the chat's folder is reached
+through a link kept where that profile lets commands write.
 Native Claude Code sessions honor Claude Code's own "Enabled by default" Claude in Chrome setting (`claudeInChromeDefaultEnabled: true` in that account's `.claude.json`) by launching and resuming with `--chrome` when your installed `claude` CLI accepts it. The Mode menu's Claude in Chrome switch changes it for one chat.
 Muse Code (Meta's coding agent, the `muse` command) runs Native too: its chat shows replies,
 reasoning and tool calls as they arrive, its approvals and questions open as cards in the chat,
@@ -5610,8 +5622,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 - **Answers approval cards** (permission prompts, Connectors cards and folder
   trust), as **When it asks permission** says: **Wait for me** (only your click
   answers them), **Safe steps** (approves reads, builds, tests, edits and local
-  commits inside the project; anything else waits for you and every hard limit
-  is declined) or **All but limits** (the default; approves anything that
+  commits inside the project, and a chained or piped command only when every
+  part of it is one; anything else waits for you and every hard limit is
+  declined) or **All but limits** (the default; approves anything that
   crosses no hard limit). Each card waits a minute for you first, so at your
   desk you answer it yourself. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
@@ -7642,11 +7655,12 @@ writes it to a private file that only that agent's commands can read, and
 deletes the file after 24 hours. This works for every agent Ghostex runs
 (Claude, Codex, OpenCode and the rest), in the chat on the computer and on the
 phone, and covers a sudo password too. The card closes on its own when the
-agent stops waiting (10 minutes unless it asked for longer). While a card is
-open the chat box still works: typing goes to the card until you click into the
-chat box, and from then on to the chat. If something you send from the chat box
-looks like a key or password, Ghostex warns you inside the box and sends it only
-when you press Send again. Agents ask with
+agent stops waiting (10 minutes unless it asked for longer). Once saved, its
+lock turns green and Got it puts the card away on all your devices. While a
+card is open the chat box still works: typing goes to the card until you click
+into the chat box, and from then on to the chat. If something you send from the
+chat box looks like a key or password, Ghostex warns you inside the box and
+sends it only when you press Send again. Agents ask with
 `ghostex secret request`; the note every session gets at launch and `ghostex
 secret guide` teach them when and how, so tell an agent "ask me for the token
 privately" if it asks in the chat instead.

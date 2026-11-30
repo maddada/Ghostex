@@ -81,12 +81,35 @@ pub(super) async fn route_agents_http(
         | "/api/moveDraftSession"
         | "/api/draftRunLocation"
         | "/api/switchSessionAgent"
-        | "/api/requestSessionRename"
         | "/api/cancelFirstPromptAutoTitle"
         | "/api/ingestTerminalTitleEvent"
         | "/api/updateAgentActivity"
         | "/api/ingestAgentHookEvent" => {
+            if endpoint.path == "/api/ingestAgentHookEvent" {
+                if let Some(error) = refuse_other_sessions_hook_event(&caller, &body_json) {
+                    return Ok(domain_error_response(endpoint.path, request_id, error));
+                }
+            }
             handle_agent_http(&state, endpoint.path, request_id, &body_json).await
+        }
+        // A session's token renaming another session gives it a title and nothing else: the mark
+        // is set here, from the caller, never taken from the request (security_gates.rs
+        // `other_session_rename_refused`).
+        "/api/requestSessionRename" => {
+            let mut body = body_json;
+            if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
+                let title_only = crate::server::security_gates::session_token_names_another_session(
+                    &caller, params,
+                );
+                params.remove(crate::agents::RENAME_TITLE_ONLY_KEY);
+                if title_only {
+                    params.insert(
+                        crate::agents::RENAME_TITLE_ONLY_KEY.to_string(),
+                        Value::Bool(true),
+                    );
+                }
+            }
+            handle_agent_http(&state, endpoint.path, request_id, &body).await
         }
         // The Ghostex Pi, OMP and ACP chat channel (pi_chat_channel.rs).
         "/api/agentChatChannel" => {
@@ -364,4 +387,34 @@ fn debug_modal_caller_allowed(caller: &crate::security::Principal, body: &Value)
             caller,
             Principal::Owner { .. } | Principal::LocalAgent | Principal::Session { .. }
         )
+}
+
+/// A session's own token reports hook events for its own session only: what its agent is doing
+/// and the card it waits on are that agent's to report.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// A hook event replaces or clears the chat's stored card, which Autopilot's rules and the chat's own Allow read, so another agent's token could make an `ls` card stand for the `git push` its neighbour was really asking for. A session's hooks and its Native host post with that session's own token; the user's devices and the token file are not limited here.
+fn refuse_other_sessions_hook_event(
+    caller: &crate::security::Principal,
+    body: &Value,
+) -> Option<DomainStateError> {
+    let crate::security::Principal::Session {
+        project_id,
+        session_id,
+        ..
+    } = caller
+    else {
+        return None;
+    };
+    let params = body.get("params");
+    let named = |key: &str| params.and_then(|p| p.get(key)).and_then(Value::as_str);
+    if named("projectId") == Some(project_id.as_str())
+        && named("sessionId") == Some(session_id.as_str())
+    {
+        return None;
+    }
+    Some(DomainStateError {
+        code: "forbidden",
+        message: "A session reports only its own agent's activity.".to_string(),
+    })
 }

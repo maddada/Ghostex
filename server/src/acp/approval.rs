@@ -178,7 +178,11 @@ pub fn global_accept_all_enabled_in_shared_settings(paths: &crate::paths::Gxserv
 /// True when a shell command or startup text contains flags that bypass approvals or launch ACP
 /// above `Ask` (`--dangerously-skip-permissions`, `--yolo`, `--accept-all`, `--approval-level`
 /// above `ask`, `danger-full-access`, `bypassPermissions`, `--full-auto`, `--ask-for-approval never`,
-/// Kiro's `--trust-all-tools`).
+/// Kiro's `--trust-all-tools`, Muse Code's `--disable-approval` and `--disable-sandbox`, Grok
+/// Build's `--always-approve`, OpenCode's `--auto`, Amp's `--dangerously-allow-all`, Kimi's
+/// `--auto-approve` and Cursor CLI's `--force`, and Mastra Code's `MASTRACODE_YOLO=1`).
+/// SEE-ALSO: `accept_all_spec` in agents/accept_all.rs and `cli_accept_all_flag` in acp/spec.rs,
+/// the flags Ghostex itself adds for accept-all, which this must keep seeing.
 pub fn command_has_accept_all_flag(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
     let tokens: Vec<String> = lower
@@ -215,6 +219,21 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
                 | "--bypass-permissions"
                 // Kiro CLI: every tool trusted, nothing asked.
                 | "--trust-all-tools"
+                // Muse Code: no approval prompts, or no sandbox.
+                | "--disable-approval"
+                | "--disable-sandbox"
+                // Grok Build: every tool call approved.
+                | "--always-approve"
+                // OpenCode 2: approves what is not explicitly denied.
+                | "--auto"
+                // Amp: every tool call allowed.
+                | "--dangerously-allow-all"
+                // Kimi: every action approved.
+                | "--auto-approve"
+                // Cursor CLI: every command allowed unless denied.
+                | "--force"
+                // Mastra Code: the variable Ghostex puts in front of its command (lowercased here).
+                | "mastracode_yolo=1"
         ) {
             return true;
         }
@@ -730,6 +749,10 @@ const SESSION_CONVERSATION_KEYS: &[&str] = &[
     "externalAgentHome",
     "agentSessionId",
     "agentSessionPath",
+    // The agent gxserver read the session as running (agents/identity): with one of these a
+    // plain terminal counts as an agent's session, and a rename then makes it one.
+    "agentName",
+    "agentId",
 ];
 
 /// The launch setting that names the Hermes profile a session starts on
@@ -884,6 +907,42 @@ pub fn guard_create_session_params(
     Ok(cleaned)
 }
 
+/// The waiting card (`agentActivity.sessionChatPrompt`) stays as stored through
+/// `/api/updateSession`, whoever calls: an update that leaves `agentActivity` out keeps the stored
+/// one while it holds a card, and one that names it gets the stored card put back (or taken out
+/// when none is stored).
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// The card is written only by the agent's own reports (hooks, its Native host) and gxserver's own cards. `/api/updateSession` replaces `runtimeSettings` whole, so an update that named it without the card erased an open card, and one with another card in it, from any session's token, rewrote what the card said the agent asked.
+fn keep_stored_session_chat_prompt(
+    stored_runtime: Option<&Map<String, Value>>,
+    incoming_runtime: &mut Map<String, Value>,
+) {
+    let stored_activity = stored_runtime
+        .and_then(|m| m.get("agentActivity"))
+        .and_then(Value::as_object);
+    let stored_prompt = stored_activity.and_then(|m| m.get("sessionChatPrompt"));
+    match incoming_runtime
+        .get_mut("agentActivity")
+        .and_then(Value::as_object_mut)
+    {
+        Some(incoming_activity) => match stored_prompt {
+            Some(prompt) => {
+                incoming_activity.insert("sessionChatPrompt".to_string(), prompt.clone());
+            }
+            None => {
+                incoming_activity.remove("sessionChatPrompt");
+            }
+        },
+        None => {
+            if let Some(activity) = stored_activity.filter(|_| stored_prompt.is_some()) {
+                incoming_runtime
+                    .insert("agentActivity".to_string(), Value::Object(activity.clone()));
+            }
+        }
+    }
+}
+
 /// Enforce the single-source-of-truth rule on `/api/updateSession`:
 /// - Non-user-device callers trying to raise `runtimeSettings.acpApprovalLevel`, wipe stored
 ///   `acpApprovalLevel` via `"runtimeSettings": null`, enable `launchSettings.acceptAllMode`,
@@ -1017,6 +1076,7 @@ pub fn guard_update_session_params(
                     }
                 }
             }
+            keep_stored_session_chat_prompt(stored_runtime, incoming_runtime);
             // Always keep the stored `acpApprovalLevel` (and whether the user picked it) so
             // `/api/updateSession` cannot diverge from `acp::channel::set_approval_level`.
             for key in [

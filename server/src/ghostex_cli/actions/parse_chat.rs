@@ -129,6 +129,16 @@ fn parse_agent_prompt_search(flags: &Flags) -> CliResult<Value> {
             map.insert("agents".to_string(), Value::Array(list));
         }
     }
+    // The agents the caller can show (`knownAgents`); an older `ghostex` ignores the flag.
+    if let Some(known) = flags.text("knownAgents") {
+        let list = known
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| Value::String(value.to_string()))
+            .collect::<Vec<_>>();
+        map.insert("knownAgents".to_string(), Value::Array(list));
+    }
     if let Some(kinds) = flags.text("kinds") {
         let list = kinds
             .split(',')
