@@ -741,6 +741,11 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("antigravityIdleCompaction", J::Bool(true)),
     ("opencodeIdleCompaction", J::Bool(true)),
     ("grokIdleCompaction", J::Bool(true)),
+    // CDXC:AgentProviders 2026-11-30 SEE-ALSO: each agent's own Compact chats above for its idle compaction; "inherit" (and a missing key) follows `claudeIdleCompactAbove`, the size every agent shares (server/src/agents/idle_compaction.rs, where the user's decision is).
+    ("claudeCodeIdleCompactAbove", J::Str("inherit")),
+    ("antigravityIdleCompactAbove", J::Str("inherit")),
+    ("opencodeIdleCompactAbove", J::Str("inherit")),
+    ("grokIdleCompactAbove", J::Str("inherit")),
     // CDXC:SessionChat 2026-11-22 DECISION: User (Q4396, ask on enter): when pressing Enter on a long chat (>= Compact chats above) whose prompt cache has expired, offer to compact first to save usage, with Don't ask again for This chat or Always (which turns this off). On by default.
     ("offerCompactBeforeSending", J::Bool(true)),
     ("compactWorkersBeforeReturn", J::Bool(true)),
