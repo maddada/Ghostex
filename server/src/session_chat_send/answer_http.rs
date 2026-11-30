@@ -1012,13 +1012,72 @@ async fn answer_session_chat_prompt(
                 {
                     return domain_error_response(endpoint_path, request_id, error);
                 }
-                let tool_use_id = params.get("toolUseId").and_then(Value::as_str);
+                let named = params
+                    .get("toolUseId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string);
+                // CDXC:Autopilot 2026-11-30 WHY: the host answers whichever open request the id names, or with no id the first approval it holds, even one behind a question, but every check (the flagged-removal gate, Autopilot's rules, the supervisor's check) judges the request the host waits on first. So an approval answer is taken only for that front request, from every caller: the front's own id goes to the host whether or not the caller named one, an id for another request is refused, and so is any answer while a question or nothing is in front. The request in front can change between the gate's read and this one (two Allows sent a few milliseconds apart), so who may answer it is decided again on this read (`native_answer_refusal` in server/flagged_card_gate.rs). The host is asked, not the row's copy, which the chat can clear (acp/waiting_request.rs).
+                let (project_id, session_id) =
+                    (target.project_id.clone(), target.session_id.clone());
+                let front = tokio::task::spawn_blocking(move || {
+                    crate::acp::waiting_request::host_front_request(&project_id, &session_id)
+                })
+                .await
+                .unwrap_or(crate::acp::waiting_request::HostRequest::NoAnswer);
+                let declines = matches!(decision, "deny" | "escape");
+                let refused = |front| {
+                    crate::server::native_answer_refusal(
+                        caller,
+                        front,
+                        declines,
+                        &target.project_id,
+                        &target.session_id,
+                    )
+                    .map(|message| DomainStateError {
+                        code: "forbidden",
+                        message: message.to_string(),
+                    })
+                };
+                let tool_use_id = match front {
+                    crate::acp::waiting_request::HostRequest::Waiting(
+                        prompt @ crate::session_chat::SessionChatInteractivePrompt::Approval {
+                            ..
+                        },
+                    ) => {
+                        if let Some(error) = refused(Some(&prompt)) {
+                            return domain_error_response(endpoint_path, request_id, error);
+                        }
+                        match (prompt.tool_use_id().map(str::to_string), named) {
+                            (Some(front), Some(named)) if front != named => {
+                                return domain_error_response(
+                                    endpoint_path,
+                                    request_id,
+                                    prompt_changed(),
+                                );
+                            }
+                            (Some(front), _) => Some(front),
+                            (None, named) => named,
+                        }
+                    }
+                    crate::acp::waiting_request::HostRequest::Waiting(_)
+                    | crate::acp::waiting_request::HostRequest::Nothing => {
+                        return domain_error_response(endpoint_path, request_id, prompt_changed());
+                    }
+                    crate::acp::waiting_request::HostRequest::NoAnswer => {
+                        if let Some(error) = refused(None) {
+                            return domain_error_response(endpoint_path, request_id, error);
+                        }
+                        named
+                    }
+                };
                 return match crate::acp::channel::answer_permission(
                     &target.project_id,
                     &target.session_id,
                     decision,
                     option_id,
-                    tool_use_id,
+                    tool_use_id.as_deref(),
                 )
                 .await
                 {
