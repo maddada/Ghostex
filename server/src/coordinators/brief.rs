@@ -59,9 +59,16 @@ pub fn agent_message(sender: &MessageSender, body: &str) -> String {
     place_agent_message_block(&block, body)
 }
 
+/// `text` without what an agent's input box drops before it reads a command: leading whitespace
+/// and U+FEFF. The terminal agents trim with JavaScript's `trim`, which strips U+FEFF too; Rust's
+/// `trim_start` leaves it, so a body that opens with it would not be seen as a command here.
+pub fn trim_start_as_agents_do(text: &str) -> &str {
+    text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+}
+
 /// The block after the body, or before it when the body would otherwise open with a slash or shell command.
 pub fn place_agent_message_block(block: &str, body: &str) -> String {
-    if body.trim_start().starts_with(['/', '!']) {
+    if trim_start_as_agents_do(body).starts_with(['/', '!']) {
         format!("{block}\n\n{body}")
     } else {
         format!("{body}\n\n{block}")

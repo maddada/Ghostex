@@ -2802,9 +2802,9 @@ Command Code plan and the efforts the chosen model offers, and a pick types
 `/model` and `/effort` into the session (Command Code saves them as its defaults
 too). The mode button switches between Default, Accept edits, Plan and Bypass;
 Don't-ask can only be chosen when Command Code starts. Only you, from Ghostex on
-your computer or phone, can pick Accept edits or Bypass or send `/mode`; an
-agent can pick Default or Plan. Its questions, plan reviews, permission prompts
-and its other commands and settings stay in the terminal.
+your computer or phone, can pick Accept edits or Bypass or send `/mode` in the
+chat; an agent can pick Default or Plan. Its questions, plan reviews, permission
+prompts and its other commands and settings stay in the terminal.
 GitHub Copilot chats show its replies, the commands it runs, the files it reads,
 creates and edits with their changes, and its thinking when the model shares it.
 When Copilot asks for approval (in Manual Approval mode), the request appears as

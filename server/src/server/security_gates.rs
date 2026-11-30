@@ -476,8 +476,7 @@ fn other_session_rename_refused(caller: &Principal, endpoint_path: &str, body: &
 /// Whether a chat message's text is Command Code's `/mode` command (`/mode`, `/mode <name>`,
 /// `/mode:<name>`).
 fn is_mode_command(message: &str) -> bool {
-    message
-        .trim_start()
+    crate::coordinators::trim_start_as_agents_do(message)
         .strip_prefix("/mode")
         .is_some_and(|rest| {
             rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == ':')
