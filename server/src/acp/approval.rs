@@ -323,23 +323,21 @@ fn program_agent(program: &str) -> Option<&'static str> {
         .or_else(|| crate::sidebar_hud::default_sidebar_agent_of_program(program))
 }
 
-/// True when `cmd` would not run the agent that `stored`, the command a row or a session has
-/// now, runs. The stored command is the user's, so it is read as a start reads it
-/// (`agents::infer_agent_id_from_command_executable`: a path, quotes or a variable in front are
-/// fine there). When it runs no agent Ghostex knows (the user's own script or wrapper), no
-/// other command takes its place.
+/// True when `cmd` may not take the place of `stored`, the command a row or a session has now:
+/// a changed command starts with the same program word, and only when that word is an agent's
+/// CLI by bare name. A stored command with anything else in front (the user's own script, a
+/// path, a variable, `env`, an account wrapper) stays as the user wrote it.
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// A row without an agent's id or icon is read by what its command runs, so its command is what says which agent it is. Held only to "a known CLI", a caller that is not the user's device could turn the user's own script row, or a row of one agent, into a row of another agent, and the agents differ in what they ask before doing. So a changed command keeps the stored command's agent, on a saved row and on a session.
+/// A row without an agent's id or icon is read by what its command runs, so its command is what says which agent it is. Held only to "a known CLI", a caller that is not the user's device could turn the user's own script row, or a row of one agent, into a row of another agent, and the agents differ in what they ask before doing. And what the user put in front of a CLI is theirs: a proxy address, the account a row runs on, a pinned binary. So a changed command keeps the stored command's program, on a saved row and on a session, and a stored row or session keeps its command when a request leaves it out (`agent_list_refusal` in server/security_gates.rs refuses, `guard_update_session_params` puts it back): left out in one request, it would count as new in the next.
 pub fn agent_command_changes_agent(stored: &str, cmd: &str) -> bool {
-    let stored_agent =
-        crate::agents::infer_agent_id_from_command_executable(stored).or_else(|| {
-            let words: Vec<&str> = stored.trim().split(' ').collect();
-            program_agent(&command_program(&words).1).map(str::to_string)
-        });
+    let stored_words: Vec<&str> = stored.trim().split(' ').collect();
+    let (stored_at, stored_program) = command_program(&stored_words);
+    let plain_cli = !stored_words[stored_at].contains('/')
+        && !matches!(stored_program.as_str(), "cswap" | "xswap")
+        && program_agent(&stored_program).is_some();
     let words: Vec<&str> = cmd.trim_matches(' ').split(' ').collect();
-    let agent = program_agent(&command_program(&words).1);
-    stored_agent.is_none() || stored_agent.as_deref() != agent
+    !plain_cli || command_program(&words).1 != stored_program
 }
 
 /// Where a command's program stands in its words (after an optional `command`) and its name.
@@ -456,9 +454,20 @@ fn other_cli_words_allowed(agent: &str, program: &str, words: &[&str]) -> bool {
             None => (words[at], None),
         };
         let allowed = match flag {
-            "--model" | "-m" | "--provider" => {
-                flag_value(glued, words, &mut at).is_some_and(is_model_name)
-            }
+            // A model is a name, `provider/id` or `name:tag`: never an address or a path up.
+            "--model" | "-m" => flag_value(glued, words, &mut at).is_some_and(|value| {
+                is_model_name(value)
+                    && !value.starts_with('/')
+                    && !value.contains("//")
+                    && !value.contains("..")
+            }),
+            "--provider" => flag_value(glued, words, &mut at).is_some_and(|value| {
+                !value.is_empty()
+                    && !value.starts_with(['-', '.'])
+                    && value.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+                    })
+            }),
             "--effort" | "--thinking" | "--reasoning-effort" | "--reasoning" => {
                 flag_value(glued, words, &mut at).is_some_and(|value| {
                     !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_lowercase())
@@ -1073,9 +1082,15 @@ pub fn guard_update_session_params(
                     launch.get("icon").and_then(Value::as_str),
                     current_icon,
                 ];
-                let another_agent = stored_cmd
-                    .filter(|stored| !stored.trim().is_empty())
-                    .is_some_and(|stored| agent_command_changes_agent(stored, incoming_cmd));
+                // The session keeps the program its command runs now. One that has no command
+                // of its own takes one only when its id or icon says which agent it is.
+                let another_agent = match stored_cmd.filter(|stored| !stored.trim().is_empty()) {
+                    Some(stored) => agent_command_changes_agent(stored, incoming_cmd),
+                    None => !hints
+                        .iter()
+                        .flatten()
+                        .any(|hint| hint_agent(hint).is_some()),
+                };
                 if stored_cmd != Some(incoming_cmd)
                     && (another_agent
                         || agent_command_widens_reach(
@@ -1092,18 +1107,14 @@ pub fn guard_update_session_params(
             }
         }
     }
-    // Launch settings sent as `null` would drop the stored icon with everything else.
+    // Launch settings sent as `null` would drop the stored icon and command with everything
+    // else; as an empty object they get both back below.
     if !is_user_device
         && cleaned
             .get("launchSettings")
             .is_some_and(|v| !v.is_object())
     {
-        if let Some(icon) = stored_launch.and_then(|m| m.get("icon")) {
-            cleaned.insert(
-                "launchSettings".to_string(),
-                serde_json::json!({ "icon": icon }),
-            );
-        }
+        cleaned.insert("launchSettings".to_string(), Value::Object(Map::new()));
     }
     // From any caller: never a command beside `agentCommand` (see `guard_create_session_params`).
     if let Some(launch) = cleaned
@@ -1111,9 +1122,16 @@ pub fn guard_update_session_params(
         .and_then(Value::as_object_mut)
     {
         launch.remove("command");
-        if !is_user_device && !value_has_non_empty_text(launch.get("icon")) {
-            if let Some(icon) = stored_launch.and_then(|m| m.get("icon")) {
-                launch.insert("icon".to_string(), icon.clone());
+        // An update replaces the stored launch settings, so what says which agent the session
+        // is stays when the request leaves it out: its icon and its command.
+        if !is_user_device {
+            for key in ["icon", "agentCommand"] {
+                if !value_has_non_empty_text(launch.get(key)) {
+                    match stored_launch.and_then(|m| m.get(key)) {
+                        Some(stored) => launch.insert(key.to_string(), stored.clone()),
+                        None => launch.remove(key),
+                    };
+                }
             }
         }
     }

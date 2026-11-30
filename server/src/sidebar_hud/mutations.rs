@@ -98,9 +98,12 @@ pub fn sidebar_agent_row_refusal(
             // save would store (`requested_icon`), never the parameter as sent: an icon the save
             // drops must not pick the list the command is held to.
             let hints = [resolved_agent_id, requested_icon, current_icon];
-            // The row keeps the agent its command runs now.
-            let another_agent =
-                named_agent.is_some_and(|agent| agent_command_changes_agent(&agent.command, &cmd));
+            // The row keeps the program its command runs now: the stored one, or the built-in
+            // agent's own when the row is a built-in the user never changed.
+            let another_agent = named_agent
+                .map(|agent| agent.command.as_str())
+                .or(default_agent.map(|agent| agent.command))
+                .is_some_and(|stored| agent_command_changes_agent(stored, &cmd));
             (!unchanged
                 && (another_agent
                     || agent_command_widens_reach(&cmd, &hints, AgentCommandUse::SavedRow)))

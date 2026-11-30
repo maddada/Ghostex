@@ -197,23 +197,31 @@ fn agent_list_refusal(
             continue;
         };
         let stored_row = stored.get(&key).copied();
-        seen.insert(key);
+        seen.insert(key.clone());
         let stored_icon = stored_row
             .and_then(|row| row.get("icon"))
             .and_then(Value::as_str);
         if row_icon_change_refused(agent, stored_icon, stored_row.is_some()) {
             return Some(AGENT_ROW_USER_ONLY_MESSAGE);
         }
+        let stored_command = stored_row
+            .and_then(|row| row.get("command"))
+            .and_then(Value::as_str)
+            .filter(|stored| !stored.trim().is_empty());
+        // A row that has a command is sent back with one: left out, the row would stop
+        // starting, and its next command would count as a new row's.
+        if stored_command.is_some() && command.is_none_or(|cmd| cmd.trim().is_empty()) {
+            return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+        }
         if let Some(cmd) = command {
-            let stored_command = stored_row
-                .and_then(|row| row.get("command"))
-                .and_then(Value::as_str);
             let unchanged = stored_command == Some(cmd);
             let [id, icon] = agent_hints(agent);
             let hints = [id, icon, stored_icon];
-            // The row keeps the agent its command runs now.
+            // The row keeps the program its command runs now: the stored one, or the built-in
+            // agent's own when the row is a built-in the user never changed.
+            let built_in_command = crate::sidebar_hud::default_sidebar_agent_command(&key);
             let another_agent = stored_command
-                .filter(|stored| !stored.trim().is_empty())
+                .or(built_in_command)
                 .is_some_and(|stored| agent_command_changes_agent(stored, cmd));
             if !unchanged
                 && (another_agent
@@ -248,7 +256,7 @@ fn agent_row_change_refusal(
     }
     let sidebar = endpoint_path == "/api/mutateSidebarHudSettings";
     let project_list = matches!(endpoint_path, "/api/createProject" | "/api/updateProject")
-        && params.contains_key("customAgents");
+        && (params.contains_key("customAgents") || params.contains_key("customAgentOrder"));
     if !sidebar && !project_list {
         return None;
     }
@@ -275,7 +283,6 @@ fn agent_row_change_refusal(
     } else {
         Value::Object(Map::new())
     };
-    let project = crate::agents::project_with_global_agent_list(&db, &project).unwrap_or(project);
     let rows = |project: &Value| {
         project
             .get("customAgents")
@@ -283,6 +290,24 @@ fn agent_row_change_refusal(
             .cloned()
             .unwrap_or_default()
     };
+    // An order alone makes a project's list its own (`project_has_own_agent_list`), and a list
+    // of its own without rows starts none of the agents the project started before. So an order
+    // comes with rows: the project's own, or the ones this request sends.
+    let sends_order = params
+        .get("customAgentOrder")
+        .and_then(Value::as_array)
+        .is_some_and(|order| !order.is_empty());
+    let rows_after = match params.get("customAgents") {
+        Some(sent) => sent.as_array().cloned().unwrap_or_default(),
+        None => rows(&project),
+    };
+    if sends_order && rows_after.is_empty() {
+        return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+    }
+    if !params.contains_key("customAgents") {
+        return None;
+    }
+    let project = crate::agents::project_with_global_agent_list(&db, &project).unwrap_or(project);
     let own = rows(&project);
     let elsewhere: Vec<Value> = projects.iter().flat_map(rows).collect();
     let incoming = params
