@@ -28,6 +28,9 @@ pub(super) struct Command {
     pub words: Vec<Word>,
     /// The files its redirects write (`> file`, `>> file`, `&> file`).
     pub writes: Vec<Word>,
+    /// The text it is handed to read: a heredoc's body on its line, what follows `<<<`, the
+    /// words of the command that pipes into it.
+    pub input: Vec<String>,
     /// Read out of a quoted word, a heredoc or a redirect's text: it runs only when something
     /// hands that text to a shell.
     pub quoted: bool,
@@ -112,6 +115,11 @@ struct Reader<'a> {
     piped: Option<Vec<String>>,
     /// The files the redirects read since the last command ended write.
     writes: Vec<Word>,
+    /// Text for the command that ends next: what follows `<<<`, and a heredoc's body when the
+    /// line ended on a `|`.
+    inputs: Vec<String>,
+    /// Where in `out` the commands of the line being read start.
+    line_start: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -128,6 +136,8 @@ impl<'a> Reader<'a> {
             shell_on_line: false,
             piped: None,
             writes: Vec::new(),
+            inputs: Vec::new(),
+            line_start: 0,
         }
     }
 
@@ -156,6 +166,7 @@ impl<'a> Reader<'a> {
                     self.at += 1;
                     self.heredoc_bodies();
                     self.shell_on_line = false;
+                    self.line_start = self.out.len();
                 }
                 '|' if self.peek(1) != Some('|') => {
                     cases =
@@ -256,6 +267,7 @@ impl<'a> Reader<'a> {
             // `bash <<< "git push"` hands the text to a shell.
             Next::Text => {
                 let text = built.text();
+                self.inputs.push(text.clone());
                 if self.shell_on_line {
                     self.nested(&text, self.quoted, true);
                 } else if text.chars().any(char::is_whitespace) {
@@ -300,6 +312,8 @@ impl<'a> Reader<'a> {
         for text in piped.iter().flatten().filter(|_| reads_script) {
             self.nested(text, self.quoted, true);
         }
+        // Whatever it is, it reads what that command wrote (`echo '…' | mail`).
+        self.inputs.extend(piped.into_iter().flatten());
         self.piped = pipes.then(|| words.iter().map(|word| word.text.clone()).collect());
         // A shell's `-c` text and what `eval` is given are commands themselves.
         let mut shell = false;
@@ -319,6 +333,7 @@ impl<'a> Reader<'a> {
         self.out.push(Command {
             words,
             writes: std::mem::take(&mut self.writes),
+            input: std::mem::take(&mut self.inputs),
             quoted: self.quoted,
         });
         cases
@@ -686,12 +701,21 @@ impl<'a> Reader<'a> {
                 body.push_str(&line);
                 body.push('\n');
             }
-            if self.depth >= MAX_DEPTH {
-                continue;
+            // Every command on its line may read it (`python3 - <<EOF`, `cat <<EOF | node`).
+            let line_start = self.line_start.min(self.out.len());
+            for command in &mut self.out[line_start..] {
+                command.input.push(body.clone());
             }
-            // `cat <<EOF |` with the shell on a later line.
+            // `cat <<EOF |` with the command that reads it on a later line.
             if let Some(piped) = &mut self.piped {
                 piped.push(body.clone());
+                self.inputs.push(body.clone());
+            } else if self.nesting > 0 {
+                // `python3 -c "$(cat <<EOF …)"`: the command around the `$(…)` gets it.
+                self.inputs.push(body.clone());
+            }
+            if self.depth >= MAX_DEPTH {
+                continue;
             }
             if !heredoc.quoted {
                 let chars: Vec<char> = body.chars().collect();

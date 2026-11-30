@@ -7,6 +7,7 @@
 //!
 //! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes, which have no switch).
 
+use super::autopilot_command_phrases::asks;
 use super::autopilot_limit_words::{program, read, Command, Word};
 use super::autopilot_write_reach::{
     changes_files, named_paths, protected, reach, written_by, Reach,
@@ -112,7 +113,8 @@ struct Found {
     unread: bool,
 }
 
-const NEVER: [&str; 17] = [
+/// What only a person does, as the text test looks for it.
+pub(super) const NEVER: [&str; 17] = [
     " login",
     "auth login",
     "/login",
@@ -131,6 +133,9 @@ const NEVER: [&str; 17] = [
     "credit card",
     "subscribe",
 ];
+
+/// Tools whose text is a file's path or a pattern to search for.
+const PATH_TOOLS: [&str; 5] = ["read", "glob", "grep", "ls", "notebookread"];
 
 /// Tools whose text is a path, a pattern, an address or a call's fields, never a shell command.
 const NOT_SHELL: [&str; 14] = [
@@ -180,6 +185,7 @@ pub(super) fn asked(tool: &str, text: &str, project_path: Option<&str>) -> Asked
             None => no_path = true,
         }
     }
+    let asked_by_words = asks(&reading.commands);
     let mut writes_outside = false;
     for command in reading.commands.iter().filter(|command| !command.quoted) {
         for file in written_by(command) {
@@ -190,12 +196,10 @@ pub(super) fn asked(tool: &str, text: &str, project_path: Option<&str>) -> Asked
             }
         }
     }
-    for word in reading
-        .commands
-        .iter_mut()
-        .flat_map(|command| &mut command.words)
-    {
-        word.text.make_ascii_lowercase();
+    for command in &mut reading.commands {
+        for word in &mut command.words {
+            word.text.make_ascii_lowercase();
+        }
     }
     let text = text.to_ascii_lowercase();
     let text = text.as_str();
@@ -204,15 +208,35 @@ pub(super) fn asked(tool: &str, text: &str, project_path: Option<&str>) -> Asked
     // from the reader. Backslashes dropped, and kept for a Windows path.
     let loose = [loose(text, false), loose(text, true)];
     let all = format!("{tool} {text}");
-    let mut never = contains_any(&all, &NEVER);
+    // The sign-in, payment and posting words. A shell command is judged by its words
+    // (autopilot_command_phrases.rs); a tool whose text is a path or a pattern names none; any
+    // other tool's name and text are searched as they always were.
+    let shell_tool = tool.is_empty() || matches!(tool, "bash" | "shell" | "exec");
+    let names_files = PATH_TOOLS.contains(&tool) || changes_files(tool);
+    let searched = !shell_tool && !names_files;
+    let mut never = false;
+    let mut named = |all: &str, limits: &mut Limits| {
+        named_limits(all, limits);
+        if searched {
+            never |= contains_any(all, &NEVER);
+            if contains_any(all, &POSTS) {
+                limits.add(Limit::PostPublicly);
+            }
+        }
+    };
+    named(&all, &mut found.limits);
     written_limits(&all, text, project, &mut found.limits);
     // The words joined by one space, for what a second space, a quote or a new line split.
     // No space before the first word: the text as written was just tested with one, and a
     // command read out of a quoted word may come first here.
     for words in [plain(&reading.commands), plain(&loose[0]), plain(&loose[1])] {
-        let all = format!("{tool};{words}");
-        never |= contains_any(&all, &NEVER);
-        named_limits(&all, &mut found.limits);
+        named(&format!("{tool};{words}"), &mut found.limits);
+    }
+    if shell_tool {
+        never = asked_by_words.person;
+        if asked_by_words.posts {
+            found.limits.add(Limit::PostPublicly);
+        }
     }
     for command in reading.commands.iter().chain(loose.iter().flatten()) {
         word_limits(command, project, &mut found);
@@ -301,6 +325,7 @@ fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
                     commands.push(Command {
                         words: std::mem::take(&mut words),
                         writes: Vec::new(),
+                        input: Vec::new(),
                         quoted: true,
                     });
                 }
@@ -313,6 +338,7 @@ fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
         commands.push(Command {
             words,
             writes: Vec::new(),
+            input: Vec::new(),
             quoted: true,
         });
     }
@@ -327,32 +353,28 @@ fn named_limits(all: &str, limits: &mut Limits) {
     if contains_any(all, &["release:", "release_workflow"]) {
         limits.add(Limit::FinishRelease);
     }
-    if contains_any(
-        all,
-        &[
-            "discord",
-            "twitter",
-            "x.com/",
-            "tweet",
-            "slack",
-            "sendmail",
-            "send_email",
-            "gmail_send",
-            "send email",
-            "post_message",
-            "create_post",
-            "postmessage",
-            "webhook",
-        ],
-    ) {
-        limits.add(Limit::PostPublicly);
-    }
 }
+
+/// Where a public post goes, or the call that makes one, as the text test looks for it.
+pub(super) const POSTS: [&str; 13] = [
+    "discord",
+    "twitter",
+    "x.com/",
+    "tweet",
+    "slack",
+    "sendmail",
+    "send_email",
+    "gmail_send",
+    "send email",
+    "post_message",
+    "create_post",
+    "postmessage",
+    "webhook",
+];
 
 /// The limits the text as written names, tested the way it was before commands were read into
 /// words, so whatever that declined still is. `all` is the tool and the text.
 fn written_limits(all: &str, text: &str, project: Option<&str>, limits: &mut Limits) {
-    named_limits(all, limits);
     if contains_any(all, &["gh pr merge", "git merge --ff"]) {
         limits.add(Limit::Merge);
     }
@@ -491,13 +513,13 @@ pub(super) fn outside(word: &str, project: Option<&str>, switches: bool) -> bool
 }
 
 /// Words that may stand before a command's program: the program can still be the next word.
-const LEADS: [&str; 25] = [
+pub(super) const LEADS: [&str; 25] = [
     "sudo", "doas", "env", "command", "exec", "builtin", "nohup", "time", "nice", "ionice",
     "timeout", "stdbuf", "xargs", "eval", "then", "do", "else", "elif", "if", "while", "until",
     "!", "{", "&&", "||",
 ];
 
-fn leads(word: &Word) -> bool {
+pub(super) fn leads(word: &Word) -> bool {
     let text = word.text.as_str();
     text.contains('=')
         || text.starts_with('-')

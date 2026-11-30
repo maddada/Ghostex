@@ -211,7 +211,8 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
 
 /// What changes nothing, so a read-only thread may do it and stay read-only: a read, a search, a
 /// fetch, its own to-do list, or a shell command whose every piped part only reads (no redirect,
-/// no chained command, no `find -delete` or `-exec`). Connector cards are never reads: a read-only
+/// no chained command, no `find -delete` or `-exec`, as written and as a shell reads its words).
+/// Connector cards are never reads: a read-only
 /// connector call runs without one (connectors/agent/calls.rs).
 fn reads_only(tool: &str, text: &str) -> bool {
     let tool = tool.to_ascii_lowercase();
@@ -264,12 +265,14 @@ fn reads_only(tool: &str, text: &str) -> bool {
         "git show",
         "git blame",
     ];
-    command.split('|').all(|part| {
+    let reads_as_written = command.split('|').all(|part| {
         let part = part.trim();
         reads
             .iter()
             .any(|read| part == *read || part.starts_with(&format!("{read} ")))
-    })
+    });
+    // CDXC:Autopilot 2026-11-30 WHY: The tests above are on the text, so a quoted or tab-separated `find . "-delete"` or `find . '-exec' rm {} +` passed as a read and a read-only thread's Autopilot approved it. The Safe steps reader reads the command into words the way a shell does (autopilot_safe_command.rs), so every part must also be one of the reads to it: it knows a `find` action, `rg --pre` and git's `--output` however they are quoted or shortened, and refuses what it cannot follow.
+    reads_as_written && super::autopilot_safe_command::every_part_safe(&command, &reads)
 }
 
 enum Verdict {
