@@ -118,6 +118,35 @@ pub(crate) fn bot_agent_family(rows: &[Value], agent_id: &str) -> Option<String>
         .or_else(|| (!agent_id.starts_with("custom-")).then(|| agent_id.to_string()))
 }
 
+/// Refuses a bot below Full permissions on an agent whose command in Settings > Agents runs
+/// without asking once Ghostex has taken its own switch off: the launch would refuse every chat
+/// (agents/launch_plan.rs `gbot_asks_first`), so the add or the move says so up front.
+pub(crate) fn check_agent_asks(
+    rows: &[Value],
+    agent_id: &str,
+    approval: &str,
+) -> Result<(), DomainStateError> {
+    if approval == "full" {
+        return Ok(());
+    }
+    let Some(row) = rows
+        .iter()
+        .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))
+    else {
+        return Ok(());
+    };
+    let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
+    let icon = Some(text("icon")).filter(|icon| !icon.is_empty());
+    let command =
+        crate::agents::apply_accept_all_spec(text("command"), agent_id, false, icon, true);
+    if crate::agents::command_skips_asking(&command) {
+        return Err(DomainStateError::bad_request(
+            crate::agents::GBOT_COMMAND_SKIPS_ASKING,
+        ));
+    }
+    Ok(())
+}
+
 /// Refuses an agent id no bot can run on.
 pub(crate) fn check_agent(rows: &[Value], agent_id: &str) -> Result<(), DomainStateError> {
     if rows

@@ -705,6 +705,7 @@ pub(super) fn create(
         updated_at: now,
     };
     fields.apply(&mut bot, &others)?;
+    super::session::check_agent_asks(&rows, &bot.agent_id, &bot.approval)?;
     let placement = super::departments::Placement::from_params(db, params)?;
     if placement.lead == Some(true) && placement.department.as_ref().is_none_or(Option::is_none) {
         return Err(DomainStateError::bad_request(
@@ -790,6 +791,9 @@ fn edit(
         if !names_effort {
             bot.effort = None;
         }
+    }
+    if bot.agent_id != before.agent_id || bot.approval != before.approval {
+        super::session::check_agent_asks(&rows, &bot.agent_id, &bot.approval)?;
     }
     let persona_changed = bot != before;
     if persona_changed {

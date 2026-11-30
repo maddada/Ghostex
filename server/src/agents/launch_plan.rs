@@ -1847,29 +1847,34 @@ fn gbot_asks_first(
 /// took its own flags off: a flag written into the row's command that Ghostex can't remove for
 /// that agent.
 fn refuse_gbot_command_that_skips_asking(plan: &Value) -> Result<(), DomainStateError> {
-    /// Accept-all switches of agents whose launcher knows them, which a custom command may carry
-    /// under another agent's name.
+    let command = plan
+        .get("command")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if command_skips_asking(command) {
+        return Err(DomainStateError::bad_request(GBOT_COMMAND_SKIPS_ASKING));
+    }
+    Ok(())
+}
+
+/// What a GBot below Full is told about an agent whose command runs without asking.
+pub(crate) const GBOT_COMMAND_SKIPS_ASKING: &str = "This agent's command in Settings > Agents runs without asking, so it can't run a GBot that asks first. Take that option out of the command, or give the GBot Full permissions.";
+
+/// Whether `command` carries a switch that stops its agent asking: one `command_has_accept_all_flag`
+/// knows, or an accept-all switch of an agent whose launcher knows it, which a custom command may
+/// carry under another agent's name.
+pub(crate) fn command_skips_asking(command: &str) -> bool {
     const MORE_SWITCHES: &[&str] = &[
         "--dangerously-allow-all",
         "--always-approve",
         "--auto-approve",
         "mastracode_yolo=1",
     ];
-    let command = plan
-        .get("command")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let lower = command.to_ascii_lowercase();
-    if crate::acp::approval::command_has_accept_all_flag(command)
-        || lower
+    crate::acp::approval::command_has_accept_all_flag(command)
+        || command
+            .to_ascii_lowercase()
             .split_whitespace()
             .any(|token| MORE_SWITCHES.contains(&token.trim_matches(['\'', '"'])))
-    {
-        return Err(DomainStateError::bad_request(
-            "This agent's command in Settings > Agents runs without asking, so it can't run a GBot that asks first. Take that option out of the command, or give the GBot Full permissions.",
-        ));
-    }
-    Ok(())
 }
 
 /// [`resolve_agent_launch_command`] for a session that may be a `coordinator`.
