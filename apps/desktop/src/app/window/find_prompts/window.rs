@@ -374,6 +374,7 @@ impl GpuiFindPromptsModalWindow {
             .collect();
         let mut params = json!({
             "agents": agents,
+            "knownAgents": FIND_PROMPT_AGENTS,
             "groupByDay": self.group_by_day,
             "includeFacets": true,
             "kinds": self.scope.kinds(),

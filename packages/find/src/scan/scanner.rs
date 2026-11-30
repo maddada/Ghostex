@@ -19,8 +19,9 @@ pub struct Scanner {
     pub empryo_error: Option<String>,
     /// The conversations this scan may read (`SessionScope::all` unless set).
     pub scope: SessionScope,
-    /// Ghostex's copy of each Native Muse Code chat (`muse_chat_copy_dir`).
-    pub muse_chat_copy_dir: PathBuf,
+    /// The folder of Ghostex's copy of each Native Muse Code chat, read only when a caller sets it
+    /// (`muse_chat_copy_dir`), so a scan of another home never reads this computer's chats.
+    pub muse_chat_copy_dir: Option<PathBuf>,
 }
 
 impl Scanner {
@@ -28,7 +29,6 @@ impl Scanner {
         Self {
             home: home.into(),
             cache_root: cache_root.into(),
-            muse_chat_copy_dir: muse_chat_copy_dir(),
             ..Default::default()
         }
     }

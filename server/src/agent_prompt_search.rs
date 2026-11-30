@@ -212,8 +212,13 @@ fn sync_store(
         message: "Could not open the rebuildable search index database.".to_string(),
     })?;
     store.set_scope(scope.clone());
-    let built =
-        SearchIndex::build_scoped(&home, &cache_root, favorites_path.clone(), scope.clone());
+    let built = SearchIndex::build_scoped(
+        &home,
+        &cache_root,
+        favorites_path.clone(),
+        scope.clone(),
+        Some(crate::acp::driver_muse::mirror::mirror_dir()),
+    );
     let user_sync = store.sync_user_records(&built.records);
     let home_path = PathBuf::from(&home);
     let stats = store.sync_answer_sources_budgeted(
@@ -594,6 +599,30 @@ fn read_agents(params: &Map<String, Value>) -> Result<Vec<Agent>, PromptSearchEr
     Ok(agents)
 }
 
+/// The agents this caller can show: every agent it names in `knownAgents`, and without that list
+/// the agents every client knows (`Agent::needs_known_agents`). Names this gxserver does not know
+/// are skipped, so a newer client works against it.
+fn caller_agents(params: &Map<String, Value>) -> Vec<Agent> {
+    let known: Option<Vec<&str>> =
+        params
+            .get("knownAgents")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .collect()
+            });
+    ALL_AGENTS
+        .into_iter()
+        .filter(|agent| match &known {
+            Some(names) => names.contains(&agent.label()),
+            None => !agent.needs_known_agents(),
+        })
+        .collect()
+}
+
 fn read_usize(params: &Map<String, Value>, key: &str, default: usize, max: usize) -> usize {
     params
         .get(key)
@@ -700,7 +729,17 @@ pub fn search_agent_prompts(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let agents = read_agents(params)?;
+    let shown_agents = caller_agents(params);
+    // Every agent this caller shows, or an empty list (no agent filter) when it shows them all.
+    let shown_filter: Vec<Agent> = if shown_agents.len() == ALL_AGENTS.len() {
+        Vec::new()
+    } else {
+        shown_agents.clone()
+    };
+    let mut agents = read_agents(params)?;
+    if agents.is_empty() {
+        agents = shown_filter.clone();
+    }
     let kinds = read_kinds(params)?;
     let project = params
         .get("project")
@@ -730,10 +769,10 @@ pub fn search_agent_prompts(
                 cached
                     .store
                     .query_empty_page(&kinds, &agents, project.as_deref(), offset, limit);
-            let total = if agents.is_empty() && project.is_none() {
+            let total = if agents == shown_filter && project.is_none() {
                 page.matched
             } else {
-                cached.store.total_count(&kinds)
+                cached.store.total_count(&kinds, &shown_filter)
             };
             let rows: Vec<Value> = page
                 .records
@@ -773,7 +812,7 @@ pub fn search_agent_prompts(
                 limit,
             };
             let result = zehn_index::rank_records(&candidates, &cached.favorites, &options);
-            let total = cached.store.total_count(&kinds);
+            let total = cached.store.total_count(&kinds, &shown_filter);
             let rows: Vec<Value> = result
                 .hits
                 .iter()
@@ -808,7 +847,7 @@ pub fn search_agent_prompts(
             payload["empryoError"] = json!(error);
         }
         if include_facets {
-            let (projects, present_agents) = cached.store.facets(&kinds);
+            let (projects, present_agents) = cached.store.facets(&kinds, &shown_filter);
             payload["projects"] = json!(projects
                 .into_iter()
                 .map(|path| json!({
@@ -816,8 +855,8 @@ pub fn search_agent_prompts(
                     "path": path,
                 }))
                 .collect::<Vec<_>>());
-            payload["agents"] = json!(ALL_AGENTS
-                .into_iter()
+            payload["agents"] = json!(shown_agents
+                .iter()
                 .map(|agent| json!({
                     "agent": agent.label(),
                     "color": agent.hex_color(),

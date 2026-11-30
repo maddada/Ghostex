@@ -68,6 +68,15 @@ impl Agent {
         }
     }
 
+    /// True for an agent a search caller has to say it knows (`knownAgents` on
+    /// `/api/searchAgentPrompts`) before its prompts are sent or counted.
+    ///
+    /// CDXC:PromptSearch 2026-11-30 WHY:
+    /// A phone drops each row whose agent it does not know and asks for its next page at the number of rows it kept, so once 120 rows of a new agent were dropped its pages repeated and the list stopped (on phones up to 12.4.0, which never get a newer list). Every agent added after the first thirteen is sent only to a caller that names it; one that names none gets the thirteen, as before.
+    pub fn needs_known_agents(self) -> bool {
+        matches!(self, Agent::Muse)
+    }
+
     pub fn parse(name: &str) -> Option<Agent> {
         ALL_AGENTS.into_iter().find(|agent| agent.label() == name)
     }

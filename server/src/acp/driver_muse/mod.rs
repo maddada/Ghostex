@@ -139,8 +139,9 @@ fn open_session(
     session
         .get("sessionId")
         .and_then(Value::as_str)
+        .filter(|id| mirror::is_safe_session_id(id))
         .map(|id| (id.to_string(), false))
-        .ok_or_else(|| "Muse Code started a session without an id.".to_string())
+        .ok_or_else(|| "Muse Code started a session without a usable id.".to_string())
 }
 
 /// Read the image attachments a chat message carries as MSP `image` parts.
