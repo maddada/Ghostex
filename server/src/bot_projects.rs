@@ -169,6 +169,46 @@ pub(crate) fn is_bot_conversation(repository: &DomainRepository<'_>, project_id:
         })
 }
 
+/// The `launchSettings` keys that make a project a bot's: Hermes's (`isBot`, `botProfile`) and
+/// a GBot's (`isBot`, `gbotsBotId`).
+const BOT_PROJECT_MARKS: [&str; 3] = ["isBot", "botProfile", crate::gbots::BOT_PROJECT_KEY];
+
+/// `params` of a project create, add or update from a caller that is not one of the user's own
+/// devices, with the bot marks in its `launchSettings` as `stored` has them: the stored project
+/// on an update, `None` for a new project, which gets none.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// The marks say more than a label: in a project marked as a Hermes bot's, Hermes starts on that bot's profile ahead of the saved agent row (`bot_agent_config`), and a project marked as a bot's is left out of Autopilot and the project lists. gxserver sets them itself (`sync_bot_projects`, gbots/project.rs), and a write of a project's launch settings replaces them whole, so from these callers they stay as stored, the way `gbots::keep_gbot_marks` keeps a session's.
+/// SEE-ALSO: server/src/server/route_http/projects.rs (the three routes that call this).
+pub(crate) fn keep_bot_project_marks(
+    stored: Option<&Value>,
+    params: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut params = params.clone();
+    if !params.contains_key("launchSettings") {
+        return params;
+    }
+    let stored_launch = stored
+        .and_then(|project| project.get("launchSettings"))
+        .and_then(Value::as_object);
+    // Launch settings sent as `null` replace the stored ones with nothing.
+    if !params.get("launchSettings").is_some_and(Value::is_object) {
+        params.insert("launchSettings".to_string(), Value::Object(Map::new()));
+    }
+    if let Some(launch) = params
+        .get_mut("launchSettings")
+        .and_then(Value::as_object_mut)
+    {
+        for mark in BOT_PROJECT_MARKS {
+            match stored_launch.and_then(|stored| stored.get(mark)) {
+                Some(value) => launch.insert(mark.to_string(), value.clone()),
+                None => launch.remove(mark),
+            };
+        }
+    }
+    params
+}
+
 /// The Hermes profile a bot project stands for. `None` for any other project, and for a stored
 /// profile name that is not a plain word.
 pub(crate) fn bot_profile(project: &Value) -> Option<&str> {

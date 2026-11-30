@@ -26,6 +26,13 @@ fn resolved_save_agent_id(
     })
 }
 
+/// What an agent is told when a stored agent row has no name, no command or no id, so a change
+/// to the list would remove it.
+pub const SAVED_AGENT_INCOMPLETE_MESSAGE: &str = "A saved agent in Settings > Agents is incomplete, so an agent can't change the list. Ask the user to open Settings > Agents and turn any agent off and on again, which saves the list.";
+
+/// What an agent is told when a project's stored agent list holds a row the newest list lacks.
+pub const AGENT_LISTS_DIFFER_MESSAGE: &str = "Two projects hold different agent lists, so an agent can't change the list. Ask the user to open Settings > Agents and turn any agent off and on again, which saves one list for every project.";
+
 /// Why a `/api/mutateSidebarHudSettings` call on the agent list is refused for a caller that is
 /// not one of the user's own devices, when it would change which agent a row is, name a command
 /// such a caller may not name, or remove a row. `None` when the rows allow it.
@@ -53,20 +60,24 @@ pub fn sidebar_agent_row_refusal(
     // The stored rows as they are, not as the list reads them: a row the list does not read
     // (no name, no command, its id under another key) is one the write would remove too. Only
     // the rows of the two agents Ghostex dropped are left out, as the list leaves them out.
-    let would_drop_a_row = projects.iter().any(|project| {
-        project
-            .get("customAgents")
-            .and_then(Value::as_array)
-            .is_some_and(|rows| {
-                rows.iter().any(|row| {
-                    let agent_id = row.get("agentId").and_then(Value::as_str).map(str::trim);
-                    !matches!(agent_id, Some("campfire" | "gemini"))
-                        && !agent_id.is_some_and(listed)
-                })
-            })
-    });
-    if would_drop_a_row {
-        return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+    let would_drop = projects
+        .iter()
+        .filter_map(|project| project.get("customAgents").and_then(Value::as_array))
+        .flatten()
+        .find(|row| {
+            let agent_id = row.get("agentId").and_then(Value::as_str).map(str::trim);
+            !matches!(agent_id, Some("campfire" | "gemini")) && !agent_id.is_some_and(listed)
+        });
+    if let Some(row) = would_drop {
+        // The agent did nothing wrong here, so it is told what is in the way and what the user
+        // can do: any change the user makes in Settings > Agents writes the list afresh.
+        let incomplete =
+            normalized_stored_sidebar_agents(Some(&Value::Array(vec![row.clone()]))).is_empty();
+        return Some(if incomplete {
+            SAVED_AGENT_INCOMPLETE_MESSAGE
+        } else {
+            AGENT_LISTS_DIFFER_MESSAGE
+        });
     }
     match optional_trimmed_param(params, "operation").as_deref() {
         Some("save") => {
