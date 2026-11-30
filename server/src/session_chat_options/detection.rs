@@ -465,6 +465,15 @@ fn acp_terminal_notice(
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| acp_family_for_session(None, session));
+    // Antigravity ends a turn Google refused with "verify this account" like any other; its
+    // session database says so (session_chat_antigravity_turn_error.rs).
+    if crate::acp::canonical_native_family(&family) == Some("antigravity") {
+        if let Some(notice) =
+            session.and_then(crate::session_chat_antigravity_turn_error::verification_notice)
+        {
+            return Some(notice);
+        }
+    }
     let ignored = session
         .and_then(|s| s.get("runtimeSettings"))
         .and_then(Value::as_object)
@@ -1208,6 +1217,13 @@ pub fn detect_session_chat_terminal_state(
             detection.fleet = fleet;
             detection.fleet_observed = fleet_observed;
         }
+        // Antigravity's helpers are drawn as cards in the chat, which ride the workflow cards'
+        // side state (session_chat_antigravity_fleet.rs `read_antigravity_helper_cards`).
+        if family == "antigravity" {
+            detection.workflows = session_row
+                .as_ref()
+                .and_then(crate::session_chat_antigravity_fleet::read_antigravity_helper_cards);
+        }
         detection.composer.state =
             if child_exited || has_fatal_error || is_working || has_pending_permission {
                 crate::session_chat_composer::SessionChatComposerState::NotReady
@@ -1329,6 +1345,10 @@ pub fn detect_session_chat_terminal_state(
                 );
             }
             detection.notice = notice;
+            if family == "antigravity" {
+                detection.workflows =
+                    crate::session_chat_antigravity_fleet::read_antigravity_helper_cards(&session);
+            }
             if startup_failed {
                 detection.captured = true;
                 detection.composer.state =
@@ -1408,6 +1428,20 @@ pub fn detect_session_chat_terminal_state(
     let workflows = crate::session_chat_claude_workflow_cards::read_session_chat_workflows(
         claude_session_path.as_deref(),
     );
+    // A Terminal-based Antigravity chat's helpers get the same cards as a Native one's
+    // (session_chat_antigravity_fleet.rs `read_antigravity_helper_cards`).
+    let workflows = workflows.or_else(|| {
+        (agent == Some(SessionChatOptionAgent::Antigravity))
+            .then(|| {
+                repository
+                    .get_session(project_id, session_id)
+                    .ok()
+                    .flatten()
+            })
+            .flatten()
+            .as_ref()
+            .and_then(crate::session_chat_antigravity_fleet::read_antigravity_helper_cards)
+    });
     let mut diff_panel_screen = None;
     // CDXC:AgentScreenDetection 2026-09-26 WHY:
     // Claude paints headings and bold-only title lines in bold and drops their Markdown, so only the VT capture can tell a title from a one-line paragraph. Claude is read as VT once and every detector below gets the plain text it always had; the streamed message alone also reads the styling.

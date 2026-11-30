@@ -803,6 +803,21 @@ async fn answer_session_chat_prompt(
                 rpc_success(request_id, json!({ "queued": false })),
             );
         }
+        // CDXC:Security 2026-11-30 WHY:
+        // Delta review of PR #885: "I've verified, continue" on Antigravity's "Verify your Google account" card sends "Continue" as the user's own message, and a session's token could send it for any chat, around the sender marks (session_chat_send/sender_mark.rs). Only one of the person's own devices presses it (session_chat_antigravity_turn_error.rs).
+        if params.get("actionId").and_then(Value::as_str)
+            == Some(crate::session_chat_antigravity_turn_error::ACTION_CONTINUE)
+            && !caller.is_some_and(crate::security::Principal::is_user_device)
+        {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "forbidden",
+                    message: "Only you can press this, on one of your own devices.".to_string(),
+                },
+            );
+        }
         return match crate::session_chat_agent_restart::restart(state, &params).await {
             Ok(()) => routed_json(
                 Some(endpoint_path),

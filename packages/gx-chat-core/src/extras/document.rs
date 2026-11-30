@@ -36,7 +36,7 @@ pub fn document_with_board(
 ) {
     let extras = &state.extras;
     into.terminal_activity = tri(state.session.terminal_activity.clone());
-    into.agent_fleet = tri(state.session.agent_fleet.clone());
+    into.agent_fleet = tri(crate::extras::agent_fleet::shown_agent_fleet(state));
     into.agent_tasks = tri(state.session.agent_tasks.clone());
     into.native_switch = crate::extras::native_switch::project(state);
 

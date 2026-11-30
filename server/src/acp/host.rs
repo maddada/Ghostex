@@ -2331,13 +2331,40 @@ pub fn run(args: &[String]) -> i32 {
     let gx_paths = crate::paths::get_gxserver_paths(None);
     let signal_guard = TerminationSignalGuard::install();
 
-    let Some((acp_envs, prog, argv)) =
+    let Some((acp_envs, prog, mut argv)) =
         build_acp_server_argv(spec, parsed.cli_command.as_deref(), &parsed.profile)
     else {
         let msg = format!("Invalid Native host command for {}", spec.family);
         eprintln!("{msg}");
         report_driver_startup_error(endpoint.as_ref(), spec.family, &msg, false);
         return 1;
+    };
+    // Antigravity's private profile (acp/antigravity_profile.rs): agy's own `.gemini` folder and
+    // an environment without inherited Google keys, for a new chat while the setting is on and
+    // for a conversation that lives there.
+    let private_profile = spec.family == "antigravity" && {
+        let home = crate::resume_lookup::home_dir();
+        let wanted =
+            super::antigravity_profile::used_for(&home, parsed.resume_session_id.as_deref());
+        if wanted {
+            // Refused, never started outside the profile instead: without a keyring agy would
+            // keep the profile's sign-in in a file nobody has placed (`keyring_problem`).
+            let problem = super::antigravity_profile::keyring_problem()
+                .map(str::to_string)
+                .or_else(|| {
+                    super::antigravity_profile::prepare(&home)
+                        .err()
+                        .map(|error| error.to_string())
+                });
+            if let Some(msg) = problem {
+                eprintln!("{msg}");
+                report_driver_startup_error(endpoint.as_ref(), spec.family, &msg, false);
+                return 1;
+            }
+            super::antigravity_profile::mark_host();
+            argv = super::antigravity_profile::launch_args(&home);
+        }
+        wanted
     };
     let record_target = endpoint
         .as_ref()
@@ -2351,6 +2378,14 @@ pub fn run(args: &[String]) -> i32 {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if private_profile {
+        let (dropped, (key, value)) =
+            super::antigravity_profile::environment(&crate::resume_lookup::home_dir());
+        for name in dropped {
+            cmd.env_remove(name);
+        }
+        cmd.env(key, value);
+    }
     if spec.family == "omp" {
         // Disable Terminal-based Ghostex OMP hooks and chat channel inside the Native ACP child
         // so only `ghostex acp-host` owns `/api/agentChatChannel` and hook reporting.
@@ -2937,6 +2972,14 @@ pub fn run(args: &[String]) -> i32 {
                 exited,
                 &stderr_head,
             );
+            // An agy from before `--gemini-dir` stops on the flag: say what to do first.
+            let message = match private_profile
+                .then(|| super::antigravity_profile::unknown_flag_message(&message))
+                .flatten()
+            {
+                Some(update) => format!("{update}\n{message}"),
+                None => message,
+            };
             eprintln!("Native host initialize failed: {message}");
             report_driver_startup_error(
                 endpoint.as_ref(),
@@ -3016,12 +3059,15 @@ pub fn run(args: &[String]) -> i32 {
         Ok(res) => res,
         Err(err) => {
             eprintln!("Native session open failed: {err}");
-            report_driver_startup_error(
-                endpoint.as_ref(),
-                spec.family,
-                &err,
-                super::startup_error::looks_like_auth_error(&err),
-            );
+            let is_auth = super::startup_error::looks_like_auth_error(&err);
+            // A profile chat's sign-in card points at the profile's row in Settings
+            // (startup_error.rs reads the sentence the message starts with).
+            let err = if private_profile && is_auth {
+                format!("{}\n{err}", super::antigravity_profile::SIGN_IN_DETAIL)
+            } else {
+                err
+            };
+            report_driver_startup_error(endpoint.as_ref(), spec.family, &err, is_auth);
             stop_child_gracefully(&transport, &mut child, &mut child_lifetime, &child_pid);
             return 1;
         }
@@ -4128,6 +4174,17 @@ pub fn run(args: &[String]) -> i32 {
                             e,
                         )
                     };
+                    // The interactive agy has no `--gemini-dir`: it cannot open a conversation
+                    // that lives in the private profile (acp/antigravity_profile.rs).
+                    if private_profile {
+                        ep.ack(
+                            id,
+                            false,
+                            Value::Null,
+                            Some(super::antigravity_profile::NO_TERMINAL),
+                        );
+                        continue;
+                    }
                     if (is_working || has_pending_perm) && !interrupt {
                         ep.ack(
                             id,

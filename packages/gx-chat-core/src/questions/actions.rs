@@ -613,7 +613,9 @@ fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect> {
         || (kind == "restartAgent"
             && matches!(
                 answer.get("actionId").and_then(Value::as_str),
-                Some("dismissUsageLimit" | "neverShowIgnoredFlags")
+                // "I've verified, continue" on Antigravity's verify card: the message is on its
+                // way, and gxserver keeps the card until Antigravity's next step lands.
+                Some("dismissUsageLimit" | "neverShowIgnoredFlags" | "continueAfterVerification")
             ))
     {
         state.questions.answered_notice_key = state.questions.active_notice_key.clone();

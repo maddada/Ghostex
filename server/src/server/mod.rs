@@ -125,6 +125,7 @@ mod autopilot_checkup;
 mod autopilot_http;
 mod autopilot_judge;
 mod autopilot_safe_command;
+mod autopilot_terminal_card;
 /// An in-process call of a gxserver endpoint as gxserver itself (no_project/move_chat.rs uses it).
 pub(crate) use autopilot_judge::internal_rpc;
 mod autopilot_runtime;

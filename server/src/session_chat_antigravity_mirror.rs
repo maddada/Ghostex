@@ -69,6 +69,17 @@ pub(crate) fn antigravity_app_data_dir() -> PathBuf {
     home_dir().join(".gemini").join("antigravity-cli")
 }
 
+/// The app data directory a conversation lives in: the private profile's for one made there
+/// (acp/antigravity_profile.rs), the user's own for every other.
+pub(crate) fn antigravity_app_data_dir_for(session_id: &str) -> PathBuf {
+    let home = home_dir();
+    if crate::acp::antigravity_profile::serves_conversation(&home, session_id) {
+        crate::acp::antigravity_profile::app_data_dir(&home)
+    } else {
+        antigravity_app_data_dir()
+    }
+}
+
 fn antigravity_mirror_dir() -> PathBuf {
     ghostex_paths::GhostexPaths::resolve()
         .gxserver_state_dir()
@@ -81,7 +92,7 @@ pub(crate) fn find_antigravity_transcript(session_id: &str) -> Option<PathBuf> {
     if !is_safe_antigravity_session_id(session_id) {
         return None;
     }
-    let logs_dir = antigravity_app_data_dir()
+    let logs_dir = antigravity_app_data_dir_for(session_id)
         .join("brain")
         .join(session_id)
         .join(".system_generated")

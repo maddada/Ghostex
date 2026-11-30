@@ -426,6 +426,26 @@ pub(crate) fn parse_picker_row(line: &str) -> Option<(bool, u32, String)> {
 /// divider: lines that have it are cut there; lines without it are kept whole.
 pub(crate) fn strip_claude_side_panel(text: &str) -> String {
     const DIVIDER: char = '\u{2502}';
+    let Some(column) = claude_side_panel_column(text) else {
+        return text.to_string();
+    };
+    text.lines()
+        .map(|raw| {
+            let line: Vec<char> = normalize_spaces(&strip_ansi_sgr(raw)).chars().collect();
+            let cut = if line.get(column) == Some(&DIVIDER) {
+                &line[..column]
+            } else {
+                &line[..]
+            };
+            cut.iter().collect::<String>().trim_end().to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The column [`strip_claude_side_panel`] cuts `text` at, when it reads a side panel there.
+pub(crate) fn claude_side_panel_column(text: &str) -> Option<usize> {
+    const DIVIDER: char = '\u{2502}';
     const MIN_COLUMN: usize = 40;
     let lines: Vec<Vec<char>> = text
         .lines()
@@ -443,27 +463,10 @@ pub(crate) fn strip_claude_side_panel(text: &str) -> String {
         .iter()
         .filter(|line| line.iter().any(|character| !character.is_whitespace()))
         .count();
-    let Some((column, count)) = counts
+    let (column, count) = counts
         .into_iter()
-        .max_by_key(|(column, count)| (*count, *column))
-    else {
-        return text.to_string();
-    };
-    if count < 6 || count * 5 < non_blank * 3 {
-        return text.to_string();
-    }
-    lines
-        .iter()
-        .map(|line| {
-            let cut = if line.get(column) == Some(&DIVIDER) {
-                &line[..column]
-            } else {
-                &line[..]
-            };
-            cut.iter().collect::<String>().trim_end().to_string()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .max_by_key(|(column, count)| (*count, *column))?;
+    (count >= 6 && count * 5 >= non_blank * 3).then_some(column)
 }
 
 /// The last `SESSION_CHAT_RESUME_PROMPT_SCAN_LINES` non-blank lines, oldest

@@ -138,6 +138,8 @@ pub(crate) mod session_chat_antigravity_fleet;
 pub mod session_chat_antigravity_mirror;
 pub mod session_chat_antigravity_permission;
 pub mod session_chat_antigravity_status;
+pub(crate) mod session_chat_antigravity_swarm;
+pub(crate) mod session_chat_antigravity_turn_error;
 pub mod session_chat_app_command;
 pub mod session_chat_approval_call;
 pub mod session_chat_approval_cut;
