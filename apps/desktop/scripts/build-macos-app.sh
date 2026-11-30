@@ -1627,7 +1627,8 @@ fi
 # (gpui_os_integration_has_* in apps/desktop/src/app/helpers/os_cli/macos_os_integration.rs read this
 # plist); a test of those rows sets the variable for its build. No test relies on ghostex:// reaching a copy:
 # isolated starts already left CFBundleURLTypes out, so the scheme always reaches the real app.
-if [[ "${GHOSTEX_GPUI_OPEN_WITH_CLAIMS:-0}" != "1" ]]; then
+# An isolated start is a second app next to the real one, so it never claims, even with the variable set.
+if [[ "${GHOSTEX_GPUI_OPEN_WITH_CLAIMS:-0}" != "1" || "${GHOSTEX_GPUI_ISOLATED_START:-0}" == "1" ]]; then
 	/usr/bin/plutil -remove CFBundleDocumentTypes "$APP_PATH/Contents/Info.plist"
 	/usr/bin/plutil -remove CFBundleURLTypes "$APP_PATH/Contents/Info.plist"
 fi
