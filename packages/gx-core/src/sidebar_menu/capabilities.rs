@@ -88,11 +88,15 @@ pub(crate) fn can_wake(row: &SessionRow) -> bool {
 }
 
 /// `supportsFork`.
+///
+/// CDXC:SessionFork 2026-11-30 WHY: OpenCode forks only through its Native host (the server's
+/// `/api/session/:id/fork`, `build_agent_fork_plan`), so a Terminal-based OpenCode row offers no Fork.
 fn supports_fork(row: &SessionRow) -> bool {
-    matches!(
-        row.agent_icon.as_deref().unwrap_or_default(),
-        "codex" | "claude" | "copilot" | "pi" | "empryo" | "grok-build" | "muse"
-    )
+    match row.agent_icon.as_deref().unwrap_or_default() {
+        "codex" | "claude" | "copilot" | "pi" | "empryo" | "grok-build" | "muse" => true,
+        "opencode" => row.is_native_chat,
+        _ => false,
+    }
 }
 
 /// `supportsGeneratedName`.

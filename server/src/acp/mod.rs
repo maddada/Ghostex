@@ -25,7 +25,10 @@ pub mod approval;
 pub(crate) mod approval_migration;
 pub(crate) mod channel;
 mod child_lifetime;
+pub(crate) mod claude_add_dirs;
 pub(crate) mod claude_chrome;
+mod claude_flagged;
+mod claude_removal;
 mod cli_default;
 mod driver_claude;
 mod driver_codex;
@@ -50,6 +53,16 @@ pub(crate) mod spec;
 /// The card's own text for the user, and how Autopilot knows the card (`is_codex_network_ask`).
 pub(crate) const CODEX_NETWORK_ASK_REASON: &str =
     "Codex's network policy asks before this connection.";
+
+/// How the note starts on every Native Claude card for a removal that Claude's safety check, or
+/// Ghostex's own reading of the command, called dangerous (acp/claude_flagged.rs `note`). The
+/// card's own words for the user, and how Autopilot knows the card (`is_claude_flagged_removal`).
+pub(crate) const CLAUDE_FLAGGED_REMOVAL_NOTE: &str = "This removal was flagged as dangerous.";
+
+/// True for an approval card whose note is a flagged removal's.
+pub(crate) fn is_claude_flagged_removal(reason: Option<&str>) -> bool {
+    reason.is_some_and(|reason| reason.trim_start().starts_with(CLAUDE_FLAGGED_REMOVAL_NOTE))
+}
 
 /// True for an approval card whose reason is the Codex driver's managed-network one.
 pub(crate) fn is_codex_network_ask(reason: Option<&str>) -> bool {

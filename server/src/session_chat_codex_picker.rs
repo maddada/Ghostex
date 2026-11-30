@@ -1518,19 +1518,39 @@ pub(crate) async fn handle_select_session_chat_model_http(
             Err(error) => return domain_error_response(endpoint_path, request_id, error),
         };
         let is_acp = crate::acp::session_is_acp(&session);
-        let provider = crate::session_chat_follower::session_chat_agent_for_session(&session)
+        let provider = crate::acp::session_acp_family(&session)
+            .or_else(|| crate::session_chat_follower::session_chat_agent_for_session(&session))
             .unwrap_or_default();
         let parsed_options =
             match crate::session_chat_model_selection::read_options(&provider, is_acp, &params) {
                 Ok(opts) => opts,
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
+        if is_acp && provider == "codex" {
+            let plan = parsed_options.mode.as_deref().and_then(|mode| {
+                crate::session_chat_model_selection::native_codex_plan_mode(&provider, true, mode)
+            });
+            if plan.is_some() || parsed_options.fast_mode.is_some() {
+                if let Some(error) =
+                    crate::acp::channel::codex_turn_options_refusal(&project_id, &session_id)
+                {
+                    return domain_error_response(endpoint_path, request_id, error);
+                }
+            }
+        }
         if !is_user_device && is_acp {
+            // Plan mode is not an approval level, so it needs no owner.
             if let Some(raw_mode) = parsed_options
                 .mode
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
+                .filter(|mode| {
+                    crate::session_chat_model_selection::native_codex_plan_mode(
+                        &provider, is_acp, mode,
+                    )
+                    .is_none()
+                })
             {
                 let level = match crate::acp::AcpApprovalLevel::parse(raw_mode) {
                     Some(level) => level,
@@ -1805,13 +1825,38 @@ pub(crate) async fn select_session_chat_model(
                 &effort,
             );
         }
-        if let Some(mode) = options.mode.as_deref().filter(|m| !m.is_empty()) {
+        let plan_mode = options.mode.as_deref().and_then(|mode| {
+            crate::session_chat_model_selection::native_codex_plan_mode(
+                acp_agent.as_deref().unwrap_or_default(),
+                true,
+                mode,
+            )
+        });
+        if let Some(mode) = options
+            .mode
+            .as_deref()
+            .filter(|m| !m.is_empty() && plan_mode.is_none())
+        {
             crate::acp::channel::set_approval_level(
                 state,
                 &target.project_id,
                 &target.session_id,
                 mode,
                 is_user_device,
+            )
+            .await?;
+        }
+        let fast_mode = options
+            .fast_mode
+            .as_deref()
+            .filter(|_| acp_agent.as_deref() == Some("codex"))
+            .map(|value| value == "on");
+        if plan_mode.is_some() || fast_mode.is_some() {
+            crate::acp::channel::set_codex_turn_options(
+                &target.project_id,
+                &target.session_id,
+                plan_mode,
+                fast_mode,
             )
             .await?;
         }

@@ -1,5 +1,6 @@
 use serde_json::{Map, Value};
 
+mod claude_add_dirs;
 #[cfg(not(windows))]
 mod claude_background;
 mod claude_identity;
@@ -8,6 +9,7 @@ mod hermes_profile;
 #[cfg(windows)]
 mod windows;
 use super::*;
+pub(super) use claude_add_dirs::session_claude_add_dirs;
 #[cfg(not(windows))]
 use claude_background::build_claude_attach_or_resume_command;
 pub(crate) use empryo_wake::seed_empryo_wake_session;
@@ -702,6 +704,12 @@ pub(crate) fn to_agent_resume_input(
                     claude_chrome_off: fam == "claude"
                         && crate::acp::claude_chrome::is_claude_chrome_off(Some(&runtime_settings)),
                     hermes_profile,
+                    claude_add_dirs: claude_add_dirs::owner_claude_add_dirs(
+                        fam,
+                        &agent_config,
+                        &launch_settings,
+                        &runtime_settings,
+                    ),
                 },
                 acp_model,
                 acp_effort,
@@ -1441,11 +1449,7 @@ pub(crate) fn resume_agent_family_id(
     .any(|command| command_runs_empryo(command.as_deref()));
     read_text_from_map(agent_config, "icon")
         .or_else(|| read_text_from_map(launch_settings, "icon"))
-        .and_then(|icon| {
-            default_agent_icon_to_id(&icon)
-                .map(str::to_string)
-                .or_else(|| normalize_agent_id(Some(&icon)))
-        })
+        .and_then(|icon| agent_icon_family(&icon))
         .or_else(|| runs_empryo.then(|| "empryo".to_string()))
         .or(Some(configured))
 }

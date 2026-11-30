@@ -137,11 +137,12 @@ pub fn composer_host_actions() -> Vec<HostAction> {
 /// CDXC:SessionFork 2026-10-17 WHY:
 /// Fork Session is offered only for the agents gxserver can fork (`build_agent_fork_plan` in server/src/agents/fork.rs, the sidebar's `supports_fork` in packages/gx-core/src/sidebar_menu/capabilities.rs). OMP has no fork flag, only its own in-session `/fork`, so the chat offered Fork and gxserver refused it. A session whose agent is not known yet keeps the row.
 pub fn session_supports_fork(state: &crate::state::ChatState) -> bool {
-    crate::composer::side_chat::agent_family(state).is_none_or(|agent| {
-        matches!(
-            agent.as_str(),
-            "codex" | "claude" | "pi" | "empryo" | "copilot" | "grok" | "muse"
-        )
+    crate::composer::side_chat::agent_family(state).is_none_or(|agent| match agent.as_str() {
+        "codex" | "claude" | "pi" | "empryo" | "copilot" | "grok" | "muse" => true,
+        // OpenCode forks only through its Native host (CDXC:SessionFork in gx-core's
+        // sidebar_menu/capabilities.rs).
+        "opencode" => state.session.non_cli_mode,
+        _ => false,
     })
 }
 

@@ -324,6 +324,16 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
         claude_chrome_off: fam == "claude"
             && plan.get("acpClaudeChromeOff").and_then(Value::as_bool) == Some(true),
         hermes_profile: None,
+        claude_add_dirs: plan
+            .get("acpClaudeAddDirs")
+            .and_then(Value::as_array)
+            .map(|folders| {
+                folders
+                    .iter()
+                    .filter_map(|folder| folder.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -540,6 +550,7 @@ pub(crate) fn build_agent_fork_plan(
             claude_chrome_off: fam == "claude"
                 && crate::acp::claude_chrome::is_claude_chrome_off(source_runtime),
             hermes_profile: None,
+            claude_add_dirs: super::resume_plan::session_claude_add_dirs(project, session, fam),
         }
     };
     let mut acp_fork_family: Option<String> = None;
@@ -741,6 +752,12 @@ pub(crate) fn build_agent_fork_plan(
         }
         if profile.claude_chrome_off {
             plan.insert("acpClaudeChromeOff".to_string(), json!(true));
+        }
+        if !profile.claude_add_dirs.is_empty() {
+            plan.insert(
+                "acpClaudeAddDirs".to_string(),
+                json!(profile.claude_add_dirs),
+            );
         }
     }
     if let Some(command) = primary_command {

@@ -290,6 +290,17 @@ pub(crate) fn create_coordinator_from(parsed: &ParsedArgs, via: Option<&str>) ->
             model: flag_text(&parsed.flags, "model"),
             effort: flag_text(&parsed.flags, "effort"),
         });
+    // The saved command is not echoed back: gxserver reads it from Settings itself, as for
+    // `start-thread` (`launch_settings_for`, GitHub #723). Echoed, the create guard took the
+    // user's own `--add-dir`, `--settings` or leading variable for an agent passing them, and
+    // refused a coordinator created from an agent's session with 403 (security re-review of
+    // PR #880).
+    if let Some(settings) = create
+        .get_mut("launchSettings")
+        .and_then(Value::as_object_mut)
+    {
+        settings.remove("agentCommand");
+    }
     if let Some(folder) = &folder {
         create["projectPath"] = json!(folder);
     }
