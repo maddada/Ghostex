@@ -164,7 +164,14 @@ pub(crate) fn switch_account(
     let home = crate::resume_lookup::home_dir();
     let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
         .ok_or_else(|| DomainStateError::bad_request(NOT_INSTALLED))?;
+    // An agy too old to sign in again is refused before it is signed out (the security review of
+    // PR #953, item 6).
+    crate::agent_sign_in::antigravity_ready_to_sign_in(&home)
+        .map_err(DomainStateError::bad_request)?;
     if sign_out {
+        // No usage read runs while agy signs out: it would start agy against a sign-in that is
+        // being deleted.
+        let _one = ONE_AGY.lock().unwrap_or_else(|e| e.into_inner());
         acp_logout(&program, &home).map_err(DomainStateError::bad_request)?;
     }
     crate::agent_sign_in::start_antigravity_sign_in(&home)
@@ -191,6 +198,17 @@ fn acp_logout(program: &str, home: &Path) -> Result<(), String> {
         .stderr(Stdio::null());
     let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
     command.env(key, value);
+    // A Mac gxserver started by launchd has a short PATH; agy gets the one the usage read gives it
+    // (`read_status`), so `/usr/bin/security` and the user's tools are found the same way.
+    if cfg!(target_os = "macos") {
+        command.env(
+            "PATH",
+            crate::agent_hooks::probing::normalize_gxserver_process_path(
+                std::env::var("PATH").ok().as_deref(),
+                home,
+            ),
+        );
+    }
     crate::platform::process::NoConsoleWindow::no_console_window(&mut command);
     let mut child = command.spawn().map_err(|_| NOT_INSTALLED.to_string())?;
     let mut stdin = child.stdin.take().ok_or(FAILED)?;
@@ -440,8 +458,10 @@ impl Folder {
         }
         make_repository_root(&work).ok()?;
         copy_saved_scope(real_home, &home);
+        // A keychain file that cannot be written safely stops the read: agy never starts with
+        // a search list Ghostex did not write.
         #[cfg(target_os = "macos")]
-        name_login_keychain(&home);
+        name_login_keychain(&root, real_home).ok()?;
         for logs in ["log", "crashes"] {
             keep_newest(&home, &[".gemini", "antigravity-cli", logs], 5);
         }
@@ -505,27 +525,35 @@ fn copy_saved_scope(real_home: &Path, own_home: &Path) {
 }
 
 /// CDXC:AgentProviders 2026-11-30 WHY:
-/// User (W1297 Q5579, "Build it"): Antigravity usage on the Mac. agy keeps its sign-in in the login keychain through go-keyring (one item, service `gemini`, account `antigravity`), which runs `/usr/bin/security find-generic-password` to read it and `add-generic-password -U` to save. `security` finds keychains from `$HOME`: its search list and default keychain come from `$HOME/Library/Preferences/com.apple.security.plist`, else `$HOME/Library/Keychains/login.keychain`. With the read's own home neither exists, so agy read as signed out (the Mac run of 2026-11-29); `CFFIXED_USER_HOME` does not change that (tried on macOS 27). So each read writes that one preferences file into the read's own home, with a search list of only the login keychain, named by its real path, and no default keychain. Why this and not the parked link of `~/Library/Keychains`: nothing in the read's home points into the user's keychain folder (no link agy could write or delete through; the other keychains stay out of its search list); the keychain is named by its real path, so securityd sees the same, already unlocked keychain and asks for no unlock; and with no default keychain `add-generic-password` has nowhere to go (`security default-keychain` under the read's home: "A default keychain could not be found"), so the hidden read can find agy's sign-in but not add to the keychain. Which items it may read is still each item's own access list, as when the user runs agy: agy's item lets `/usr/bin/security` read it, and the read answers no prompt. The path comes from the account's home in the user database, not `$HOME`, because that is where macOS keeps and unlocks the login keychain (and a test server, which runs with a HOME of its own, then reads the real sign-in too). The entry needs the Apple CSP/DL module's id (`{87191ca3-…}`): with the plain CSP's (`ca2`) `security list-keychains` still prints the path but no item is found. Tried on the Mac on 2026-11-30 with agy 1.5.20: the hidden read got agy's quota in about 3 s, with and without the copied account scope, no Keychain prompt showed, and the user's own `com.apple.security.plist` (absent), search list and default keychain were unchanged afterwards. Removed when there is no login keychain, so a read then shows signed out. Not used for Antigravity's private profile (acp/antigravity_profile.rs): it keeps the real home, so the keychain was never its problem; macOS taking agy's config folder from the home folder is.
+/// User (W1297 Q5579, "Build it"): Antigravity usage on the Mac. agy keeps its sign-in in the login keychain through go-keyring (one item, service `gemini`, account `antigravity`), which runs `/usr/bin/security find-generic-password` to read it, `add-generic-password -U` to save and `delete-generic-password` to remove. `security` finds keychains from `$HOME`: its search list and default keychain come from `$HOME/Library/Preferences/com.apple.security.plist`, else `$HOME/Library/Keychains/login.keychain`. With the read's own home neither exists, so agy read as signed out (the Mac run of 2026-11-29); `CFFIXED_USER_HOME` does not change that (tried on macOS 27). So each read writes that one preferences file into the read's own home: a search list of only the login keychain under `$HOME`, by its canonical path, and no default keychain. Not the parked link of `~/Library/Keychains`: nothing in the read's home points into the user's keychain folder, and the keychain is named by the path securityd already unlocked, so no unlock is asked. The entry needs the Apple CSP/DL module's id (`{87191ca3-…}`): with the plain CSP's (`ca2`) `security list-keychains` still prints the path but no item is found.
+///
+/// What the file does and does not do. It only makes `security` under the read's home look in the login keychain. With no default keychain, a plain `add-generic-password` (go-keyring's save) has nowhere to go, so the hidden read adds no new item to the keychain. It does not stop `delete-generic-password`, which searches the search list: an agy that deletes its sign-in (only its own sign-out does; the read never answers a screen) would delete the user's real one. It does not limit reads to agy's item: any item in the login keychain whose access list lets `/usr/bin/security` read it is readable to anything that runs `security` with this home, as it is to any program the user runs; items that do not trust `security` still ask, and Ghostex answers no prompt. And it is not a sandbox: agy runs as the user, outside any sandbox, and a hostile agy would not need this file to reach the keychain. What protects the user's keychain settings is that the file lives only in the read's own home: every folder from the read's root down to `Library/Preferences` must be a real folder (a link is refused and stops the read), a `Library/Keychains` link there is removed, the file is written beside its name and renamed over it, and a file that cannot be written that way stops the read before agy starts. The user's own `com.apple.security.plist`, search list and default keychain are never written.
+///
+/// The keychain is the one under `$HOME`, as for `copy_saved_scope`, Switch Google account and `security` itself, not the account's home from the user database (the security review of PR #953, item 2): a gxserver given a home of its own, such as a test server, reaches no real keychain. Its path is canonical, valid UTF-8 and free of control characters (XML 1.0 refuses most and rewrites a carriage return), or the read finds no login keychain and shows signed out; `&`, `<`, `>` and quotes are escaped. Tried on the Mac on 2026-11-30 with agy 1.5.20: the hidden read got agy's quota in about 3 s, with and without the copied account scope, no Keychain prompt showed, and the user's own `com.apple.security.plist` (absent), search list and default keychain were unchanged afterwards. Not used for Antigravity's private profile (acp/antigravity_profile.rs): it keeps the real home, so the keychain was never its problem; macOS taking agy's config folder from the home folder is.
 #[cfg(target_os = "macos")]
-fn name_login_keychain(own_home: &Path) {
-    let login = account_home().and_then(|home| {
-        let keychains = home.join("Library").join("Keychains");
-        ["login.keychain-db", "login.keychain"]
-            .iter()
-            .map(|name| keychains.join(name))
-            .find(|path| path.is_file())
-    });
-    let preferences = own_home.join("Library").join("Preferences");
+fn name_login_keychain(root: &Path, real_home: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    let home = real_dir_below(root, &["home"])?;
+    let library = real_dir_below(&home, &["Library"])?;
+    // A link here could hand `security` the user's own keychain folder; only the link goes.
+    let keychains = library.join("Keychains");
+    if std::fs::symlink_metadata(&keychains).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        std::fs::remove_file(&keychains)?;
+    }
+    let preferences = real_dir_below(&library, &["Preferences"])?;
     let file = preferences.join("com.apple.security.plist");
-    let Some(login) = login else {
-        let _ = std::fs::remove_file(&file);
-        return;
+    let Some(login) = login_keychain(real_home) else {
+        return match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
     };
     let escaped = login
-        .to_string_lossy()
         .replace('&', "&amp;")
         .replace('<', "&lt;")
-        .replace('>', "&gt;");
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;");
     // The search list entry `security` reads: the Apple CSP/DL module's id and its service type
     // (data and crypto).
     let body = format!(
@@ -537,29 +565,75 @@ fn name_login_keychain(own_home: &Path) {
          \t\t\t<key>SubserviceType</key>\n\t\t\t<integer>6</integer>\n\
          \t\t</dict>\n\t</array>\n</dict>\n</plist>\n"
     );
-    if std::fs::create_dir_all(&preferences).is_ok() {
-        let _ = write_private(&file, body.as_bytes());
+    // A new file beside it, renamed over it: a link or a file left at the plist's name is
+    // replaced, never written through, and agy never sees half a file.
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let temporary = preferences.join(format!(
+        ".com.apple.security.plist.{}.{nanos}.tmp",
+        std::process::id()
+    ));
+    let written = write_private(&temporary, body.as_bytes())
+        .and_then(|()| std::fs::rename(&temporary, &file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written?;
+    if std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) {
+        Ok(())
+    } else {
+        Err(Error::other("the keychain search list is not a plain file"))
     }
 }
 
-/// The macOS account's home folder from the user database, whatever `HOME` says: where macOS
-/// keeps, and at login unlocks, this account's login keychain.
+/// The login keychain under `real_home` (`$HOME`, as `security` itself finds it), by its
+/// canonical path, or `None` when there is none or its path cannot go into the plist as is: not
+/// UTF-8, or holding a control character XML 1.0 refuses or rewrites.
 #[cfg(target_os = "macos")]
-fn account_home() -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    // SAFETY: `getpwuid` returns null or a pointer to static storage that stays valid until the
-    // next user-database call; the folder is copied out at once.
-    let dir = unsafe {
-        let passwd = libc::getpwuid(libc::getuid());
-        if passwd.is_null() || (*passwd).pw_dir.is_null() {
-            return None;
-        }
-        std::ffi::CStr::from_ptr((*passwd).pw_dir)
-            .to_bytes()
-            .to_vec()
+fn login_keychain(real_home: &Path) -> Option<String> {
+    if !real_home.is_absolute() {
+        return None;
+    }
+    let keychains = real_home.join("Library").join("Keychains");
+    let found = ["login.keychain-db", "login.keychain"]
+        .iter()
+        .map(|name| keychains.join(name))
+        .find(|path| path.is_file())?;
+    let canonical = std::fs::canonicalize(found).ok()?;
+    let text = canonical.to_str()?;
+    (!text.chars().any(char::is_control)).then(|| text.to_string())
+}
+
+/// `base/<parts>` as real folders: each one is made when missing, and any that is a link or not a
+/// folder is refused, so nothing written below it can land outside the read's own folder. `base`
+/// itself must be a real folder too.
+#[cfg(target_os = "macos")]
+fn real_dir_below(base: &Path, parts: &[&str]) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    let real_dir = |path: &Path| match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(Error::other(format!(
+            "{} is a link or not a folder",
+            path.display()
+        ))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     };
-    let home = PathBuf::from(std::ffi::OsStr::from_bytes(&dir));
-    home.is_absolute().then_some(home)
+    if !real_dir(base)? {
+        return Err(Error::from(ErrorKind::NotFound));
+    }
+    let mut folder = base.to_path_buf();
+    for part in parts {
+        folder.push(part);
+        if !real_dir(&folder)? {
+            std::fs::create_dir(&folder)?;
+            if !real_dir(&folder)? {
+                return Err(Error::from(ErrorKind::NotFound));
+            }
+        }
+    }
+    Ok(folder)
 }
 
 /// Keeps the newest `keep` files in `home/<parts>` (agy writes a log per start), by name, which

@@ -191,10 +191,18 @@ pub(crate) fn dispatch(
 /// agy's own sign-in (it opens the browser), for Settings > Accounts' Switch account on the
 /// Antigravity entry after agy signed out (accounts/usage_only/antigravity.rs).
 pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
-    if let Some(message) = reading(home, "antigravity", false).needs_update {
-        return Err(message);
-    }
+    antigravity_ready_to_sign_in(home)?;
     start(home, "antigravity").map_err(|error| error.message)
+}
+
+/// Whether this computer's agy can take a sign-in: the update instruction when it is too old.
+/// Switch Google account asks before agy's sign-out, so an agy that is refused here is never
+/// signed out first (the security review of PR #953, item 6).
+pub(crate) fn antigravity_ready_to_sign_in(home: &Path) -> Result<(), String> {
+    match reading(home, "antigravity", false).needs_update {
+        Some(message) => Err(message),
+        None => Ok(()),
+    }
 }
 
 /// What the agent's CLI needs before Ghostex can use it: for an installed Antigravity older than
