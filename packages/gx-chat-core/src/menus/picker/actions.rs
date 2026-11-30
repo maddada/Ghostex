@@ -20,7 +20,7 @@ use crate::state::{ChatContext, ChatState};
 /// Handles one model menu or fork branch action.
 pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
     match action.kind {
-        ActionKind::ModelMenuView => model_menu_view(state, action),
+        ActionKind::ModelMenuView => model_menu_view(state, action, context),
         ActionKind::ModelMenuFavorite => model_menu_favorite(state, action),
         ActionKind::ModelMenuPick => model_menu_pick_action(state, action, context),
         ActionKind::ModelMenuTrait => model_menu_trait(state, action),
@@ -46,8 +46,14 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
 }
 
 /// `modelMenuView`. A null tab is the picker opening: stars set in other sessions since the last
-/// open arrive here, which is the one read of the favorites record.
-fn model_menu_view(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
+/// open arrive here, which is the one read of the favorites record. A new chat also reads its
+/// session again, so its agent tabs follow a Settings > Agents reorder made on another client:
+/// nothing else wakes a chat when the agent list changes, and a draft's read is a few rows.
+fn model_menu_view(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+) -> Vec<Effect> {
     let tab = action.param("tab");
     let mut effects = Vec::new();
     match tab {
@@ -57,6 +63,14 @@ fn model_menu_view(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
             effects.push(Effect::ReadStorage {
                 key: model_favorites_key(),
             });
+            if state
+                .pickers
+                .model_menu_context
+                .as_ref()
+                .is_some_and(|menu| menu.draft)
+            {
+                effects.extend(crate::session::reads::request_resync(state, context));
+            }
         }
         Some(Value::String(tab)) => {
             let tab = Some(ModelMenuTabId::from_wire(tab));
@@ -82,6 +96,10 @@ fn model_menu_favorite(state: &mut ChatState, action: &UserAction) -> Vec<Effect
     let Some(key) = action.param("key").and_then(Value::as_str) else {
         return Vec::new();
     };
+    // A "Start with <agent>" row names no model, so it has no star.
+    if key.starts_with(crate::menus::picker::agent_tabs::START_ROW_KEY_PREFIX) {
+        return Vec::new();
+    }
     let next = toggle_model_favorite(&state.pickers.model_favorites, key);
     state.pickers.model_favorites = next.clone();
     vec![Effect::WriteStorage {
@@ -118,6 +136,7 @@ fn model_menu_pick_action(
         }
         state.pickers.model_menu_view = Default::default();
         if Some(agent_id) == menu.draft_agent_id.as_deref() {
+            state.pickers.draft_handoff_model = None;
             return Vec::new();
         }
         return crate::menus::actions::switch_draft_agent_with(state, agent_id, None, None);
@@ -230,7 +249,9 @@ fn model_menu_pick_action(
     }
 }
 
-/// Switches a new chat to `agent_id`, started on `model` where its launch can carry one.
+/// Switches a new chat to `agent_id`, started on `model`.
+///
+/// CDXC:Drafts 2026-11-30 WHY: The model rides the switch itself for every agent whose launch takes one (gxserver's `launch_plan.rs` `apply_requested_agent_model`), so it reaches the new agent only and stays this chat's choice. Sending it once the chat read the session as the new agent raced the old agent's Native host, which stays connected about 0.3 s after the switch answers: a Cursor model reached Claude and was saved as Cursor's default. Only OpenCode (gxserver refuses its launch model outside a coordinator) and dsh (no launch model) still wait for the new agent to run (`settle::deliver_draft_handoff_model`).
 fn switch_draft_to(
     state: &mut ChatState,
     context: &ChatContext,
@@ -241,26 +262,22 @@ fn switch_draft_to(
 ) -> Vec<Effect> {
     use crate::menus::picker::model_picker::ModelPickerProvider;
     state.pickers.model_menu_view = Default::default();
-    // The launch carries a model only for Claude, Codex and Pi (whose lineup values are its own
-    // `provider/id` and thinking levels), and Empryo, which gxserver types into it once it is up;
-    // the other CLIs start on their own default.
-    let launchable = matches!(
+    let launch_model = !matches!(
         provider,
-        ModelPickerProvider::Claude
-            | ModelPickerProvider::Codex
-            | ModelPickerProvider::Pi
-            | ModelPickerProvider::Empryo
+        ModelPickerProvider::OpenCode | ModelPickerProvider::Dsh
     );
-    let carry = |value: &str| (launchable && !value.is_empty()).then(|| value.to_string());
+    // Cursor keeps the effort inside its model ids and refuses a launch effort.
+    let launch_effort = launch_model && provider != ModelPickerProvider::Cursor;
+    let carry = |on: bool, value: &str| (on && !value.is_empty()).then(|| value.to_string());
     let effects = crate::menus::actions::switch_draft_agent_with(
         state,
         agent_id,
-        carry(&model),
-        carry(&effort),
+        carry(launch_model, &model),
+        carry(launch_effort, &effort),
     );
-    // Every other agent takes its model once it runs (`settle::deliver_draft_handoff_model`).
-    if !launchable && !model.is_empty() && state.menus.draft_agent_switch.is_some() {
+    if !launch_model && !model.is_empty() && state.menus.draft_agent_switch.is_some() {
         state.pickers.draft_handoff_model = Some(crate::state::DraftHandoffModel {
+            agent_id: agent_id.to_string(),
             provider,
             selection: ModelPickerSelection { model, effort },
             until_ms: context.now_millis() + crate::menus::picker::settle::DRAFT_HANDOFF_MODEL_MS,

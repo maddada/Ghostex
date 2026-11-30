@@ -495,14 +495,23 @@ pub(crate) async fn answer_question(
     })
 }
 
-/// Change model/effort on a live ACP session.
+/// Change model/effort on a live ACP session, for the agent `family` the pick was made for.
+///
+/// CDXC:Drafts 2026-11-30 WHY: A new chat switched to another agent keeps the old agent's Native host connected for about 0.3 s after `switchDraftAgent` answers, and a model picked for the new agent reached that old host and was counted as applied (a Cursor model set on Claude, and saved as Cursor's default). A pick whose family is not the connected host's waits as if no host were connected, so it stays pending until the right host is up.
 pub(crate) async fn set_model(
     project_id: &str,
     session_id: &str,
+    family: &str,
     model: &str,
     effort: &str,
 ) -> Result<Value, DomainStateError> {
-    if live(project_id, session_id, "model").is_none() {
+    let host_family = live(project_id, session_id, "model")
+        .map(|channel| crate::acp::acp_family_from_channel_agent(&channel.agent));
+    let wrong_host = match (&host_family, crate::acp::canonical_native_family(family)) {
+        (Some(Some(host)), Some(picked)) => host != picked,
+        _ => false,
+    };
+    if host_family.is_none() || wrong_host {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
             message: "The Native host is not connected yet.".to_string(),

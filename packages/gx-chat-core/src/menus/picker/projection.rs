@@ -402,9 +402,19 @@ pub fn model_menu_projection(
             .map(|row| serde_json::to_value(row).unwrap_or(Value::Null))
             .collect(),
     };
-    let session_scope = context
-        .provider
-        .is_some_and(model_picker_supports_session_scope);
+    // On a new chat's tab of another agent, and on a "Start with" tab, a pick starts that agent
+    // for this chat only: no pick there saves a default, so neither the default/session keys nor
+    // the hint that names them apply.
+    let starts_agent = match &open {
+        OpenTab::Start(_) => true,
+        OpenTab::Models { agent, .. } => agent.as_ref().is_some_and(|agent| {
+            Some(agent.agent_id.as_str()) != context.draft_agent_id.as_deref()
+        }),
+    };
+    let session_scope = !starts_agent
+        && context
+            .provider
+            .is_some_and(model_picker_supports_session_scope);
     json!({
         "tab": requested.as_str(),
         "query": query,
@@ -470,7 +480,11 @@ pub fn model_menu_projection(
         // Right-click applies to this session only where the agent can; elsewhere the hint says
         // why not.
         "sessionScope": session_scope,
-        "scopeHint": if session_scope {
+        // The renderers' default and session key hints, left out where a pick starts an agent.
+        "scopeKeys": !starts_agent,
+        "scopeHint": if starts_agent {
+            ""
+        } else if session_scope {
             "Click saves as default · Right-click applies to this session only"
         } else if context.provider.is_none() && context.draft {
             // A new chat on an agent whose models chat cannot list has no model to save.

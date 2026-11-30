@@ -190,7 +190,7 @@ pub fn settle(
 pub const DRAFT_HANDOFF_MODEL_MS: i64 = 60_000;
 
 /// CDXC:AgentProviders 2026-11-30 WHY:
-/// Only Claude, Codex, Pi and Empryo take a model at launch (OpenCode 2 has no launch model flag and `server/src/agents/launch_plan.rs` refuses one; Cursor, Grok, Muse Code and the rest start on their own default), so a model picked in a draft for any other agent cannot ride the draft switch. It waits until the chat reads the session as that agent and can queue a model, then goes into the durable outbox the way a pick on the agent's own tab does, and gxserver retries it until the agent takes it. Without this the switched draft started on the agent's own default, not the model that was picked. This extends the 2026-11-02 OpenCode-only version: since the agent chip went (CDXC:Drafts 2026-11-30 in `picker::agent_tabs`) a pick on another agent's tab is how a new chat picks both, so every agent whose models the picker lists must take the pick.
+/// A model picked in a draft for OpenCode or dsh cannot ride the draft switch (gxserver refuses OpenCode's launch model outside a coordinator, and dsh has none; every other agent's pick rides the switch, CDXC:Drafts 2026-11-30 in `picker::actions`). It waits until the session runs the exact agent it was picked for, then goes into the durable outbox, and gxserver keeps it pending until that agent's own Native host is connected (`acp::channel::set_model`). OpenCode takes it for this session only, so the pick saves no default; dsh's picker takes the default scope only. This narrows the 2026-11-02 OpenCode-only version.
 fn deliver_draft_handoff_model(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let Some(pending) = state.pickers.draft_handoff_model.clone() else {
         return Vec::new();
@@ -202,21 +202,20 @@ fn deliver_draft_handoff_model(state: &mut ChatState, context: &ChatContext) -> 
     if state.menus.draft_agent_switch.is_some() {
         return Vec::new();
     }
-    let ready = state
-        .pickers
-        .model_menu_context
-        .as_ref()
-        .is_some_and(|menu| menu.provider == Some(pending.provider) && !menu.disabled);
+    let ready = state.session.session_agent_id.as_deref() == Some(pending.agent_id.as_str())
+        && state
+            .pickers
+            .model_menu_context
+            .as_ref()
+            .is_some_and(|menu| menu.provider == Some(pending.provider) && !menu.disabled);
     if !ready {
         return Vec::new();
     }
     state.pickers.draft_handoff_model = None;
-    // OpenCode keeps the pick to this session; gxserver takes only the default scope from the
-    // agents besides Claude and Codex (`read_scope`), and those two launch with their model.
     let scope = if pending.provider == ModelPickerProvider::OpenCode {
         ModelSelectionScope::Session
     } else {
-        crate::menus::picker::model_picker::model_pick_scope(Some(pending.provider), false)
+        ModelSelectionScope::Default
     };
     queue_model_selection(
         state,

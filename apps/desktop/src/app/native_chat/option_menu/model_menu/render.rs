@@ -1017,6 +1017,7 @@ impl ChatOptionMenuPanel {
                 Some(note) => render_degraded_note(note, &appearance, &palette),
                 None => render_key_hints(
                     view["sessionScope"] == true,
+                    view["scopeKeys"] != false,
                     effort_keys,
                     &appearance,
                     &palette,
@@ -1063,9 +1064,11 @@ fn render_degraded_note(
 /// agent can apply a pick to this session alone (elsewhere it saves the default like Enter), and
 /// takes the place of Escape, since six hints do not fit the card's width. Left and Right are
 /// listed only while the highlighted model has levels to move (CDXC:SessionChat 2026-11-25 in
-/// `reasoning_for`, state.rs).
+/// `reasoning_for`, state.rs). Enter and Option+Enter are left out where a pick starts another
+/// agent for this chat only and saves no default (`scopeKeys` false).
 fn render_key_hints(
     session_scope: bool,
+    scope_keys: bool,
     effort_keys: bool,
     appearance: &ChatAppearance,
     palette: &Palette,
@@ -1101,6 +1104,7 @@ fn render_key_hints(
                 .into_iter()
                 .filter(|(keys, _)| *keys != if session_scope { "esc" } else { session_keys })
                 .filter(|(keys, _)| effort_keys || *keys != "←→")
+                .filter(|(keys, _)| scope_keys || (*keys != "⏎" && *keys != session_keys))
                 .map(|(keys, label)| {
                     div()
                         .flex()
