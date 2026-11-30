@@ -433,14 +433,14 @@ pub(crate) fn sync_live_zmx_process_identities(
         }
         if identity.agent_id.as_deref() == Some("command-code")
             && agent_session_id.is_none()
-            && read_runtime_text(&current, "agentSessionId").is_none()
+            && crate::session_chat_commandcode::commandcode_session_is_unbound(&current)
         {
             // See CDXC:SessionIdentity in session_chat_commandcode.rs.
-            if let Some((id, path)) =
+            if let Some((id, path)) = identity.process_id.and_then(|process_id| {
                 crate::session_chat_commandcode::discover_commandcode_session_for_session(
-                    repository, &current,
+                    repository, &current, process_id,
                 )
-            {
+            }) {
                 agent_session_id = Some(id);
                 agent_session_path = Some(path.to_string_lossy().into_owned());
             }

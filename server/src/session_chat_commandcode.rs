@@ -1,16 +1,21 @@
-//! CDXC:SessionIdentity 2026-11-28 WHY:
-//! Command Code's hooks do not name its session, and it picks the session id itself (`--resume <id>` only reopens one). It writes `~/.commandcode/projects/<folder>/<session id>.jsonl` with the conversation's first message; the first line (`{"type":"session","id","timestamp","cwd"}`) holds the session's own id, start time and folder. So a new Ghostex session learns its conversation from that store, the way DeepSeek Harness does (`discover_dsh_session_for_session`): the oldest conversation of this session's folder that started after the session row, that no other live session owns, and that no other live Command Code session of the same folder could have started. When two sessions could both own a file, neither takes it and the conversation stays in the terminal.
+//! CDXC:SessionIdentity 2026-11-30 WHY:
+//! Command Code picks its conversation id itself (`--resume <id>` only reopens one) and writes `~/.commandcode/projects/<folder>/<id>.jsonl` with the conversation's first reply; the first line (`{"type":"session","id","timestamp","cwd"}`) holds the id, the time the CLI opened the conversation and the folder. Its hooks name the conversation (`session_id`, `transcript_path`), and that report is what binds a session and moves it after `/clear`. Until the first hook lands (or without hooks) a session with no conversation learns it from the store, and only from evidence about its own CLI: a conversation of its folder that began while this session's own Command Code process was starting (a window around the process's start, not the session row's: a woken or reloaded session starts a new process), that no live session owns, and that no other live Command Code session of the folder could have begun, either as it started or by `/clear` (a session that has a conversation counts until it writes to it again). One candidate binds; with none or several the conversation stays in the terminal until a hook names it. This supersedes the 2026-11-28 version, which measured from the session row and so gave a woken session's conversation, or one begun by `/clear`, to a newer idle session.
+//! Conversation files are read only inside `~/.commandcode/projects` after symlinks are resolved, and only when they are regular files: a stored path or a link that leads elsewhere, a pipe or a device is not opened.
 //! SEE-ALSO: server/src/session_chat_decode_commandcode.rs decodes the file.
 
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
 };
 
-/// How long `commandcode` may take to start after its session row is created.
-const COMMANDCODE_STARTUP_MS: i64 = 60_000;
+/// How long after its process starts `commandcode` may take to open its first conversation.
+const COMMANDCODE_START_WINDOW_MS: i64 = 60_000;
+/// Process start times are whole seconds, and two clocks are compared.
+const COMMANDCODE_CLOCK_SLACK_MS: i64 = 2_000;
+/// The header line is a few hundred bytes; a longer first line is not a conversation file.
+const COMMANDCODE_HEADER_LIMIT_BYTES: u64 = 64 * 1024;
 
 fn projects_root() -> PathBuf {
     crate::resume_lookup::home_dir()
@@ -38,6 +43,32 @@ pub(crate) fn commandcode_project_key(cwd: &str) -> String {
     key.trim_end_matches('-').to_string()
 }
 
+/// `path` with its symlinks resolved, when that is a regular file inside `root` (also resolved).
+fn confined_conversation_file(root: &Path, path: &Path) -> Option<PathBuf> {
+    let root = fs::canonicalize(root).ok()?;
+    let resolved = fs::canonicalize(path).ok()?;
+    (resolved.starts_with(&root) && fs::symlink_metadata(&resolved).ok()?.is_file())
+        .then_some(resolved)
+}
+
+/// Opens a conversation file for reading without waiting on it and without following a link:
+/// a pipe or a device with a conversation's name would otherwise hold the reader.
+fn open_regular_file(path: &Path) -> Option<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(not(unix))]
+    if !fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let file = options.open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
 struct CommandCodeHeader {
     id: String,
     started_ms: i64,
@@ -46,7 +77,7 @@ struct CommandCodeHeader {
 
 fn read_header(path: &Path) -> Option<CommandCodeHeader> {
     let mut line = String::new();
-    BufReader::new(fs::File::open(path).ok()?)
+    BufReader::new(open_regular_file(path)?.take(COMMANDCODE_HEADER_LIMIT_BYTES))
         .read_line(&mut line)
         .ok()?;
     let record: Value = serde_json::from_str(line.trim()).ok()?;
@@ -66,28 +97,38 @@ fn read_header(path: &Path) -> Option<CommandCodeHeader> {
     })
 }
 
-/// The transcript of `id`: `supplied` when it is that session's file, else the newest file named
-/// `<id>.jsonl` in any project folder of the store.
+/// The transcript of `id`: `supplied` when it is that conversation's file in the store, else the
+/// newest file named `<id>.jsonl` in any project folder of the store.
 pub(crate) fn resolve_commandcode_chat_transcript_path(
     id: &str,
     supplied: Option<&Path>,
 ) -> Option<PathBuf> {
+    resolve_transcript_in(&projects_root(), id, supplied)
+}
+
+fn resolve_transcript_in(root: &Path, id: &str, supplied: Option<&Path>) -> Option<PathBuf> {
     if !is_safe_commandcode_session_id(id) {
         return None;
     }
     let file_name = format!("{id}.jsonl");
-    if let Some(path) = supplied.filter(|path| {
-        path.file_name().and_then(|name| name.to_str()) == Some(file_name.as_str())
-            && path.is_file()
-    }) {
-        return Some(path.to_path_buf());
+    if let Some(path) = supplied
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) == Some(file_name.as_str()))
+        .and_then(|path| confined_conversation_file(root, path))
+    {
+        return Some(path);
     }
-    fs::read_dir(projects_root())
+    fs::read_dir(root)
         .ok()?
         .flatten()
-        .map(|project| project.path().join(&file_name))
-        .filter(|path| path.is_file())
+        .filter_map(|project| confined_conversation_file(root, &project.path().join(&file_name)))
         .max_by_key(|path| fs::metadata(path).and_then(|meta| meta.modified()).ok())
+}
+
+/// Whether a session's stored conversation id is one discovery may replace: none, or one that
+/// can never name a conversation file.
+pub(crate) fn commandcode_session_is_unbound(session: &Value) -> bool {
+    crate::presentation::util::read_runtime_text(session, "agentSessionId")
+        .is_none_or(|id| !is_safe_commandcode_session_id(&id))
 }
 
 /// Whether two session folders are the same directory, whichever way each is spelled (macOS
@@ -100,47 +141,127 @@ fn same_folder(left: &Path, right: &Path) -> bool {
         )
 }
 
-/// Who owns which conversation is decided against every live session, read here: a caller often
-/// holds only the one row it is repairing, and with that alone a session could take a file
-/// another live session already has. The sessions are read only when the store holds a file this
-/// session could have started.
+fn modified_ms(path: &Path) -> Option<i64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    i64::try_from(
+        modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis(),
+    )
+    .ok()
+}
+
+/// Another live Command Code session of the same folder, as far as it could begin a conversation.
+#[derive(Clone, Copy, Debug)]
+struct Peer {
+    /// When its Command Code process started (its session row's creation while the process has
+    /// not been seen yet).
+    cli_started_ms: i64,
+    /// The last write to the conversation it has, when it has one.
+    conversation_written_ms: Option<i64>,
+}
+
+/// A conversation that began at `started_ms` is one the CLI opened as it started at
+/// `cli_started_ms`.
+fn began_with_cli(cli_started_ms: i64, started_ms: i64) -> bool {
+    cli_started_ms - COMMANDCODE_CLOCK_SLACK_MS <= started_ms
+        && started_ms <= cli_started_ms + COMMANDCODE_START_WINDOW_MS
+}
+
+/// Whether `peer` could have begun a conversation at `started_ms`: as its CLI started, or, when it
+/// has a conversation, by `/clear` at any time since, unless it wrote to its own conversation after
+/// that moment (a session that cleared never writes to the old conversation again).
+fn peer_could_have_begun(peer: &Peer, started_ms: i64) -> bool {
+    match peer.conversation_written_ms {
+        None => began_with_cli(peer.cli_started_ms, started_ms),
+        Some(written_ms) => {
+            peer.cli_started_ms - COMMANDCODE_CLOCK_SLACK_MS <= started_ms
+                && written_ms <= started_ms + COMMANDCODE_CLOCK_SLACK_MS
+        }
+    }
+}
+
+/// `process_id` is the session's own running Command Code process, as the process scan saw it.
 pub(crate) fn discover_commandcode_session_for_session(
     repository: &crate::domain::DomainRepository<'_>,
     session: &Value,
+    process_id: i64,
 ) -> Option<(String, PathBuf)> {
-    let (cwd, created_ms) =
-        crate::session_chat_freebuff::freebuff_session_context(repository, session)?;
+    let (cwd, _) = crate::session_chat_freebuff::freebuff_session_context(repository, session)?;
+    let cli_started_ms = crate::session_chat_fleet_process::process_started_at(process_id).ok()?;
     let root = projects_root();
-    discover_commandcode_session(&root, &cwd, created_ms, &[], &[])?;
+    // Nothing in the store began with this session's CLI: every other session need not be read.
+    discover_commandcode_session(&root, &cwd, cli_started_ms, &[], &[])?;
+    // Who owns what is decided against every live session, never the few rows a caller holds.
     let sessions = repository.list_presentation_sessions().ok()?;
     let key = |row: &Value| (row.get("projectId").cloned(), row.get("sessionId").cloned());
     let mut claimed = Vec::new();
-    let mut rivals = Vec::new();
+    let mut rivals: Vec<(&Value, i64, Option<String>)> = Vec::new();
     for other in &sessions {
         if key(other) == key(session) || !crate::agents::is_active_identity_owner(other) {
             continue;
         }
         let bound = crate::presentation::util::read_runtime_text(other, "agentSessionId");
         if other.get("agentId").and_then(Value::as_str) == Some("command-code") {
-            if let Some((other_cwd, other_ms)) =
+            if let Some((other_cwd, other_created_ms)) =
                 crate::session_chat_freebuff::freebuff_session_context(repository, other)
             {
                 if same_folder(&other_cwd, &cwd) {
-                    rivals.push((other_ms, bound.is_some()));
+                    rivals.push((other, other_created_ms, bound.clone()));
                 }
             }
         }
         claimed.extend(bound);
     }
-    discover_commandcode_session(&root, &cwd, created_ms, &rivals, &claimed)
+    let names: Vec<String> = rivals
+        .iter()
+        .filter_map(|(row, ..)| row.get("zmxName")?.as_str().map(str::to_string))
+        .collect();
+    let processes = crate::zmx::read_cached_zmx_session_process_identities(
+        &names,
+        &crate::resume_lookup::home_dir(),
+    )
+    .unwrap_or_default();
+    let peers: Vec<Peer> = rivals
+        .iter()
+        .filter_map(|(row, created_ms, bound)| {
+            let cli = row
+                .get("zmxName")
+                .and_then(Value::as_str)
+                .and_then(|name| processes.get(name))
+                .filter(|identity| identity.agent_id.as_deref() == Some("command-code"))
+                .and_then(|identity| identity.process_id)
+                .and_then(|pid| crate::session_chat_fleet_process::process_started_at(pid).ok());
+            let conversation_written_ms = bound.as_deref().and_then(|id| {
+                let supplied =
+                    crate::presentation::util::read_runtime_text(row, "agentSessionPath")
+                        .map(PathBuf::from);
+                modified_ms(&resolve_transcript_in(&root, id, supplied.as_deref())?)
+            });
+            match (cli, conversation_written_ms) {
+                (Some(cli_started_ms), _) => Some(Peer {
+                    cli_started_ms,
+                    conversation_written_ms,
+                }),
+                // Its process has not been seen yet: a session just created is about to start one.
+                (None, None) => Some(Peer {
+                    cli_started_ms: *created_ms,
+                    conversation_written_ms: None,
+                }),
+                // No Command Code runs in it now, so it begins nothing.
+                (None, Some(_)) => None,
+            }
+        })
+        .collect();
+    discover_commandcode_session(&root, &cwd, cli_started_ms, &peers, &claimed)
 }
 
-/// `rivals` are the other live Command Code sessions of the same folder: (created at, has a file).
 fn discover_commandcode_session(
     root: &Path,
     cwd: &Path,
-    since_ms: i64,
-    rivals: &[(i64, bool)],
+    cli_started_ms: i64,
+    peers: &[Peer],
     claimed: &[String],
 ) -> Option<(String, PathBuf)> {
     let cwd_text = cwd.to_str()?;
@@ -151,14 +272,12 @@ fn discover_commandcode_session(
         .and_then(|path| path.to_str().map(str::to_string));
     let mut keys = vec![cwd_text.to_string()];
     keys.extend(canonical.filter(|path| path != cwd_text));
-    // The session row is created a moment before the CLI starts its session.
-    let could_start = |created_ms: i64, started: i64| created_ms <= started + 2_000;
     let mut folders: Vec<String> = keys
         .iter()
         .map(|key| commandcode_project_key(key))
         .collect();
     folders.dedup();
-    folders
+    let mut candidates = folders
         .iter()
         .filter_map(|folder| fs::read_dir(root.join(folder)).ok())
         .flat_map(|entries| entries.flatten())
@@ -170,25 +289,23 @@ fn discover_commandcode_session(
                 // `<id>.checkpoints.jsonl` and other side files.
                 return None;
             }
+            let path = confined_conversation_file(root, &path)?;
             let header = read_header(&path)?;
             let same_folder = header
                 .cwd
                 .as_deref()
                 .is_some_and(|header_cwd| keys.iter().any(|key| key == header_cwd));
-            let started = header.started_ms;
-            let contested = rivals.iter().any(|&(rival_ms, rival_bound)| {
-                could_start(rival_ms, started)
-                    && (rival_ms > since_ms
-                        || (!rival_bound && rival_ms + COMMANDCODE_STARTUP_MS >= started))
-            });
             (header.id == stem
                 && is_safe_commandcode_session_id(&header.id)
                 && same_folder
-                && could_start(since_ms, started)
-                && !contested
+                && began_with_cli(cli_started_ms, header.started_ms)
+                && !peers
+                    .iter()
+                    .any(|peer| peer_could_have_begun(peer, header.started_ms))
                 && !claimed.contains(&header.id))
-            .then_some((started, header.id, path))
-        })
-        .min()
-        .map(|(_, id, path)| (id, path))
+            .then_some((header.id, path))
+        });
+    let found = candidates.next()?;
+    // Two conversations that both fit are not told apart here.
+    candidates.next().is_none().then_some(found)
 }
