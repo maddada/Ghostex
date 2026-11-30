@@ -33,6 +33,25 @@ pub(crate) struct CodexProfileRoots {
     pub(crate) held: Vec<String>,
     /// The workspace level is written out, without `extends = ":workspace"`.
     pub(crate) written_out: bool,
+    /// The folders the user's own Codex config makes writable on the workspace level
+    /// (`CodexWorkspaceExtras`), as the profile lists them.
+    pub(crate) user_roots: Vec<String>,
+    /// The user's own Codex config turns the network on for the workspace level.
+    pub(crate) network: bool,
+    /// The user's own Codex config keeps `/tmp` out of the workspace level.
+    pub(crate) excludes_slash_tmp: bool,
+    /// The user's own Codex config keeps `$TMPDIR` out of the workspace level.
+    pub(crate) excludes_tmpdir: bool,
+}
+
+/// What a Codex config's `[sandbox_workspace_write]` table adds to the workspace level, as
+/// `config/read` reports it (driver_codex_keep_default.rs reads it for Keep default chats).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodexWorkspaceExtras {
+    pub(crate) network_access: bool,
+    pub(crate) writable_roots: Vec<String>,
+    pub(crate) exclude_slash_tmp: bool,
+    pub(crate) exclude_tmpdir_env_var: bool,
 }
 
 impl CodexProfileRoots {
@@ -41,6 +60,7 @@ impl CodexProfileRoots {
         self.chat_root
             .iter()
             .chain(self.held.iter())
+            .chain(self.user_roots.iter())
             .map(String::as_str)
     }
 
@@ -77,9 +97,9 @@ pub(crate) fn codex_full_roots(
     .flatten()
     .collect();
     CodexProfileRoots {
-        held: held_folders(&writable, deny_paths),
+        held: codex_held_folders(&writable, deny_paths),
         chat_root,
-        written_out: false,
+        ..CodexProfileRoots::default()
     }
 }
 
@@ -90,12 +110,91 @@ pub(crate) fn codex_workspace_roots(
     deny_paths: &[String],
     linux: bool,
 ) -> CodexProfileRoots {
+    codex_workspace_roots_with(cwd, deny_paths, linux, &CodexWorkspaceExtras::default())
+}
+
+/// [`codex_workspace_roots`] with what the user's own Codex config adds to the workspace level.
+///
+/// CDXC:AgentSandbox 2026-11-30 DECISION:
+/// User (W58 Q247): "Match Codex exactly no need to be more secure than them", which the coordinator confirmed covers `[sandbox_workspace_write]`: a Keep default chat on the workspace level gets the network, the extra writable folders and the two temporary-folder exclusions Codex gives for that table. They sit in Ghostex's own workspace profile, so the deny list and the held folders stay on top: a writable folder of the user's is listed by its real path on Linux, the folders between it and a denied path are held in place like any other, and one that is a denied path or lies inside one is left out. A folder that does not exist is left out on Linux too (its real path cannot be read; Codex lists it). So is one that lies inside a place the chat can already write (its folder, `/tmp`, another extra root). That folder is writable either way; the one difference from Codex is `.git`, `.codex` and `.agents` right under a writable folder, which Codex keeps read-only unless they are listed and which stay read-only here. Also left out is one whose path follows a link kept in such a place: the chat's own commands could point that link at another folder, and Codex itself refuses to run a command with such a root ("crosses writable symlink", measured on codex-cli 0.172.0).
+pub(crate) fn codex_workspace_roots_with(
+    cwd: Option<&str>,
+    deny_paths: &[String],
+    linux: bool,
+    extras: &CodexWorkspaceExtras,
+) -> CodexProfileRoots {
+    let denied = denied_places(deny_paths);
+    let chat = cwd
+        .map(str::trim)
+        .filter(|cwd| !cwd.is_empty())
+        .and_then(|cwd| real(Path::new(cwd)));
+    // Where each extra root is now. On Linux the places the chat can write decide which of them
+    // are listed: its folder, `/tmp` unless that is kept out, and the extra roots themselves.
+    let places: Vec<(PathBuf, Option<PathBuf>)> = extras
+        .writable_roots
+        .iter()
+        .map(|root| PathBuf::from(root.trim()))
+        .filter(|root| root.is_absolute())
+        .map(|root| {
+            let place = real(&root);
+            (root, place)
+        })
+        .collect();
+    let mut chat_writes: Vec<PathBuf> = chat.iter().cloned().collect();
+    if !extras.exclude_slash_tmp {
+        chat_writes.extend(real(Path::new("/tmp")));
+    }
+    let mut user_roots: Vec<PathBuf> = Vec::new();
+    for (index, (root, place)) in places.iter().enumerate() {
+        let shown = match (place, linux) {
+            (Some(place), true) => place.clone(),
+            (None, true) => continue,
+            (_, false) => root.clone(),
+        };
+        let compared = place.clone().unwrap_or_else(|| root.clone());
+        if denied.iter().any(|path| compared.starts_with(path)) || user_roots.contains(&shown) {
+            continue;
+        }
+        if linux {
+            // A root inside a place the chat can write is writable already, and one named
+            // through a link kept in such a place is the chat's to point at another folder.
+            let others = places
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .filter_map(|(_, (_, place))| place.as_ref())
+                .filter(|other| **other != compared);
+            let writes: Vec<&PathBuf> = chat_writes.iter().chain(others).collect();
+            let inside = writes.iter().any(|folder| compared.starts_with(folder));
+            if inside || crosses_writable_link(root, &writes) {
+                continue;
+            }
+        }
+        user_roots.push(shown);
+    }
+    let with_extras = |roots: CodexProfileRoots| CodexProfileRoots {
+        user_roots: user_roots
+            .iter()
+            .map(|root| root.to_string_lossy().into_owned())
+            .filter(|root| roots.chat_root.as_ref() != Some(root))
+            .collect(),
+        network: extras.network_access,
+        excludes_slash_tmp: extras.exclude_slash_tmp,
+        // On Linux the only `TMPDIR` a command of these chats can have is `/tmp`
+        // (`CODEX_TMPDIR_FLAG`), so keeping `/tmp` out keeps `":tmpdir"` out with it.
+        excludes_tmpdir: extras.exclude_tmpdir_env_var || (linux && extras.exclude_slash_tmp),
+        ..roots
+    };
     if !linux {
-        return CodexProfileRoots::default();
+        return with_extras(CodexProfileRoots::default());
     }
     // The one temporary folder of these chats: Codex runs them with no `TMPDIR` of its own
-    // (`CODEX_TMPDIR_FLAG`, and `spawn_and_init_codex` for a Native chat).
-    let temporary: Vec<PathBuf> = real(Path::new("/tmp")).into_iter().collect();
+    // (`CODEX_TMPDIR_FLAG`, and `spawn_and_init_codex` for a Native chat). The user's config can
+    // keep it out of the workspace level.
+    let temporary: Vec<PathBuf> = real(Path::new("/tmp"))
+        .into_iter()
+        .filter(|_| !extras.exclude_slash_tmp)
+        .collect();
     let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
     let chat = cwd.and_then(|cwd| real(Path::new(cwd)));
     let covered = chat
@@ -116,11 +215,17 @@ pub(crate) fn codex_workspace_roots(
     let mut writable = temporary;
     // Either way the chat's folder is writable: through `:workspace`, its own entry, or `/tmp`.
     writable.extend(chat);
-    CodexProfileRoots {
-        held: held_folders(&writable, deny_paths),
+    writable.extend(user_roots.iter().cloned());
+    let held = codex_held_folders(&writable, deny_paths)
+        .into_iter()
+        .filter(|folder| !user_roots.iter().any(|root| root == Path::new(folder)))
+        .collect();
+    with_extras(CodexProfileRoots {
+        held,
         chat_root,
         written_out: !as_named,
-    }
+        ..CodexProfileRoots::default()
+    })
 }
 
 /// The roots of a gbot API chat's workspace profile, whose only writable folder is the chat's: that
@@ -138,9 +243,9 @@ pub(crate) fn codex_api_workspace_roots(
         .filter(|cwd| !cwd.is_empty())
         .and_then(|cwd| real(Path::new(cwd)));
     CodexProfileRoots {
-        held: held_folders(chat.as_slice(), deny_paths),
+        held: codex_held_folders(chat.as_slice(), deny_paths),
         chat_root: chat.map(|chat| chat.to_string_lossy().into_owned()),
-        written_out: false,
+        ..CodexProfileRoots::default()
     }
 }
 
@@ -192,27 +297,36 @@ pub(crate) fn codex_workspace_profile(
     let denies = deny_paths
         .iter()
         .map(|path| format!("{}=\"deny\"", super::codex_toml_string(path)));
+    let network = if roots.network { "true" } else { "false" };
     if roots.written_out {
-        let mut entries = vec![
-            "\"/\"=\"read\"".to_string(),
-            "\"/tmp\"=\"write\"".to_string(),
-        ];
+        let mut entries = vec!["\"/\"=\"read\"".to_string()];
+        if !roots.excludes_slash_tmp {
+            entries.push("\"/tmp\"=\"write\"".to_string());
+        }
         entries.extend(roots.write_entries());
         entries.extend(denies);
         return format!(
-            "{{filesystem={{{}}}, network={{enabled=false}}}}",
+            "{{filesystem={{{}}}, network={{enabled={network}}}}}",
             entries.join(", ")
         );
     }
     let mut entries = roots.write_entries();
+    // `:workspace` has both temporary folders in; "read" takes one out again (measured,
+    // codex-cli 0.172.0: the thread then reports its exclude flag true).
+    if roots.excludes_slash_tmp {
+        entries.push("\":slash_tmp\"=\"read\"".to_string());
+    }
+    if roots.excludes_tmpdir {
+        entries.push("\":tmpdir\"=\"read\"".to_string());
+    }
     entries.extend(denies);
     format!(
         "{{extends=\":workspace\", filesystem={{{}}}{}}}",
         entries.join(", "),
-        if network_key {
-            ", network={enabled=false}"
+        if network_key || roots.network {
+            format!(", network={{enabled={network}}}")
         } else {
-            ""
+            String::new()
         }
     )
 }
@@ -220,16 +334,8 @@ pub(crate) fn codex_workspace_profile(
 /// The folders above each of `deny_paths` that lie inside one of the `writable` folders (real
 /// paths), by their real paths: the ones a command could otherwise rename. `deny_paths` are the
 /// ones a profile gets (`codex_deny_paths`), so each one exists.
-fn held_folders(writable: &[PathBuf], deny_paths: &[String]) -> Vec<String> {
-    let home = crate::accounts::launch::home().ok();
-    let denied: Vec<PathBuf> = deny_paths
-        .iter()
-        .filter_map(|path| match path.strip_prefix("~/") {
-            Some(rest) => home.as_ref().map(|home| home.join(rest)),
-            None => Some(PathBuf::from(path)).filter(|path| path.is_absolute()),
-        })
-        .filter_map(|path| real(&path))
-        .collect();
+pub(crate) fn codex_held_folders(writable: &[PathBuf], deny_paths: &[String]) -> Vec<String> {
+    let denied = denied_places(deny_paths);
     let mut held: Vec<PathBuf> = Vec::new();
     for above in denied.iter().filter_map(|path| path.parent()) {
         for root in writable {
@@ -283,4 +389,50 @@ pub(crate) fn codex_profile_table(body: &str) -> Option<serde_json::Value> {
         .ok()?;
     let table = document.get("profile")?.as_value()?;
     table.is_inline_table().then(|| json(table)).flatten()
+}
+
+/// Where each of `deny_paths` is now, by its real path. One that does not resolve is left out.
+fn denied_places(deny_paths: &[String]) -> Vec<PathBuf> {
+    let home = crate::accounts::launch::home().ok();
+    deny_paths
+        .iter()
+        .filter_map(|path| match path.strip_prefix("~/") {
+            Some(rest) => home.as_ref().map(|home| home.join(rest)),
+            None => Some(PathBuf::from(path)).filter(|path| path.is_absolute()),
+        })
+        .filter_map(|path| real(&path))
+        .collect()
+}
+
+/// Whether resolving `path` follows a link that is kept in one of the `writable` folders (real
+/// paths), where a command of the chat can point it somewhere else.
+fn crosses_writable_link(path: &Path, writable: &[&PathBuf]) -> bool {
+    // `at` is always a real path: a plain part is added to one, a link is resolved.
+    let mut at = PathBuf::from("/");
+    for part in path.components() {
+        match part {
+            std::path::Component::Normal(name) => {
+                let next = at.join(name);
+                let is_link = next
+                    .symlink_metadata()
+                    .is_ok_and(|entry| entry.file_type().is_symlink());
+                if !is_link {
+                    at = next;
+                    continue;
+                }
+                if writable.iter().any(|folder| at.starts_with(folder)) {
+                    return true;
+                }
+                match real(&next) {
+                    Some(target) => at = target,
+                    None => return true,
+                }
+            }
+            std::path::Component::ParentDir => {
+                at.pop();
+            }
+            _ => {}
+        }
+    }
+    false
 }

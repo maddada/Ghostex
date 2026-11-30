@@ -4512,18 +4512,29 @@ does the chat. On a managed computer the organization's allowed sandbox modes ap
 they do in Codex: a mode they do not allow becomes read-only.
 In No project and gbot chats, where Ghostex also hides your secret folders, the chat
 starts on the matching one of Ghostex's own profiles (read-only, workspace or full), or
-on your own profile with those folders hidden. In these chats a `.codex/config.toml`
-inside the folder can only tighten the sandbox setting, never widen it. One that names a
-profile of its own makes the chat read-only, and so does one that holds permission
-profiles while the chat runs on a profile of yours. To widen such a chat, change your own
-`~/.codex/config.toml` or pick a level on the Mode button. This is about the sandbox
+on your own profile with those folders hidden. A `.codex/config.toml` inside the chat's
+folder counts here as it does in Codex, once Codex trusts the folder: it can tighten the
+sandbox and it can widen it. One that sets `sandbox_mode = "danger-full-access"` gives a
+gbot chat a writable home folder and the network, and one that names or adds to a
+permission profile is followed too. Codex trusts a folder by itself the first time a chat
+may write there, so treat a config file in a gbot's folder like your own. With
+`sandbox_mode = "workspace-write"` (or nothing set in a trusted folder), your
+`[sandbox_workspace_write]` settings count too: its network access, extra writable
+folders and temporary-folder exclusions (an extra folder is left out when it is one of
+the secret folders, does not exist, or is named through a link the chat could change). A gbot API chat keeps its own two profiles
+(read-only, or its folder and the network) whatever the file says. Ghostex's list of
+secret folders applies on every one of these levels: a config file cannot take a folder
+off it. This is about the sandbox
 setting only: MCP servers a project's config defines still start as Codex starts them,
 outside the sandbox, once Codex trusts the project.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
 reviewer denies a command, a Native Codex chat shows a card that says so, with the
 server's error, the hook's reason or the reviewer's words under Details.
 When Codex cannot report its sandbox settings for one of these chats, the chat starts
-read-only and a card says so; the Mode button changes it.
+read-only and a card says so; the Mode button changes it. The same happens when a
+permission profile of your own has a writable folder that Ghostex cannot keep in place
+(one named through a link, or not there yet), or when the chat's folder is reached
+through a link kept where that profile lets commands write.
 Native Claude Code sessions honor Claude Code's own "Enabled by default" Claude in Chrome setting (`claudeInChromeDefaultEnabled: true` in that account's `.claude.json`) by launching and resuming with `--chrome` when your installed `claude` CLI accepts it. The Mode menu's Claude in Chrome switch changes it for one chat.
 Muse Code (Meta's coding agent, the `muse` command) runs Native too: its chat shows replies,
 reasoning and tool calls as they arrive, its approvals and questions open as cards in the chat,
