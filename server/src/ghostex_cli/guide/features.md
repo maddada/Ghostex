@@ -4479,6 +4479,9 @@ structured host inside `zmx` that is faster, more stable, and survives Ghostex r
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
 instant switching between Chat and Terminal; fully supported). Existing installs and
 Terminal-first new installs keep their existing mode (existing installs see the one-time Native mode prompt).
+An agent set to Native needs no session resume hook, so its row and expanded panel
+show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
+status` lists its hook as not needed; switching it back to Terminal-based brings them back.
 Rewind to here works in Native Claude Code and Codex chats too: the agent goes back to
 before that message, the message returns to the chat box for editing, and files stay as
 they are. Native Antigravity chats do not offer it, because Antigravity has no way to go back.

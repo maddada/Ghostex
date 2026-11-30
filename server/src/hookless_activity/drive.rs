@@ -114,6 +114,10 @@ pub(super) fn agent_hook_installed(
     let mut params = Map::new();
     params.insert("agentIds".to_string(), json!([agent_id]));
     params.insert("autoUpgradeInstalled".to_string(), json!(false));
+    params.insert(
+        crate::agent_hooks::native_mode::IGNORE_SESSION_MODE_PARAM.to_string(),
+        json!(true),
+    );
     let installed = crate::agent_hooks::read_agent_hook_status(paths, &params)
         .ok()
         .and_then(|status| {
