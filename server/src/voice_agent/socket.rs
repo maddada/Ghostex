@@ -542,6 +542,8 @@ async fn start_conversation(
             &call_language.turn_words,
         ));
     }
+    // What the user chose to hear read out (`read_out.rs`); nothing while every setting is default.
+    instructions.push_str(&super::read_out::ReadOut::read(&state.paths).instructions());
     let mut update = provider.session_update(
         &voice,
         &instructions,

@@ -5,7 +5,7 @@
 //! whole import.
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
-//! A team file carries no agent or approval level, so an imported GBot gets what a new GBot gets: the agent picked for the import (your first Claude Code or Codex by default) and that agent's default approval level (session.rs `default_approval`: Codex GBots start at Full access, the others at Ask). Every imported routine arrives paused and only runs once you resume it.
+//! A team file carries no agent or approval level, so an imported GBot gets what a new GBot gets: the agent picked for the import (your first Claude Code or Codex by default, else the first agent turned on) and that agent's default approval level (session.rs `default_approval`: Codex GBots start at Full access, the others at Ask). Every imported routine arrives paused and only runs once you resume it.
 //! CDXC:GBots 2026-11-09 WHY:
 //! Importing is yours alone (your computer, phone or terminal, which ask for your approval first, like adding one GBot): a team file is text from outside, and the GBots it adds may be answered for and directed by Chief of Staff, so Chief of Staff and other agents may read a file's preview but not import it. Undo is refused once an imported GBot was changed since, so it never throws a later change away; remove that GBot first, or the others one by one.
 
@@ -171,13 +171,12 @@ pub(crate) fn plan(
             crate::gbots::session::check_agent(&rows, agent_id)?;
             Some(agent_id.to_string())
         }
-        _ => crate::coordinators::default_coordinator_launcher(&rows),
+        _ => crate::gbots::session::default_bot_agent(&rows),
     };
     if agent_id.is_none() {
-        read.problems.push(format!(
-            "No agent a GBot can run on is set up here. Set up {} first.",
-            crate::coordinators::coordinator_agent_families_text()
-        ));
+        read.problems.push(
+            "No agent is turned on here. Turn one on in Settings > Agents first.".to_string(),
+        );
     }
     let approval = agent_id
         .as_deref()

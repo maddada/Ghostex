@@ -87,6 +87,10 @@ pub(crate) async fn handle_read_voice_agent_http(
         "speedOptions": keys::SPEEDS,
         "memory": memory::client_view(paths),
         "memorySummaryPending": memory::summary_pending(paths),
+        // What the agent reads out (`read_out.rs`), and the levels each kind offers; a client that
+        // finds neither talks to a gxserver without these settings.
+        "readOut": super::read_out::ReadOut::read(paths).to_client(),
+        "readOutOptions": super::read_out::client_options(),
     });
     // The call's language and the turn words per language (`call_language.rs`): `language`,
     // `languages`, `turnWords` and `turnWordDefaults`. A client that finds none of them talks to a

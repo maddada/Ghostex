@@ -759,6 +759,13 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // language); no saved turn words: each language's built-in ones (server/src/voice_agent/call_language.rs).
     ("voiceAgentLanguage", J::Str("en")),
     ("voiceAgentTurnWords", J::Obj(&[])),
+    // Today's read-out: questions and options whole, the rest summarized (server/src/voice_agent/read_out.rs).
+    ("voiceAgentReadQuestions", J::Str("whole")),
+    ("voiceAgentReadDiffs", J::Str("summarize")),
+    ("voiceAgentReadCommands", J::Str("summarize")),
+    ("voiceAgentReadCode", J::Str("summarize")),
+    ("voiceAgentReadPaths", J::Str("summarize")),
+    ("voiceAgentReadLongAnswers", J::Str("summarize")),
     // CDXC:VoiceMode 2026-11-05 DECISION: User (Q1261): the Dictate hotkey is Auto, a tap toggles and a hold of 300 ms or more records until release. These three are this app's own Dictate settings (the engine, model and clean-up are gxserver's, per computer); an empty microphone is the system default input.
     ("dictateHotkeyMode", J::Str("auto")),
     ("dictateMicrophone", J::Str("")),

@@ -324,10 +324,14 @@ pub(crate) fn open_workspace_window(
         view.update(cx, |_, cx| {
             record_opened_workspace_window_frame(slot, window, cx);
             super::owned_windows::follow_owner_window_frame(window, cx);
+            #[cfg(target_os = "windows")]
+            crate::app_icon_badge::watch_window(window);
             cx.observe_window_bounds(window, |app, window, cx| {
                 app.main_window_bounds = window.bounds();
                 app.main_window_display_id = window.display(cx).map(|display| display.id());
                 super::owned_windows::follow_owner_window_frame(window, cx);
+                #[cfg(target_os = "windows")]
+                crate::app_icon_badge::refresh_for_display_scale();
                 /*
                 macOS delivers bounds observer callbacks for window events
                 that do not actually change the frame (e.g. key/order

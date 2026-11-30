@@ -251,6 +251,10 @@ pub(crate) fn brief_section(paths: &GxserverPaths, bot_id: &str) -> String {
     }
     if computer.computer_use {
         out.push_str("## Using the computer's screen and apps\n\nThe user lets you use the screen and apps of the computer you work on when the work needs it: use SpaceO (`ghostex spaceo guide`: your own virtual display, so you never take over the user's screen; one SpaceO session per chat, destroyed when you're done) or Cua Driver (read the `cua-driver` skill; it works in the background). Prefer a command, file or API when there is one, and never sign in, buy, send or delete anything there unless the user asked for exactly that.\n\n");
+    } else {
+        // Only Claude Code's and Codex's launches lose the screen tools (agents/gbot_computer_use.rs),
+        // so a GBot on another agent is told (CDXC:GBots 2026-11-30 in gbots/session.rs).
+        out.push_str("## The computer's screen and apps\n\nThe user has not let you use the screen and apps of the computer you work on: don't use SpaceO, Cua Driver or any other tool that drives the screen, even when you have one. Ask the user to turn on Computer use in your GBot Settings if the work needs it.\n\n");
     }
     out
 }

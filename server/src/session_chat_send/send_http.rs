@@ -564,6 +564,14 @@ pub(super) async fn send_session_chat_message_attempt(
             );
             let reason = (error.code == crate::session_chat_send::SESSION_CHAT_PROMPT_WAITING_CODE)
                 .then_some("waitingForAnswer");
+            if let Some(front) = crate::session_chat_send::refused_not_in_front(&error) {
+                crate::gbots::note_refused_send(
+                    &target.project_id,
+                    &target.session_id,
+                    &text,
+                    front,
+                );
+            }
             crate::session_chat_send_wake::queue_startup_send_with_reason(
                 state,
                 endpoint_path,

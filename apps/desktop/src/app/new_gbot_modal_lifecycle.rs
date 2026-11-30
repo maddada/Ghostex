@@ -5,9 +5,8 @@ use crate::app::window::*;
 use crate::*;
 
 impl GhostexGpuiApp {
-    /// Opens the New GBot dialog.
-    /// Opens the New GBot dialog, with the presets it can start from (read first; none when
-    /// gxserver can't say).
+    /// Opens the New GBot dialog, with the presets it can start from and the agents it can run on
+    /// (read first; none when gxserver can't say).
     pub(crate) fn open_gpui_new_gbot_modal(&mut self, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
             let presets = crate::app::gx_store::gx_rpc(
@@ -19,7 +18,17 @@ impl GhostexGpuiApp {
             .ok()
             .and_then(|answer| answer["presets"].as_array().cloned())
             .unwrap_or_default();
-            let _ = this.update(cx, |app, cx| app.open_gpui_new_gbot_window(presets, cx));
+            // The agents it may run on; without them the picker offers Claude Code and Codex.
+            let status = crate::app::gx_store::gx_rpc(
+                None,
+                "/api/chief",
+                serde_json::json!({ "op": "status" }),
+            )
+            .await
+            .ok();
+            let _ = this.update(cx, |app, cx| {
+                app.open_gpui_new_gbot_window(presets, status, cx)
+            });
         })
         .detach();
     }
@@ -27,24 +36,32 @@ impl GhostexGpuiApp {
     fn open_gpui_new_gbot_window(
         &mut self,
         presets: Vec<serde_json::Value>,
+        status: Option<serde_json::Value>,
         cx: &mut gpui::Context<Self>,
     ) {
         let config = NewGbotModalConfig {
             palette: self.gpui_native_dialog_palette(),
             presets,
+            agents: gbot_agent_choices(status.as_ref(), ""),
+            default_agent: status
+                .as_ref()
+                .and_then(|status| status["defaultAgentId"].as_str())
+                .map(str::to_string),
         };
-        let host = self.native_app_modal_host(cx, move |app, command, cx| {
-            if let NewGbotModalCommand::Create {
+        // The dialog stays open while gxserver creates the GBot and closes only when it did, so
+        // a refusal shows in the dialog with what was typed still there.
+        let host = self.native_app_modal_host(cx, move |app, command, cx| match command {
+            NewGbotModalCommand::Create {
                 name,
                 title,
                 instructions,
                 agent,
                 preset,
-            } = command
-            {
-                app.gx_store_create_gbot(name, title, instructions, agent, preset, cx);
+                reply,
+            } => app.gx_store_create_gbot(name, title, instructions, agent, preset, reply, cx),
+            NewGbotModalCommand::Cancel => {
+                app.release_native_app_modal_window(GpuiAppModalKind::NewGbot, cx)
             }
-            app.release_native_app_modal_window(GpuiAppModalKind::NewGbot, cx);
         });
         self.open_native_app_modal(
             GpuiAppModalKind::NewGbot,
