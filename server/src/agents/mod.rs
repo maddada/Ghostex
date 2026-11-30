@@ -6,6 +6,7 @@ mod claude_launch_ultracode;
 pub(crate) mod cli_missing;
 mod codex_daemon;
 pub(crate) mod codex_lean;
+mod codex_profile_roots;
 mod draft_run_location;
 mod draft_switch;
 pub mod drafts;
@@ -14,6 +15,7 @@ pub mod fork;
 pub(crate) mod fork_claude_at;
 pub(crate) mod fork_copilot;
 pub(crate) mod fork_empryo;
+pub(crate) mod fork_handover;
 mod gbot_computer_use;
 mod ghostex_note;
 pub(crate) mod gone_activity;
@@ -53,6 +55,7 @@ pub(crate) use codex_lean::{
     is_lean_worker, lean_codex_disabled_features_if_enabled, lean_codex_flags,
     with_lean_codex_worker,
 };
+pub(crate) use codex_profile_roots::*;
 pub(crate) use draft_run_location::*;
 pub(crate) use draft_switch::*;
 pub(crate) use drafts::*;

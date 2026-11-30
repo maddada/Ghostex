@@ -206,25 +206,63 @@ impl NativeChatView {
             ));
         }
         if !collapsed && !panel && !approval && notice["detail"].is_string() {
+            let detail_text = text(notice, "detail");
             body.push(
                 div()
                     .line_height(px(19.6 * p.scale))
-                    .child(text(notice, "detail"))
+                    .child(super::approval_text::render_inline(
+                        &notice["detailDisplay"],
+                        &detail_text,
+                        p,
+                    ))
                     .into_any_element(),
             );
         }
-        // The command a collapsed approval card is asking to run (`collapsedDetail` in the chat core).
-        if collapsed && notice["collapsedDetail"].is_string() {
-            body.push(
+        // The command a collapsed approval card is asking to run (`collapsedDetail` in the chat core),
+        // drawn open on a card that never folds (`collapsedDetailAlways`: a Hermes approval answers
+        // with buttons, not choices).
+        if (collapsed || notice["collapsedDetailAlways"] == true)
+            && notice["collapsedDetail"].is_string()
+        {
+            let detail_text = text(notice, "collapsedDetail");
+            let detail_display = &notice["collapsedDetailDisplay"];
+            let detail_key = format!("notice-collapsed-detail:{key}");
+            let detail_open = self.expanded.contains(&detail_key);
+            let mut column = div().flex().flex_col().gap(px(4.0 * p.scale)).child(
                 div()
                     .id("notice-collapsed-detail")
                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                     .text_size(px(12.0 * p.scale))
                     .line_height(px(17.0 * p.scale))
                     .text_color(p.card_muted)
-                    .child(text(notice, "collapsedDetail"))
-                    .into_any_element(),
+                    .child(super::approval_text::render_spans(
+                        detail_display,
+                        &detail_text,
+                        detail_open,
+                        p,
+                    )),
             );
+            if super::approval_text::has_short(detail_display) {
+                let toggle_key = detail_key.clone();
+                column = column.child(
+                    super::approval_text::expand_toggle(
+                        "notice-collapsed-detail-toggle",
+                        detail_open,
+                        super::approval_text::omitted_chars(detail_display),
+                        "Show full command",
+                        "Show less",
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if !this.expanded.remove(&toggle_key) {
+                            this.expanded.insert(toggle_key.clone());
+                        }
+                        cx.notify();
+                    })),
+                );
+            }
+            body.push(column.into_any_element());
         }
         // The terminal's own words (`details`) and what a failed start printed (`errorLines`), behind Details.
         if !collapsed {
@@ -723,15 +761,24 @@ impl NativeChatView {
         } else {
             Vec::new()
         };
-        Some(self.tone_card(
+        // The spans belong to the title that is drawn: a panel's own title is not the notice's.
+        let panel_title = Some(text(&notice["dialog"]["presentation"], "title"))
+            .filter(|title| panel && !title.is_empty());
+        let title_display = if approval {
+            Some(&notice["approval"]["titleDisplay"])
+        } else if panel_title.is_none() {
+            Some(&notice["titleDisplay"])
+        } else {
+            None
+        };
+        let detail_display = approval.then_some(&notice["approval"]["sourceDisplay"]);
+        Some(self.tone_card_with_displays(
             ToneCardParts {
                 look: tone_look(&text(notice, "tone"), p),
                 title: if approval {
                     text(&notice["approval"], "title")
                 } else {
-                    Some(text(&notice["dialog"]["presentation"], "title"))
-                        .filter(|title| panel && !title.is_empty())
-                        .unwrap_or_else(|| text(notice, "title"))
+                    panel_title.unwrap_or_else(|| text(notice, "title"))
                 },
                 detail: text(&notice["approval"], "source"),
                 trailing,
@@ -750,6 +797,8 @@ impl NativeChatView {
                 // buttons and Dismiss.
                 footer_end: actions.into_iter().chain(footer_end).collect(),
             },
+            title_display,
+            detail_display,
             Some(ToneBodyMotion {
                 key: &body_key,
                 frame: motion,

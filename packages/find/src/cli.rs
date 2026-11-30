@@ -6,6 +6,7 @@ use std::io::{IsTerminal, Write};
 use crate::actions;
 use crate::agent::Agent;
 use crate::index::SearchIndex;
+use crate::scan::SessionScope;
 use crate::tui::{ActionKind, Tui};
 
 pub const HELP: &str = concat!(
@@ -17,13 +18,14 @@ pub const HELP: &str = concat!(
     "         empryo (each repo's .empryo/sessions, found through Empryo's threads.db),\n",
     "         antigravity (~/.gemini/antigravity-cli), hermes (~/.hermes),\n",
     "         copilot (~/.copilot/session-state), droid (~/.factory/sessions),\n",
-    "         omp (~/.omp/agent/sessions), zcode (~/.zcode/cli/db/db.sqlite)\n",
+    "         omp (~/.omp/agent/sessions), zcode (~/.zcode/cli/db/db.sqlite),\n",
+    "         muse (Ghostex's copy of each Muse Code chat run in Ghostex)\n",
     "\n",
     "Usage:\n",
     "  zehn            find a prompt, then RESUME that session in its agent\n",
     "  zehn --print    just print the selected prompt text (no resume)\n",
     "  zehn --project  print agent<TAB>project<TAB>text (implies --print)\n",
-    "  zehn --agent claude   show only one agent (claude/codex/pi/opencode/cursor/grok/empryo/antigravity/hermes/copilot/droid/omp/zcode)\n",
+    "  zehn --agent claude   show only one agent (claude/codex/pi/opencode/cursor/grok/empryo/antigravity/hermes/copilot/droid/omp/zcode/muse)\n",
     "  zehn --claude         shorthand for --agent claude\n",
     "  zehn --accept-all     add permission-bypass flags for supported agents\n",
     "  zehn --list     dump all records\n",
@@ -41,6 +43,7 @@ pub const HELP: &str = concat!(
     "         droid --resume <id>\n",
     "         omp --session <id>\n",
     "         zcode --resume <id>\n",
+    "         muse resume <id>\n",
     "(run from the session's project directory)\n",
     "\n",
     "Keys: type to filter · ↑/↓ or ^p/^n move · Enter resume\n",
@@ -52,7 +55,7 @@ pub const HELP: &str = concat!(
     "Favorites are stored in $XDG_CONFIG_HOME/zehn/favorites (or ~/.config/zehn).\n",
 );
 
-const USAGE_LINE: &str = "usage: zehn [--agent claude|codex|pi|opencode|cursor|grok|empryo|antigravity|hermes|copilot|droid|omp|zcode] [--accept-all|--no-accept-all] [--print|--project|--list]";
+const USAGE_LINE: &str = "usage: zehn [--agent claude|codex|pi|opencode|cursor|grok|empryo|antigravity|hermes|copilot|droid|omp|zcode|muse] [--accept-all|--no-accept-all] [--print|--project|--list]";
 
 #[derive(Default)]
 struct Options {
@@ -69,6 +72,12 @@ fn parse_agent_flag(arg: &str) -> Option<Agent> {
 
 /// Run the picker. Returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
+    run_scoped(args, SessionScope::all())
+}
+
+/// [`run`] reading only the conversations `scope` allows: the chats Ghostex started while Read
+/// chats from outside Ghostex is off (scan/scope.rs).
+pub fn run_scoped(args: &[String], scope: SessionScope) -> i32 {
     let mut options = Options::default();
     let mut i = 0usize;
     while i < args.len() {
@@ -130,7 +139,7 @@ pub fn run(args: &[String]) -> i32 {
         let _ = std::io::stdout().flush();
     }
 
-    let Some(mut index) = SearchIndex::build_from_env() else {
+    let Some(mut index) = SearchIndex::build_from_env_scoped(scope) else {
         eprintln!("zehn: HOME not set");
         return 1;
     };

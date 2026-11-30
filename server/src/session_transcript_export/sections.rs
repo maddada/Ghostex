@@ -110,6 +110,9 @@ pub struct SessionTranscriptExportSelection {
     /// Number of leading turns already transferred in an earlier handover (used for delta
     /// handovers into an existing session).
     pub skip_turns: usize,
+    /// When set, cut the transcript right after the chat message with this id (used by
+    /// "Fork from here" for agents without a native per-message fork).
+    pub up_to_message_id: Option<String>,
 }
 
 impl Default for SessionTranscriptExportSelection {
@@ -120,6 +123,7 @@ impl Default for SessionTranscriptExportSelection {
             last_turns: None,
             final_answer_only: false,
             skip_turns: 0,
+            up_to_message_id: None,
         }
     }
 }
@@ -142,6 +146,7 @@ impl SessionTranscriptExportSelection {
             last_turns: None,
             final_answer_only: true,
             skip_turns: 0,
+            up_to_message_id: None,
         }
     }
 
@@ -175,6 +180,7 @@ impl SessionTranscriptExportSelection {
             last_turns: None,
             final_answer_only: false,
             skip_turns: 0,
+            up_to_message_id: None,
         }
     }
 
@@ -193,6 +199,12 @@ impl SessionTranscriptExportSelection {
     /// Skip the first `skip_turns` turns (already handed off in an earlier delta handover).
     pub fn with_skip_turns(mut self, skip_turns: usize) -> Self {
         self.skip_turns = skip_turns;
+        self
+    }
+
+    /// Cut the transcript right after the chat message with `message_id`.
+    pub fn with_up_to_message_id(mut self, message_id: Option<String>) -> Self {
+        self.up_to_message_id = message_id.filter(|id| !id.trim().is_empty());
         self
     }
 }

@@ -90,13 +90,6 @@ impl FoldKeys {
         changed
     }
 
-    pub(crate) fn clear(&mut self) {
-        if !self.keys.is_empty() {
-            self.keys.clear();
-            self.revision += 1;
-        }
-    }
-
     pub(crate) fn retain(&mut self, keep: impl FnMut(&String) -> bool) {
         let before = self.keys.len();
         self.keys.retain(keep);
@@ -186,6 +179,7 @@ pub(crate) struct NativeChatView {
     pub(crate) subagent_items: Arc<Vec<TranscriptItem>>,
     pub(crate) error: Option<String>,
     pub(crate) input: Option<Entity<TextareaState>>,
+    input_enter_sends: bool,
     input_subscription: Option<Subscription>,
     input_observer: Option<Subscription>,
     pub(super) suggestions: super::suggestions::SuggestionWindowState,
@@ -330,6 +324,13 @@ pub(crate) struct NativeChatView {
     pub(super) paste_tiles: super::clipboard::PasteTiles,
     /// Pictures and files whose upload failed twice, still in the chat box (composer_attach.rs).
     pub(super) failed_uploads: Vec<super::composer_attach::FailedUpload>,
+    /// The last long paste saved as a file, for its toast's Keep inline (long_paste.rs).
+    pub(super) long_paste: Option<ghostex_gx_chat_core::composer::long_paste::LongPaste>,
+    /// Long pastes whose text looks like a key, by upload id, with their saved path once it is in
+    /// the chat box: a Send of them warns as typed keys do (secret_send_warning.rs).
+    pub(super) secret_pastes: Vec<(u64, Option<String>)>,
+    /// Undo/redo entries for failed-upload tiles dropped with their `x` button (composer_attach.rs).
+    pub(super) failed_upload_undo: super::composer_attach::FailedUploadUndo,
     /// A send from the chat box waiting for a paste or drop to land (`composer_attach.rs`): its mode.
     pub(super) held_send: Option<String>,
     /// The timer that looks at a held send again while a clipboard read is pending.
@@ -373,7 +374,7 @@ pub(crate) struct NativeChatView {
     /// The height rows replaced since the list's last layout took out below the reader, which the
     /// list itself does not count until it lays them out (scroll_bottom.rs `SplicedHeight`).
     pub(super) spliced_height: super::scroll_bottom::SplicedHeight,
-    input_needs_sync: bool,
+    pub(super) input_needs_sync: bool,
     pub(super) input_placeholder: String,
     input_undoable: bool,
     pub(super) input_caret: Option<usize>,
@@ -382,6 +383,8 @@ pub(crate) struct NativeChatView {
     pub(super) composer_reference_draft: Option<String>,
     pub(super) composer_reference_click: u64,
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
+    /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
+    pub(super) quote_drag: Option<super::quote_pill_drag::QuoteDrag>,
     /// Path of the image pill under the pointer.
     pub(super) composer_image_hover: Option<String>,
     /// Image the caret last sat against, so a caret move repaints the thumbnails only when it matters.
@@ -504,6 +507,7 @@ pub(crate) struct NativeChatView {
     pub(super) minimized_page_hover: (Option<u64>, Option<u64>),
     /// Open or closed as this pane last asked the shared runtime, held until its snapshot agrees.
     pub(super) search_pending_open: Option<bool>,
+    pub(super) search_pending_query: Option<String>,
     /// The chat zoom this view's transcript rows were last measured at (zoom.rs).
     pub(super) drawn_zoom_percent: Option<f32>,
     pub(crate) draft: String,
@@ -529,13 +533,12 @@ pub(crate) struct NativeChatView {
     pub(super) draft_project_picker: Option<super::draft_project_picker::DraftProjectPicker>,
     pub(super) draft_project_chip_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) draft_machine_chip_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-    /// The new chat bar's where, detail and agent parts, which their menus open from (`worktree_tray.rs`).
+    /// The new chat bar's where and detail parts, which their menus open from (`worktree_tray.rs`).
     pub(super) worktree_tray_where_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) worktree_tray_detail_bounds:
         std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The repos part, in a project that spans several repos.
     pub(super) worktree_tray_repos_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-    pub(super) worktree_tray_agent_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(crate) draft_revision: u64,
     pub(crate) draft_id: String,
     /// A send left this composer and has not settled; Enter does not wait for it (the core holds
@@ -612,6 +615,11 @@ pub(crate) struct NativeChatView {
     /// The whole chat view's own focus (`render.rs`), taken by a click on the transcript's empty space.
     pub(super) surface_focus: gpui::FocusHandle,
     pub(crate) pane_focused: bool,
+    /// Last `snapshot["announcement"]["seq"]` seen by this view, so each new announcement fires
+    /// once and stale announcements from a retained core never re-fire on attach.
+    pub(super) last_announced_seq: Option<u64>,
+    /// Current screen reader announcement exposed by this view's invisible live region.
+    pub(super) active_announcement: Option<super::announcements::ActiveAnnouncement>,
     /// Whether this chat's composer field itself holds the keyboard, which is what the `@`, `$` and
     /// `/` picker window keys off (`suggestions/window.rs`).
     pub(super) composer_focused: bool,
@@ -734,6 +742,7 @@ impl NativeChatView {
             items: Arc::default(),
             subagent_items: Arc::default(),
             input: None,
+            input_enter_sends: true,
             input_subscription: None,
             input_observer: None,
             suggestions: Default::default(),
@@ -757,7 +766,6 @@ impl NativeChatView {
             worktree_tray_where_bounds: Default::default(),
             worktree_tray_detail_bounds: Default::default(),
             worktree_tray_repos_bounds: Default::default(),
-            worktree_tray_agent_bounds: Default::default(),
             menu_toggle: Default::default(),
             pill_bounds: Default::default(),
             stat_room: Default::default(),
@@ -826,6 +834,9 @@ impl NativeChatView {
             paste_started: None,
             paste_tiles: Default::default(),
             failed_uploads: Vec::new(),
+            long_paste: None,
+            secret_pastes: Vec::new(),
+            failed_upload_undo: Default::default(),
             held_send: None,
             held_send_recheck: None,
             carry: Default::default(),
@@ -850,6 +861,7 @@ impl NativeChatView {
             composer_reference_draft: None,
             composer_reference_click: 0,
             composer_reference_task: None,
+            quote_drag: None,
             composer_image_hover: None,
             composer_caret_image: None,
             async_answer_input: None,
@@ -916,6 +928,7 @@ impl NativeChatView {
             minimized_pages: Vec::new(),
             minimized_page_hover: (None, None),
             search_pending_open: None,
+            search_pending_query: None,
             drawn_zoom_percent: None,
             draft: String::new(),
             draft_revision: 0,
@@ -955,6 +968,8 @@ impl NativeChatView {
             subagent_focused: false,
             surface_focus: cx.focus_handle(),
             pane_focused: false,
+            last_announced_seq: None,
+            active_announcement: None,
             composer_focused: false,
             short_pane_composer_open: false,
             composer_collapse: Default::default(),
@@ -973,16 +988,23 @@ impl NativeChatView {
 
     /// CDXC:SessionChat 2026-10-22 DECISION: The composer lays out each line whose first strong character is right-to-left (Arabic, Hebrew, Persian…) right-to-left and right-aligned, "like it works in text area in the web", i.e. `dir="auto"` per line; left-to-right lines stay as they are. The chat's other text fields do the same.
     pub(crate) fn ensure_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let enter_sends = super::keyboard::enter_sends();
         if self.input.is_none() {
             let draft = self.draft.clone();
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .submit_on_enter(true)
+                    .submit_on_enter(enter_sends)
                     .auto_grow(3, 7)
                     .auto_text_direction(true)
                     .default_value(draft)
             });
             self.input = Some(input);
+            self.input_enter_sends = enter_sends;
+        } else if self.input_enter_sends != enter_sends {
+            self.input_enter_sends = enter_sends;
+            self.input.as_ref().unwrap().update(cx, |input, cx| {
+                input.set_submit_on_enter(enter_sends, cx);
+            });
         }
         let placeholder = ghostex_gx_chat_core::composer::policy::desktop_composer_placeholder(
             self.snapshot["composerPlaceholder"]
@@ -1037,7 +1059,9 @@ impl NativeChatView {
                             if this.composer_focused {
                                 this.short_pane_composer_open = true;
                             }
-                            this.draft = draft;
+                            let before = std::mem::replace(&mut this.draft, draft);
+                            this.failed_upload_undo
+                                .note_input_change(&before, &this.draft);
                             this.draft_revision += 1;
                             this.persist_draft(cx);
                             cx.emit(NativeChatEvent::DraftState(this.draft.is_empty()));
@@ -1086,14 +1110,22 @@ impl NativeChatView {
                 })
                 .unwrap_or(self.draft.len());
             if let Some(input) = &self.input {
-                input.update(cx, |input, cx| {
-                    if undoable {
+                if undoable {
+                    let changed = input.read(cx).value().as_str() != self.draft.as_str();
+                    input.update(cx, |input, cx| {
                         input.replace_all(self.draft.clone(), window, cx);
-                    } else {
-                        input.set_value(self.draft.clone(), window, cx);
+                        input.set_selected_range(caret..caret, cx);
+                    });
+                    if changed {
+                        self.failed_upload_undo.note_text_edit(&self.draft);
                     }
-                    input.set_selected_range(caret..caret, cx);
-                });
+                } else {
+                    self.failed_upload_undo.clear();
+                    input.update(cx, |input, cx| {
+                        input.set_value(self.draft.clone(), window, cx);
+                        input.set_selected_range(caret..caret, cx);
+                    });
+                }
             }
         }
         /*
@@ -1217,6 +1249,7 @@ impl NativeChatView {
         self.pending_target_move_in_flight = false;
         self.retarget_send_watch();
         let runtime = Self::start_runtime(&self.config, cx);
+        runtime.set_focused(self.pane_focused);
         if let Some(worktree_action) = pending_worktree_action {
             runtime.call("action", vec![worktree_action]);
         }
@@ -1224,6 +1257,7 @@ impl NativeChatView {
             runtime.call("action", vec![action]);
         }
         self.runtime = Some(runtime);
+        self.reset_announcements();
         self.search_folds_sent = None;
         cx.notify();
     }
@@ -1260,6 +1294,12 @@ impl NativeChatView {
         // Settings, never the chat core.
         if action.get("type").and_then(Value::as_str) == Some("openAccountsSettings") {
             self.open_accounts_settings(action["reconnectAccountId"].as_str(), cx);
+            return;
+        }
+        // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.
+        if action.get("type").and_then(Value::as_str) == Some(super::long_paste::KEEP_PASTE_INLINE)
+        {
+            self.keep_paste_inline(&action, cx);
             return;
         }
         if action
@@ -1522,6 +1562,7 @@ impl NativeChatView {
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_undo_toast(&before, cx);
+            self.sync_announcement();
             drop_off_main_thread(before, cx);
             if ring_moved {
                 cx.emit(NativeChatEvent::SessionDetailsRing);

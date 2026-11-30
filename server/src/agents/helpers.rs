@@ -4,6 +4,18 @@ use super::*;
 
 use crate::domain::{read_project_id, read_session_id, DomainRepository, DomainStateError};
 
+/// The CLI an agent row's icon says it is, as a start reads it: the icon's own agent, else the
+/// agent a name of that spelling means (`kiro-cli`, `claude code`, `open-claude`, any case).
+/// An icon that names no agent comes back as its own cleaned-up text.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// One function for the start of a session (`resume_agent_family_id`), Switch Account (`configured_agent_family_id`) and the rules on what a caller other than the user's own devices may save on an agent row (`acp::approval::agent_row_icon_change_refused`, `agent_command_widens_reach`). When the rules compared only the plain names, an icon in another spelling was a CLI's row to a start and "another program" to the rules.
+pub(crate) fn agent_icon_family(icon: &str) -> Option<String> {
+    default_agent_icon_to_id(icon)
+        .map(str::to_string)
+        .or_else(|| normalize_agent_id(Some(icon)))
+}
+
 pub(crate) fn default_agent_icon_to_id(icon: &str) -> Option<&'static str> {
     match icon {
         "amp-cli" => Some("amp"),
@@ -26,6 +38,7 @@ pub(crate) fn default_agent_icon_to_id(icon: &str) -> Option<&'static str> {
         "hermes-agent" => Some("hermes-agent"),
         "kimi" => Some("kimi"),
         "kiro" => Some("kiro"),
+        "muse" => Some("muse"),
         "omp" => Some("omp"),
         "openclaude" => Some("openclaude"),
         "opencode" => Some("opencode"),
@@ -58,6 +71,7 @@ pub(crate) fn default_agent_command(agent_id: &str) -> Option<&'static str> {
         "hermes-agent" => Some("hermes"),
         "kimi" => Some("kimi"),
         "kiro" => Some("kiro-cli chat --agent ghostex"),
+        "muse" => Some("muse"),
         "omp" => Some("omp"),
         "openclaude" => Some("openclaude"),
         "opencode" => Some("opencode"),

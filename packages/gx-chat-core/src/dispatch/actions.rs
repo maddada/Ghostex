@@ -54,6 +54,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::RewindCancel
         | ActionKind::RewindSubmit
         | ActionKind::SavePrompt
+        | ActionKind::ExpandSentQuote
         | ActionKind::OpenMarkdownLink
         | ActionKind::ReviewFileChanges
         | ActionKind::OpenAgentSession
@@ -197,6 +198,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::OpenAgentSettings
         | ActionKind::SwitchToTerminal
         | ActionKind::SelectForkBranch
+        | ActionKind::BringBackFork
         | ActionKind::ContextEdit
         | ActionKind::ContextCancel
         | ActionKind::ContextQuery
@@ -246,6 +248,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::BringBackSideChat
         | ActionKind::DeleteSideChat
         | ActionKind::AnswerSecretRequest
+        | ActionKind::ComposerCard
         | ActionKind::AnswerRelayedApproval
         | ActionKind::SearchOpen
         | ActionKind::SearchClose
@@ -272,6 +275,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SessionDetailsList
         | ActionKind::SessionDetailsStop
         | ActionKind::SessionDetailsOpen
+        | ActionKind::StopBackgroundWork
         | ActionKind::WherePill => Family::Extras,
 
         ActionKind::ReadAloudMessage
@@ -316,10 +320,29 @@ fn dispatch_action(
     context: &ChatContext,
 ) -> Vec<Effect> {
     if !state.core.controller_started {
-        return if matches!(action.kind, ActionKind::Retry) {
-            crate::session::events::restart_boot(state)
-        } else {
-            Vec::new()
+        return match action.kind {
+            ActionKind::Retry => crate::session::events::restart_boot(state),
+            // A Find started while opening a chat from session search can arrive before the boot
+            // read answers; keep its state so the first settle runs it and pages older history if
+            // needed.
+            ActionKind::SearchOpen => {
+                let query = action.param("query").and_then(serde_json::Value::as_str);
+                crate::extras::search::open_with_query(&mut state.extras.search, query);
+                Vec::new()
+            }
+            ActionKind::SearchQuery => {
+                let query = action
+                    .param("query")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                crate::extras::search::set_query(&mut state.extras.search, query);
+                Vec::new()
+            }
+            ActionKind::SearchClose => {
+                crate::extras::search::close(&mut state.extras.search);
+                Vec::new()
+            }
+            _ => Vec::new(),
         };
     }
     // `const clearedError = operationError !== undefined`, read just above the clear because two
@@ -442,6 +465,7 @@ fn clears_error(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
             | ActionKind::SearchOpen
             | ActionKind::SearchClose
@@ -525,6 +549,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
             | ActionKind::SearchOpen
             | ActionKind::SearchClose

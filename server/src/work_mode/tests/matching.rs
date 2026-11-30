@@ -87,8 +87,8 @@ fn a_request_names_a_ticket_of_a_source_or_a_pr() {
             Err("\"not a ticket\" is not a Linear issue ID like SPX-1245.".to_string()),
         ),
         (
-            json!({ "source": "jira", "ticketId": "X-1" }),
-            Err("source must be linear or github.".to_string()),
+            json!({ "source": "trello", "ticketId": "X-1" }),
+            Err("source must be linear, github or jira.".to_string()),
         ),
         (
             json!({ "source": "github", "ticketId": 0 }),

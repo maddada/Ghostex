@@ -82,8 +82,19 @@ pub(crate) fn standard_user_token_if_elevated() -> io::Result<Option<OwnedHandle
 }
 
 pub(super) fn current_process_token() -> io::Result<OwnedHandle> {
+    open_current_process_token(
+        TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+    )
+}
+
+/// This process's token opened with `TOKEN_QUERY` only, for callers that just read it (a
+/// sandboxed process may be refused the wider access `current_process_token` asks for).
+pub(super) fn current_process_query_token() -> io::Result<OwnedHandle> {
+    open_current_process_token(TOKEN_QUERY)
+}
+
+fn open_current_process_token(access: u32) -> io::Result<OwnedHandle> {
     let mut token: HANDLE = ptr::null_mut();
-    let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
     if unsafe { OpenProcessToken(GetCurrentProcess(), access, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }

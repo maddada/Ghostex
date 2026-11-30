@@ -251,6 +251,12 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                     profile.hermes_profile = Some(raw.to_string());
                 }
             }
+            "--add-dir" => {
+                i += 1;
+                if let Some(folder) = args.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    profile.claude_add_dirs.push(folder.to_string());
+                }
+            }
             "--channel-secret-file" => {
                 i += 1;
                 channel_secret_file = args.get(i).cloned();
@@ -543,6 +549,46 @@ impl GxserverEndpoint {
         let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(5));
     }
 
+    /// The files and folders this session's coordinator handed it to read, as `(path, is a
+    /// folder)` (coordinators/read_grants.rs). Empty when gxserver does not answer.
+    pub(super) fn read_grants(&self, family: &str) -> Vec<(PathBuf, bool)> {
+        let mut params = json!({
+            "action": "readGrants",
+            "sessionRef": self.session_ref,
+            "agent": format!("acp:{family}"),
+        });
+        if let Some(secret) = self.channel_secret.as_deref() {
+            params["channelSecret"] = json!(secret);
+        }
+        let body = json!({
+            "requestId": format!("acp-read-grants-{}", now_ms()),
+            "params": params,
+        });
+        let Ok(response) = self.post_json("/api/agentChatChannel", body, Duration::from_secs(3))
+        else {
+            return Vec::new();
+        };
+        response
+            .pointer("/result/grants")
+            .or_else(|| response.get("grants"))
+            .and_then(Value::as_array)
+            .map(|grants| {
+                grants
+                    .iter()
+                    .filter_map(|grant| {
+                        let path = PathBuf::from(grant.get("path")?.as_str()?);
+                        path.is_absolute().then(|| {
+                            (
+                                path,
+                                grant.get("folder").and_then(Value::as_bool) == Some(true),
+                            )
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(super) fn close_channel(&self) {
         let mut params = json!({
             "action": "close",
@@ -698,6 +744,7 @@ impl SpoolWriter {
             use std::os::unix::fs::PermissionsExt;
             let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
         }
+        crate::platform::owner_only::restrict_file(path);
         Some(file)
     }
 
@@ -1057,6 +1104,8 @@ struct HostState {
     usage_window_size: Option<u64>,
     session_title: Option<String>,
     last_event_at_ms: i64,
+    /// When the current turn's prompt went to the agent (`turn_quiet.rs` counts quiet from here).
+    turn_started_at_ms: i64,
     child_exited: bool,
 }
 
@@ -1100,6 +1149,7 @@ impl HostState {
             usage_window_size: None,
             session_title: None,
             last_event_at_ms: now_ms(),
+            turn_started_at_ms: now_ms(),
             child_exited: false,
         }
     }
@@ -2156,6 +2206,9 @@ pub fn run(args: &[String]) -> i32 {
     if spec.family == "pi" {
         return super::driver_pi::run(spec, parsed);
     }
+    if spec.family == "muse" {
+        return super::driver_muse::run(spec, parsed);
+    }
     let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cwd_path.to_string_lossy().to_string();
     let writable_roots = canonicalize_writable_roots(&cwd_path, &parsed.writable_roots);
@@ -2290,8 +2343,32 @@ pub fn run(args: &[String]) -> i32 {
         });
     }
 
+    let turn_quiet = super::turn_quiet::TurnQuietLog::new(
+        endpoint
+            .as_ref()
+            .map(|ep| ep.session_ref.as_str())
+            .unwrap_or(spool_session_id.as_str()),
+        spec.family,
+    );
+    {
+        let st_quiet = state.clone();
+        super::turn_quiet::spawn_watch(turn_quiet.clone(), move || {
+            let s = st_quiet.lock().unwrap_or_else(|p| p.into_inner());
+            Some(super::turn_quiet::TurnQuietProbe {
+                working: s.working,
+                waiting_on_user: !s.pending_permissions.is_empty(),
+                tool_running: s.live_tool_started_at.is_some(),
+                quiet_since_ms: s.last_event_at_ms.max(s.turn_started_at_ms),
+                model: s.current_model.clone(),
+                effort: s.current_effort.clone(),
+                child_exited: s.child_exited,
+            })
+        });
+    }
+
     // Stdout JSON-RPC reader loop (panic-safe so an unexpected message can never wedge `acp-host`).
     {
+        let quiet_out = turn_quiet.clone();
         let t_out = transport.clone();
         let st_out = state.clone();
         let mode_lock_out = mode_sync_lock.clone();
@@ -2309,6 +2386,7 @@ pub fn run(args: &[String]) -> i32 {
                         return;
                     };
                     t_out.spool_event(&msg);
+                    quiet_out.on_agent_message(&msg, now_ms());
                     {
                         let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                         s.last_event_at_ms = now_ms();
@@ -3569,6 +3647,7 @@ pub fn run(args: &[String]) -> i32 {
                         let prev_gen = s.turn_generation;
                         s.turn_generation = s.turn_generation.wrapping_add(1);
                         s.working = true;
+                        s.turn_started_at_ms = now_ms();
                         s.last_turn_interrupted = false;
                         if !is_mid_turn {
                             s.clear_live_turn_output();

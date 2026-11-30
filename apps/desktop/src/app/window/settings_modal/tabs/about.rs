@@ -539,6 +539,12 @@ fn reset_all(page: &mut AboutTab, cx: &mut Context<AboutTab>) {
             "analyticsEnabled".to_string(),
             store.value("analyticsEnabled"),
         );
+        // What Ghostex reads is a choice about privacy, synced to every computer: a reset keeps it,
+        // or `{}` would sync out and undo Don't allow everywhere (CDXC:AgentDataAccess 2026-11-29
+        // in server/src/agent_data_access.rs).
+        for key in ["agentSignIns", "readChatsOutsideGhostex"] {
+            defaults.insert(key.to_string(), store.value(key));
+        }
         store.apply_settings(defaults, "settings:bulk", cx);
     });
 }

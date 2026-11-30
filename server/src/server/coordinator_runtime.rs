@@ -16,6 +16,10 @@ use crate::coordinators::{
 use crate::presentation::effective_lifecycle_state;
 use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 
+use super::coordinator_compaction::{
+    enqueue_note_if_holding, run_coordinator_compaction, CompactionStart,
+    CoordinatorCompactionTracker, QueuedCoordinatorNote,
+};
 use super::coordinator_report_retry::{
     announce_round, clear_retry, init_report_retry, pause_for_outage, pause_for_usage_limit,
     record_failed_round, waits_for_retry, FailureStreak,
@@ -38,7 +42,7 @@ const DELIVERY_CHECK_EVERY_MS: i64 = 6_000;
 const CLOSED_GRACE_MS: i64 = 60_000;
 
 #[derive(Default)]
-struct SupervisorMemory {
+pub(super) struct SupervisorMemory {
     /// When each thread was first seen out of work since it last worked.
     not_working_since: HashMap<SessionKey, i64>,
     /// When each open thread's session was first seen closed (`CLOSED_GRACE_MS`).
@@ -48,6 +52,8 @@ struct SupervisorMemory {
     /// Each coordinator's run of failed deliveries.
     retry: HashMap<SessionKey, FailureStreak>,
     transcript_gates: HashMap<SessionKey, SessionChatTranscriptGate>,
+    /// Transcript gates for coordinator sessions themselves (kept separate from open thread keys).
+    coordinator_transcript_gates: HashMap<SessionKey, SessionChatTranscriptGate>,
     /// Each thread's transcript file, resolved once for the pending-message check.
     transcript_paths: HashMap<SessionKey, coordinators::ThreadTranscriptPath>,
     /// When each thread's pending message was last looked for in its transcript.
@@ -68,6 +74,19 @@ struct SupervisorMemory {
     activity_read_at: HashMap<SessionKey, i64>,
     /// What each open thread's transcript last said about its newest turn.
     turns: HashMap<SessionKey, TurnReading>,
+    /// In-between no-result thread reports held until the thread's next real report, close, or
+    /// long idle (GitHub #809, coordinators/held_reports.rs).
+    held_reports: HashMap<SessionKey, Vec<coordinators::HeldThreadReport>>,
+    /// Monotonic version of `held_reports` so concurrent delivery tasks never overwrite a newer
+    /// persisted snapshot with an older one.
+    held_reports_version: u64,
+    /// Finished turn replies saved while a thread's coordinator was compacting so a later turn
+    /// before compaction finishes cannot replace and lose an earlier queued turn's report
+    /// (GitHub #810).
+    compaction_queued_replies: HashMap<SessionKey, Vec<String>>,
+    /// Automatic compaction state and queued report order per coordinator (GitHub #810,
+    /// server/coordinator_compaction.rs).
+    pub(super) compactions: CoordinatorCompactionTracker,
     /// The outage the supervisor is holding through (since when this computer is offline).
     offline_since: Option<i64>,
     /// Coordinators whose threads were working, or whose reports waited, during that outage.
@@ -123,6 +142,8 @@ struct TurnReading {
     started_ms: Option<i64>,
     /// Its newest assistant words in that turn (the last turn's when it ended).
     last_words: Option<String>,
+    /// Timestamp (ms) of the assistant message that produced `last_words`.
+    last_words_ms: Option<i64>,
     /// What started the open turn, in a few words, for a turn with no words of its own yet.
     started_by: Option<String>,
     /// The newest prompt it took is Ghostex's stall nudge: with the turn ended, it answered the
@@ -145,7 +166,7 @@ fn read_turn(gate: &mut SessionChatTranscriptGate, session: &Value) -> TurnReadi
         .as_ref()
         .filter(|_| open)
         .and_then(|lifecycle| lifecycle.timestamp);
-    let last_words = tail
+    let (last_words, last_words_ms) = tail
         .messages
         .iter()
         .rev()
@@ -164,8 +185,9 @@ fn read_turn(gate: &mut SessionChatTranscriptGate, session: &Value) -> TurnReadi
                 .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
-            (!text.is_empty()).then_some(text)
-        });
+            (!text.is_empty()).then_some((text, message.timestamp))
+        })
+        .map_or((None, None), |(text, ts)| (Some(text), ts));
     let started_by = started_ms.and_then(|started| {
         let prompt = tail
             .messages
@@ -211,6 +233,7 @@ fn read_turn(gate: &mut SessionChatTranscriptGate, session: &Value) -> TurnReadi
         open,
         started_ms,
         last_words,
+        last_words_ms,
         started_by,
         answered_stall_nudge,
     }
@@ -244,6 +267,9 @@ enum ReportKind {
     SelfHeal {
         report: crate::session_self_heal::HealReport,
     },
+    /// Held in-between update(s) flushed because the thread stayed idle with no follow-up turn
+    /// (GitHub #809, coordinators/held_reports.rs).
+    HeldIdleFlush,
 }
 
 struct PendingReport {
@@ -253,16 +279,175 @@ struct PendingReport {
     session: Option<Value>,
 }
 
+enum DeliveryItem {
+    Note(QueuedCoordinatorNote),
+    Report { seq: u64, report: PendingReport },
+}
+
+impl DeliveryItem {
+    fn seq(&self) -> u64 {
+        match self {
+            Self::Note(note) => note.seq,
+            Self::Report { seq, .. } => *seq,
+        }
+    }
+}
+
+/// How long a resumed-after-limit thread waits to coalesce with sibling threads resuming at the
+/// same reset so the coordinator gets one grouped message instead of one per thread.
+const LIMIT_RESUME_COALESCE_MS: i64 = 3_000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResumedThreadNotice {
+    key: SessionKey,
+    title: String,
+    global_ref: String,
+}
+
+#[derive(Clone, Debug)]
+struct PendingLimitResume {
+    first_at: i64,
+    threads: Vec<ResumedThreadNotice>,
+}
+
+fn pending_limit_resumes(
+) -> &'static std::sync::OnceLock<Mutex<HashMap<SessionKey, PendingLimitResume>>> {
+    static PENDING: std::sync::OnceLock<Mutex<HashMap<SessionKey, PendingLimitResume>>> =
+        std::sync::OnceLock::new();
+    &PENDING
+}
+
+fn limit_resumes_map() -> &'static Mutex<HashMap<SessionKey, PendingLimitResume>> {
+    pending_limit_resumes().get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Records that an open coordinator thread resumed automatically after its usage limit reset, so
+/// its coordinator hears once (grouped if several threads resume together) as soon as the
+/// coordinator can receive messages.
+pub(crate) fn note_thread_resumed_after_limit(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    session: &Value,
+) {
+    let (Some(project_id), Some(session_id)) =
+        (session["projectId"].as_str(), session["sessionId"].as_str())
+    else {
+        return;
+    };
+    let Ok(Some(thread)) = coordinators::read_thread(db, project_id, session_id) else {
+        return;
+    };
+    if thread.is_resolved() || thread.closed_with_coordinator_at.is_some() {
+        return;
+    }
+    let coordinator = thread.coordinator_key();
+    let title = session["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Thread")
+        .to_string();
+    let global_ref = crate::ids::create_global_session_ref(
+        state.metadata.server_id.as_str(),
+        project_id,
+        session_id,
+    );
+    let entry = ResumedThreadNotice {
+        key: (project_id.to_string(), session_id.to_string()),
+        title,
+        global_ref,
+    };
+    if let Ok(mut pending) = limit_resumes_map().lock() {
+        let batch = pending
+            .entry(coordinator.clone())
+            .or_insert_with(|| PendingLimitResume {
+                first_at: now_ms(),
+                threads: Vec::new(),
+            });
+        if !batch
+            .threads
+            .iter()
+            .any(|existing| existing.key == entry.key)
+        {
+            batch.threads.push(entry);
+        }
+    }
+    crate::server::request_report_retry(&coordinator);
+}
+
+fn format_limit_resume_line(threads: &[ResumedThreadNotice]) -> String {
+    match threads {
+        [only] => format!(
+            "Ghostex: your thread \"{}\" ({}) resumed after the usage-limit reset and is working again. Its report will arrive when it finishes.",
+            only.title, only.global_ref,
+        ),
+        many => {
+            let list = many
+                .iter()
+                .map(|thread| format!("\"{}\" ({})", thread.title, thread.global_ref))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Ghostex: {} of your threads resumed after the usage-limit reset and are working again: {}. Their reports will arrive when they finish.",
+                many.len(),
+                list,
+            )
+        }
+    }
+}
+
+fn ready_limit_resume_lines(now: i64) -> HashMap<SessionKey, (String, Vec<SessionKey>)> {
+    let wait_ms = coordinators::test_scaled(LIMIT_RESUME_COALESCE_MS);
+    let Ok(pending) = limit_resumes_map().lock() else {
+        return HashMap::new();
+    };
+    pending
+        .iter()
+        .filter(|(_, batch)| !batch.threads.is_empty() && now - batch.first_at >= wait_ms)
+        .map(|(coordinator, batch)| {
+            let line = format_limit_resume_line(&batch.threads);
+            let keys = batch.threads.iter().map(|t| t.key.clone()).collect();
+            (coordinator.clone(), (line, keys))
+        })
+        .collect()
+}
+
+fn ack_limit_resume_threads(coordinator: &SessionKey, delivered_keys: &[SessionKey]) {
+    if let Ok(mut pending) = limit_resumes_map().lock() {
+        let remove_entry = if let Some(batch) = pending.get_mut(coordinator) {
+            batch
+                .threads
+                .retain(|thread| !delivered_keys.contains(&thread.key));
+            batch.threads.is_empty()
+        } else {
+            false
+        };
+        if remove_entry {
+            pending.remove(coordinator);
+        }
+    }
+}
+
 struct Delivery {
     coordinator: SessionKey,
-    reports: Vec<PendingReport>,
+    /// Reports and queued thread notes interleaved in true arrival order.
+    items: Vec<DeliveryItem>,
     /// The network is back: said first (`follow_network`).
     back_line: Option<String>,
+    /// Threads that resumed automatically after a usage-limit reset: said once per burst.
+    limit_resume_line: Option<(String, Vec<SessionKey>)>,
+}
+
+#[derive(Default)]
+struct TickOutput {
+    deliveries: Vec<Delivery>,
+    compactions: Vec<CompactionStart>,
 }
 
 pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
     let _ = coordinators::ensure_coordinator_role_file(&state.paths);
     let mut initial_memory = SupervisorMemory::default();
+    initial_memory.held_reports = coordinators::load_held_reports(&state.paths);
     init_report_retry(
         state.paths.clone(),
         state.metadata.server_id.as_str(),
@@ -279,10 +464,17 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
             }
             let ticking = state.clone();
             let ticking_memory = memory.clone();
-            let deliveries = tokio::task::spawn_blocking(move || tick(&ticking, &ticking_memory))
+            let output = tokio::task::spawn_blocking(move || tick(&ticking, &ticking_memory))
                 .await
                 .unwrap_or_default();
-            for delivery in deliveries {
+            for start in output.compactions {
+                tokio::spawn(run_coordinator_compaction(
+                    state.clone(),
+                    memory.clone(),
+                    start,
+                ));
+            }
+            for delivery in output.deliveries {
                 tokio::spawn(deliver(state.clone(), memory.clone(), delivery));
             }
         }
@@ -455,24 +647,24 @@ fn still_waits_on(state: &AppState, thread: &ThreadRecord, key: &str) -> bool {
     waiting && waiting_report_prompt(&session).0 == key
 }
 
-fn tick(state: &AppState, memory: &Mutex<SupervisorMemory>) -> Vec<Delivery> {
+fn tick(state: &AppState, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     let Ok(db) = open_gxserver_database(&state.paths) else {
-        return Vec::new();
+        return TickOutput::default();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     // CDXC:Coordinators 2026-11-10 WHY: supervision watches only open threads, so only those are
     // read (51 of 1,104 rows here, instead of 3.9 MB of text); the panels below read the resolved
     // ones from memory (coordinators/thread_reads.rs).
     let Ok(threads) = crate::coordinators::list_open_threads(&db) else {
-        return Vec::new();
+        return TickOutput::default();
     };
     refresh_thread_screen_waits(state, &repository, &threads);
     crate::coordinators::load_audit(&state.paths);
     super::side_chat_http::refresh_side_chats(state, &db, &repository);
     let Ok(mut memory) = memory.lock() else {
-        return Vec::new();
+        return TickOutput::default();
     };
-    let deliveries = supervise(state, &db, &repository, &mut memory, threads);
+    let output = supervise(state, &db, &repository, &mut memory, threads);
     drop(memory);
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
@@ -491,7 +683,7 @@ fn tick(state: &AppState, memory: &Mutex<SupervisorMemory>) -> Vec<Delivery> {
         let _ =
             schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id);
     }
-    deliveries
+    output
 }
 
 /// One tick of supervision over every thread: their states, their reports, and the verdicts the
@@ -502,9 +694,29 @@ fn supervise(
     repository: &DomainRepository<'_>,
     memory: &mut SupervisorMemory,
     threads: Vec<ThreadRecord>,
-) -> Vec<Delivery> {
+) -> TickOutput {
     repair_empryo_coordinator_roles(state, db, repository, memory);
     probe_antigravity_coordinators(state, db, repository);
+    let unresolved_keys: HashSet<SessionKey> = threads
+        .iter()
+        .filter(|thread| !thread.is_resolved())
+        .map(ThreadRecord::key)
+        .collect();
+    let held_before = memory.held_reports.len();
+    memory
+        .held_reports
+        .retain(|key, _| unresolved_keys.contains(key));
+    memory
+        .compaction_queued_replies
+        .retain(|key, _| unresolved_keys.contains(key));
+    if memory.held_reports.len() != held_before {
+        memory.held_reports_version = memory.held_reports_version.saturating_add(1);
+        coordinators::save_held_reports_versioned(
+            &state.paths,
+            &memory.held_reports,
+            memory.held_reports_version,
+        );
+    }
     // A thread its coordinator's close took with it waits for the coordinator's restore, which
     // brings it back; reporting it closed meanwhile would mark it done.
     let open = threads
@@ -537,10 +749,26 @@ fn supervise(
         .retain(|key, _| open_keys.contains(key));
     memory.turns.retain(|key, _| open_keys.contains(key));
     // Before the early return below: an outage with no open thread must not count either.
+    let now = now_ms();
     if crate::network_status::offline_since().is_some() {
-        pause_for_outage(&mut memory.retry, now_ms());
+        pause_for_outage(&mut memory.retry, now);
     }
+    let offline = follow_network(memory, crate::network_status::offline_since(), now);
+    let now_iso = crate::presentation::now_iso();
+    let compactions = memory.compactions.tick(
+        state,
+        db,
+        repository,
+        &mut memory.coordinator_transcript_gates,
+        &memory.in_flight,
+        &memory.retry,
+        offline,
+        now,
+        &now_iso,
+    );
     let mut live: HashMap<SessionKey, coordinators::ThreadLive> = HashMap::new();
+    let mut pending: std::collections::BTreeMap<SessionKey, Vec<PendingReport>> =
+        std::collections::BTreeMap::new();
     if open.is_empty() {
         coordinators::replace_thread_live(live);
         let changes =
@@ -552,16 +780,27 @@ fn supervise(
             coordinators::QuietOwner::Threads,
             changes,
         );
-        return Vec::new();
+        if offline {
+            return TickOutput {
+                deliveries: Vec::new(),
+                compactions,
+            };
+        }
+        for coordinator in memory.back_lines.keys() {
+            pending.entry(coordinator.clone()).or_default();
+        }
+        for coordinator in memory.compactions.coordinators_with_ready_notes() {
+            pending.entry(coordinator).or_default();
+        }
+        let deliveries = collect_deliveries(state, repository, memory, pending, now);
+        return TickOutput {
+            deliveries,
+            compactions,
+        };
     }
-    let now = now_ms();
-    let offline = follow_network(memory, crate::network_status::offline_since(), now);
-    let now_iso = crate::presentation::now_iso();
     let mut coordinator_alive: HashMap<SessionKey, bool> = HashMap::new();
     let mut projects: HashMap<String, Option<Value>> = HashMap::new();
     let mut names: Option<HashMap<String, String>> = None;
-    let mut pending: std::collections::BTreeMap<SessionKey, Vec<PendingReport>> =
-        std::collections::BTreeMap::new();
     for mut thread in open {
         let coordinator_key = thread.coordinator_key();
         let alive = *coordinator_alive
@@ -843,7 +1082,21 @@ fn supervise(
                 })
             }
             ThreadState::Finished | ThreadState::Sleeping => {
-                idle_wait_report(db, memory, &thread, &session, turn_open, now)
+                idle_wait_report(db, memory, &thread, &session, turn_open, now).or_else(|| {
+                    let held = memory.held_reports.get(&key)?;
+                    if held.is_empty() {
+                        return None;
+                    }
+                    let oldest_held_at = held.first().map(|item| item.held_at_ms).unwrap_or(now);
+                    let last_held_at = held.last().map(|item| item.held_at_ms).unwrap_or(now);
+                    let max_age_reached =
+                        now - oldest_held_at >= coordinators::held_report_max_age_ms();
+                    let idle_flush_due =
+                        crate::presentation::session_background_work_detected_at(&session)
+                            .is_none()
+                            && now - last_held_at >= coordinators::held_report_idle_flush_ms();
+                    (max_age_reached || idle_flush_due).then_some(ReportKind::HeldIdleFlush)
+                })
             }
             _ => None,
         };
@@ -938,16 +1191,118 @@ fn supervise(
         coordinators::QuietOwner::Threads,
         changes,
     );
-    let mut deliveries = Vec::new();
     if offline {
         memory.held_coordinators.extend(pending.into_keys());
-        return deliveries;
+        return TickOutput {
+            deliveries: Vec::new(),
+            compactions,
+        };
     }
-    let mut pending = pending;
     for coordinator in memory.back_lines.keys() {
         pending.entry(coordinator.clone()).or_default();
     }
+    for coordinator in memory.compactions.coordinators_with_ready_notes() {
+        pending.entry(coordinator).or_default();
+    }
+    let deliveries = collect_deliveries(state, repository, memory, pending, now);
+    TickOutput {
+        deliveries,
+        compactions,
+    }
+}
+
+/// Reads a pending `Finished` report's newest reply text using the tick's cached `TurnReading`
+/// when available (avoiding a second transcript read under the supervisor lock), falling back to
+/// `finished_turn_reply` only when `last_words` is absent.
+fn finished_report_reply_text(
+    report: &PendingReport,
+    turns: &HashMap<SessionKey, TurnReading>,
+) -> Option<String> {
+    if !matches!(report.kind, ReportKind::Finished { .. }) {
+        return None;
+    }
+    let reported_ms = report
+        .thread
+        .reported_at
+        .as_deref()
+        .and_then(parse_iso_ms_opt);
+    if let Some(turn) = turns.get(&report.thread.key()) {
+        if let Some(words) = turn.last_words.as_deref() {
+            if matches!(
+                (turn.last_words_ms, reported_ms),
+                (Some(written), Some(reported)) if written <= reported
+            ) {
+                return None;
+            }
+            return Some(words.to_string());
+        }
+    }
+    report.session.as_ref().and_then(|session| {
+        match crate::notification_feed::body::finished_turn_reply(session, reported_ms) {
+            crate::notification_feed::body::FinishedTurnReply::New(text) => Some(text),
+            _ => None,
+        }
+    })
+}
+
+/// Whether a pending report is urgent (Needs you, question, approval, or Blocked) and must bypass
+/// the coordinator compaction queue so the coordinator handles it without waiting.
+fn is_urgent_report(report: &PendingReport, turns: &HashMap<SessionKey, TurnReading>) -> bool {
+    match &report.kind {
+        ReportKind::Waiting { .. } => true,
+        ReportKind::Finished { cut_off: false } => finished_report_reply_text(report, turns)
+            .as_deref()
+            .is_some_and(coordinators::report_needs_user_or_blocked),
+        _ => false,
+    }
+}
+
+fn collect_deliveries(
+    state: &AppState,
+    repository: &DomainRepository<'_>,
+    memory: &mut SupervisorMemory,
+    mut pending: std::collections::BTreeMap<SessionKey, Vec<PendingReport>>,
+    now: i64,
+) -> Vec<Delivery> {
+    let mut limit_resumes = ready_limit_resume_lines(now);
+    for coordinator in limit_resumes.keys() {
+        pending.entry(coordinator.clone()).or_default();
+    }
+    let mut deliveries = Vec::new();
     for (coordinator, reports) in pending {
+        let holding = memory.compactions.is_holding(&coordinator);
+        // GitHub #810 (CDXC in coordinator_compaction.rs): queue non-urgent thread reports in
+        // arrival order while this coordinator is compacting. Urgent reports (Needs you, question,
+        // Blocked) bypass the compaction gate and deliver right away. Save each queued Finished
+        // turn's reply text so a subsequent turn before compaction ends cannot replace and lose it.
+        let reports = if holding {
+            let (urgent, queueable): (Vec<_>, Vec<_>) = reports
+                .into_iter()
+                .partition(|report| is_urgent_report(report, &memory.turns));
+            for report in &queueable {
+                if let Some(reply_text) = finished_report_reply_text(report, &memory.turns) {
+                    let trimmed = reply_text.trim();
+                    if !trimmed.is_empty() {
+                        let saved = memory
+                            .compaction_queued_replies
+                            .entry(report.thread.key())
+                            .or_default();
+                        if saved.last().map(String::as_str) != Some(trimmed) {
+                            saved.push(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+            memory
+                .compactions
+                .record_queued_threads(&coordinator, queueable.iter().map(|r| r.thread.key()));
+            if urgent.is_empty() {
+                continue;
+            }
+            urgent
+        } else {
+            reports
+        };
         if memory.in_flight.contains(&coordinator) {
             continue;
         }
@@ -991,12 +1346,39 @@ fn supervise(
         if waits_for_retry(&mut memory.retry, &coordinator, now) {
             continue;
         }
+        let (thread_seqs, queued_notes) = if holding {
+            (HashMap::new(), Vec::new())
+        } else {
+            memory.compactions.take_ready_queue(&coordinator)
+        };
+        let mut items: Vec<DeliveryItem> = queued_notes
+            .into_iter()
+            .map(DeliveryItem::Note)
+            .chain(reports.into_iter().map(|report| {
+                let seq = thread_seqs
+                    .get(&report.thread.key())
+                    .copied()
+                    .unwrap_or(u64::MAX);
+                DeliveryItem::Report { seq, report }
+            }))
+            .collect();
+        items.sort_by_key(DeliveryItem::seq);
         memory.in_flight.insert(coordinator.clone());
-        let back_line = memory.back_lines.get(&coordinator).cloned();
+        let back_line = if holding {
+            None
+        } else {
+            memory.back_lines.get(&coordinator).cloned()
+        };
+        let limit_resume_line = if holding {
+            None
+        } else {
+            limit_resumes.remove(&coordinator)
+        };
         deliveries.push(Delivery {
             coordinator,
-            reports,
+            items,
             back_line,
+            limit_resume_line,
         });
     }
     deliveries
@@ -1188,6 +1570,39 @@ fn empryo_thread_state(
     ThreadState::Finished
 }
 
+/// Returns saved compaction-queued turn replies that are older than (and differ from) the
+/// thread's newest reply on release, preserving arrival order without duplicates.
+fn earlier_queued_replies(saved: &[String], current: Option<&str>) -> Vec<String> {
+    let current_trimmed = current.map(str::trim).filter(|text| !text.is_empty());
+    let mut earlier: Vec<String> = Vec::new();
+    for text in saved {
+        let trimmed = text.trim();
+        if trimmed.is_empty() || current_trimmed == Some(trimmed) {
+            continue;
+        }
+        if !earlier.iter().any(|existing| existing == trimmed) {
+            earlier.push(trimmed.to_string());
+        }
+    }
+    earlier
+}
+
+fn push_unattempted(
+    item: DeliveryItem,
+    notes: &mut Vec<QueuedCoordinatorNote>,
+    seqs: &mut HashMap<SessionKey, u64>,
+) {
+    match item {
+        DeliveryItem::Note(note) => notes.push(note),
+        DeliveryItem::Report { seq, report } if seq != u64::MAX => {
+            seqs.entry(report.thread.key())
+                .and_modify(|existing| *existing = (*existing).min(seq))
+                .or_insert(seq);
+        }
+        DeliveryItem::Report { .. } => {}
+    }
+}
+
 async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, delivery: Delivery) {
     let round_started = now_ms();
     let coordinator = delivery.coordinator.clone();
@@ -1200,16 +1615,18 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             .unwrap_or(false);
     let mut failed = false;
     let mut delivered_any = false;
-    let reports = if coordinator_open {
-        delivery.reports
-    } else {
-        Vec::new()
-    };
+    let mut unattempted_notes: Vec<QueuedCoordinatorNote> = Vec::new();
+    let mut unattempted_seqs: HashMap<SessionKey, u64> = HashMap::new();
     if !coordinator_open && delivery.back_line.is_some() {
         // A closed coordinator hears its threads' reports when it is resumed; news of an outage
         // that ended is stale by then.
         if let Ok(mut memory) = memory.lock() {
             memory.back_lines.remove(&coordinator);
+        }
+    }
+    if !coordinator_open {
+        if let Some((_, keys)) = delivery.limit_resume_line.as_ref() {
+            ack_limit_resume_threads(&coordinator, keys);
         }
     }
     if let Some(line) = delivery.back_line.filter(|_| coordinator_open) {
@@ -1235,11 +1652,71 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             Err(_) => failed = true,
         }
     }
-    let reports = if failed { Vec::new() } else { reports };
+    if !failed {
+        if let Some((line, keys)) = delivery.limit_resume_line.filter(|_| coordinator_open) {
+            let ledger_key = (coordinator.clone(), line.clone());
+            let send_request_id = memory
+                .lock()
+                .map(|mut memory| {
+                    memory
+                        .report_send_ids
+                        .entry(ledger_key.clone())
+                        .or_insert_with(|| Uuid::new_v4().to_string())
+                        .clone()
+                })
+                .unwrap_or_else(|_| Uuid::new_v4().to_string());
+            match send_to_coordinator(&state, &coordinator, &line, &send_request_id).await {
+                Ok(()) => {
+                    delivered_any = true;
+                    if let Ok(mut memory) = memory.lock() {
+                        memory.report_send_ids.remove(&ledger_key);
+                    }
+                    ack_limit_resume_threads(&coordinator, &keys);
+                }
+                Err(_) => failed = true,
+            }
+        }
+    }
+    let items = if coordinator_open && !failed {
+        delivery.items
+    } else {
+        for item in delivery.items {
+            push_unattempted(item, &mut unattempted_notes, &mut unattempted_seqs);
+        }
+        Vec::new()
+    };
     // CDXC:Coordinators 2026-11-11 FIX:
     // GitHub #554 ("One failed report blocks every later report"): the round stopped at the first report that failed to send, so a report that keeps failing on its own held back every other thread's report to that coordinator for good. A failure now skips only that report; the round tries the next one, and stops at a second failure in a row, which says the coordinator itself is not taking messages (no point paying for every report's send then). The failed one is tried again on the next round, as before.
     let mut failed_in_a_row = 0usize;
-    for report in reports {
+    let mut item_iter = items.into_iter();
+    while let Some(item) = item_iter.next() {
+        let (report_seq, report) = match item {
+            DeliveryItem::Note(note) => {
+                match send_to_coordinator(
+                    &state,
+                    &coordinator,
+                    &note.message,
+                    &note.send_request_id,
+                )
+                .await
+                {
+                    Ok(()) => {
+                        delivered_any = true;
+                        failed_in_a_row = 0;
+                    }
+                    Err(_) => {
+                        unattempted_notes.push(note);
+                        failed = true;
+                        failed_in_a_row += 1;
+                        if failed_in_a_row >= 2 {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            DeliveryItem::Report { seq, report } => (seq, report),
+        };
         if let ReportKind::Waiting { key, .. } = &report.kind {
             let (check_state, thread, key) = (state.clone(), report.thread.clone(), key.clone());
             let waits =
@@ -1304,6 +1781,17 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             }
         }
         let thread_ref = report.sender.global_ref.clone();
+        let saved_queued_replies: Vec<String> = memory
+            .lock()
+            .ok()
+            .and_then(|memory| {
+                memory
+                    .compaction_queued_replies
+                    .get(&report.thread.key())
+                    .cloned()
+            })
+            .unwrap_or_default();
+        let saved_queued_count = saved_queued_replies.len();
         let (body, finished_text) = match &report.kind {
             ReportKind::Finished { cut_off } => {
                 use crate::notification_feed::body::{finished_turn_reply, FinishedTurnReply};
@@ -1325,7 +1813,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 // GitHub #748 (CDXC in notification_feed/body.rs): no turn ended since the last
                 // report, so there is nothing to report; the mark that queued it is cleared, only
                 // while no report was recorded meanwhile, so the next tick does not queue it again.
-                if !*cut_off && matches!(reply, Some(FinishedTurnReply::AlreadyReported)) {
+                if !*cut_off
+                    && saved_queued_replies.is_empty()
+                    && matches!(reply, Some(FinishedTurnReply::AlreadyReported))
+                {
                     let (settle_state, thread) = (state.clone(), report.thread.clone());
                     let _ = tokio::task::spawn_blocking(move || {
                         if let Ok(db) = open_gxserver_database(&settle_state.paths) {
@@ -1362,26 +1853,15 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     Some(FinishedTurnReply::New(text)) => Some(text),
                     _ => None,
                 };
-                let body = report_body(
-                    &if *cut_off {
-                        ThreadReport::CutOff {
-                            message: message.as_deref(),
-                        }
-                    } else {
-                        ThreadReport::Finished {
-                            message: message.as_deref(),
-                        }
-                    },
-                    &thread_ref,
-                );
-                let body = match report
+                let earlier_for_hold =
+                    earlier_queued_replies(&saved_queued_replies, message.as_deref());
+                let has_real_earlier = earlier_for_hold
+                    .iter()
+                    .any(|text| !coordinators::should_hold_finished_report(text, &report.thread));
+                let slow_retry = report
                     .session
                     .as_ref()
-                    .and_then(crate::accounts::api_errors::slow_retry_note)
-                {
-                    Some(note) => format!("{body}\n\n{note}"),
-                    None => body,
-                };
+                    .and_then(crate::accounts::api_errors::slow_retry_note);
                 // A GBot's chat working on work handed to it says whose report it is ("Researcher
                 // reports on A12"), server/src/gbots/assign.rs.
                 let (heading_state, heading_key) = (state.clone(), report.thread.key());
@@ -1395,6 +1875,134 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 .await
                 .ok()
                 .flatten();
+                // GitHub #809 (CDXC in coordinators/held_reports.rs): hold in-between turns that
+                // carry no result so they ride along with the thread's next real report instead of
+                // waking the coordinator. Never hold when an earlier compaction-queued turn carried
+                // a real result.
+                if !*cut_off
+                    && !has_real_earlier
+                    && slow_retry.is_none()
+                    && heading.is_none()
+                    && message.as_deref().is_some_and(|text| {
+                        coordinators::should_hold_finished_report(text, &report.thread)
+                            && !crate::visual_pages::has_page_blocks(text)
+                    })
+                {
+                    let held_text = message.unwrap_or_default();
+                    let held_at = now_ms();
+                    let thread_key = report.thread.key();
+                    let (held_snapshot, held_version, held_count) = memory
+                        .lock()
+                        .map(|mut memory| {
+                            let list = memory.held_reports.entry(thread_key.clone()).or_default();
+                            for earlier in &earlier_for_hold {
+                                list.push(coordinators::HeldThreadReport::new(earlier, held_at));
+                            }
+                            list.push(coordinators::HeldThreadReport::new(&held_text, held_at));
+                            let len = list.len();
+                            memory.held_reports_version =
+                                memory.held_reports_version.saturating_add(1);
+                            if saved_queued_count > 0 {
+                                if let Some(saved) =
+                                    memory.compaction_queued_replies.get_mut(&thread_key)
+                                {
+                                    let drain = saved_queued_count.min(saved.len());
+                                    saved.drain(..drain);
+                                    if saved.is_empty() {
+                                        memory.compaction_queued_replies.remove(&thread_key);
+                                    }
+                                }
+                            }
+                            (
+                                memory.held_reports.clone(),
+                                memory.held_reports_version,
+                                len,
+                            )
+                        })
+                        .unwrap_or_default();
+                    let (save_state, thread, settled_text) =
+                        (state.clone(), report.thread.clone(), held_text.clone());
+                    let _ = tokio::task::spawn_blocking(move || {
+                        coordinators::save_held_reports_versioned(
+                            &save_state.paths,
+                            &held_snapshot,
+                            held_version,
+                        );
+                        settle_report(&save_state, &thread, Some(&settled_text), None, false);
+                    })
+                    .await;
+                    let _ = state.logger.log_routine(
+                        crate::logging::DiagnosticLogScenario::ServerLifecycle,
+                        GxserverLogInput {
+                            level: LogLevel::Info,
+                            event: "coordinatorReportHeld".to_string(),
+                            server_id: Some(state.metadata.server_id.clone()),
+                            request_id: None,
+                            client: None,
+                            duration_ms: None,
+                            error: None,
+                            details: Some(json!({
+                                "coordinatorProjectId": coordinator.0,
+                                "coordinatorSessionId": coordinator.1,
+                                "threadSessionId": report.thread.session_id,
+                                "heldCount": held_count,
+                            })),
+                        },
+                    );
+                    continue;
+                }
+                // A Live page the thread showed becomes the coordinator's own page, so the user
+                // answers it in the coordinator's Inbox (visual_pages/forward.rs,
+                // CDXC:Coordinators 2026-11-29).
+                let (message, page_note) = match message {
+                    Some(text) if crate::visual_pages::has_page_blocks(&text) => {
+                        let forward_state = state.clone();
+                        let coordinator_ref = crate::ids::create_global_session_ref(
+                            state.metadata.server_id.as_str(),
+                            &coordinator.0,
+                            &coordinator.1,
+                        );
+                        let original = text.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let forwarded = crate::visual_pages::forward_thread_pages(
+                                &forward_state,
+                                &coordinator_ref,
+                                &original,
+                                |id| {
+                                    crate::visual_pages::stored_page(
+                                        &forward_state.paths.root_dir,
+                                        id,
+                                    )
+                                },
+                            );
+                            let note = crate::visual_pages::forwarded_note(&forwarded);
+                            (Some(forwarded.message), note)
+                        })
+                        .await
+                        .unwrap_or((Some(text), None))
+                    }
+                    message => (message, None),
+                };
+                let body = report_body(
+                    &if *cut_off {
+                        ThreadReport::CutOff {
+                            message: message.as_deref(),
+                        }
+                    } else {
+                        ThreadReport::Finished {
+                            message: message.as_deref(),
+                        }
+                    },
+                    &thread_ref,
+                );
+                let body = match page_note {
+                    Some(note) => format!("{body}\n\n{note}"),
+                    None => body,
+                };
+                let body = match slow_retry {
+                    Some(note) => format!("{body}\n\n{note}"),
+                    None => body,
+                };
                 let body = match heading {
                     Some(heading) => format!("{heading}\n\n{body}"),
                     None => body,
@@ -1463,6 +2071,26 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 ),
                 None,
             ),
+            ReportKind::HeldIdleFlush => (String::new(), None),
+        };
+        let earlier_turns = earlier_queued_replies(&saved_queued_replies, finished_text.as_deref());
+        let held_for_thread: Vec<coordinators::HeldThreadReport> = memory
+            .lock()
+            .ok()
+            .and_then(|memory| memory.held_reports.get(&report.thread.key()).cloned())
+            .unwrap_or_default();
+        let held_count = held_for_thread.len();
+        let body = if matches!(report.kind, ReportKind::HeldIdleFlush) {
+            if held_for_thread.is_empty() {
+                continue;
+            }
+            coordinators::append_earlier_turns(
+                coordinators::idle_flush_report_body(&held_for_thread, &thread_ref),
+                &earlier_turns,
+            )
+        } else {
+            let body = coordinators::append_earlier_turns(body, &earlier_turns);
+            coordinators::append_held_reports(body, &held_for_thread)
         };
         let message = agent_message(&report.sender, &body);
         let report_key = (coordinator.clone(), message.clone());
@@ -1481,8 +2109,33 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 delivered_any = true;
                 failed_in_a_row = 0;
                 let mut idle_progress = None;
+                let mut held_snapshot_to_save = None;
                 if let Ok(mut memory) = memory.lock() {
                     memory.report_send_ids.remove(&report_key);
+                    if saved_queued_count > 0 {
+                        let thread_key = report.thread.key();
+                        if let Some(saved) = memory.compaction_queued_replies.get_mut(&thread_key) {
+                            let drain = saved_queued_count.min(saved.len());
+                            saved.drain(..drain);
+                            if saved.is_empty() {
+                                memory.compaction_queued_replies.remove(&thread_key);
+                            }
+                        }
+                    }
+                    if held_count > 0 {
+                        let thread_key = report.thread.key();
+                        if let Some(list) = memory.held_reports.get_mut(&thread_key) {
+                            let drain = held_count.min(list.len());
+                            list.drain(..drain);
+                            if list.is_empty() {
+                                memory.held_reports.remove(&thread_key);
+                            }
+                            memory.held_reports_version =
+                                memory.held_reports_version.saturating_add(1);
+                            held_snapshot_to_save =
+                                Some((memory.held_reports.clone(), memory.held_reports_version));
+                        }
+                    }
                     if let ReportKind::Stalled { due } = &report.kind {
                         memory
                             .report_send_ids
@@ -1500,6 +2153,17 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                             idle_progress = watch.unsaved();
                         }
                     }
+                }
+                if let Some((snapshot, version)) = held_snapshot_to_save {
+                    let save_state = state.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        coordinators::save_held_reports_versioned(
+                            &save_state.paths,
+                            &snapshot,
+                            version,
+                        );
+                    })
+                    .await;
                 }
                 // Saved at once, so a restart right after this report does not send it again.
                 if let Some(progress) = idle_progress {
@@ -1522,12 +2186,13 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 if let ReportKind::SelfHeal { report: heal } = &report.kind {
                     crate::session_self_heal::ack_report(&report.thread.key(), heal.id);
                 }
-                // A stall, idle or self-heal report changes nothing on the thread's record.
+                // A stall, idle, self-heal or held-flush report changes nothing on the thread's record.
                 if matches!(
                     report.kind,
                     ReportKind::Stalled { .. }
                         | ReportKind::IdleWaiting { .. }
                         | ReportKind::SelfHeal { .. }
+                        | ReportKind::HeldIdleFlush
                 ) {
                     continue;
                 }
@@ -1588,6 +2253,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         })),
                     },
                 );
+                if report_seq != u64::MAX {
+                    unattempted_seqs
+                        .entry(report.thread.key())
+                        .and_modify(|existing| *existing = (*existing).min(report_seq))
+                        .or_insert(report_seq);
+                }
                 failed = true;
                 failed_in_a_row += 1;
                 if failed_in_a_row >= 2 {
@@ -1595,6 +2266,18 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 }
                 continue;
             }
+        }
+    }
+    for remaining in item_iter {
+        push_unattempted(remaining, &mut unattempted_notes, &mut unattempted_seqs);
+    }
+    if !unattempted_notes.is_empty() || !unattempted_seqs.is_empty() {
+        if let Ok(mut memory) = memory.lock() {
+            memory.compactions.restore_ready_queue(
+                &coordinator,
+                unattempted_notes,
+                unattempted_seqs,
+            );
         }
     }
     let paused_for_limit = if failed {
@@ -1723,7 +2406,9 @@ async fn nudge_thread(
     sent
 }
 
-/// The idle watch of a thread whose turn ended and was reported: its report when one is due.
+/// The idle watch of a thread whose turn ended and was reported: its report when one is due. A
+/// thread that never reported counts from its start, so a first turn cut off (a crash, a restart
+/// that lost its task) is watched too (CDXC:Coordinators 2026-11-29 in session_self_heal_runtime.rs).
 fn idle_wait_report(
     db: &rusqlite::Connection,
     memory: &mut SupervisorMemory,
@@ -1732,7 +2417,12 @@ fn idle_wait_report(
     turn_open: bool,
     now: i64,
 ) -> Option<ReportKind> {
-    let since = thread.reported_at.as_deref().and_then(parse_iso_ms_opt)?;
+    let since = parse_iso_ms_opt(
+        thread
+            .reported_at
+            .as_deref()
+            .unwrap_or(thread.created_at.as_str()),
+    )?;
     let key = thread.key();
     // A later report means a later turn ended: its idle clock starts there. A watch that starts
     // (a new stretch, or the first tick after a restart) picks up the rounds the thread's row kept.
@@ -1744,9 +2434,14 @@ fn idle_wait_report(
         let saved = coordinators::read_idle_progress(db, &thread.project_id, &thread.session_id)
             .ok()
             .flatten();
-        memory
-            .idle_waits
-            .insert(key.clone(), coordinators::IdleWatch::resume(since, saved));
+        let fresh = saved.as_ref().is_none_or(|saved| saved.since != since);
+        let mut watch = coordinators::IdleWatch::resume(since, saved);
+        // Its start may be long ago: its rounds count from the first time it is seen idle, so its
+        // first report is round one with its nudge, never "still idle after the nudge" at once.
+        if fresh && thread.reported_at.is_none() {
+            watch.hold(now);
+        }
+        memory.idle_waits.insert(key.clone(), watch);
     }
     let watch = memory.idle_waits.get_mut(&key)?;
     let due = watch.observe(session, thread, turn_open, now);
@@ -2550,16 +3245,20 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     let body_text = coordinators::note_report_body(&note);
     let message = agent_message(&sender, &body_text);
     let send_request_id = Uuid::new_v4().to_string();
-    if let Err(error) =
-        send_to_coordinator(state, &coordinator_key, &message, &send_request_id).await
-    {
-        return fail(DomainStateError {
-            code: "deliveryFailed",
-            message: format!(
-                "Recorded the note, but could not deliver it to the coordinator: {}",
-                error.trim()
-            ),
-        });
+    let queued_for_compaction =
+        enqueue_note_if_holding(&coordinator_key, message.clone(), send_request_id.clone());
+    if !queued_for_compaction {
+        if let Err(error) =
+            send_to_coordinator(state, &coordinator_key, &message, &send_request_id).await
+        {
+            return fail(DomainStateError {
+                code: "deliveryFailed",
+                message: format!(
+                    "Recorded the note, but could not deliver it to the coordinator: {}",
+                    error.trim()
+                ),
+            });
+        }
     }
 
     routed_json(
@@ -2572,6 +3271,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
                 "note": note,
                 "recordedAt": recorded_at,
                 "coordinatorRef": coordinator_ref,
+                "queued": queued_for_compaction,
             }),
         ),
     )

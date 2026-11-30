@@ -330,7 +330,8 @@ pub(crate) fn codex_permissions_choice(
     label: &str,
     source: SessionChatOptionEvidence,
 ) -> Option<SessionChatDetectedChoice> {
-    let label = label.trim();
+    // One of Ghostex's own profiles is shown by its plain name, not the name one launch gave it.
+    let label = crate::agents::codex_profile_plain_name(label.trim());
     if label.is_empty() {
         return None;
     }
@@ -761,6 +762,7 @@ pub(super) fn match_grok_segment(segment: &str) -> Option<SessionChatDetectedSel
         context_window: None,
         terminal_status_line: None,
         fast: None,
+        plan: None,
         context_usage: None,
         claude_status: None,
         codex_status: None,
@@ -1017,6 +1019,7 @@ pub(super) fn match_antigravity_statusline(line: &str) -> Option<SessionChatDete
             context_window: None,
             terminal_status_line: None,
             fast: None,
+            plan: None,
             context_usage: None,
             claude_status: None,
             codex_status: None,
@@ -1082,6 +1085,7 @@ pub(super) fn match_antigravity_statusline(line: &str) -> Option<SessionChatDete
         context_window: None,
         terminal_status_line: None,
         fast: None,
+        plan: None,
         context_usage: None,
         claude_status: None,
         codex_status: None,

@@ -137,6 +137,28 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("toggleChatFilesLinks")), ("kind", J::Str("focusedChatAction"))]),
     },
+    // CDXC:SessionChat 2026-11-28 DECISION:
+    // User (Q134 "No keys by default"): the minimap's previous and next prompt arrows have hotkeys with no key until one is set here (apps/desktop/src/app/native_chat/minimap.rs).
+    HotkeyDefinition {
+        id: "previousChatPrompt",
+        title: "Previous Prompt",
+        description: "Scroll the chat you are in up to the prompt before the one in view, like the arrow above the chat's minimap.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("previousChatPrompt")), ("kind", J::Str("focusedChatAction"))]),
+    },
+    HotkeyDefinition {
+        id: "nextChatPrompt",
+        title: "Next Prompt",
+        description: "Scroll the chat you are in down to the next prompt, like the arrow below the chat's minimap.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("nextChatPrompt")), ("kind", J::Str("focusedChatAction"))]),
+    },
     // CDXC:Worktrees 2026-11-04 DECISION:
     // User (Q1228 "Set 1"): Option+O, Option+M, Option+W and Option+B change the new chat's bar (project, computer, where it runs, and the branch or worktree), the way Option+P opens the model picker. They act only while a new chat's message box has focus and its bar shows; anywhere else the key types as usual. On a Mac they take those Option letters from the message box, which the descriptions say, so a keyboard that types a real letter with one can rebind it.
     // SEE-ALSO: apps/desktop/src/app/native_chat/tray_hotkeys.rs, apps/desktop/src/app/hotkeys.rs (`gpui_chat_owned_hotkey_action_id`).
@@ -183,7 +205,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "newChatPickAgent",
         title: "New Chat: Agent",
-        description: "While a new chat's message box has focus, open the agent list in the bar above it. It takes Option+A from the message box on a Mac (no å there): if your keyboard types a letter with Option+A, pick another key.",
+        description: "While a new chat's message box has focus, open the model picker at the bottom left, where each agent has a tab. It takes Option+A from the message box on a Mac (no å there): if your keyboard types a letter with Option+A, pick another key.",
         default_key: "alt+a",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -291,6 +313,20 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         alternate_default_keys: &[],
         retired_default_keys: &["cmd+n", "cmd+t"],
         action: J::Obj(&[("id", J::Str("createSession")), ("kind", J::Str("createSession"))]),
+    },
+    // CDXC:Hotkeys 2026-11-28 DECISION:
+    // User (Q5426): Reopen the most recently closed session with one key, using the existing
+    // Previous Sessions restore path. Cmd+Shift+T stays on New Terminal; no default key is set
+    // because no other chord is clearly free and natural across platforms.
+    HotkeyDefinition {
+        id: "reopenClosedSession",
+        title: "Reopen Closed Session",
+        description: "Reopen the most recently closed session.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("reopenClosedSession")), ("kind", J::Str("reopenClosedSession"))]),
     },
     // CDXC:CommandPalette 2026-06-13-10:26:
     // Cmd+Shift+P is the default command-palette shortcut for the macOS app. It
@@ -1012,6 +1048,49 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         alternate_default_keys: &[],
         retired_default_keys: &[],
         action: J::Obj(&[("focusedPaneAction", J::Str("generateSessionTitle")), ("id", J::Str("generateSessionTitle")), ("kind", J::Str("focusedPaneAction"))]),
+    },
+    // CDXC:Hotkeys 2026-11-28 DECISION:
+    // User (Q5432): Shortcuts for Pin / Unpin, Snooze, Park and Copy Link on the focused session,
+    // running the existing session menu commands. Unassigned by default per user note.
+    HotkeyDefinition {
+        id: "pinFocusedSession",
+        title: "Session: Pin / Unpin",
+        description: "Pin or unpin the focused session in the sidebar.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("focusedPaneAction", J::Str("pinFocusedSession")), ("id", J::Str("pinFocusedSession")), ("kind", J::Str("focusedPaneAction"))]),
+    },
+    HotkeyDefinition {
+        id: "snoozeFocusedSession",
+        title: "Session: Snooze",
+        description: "Snooze or unsnooze the focused session.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("focusedPaneAction", J::Str("snoozeFocusedSession")), ("id", J::Str("snoozeFocusedSession")), ("kind", J::Str("focusedPaneAction"))]),
+    },
+    HotkeyDefinition {
+        id: "parkFocusedSession",
+        title: "Session: Park",
+        description: "Park or unpark the focused session.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("focusedPaneAction", J::Str("parkFocusedSession")), ("id", J::Str("parkFocusedSession")), ("kind", J::Str("focusedPaneAction"))]),
+    },
+    HotkeyDefinition {
+        id: "copyFocusedSessionLink",
+        title: "Session: Copy Link",
+        description: "Copy the link to the focused session.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("focusedPaneAction", J::Str("copyFocusedSessionLink")), ("id", J::Str("copyFocusedSessionLink")), ("kind", J::Str("focusedPaneAction"))]),
     },
     // CDXC:Navigation 2026-09-19 DECISION:
     // User: Back/Forward take Cmd+[ and Cmd+] so they match Chrome, and Previous/Next Group give

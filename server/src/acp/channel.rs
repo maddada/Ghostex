@@ -127,6 +127,7 @@ pub(crate) fn write_one_shot_channel_secret_file(
     }
     use std::io::Write as _;
     let mut file = opts.open(&path)?;
+    crate::platform::owner_only::restrict_file(&path);
     file.write_all(secret.as_bytes())?;
     file.flush()?;
     Ok(Some(path))
@@ -259,7 +260,17 @@ pub(crate) fn session_title(project_id: &str, session_id: &str) -> Option<String
             }
         }
     }
-    let state = channel_state(project_id, session_id)?;
+    let Some(state) = channel_state(project_id, session_id) else {
+        // A host that did not answer is not asked again until the cache lifetime passes, keeping
+        // the title it last reported: every hook and title event of a busy Native session calls
+        // here, and each unanswered probe waits the full pickup timeout.
+        let mut cache = SESSION_TITLE_CACHE.lock().ok()?;
+        let entry = cache
+            .entry((project_id.to_string(), session_id.to_string()))
+            .or_insert((Instant::now(), None));
+        entry.0 = Instant::now();
+        return entry.1.clone();
+    };
     extract_state_session_title(&state)
 }
 
@@ -395,6 +406,27 @@ pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), Doma
     })
 }
 
+/// Stop one (`task_id = Some`) or all (`task_id = None`) running background shells on an active
+/// Native OpenCode session.
+pub(crate) async fn stop_opencode_background(
+    project_id: &str,
+    session_id: &str,
+    task_id: Option<&str>,
+) -> Result<Value, String> {
+    if live(project_id, session_id, "stop_background").is_none() {
+        return Err("The OpenCode session isn't running.".to_string());
+    }
+    request(
+        project_id,
+        session_id,
+        "stop_background",
+        json!({ "taskId": task_id }),
+        Duration::from_secs(10),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
 /// Answer a pending ACP `session/request_permission` request.
 pub(crate) async fn answer_permission(
     project_id: &str,
@@ -463,14 +495,23 @@ pub(crate) async fn answer_question(
     })
 }
 
-/// Change model/effort on a live ACP session.
+/// Change model/effort on a live ACP session, for the agent `family` the pick was made for.
+///
+/// CDXC:Drafts 2026-11-30 WHY: A new chat switched to another agent keeps the old agent's Native host connected for about 0.3 s after `switchDraftAgent` answers, and a model picked for the new agent reached that old host and was counted as applied (a Cursor model set on Claude, and saved as Cursor's default). A pick whose family is not the connected host's waits as if no host were connected, so it stays pending until the right host is up.
 pub(crate) async fn set_model(
     project_id: &str,
     session_id: &str,
+    family: &str,
     model: &str,
     effort: &str,
 ) -> Result<Value, DomainStateError> {
-    if live(project_id, session_id, "model").is_none() {
+    let host_family = live(project_id, session_id, "model")
+        .map(|channel| crate::acp::acp_family_from_channel_agent(&channel.agent));
+    let wrong_host = match (&host_family, crate::acp::canonical_native_family(family)) {
+        (Some(Some(host)), Some(picked)) => host != picked,
+        _ => false,
+    };
+    if host_family.is_none() || wrong_host {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
             message: "The Native host is not connected yet.".to_string(),
@@ -490,6 +531,78 @@ pub(crate) async fn set_model(
     .map_err(|error| DomainStateError {
         code: "invalidParams",
         message: format!("Native model change failed: {error}"),
+    })
+}
+
+/// The person closed one of the Native host's own notices (`agentNote`): the host stops listing
+/// it, so the next one shows (driver_codex_notices.rs). A host that does not know the command (an
+/// earlier Ghostex's, or another agent's) keeps its list, and the card stays closed in that client.
+pub(crate) async fn dismiss_notice(project_id: &str, session_id: &str, detected_at: &str) {
+    if live(project_id, session_id, "dismiss_notice").is_none() {
+        return;
+    }
+    let _ = request(
+        project_id,
+        session_id,
+        "dismiss_notice",
+        json!({ "detectedAt": detected_at }),
+        Duration::from_secs(10),
+    )
+    .await;
+}
+
+/// Why a live Native Codex chat cannot take Plan mode or Fast mode: its host was started by an
+/// earlier Ghostex, keeps running through an update and does not know `turn_options`. The chat
+/// gets both once it is restarted. `None` for a host that knows it, and for a chat with no live
+/// host (the one that starts next knows it). Checked before a pick is queued as well, so such a
+/// chat is told at once instead of holding its messages behind a pick that can never apply.
+pub(crate) fn codex_turn_options_refusal(
+    project_id: &str,
+    session_id: &str,
+) -> Option<DomainStateError> {
+    (live(project_id, session_id, "state").is_some()
+        && live(project_id, session_id, "turn_options").is_none())
+    .then(|| DomainStateError {
+        code: "invalidParams",
+        message: "Restart this chat to use Plan mode and Fast mode. It was started before Ghostex was updated.".to_string(),
+    })
+}
+
+/// Set Plan mode and Fast mode on a live Native Codex chat (`turn_options`): its host sends them
+/// with every turn from then on (driver_codex_turn_options.rs). `None` leaves one as it is.
+pub(crate) async fn set_codex_turn_options(
+    project_id: &str,
+    session_id: &str,
+    plan_mode: Option<bool>,
+    fast_mode: Option<bool>,
+) -> Result<Value, DomainStateError> {
+    if live(project_id, session_id, "state").is_none() {
+        return Err(DomainStateError {
+            code: "dependencyUnavailable",
+            message: "The Native host is not connected yet.".to_string(),
+        });
+    }
+    if let Some(error) = codex_turn_options_refusal(project_id, session_id) {
+        return Err(error);
+    }
+    let mut params = Map::new();
+    if let Some(plan) = plan_mode {
+        params.insert("planMode".to_string(), json!(plan));
+    }
+    if let Some(fast) = fast_mode {
+        params.insert("fastMode".to_string(), json!(fast));
+    }
+    request(
+        project_id,
+        session_id,
+        "turn_options",
+        Value::Object(params),
+        Duration::from_secs(15),
+    )
+    .await
+    .map_err(|error| DomainStateError {
+        code: "invalidParams",
+        message: format!("Native option change failed: {error}"),
     })
 }
 
@@ -1166,7 +1279,9 @@ pub(crate) async fn switch_to_cli(
                 code: "notFound",
                 message: "The session no longer exists.".to_string(),
             })?;
-        Ok::<_, DomainStateError>(crate::accounts::hub::session_hub_refusal(&paths, &session))
+        Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
+            &paths, &session,
+        ))
     })
     .await
     .map_err(|error| DomainStateError {
@@ -1706,7 +1821,7 @@ pub(crate) async fn switch_to_acp(
         let family = session_native_switch_family(&session)?;
         let already_acp = super::session_is_acp(&session);
         let hub_refusal = (!already_acp)
-            .then(|| crate::accounts::hub::session_hub_refusal(&paths, &session))
+            .then(|| crate::accounts::test_server_home::session_start_refusal(&paths, &session))
             .flatten();
         Ok::<_, DomainStateError>((session, family, already_acp, hub_refusal))
     })
@@ -2124,7 +2239,7 @@ pub(crate) async fn execute_switch_to_acp(
                 .flatten()
                 .is_some();
             let hub_refusal = (!already_acp)
-                .then(|| crate::accounts::hub::session_hub_refusal(&paths, &session))
+                .then(|| crate::accounts::test_server_home::session_start_refusal(&paths, &session))
                 .flatten();
             Ok::<_, DomainStateError>((session, family, already_acp, is_thread, hub_refusal))
         })

@@ -57,6 +57,7 @@ pub(crate) struct ProjectContextInput {
     pub(crate) work_pull_requests: bool,
     pub(crate) work_github: bool,
     pub(crate) work_tracker_github: bool,
+    pub(crate) work_jira_create_url: Option<String>,
     /// The home project (`PresentationProject::is_home`), drawn under Main Hub's row.
     pub(crate) is_home: bool,
     /// Ask Ghostex AI's project (`PresentationProject::is_help_home`): its chats are listed in
@@ -306,6 +307,7 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         work_pull_requests: project.work_pull_requests,
         work_github: project.work_github,
         work_tracker_github: project.work_tracker_github,
+        work_jira_create_url: project.work_jira_create_url.clone(),
         is_home: project.is_home,
         is_no_project: project.is_no_project,
         gbot: project.gbot.clone(),
@@ -387,13 +389,7 @@ pub(crate) fn lay_out_group_rows(
         &ui.collapse.expanded_coordinator_older_threads,
         now_ms,
     );
-    super::chief::fold_home_machine_rows(
-        &mut sessions,
-        &mut section_by_session,
-        is_home,
-        storage_id,
-        &ui.collapse.expanded_machine_folds,
-    );
+    super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);
     let section_collapse = ui
         .collapse
         .section_collapse

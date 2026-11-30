@@ -374,6 +374,7 @@ pub(crate) fn session_row(
         is_pinned: session.is_pinned || session.is_chief,
         is_chief: session.is_chief,
         is_autopilot_supervisor: false,
+        named_by_computer: false,
         opened_by_chief: session
             .gbots_chat
             .as_ref()
@@ -493,6 +494,12 @@ pub(crate) fn session_row(
             .as_ref()
             .map(super::links::SessionLinks::from_presentation)
             .filter(|links| !links.is_empty()),
+        forked_from_session_id: session
+            .forked_from_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string),
         key: Some(key),
     }
 }

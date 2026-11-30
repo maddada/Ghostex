@@ -245,6 +245,21 @@ pub struct ChatMessage {
     /// takes the block out of the row, and draws "2 held notes went in with this message".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_notes: Option<Vec<String>>,
+    /// Token counts an agent recorded on a compaction record (Claude's `compact_boundary`,
+    /// Copilot's `session.compaction_complete`, Pi/OMP's `compaction`). Absent on every other row,
+    /// when the agent recorded no counts, and from an older gxserver; ignored by older clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<CompactionInfo>,
+}
+
+/// Token counts recorded on an agent's compaction event, in raw tokens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_before: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_after: Option<u64>,
 }
 
 /// An OMP custom message's type (`advisor`, `async-result`, `irc:incoming`, …) and its details.
@@ -332,7 +347,7 @@ pub struct TurnLifecycle {
 /// | Key | Absent means |
 /// | --- | --- |
 /// | `prompt`, `terminalNotice`, `terminalActivity`, `agentFleet`, `agentTasks`, `agentGone` | CLEARED |
-/// | `selectedOptions`, `draft`, `appCommands`, `returnedPrompt`, `coordinatorThreads`, `sideChats`, `agentMessageDeliveries`, `secretRequests`, `needsYou` | UNCHANGED |
+/// | `selectedOptions`, `draft`, `appCommands`, `returnedPrompt`, `coordinatorThreads`, `sideChats`, `agentMessageDeliveries`, `secretRequests`, `needsYou`, `branchChange` | UNCHANGED |
 /// | `queue` | the daemon has no queue support (present even when empty otherwise) |
 /// | `screenProbed` | not probed yet (sticky once true) |
 /// | `agentSessionId` | snapshot or replaced: cleared; state: unchanged |
@@ -343,6 +358,7 @@ pub struct TurnLifecycle {
 /// | `laterQuestionUntil` | UNCHANGED (a daemon before 2026-11-16 never writes it) |
 /// | `resourceIndex` | UNCHANGED (a daemon before 2026-10-30 never writes it) |
 /// | `agentRestartedAt` | UNCHANGED (a daemon before 2026-11-24 never writes it) |
+/// | `quotePills` | UNCHANGED (a daemon before 2026-11-28 never writes it, so its chats start without) |
 ///
 /// Payload shapes are kept loose (`Value`) until the native chat needs each one typed; every one
 /// has a TypeScript interface in `packages/shared/session-chat.ts`.
@@ -404,7 +420,8 @@ pub struct ChatSideState {
     pub side_chat_of: Option<Value>,
     /// The secret requests an agent of this session made with `ghostex secret request`
     /// (`[{ id, label, reason, placeholder?, status, createdAtMs, expiresAtMs,
-    /// acceptsReference }]`, server/src/secret_requests/), never a value; the private cards above
+    /// acceptsReference, dismissible? }]`, server/src/secret_requests/; `dismissible` marks a
+    /// saved card its reader may close), never a value; the private cards above
     /// its composer. gxserver writes it on every frame. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_requests: Option<Value>,
@@ -414,6 +431,12 @@ pub struct ChatSideState {
     /// every frame since 2026-11-16. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_you: Option<Value>,
+    /// The branch this chat last ran on when its folder is on another one now (`{ lastBranch,
+    /// currentBranch }`, or `{}` for none, server/src/session_branch_change.rs); the Branch changed
+    /// card above its composer. gxserver writes it on every frame since 2026-11-28. Absent means
+    /// unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_change: Option<Value>,
     /// This session's own work items while the Work items extension is on (`{ enabled, work?,
     /// topic? }`, server/src/coordinators/session_work.rs): the Work panel, its dock rows and the
     /// header's Work button for an ordinary session. `{ enabled: false }` for a coordinator, its
@@ -484,6 +507,12 @@ pub struct ChatSideState {
     /// Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub non_cli_mode: Option<bool>,
+    /// True when this gxserver turns quote pills (`ghostex-quote:` links, gx-chat-core
+    /// `composer/quote_pills.rs`) into plain "> " quotes before the agent gets them, so the chat
+    /// may put pills in the chat box. A gxserver before 2026-11-28 never writes it, and its chats
+    /// keep plain quotes. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_pills: Option<bool>,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     /// Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]

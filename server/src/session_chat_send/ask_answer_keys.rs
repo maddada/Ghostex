@@ -529,10 +529,32 @@ pub fn build_antigravity_ask_answer_keys(
     questions: &[SessionChatQuestion],
     selections: &[SessionChatQuestionSelection],
 ) -> Vec<AskAnswerKeyGroup> {
+    antigravity_ask_answer_keys_by_question(questions, selections)
+        .into_iter()
+        .flat_map(|keys| keys.groups)
+        .collect()
+}
+
+/// One question's part of [`build_antigravity_ask_answer_keys`].
+pub struct AntigravityQuestionKeys {
+    pub groups: Vec<AskAnswerKeyGroup>,
+    /// The first of `groups` that is typed into the question's Write-in field, which the keys
+    /// before it opened.
+    pub write_in_from: Option<usize>,
+}
+
+/// [`build_antigravity_ask_answer_keys`], question by question, so each question's keys can be
+/// checked against the question the panel shows as they are written.
+pub fn antigravity_ask_answer_keys_by_question(
+    questions: &[SessionChatQuestion],
+    selections: &[SessionChatQuestionSelection],
+) -> Vec<AntigravityQuestionKeys> {
     const ASK_UP: &str = "\u{1b}[A";
     const ASK_SKIP: &str = "\u{1b}";
-    let mut groups: Vec<AskAnswerKeyGroup> = Vec::new();
+    let mut by_question: Vec<AntigravityQuestionKeys> = Vec::new();
     for (question_index, question) in questions.iter().enumerate() {
+        let mut groups: Vec<AskAnswerKeyGroup> = Vec::new();
+        let mut write_in_from: Option<usize> = None;
         let last = question_index + 1 == questions.len();
         let selection = selections.get(question_index);
         let other = selection_other(selection);
@@ -558,38 +580,46 @@ pub fn build_antigravity_ask_answer_keys(
             }
             cursor = row;
         };
-        if indices.is_empty() && other.is_empty() {
-            groups.push(AskAnswerKeyGroup::Raw(ASK_SKIP.to_string()));
-            continue;
-        }
-        if question.multi_select {
-            for index in &indices {
-                reach(&mut groups, *index, ASK_SPACE);
+        'keys: {
+            if indices.is_empty() && other.is_empty() {
+                groups.push(AskAnswerKeyGroup::Raw(ASK_SKIP.to_string()));
+                break 'keys;
+            }
+            if question.multi_select {
+                for index in &indices {
+                    reach(&mut groups, *index, ASK_SPACE);
+                }
+                if !other.is_empty() {
+                    reach(&mut groups, write_in_row, ASK_ENTER);
+                    write_in_from = Some(groups.len());
+                    groups.push(AskAnswerKeyGroup::Text(other.to_string()));
+                    groups.push(AskAnswerKeyGroup::Raw(ASK_ENTER.to_string()));
+                } else if last {
+                    groups.push(AskAnswerKeyGroup::Raw(ASK_ENTER.to_string()));
+                } else {
+                    groups.push(AskAnswerKeyGroup::Raw(ASK_NEXT_TAB.to_string()));
+                }
+                break 'keys;
             }
             if !other.is_empty() {
+                // Single-value answer: picked labels join the write-in text as one string (the
+                // Claude single-select rule).
                 reach(&mut groups, write_in_row, ASK_ENTER);
-                groups.push(AskAnswerKeyGroup::Text(other.to_string()));
+                write_in_from = Some(groups.len());
+                groups.push(AskAnswerKeyGroup::Text(
+                    answer_labels(question, selection).join(", "),
+                ));
                 groups.push(AskAnswerKeyGroup::Raw(ASK_ENTER.to_string()));
-            } else if last {
-                groups.push(AskAnswerKeyGroup::Raw(ASK_ENTER.to_string()));
-            } else {
-                groups.push(AskAnswerKeyGroup::Raw(ASK_NEXT_TAB.to_string()));
+                break 'keys;
             }
-            continue;
+            reach(&mut groups, indices[0], ASK_ENTER);
         }
-        if !other.is_empty() {
-            // Single-value answer: picked labels join the write-in text as one string (the
-            // Claude single-select rule).
-            reach(&mut groups, write_in_row, ASK_ENTER);
-            groups.push(AskAnswerKeyGroup::Text(
-                answer_labels(question, selection).join(", "),
-            ));
-            groups.push(AskAnswerKeyGroup::Raw(ASK_ENTER.to_string()));
-            continue;
-        }
-        reach(&mut groups, indices[0], ASK_ENTER);
+        by_question.push(AntigravityQuestionKeys {
+            groups,
+            write_in_from,
+        });
     }
-    groups
+    by_question
 }
 
 /// Whether Antigravity's ask_question panel is on screen at its first question, which is where
@@ -598,11 +628,75 @@ pub fn antigravity_question_panel_at_start(
     questions: &[SessionChatQuestion],
     screen_text: &str,
 ) -> bool {
-    let header = format!("Question 1/{}:", questions.len());
-    screen_text
+    questions.first().is_some_and(|first| {
+        antigravity_question_panel_shows(0, questions.len(), &first.question, screen_text)
+    })
+}
+
+/// Whether Antigravity's ask_question panel is on screen at question `at` (from 0) of `of`, with
+/// that question's text.
+///
+/// CDXC:SessionChat 2026-11-29 WHY: The answer is digits, and Antigravity's permission panel reads the same digits ("1" is "Yes, run command"). The check took `esc Skip` on any of the last three lines and the nearest `Question n/N:` above it, so a status line under agy's that read `esc Skip` passed it over a permission panel the panel reader could not read (the security review of #869, finding A). Read from the panel's own lines as agy 1.5.20 draws them: the hint that starts `↑/↓ Navigate` and ends `esc Skip` among the last lines of the screen, the "Write-in..." row every question ends with directly above it (a permission panel's last row is its No), and above the rows the nearest question header, which must be the one asked for.
+/// CDXC:SessionChat 2026-11-30 WHY: The header's number and the count of questions were all that was compared, so a late answer to one set of two questions was typed into another set of two that had come up since: its first digit answered "Force push? 1. Yes" (the security review of #879, finding 3). The header must also read as the card's question. Only letters and digits are compared, and only as far as the header's first line goes, because how agy draws Markdown in a question or wraps a long one was not measured.
+pub(super) fn antigravity_question_panel_shows(
+    at: usize,
+    of: usize,
+    question: &str,
+    screen_text: &str,
+) -> bool {
+    const TAIL_LINES: usize = 3;
+    const NAVIGATE_HINT: &str = "\u{2191}/\u{2193} Navigate";
+    const SKIP_HINT: &str = "esc Skip";
+    const WRITE_IN_ROW: &str = "Write-in";
+    let lines: Vec<&str> = screen_text
         .lines()
-        .any(|line| line.trim_start().starts_with(&header))
-        && screen_text.lines().any(|line| line.contains("esc Skip"))
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let Some(hint) = lines
+        .iter()
+        .rposition(|line| line.trim_start().starts_with(NAVIGATE_HINT) && line.contains(SKIP_HINT))
+    else {
+        return false;
+    };
+    if lines.len() - hint > TAIL_LINES {
+        return false;
+    }
+    let write_in_row_above = hint
+        .checked_sub(1)
+        .and_then(|row| crate::session_chat_resume_prompt::parse_picker_row(lines[row]))
+        .is_some_and(|(_, _, label)| label.starts_with(WRITE_IN_ROW));
+    if !write_in_row_above {
+        return false;
+    }
+    let is_header = |line: &str| {
+        line.trim_start()
+            .strip_prefix("Question ")
+            .and_then(|rest| rest.split_once(':'))
+            .and_then(|(count, _)| count.split_once('/'))
+            .is_some_and(|(at, of)| {
+                !at.is_empty()
+                    && !of.is_empty()
+                    && at.chars().all(|ch| ch.is_ascii_digit())
+                    && of.chars().all(|ch| ch.is_ascii_digit())
+            })
+    };
+    let header = format!("Question {}/{of}:", at + 1);
+    let letters = |text: &str| -> String {
+        text.chars()
+            .filter(|ch| ch.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let asked = letters(question);
+    lines[..hint]
+        .iter()
+        .rev()
+        .find(|line| is_header(line))
+        .and_then(|line| line.trim_start().strip_prefix(&header))
+        .is_some_and(|shown| {
+            let shown = letters(shown);
+            asked.is_empty() || (!shown.is_empty() && asked.starts_with(&shown))
+        })
 }
 
 /*

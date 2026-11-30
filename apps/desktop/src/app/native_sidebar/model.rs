@@ -132,6 +132,10 @@ pub(crate) struct NativeSidebarSession {
     /// with New Chat, Change Agent and its editors (native_sidebar/chief.rs).
     #[serde(default)]
     pub(crate) is_chief: bool,
+    /// The one Ghostex AI or Autopilot supervisor row of its computer that reads the computer's name
+    /// (gx-core `SessionRow::named_by_computer`): it draws its computer's icon.
+    #[serde(default)]
+    pub(crate) named_by_computer: bool,
     /// A thread started by a coordinator (`SessionRow::coordinator_parent.is_some() && !row.lead_linked`).
     #[serde(default)]
     pub(crate) is_coordinator_thread: bool,

@@ -51,6 +51,9 @@ static SPEC: LazyLock<MinimapSpec> = LazyLock::new(|| {
     .expect("shared minimap geometry")
 });
 
+/// The space between an arrow and the dashes, the design's 6px.
+const MINIMAP_ARROW_GAP: f32 = 6.0;
+
 pub(crate) struct MinimapMarker {
     /// The transcript row this dash jumps to.
     item: usize,
@@ -144,6 +147,102 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// The prompt row one step up or down from where the transcript is scrolled: up is the nearest
+    /// prompt that starts above the top of the view (the one the view is inside of, when it is cut
+    /// off at the top), down the next prompt after it. Nothing past the first or the last prompt.
+    fn minimap_step_target(&self, previous: bool) -> Option<usize> {
+        let markers = &self.minimap.markers;
+        let top = self.list.logical_scroll_top();
+        if previous {
+            markers.iter().rev().map(|marker| marker.item).find(|item| {
+                *item < top.item_ix || (*item == top.item_ix && top.offset_in_item > px(0.5))
+            })
+        } else {
+            markers
+                .iter()
+                .map(|marker| marker.item)
+                .find(|item| *item > top.item_ix)
+        }
+    }
+
+    /// The Previous Prompt and Next Prompt hotkeys (`focused_chat_hotkeys.rs`): the minimap's
+    /// arrows, also on a pane too narrow to show the minimap. False when there is no prompt that
+    /// way, so the key keeps its ordinary meaning.
+    pub(crate) fn step_prompt_from_hotkey(
+        &mut self,
+        previous: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(item) = self.minimap_step_target(previous) else {
+            return false;
+        };
+        self.minimap_jump(item, cx);
+        true
+    }
+
+    /// An arrow above or below the dashes that steps one prompt up or down.
+    ///
+    /// CDXC:SessionChat 2026-11-28 DECISION:
+    /// User (Q5390 "Arrows show with the minimap", Q134 "No keys by default"): a previous and a next prompt arrow sit above and below the minimap's dashes, right-aligned with them, and show only with the minimap (it stays hidden until the pointer is over it, CDXC:SessionChat 2026-09-18). Each steps one prompt; the Previous Prompt and Next Prompt hotkeys do the same and have no key until one is set in Settings > Hotkeys. An arrow with no prompt that way is dimmed and does nothing.
+    fn minimap_arrow(&self, previous: bool, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+        let target = self.minimap_step_target(previous);
+        let (id, label, icon) = if previous {
+            (
+                "chat-minimap-previous",
+                "Previous prompt",
+                "titlebar/chevron-up.svg",
+            )
+        } else {
+            (
+                "chat-minimap-next",
+                "Next prompt",
+                "titlebar/chevron-down.svg",
+            )
+        };
+        let group = SharedString::from(id);
+        let hover = p.neutral_button_fills().hover;
+        let foreground = p.foreground;
+        div()
+            .w_full()
+            .flex()
+            .flex_shrink_0()
+            .justify_end()
+            .child(
+                div()
+                    .id(id)
+                    .group(group.clone())
+                    .role(gpui::Role::Button)
+                    .aria_label(label)
+                    .size(px(22.0 * p.scale))
+                    .rounded(px(6.0 * p.scale))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child({
+                        let glyph = gpui::svg()
+                            .path(icon)
+                            .size(px(14.0 * p.scale))
+                            .text_color(p.muted);
+                        if target.is_some() {
+                            glyph.group_hover(group, move |style| style.text_color(foreground))
+                        } else {
+                            glyph
+                        }
+                    })
+                    .map(|arrow| match target {
+                        Some(item) => arrow
+                            .chat_cursor_pointer()
+                            .hover(move |style| style.bg(hover))
+                            .on_click(
+                                cx.listener(move |chat, _, _, cx| chat.minimap_jump(item, cx)),
+                            )
+                            .into_any_element(),
+                        None => arrow.opacity(0.4).into_any_element(),
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn minimap_dash_color(&self, distance: usize, in_view: bool, p: &ChatAppearance) -> Hsla {
         // React painted in-view over hovered: both rules had the same weight and
         // the in-view one came last in session-chat-minimap.css.
@@ -168,7 +267,9 @@ impl NativeChatView {
         let hovered = self.minimap.hovered;
         let padding = px(SPEC.padding_block * p.scale);
         let top_padding = px(SPEC.top_clearance * p.scale);
-        let available = (self.minimap.bounds.get().size.height - padding - top_padding)
+        // The two arrows and their gaps above and below the dashes.
+        let arrows = px(2.0 * (22.0 + MINIMAP_ARROW_GAP) * p.scale);
+        let available = (self.minimap.bounds.get().size.height - padding - top_padding - arrows)
             .max(px(0.0))
             .as_f32();
         let cap = SPEC.max_height * s;
@@ -263,7 +364,10 @@ impl NativeChatView {
             .pt(top_padding)
             .pb(padding)
             .pr(px(SPEC.line_offset * s))
+            .gap(px(MINIMAP_ARROW_GAP * p.scale))
+            .child(self.minimap_arrow(true, p, cx))
             .child(rail)
+            .child(self.minimap_arrow(false, p, cx))
             .child(
                 gpui::canvas(move |rect, _, _| bounds.set(rect), |_, _, _, _| {})
                     .absolute()

@@ -211,6 +211,7 @@ fn write_marker(paths: &GxserverPaths, found_at: u64, apps: &OldApps) {
         .to_string();
     let path = marker(paths);
     if fs::write(&path, text).is_ok() {
+        crate::platform::owner_only::restrict_file(&path);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

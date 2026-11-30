@@ -17,6 +17,11 @@ pub struct Scanner {
     pub opencode_error: Option<String>,
     /// Set when Empryo's thread index exists but could not be read.
     pub empryo_error: Option<String>,
+    /// The conversations this scan may read (`SessionScope::all` unless set).
+    pub scope: SessionScope,
+    /// The folder of Ghostex's copy of each Native Muse Code chat, read only when a caller sets it
+    /// (`muse_chat_copy_dir`), so a scan of another home never reads this computer's chats.
+    pub muse_chat_copy_dir: Option<PathBuf>,
 }
 
 impl Scanner {
@@ -58,6 +63,11 @@ impl Scanner {
         self.scan_droid();
         self.scan_omp();
         self.scan_zcode();
+        self.scan_muse();
+        if !self.scope.is_all() {
+            let scope = self.scope.clone();
+            self.records.retain(|record| scope.allows(&record.session));
+        }
         self.dedup();
     }
 

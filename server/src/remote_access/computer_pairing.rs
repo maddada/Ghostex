@@ -197,6 +197,7 @@ pub fn load_or_create_device_key(paths: &GxserverPaths) -> Result<Vec<u8>> {
         .map_err(|_| anyhow!("could not make a device key"))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+        crate::platform::owner_only::restrict_dir(parent);
     }
     write_private_file(&path, pkcs8.as_ref())?;
     Ok(pkcs8.as_ref().to_vec())
@@ -219,8 +220,12 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     #[cfg(not(unix))]
     {
-        // The state folder is the user's own profile on Windows.
-        std::fs::write(path, bytes).with_context(|| format!("write {}", path.display()))
+        use std::io::Write;
+        let mut file =
+            std::fs::File::create(path).with_context(|| format!("write {}", path.display()))?;
+        crate::platform::owner_only::restrict_file(path);
+        file.write_all(bytes)?;
+        Ok(())
     }
 }
 

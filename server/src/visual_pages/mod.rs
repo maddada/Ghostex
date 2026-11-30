@@ -9,6 +9,7 @@ mod drafts;
 mod exported;
 mod file_page;
 mod fit;
+mod forward;
 mod guest;
 mod images;
 mod import;
@@ -40,6 +41,10 @@ pub(crate) use exported::{
     is_export_route, EXPORT_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use file_page::{linked_page_summary, page_for_file};
+pub(crate) use forward::{
+    forward_thread_pages, forwarded_note, handle_read_http as handle_read_visual_page_http,
+    has_page_blocks, page_question_tags, stored_page, ForwardPage, READ_VISUAL_PAGE_ENDPOINT,
+};
 pub(crate) use guest::{guest_file_page, guest_page, guest_page_answers_message};
 pub(crate) use images::{is_image_route, read as read_page_image, save as save_page_image};
 pub(crate) use import::{

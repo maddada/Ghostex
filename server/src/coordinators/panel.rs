@@ -504,7 +504,7 @@ fn work_links_of(session: &Value) -> Vec<Value> {
                 ),
                 SessionLinkRef::Github { number, .. } => ("issue", format!("#{number}"), 1),
                 SessionLinkRef::Linear { identifier } => ("linear", identifier.clone(), 2),
-                SessionLinkRef::Command { .. } => return None,
+                SessionLinkRef::Jira { key } => ("jira", key.clone(), 2),
             };
             let mut link = json!({ "kind": kind, "label": label, "state": state });
             for field in ["checks", "title", "stateName"] {
@@ -956,6 +956,20 @@ fn build_remote_row(thread: &RemoteThreadRecord, now: chrono::DateTime<chrono::U
     }
     if is_recent(&thread.updated_at, now) {
         row["recent"] = json!(true);
+    }
+    // What it waits on, as its own computer shows it: a question card or an open page or form
+    // goes to the coordinator (its report carries the page, visual_pages/forward.rs) and is no
+    // "Input needed" row; only an approval needs its own chat (CDXC:Coordinators 2026-11-29 in
+    // visual_pages/forward.rs). Unknown after a restart until the next pass, when the row keeps
+    // the old reading.
+    if state == "waiting" {
+        if let Some(kind) = super::remote_thread_wait(&thread.key()) {
+            row["waitKind"] = json!(kind);
+            row["waitNeedsUser"] = json!(kind == "approval");
+            if kind == "question" {
+                row["detail"] = json!("Sent you its question");
+            }
+        }
     }
     if let Some(resolved_at) = &thread.resolved_at {
         row["resolvedAt"] = json!(resolved_at);

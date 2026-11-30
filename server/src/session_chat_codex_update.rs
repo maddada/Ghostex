@@ -71,7 +71,7 @@ pub(crate) fn plan(
                 command: command.to_string(),
             },
             (_, reason) => UpdatePlan::Explain(format!(
-                "This session runs Codex from {executable}, installed with {label}, and Ghostex can't update it here{}. Update it with {label}, then start Codex again.",
+                "This chat runs Codex from {executable}, installed with {label}, and Ghostex can't update it here{}. Update it with {label}, then start Codex again.",
                 reason.map(|reason| format!(": {reason}")).unwrap_or_default()
             )),
         };
@@ -80,7 +80,7 @@ pub(crate) fn plan(
         return UpdatePlan::CodexOwn;
     }
     UpdatePlan::Explain(format!(
-        "This session runs Codex from {executable}. Ghostex can't tell which tool installed that copy, and Codex's own update ({}) would change a different copy, so nothing was updated. Update {executable} with the tool that installed it, then start Codex again.",
+        "This chat runs Codex from {executable}. Ghostex can't tell which tool installed that copy, and Codex's own update ({}) would change a different copy, so nothing was updated. Update {executable} with the tool that installed it, then start Codex again.",
         prompt.command
     ))
 }
@@ -226,7 +226,7 @@ impl PendingUpdate {
                         User (Q74): a second Update now press on another session while an update runs waits for the running update and then re-plans, instead of failing. Once the other update ends, the copy is read again: a finished update leaves only the restart, a failed one is tried again with whatever method now owns the copy.
                         */
                         if crate::agent_cli::endpoint::job_active(&home, "codex") {
-                            show("Another update of Codex is running. Waiting for it to finish, then checking this session's copy again.");
+                            show("Another update of Codex is running. Waiting for it to finish, then checking this chat's copy again.");
                             let started = Instant::now();
                             while crate::agent_cli::endpoint::job_active(&home, "codex") {
                                 if started.elapsed() > UPDATE_WAIT {
@@ -239,7 +239,7 @@ impl PendingUpdate {
                             continue;
                         }
                         show(&format!(
-                            "Updating the copy of Codex this session runs: {command}"
+                            "Updating the copy of Codex this chat runs: {command}"
                         ));
                         match crate::agent_cli::endpoint::update_and_wait(
                             &state.paths,
@@ -267,7 +267,7 @@ impl PendingUpdate {
                         }
                     }
                     UpdatePlan::AlreadyCurrent { version } => {
-                        show(&format!("Codex {version} is already installed for this session. Restarting Codex here once it is idle so it runs that version."));
+                        show(&format!("Codex {version} is already installed for this chat. Restarting Codex here once it is idle so it runs that version."));
                         break;
                     }
                     UpdatePlan::Explain(message) => {
@@ -306,7 +306,7 @@ async fn replan(home: &Path, latest: &str, command: &str) -> UpdatePlan {
     match crate::agent_cli::endpoint::read_agent(home, "codex").await {
         Ok(agent) => plan(&agent, &prompt, |_| false),
         Err(error) => UpdatePlan::Explain(format!(
-            "Ghostex could not read this session's copy of Codex after the other update: {}",
+            "Ghostex could not read this chat's copy of Codex after the other update: {}",
             error.message
         )),
     }

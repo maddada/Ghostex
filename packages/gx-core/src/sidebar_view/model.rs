@@ -52,8 +52,6 @@ struct GroupKey {
     collapsed_coordinators: Vec<usize>,
     /// The group's coordinator rows whose older threads the user listed, by position.
     coordinators_showing_older: Vec<usize>,
-    /// Main Hub's per-computer folds (`chief`, `autopilot`) unfolded during this run.
-    expanded_machine_folds: (bool, bool),
     /// The threads of the group's coordinators, which may sit in other groups, by position.
     coordinator_threads: Vec<(usize, ThreadTally)>,
     /// The titles of the coordinators the group's threads belong to, which may sit in other
@@ -1340,6 +1338,10 @@ pub(super) fn project_context(
             && !project.work_github_off
             && project.work_tracker.as_deref() == Some("github"),
         work_tracker_github: project.work_tracker.as_deref() == Some("github"),
+        work_jira_create_url: project
+            .work_jira_create_url
+            .clone()
+            .filter(|_| project.work_mode && project.work_tracker.as_deref() == Some("jira")),
         is_home: project.is_home,
         is_help_home: project.is_help_home,
         is_no_project: project.is_no_project,
@@ -1431,21 +1433,6 @@ fn group_key(
             })
             .map(|(index, _)| index)
             .collect(),
-        expanded_machine_folds: (
-            inputs
-                .ui
-                .collapse
-                .expanded_machine_folds
-                .contains(&super::chief::machine_fold_key(&plan.storage_id, "chief")),
-            inputs
-                .ui
-                .collapse
-                .expanded_machine_folds
-                .contains(&super::chief::machine_fold_key(
-                    &plan.storage_id,
-                    "autopilot",
-                )),
-        ),
         coordinator_threads: plan
             .rows
             .iter()

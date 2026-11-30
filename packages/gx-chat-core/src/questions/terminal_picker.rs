@@ -154,7 +154,11 @@ pub fn passthrough_presentation(notice: &TerminalNotice) -> Option<Value> {
         })
         .collect();
     Some(json!({
-        "screen": passthrough_screen(notice.screen_tail.as_deref().unwrap_or_default()),
+        // The screen is drawn as plain text, so its hidden characters are written out like an
+        // approval's (questions/approval_text.rs).
+        "screen": crate::questions::approval_text::plain_visible(&passthrough_screen(
+            notice.screen_tail.as_deref().unwrap_or_default(),
+        )),
         "hint": "This card has the keyboard: letters, numbers, arrows, Enter and Esc go to the agent's terminal.",
         "releaseLabel": "Return keyboard to chat",
         "keys": keys,

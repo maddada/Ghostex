@@ -168,6 +168,7 @@ fn build_after(
     let forms = scans.marked_forms();
     let mut scope = ProjectionScope {
         messages: composed,
+        expanded_quotes: &view.expanded_quotes,
         working,
         summary: view.summary_mode,
         deferred: &view.deferred,

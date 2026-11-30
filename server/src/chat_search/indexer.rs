@@ -206,17 +206,22 @@ impl Indexer {
         }
     }
 
-    /// Every agent session row, newest first, with only the columns the sweep compares.
+    /// Every agent session row, newest first, with only the columns the sweep compares. While Read
+    /// chats from outside Ghostex is off, conversations imported from outside Ghostex are left out
+    /// (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
     fn session_rows(&self) -> Option<Vec<SessionRow>> {
+        let outside_chats = crate::agent_data_access::outside_chats_allowed(&self.state.paths);
         let db = open_gxserver_database(&self.state.paths).ok()?;
         let mut statement = db
             .prepare(
                 "SELECT projectId, sessionId, updatedAt, lifecycleState FROM sessions
-                 WHERE kind = 'agent' ORDER BY updatedAt DESC",
+                 WHERE kind = 'agent'
+                   AND (?1 OR json_type(runtimeSettingsJson, '$.externalSession') IS NOT 'true')
+                 ORDER BY updatedAt DESC",
             )
             .ok()?;
         let rows = statement
-            .query_map([], |row| {
+            .query_map([outside_chats], |row| {
                 let lifecycle: String = row.get(3)?;
                 Ok(SessionRow {
                     project_id: row.get(0)?,
@@ -467,6 +472,7 @@ fn agent_label(agent: SessionChatTranscriptAgent) -> &'static str {
         SessionChatTranscriptAgent::Freebuff => "freebuff",
         SessionChatTranscriptAgent::Grok => "grok",
         SessionChatTranscriptAgent::Hermes => "hermes",
+        SessionChatTranscriptAgent::Muse => "muse",
         SessionChatTranscriptAgent::OpenCode => "opencode",
         SessionChatTranscriptAgent::Pi => "pi",
         SessionChatTranscriptAgent::Zcode => "zcode",

@@ -107,6 +107,10 @@ pub fn side_state_moves(
             .as_ref()
             .is_some_and(|rows| session.needs_you.as_ref() != Some(rows))
         || side
+            .branch_change
+            .as_ref()
+            .is_some_and(|change| session.branch_change.as_ref() != Some(change))
+        || side
             .session_work
             .as_ref()
             .is_some_and(|work| session.session_work.as_ref() != Some(work))
@@ -135,6 +139,9 @@ pub fn side_state_moves(
         || side
             .non_cli_mode
             .is_some_and(|mode| session.non_cli_mode != mode)
+        || side
+            .quote_pills
+            .is_some_and(|pills| session.quote_pills != pills)
         || side
             .switch_to_native_queued
             .is_some_and(|queued| session.switch_to_native_queued != queued)

@@ -44,7 +44,12 @@ pub(super) fn answer(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let question_active = request.get("questionActive") == Some(&Value::Bool(true));
-            to_value(&transcript_menu(href, selection, question_active))
+            to_value(&transcript_menu(
+                href,
+                selection,
+                question_active,
+                state.session.quote_pills,
+            ))
         }
         // The view passes the reason it already drew; the brain falls back to its own send gate
         // when it does not, which is what `sendBlockedToast()` with no argument does.

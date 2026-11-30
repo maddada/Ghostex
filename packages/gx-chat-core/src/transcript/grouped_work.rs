@@ -78,6 +78,7 @@ fn merge(run: Vec<TranscriptItem>, hidden: Option<&[String]>) -> TranscriptItem 
             sent_messages,
             gbot_cards,
             workflows,
+            plans,
             mut artifacts,
             mut final_message,
             read_images: turn_images,
@@ -160,6 +161,7 @@ fn merge(run: Vec<TranscriptItem>, hidden: Option<&[String]>) -> TranscriptItem 
             sent_messages,
             gbot_cards,
             workflows,
+            plans,
             artifacts,
             final_message,
         });
@@ -260,6 +262,7 @@ fn reply_calls(
             "sentMessages",
             "gbotCards",
             "workflows",
+            "plans",
             "readImages",
             "markdownReferences",
             "time",

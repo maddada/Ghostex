@@ -28,10 +28,34 @@ pub(crate) struct EditorWindow {
     pub(crate) handle: WindowHandle<EditorView>,
     pub(crate) native: Option<platform::NativeWindow>,
     /// The picture as it was when the editor opened, already saved; sent as is when nothing was
-    /// changed.
-    pub(crate) original: PathBuf,
-    /// The prompt picture being edited again: Enter replaces it instead of adding a new one.
-    pub(crate) replacing: Option<u32>,
+    /// changed. A chat box picture has no file here (`EditorTarget::Chat`).
+    pub(crate) original: Option<PathBuf>,
+    pub(crate) target: EditorTarget,
+}
+
+/// Where Enter hands the finished picture.
+pub(crate) enum EditorTarget {
+    /// The floating prompt box; `Some(number)` is a prompt picture edited again, which Enter
+    /// replaces instead of adding a new one.
+    Prompt(Option<u32>),
+    /// A native chat's chat box: `done` gets the finished picture and whether anything changed.
+    Chat(ChatMarkup),
+}
+
+/// A picture from a native chat's chat box or image viewer, opened in the editor.
+pub(crate) struct ChatMarkup {
+    /// The commit button's words: "Save" over an attachment, "Add to chat box" for a new one.
+    pub(crate) commit: &'static str,
+    pub(crate) done: Box<dyn FnOnce(RgbaImage, bool, &mut App)>,
+}
+
+impl EditorTarget {
+    fn commit_label(&self) -> &'static str {
+        match self {
+            EditorTarget::Prompt(_) => "Add to prompt",
+            EditorTarget::Chat(chat) => chat.commit,
+        }
+    }
 }
 
 impl GhostexGpuiApp {
@@ -50,7 +74,47 @@ impl GhostexGpuiApp {
             marks: Vec::new(),
             px_per_pt,
         };
-        self.open_ghostex_capture_editor_on(source, original, None, Some(screen), cx);
+        self.open_ghostex_capture_editor_on(
+            source,
+            Some(original),
+            EditorTarget::Prompt(None),
+            Some(screen),
+            cx,
+        );
+    }
+
+    /**
+     * Opens a picture from a native chat's chat box or image viewer in the editor.
+     *
+     * CDXC:GhostexCapture 2026-11-28 DECISION:
+     * User (Q5361): a picture already in the chat box or the chat's image viewer opens in the Capture editor (reused, not a new freehand pen). Saving replaces that attachment in the chat box; a viewer picture that is not an attachment (a sent message's, an agent's) comes back as a new attachment. Discard or Esc changes nothing. A picture still in the editor goes to where it belongs first, as a new capture does.
+     */
+    pub(crate) fn open_ghostex_capture_editor_for_chat(
+        &mut self,
+        image: RgbaImage,
+        px_per_pt: f32,
+        markup: ChatMarkup,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ghostex_capture.editor.is_some() {
+            self.commit_open_ghostex_capture_editor(cx);
+            let app = cx.weak_entity();
+            // The commit is deferred too; this runs after it has closed the editor.
+            App::defer(cx, move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    app.open_ghostex_capture_editor_for_chat(image, px_per_pt, markup, cx)
+                });
+            });
+            return;
+        }
+        let source = EditSource {
+            image: std::sync::Arc::new(image),
+            marks: Vec::new(),
+            px_per_pt,
+        };
+        let screen = placement::pointer_screen(self.ghostex_capture_scale(), cx)
+            .or_else(|| placement::home_screen(None, cx));
+        self.open_ghostex_capture_editor_on(source, None, EditorTarget::Chat(markup), screen, cx);
     }
 
     /// Opens the editor where it was last left, at the size it was left at; the first time,
@@ -58,8 +122,8 @@ impl GhostexGpuiApp {
     pub(super) fn open_ghostex_capture_editor_on(
         &mut self,
         source: EditSource,
-        original: PathBuf,
-        replacing: Option<u32>,
+        original: Option<PathBuf>,
+        target: EditorTarget,
         screen: Option<Screen>,
         cx: &mut Context<Self>,
     ) {
@@ -86,7 +150,10 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|saved| placement::restore_frame(saved, extent, cx))
             .unwrap_or_else(|| placement::centered(&screen, extent));
-        let reopened = replacing.is_some();
+        // A fresh capture starts on a crop; a picture edited again, or one already in a chat,
+        // starts on the Pointer.
+        let reopened = !matches!(target, EditorTarget::Prompt(None));
+        let commit = target.commit_label();
         let app = cx.weak_entity();
         App::defer(cx, move |cx| {
             let owner = app.clone();
@@ -114,7 +181,7 @@ impl GhostexGpuiApp {
                 },
                 move |window, cx| {
                     crate::app::window::popup_frame::round_popup_window(window, px(12.0), false);
-                    let view = cx.new(|cx| EditorView::new(owner, source, reopened, cx));
+                    let view = cx.new(|cx| EditorView::new(owner, source, reopened, commit, cx));
                     let focus = view.read(cx).focus.clone();
                     focus.focus(window, cx);
                     view
@@ -143,7 +210,7 @@ impl GhostexGpuiApp {
                     handle,
                     native,
                     original,
-                    replacing,
+                    target,
                 });
                 cx.notify();
             });
@@ -183,8 +250,9 @@ impl GhostexGpuiApp {
     }
 
     /// The picture for the prompt: the original file when nothing changed, else an edited copy.
+    /// A chat box picture has none: it goes back to its chat from memory.
     fn ghostex_capture_editor_file(&mut self, image: &RgbaImage, edited: bool) -> Option<PathBuf> {
-        let original = self.ghostex_capture.editor.as_ref()?.original.clone();
+        let original = self.ghostex_capture.editor.as_ref()?.original.clone()?;
         if !edited {
             return Some(original);
         }
@@ -201,20 +269,32 @@ impl GhostexGpuiApp {
         source: EditSource,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.ghostex_capture_editor_file(&image, edited) else {
+        let path = self.ghostex_capture_editor_file(&image, edited);
+        // Closing remembers the frame, so the target is taken out only after it.
+        self.remember_ghostex_capture_editor_frame(cx);
+        let Some(editor) = self.ghostex_capture.editor.take() else {
             return;
         };
-        let replacing = self
-            .ghostex_capture
-            .editor
-            .as_ref()
-            .and_then(|editor| editor.replacing);
-        self.close_ghostex_capture_editor(cx);
-        match replacing {
-            Some(number) => {
-                self.replace_ghostex_capture_attachment(number, path, image, source, cx)
+        let handle = editor.handle;
+        App::defer(cx, move |cx| {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        });
+        match editor.target {
+            EditorTarget::Chat(chat) => {
+                let done = chat.done;
+                App::defer(cx, move |cx| done(image, edited, cx));
             }
-            None => self.add_ghostex_capture_attachment(path, image, source, cx),
+            EditorTarget::Prompt(replacing) => {
+                let Some(path) = path else {
+                    return;
+                };
+                match replacing {
+                    Some(number) => {
+                        self.replace_ghostex_capture_attachment(number, path, image, source, cx)
+                    }
+                    None => self.add_ghostex_capture_attachment(path, image, source, cx),
+                }
+            }
         }
     }
 

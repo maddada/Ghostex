@@ -154,6 +154,7 @@ impl GpuiVisualPageModalWindow {
             if light { "light" } else { "dark" },
             controls_on_left,
             glass.as_ref().map(|glass| (glass.rect, glass.tint)),
+            page_zoom_factor(surface.read(cx).zoom_level()),
         );
         if keep && self.glass.kept_look.as_ref() != Some(&look) {
             surface.read(cx).add_page_script(&look);
@@ -780,26 +781,42 @@ d.style.setProperty(\"--gx-glass-picture\",'url(\"data:image/jpeg;base64,{pictur
     ))
 }
 
+/// Chromium's page zoom factor for a CEF zoom level (each step is 1.2 times the last, the factor
+/// the browser toolbar shows as a percentage).
+fn page_zoom_factor(zoom_level: f64) -> f32 {
+    let factor = 1.2_f64.powf(zoom_level) as f32;
+    if factor.is_finite() && factor > 0.0 {
+        factor
+    } else {
+        1.0
+    }
+}
+
 /// The app's theme (unless the reader or the page itself chose one, `data-gx-theme-from`, kit.rs),
 /// which side of the band holds the window controls and their inset (`CONTROL_INSET`), and with a
 /// picture where it lies (`rect`, in the window's coordinates; the page starts under the header)
 /// and the tint for that theme; the other theme's tint is left to the page's default.
+///
+/// CDXC:SessionChat 2026-11-29 WHY:
+/// The user on Windows: a darker band covered the bottom of every Live page window, over the page's own cards. The page had been zoomed out (Ctrl and the mouse wheel zoom a page on Windows and Linux, and Chromium keeps the zoom for the page's address), and the picture's size and place were handed over in the window's pixels, which the page reads as CSS pixels. Below 100% a CSS pixel is smaller than a window pixel, so the picture covered only part of the page, and the rest showed the flat page colour under the tint. Every length handed to the page is now divided by the page's zoom (`zoom`, `page_zoom_factor`), and a zoom change reaches the page with the next glass check.
 fn look_script(
     theme: &str,
     controls_on_left: bool,
     glass: Option<(Bounds<Pixels>, Rgba)>,
+    zoom: f32,
 ) -> String {
     let other = if theme == "light" { "dark" } else { "light" };
     let controls = controls_side_attr(controls_on_left);
-    let controls_inset = css_px(px(CONTROL_INSET));
+    let page_px = |value: Pixels| css_px(value / zoom);
+    let controls_inset = page_px(px(CONTROL_INSET));
     let glass = match glass {
         Some((rect, tint)) => format!(
             "s.setProperty(\"--gx-glass-size\",\"{}px {}px\");s.setProperty(\"--gx-glass-position\",\"{}px {}px\");\
 s.setProperty(\"--gx-glass-tint-{theme}\",\"{}\");s.removeProperty(\"--gx-glass-tint-{other}\");",
-            css_px(rect.size.width),
-            css_px(rect.size.height),
-            css_px(rect.origin.x - px(RESIZE_EDGE)),
-            css_px(rect.origin.y - px(TOP_BAND_HEIGHT)),
+            page_px(rect.size.width),
+            page_px(rect.size.height),
+            page_px(rect.origin.x - px(RESIZE_EDGE)),
+            page_px(rect.origin.y - px(TOP_BAND_HEIGHT)),
             css_rgba(tint),
         ),
         None => "s.removeProperty(\"--gx-glass-tint-light\");s.removeProperty(\"--gx-glass-tint-dark\");"
@@ -878,6 +895,7 @@ mod tests {
                     a: 0.77,
                 },
             )),
+            1.0,
         );
         // The page starts under the header (and inside the resize edge), so its picture starts
         // that much higher (and further left).
@@ -1009,7 +1027,7 @@ mod tests {
         for script in [
             picture_script(b"jpeg"),
             picture_script(&[]),
-            look_script("light", true, None),
+            look_script("light", true, None, 1.0),
         ] {
             assert!(script.contains("var d=document.documentElement;if(d){run(d);return;}"));
             assert!(script.contains("new MutationObserver"));

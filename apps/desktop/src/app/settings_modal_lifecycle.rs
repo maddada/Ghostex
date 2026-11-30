@@ -331,6 +331,36 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
+            SettingsModalCommand::CaptureAppWindow { reply } => {
+                let frame =
+                    crate::app::helpers::window_glass::main_window_handle(cx).and_then(|handle| {
+                        handle
+                            .update(cx, |_, window, _| (window.bounds(), window.scale_factor()))
+                            .ok()
+                    });
+                let background = cx.background_executor().clone();
+                cx.spawn(async move |_, cx| {
+                    let result =
+                        match frame {
+                            Some((bounds, scale)) => background
+                                .spawn(async move {
+                                    crate::app::ghostex_capture::window_picture::main_window_png(
+                                        bounds, scale,
+                                    )
+                                })
+                                .await,
+                            None => Err("The Ghostex window isn\u{2019}t open.".to_string()),
+                        };
+                    cx.update(|cx| reply(result, cx));
+                })
+                .detach();
+            }
+            SettingsModalCommand::CopyImageToClipboard(bytes) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(
+                    gpui::ImageFormat::Png,
+                    bytes,
+                )));
+            }
             SettingsModalCommand::HostMessage(message) => {
                 bridge(AppModalHostBridgeEvent::Message(message.to_string()));
             }

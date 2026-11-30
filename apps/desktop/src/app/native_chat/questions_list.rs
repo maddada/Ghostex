@@ -273,7 +273,6 @@ impl NativeChatView {
         &self,
         open: &Value,
         p: &ChatAppearance,
-        menu_origin: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
@@ -315,9 +314,7 @@ impl NativeChatView {
             )
             .child(
                 gpui::canvas(
-                    move |rect: gpui::Bounds<gpui::Pixels>, _, _| {
-                        measured.set(gpui::Bounds::new(menu_origin + rect.origin, rect.size))
-                    },
+                    move |rect: gpui::Bounds<gpui::Pixels>, _, _| measured.set(rect),
                     |_, _, _, _| {},
                 )
                 .absolute()
@@ -325,16 +322,21 @@ impl NativeChatView {
                 .left_0()
                 .size_full(),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.open_question_list_filters(cx)
+                this.open_question_list_filters(window, cx)
             }))
             .into_any_element()
     }
 
     /// The filter's pick list, below its trigger with their right edges lined up, so it opens
     /// leftwards inside the popup. Picking keeps the list up.
-    fn open_question_list_filters(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// CDXC:PlatformSupport 2026-11-29 WHY: the trigger's rect is kept in window coordinates and
+    /// placed on screen at the click, because a window that only moved is not drawn again
+    /// (gpui's `Window::moved`), so a screen rect measured while painting can be where the window
+    /// used to be.
+    fn open_question_list_filters(&mut self, window: &Window, cx: &mut Context<Self>) {
         let open = &self.snapshot["openQuestions"];
         let picked = text(open, "filter");
         let rows: Vec<Value> = open["filters"]
@@ -351,7 +353,8 @@ impl NativeChatView {
                 })
             })
             .collect();
-        let anchor = self.question_list.filter_bounds.get();
+        let rect = self.question_list.filter_bounds.get();
+        let anchor = gpui::Bounds::new(window.bounds().origin + rect.origin, rect.size);
         if let Some(menu) = self.option_menu.clone() {
             menu.update(cx, |menu, cx| {
                 menu.open_select_list_right_aligned(rows, anchor, 160.0, 1, cx)
@@ -363,7 +366,6 @@ impl NativeChatView {
     pub(super) fn questions_menu_body(
         &self,
         p: &ChatAppearance,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let open = self.snapshot["openQuestions"].clone();
@@ -372,7 +374,7 @@ impl NativeChatView {
         }
         let sections = open["sections"].as_array().cloned().unwrap_or_default();
         let s = p.scale;
-        let trigger = self.question_list_filter_trigger(&open, p, window.bounds().origin, cx);
+        let trigger = self.question_list_filter_trigger(&open, p, cx);
         let header = super::chat_pills::pill_menu_header(
             "titlebar/question-mark.svg",
             "Chat Resources",

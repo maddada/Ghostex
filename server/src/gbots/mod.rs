@@ -100,6 +100,7 @@ pub(crate) use presentation::{
 pub(crate) use problems::start_gbots_problem_watch;
 pub(crate) use project::{
     add_create_project_path, gbots_bot_id as gbots_project_bot_id, refuse_bot_project_create,
+    BOT_PROJECT_KEY,
 };
 pub(crate) use record::read_bot;
 pub(crate) use retire::retire_previous_gbots;

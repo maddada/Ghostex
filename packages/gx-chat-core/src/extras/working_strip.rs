@@ -61,6 +61,8 @@ pub fn working_strip(state: &ChatState, context: &ChatContext, working: bool) ->
         activity.as_ref(),
         state.extras.activity_now_ms.unwrap_or(context.now_ms),
         context,
+        state.session.agent.as_deref(),
+        state.extras.session_details.stopping_all,
     );
     if let Some(tasks) = presentation
         .as_mut()
@@ -73,9 +75,8 @@ pub fn working_strip(state: &ChatState, context: &ChatContext, working: bool) ->
         );
     }
     WorkingStrip {
-        label: (working && (activity.is_none() || background)).then(|| {
-            format!("{}\u{2026}", stint_word(state))
-        }),
+        label: (working && (activity.is_none() || background))
+            .then(|| format!("{}\u{2026}", stint_word(state))),
         presentation,
         activity,
         extra: serde_json::Map::new(),

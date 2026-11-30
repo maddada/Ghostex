@@ -222,7 +222,7 @@ impl TranscriptBuilder {
         }
     }
 
-    fn finish(self) -> ParsedTranscript {
+    pub(super) fn finish(self) -> ParsedTranscript {
         ParsedTranscript {
             entries: self.entries,
             meta: self.meta,
@@ -282,6 +282,11 @@ pub(super) fn parse_transcript(
                 parse_commandcode_record(&mut builder, line)
             }
             SessionChatTranscriptAgent::OpenCode => parse_opencode_record(&mut builder, line),
+            SessionChatTranscriptAgent::Muse => {
+                if let Some(message) = crate::session_chat_muse::decode_line(line, "muse") {
+                    super::parse_hermes_pi::parse_normalized_record(&mut builder, message);
+                }
+            }
         }
     }
     builder.finish()

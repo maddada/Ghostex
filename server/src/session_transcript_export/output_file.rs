@@ -195,6 +195,12 @@ async fn handle_session_transcript_http(
         .get("lastTurns")
         .and_then(Value::as_u64)
         .map(|turns| turns as usize);
+    let up_to_message_id = params
+        .get("upToMessageId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
 
     let resolved = (|| {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -243,6 +249,7 @@ async fn handle_session_transcript_http(
         crate::session_transcript_export::SessionTranscriptExportSelection::prompts_and_answers()
             .with_last_turns(last_turns)
             .with_skip_turns(skip_turns)
+            .with_up_to_message_id(up_to_message_id)
     } else {
         crate::session_transcript_export::SessionTranscriptExportSelection::from_include_toggles(
             include_commands,
@@ -252,6 +259,7 @@ async fn handle_session_transcript_http(
         .with_final_answer_only(final_answer_only)
         .with_last_turns(last_turns)
         .with_skip_turns(skip_turns)
+        .with_up_to_message_id(up_to_message_id)
     };
     if count_only {
         let counted = tokio::task::spawn_blocking(move || {

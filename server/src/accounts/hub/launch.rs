@@ -70,6 +70,7 @@ fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
+        crate::platform::owner_only::restrict_file(&temp);
         file.write_all(body)?;
         file.sync_all()?;
     }
@@ -492,6 +493,7 @@ fn move_file_safely(from: &Path, to: &Path) -> io::Result<()> {
             options.mode(0o600);
         }
         let mut dst = options.open(&temp)?;
+        crate::platform::owner_only::restrict_file(&temp);
         io::copy(&mut src, &mut dst)?;
         dst.sync_all()?;
         Ok(())
@@ -666,6 +668,9 @@ fn ensure_private_file(path: &Path) -> io::Result<()> {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
             }
+            #[cfg(not(unix))]
+            let _ = file;
+            crate::platform::owner_only::restrict_file(path);
             Ok(())
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
@@ -1000,7 +1005,12 @@ fn tighten(dir: &Path) {
         }
     }
     #[cfg(not(unix))]
-    let _ = dir;
+    for name in ["settings.json", ".claude.json", "config.toml", KEY_FILE] {
+        let path = dir.join(name);
+        if path.is_file() {
+            crate::platform::owner_only::restrict_file(&path);
+        }
+    }
 }
 
 /// Takes the key out of a hub's profile folders when the hub is removed. The folders stay: they

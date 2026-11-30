@@ -96,6 +96,9 @@ impl CursorTranscriptWriter {
             opts.mode(0o600);
         }
         self.file = opts.open(&path).ok();
+        if self.file.is_some() {
+            crate::platform::owner_only::restrict_file(&path);
+        }
         self.path = Some(path);
     }
 

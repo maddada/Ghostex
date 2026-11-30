@@ -203,7 +203,8 @@ pub use crate::sidebar_actions::{
     title_command_runs_agy, titlebar_sleep_inactive_ids, TITLE_COMMAND_AGY_REFUSAL,
 };
 pub use crate::sidebar_actions::{
-    plan_remote_project_open, RemoteProjectOpen, ToastButton, REMOTE_SSH_OPEN_TARGET_IDS,
+    plan_remote_project_open, session_history_id, session_is_restorable_on_close,
+    RecentlyClosedSessions, RemoteProjectOpen, ToastButton, REMOTE_SSH_OPEN_TARGET_IDS,
 };
 pub use crate::sidebar_actions::{
     remote_focus_group, RuntimeActiveGroup, RUNTIME_GROUP_SENT_TRUST_MS,
@@ -232,7 +233,7 @@ pub use crate::sidebar_menu::{
     unified_delete_worktree_menu, unified_hover_buttons, without_project_rename, workspace_menu,
     workspace_switch_target, HeaderCommand, HoverAction, HoverSlot, HoverStrip, LauncherAgent,
     MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary, MenuSplit,
-    SessionActions, SidebarMenus, ADD_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON,
+    FocusedSessionMenuAction, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON,
     COMMANDS_ACTION, EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS,
     MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION,
     NEW_ORCHESTRATOR_BENEFITS, UNIFIED_TOGGLE_GROUPS_ACTION,
@@ -245,6 +246,13 @@ pub mod session_menu_layout {
         session_menu_layout as layout, session_menu_layout_json as layout_json, tidy_separators,
         LayoutNode, ProjectMenuSpot, SessionMenuEntry, SessionMenuSpot,
         SESSION_MENU_ENTRIES as ENTRIES, SESSION_MENU_MORE as MORE,
+    };
+}
+/// A menu's quick row on a menu too narrow for all its tiles (sidebar_menu/quick_fit.rs).
+pub mod quick_tiles {
+    pub use crate::sidebar_menu::{
+        fit_quick_rows, is_quick_overflow, quick_tiles_that_fit, QUICK_TILE_GAP,
+        QUICK_TILE_MIN_WIDTH,
     };
 }
 pub use crate::sidebar_menu::{

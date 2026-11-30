@@ -2,6 +2,76 @@
 
 ## Unreleased
 
+### 💬 Chat
+
+- **Native Claude chats ask about what Claude itself flags.** In Ask, Auto-edits and Auto, a Native Claude Code chat now asks before reading a file outside the project folder, and before writing to a file Claude calls sensitive, such as `.git/config`, even on Auto-edits. A file you attached in the chat is still read without asking, and a thread still reads the brief file its coordinator passed with `--body-file`, with that file's job folder. A read-only thread may still read without a card, because Claude's plan mode can read by itself. In Full permissions a removal of a whole home, system or project folder, such as `rm -rf ~` or `rm -rf .`, is refused, also after a `cd` or inside a longer command, and a command one of your Claude ask rules matches is asked. Before, Full permissions ran all of these, and every mode read any file on the computer without a card. `--add-dir <folder>` in the agent's command (Settings > Agents) now reaches Native chats, so Claude reads that folder freely as it does in Terminal-based mode; only your own computer or phone can save it, and `/` and your home folder are left out. Autopilot answers the new cards like any other, except a removal that was flagged as dangerous: that card waits for you.
+- **Agents can no longer save an agent command that widens what it may do.** A command with `--add-dir`, `--allowedTools`, `--settings`, `--mcp-config`, a permission mode other than default or plan, or a variable in front of it can only be saved from your own computer or phone, like a command with a bypass flag. The same checks apply to a command an agent passes when it starts or changes a session. A command saved by an agent is plain words only (no quotes or shell characters); for Claude, Codex, Kiro and OpenClaude it must run that program itself, and for Claude, Codex, Kiro and OpenClaude an agent can save only the program with a model (and an effort where the CLI takes one). Which conversation to resume can be set on one chat's own command, not on a saved agent. An agent's row keeps its own program and its icon: an agent cannot save it with another agent's program, change its icon, or remove it. A command an agent adds or changes must be the CLI of an agent Ghostex knows with a model and an effort; for anything else (your own script or wrapper) the agent is told to ask you to add or change it in Settings > Agents. Commands you already saved keep working. Kiro's `--trust-all-tools` counts as a bypass flag.
+
+### 📊 Accounts and usage
+
+- **Antigravity usage is back on Linux.** Add account > Antigravity shows the 5-hour and weekly limits of the Antigravity CLI (agy 1.5.8 or newer) signed in on your computer, for Gemini and for Claude and GPT, in Settings > Accounts, the sidebar meter, its popup and the phone's Usage page. Ghostex reads them about once an hour by starting agy in the background without your MCP servers, plugins or skills, and keeps only the numbers agy shows on its own status line; Refresh reads again at once, at most once a minute. It never signs in to Google or reads a token. The entry's menu has **Switch Google account** (agy signs out and opens its sign-in in your browser), and a signed-out entry has **Sign in**. Ghostex never switches accounts by itself. Not on Mac or Windows yet.
+
+## 12.6.0 - 2026-11-29
+
+**Ghostex 12.6.0 is out.** Chats pick up again when a usage limit resets, busy coordinators stop getting woken for nothing, voice answers only the approval it read out, Antigravity, Cursor and Hermes chats show their sub-agents, Send gets one popup, and the themes are reworked with four new light ones.
+
+### 💬 Chat
+
+- **Send has one popup with Send, Queue, Interrupt & Send and Compact & Send.** Point at Send with words in the box and it opens after a moment; right-click keeps it open until you pick. A row that can't run right now is dimmed.
+- **Tab to queue can be turned off** in Settings > Chat. Off, Tab never queues a message; the Queue row in the Send popup then says Hold.
+- **A message's right-click menu shows only what fits:** the selection rows (Copy, Reply, Add to Chat, Save as Boost) when text is selected, and the message's own rows when nothing is. On the phone the long-press menu does the same.
+- **Antigravity, Cursor and Hermes chats show their sub-agents** with the Subagents pill, and a sub-agent's chip on its tool row opens its own chat. OpenCode and Grok chips now open the right sub-agent too.
+- **A chat opened in the middle of a turn shows the text being written right now,** not the whole turn run together as one paragraph, and a tool's screenshot stays in its tool row (#791).
+- **Recommended choices start picked** in chat forms and Live pages, so Send with no change sends the recommendations.
+- **Ask Ghostex AI's chat is now called Ghostex AI** on the computer and the phone. Chats you renamed keep their names.
+
+### 🧭 Coordinators and Autopilot
+
+- **Chats with no saved account pick up again when a usage limit resets** under Autopilot. Ghostex reads the reset time from the agent's own limit message, and a "Do nothing" policy always wins (#812).
+- **Busy coordinators are no longer woken by thread turns with nothing new.** Those turns wait and arrive with the thread's next real result; a coordinator over its compaction limit compacts when idle, and thread reports that arrive meanwhile are delivered when it is done. Needs you, questions and Blocked still get through right away (#809, #810).
+- **The "Sign in to another account" usage warning stops repeating.** It comes once per step (70%, 85%, 95%) and updates in place (#794).
+- **A worktree thread gets its brief** in projects with several repos or submodules; before, it could start without its task.
+- **Every Needs you and Blocked item comes with a ping you can answer,** and choices go on the card.
+
+### 🔒 Security
+
+- **Voice answers only the approval it read out to you.** A late or repeated Allow or Deny can no longer land on the next approval, dialog or question card; it needs your reply after the read-out and works once (#806).
+- **Agents can no longer change your settings through settings sync,** on this computer or through a paired one. A refused attempt is written to the security log.
+- **Codex's network allowlist asks always reach you,** even at Full access and under Autopilot.
+- **Antigravity's Allow always warning now shows on the approval card,** so you see what always allowing would let the agent do.
+- **A Codex approval that Codex already dropped disappears,** so a later Allow can't answer the wrong request.
+
+### 🤖 Native chats
+
+- **Claude:** thinking rows show their text again, a resumed chat waits for its MCP servers, a slow start gets three minutes instead of failing, the context meter uses the chat's own model, and moving off Ultracode turns it off.
+- **Codex:** an archived Codex chat opens again, every model shows in the model picker, a turn Codex keeps retrying ends after 10 minutes instead of working forever, and long chats resume faster.
+- **Antigravity:** a project's `.gemini/skills` show in the skill menu, its question forms read like its own questions, pictures it can't take go as file paths, and a signed-out chat shows the sign-in notice. Settings > Agents warns with a yellow dot when an Antigravity command uses `--agent`, which costs about 4x the usual quota.
+
+### 🎨 Themes
+
+- **The 20 preset themes are gone, and four light themes join:** Morning Tide, Sage Hill, Lilac Hour and Rice Paper. Polar Night and Red Earth are reworked, and Glasshouse becomes Conservatory Dusk.
+- **Art changes are instant:** changing blur, style or colour keeps the artwork on screen and swaps in the new one, and a blurred Picture uses a quarter of the memory.
+
+### 📱 On the phone
+
+- **The phone's call screen is redesigned** like the computer's voice panel.
+- **Ghostex-made dialogs replace the system alerts** on Android and iOS.
+- **The chat box is full width and square,** with Expand in More actions and info icons on Dictate, and Dictate types where the caret is.
+- **A busy computer reads as busy** instead of telling you to check Ghostex there.
+
+### 🩹 Fixes and polish
+
+- **No more "database is locked" with many Native chats running,** and opening a chat on a busy computer says it was busy and to try again.
+- **Ghostex no longer jumps in front of the app you're using** when an agent answers; its popups wait until you come back (#792).
+- **Windows: Native Codex chats start with Connectors on,** and follow the Codex binary set in xswap (#825).
+- **The phone shows the real WSL error** when `wsl.exe` fails on a Windows computer (#720).
+- **GBot Settings and the theme editor are no longer see-through** over an art theme.
+- **Delayed Send and Close After Done are now Staff picks,** off unless you turn them on.
+- **No project's Files shows your drawings** from `~/.ghostex/drawings`.
+- **`ghostex browser open` says when the browser isn't installed** instead of opening the system browser, and a Native Codex chat in No project starts again.
+- **The browser build's title bar is readable on light themes.**
+- **The one-time Meet the rail pop-up is gone.**
+
 ## 12.5.0 - 2026-11-28
 
 **Ghostex 12.5.0 is out.** macOS 15 is now the minimum, the built-in browser moves to Chromium 158 with its security fixes, projects can span several repos, chats without a project get their own home in No project, Canvas is built in, Quick Access finds chats by what was said in them, one Triage Boost covers issues, pull requests and messages, coordinators warn before their accounts run out, and the voice agent knows your sessions from the start.

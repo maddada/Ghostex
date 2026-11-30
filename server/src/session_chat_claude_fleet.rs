@@ -535,7 +535,8 @@ pub(crate) fn read_claude_background_tasks(
         .and_then(Value::as_str)
         .and_then(parse_time)
         .unwrap_or(0);
-    Ok(parent.background.running(count, boundary))
+    let ended = crate::session_chat_claude_background::ended_ids(Path::new(path));
+    Ok(parent.background.running(count, boundary, &ended))
 }
 
 pub(crate) fn read_claude_fleet(
@@ -800,7 +801,7 @@ mod tests {
         let titles = |parent: &Parent| {
             parent
                 .background
-                .running(10, 0)
+                .running(10, 0, &Default::default())
                 .into_iter()
                 .map(|task| task.title)
                 .collect::<Vec<_>>()

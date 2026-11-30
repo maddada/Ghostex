@@ -23,7 +23,7 @@ use crate::favorites;
 use crate::scan::answers::{
     discover_transcript_sources, extract_answers_from_file, TranscriptSource,
 };
-use crate::scan::{Meta, Record, RecordKind};
+use crate::scan::{Meta, Record, RecordKind, SessionScope};
 
 const SEARCH_DB_FILE_NAME: &str = "search_index.sqlite3";
 const SCHEMA_VERSION: i64 = 1;
@@ -122,6 +122,8 @@ pub struct EmptyPageResult {
 pub struct SearchStore {
     conn: Connection,
     db_path: PathBuf,
+    /// The conversations whose transcripts this store indexes answers from (scan/scope.rs).
+    scope: SessionScope,
 }
 
 enum InitError {
@@ -208,7 +210,13 @@ impl SearchStore {
         let _guard = write_lock();
         let should_recreate = match Connection::open(&db_path) {
             Ok(mut conn) => match configure_and_init(&mut conn) {
-                Ok(()) => return Some(Self { conn, db_path }),
+                Ok(()) => {
+                    return Some(Self {
+                        conn,
+                        db_path,
+                        scope: SessionScope::all(),
+                    })
+                }
                 Err(InitError::Corrupt | InitError::SchemaVersionMismatch) => true,
                 Err(InitError::Other) => return None,
             },
@@ -221,11 +229,20 @@ impl SearchStore {
         remove_db_files(&db_path);
         let mut conn = Connection::open(&db_path).ok()?;
         configure_and_init(&mut conn).ok()?;
-        Some(Self { conn, db_path })
+        Some(Self {
+            conn,
+            db_path,
+            scope: SessionScope::all(),
+        })
     }
 
     pub fn db_path(&self) -> &Path {
         &self.db_path
+    }
+
+    /// Index answers only from these conversations' transcripts from now on.
+    pub fn set_scope(&mut self, scope: SessionScope) {
+        self.scope = scope;
     }
 
     /// Upsert user prompt records in bounded transactions so writers and readers
@@ -454,6 +471,9 @@ impl SearchStore {
         let mut stats = AnswerSyncStats::default();
         let mut pending_seen = 0usize;
         for source in sources {
+            if !self.scope.allows(&source.session_id) {
+                continue;
+            }
             let path_str = source.path.to_string_lossy();
             if self.file_is_current(&path_str, source.size, source.mtime_ns) {
                 continue;
@@ -479,6 +499,13 @@ impl SearchStore {
         project: Option<&str>,
         title: Option<&str>,
     ) -> usize {
+        let in_scope = match session_id {
+            Some(id) => self.scope.allows(id),
+            None => self.scope.allows_file(path),
+        };
+        if !in_scope {
+            return 0;
+        }
         let Ok(meta) = fs::metadata(path) else {
             return 0;
         };
@@ -894,18 +921,11 @@ impl SearchStore {
             .flatten()
     }
 
-    pub fn total_count(&self, kinds: &[RecordKind]) -> usize {
-        let effective_kinds: Vec<&str> = if kinds.is_empty() {
-            vec![RecordKind::User.as_str(), RecordKind::AgentAnswer.as_str()]
-        } else {
-            kinds.iter().map(|k| k.as_str()).collect()
-        };
-        let placeholders = vec!["?"; effective_kinds.len()].join(", ");
-        let sql = format!("SELECT COUNT(*) FROM search_items WHERE kind IN ({placeholders})");
-        let params: Vec<rusqlite::types::Value> = effective_kinds
-            .into_iter()
-            .map(|k| rusqlite::types::Value::Text(k.to_string()))
-            .collect();
+    /// Every item of `kinds`, of `agents` only when that list is not empty.
+    pub fn total_count(&self, kinds: &[RecordKind], agents: &[Agent]) -> usize {
+        let mut params = Vec::new();
+        let where_clause = Self::build_filter_clause(kinds, agents, None, &mut params, "");
+        let sql = format!("SELECT COUNT(*) FROM search_items WHERE {where_clause}");
         self.conn
             .query_row(&sql, params_from_iter(params.iter()), |row| {
                 row.get::<_, i64>(0)
@@ -914,21 +934,14 @@ impl SearchStore {
             .max(0) as usize
     }
 
-    pub fn facets(&self, kinds: &[RecordKind]) -> (Vec<String>, Vec<Agent>) {
-        let effective_kinds: Vec<&str> = if kinds.is_empty() {
-            vec![RecordKind::User.as_str(), RecordKind::AgentAnswer.as_str()]
-        } else {
-            kinds.iter().map(|k| k.as_str()).collect()
-        };
-        let placeholders = vec!["?"; effective_kinds.len()].join(", ");
-        let params: Vec<rusqlite::types::Value> = effective_kinds
-            .iter()
-            .map(|k| rusqlite::types::Value::Text((*k).to_string()))
-            .collect();
+    /// The projects and agents of the items of `kinds`, of `agents` only when that list is not empty.
+    pub fn facets(&self, kinds: &[RecordKind], agents: &[Agent]) -> (Vec<String>, Vec<Agent>) {
+        let mut params = Vec::new();
+        let where_clause = Self::build_filter_clause(kinds, agents, None, &mut params, "");
 
         let mut projects = Vec::new();
         let proj_sql = format!(
-            "SELECT project FROM search_items WHERE kind IN ({placeholders}) AND project <> '' \
+            "SELECT project FROM search_items WHERE {where_clause} AND project <> '' \
              GROUP BY project ORDER BY MAX(ts) DESC LIMIT 400"
         );
         if let Ok(mut stmt) = self.conn.prepare(&proj_sql) {
@@ -940,8 +953,7 @@ impl SearchStore {
         }
 
         let mut present_set = HashSet::new();
-        let agent_sql =
-            format!("SELECT DISTINCT agent FROM search_items WHERE kind IN ({placeholders})");
+        let agent_sql = format!("SELECT DISTINCT agent FROM search_items WHERE {where_clause}");
         if let Ok(mut stmt) = self.conn.prepare(&agent_sql) {
             if let Ok(rows) = stmt.query_map(params_from_iter(params.iter()), |row| {
                 row.get::<_, String>(0)

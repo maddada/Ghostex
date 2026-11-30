@@ -11,6 +11,8 @@ use std::{
 use chrono::{Local, NaiveDate};
 use serde_json::{json, Value};
 
+use ghostex_find::scan::SessionScope;
+
 use super::{
     helpers,
     history_parser::{Entry, Parser},
@@ -40,6 +42,8 @@ struct Scan {
     files: BTreeMap<(Provider, PathBuf), CachedFile>,
     /// Each provider's last result, under a fingerprint of the files and day it was merged from.
     merged: BTreeMap<Provider, (u64, Value)>,
+    /// The conversations the last scan counted; a scan with another scope starts at once.
+    scope: Option<SessionScope>,
 }
 
 /// CDXC:AgentProviders 2026-11-08 WHY:
@@ -54,17 +58,25 @@ impl HistoryRuntime {
     /// CDXC:AgentProviders 2026-09-11 DECISION:
     /// User keeps separate account buttons but shares conversations across accounts of each provider. History is therefore provider-wide on each computer, while live limits remain per login.
     /// SEE-ALSO: apps/desktop/src/app/window/account_usage/history.rs consumes only this server snapshot.
-    pub fn snapshot(self: &Arc<Self>) -> Value {
+    ///
+    /// `scope` is the conversations it may count: every one, or only the chats Ghostex started
+    /// while Read chats from outside Ghostex is off (CDXC:AgentDataAccess 2026-11-29 in
+    /// agent_data_access.rs).
+    pub fn snapshot(self: &Arc<Self>, scope: SessionScope) -> Value {
         let mut scan = self.scan.lock().unwrap_or_else(|e| e.into_inner());
-        if !scan.running && scan.started.is_none_or(|t| t.elapsed() >= RESCAN_EVERY) {
+        let scope_changed = scan.scope.as_ref() != Some(&scope);
+        if !scan.running
+            && (scope_changed || scan.started.is_none_or(|t| t.elapsed() >= RESCAN_EVERY))
+        {
             scan.running = true;
             scan.started = Some(Instant::now());
+            scan.scope = Some(scope.clone());
             let mut files = std::mem::take(&mut scan.files);
             let mut merged = std::mem::take(&mut scan.merged);
             let runtime = Arc::clone(self);
             std::thread::spawn(move || {
                 for provider in [Provider::Claude, Provider::Codex] {
-                    let result = collect(provider, &mut files, &mut merged);
+                    let result = collect(provider, &scope, &mut files, &mut merged);
                     let mut snapshot = runtime.snapshot.write().unwrap_or_else(|e| e.into_inner());
                     if !snapshot.is_object() {
                         *snapshot = json!({});
@@ -92,7 +104,9 @@ fn roots(provider: Provider) -> (Vec<PathBuf>, bool) {
     }
     let mut homes = crate::resume_lookup::codex_homes();
     let mut partial = false;
-    if helpers::executable(&home, "xswap").is_some() {
+    // Don't allow: the chart reads the Codex home alone, not the saved accounts' (agent_data_access.rs).
+    if crate::agent_data_access::sign_ins_allowed() && helpers::executable(&home, "xswap").is_some()
+    {
         match helpers::json_command(&home, "xswap", &["list", "--json"]) {
             Ok(value) => {
                 for row in value["accounts"].as_array().into_iter().flatten() {
@@ -117,8 +131,21 @@ fn roots(provider: Provider) -> (Vec<PathBuf>, bool) {
     )
 }
 
+/// Whether a transcript belongs to a conversation `scope` counts: its file is named after the
+/// conversation, or it sits in the conversation's folder (Claude's subagent transcripts).
+fn in_scope(scope: &SessionScope, path: &Path) -> bool {
+    scope.is_all()
+        || scope.allows_file(path)
+        || path
+            .ancestors()
+            .skip(1)
+            .filter_map(|folder| folder.file_name().and_then(|name| name.to_str()))
+            .any(|name| scope.allows(name))
+}
+
 fn collect(
     provider: Provider,
+    scope: &SessionScope,
     cache: &mut BTreeMap<(Provider, PathBuf), CachedFile>,
     merged: &mut BTreeMap<Provider, (u64, Value)>,
 ) -> Value {
@@ -171,6 +198,9 @@ fn collect(
                 Err(_) => partial = true,
             }
         } else if canonical.extension().is_some_and(|s| s == "jsonl") {
+            if !in_scope(scope, &canonical) {
+                continue;
+            }
             // Idle old transcripts cannot add usage to the displayed calendar window.
             if metadata
                 .modified()

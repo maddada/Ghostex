@@ -524,7 +524,21 @@ impl GhostexGpuiApp {
                         .bg(frosted_menu_fill(titlebar_popup_menu_background()))
                         .border_color(titlebar_popup_menu_border_color())
                 } else {
-                    this.bg(p.raised).border_color(p.border_strong).shadow_lg()
+                    // Over an art theme it shows the blurred artwork under its colour
+                    // (helpers/floating_glass.rs).
+                    match crate::app::helpers::floating_glass_backdrop(
+                        gpui::Corners::all(px(DOCS_SELECTION_TOOLBAR_RADIUS)),
+                        p.raised,
+                        p.light,
+                    ) {
+                        Some(backdrop) => this
+                            .relative()
+                            .bg(gpui::transparent_black())
+                            .child(backdrop)
+                            .border_color(p.border_strong)
+                            .shadow_lg(),
+                        None => this.bg(p.raised).border_color(p.border_strong).shadow_lg(),
+                    }
                 }
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -620,7 +634,8 @@ impl GhostexGpuiApp {
         }
         let panel = self
             .native_docs_composer_panel(p, false, window, cx)?
-            .w(px(width));
+            .w(px(width))
+            .child(crate::app::element::page_cover());
         Some(
             deferred(anchored().position(frame.origin).child(panel))
                 .with_priority(2)
@@ -731,7 +746,21 @@ impl GhostexGpuiApp {
                         .bg(frosted_menu_fill(titlebar_popup_menu_background()))
                         .border_color(titlebar_popup_menu_border_color())
                 } else {
-                    this.bg(p.raised).border_color(p.border_strong).shadow_lg()
+                    // Over an art theme it shows the blurred artwork under its colour
+                    // (helpers/floating_glass.rs).
+                    match crate::app::helpers::floating_glass_backdrop(
+                        gpui::Corners::all(px(COMPOSER_RADIUS)),
+                        p.raised,
+                        p.light,
+                    ) {
+                        Some(backdrop) => this
+                            .relative()
+                            .bg(gpui::transparent_black())
+                            .child(backdrop)
+                            .border_color(p.border_strong)
+                            .shadow_lg(),
+                        None => this.bg(p.raised).border_color(p.border_strong).shadow_lg(),
+                    }
                 }
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1069,9 +1098,13 @@ impl GhostexGpuiApp {
                     .children(cards),
             );
         Some(
-            deferred(anchored().position(point(px(left), top)).child(panel))
-                .with_priority(2)
-                .into_any_element(),
+            deferred(
+                anchored()
+                    .position(point(px(left), top))
+                    .child(panel.child(crate::app::element::page_cover())),
+            )
+            .with_priority(2)
+            .into_any_element(),
         )
     }
 }

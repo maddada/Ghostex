@@ -18,7 +18,7 @@ use crate::{
     paths::{get_gxserver_paths, GxserverPaths},
 };
 
-const SETTINGS_FILE_NAME: &str = "native-sidebar-settings.json";
+pub(crate) const SETTINGS_FILE_NAME: &str = "native-sidebar-settings.json";
 
 /// Where the settings file is (`server/shared_settings_watch.rs` follows its size and time).
 pub(crate) fn shared_settings_path(paths: &GxserverPaths) -> std::path::PathBuf {

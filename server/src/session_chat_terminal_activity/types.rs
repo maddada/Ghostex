@@ -108,6 +108,11 @@ pub struct SessionChatTerminalActivity {
 pub struct SessionChatBackgroundWork {
     pub count: u64,
     pub tasks: Vec<SessionChatBackgroundTask>,
+    /// Whether Ghostex can stop this agent's background work (`None` falls back to the client's
+    /// agent knowledge).
+    pub stoppable: Option<bool>,
+    /// Plain sentence shown when stopping isn't available for this agent or platform.
+    pub stop_unsupported_reason: Option<String>,
 }
 
 /// One background shell or monitor the agent started and the transcript has
@@ -123,12 +128,24 @@ pub struct SessionChatBackgroundTask {
     pub command: Option<String>,
     /// RFC3339 millis of the launch, which the client's per-task clock counts from.
     pub started_at: String,
+    /// Most recent non-empty output line from the task, stripped of ANSI escapes, when readable.
+    pub latest_activity: Option<String>,
+    /// The output file the agent's transcript names for the task. Never sent to a client: the
+    /// latest line may be read from it, and only when it is inside the agent's own tasks folder
+    /// (session_details/background.rs).
+    pub output_file: Option<String>,
 }
 
 impl SessionChatBackgroundWork {
     fn to_value(&self) -> Value {
         let mut map = Map::new();
         map.insert("count".to_string(), json!(self.count));
+        if let Some(stoppable) = self.stoppable {
+            map.insert("stoppable".to_string(), json!(stoppable));
+        }
+        if let Some(reason) = &self.stop_unsupported_reason {
+            map.insert("stopUnsupportedReason".to_string(), json!(reason));
+        }
         map.insert(
             "tasks".to_string(),
             Value::Array(
@@ -143,6 +160,9 @@ impl SessionChatBackgroundWork {
                             entry.insert("command".to_string(), json!(command));
                         }
                         entry.insert("startedAt".to_string(), json!(task.started_at));
+                        if let Some(latest_activity) = &task.latest_activity {
+                            entry.insert("latestActivity".to_string(), json!(latest_activity));
+                        }
                         Value::Object(entry)
                     })
                     .collect(),
@@ -371,6 +391,8 @@ pub(crate) fn claude_footer_background_activity(
     activity.background = Some(SessionChatBackgroundWork {
         count,
         tasks: Vec::new(),
+        stoppable: None,
+        stop_unsupported_reason: None,
     });
     Some(activity)
 }

@@ -39,7 +39,13 @@ pub(super) async fn route_sessions_http(
                     true,
                 )?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
-                crate::no_project::place_create_alias(&state, db, repository, &mut params)?;
+                crate::no_project::place_create_alias(
+                    &state,
+                    db,
+                    repository,
+                    &mut params,
+                    caller_session(&caller),
+                )?;
                 // A session whose folder is missing never starts (the provider refuses it, and it does
                 // not expand `~`), so a new session's own `cwd` is stored as the folder it checked on
                 // this computer; a restore keeps its source's.
@@ -88,7 +94,13 @@ pub(super) async fn route_sessions_http(
                 )?;
                 crate::gbots::add_create_project_path(&state, db, repository, &mut placed)?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
-                crate::no_project::place_create_alias(&state, db, repository, &mut placed)?;
+                crate::no_project::place_create_alias(
+                    &state,
+                    db,
+                    repository,
+                    &mut placed,
+                    caller_session(&caller),
+                )?;
                 // Who the first request is from: the user's message `agents send --as-user`
                 // starts it with, labelled, or an agent's, signed (session_chat_send/sender_mark.rs).
                 let as_user_log =
@@ -785,6 +797,22 @@ pub(super) async fn route_sessions_http(
                 },
             )
         }
+        // What a coordinator hands its own thread to read (coordinators/read_grants.rs): the
+        // caller decides, so it goes in.
+        crate::coordinators::SESSION_READ_GRANTS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    crate::coordinators::handle_read_grants_endpoint(
+                        &caller, repository, db, params,
+                    )
+                },
+            )
+        }
         // Lead links (agents/lead_links): a session may only make itself a lead, so the caller
         // goes in.
         crate::agents::lead_links::LEAD_LINKS_ENDPOINT => {
@@ -1074,15 +1102,21 @@ pub(super) async fn route_sessions_http(
                     worker_request_id,
                     &body_json,
                     |_, db, params, server_id| {
-                        crate::external_sessions::discover_before_listing(
-                            db,
-                            server_id,
-                            &worker_state.paths,
-                            params
-                                .get("refreshExternalSessions")
-                                .and_then(Value::as_bool)
-                                == Some(true),
-                        );
+                        // Read chats from outside Ghostex off: nothing is imported and imported
+                        // conversations are left out (CDXC:AgentDataAccess 2026-11-29).
+                        let outside_chats =
+                            crate::agent_data_access::outside_chats_allowed(&worker_state.paths);
+                        if outside_chats {
+                            crate::external_sessions::discover_before_listing(
+                                db,
+                                server_id,
+                                &worker_state.paths,
+                                params
+                                    .get("refreshExternalSessions")
+                                    .and_then(Value::as_bool)
+                                    == Some(true),
+                            );
+                        }
                         let chat_matches = crate::chat_search::matches_for_sessions_list(
                             &worker_state,
                             db,
@@ -1093,6 +1127,7 @@ pub(super) async fn route_sessions_http(
                             server_id,
                             params,
                             &chat_matches,
+                            outside_chats,
                         )
                     },
                 )
@@ -1121,6 +1156,15 @@ pub(super) async fn route_sessions_http(
             &body_json,
             |_, db, params, server_id| list_session_fork_branches(db, server_id, params),
         ),
+        "/api/bringBackFork" => {
+            crate::server::fork_bring_back_http::handle_bring_back_fork_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/generateSessionTitle" => {
             handle_generate_session_title_http(&state, endpoint.path, request_id, &body_json).await
         }
@@ -1198,4 +1242,17 @@ fn board_card_resolves_thread(body: &Value) -> Option<(String, String)> {
         text("threadProjectId").to_string(),
         text("threadSessionId").to_string(),
     ))
+}
+
+/// The session a request comes from (its own `gxs_` token), such as the coordinator running
+/// `start-thread`; no_project/project.rs keeps a home coordinator's thread with it.
+fn caller_session(caller: &crate::security::Principal) -> Option<(&str, &str)> {
+    match caller {
+        crate::security::Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } => Some((project_id.as_str(), session_id.as_str())),
+        _ => None,
+    }
 }

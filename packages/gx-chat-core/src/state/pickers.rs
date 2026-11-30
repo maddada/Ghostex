@@ -67,7 +67,8 @@ pub struct PickersState {
     pub context: ContextState,
     /// The held-messages card and what it was built from (`menus/picker/hold_card.rs`).
     pub model_hold: Option<crate::menus::picker::hold_card::ModelHoldMemo>,
-    /// An OpenCode model picked in a draft running another agent, waiting for the switch to land.
+    /// A model picked in a draft for an agent whose launch cannot carry one (OpenCode, dsh),
+    /// waiting for the switch to that agent to land.
     pub draft_handoff_model: Option<DraftHandoffModel>,
     /// The model picker's Fetch latest models request in flight (`menus/picker/refresh.rs`).
     pub model_menu_refresh: Option<u64>,
@@ -77,6 +78,9 @@ pub struct PickersState {
 /// agent (`crate::menus::picker::settle`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DraftHandoffModel {
+    /// The agent the pick was made for: only a session running this exact agent takes it, not
+    /// another agent of its family.
+    pub agent_id: String,
     pub provider: crate::menus::picker::model_picker::ModelPickerProvider,
     pub selection: crate::menus::picker::model_picker::ModelPickerSelection,
     /// Past this the switch is taken to have failed and the pick is dropped.
@@ -132,6 +136,11 @@ pub struct ForkBranchesState {
     pub request_id: Option<u64>,
     /// The daemon's own order (newest activity first). An empty answer is never adopted.
     pub branches: Vec<ForkBranch>,
+    /// The id of a `/api/bringBackFork` call in flight, if any.
+    pub bring_back_request_id: Option<u64>,
+    /// The chat this one was forked from, for the "Forked from" line
+    /// (`transcript/forked_from.rs`). Absent for a chat that is no fork and from an older gxserver.
+    pub forked_from: Option<crate::transcript::forked_from::ForkedFrom>,
 }
 
 /// The context meter and the row editor.

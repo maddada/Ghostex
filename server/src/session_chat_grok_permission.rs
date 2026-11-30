@@ -26,7 +26,7 @@ use crate::session_chat_resume_prompt::{
 const SCAN_LINES: usize = 60;
 /// The shortcut footer is the screen's last line.
 const TAIL_LINES: usize = 2;
-const DETAIL_MAX_CHARS: usize = 400;
+const DETAIL_MAX_CHARS: usize = 1_600;
 const REQUEST_MAX_LINES: usize = 8;
 
 /// A card line without its left accent bar.
@@ -96,7 +96,6 @@ fn read_card(text: &str) -> Option<GrokPermissionCard> {
         .iter()
         .map(|line| inner(line))
         .filter(|line| !line.contains("narrow scope"))
-        .take(REQUEST_MAX_LINES)
         .map(str::to_string)
         .collect();
     Some(GrokPermissionCard {
@@ -144,16 +143,7 @@ pub fn detect_grok_permission_picker(text: &str) -> Option<SessionChatTerminalPi
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-    if detail.chars().count() > DETAIL_MAX_CHARS {
-        detail = format!(
-            "{}…",
-            detail
-                .chars()
-                .take(DETAIL_MAX_CHARS)
-                .collect::<String>()
-                .trim_end()
-        );
-    }
+    detail = crate::session_chat_approval_cut::head_and_tail_chars(&detail, DETAIL_MAX_CHARS, " ");
     if !detail.ends_with('…') {
         detail.push('.');
     }
@@ -165,8 +155,12 @@ pub fn detect_grok_permission_picker(text: &str) -> Option<SessionChatTerminalPi
     })
 }
 
-/// The shell command the card asks to run (its `│ ` lines), for the folded card.
-pub fn grok_permission_command(text: &str) -> Option<String> {
+/// The shell command the card asks to run (its `│ ` lines), for the folded card. A command
+/// longer than the card carries keeps its first and its last lines (session_chat_approval_cut.rs):
+/// the end of a command is part of what is asked.
+pub(crate) fn grok_permission_command(
+    text: &str,
+) -> Option<crate::session_chat_approval_cut::ApprovalCommandText> {
     let lines: Vec<String> = read_card(text)?
         .request
         .iter()
@@ -174,5 +168,10 @@ pub fn grok_permission_command(text: &str) -> Option<String> {
         .map(|line| line.trim().to_string())
         .filter(|line| !line.is_empty())
         .collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    crate::session_chat_approval_cut::approval_command_from_lines(
+        &[],
+        &lines,
+        REQUEST_MAX_LINES,
+        DETAIL_MAX_CHARS,
+    )
 }

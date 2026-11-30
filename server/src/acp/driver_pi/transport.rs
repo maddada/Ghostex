@@ -202,7 +202,16 @@ pub(super) fn pi_tool_acp_kind(tool_name: &str) -> &'static str {
     }
 }
 
-pub(super) fn summarize_pi_tool_input(tool_name: &str, input: &Value) -> String {
+/// What a Pi tool call asks, for its live line and its approval: the command, path, pattern,
+/// query or URL, else the input as JSON, start and end within `max_chars` around a line that
+/// counts what is left out, and where that line is. `joint` goes around that count: a line break
+/// for an approval's summary, a space for the one-line live line.
+pub(super) fn summarize_pi_tool_input(
+    tool_name: &str,
+    input: &Value,
+    max_chars: usize,
+    joint: &str,
+) -> (String, Option<crate::session_chat_approval_cut::CharCut>) {
     for key in [
         "command",
         "CommandLine",
@@ -219,15 +228,19 @@ pub(super) fn summarize_pi_tool_input(tool_name: &str, input: &Value) -> String 
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            return val.to_string();
+            return (val.to_string(), None);
         }
     }
     if input.is_object() && !input.as_object().is_some_and(Map::is_empty) {
         if let Ok(encoded) = serde_json::to_string(input) {
-            return encoded.chars().take(240).collect();
+            // Its start and its end around a count of what is left out: the end of a tool's
+            // input is part of what is asked (session_chat_approval_cut.rs).
+            return crate::session_chat_approval_cut::head_and_tail_chars_cut(
+                &encoded, max_chars, joint,
+            );
         }
     }
-    tool_name.to_string()
+    (tool_name.to_string(), None)
 }
 
 pub(super) fn parse_pi_compact_command(text: &str) -> Option<Option<String>> {

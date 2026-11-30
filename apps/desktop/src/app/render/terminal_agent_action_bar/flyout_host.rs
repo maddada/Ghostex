@@ -142,7 +142,10 @@ impl FlyoutPlace<'_> {
                     .bottom_0()
                     .w(px(width))
                     .border_color(terminal_agent_bar_menu_border())
-                    .bg(terminal_agent_bar_menu_background())
+                    .map(|panel| match super::terminal_agent_bar_menu_backdrop() {
+                        Some(backdrop) => panel.bg(gpui::transparent_black()).child(backdrop),
+                        None => panel.bg(terminal_agent_bar_menu_background()),
+                    })
                     .shadow(vec![
                         BoxShadow::new(
                             px(0.0),
@@ -158,6 +161,9 @@ impl FlyoutPlace<'_> {
                         .blur_radius(px(22.0)),
                     ])
                     .child(super::terminal_agent_bar_popup_bounds_probe(bounds))
+                    .when(host.is_none(), |this| {
+                        this.child(crate::app::element::page_cover())
+                    })
                     .when_some(host.clone(), |this, host| {
                         this.opacity(0.0).child(host_probe(
                             FrostedHostKind::TerminalBarFlyout,

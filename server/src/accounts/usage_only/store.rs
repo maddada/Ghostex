@@ -1,10 +1,11 @@
 //! The usage-only accounts and their sign-ins, in one private file beside gxserver's auth token.
 //!
 //! CDXC:AgentProviders 2026-11-05 WHY:
-//! These logins are Ghostex's own (no helper keeps them), and gxserver has no OS credential store it
-//! can use on every platform, so they live like the Work Mode credentials
-//! (work_mode/credentials.rs): one file in the 0700 auth folder, written 0600 through a rename. No
-//! endpoint ever returns a token.
+//! These logins are Ghostex's own (no helper keeps them), so they live like the Work Mode
+//! credentials (work_mode/credentials.rs): one file in the 0700 auth folder, written 0600 through a
+//! rename. No endpoint ever returns a token. They are moving into gxserver's vault (crate::vault):
+//! every save also remakes the sealed copy beside it (sealed.rs, CDXC:Security 2026-11-29 in
+//! crate::sealed_copy), and the plain file stays the one read until a later release.
 
 use std::fs;
 use std::io::Write;
@@ -19,7 +20,8 @@ use crate::paths::GxserverPaths;
 
 const FILE_NAME: &str = "usage-accounts.json";
 
-/// A sign-in's tokens. `extra` holds what a provider needs besides them.
+/// A sign-in's tokens (none for Antigravity, whose sign-in is agy's own). `extra` holds what a
+/// provider needs besides them.
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Credential {
@@ -56,7 +58,7 @@ struct File {
     accounts: Vec<UsageAccount>,
 }
 
-fn path(paths: &GxserverPaths) -> PathBuf {
+pub(super) fn path(paths: &GxserverPaths) -> PathBuf {
     paths.auth_dir.join(FILE_NAME)
 }
 
@@ -75,7 +77,10 @@ pub(crate) fn read(paths: &GxserverPaths) -> std::io::Result<Vec<UsageAccount>> 
             .map_err(|error| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    format!("{FILE_NAME} can't be read ({error})"),
+                    format!(
+                        "{FILE_NAME} can't be read {}",
+                        crate::sealed_copy::parse_error_place(&error)
+                    ),
                 )
             }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -97,6 +102,7 @@ pub(crate) fn write(paths: &GxserverPaths, accounts: &[UsageAccount]) -> std::io
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
+        crate::platform::owner_only::restrict_file(&temp);
         let body = serde_json::to_vec(&File {
             accounts: accounts.to_vec(),
         })
@@ -104,7 +110,12 @@ pub(crate) fn write(paths: &GxserverPaths, accounts: &[UsageAccount]) -> std::io
         file.write_all(&body)?;
         file.sync_all()?;
     }
-    fs::rename(&temp, &target)
+    fs::rename(&temp, &target)?;
+    // The plain file is saved; the sealed copy is remade on its own thread once the lock is free,
+    // so neither the vault nor its failure ever holds up or fails the save (a renewed token is
+    // never dropped).
+    super::sealed::refresh_after_save(paths);
+    Ok(())
 }
 
 /// Changes one account under the lock and saves the file; `false` when it is no longer saved.

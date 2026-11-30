@@ -46,7 +46,7 @@ fn projected(message: &ChatMessage) -> Value {
 /// message's `copyText`, and the row copies exactly that selection.
 fn menu_copy(projected: &Value) -> String {
     let selection = projected["copyText"].as_str().unwrap().trim();
-    let rows = transcript_menu_rows(None, selection, false);
+    let rows = transcript_menu_rows(None, selection, false, true);
     let copy = rows
         .iter()
         .find(|row| row.label == "Copy")

@@ -47,6 +47,8 @@ pub struct SessionTranscriptExportOutcome {
     pub kept_turns: usize,
     /// Files the transcript named, copied next to it, its links pointing at the copies.
     pub carried_files: Vec<CarriedFile>,
+    /// The last model seen in the transcript metadata, when recorded.
+    pub model: Option<String>,
 }
 
 /// What the dialog's History estimate reads: the conversation's turns, and the file's size for
@@ -70,6 +72,26 @@ pub fn count_session_transcript(
         whole_bytes: parts.whole_bytes(),
         last_turns_bytes: parts.last_turns_bytes(),
     })
+}
+
+/// The one-line prompt text of each turn in the transcript, oldest first.
+/// Used by fork Bring back to determine how many leading turns a native fork inherited from its
+/// parent when no `forkBaseTurnCount` was recorded at fork time.
+pub(crate) fn export_transcript_turn_prompts(
+    request: &SessionTranscriptExportRequest<'_>,
+) -> Result<Vec<String>, SessionTranscriptExportError> {
+    let loaded = load_transcript(request)?;
+    let parts = render_parts(&loaded.title, &loaded.transcript, loaded.selection);
+    Ok(parts.prompts().to_vec())
+}
+
+/// `(user_prompt, final_agent_reply)` for each turn kept by `request.selection` (respecting
+/// `skip_turns` and `last_turns`).
+pub(crate) fn extract_transcript_turns(
+    request: &SessionTranscriptExportRequest<'_>,
+) -> Result<Vec<(String, Option<String>)>, SessionTranscriptExportError> {
+    let loaded = load_transcript(request)?;
+    Ok(extract_turn_pairs(&loaded.transcript, loaded.selection))
 }
 
 struct LoadedTranscript<'a> {
@@ -103,6 +125,10 @@ pub enum SessionTranscriptExportError {
     EmptyTranscript {
         path: PathBuf,
     },
+    /// `up_to_message_id` did not match any saved message in the transcript.
+    MessageNotFound,
+    /// `up_to_message_id` matched a non-forkable row (neither user prompt nor assistant reply).
+    MessageNotForkable,
     ExportsDirectoryUnwritable {
         path: PathBuf,
     },
@@ -116,7 +142,9 @@ impl SessionTranscriptExportError {
     pub fn code(&self) -> &'static str {
         match self {
             SessionTranscriptExportError::UnsupportedAgent { .. } => "unsupportedAgent",
-            SessionTranscriptExportError::MissingSessionReference => "invalidParams",
+            SessionTranscriptExportError::MissingSessionReference
+            | SessionTranscriptExportError::MessageNotFound
+            | SessionTranscriptExportError::MessageNotForkable => "invalidParams",
             SessionTranscriptExportError::TranscriptNotFound { .. } => "transcriptNotFound",
             SessionTranscriptExportError::TranscriptUnreadable { .. } => "transcriptUnreadable",
             SessionTranscriptExportError::EmptyTranscript { .. } => "transcriptEmpty",
@@ -170,6 +198,14 @@ impl std::fmt::Display for SessionTranscriptExportError {
                 "The transcript at {} has no conversation to export yet.",
                 path.display()
             ),
+            SessionTranscriptExportError::MessageNotFound => write!(
+                formatter,
+                "That message is not in this conversation's saved history, so it cannot be forked from."
+            ),
+            SessionTranscriptExportError::MessageNotForkable => write!(
+                formatter,
+                "Fork from here works on your messages and the agent's replies."
+            ),
             SessionTranscriptExportError::ExportsDirectoryUnwritable { path } => write!(
                 formatter,
                 "Could not create the exports directory at {}.",
@@ -199,6 +235,7 @@ pub(super) fn agent_display_name(agent: SessionChatTranscriptAgent) -> &'static 
         SessionChatTranscriptAgent::Empryo => "Empryo",
         SessionChatTranscriptAgent::Grok => "Grok",
         SessionChatTranscriptAgent::Hermes => "Hermes Agent",
+        SessionChatTranscriptAgent::Muse => "Muse Code",
         SessionChatTranscriptAgent::OpenCode => "OpenCode",
         SessionChatTranscriptAgent::Pi => "Pi",
         SessionChatTranscriptAgent::Zcode => "ZCode",
@@ -241,26 +278,33 @@ fn load_transcript<'a>(
         return Err(SessionTranscriptExportError::MissingSessionReference);
     }
 
-    let source_path = resolve_export_transcript_path(agent, agent_session_id, agent_session_path)
-        .ok_or_else(|| SessionTranscriptExportError::TranscriptNotFound {
-        agent,
-        agent_session_id: agent_session_id.map(str::to_string),
-    })?;
-
-    let lines = read_lines_lossy(&source_path).ok_or_else(|| {
-        SessionTranscriptExportError::TranscriptUnreadable {
-            path: source_path.clone(),
+    let selection = request.selection.unwrap_or(&DEFAULT_SELECTION);
+    let (source_path, mut transcript) = match selection.up_to_message_id.as_deref() {
+        Some(target_id) => {
+            load_transcript_up_to_message(agent, agent_session_id, agent_session_path, target_id)?
         }
-    })?;
-    let mut transcript = parse_transcript(agent, &source_path, &lines);
+        None => {
+            let source_path =
+                resolve_export_transcript_path(agent, agent_session_id, agent_session_path)
+                    .ok_or_else(|| SessionTranscriptExportError::TranscriptNotFound {
+                        agent,
+                        agent_session_id: agent_session_id.map(str::to_string),
+                    })?;
+            let lines = read_lines_lossy(&source_path).ok_or_else(|| {
+                SessionTranscriptExportError::TranscriptUnreadable {
+                    path: source_path.clone(),
+                }
+            })?;
+            let transcript = parse_transcript(agent, &source_path, &lines);
+            (source_path, transcript)
+        }
+    };
     transcript.meta.agent = agent;
     transcript.meta.agent_name = cli_name_beside_family(request.agent);
     transcript.meta.source_path = source_path.clone();
     if transcript.meta.agent_session_id.is_none() {
         transcript.meta.agent_session_id = agent_session_id.map(str::to_string);
     }
-
-    let selection = request.selection.unwrap_or(&DEFAULT_SELECTION);
     /*
     A transcript that exists but has produced nothing the selection renders is
     reported as empty rather than exported: a file holding only the metadata
@@ -282,6 +326,148 @@ fn load_transcript<'a>(
         selection,
         title,
     })
+}
+
+/// Decodes a single transcript line the same way chat view does, returning all messages produced
+/// by that line (`Pi` can emit both a thinking row and its message row from one entry).
+fn decode_chat_messages_for_line(
+    agent: SessionChatTranscriptAgent,
+    trimmed_line: &str,
+    fallback_id: &str,
+) -> Vec<crate::session_chat::SessionChatMessage> {
+    if agent == SessionChatTranscriptAgent::Pi {
+        crate::session_chat_decode_pi::decode_pi_transcript_entry(trimmed_line, fallback_id)
+    } else {
+        crate::session_chat::session_chat_line_decoder(agent)(trimmed_line, fallback_id)
+            .into_iter()
+            .collect()
+    }
+}
+
+fn is_forkable_chat_message(message: &crate::session_chat::SessionChatMessage) -> bool {
+    matches!(
+        message.role,
+        crate::session_chat::SessionChatRole::User
+            | crate::session_chat::SessionChatRole::Assistant
+    ) && !message.queued
+}
+
+/// Reads `path` line by line with exact byte offsets and, if `target_id` appears in it, returns
+/// every line through the matching line. Returns `Ok(None)` when `target_id` is not in `path`,
+/// and `Err(MessageNotForkable)` when `target_id` matches a non-forkable row.
+fn truncate_file_lines_through_message(
+    agent: SessionChatTranscriptAgent,
+    path: &Path,
+    target_id: &str,
+) -> Result<Option<Vec<String>>, SessionTranscriptExportError> {
+    let bytes = fs::read(path).map_err(|_| SessionTranscriptExportError::TranscriptUnreadable {
+        path: path.to_path_buf(),
+    })?;
+    let mut lines: Vec<String> = Vec::new();
+    let mut offset = 0u64;
+    for raw_line in bytes.split_inclusive(|b| *b == b'\n') {
+        let line_offset = offset;
+        offset += raw_line.len() as u64;
+        let line = String::from_utf8_lossy(raw_line)
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
+        lines.push(line.clone());
+        if line.trim().is_empty() {
+            continue;
+        }
+        let fallback_id = crate::session_chat::transcript_fallback_id(path, line_offset);
+        for decoded in decode_chat_messages_for_line(agent, &line, &fallback_id) {
+            if decoded.id == target_id {
+                if !is_forkable_chat_message(&decoded) {
+                    return Err(SessionTranscriptExportError::MessageNotForkable);
+                }
+                return Ok(Some(lines));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Loads `agent`'s transcript truncated right after `target_id` so a handover-seeded fork carries
+/// only the conversation up to that message.
+fn load_transcript_up_to_message(
+    agent: SessionChatTranscriptAgent,
+    agent_session_id: Option<&str>,
+    agent_session_path: Option<&str>,
+    target_id: &str,
+) -> Result<(PathBuf, ParsedTranscript), SessionTranscriptExportError> {
+    // Grok's chat view follows live `updates.jsonl` (whose message ids are byte offsets into that
+    // file), whereas whole-session export reads `chat_history.jsonl`. For a message-anchored fork,
+    // decode `updates.jsonl` directly through `target_id` and project its dialog messages into a
+    // `ParsedTranscript`, keeping the exact same handover markdown format.
+    if agent == SessionChatTranscriptAgent::Grok {
+        let updates_path =
+            resolve_session_chat_transcript_path(agent, agent_session_id, agent_session_path)
+                .ok_or_else(|| SessionTranscriptExportError::TranscriptNotFound {
+                    agent,
+                    agent_session_id: agent_session_id.map(str::to_string),
+                })?;
+        let Some(kept_lines) =
+            truncate_file_lines_through_message(agent, &updates_path, target_id)?
+        else {
+            return Err(SessionTranscriptExportError::MessageNotFound);
+        };
+        let mut builder = TranscriptBuilder::new();
+        for (idx, line) in kept_lines.iter().enumerate() {
+            let fallback = format!("grok:{idx}");
+            if let Some(message) = crate::session_chat::decode_grok_transcript_line(line, &fallback)
+            {
+                parse_normalized_record(&mut builder, message);
+            }
+        }
+        return Ok((updates_path, builder.finish()));
+    }
+
+    let source_path = resolve_export_transcript_path(agent, agent_session_id, agent_session_path)
+        .ok_or_else(|| SessionTranscriptExportError::TranscriptNotFound {
+        agent,
+        agent_session_id: agent_session_id.map(str::to_string),
+    })?;
+    if agent == SessionChatTranscriptAgent::OpenCode {
+        crate::session_chat_opencode::refresh_for_path(&source_path);
+    }
+
+    if let Some(kept_lines) = truncate_file_lines_through_message(agent, &source_path, target_id)? {
+        // Codex forks stitch ancestor rollouts ahead of the current rollout; include any
+        // ancestors ahead of `source_path` so turns before the fork boundary remain available.
+        let mut combined = Vec::new();
+        if agent == SessionChatTranscriptAgent::Codex {
+            for ancestor in crate::session_chat_fork_stitch::codex_fork_ancestor_paths(&source_path)
+            {
+                if let Some(ancestor_lines) = read_lines_lossy(&ancestor) {
+                    combined.extend(ancestor_lines);
+                }
+            }
+        }
+        combined.extend(kept_lines);
+        let transcript = parse_transcript(agent, &source_path, &combined);
+        return Ok((source_path, transcript));
+    }
+
+    // For Codex, the chosen message may live in a stitched ancestor rollout before a prior fork.
+    if agent == SessionChatTranscriptAgent::Codex {
+        let ancestors = crate::session_chat_fork_stitch::codex_fork_ancestor_paths(&source_path);
+        let mut combined = Vec::new();
+        for ancestor in ancestors {
+            if let Some(kept_lines) =
+                truncate_file_lines_through_message(agent, &ancestor, target_id)?
+            {
+                combined.extend(kept_lines);
+                let transcript = parse_transcript(agent, &ancestor, &combined);
+                return Ok((ancestor, transcript));
+            }
+            if let Some(ancestor_lines) = read_lines_lossy(&ancestor) {
+                combined.extend(ancestor_lines);
+            }
+        }
+    }
+
+    Err(SessionTranscriptExportError::MessageNotFound)
 }
 
 static DEFAULT_SELECTION: std::sync::LazyLock<SessionTranscriptExportSelection> =
@@ -329,6 +515,7 @@ pub fn export_session_transcript(
     fs::write(&path, markdown.as_bytes())
         .map_err(|_| SessionTranscriptExportError::WriteFailed { path: path.clone() })?;
 
+    let model = transcript.meta.model.clone();
     Ok(SessionTranscriptExportOutcome {
         path,
         bytes,
@@ -339,6 +526,7 @@ pub fn export_session_transcript(
         turns,
         kept_turns,
         carried_files,
+        model,
     })
 }
 

@@ -519,11 +519,17 @@ pub(crate) fn answer_approval(
     Ok(())
 }
 
-/// The approval the gateway waits on, as the chat's notice buttons: `(prompt id, title, detail,
-/// [(choice, label)])`. Blocking.
+/// The approval the gateway waits on, as the chat's notice buttons: `(prompt id, title, command,
+/// [(choice, label)])`, the command cut to its start and end like every approval's
+/// (session_chat_approval_cut.rs). Blocking.
 pub(crate) fn pending_approval(
     session: &Value,
-) -> Option<(String, String, String, Vec<(String, String)>)> {
+) -> Option<(
+    String,
+    String,
+    crate::session_chat_approval_cut::ApprovalCommandText,
+    Vec<(String, String)>,
+)> {
     let snapshot = cached_snapshot_value(session)?;
     let prompt = snapshot["prompts"].as_array()?.first()?.clone();
     let prompt_id = prompt["prompt_id"].as_str()?.to_string();
@@ -532,7 +538,15 @@ pub(crate) fn pending_approval(
         .filter(|text| !text.trim().is_empty())
         .unwrap_or("Hermes asks to run a command")
         .to_string();
-    let detail = prompt["command"].as_str().unwrap_or_default().to_string();
+    let (text, cut) = crate::session_chat_approval_cut::head_and_tail_chars_cut(
+        prompt["command"].as_str().unwrap_or_default(),
+        crate::session_chat_interactive::APPROVAL_SUMMARY_MAX_CHARS,
+        "\n",
+    );
+    let detail = crate::session_chat_approval_cut::ApprovalCommandText {
+        text,
+        cuts: cut.into_iter().collect(),
+    };
     let label = |choice: &str| match choice {
         "once" => "Allow once".to_string(),
         "session" => "Allow for this session".to_string(),
@@ -711,7 +725,14 @@ pub(crate) fn enrich_notice(
         )
     });
     card.title = title;
-    card.approval_command = (!command.is_empty()).then_some(command);
+    // The card answers with buttons, not choices, so it never folds: the chat draws the command
+    // open (the chat core's questions/document.rs, `collapsedDetailAlways`). Phones whose chat core
+    // predates that draw only the detail, so it carries the command too; the chat core drops the
+    // repeat.
+    if !command.text.is_empty() {
+        card.detail = Some(command.text.clone());
+    }
+    card = card.with_approval_command_text((!command.text.is_empty()).then_some(command));
     card = card.with_actions(actions);
     *notice = Some(card);
 }

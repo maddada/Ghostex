@@ -56,7 +56,17 @@ impl GhostexGpuiApp {
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string)
                 {
-                    self.restore_previous_session_from_history(history_id, cx);
+                    let chat_search_query = command
+                        .get("chatSearchQuery")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|query| !query.is_empty())
+                        .map(str::to_string);
+                    self.restore_previous_session_from_history_with_search(
+                        history_id,
+                        chat_search_query,
+                        cx,
+                    );
                 }
             }
             "deletePreviousSession" => {
@@ -97,6 +107,16 @@ impl GhostexGpuiApp {
         history_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.restore_previous_session_from_history_with_search(history_id, None, cx);
+    }
+
+    pub(crate) fn restore_previous_session_from_history_with_search(
+        &mut self,
+        history_id: String,
+        chat_search_query: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.gx_store_forget_closed_session_history_id(&history_id);
         let remote_sources = self.connected_gpui_remote_previous_session_sources();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
@@ -128,11 +148,25 @@ impl GhostexGpuiApp {
                             // In the window that shows the session's workspace
                             // (workspace_windows/session_routing.rs).
                             Some(focus_id) => {
+                                let search_focus_id = focus_id.clone();
                                 this.run_in_session_window(&focus_id, cx, move |app, cx| {
-                                    app.restore_local_previous_session(project_id, session_id, cx)
+                                    app.restore_local_previous_session(
+                                        project_id,
+                                        session_id,
+                                        chat_search_query.is_some(),
+                                        cx,
+                                    );
+                                    if let Some(query) = chat_search_query {
+                                        app.request_open_chat_search(&search_focus_id, &query, cx);
+                                    }
                                 })
                             }
-                            None => this.restore_local_previous_session(project_id, session_id, cx),
+                            None => this.restore_local_previous_session(
+                                project_id,
+                                session_id,
+                                chat_search_query.is_some(),
+                                cx,
+                            ),
                         }
                     }
                     GpuiPreviousSessionRestoreResult::Remote {
@@ -153,11 +187,17 @@ impl GhostexGpuiApp {
                                 scoped_session_id.as_str(),
                             )
                         {
-                            this.arm_default_view_chat_launch_intent(
-                                GpuiWorkspaceTerminalSessionKey::Remote(
-                                    GpuiRemoteAttachSessionKey::from(&reference),
-                                ),
+                            let key = GpuiWorkspaceTerminalSessionKey::Remote(
+                                GpuiRemoteAttachSessionKey::from(&reference),
                             );
+                            if chat_search_query.is_some() {
+                                this.pending_agents_chat_launch_intents.insert(key);
+                            } else {
+                                this.arm_default_view_chat_launch_intent(key);
+                            }
+                        }
+                        if let Some(query) = chat_search_query {
+                            this.request_open_chat_search(&scoped_session_id, &query, cx);
                         }
                         this.handle_gpui_remote_session_native_action(
                             GpuiSidebarNativeProjectPathActionMessage {
@@ -165,11 +205,7 @@ impl GhostexGpuiApp {
                                     GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal,
                                 file_path: None,
                                 preferred_interface: GpuiPreferredAgentInterface::Terminal,
-                                project_id: gpui_remote_scoped_session_id(
-                                    remote_machine_id.as_str(),
-                                    project_id.as_str(),
-                                    session_id.as_str(),
-                                ),
+                                project_id: scoped_session_id,
                                 keep_view: false,
                                 target_id: None,
                             },
@@ -188,6 +224,7 @@ impl GhostexGpuiApp {
         &mut self,
         project_id: String,
         session_id: String,
+        prefer_chat: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         /*
@@ -202,13 +239,19 @@ impl GhostexGpuiApp {
         as the restore placement target.
         */
         // The restored session opens in its agent's Default Agent View
-        // (`CDXC:SessionChat 2026-09-30 DECISION` in session_chat_launch.rs).
-        self.arm_default_view_chat_launch_intent(GpuiWorkspaceTerminalSessionKey::Local(
-            GpuiLocalWorkspaceSessionKey {
-                project_id: project_id.clone(),
-                session_id: session_id.clone(),
-            },
-        ));
+        // (`CDXC:SessionChat 2026-09-30 DECISION` in session_chat_launch.rs), or in Chat when
+        // opening a chat-text search result so Find can land on the match.
+        let local_key = GpuiLocalWorkspaceSessionKey {
+            project_id: project_id.clone(),
+            session_id: session_id.clone(),
+        };
+        if prefer_chat {
+            self.arm_created_session_chat_launch_intent(local_key);
+        } else {
+            self.arm_default_view_chat_launch_intent(GpuiWorkspaceTerminalSessionKey::Local(
+                local_key,
+            ));
+        }
         if let Some(focus_id) =
             gpui_combined_presentation_session_focus_id(&project_id, &session_id)
         {

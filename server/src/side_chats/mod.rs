@@ -9,7 +9,7 @@ mod digest;
 mod launch;
 mod panel;
 
-pub(crate) use digest::bring_back_message;
+pub(crate) use digest::{bring_back_fork_message, bring_back_message};
 pub(crate) use launch::{
     ask_before_edits_command, mark_fork_params, parent_of, side_chat_title, without_auto_approve,
     PARENT_KEY,

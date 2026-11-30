@@ -205,6 +205,9 @@ pub(super) fn default_login_behind_saved_copy(home: &Path, slot: &ClaudeSlot) ->
 
 /// The slot's saved copy is a newer generation than the default login's.
 pub(super) fn saved_copy_newer_than_default(home: &Path, slot: &ClaudeSlot) -> bool {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return false;
+    }
     let Ok(backup) = saved_copy(home, slot) else {
         return false;
     };
@@ -218,6 +221,10 @@ pub(super) fn saved_copy_newer_than_default(home: &Path, slot: &ClaudeSlot) -> b
 }
 
 fn attempt(home: &Path, selector: &str) -> Plan {
+    // Don't allow on Settings › Accounts: no login is read or put back (agent_data_access.rs).
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return Plan::Unknown;
+    }
     {
         let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, plan)) = last.get(selector) {
@@ -405,6 +412,7 @@ fn save_profile_login(home: &Path, slot: &ClaudeSlot) -> bool {
     let Ok(directory) = directory else {
         return false;
     };
+    crate::platform::owner_only::restrict_dir(directory.path());
     let config = directory.path().join(".claude.json");
     if std::fs::write(&config, identity).is_err() {
         return false;

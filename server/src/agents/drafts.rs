@@ -260,6 +260,8 @@ default, which is what a promoted draft goes back to showing.
 pub(crate) fn draft_display_title(content: &str) -> Option<String> {
     // A Boost pill is how the message is answered, not what it is about (server/src/boosts.rs).
     let content = ghostex_gx_chat_core::extras::boosts::without_boost_links(content);
+    // A quote pill is what the message answers; its link would show as raw text.
+    let content = ghostex_gx_chat_core::composer::quote_pills::without_quote_pills(&content);
     let line = content
         .lines()
         .map(str::trim)
@@ -548,6 +550,12 @@ pub(crate) fn switch_draft_agent(
         "launchAgentId",
         "agentName",
         crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY,
+        // The old agent's Native mode: kept, an Antigravity draft switched to Copilot was still
+        // read as Antigravity for model picks. The new agent's launch writes its own.
+        crate::acp::SESSION_NON_CLI_ACTIVE_KEY,
+        crate::acp::SESSION_ACP_ACTIVE_KEY,
+        crate::acp::SESSION_ACP_FAMILY_KEY,
+        crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY,
         // A draft that leaves a CLIProxyAPI hub no longer waits on that hub at a limit.
         crate::accounts::hub::launch::RUNTIME_KEY,
     ] {

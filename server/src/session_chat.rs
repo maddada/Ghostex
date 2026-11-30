@@ -240,6 +240,35 @@ pub struct SessionChatMessage {
         default
     )]
     pub custom_message: Option<SessionChatCustomMessage>,
+    /// Token counts an agent recorded on a compaction record (Claude's `compact_boundary`,
+    /// Copilot's `session.compaction_complete`, Pi/OMP's `compaction`). Absent when the agent
+    /// recorded no counts; ignored by older clients.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub compaction: Option<SessionChatCompaction>,
+}
+
+/// Token counts recorded on an agent's compaction event, in raw tokens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionChatCompaction {
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub tokens_before: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub tokens_after: Option<u64>,
+}
+
+impl SessionChatCompaction {
+    pub(crate) fn from_counts(
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    ) -> Option<Self> {
+        let tokens_before = tokens_before.filter(|&count| count > 0);
+        let tokens_after = tokens_after.filter(|&count| count > 0);
+        (tokens_before.is_some() || tokens_after.is_some()).then_some(Self {
+            tokens_before,
+            tokens_after,
+        })
+    }
 }
 
 /// An OMP custom message's type (`advisor`, `async-result`, `irc:incoming`, …) and its details.
@@ -327,6 +356,7 @@ pub enum SessionChatTranscriptAgent {
     Freebuff,
     Grok,
     Hermes,
+    Muse,
     OpenCode,
     Pi,
     Zcode,
@@ -349,6 +379,7 @@ pub fn resolve_session_chat_transcript_agent(
         "empryo" => Some(SessionChatTranscriptAgent::Empryo),
         "grok" => Some(SessionChatTranscriptAgent::Grok),
         "hermes" => Some(SessionChatTranscriptAgent::Hermes),
+        "muse" => Some(SessionChatTranscriptAgent::Muse),
         "opencode" => Some(SessionChatTranscriptAgent::OpenCode),
         "pi" => Some(SessionChatTranscriptAgent::Pi),
         "zcode" => Some(SessionChatTranscriptAgent::Zcode),
@@ -369,6 +400,7 @@ pub fn session_chat_transcript_agent_id(agent: Option<&str>) -> Option<&'static 
         SessionChatTranscriptAgent::Empryo => Some("empryo"),
         SessionChatTranscriptAgent::Grok => Some("grok"),
         SessionChatTranscriptAgent::Hermes => Some("hermes"),
+        SessionChatTranscriptAgent::Muse => Some("muse"),
         SessionChatTranscriptAgent::OpenCode => Some("opencode"),
         SessionChatTranscriptAgent::Pi => Some("pi"),
         SessionChatTranscriptAgent::Zcode => Some("zcode"),
@@ -391,6 +423,7 @@ pub fn session_chat_line_decoder(agent: SessionChatTranscriptAgent) -> SessionCh
         SessionChatTranscriptAgent::Empryo => decode_empryo_transcript_line,
         SessionChatTranscriptAgent::Grok => decode_grok_transcript_line,
         SessionChatTranscriptAgent::Hermes => decode_hermes_transcript_line,
+        SessionChatTranscriptAgent::Muse => crate::session_chat_muse::decode_line,
         SessionChatTranscriptAgent::OpenCode => crate::session_chat_opencode::decode_line,
         SessionChatTranscriptAgent::Pi => decode_pi_transcript_line,
         SessionChatTranscriptAgent::Zcode => decode_zcode_transcript_line,
@@ -412,6 +445,7 @@ pub fn session_chat_lifecycle_decoder(
         SessionChatTranscriptAgent::Empryo => Some(decode_empryo_turn_lifecycle),
         SessionChatTranscriptAgent::Grok => Some(decode_grok_turn_lifecycle),
         SessionChatTranscriptAgent::Hermes => Some(decode_hermes_turn_lifecycle),
+        SessionChatTranscriptAgent::Muse => Some(crate::session_chat_muse::decode_lifecycle),
         SessionChatTranscriptAgent::OpenCode => {
             Some(crate::session_chat_opencode::decode_lifecycle)
         }
@@ -500,6 +534,7 @@ pub fn session_chat_lineage_extractor(
         | SessionChatTranscriptAgent::Empryo
         | SessionChatTranscriptAgent::Grok
         | SessionChatTranscriptAgent::Hermes
+        | SessionChatTranscriptAgent::Muse
         | SessionChatTranscriptAgent::OpenCode
         | SessionChatTranscriptAgent::Pi
         | SessionChatTranscriptAgent::Zcode

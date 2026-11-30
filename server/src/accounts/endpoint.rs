@@ -69,6 +69,12 @@ pub(crate) fn dispatch(
         return super::reset_claim::redeem(state, params);
     }
     if operation == "readUsageNow" {
+        // A usage-only account (the Antigravity entry) is read by its own reader.
+        if let super::usage_only::Handled::Answer(answer) =
+            super::usage_only::handle(&state.paths, params)?
+        {
+            return Ok(answer);
+        }
         return super::usage_screen::read_now(state, params);
     }
     if operation == "usageWarningSimulate" {
@@ -144,8 +150,12 @@ pub(crate) fn dispatch(
     } else {
         true
     };
-    let usage_history = (operation == "titlebar" && titlebar_has_accounts)
-        .then(|| state.accounts.history.snapshot());
+    let usage_history = (operation == "titlebar" && titlebar_has_accounts).then(|| {
+        state
+            .accounts
+            .history
+            .snapshot(crate::agent_data_access::session_scope(&state.paths))
+    });
     // CDXC:AgentProviders 2026-09-07 WHY:
     // A manual switch already has a selected saved login and validates its identity locally in launch::command. Polling both providers' usage first could delay the restart by an unrelated network timeout.
     // CDXC:AgentProviders 2026-09-09 WHY:
@@ -276,6 +286,14 @@ pub(crate) fn dispatch(
         }
         // CDXC:AgentProviders 2026-09-08 DECISION: Settings can exchange two account slots through cswap or xswap. Defaults and session bindings follow account identity, and cached launch plans must be regenerated for the new slot.
         "swapSlots" => {
+            // Swapping runs Claude Swap or Codex Swap on the saved sign-ins (CDXC:AgentDataAccess
+            // 2026-11-29 in agent_data_access.rs).
+            if !crate::agent_data_access::sign_ins_allowed() {
+                return Err(DomainStateError {
+                    code: "forbidden",
+                    message: crate::agent_data_access::SIGN_INS_NOT_ALLOWED.to_string(),
+                });
+            }
             let first = registry
                 .accounts
                 .iter()
@@ -559,6 +577,7 @@ pub(crate) fn dispatch(
                     .map_err(|_| DomainStateError::bad_request("Invalid continuation settings."))?;
             registry.defaults.insert(provider, policy);
             store::write(&db, &registry)?;
+            state.accounts.recovery.wake_all();
         }
         // CDXC:AgentProviders 2026-10-04 DECISION:
         // User: the "Couldn't complete the switch" card stuck on screen needs "a close button top right of the modal". Closing a failed switch marks it `cancelled` in the session itself, so it stays closed on reload, on every client and after a restart; Retry and later switches are untouched.
@@ -789,7 +808,7 @@ pub(crate) fn dispatch(
             params.get("allSessions").and_then(Value::as_bool) == Some(true),
         )?;
     }
-    // The Cursor and Copilot accounts, which only show usage (accounts/usage_only/).
+    // The Antigravity, Cursor and Copilot accounts, which only show usage (accounts/usage_only/).
     // CDXC:Coordinators 2026-11-22 DECISION:
     // User: "coordinators must never burn all the user's usage and get stuck" after every Claude
     // account hit its weekly limit while Antigravity sat at 0% used. `roster` (`ghostex accounts`,
@@ -802,10 +821,15 @@ pub(crate) fn dispatch(
             ("roster", _) if !cached_roster => super::usage_only::Wait::FirstRead,
             _ => super::usage_only::Wait::Never,
         };
+        let user_asked = params
+            .get(super::usage_only::USER_ASKED)
+            .and_then(Value::as_bool)
+            == Some(true);
         value["usageAccounts"] = json!(super::usage_only::rows(
             &state.paths,
             operation == "titlebar",
-            wait
+            wait,
+            user_asked
         ));
         // CLIProxyAPI hubs and the accounts each pools (accounts/hub/), only while its extension is
         // on (the key is left out while it is off): Settings lists them and the New Thread picker
@@ -819,7 +843,10 @@ pub(crate) fn dispatch(
         }
     }
     if usage_history.is_some() {
-        value["usageHistory"] = state.accounts.history.snapshot();
+        value["usageHistory"] = state
+            .accounts
+            .history
+            .snapshot(crate::agent_data_access::session_scope(&state.paths));
         value["accountCounts"] = json!({
             "claude": registry.accounts.iter().filter(|a| a.provider == Provider::Claude).count(),
             "codex": registry.accounts.iter().filter(|a| a.provider == Provider::Codex).count(),
@@ -1250,7 +1277,9 @@ fn state_value(
     } else {
         session_account_counts(repository)?
     };
-    let include_claude_connectors = !titlebar && operation != Some("session");
+    // Don't allow: no account is read, so `.claude.json` isn't either (the rows are cleared below).
+    let sign_ins_allowed = crate::agent_data_access::sign_ins_allowed();
+    let include_claude_connectors = sign_ins_allowed && !titlebar && operation != Some("session");
     let mut rows = Vec::new();
     for found in &snapshot.accounts {
         let id = account_id(found);
@@ -1294,6 +1323,12 @@ fn state_value(
             }
             rows.push(row);
         }
+    }
+    // Don't allow on Settings › Accounts: no account or meter shows anywhere (the sidebar, the chat's
+    // Accounts & limits, the phone), since none could be read (CDXC:AgentDataAccess 2026-11-29 in
+    // agent_data_access.rs).
+    if !sign_ins_allowed {
+        rows.clear();
     }
     // The saved logins the user hasn't turned off and that are signed in, shown in the sidebar or
     // not: a CLIProxyAPI hub account that is one of them gets no meter of its own (hub/sidebar.rs).

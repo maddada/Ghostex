@@ -118,6 +118,7 @@ pub(crate) fn dispatch_agent_http_blocking(
             crate::notification_feed::observe_agent_turn(state, &endpoint_path, &params, &result);
             crate::push::observe_agent_start(state, &endpoint_path, &result);
             crate::session_chat_question_resend::observe_turn_end(state, &params, &result);
+            crate::session_branch_change::observe_turn_end(state, &params, &result);
             crate::session_chat_claude_feedback_card::observe_turn_end(state, &params, &result);
             crate::session_chat_open_questions::observe_activity(state, &params, &result);
             if endpoint_path == "/api/ingestAgentHookEvent" {
@@ -191,6 +192,31 @@ pub(crate) fn dispatch_agent_http_blocking(
                         session,
                         Some(state.clone()),
                     );
+                }
+            }
+            // Handover-seeded forks ("Fork from here" on non-Claude agents, Q5402) stage their
+            // handover link in `firstUserInputDraft`. Claim and schedule it for terminal-mode
+            // sessions the same way `/api/startSessionProvider` does; chat-mode sessions claim it
+            // via `/api/claimSessionChatLaunchDraft` before it is typed.
+            if endpoint_path == "/api/forkSession" {
+                if let (Some(session), Some(provider)) = (
+                    result.pointer("/fork/session"),
+                    result.pointer("/fork/provider"),
+                ) {
+                    if let (Some(project_id), Some(session_id)) = (
+                        read_session_text(session, "projectId"),
+                        read_session_text(session, "sessionId"),
+                    ) {
+                        if let Some(target) = claim_first_user_input_draft(
+                            &repository,
+                            "/api/startSessionProvider",
+                            provider,
+                            &project_id,
+                            &session_id,
+                        ) {
+                            schedule_first_user_input_draft(state.clone(), target);
+                        }
+                    }
                 }
             }
             if endpoint_path == "/api/startSideChat" {

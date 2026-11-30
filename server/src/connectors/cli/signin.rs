@@ -95,6 +95,8 @@ fn create_private_dir(dir: &Path) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
     }
+    // Windows: the folder's inherited access would let every local account read the sign-in.
+    crate::platform::owner_only::restrict_dir(dir);
     Ok(())
 }
 

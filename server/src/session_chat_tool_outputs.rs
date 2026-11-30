@@ -225,6 +225,7 @@ async fn read_from_transcript(
         "/api/readSessionChat".to_string(),
         String::new(),
         &body,
+        true,
     )
     .await;
     let bytes = axum::body::to_bytes(routed.response.into_body(), usize::MAX)

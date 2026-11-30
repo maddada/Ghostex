@@ -582,7 +582,8 @@ fn startup_error(
     Ok(json!({ "recorded": true }))
 }
 
-/// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust` and `startupError`.
+/// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust`, `readGrants`, `startupError` and
+/// `rateLimits`.
 pub(crate) async fn dispatch(
     state: &crate::server::AppState,
     params: &Map<String, Value>,
@@ -592,11 +593,38 @@ pub(crate) async fn dispatch(
         Some("ack") => ack(params),
         Some("close") => close(params),
         Some("trust") => trust(state, params),
+        Some("readGrants") => read_grants(state, params),
         Some("startupError") => startup_error(state, params),
+        Some("rateLimits") => {
+            let (project_id, session_id) = channel_key(params)?;
+            Ok(crate::accounts::live_usage::record(
+                state,
+                &project_id,
+                &session_id,
+                params,
+            ))
+        }
         _ => Err(DomainStateError::bad_request(
-            "The chat channel action is poll, ack, close, trust or startupError.",
+            "The chat channel action is poll, ack, close, trust, readGrants, startupError or rateLimits.",
         )),
     }
+}
+
+/// What this session's coordinator handed it to read (coordinators/read_grants.rs), asked by its
+/// own Native host when the agent flags a read outside the project. The route lets a session ask
+/// only for itself, and a Native session only with its host's channel secret.
+fn read_grants(
+    state: &crate::server::AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let (project_id, session_id) = channel_key(params)?;
+    let db =
+        crate::storage::open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
+            code: "internalError",
+            message: error.to_string(),
+        })?;
+    let grants = crate::coordinators::read_grants(&db, &project_id, &session_id);
+    Ok(json!({ "grants": crate::coordinators::grants_json(&grants) }))
 }
 
 /// Pi's `project_trust` check, asked by the extension before Pi draws its trust dialog: a folder

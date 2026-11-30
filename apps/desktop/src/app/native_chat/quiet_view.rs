@@ -138,6 +138,7 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
     let trim = |turn: &QuietTurnTail,
                 artifacts: &mut Vec<ProjectedMessage>,
                 questions: &mut Vec<Value>,
+                plans: &mut Vec<Value>,
                 sent: &mut Vec<Value>,
                 reply: &mut Option<ProjectedMessage>| {
         artifacts.retain(|row| {
@@ -147,6 +148,9 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
         });
         if turn.questions {
             questions.clear();
+        }
+        if turn.plans {
+            plans.clear();
         }
         let mut at = 0usize;
         sent.retain(|_| {
@@ -162,12 +166,20 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
         TranscriptItem::CompletedWork {
             artifacts,
             questions,
+            plans,
             sent_messages,
             final_message,
             ..
         } => {
             for turn in &tail.turns {
-                trim(turn, artifacts, questions, sent_messages, final_message);
+                trim(
+                    turn,
+                    artifacts,
+                    questions,
+                    plans,
+                    sent_messages,
+                    final_message,
+                );
             }
         }
         TranscriptItem::GroupedWork { turns, .. } => {
@@ -177,6 +189,7 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
                         turn,
                         &mut grouped.artifacts,
                         &mut grouped.questions,
+                        &mut grouped.plans,
                         &mut grouped.sent_messages,
                         &mut grouped.final_message,
                     );
@@ -188,10 +201,12 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
     item
 }
 
-/// What one turn of `item` keeps in view: (its `work:` key, rows, questions, unsent, reply).
+/// What one turn of `item` keeps in view: (its `work:` key, rows, questions, plans, unsent,
+/// reply).
 type KeptTurn = (
     String,
     Vec<ProjectedMessage>,
+    Vec<Value>,
     Vec<Value>,
     Vec<Value>,
     Option<ProjectedMessage>,
@@ -202,6 +217,7 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
                 id: &str,
                 artifacts: &[ProjectedMessage],
                 questions: &[Value],
+                plans: &[Value],
                 sent: &[Value],
                 reply: &Option<ProjectedMessage>| {
         (
@@ -220,6 +236,11 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
             } else {
                 Vec::new()
             },
+            if turn.plans {
+                plans.to_vec()
+            } else {
+                Vec::new()
+            },
             turn.sends
                 .iter()
                 .filter_map(|at| sent.get(*at).cloned())
@@ -232,13 +253,24 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
             id,
             artifacts,
             questions,
+            plans,
             sent_messages,
             final_message,
             ..
         } => tail
             .turns
             .iter()
-            .map(|turn| take(turn, id, artifacts, questions, sent_messages, final_message))
+            .map(|turn| {
+                take(
+                    turn,
+                    id,
+                    artifacts,
+                    questions,
+                    plans,
+                    sent_messages,
+                    final_message,
+                )
+            })
             .collect(),
         TranscriptItem::GroupedWork { turns, .. } => tail
             .turns
@@ -250,6 +282,7 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
                     &grouped.id,
                     &grouped.artifacts,
                     &grouped.questions,
+                    &grouped.plans,
                     &grouped.sent_messages,
                     &grouped.final_message,
                 ))
@@ -517,7 +550,7 @@ impl NativeChatView {
                     let kept = kept_parts(item, tail);
                     let mut drawn: Vec<(AnyElement, bool)> = Vec::new();
                     self.hide_file_changes = true;
-                    for (key, artifacts, questions, sent, reply) in &kept {
+                    for (key, artifacts, questions, plans, sent, reply) in &kept {
                         // The turn's answered questions are drawn shut as a line of their own.
                         let turn = key.strip_prefix("work:").unwrap_or(key);
                         let answers = self
@@ -561,6 +594,7 @@ impl NativeChatView {
                                 sent_messages: sent,
                                 gbot_cards: &[],
                                 workflows: &[],
+                                plans,
                                 final_message: reply.as_deref(),
                             },
                             p,

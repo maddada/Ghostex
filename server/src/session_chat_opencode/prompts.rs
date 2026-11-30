@@ -65,25 +65,33 @@ pub(crate) fn interactive_prompt(snapshot: &Snapshot) -> Option<SessionChatInter
 /// The card for one OpenCode approval request (a `/permission` row, or a `permission.asked`
 /// event, which carries the same fields).
 pub(crate) fn approval_prompt(permission: &Value) -> SessionChatInteractivePrompt {
+    let resources = permission["resources"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    // Its start and its end around a count of what is left out, as every approval summary is cut
+    // (session_chat_approval_cut.rs): a megabyte of resources made a card too big to draw.
+    let (summary, cut) = crate::session_chat_approval_cut::head_and_tail_chars_cut(
+        &resources,
+        crate::session_chat_interactive::APPROVAL_SUMMARY_MAX_CHARS,
+        "\n",
+    );
     SessionChatInteractivePrompt::Approval {
         tool: permission["action"]
             .as_str()
             .unwrap_or("OpenCode permission")
             .into(),
-        summary: Some(
-            permission["resources"]
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .unwrap_or_default(),
-        ),
+        summary: Some(summary),
         tool_use_id: permission["id"].as_str().map(str::to_string),
         reason: None,
+        summary_cut_at: cut.map(|cut| cut.at),
+        summary_omitted_chars: cut.map(|cut| cut.omitted),
     }
 }
 

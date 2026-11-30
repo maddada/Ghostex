@@ -67,21 +67,50 @@ pub(super) fn observe_remote_session(session: Option<&Value>) -> RemoteObservati
         "sleeping" => return RemoteObservation::Sleeping,
         _ => return RemoteObservation::Closed,
     }
-    let waiting = ghostex_gx_protocol::session_has_question(
-        session
-            .get("pendingQuestionCount")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-        session.get("awaitingAnswer").and_then(Value::as_bool) == Some(true),
-    ) || session.get("awaitingApproval").and_then(Value::as_bool) == Some(true);
-    if waiting {
+    if remote_wait_kind(session) == Some("approval") || remote_has_card(session) {
         return RemoteObservation::Waiting;
     }
+    // CDXC:Coordinators 2026-11-29 WHY: an open page or form from an earlier reply
+    // (`pendingQuestionCount`, which the other computer counts because it does not know the session
+    // is a thread) made a working thread read "waiting", so its turns were never reported and its
+    // row asked the user to open the thread. A working thread is working; an idle one with an open
+    // page or form waits, and its report carries that reply with the page moved here
+    // (visual_pages/forward.rs).
     if session.get("activity").and_then(Value::as_str) == Some("working") {
-        RemoteObservation::Working
+        return RemoteObservation::Working;
+    }
+    if session
+        .get("pendingQuestionCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        > 0
+    {
+        RemoteObservation::Waiting
     } else {
         RemoteObservation::Idle
     }
+}
+
+/// A question card waits on its chat (an ask-user tool call).
+fn remote_has_card(session: &Value) -> bool {
+    ghostex_gx_protocol::session_has_question(
+        0,
+        session.get("awaitingAnswer").and_then(Value::as_bool) == Some(true),
+    )
+}
+
+/// What a running thread there waits on: `"approval"` (only its own chat can answer it) or
+/// `"question"` (a question card, or an open page or form, which its coordinator answers).
+fn remote_wait_kind(session: &Value) -> Option<&'static str> {
+    if session.get("awaitingApproval").and_then(Value::as_bool) == Some(true) {
+        return Some("approval");
+    }
+    let open = session
+        .get("pendingQuestionCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        > 0;
+    (remote_has_card(session) || open).then_some("question")
 }
 
 /// The agent of a row in the other computer's presentation snapshot.
@@ -177,6 +206,55 @@ pub(super) fn waiting_prompt(chat: &Value) -> (String, String) {
     }
 }
 
+/// The first 16 hex characters of the text's SHA-256.
+fn short_hash(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(text.as_bytes()))
+        .chars()
+        .take(16)
+        .collect()
+}
+
+/// The thread's reply with each Live page it shows published here as its coordinator's page (read
+/// from its computer by page id), and the note the report adds about them
+/// (visual_pages/forward.rs).
+async fn forward_remote_pages(
+    state: &Arc<AppState>,
+    report: &PendingRemoteReport,
+    text: String,
+) -> (String, Option<String>) {
+    if !crate::visual_pages::has_page_blocks(&text) {
+        return (text, None);
+    }
+    let (forward_state, computer) = (state.clone(), report.computer.clone());
+    let (project_id, session_id) = report.thread.coordinator_key();
+    let coordinator_ref = crate::ids::create_global_session_ref(
+        state.metadata.server_id.as_str(),
+        &project_id,
+        &session_id,
+    );
+    let original = text.clone();
+    tokio::task::spawn_blocking(move || {
+        let forwarded = crate::visual_pages::forward_thread_pages(
+            &forward_state,
+            &coordinator_ref,
+            &original,
+            |id| {
+                remote_rpc(
+                    &computer,
+                    crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT,
+                    json!({ "pageId": id }),
+                )
+                .and_then(|answer| crate::visual_pages::ForwardPage::from_answer(&answer))
+            },
+        );
+        let note = crate::visual_pages::forwarded_note(&forwarded);
+        (forwarded.message, note)
+    })
+    .await
+    .unwrap_or((text, None))
+}
+
 #[derive(Default)]
 pub(super) struct RemoteSupervisorMemory {
     pub(super) not_working_since: HashMap<RemoteThreadKey, i64>,
@@ -189,6 +267,9 @@ pub(super) struct RemoteSupervisorMemory {
     /// The queue rows already reported as not delivered. In memory only: after a restart a row is
     /// reported under the same send id, which the coordinator's send ledger types once.
     pub(super) undelivered_reported: HashSet<(RemoteThreadKey, String)>,
+    /// Remote finished turns already read while their coordinator was compacting and found to be
+    /// non-urgent, keyed by activity marker so we do not re-fetch their chat on every tick.
+    pub(super) held_by_compaction: HashMap<RemoteThreadKey, Option<i64>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -415,6 +496,13 @@ pub(super) fn tick_at(
             ) {
                 let _ = crate::coordinators::record_remote_thread_checked(&db, &key, marker);
             }
+            crate::coordinators::note_remote_thread_wait(
+                &key,
+                session
+                    .as_ref()
+                    .filter(|_| observation == RemoteObservation::Waiting)
+                    .and_then(remote_wait_kind),
+            );
             let mut observed_working = thread.observed_working;
             let report = match observation {
                 RemoteObservation::Working => {
@@ -521,6 +609,19 @@ pub(super) fn tick_at(
                 );
             }
             if let Some(kind) = report {
+                if super::coordinator_compaction::is_holding_reports(&thread.coordinator_key()) {
+                    match &kind {
+                        RemoteReport::Waiting => {}
+                        RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+                            if guard.held_by_compaction.get(&key) == Some(&marker) {
+                                continue;
+                            }
+                        }
+                        _ => continue,
+                    }
+                } else {
+                    guard.held_by_compaction.remove(&key);
+                }
                 guard.in_flight.insert(key.clone());
                 guard.not_working_since.remove(&key);
                 let mut thread = thread;
@@ -679,6 +780,19 @@ async fn deliver(
     report: PendingRemoteReport,
 ) {
     let key = report.thread.key();
+    let holding_now =
+        super::coordinator_compaction::is_holding_reports(&report.thread.coordinator_key());
+    if holding_now
+        && !matches!(
+            report.kind,
+            RemoteReport::Waiting | RemoteReport::Finished | RemoteReport::TurnEnded { .. }
+        )
+    {
+        if let Ok(mut memory) = memory.lock() {
+            memory.in_flight.remove(&key);
+        }
+        return;
+    }
     let thread_ref = report.thread.global_ref();
     // Waiting reports a question once per prompt; a finished one says the turn's last reply.
     let computer = report.computer.clone();
@@ -760,6 +874,33 @@ async fn deliver(
             )
         }
         RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+            let reply = finished_reply(
+                chat.as_ref().and_then(last_assistant_message),
+                report.thread.reported_message_id.as_deref(),
+                report.thread.observed_working,
+            );
+            // While the coordinator is compacting, let plain-text Needs you / question / Blocked
+            // reports skip the compaction queue just like local threads; hold non-urgent turns
+            // without marking them checked so they deliver once compaction ends.
+            if let Some((_, ref text)) = reply {
+                let urgent = text
+                    .as_deref()
+                    .is_some_and(crate::coordinators::report_needs_user_or_blocked);
+                if !urgent
+                    && super::coordinator_compaction::is_holding_reports(
+                        &report.thread.coordinator_key(),
+                    )
+                {
+                    if let Ok(mut memory) = memory.lock() {
+                        memory.held_by_compaction.insert(key.clone(), report.marker);
+                        memory.in_flight.remove(&key);
+                    }
+                    return;
+                }
+            }
+            if let Ok(mut memory) = memory.lock() {
+                memory.held_by_compaction.remove(&key);
+            }
             // This activity time is covered now, reported or not: its chat is not read again.
             if let Some(marker) = report.marker {
                 let checked_state = state.clone();
@@ -775,24 +916,30 @@ async fn deliver(
                 })
                 .await;
             }
-            let Some(reply) = finished_reply(
-                chat.as_ref().and_then(last_assistant_message),
-                report.thread.reported_message_id.as_deref(),
-                report.thread.observed_working,
-            ) else {
+            let Some(reply) = reply else {
                 if let Ok(mut memory) = memory.lock() {
                     memory.in_flight.remove(&key);
                 }
                 return;
             };
             message_id = reply.0;
-            let message = reply.1;
+            let (message, page_note) = match reply.1 {
+                Some(text) => {
+                    let (text, note) = forward_remote_pages(&state, &report, text).await;
+                    (Some(text), note)
+                }
+                None => (None, None),
+            };
             let mut body = report_body(
                 &ThreadReport::Finished {
                     message: message.as_deref(),
                 },
                 &thread_ref,
             );
+            if let Some(note) = page_note {
+                body.push_str("\n\n");
+                body.push_str(&note);
+            }
             if let Some(due) = stall_due {
                 body.push_str(&format!(
                     "\n\n(Its computer still showed it working: Ghostex read the end of this turn from its transcript after {} without new output. Its hooks there may be missing; `ghostex agent-hooks status --computer {}` shows them.)",
@@ -807,6 +954,50 @@ async fn deliver(
                 ));
             }
             (body, None, message.unwrap_or_default())
+        }
+        // Waiting on no question card: an open page or form in its last reply, which is reported
+        // as that reply once (by its message id), with its pages moved here
+        // (CDXC:Coordinators 2026-11-29 in visual_pages/forward.rs).
+        RemoteReport::Waiting
+            if report.session.as_ref().is_some_and(|session| {
+                remote_wait_kind(session) == Some("question") && !remote_has_card(session)
+            }) && chat.as_ref().is_some_and(|chat| {
+                chat.get("prompt").is_none_or(Value::is_null)
+                    && last_assistant_message(chat).is_some()
+            }) =>
+        {
+            let Some((reply_id, text)) = chat.as_ref().and_then(last_assistant_message) else {
+                if let Ok(mut memory) = memory.lock() {
+                    memory.in_flight.remove(&key);
+                }
+                return;
+            };
+            let prompt_key = format!(
+                "reply:{}",
+                reply_id.clone().unwrap_or_else(|| short_hash(&text))
+            );
+            let already = report.thread.reported_prompt_key.as_deref() == Some(prompt_key.as_str())
+                || (reply_id.is_some()
+                    && report.thread.reported_message_id.as_deref() == reply_id.as_deref());
+            if already {
+                if let Ok(mut memory) = memory.lock() {
+                    memory.in_flight.remove(&key);
+                }
+                return;
+            }
+            let (text, page_note) = forward_remote_pages(&state, &report, text).await;
+            message_id = reply_id;
+            let mut body = report_body(
+                &ThreadReport::Finished {
+                    message: Some(&text),
+                },
+                &thread_ref,
+            );
+            if let Some(note) = page_note {
+                body.push_str("\n\n");
+                body.push_str(&note);
+            }
+            (body, Some(prompt_key), text)
         }
         RemoteReport::Waiting => {
             let (prompt_key, summary) = chat

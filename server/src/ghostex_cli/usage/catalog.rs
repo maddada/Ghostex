@@ -318,8 +318,8 @@ pub fn usage() -> String {
             "Get a report folder and the steps Send Bug / Feedback's agent follows to file an issue (read only, private things kept out, the draft shown to the user before feedback send posts it); posts nothing",
         ),
         format_help_command(
-            "show <file.html> [--title text] [--json] [--no-check]",
-            "Publish a Live page (once called a Ghostex page or gx page): a self-contained HTML page, and print the ```visual block that shows it as a card in the chat; the card opens it where the reader's Open Live pages in setting says (a floating window over the chat by default). Questions written as <gx-questions> (or the page's own ghostex.submit(answers)) send the reader's answers back to you as a message; the block then lists the questions' tags, so the chat counts the page as unanswered until they arrive. When Chrome is installed it then opens the page at 360 and 600px and at 900px with large text and says what overflows, overlaps or did not fit (--no-check skips that). Ghostex paints the page's backdrop and glass cards itself; for a page that looks good at a glance (a strong header, options side by side in .gx-options with Pick buttons, one question under them, about one screen) follow `ghostex visual guide pages` and the page `ghostex visual guide example` prints",
+            "show <file.html> [--computer name] [--title text] [--json] [--no-check]",
+            "Publish a Live page (once called a Ghostex page or gx page): a self-contained HTML page, and print the ```visual block that shows it as a card in the chat; the card opens it where the reader's Open Live pages in setting says (a floating window over the chat by default). Questions written as <gx-questions> (or the page's own ghostex.submit(answers)) send the reader's answers back to you as a message; the block then lists the questions' tags, so the chat counts the page as unanswered until they arrive. When Chrome is installed it then opens the page at 360 and 600px and at 900px with large text and says what overflows, overlaps or did not fit (--no-check skips that). Ghostex paints the page's backdrop and glass cards itself; for a page that looks good at a glance (a strong header, options side by side in .gx-options with Pick buttons, one question under them, about one screen) follow `ghostex visual guide pages` and the page `ghostex visual guide example` prints. --computer <name> takes the file (its full path) from that connected computer, with the images beside it, and publishes it here, in this chat, as a coordinator does with a page its thread on that computer wrote",
         ),
         format_help_command(
             "page retire <page>... [--json]",
@@ -433,6 +433,10 @@ pub fn usage() -> String {
             "acknowledge-session-attention <selector>",
             "Mark a session's shared attention event as seen",
         ),
+        format_help_command(
+            "mark-session-unread <selector>",
+            "Mark a session unread so its unseen indicator shows",
+        ),
         format_help_command("focus-group <groupId>", "Focus a project group"),
     ]
     .join("\n");
@@ -541,13 +545,14 @@ pub fn usage() -> String {
         format_help_command("send-key <selector> <key>", "Send enter, ctrl-c, escape, tab, or arrow keys"),
         format_help_command("send-message <selector> <text>", "Type text and Enter into an existing session"),
         format_help_command("read-text <selector> [--lines n | --all] [--visible] [--json]", "Read the last 40 terminal lines by id or quoted title"),
-        format_help_command("search-agent-prompts [--query text] [--agents a,b] [--project path] [--group-by-day] [--limit n] [--offset n] --json", "Search every prompt this machine has sent to an agent (the GUI behind gx f)"),
+        format_help_command("search-agent-prompts [--query text] [--agents a,b] [--known-agents a,b] [--project path] [--group-by-day] [--limit n] [--offset n] --json", "Search every prompt this machine has sent to an agent (the GUI behind gx f); Muse Code prompts are included only when --known-agents names muse, the agents the caller can show"),
         format_help_command("read-agent-prompt-text --key <key> --json", "Read one prompt's full text by the key a search row reported"),
         format_help_command("toggle-agent-prompt-favorite --key <key> [--favorite true|false] --json", "Star or unstar a prompt; shares gx f's favorites file"),
         format_help_command("resolve-agent-prompt-launch --key <key> [--action resume|fork] [--fork-agent id] --json", "Resolve whether opening a prompt focuses a live session or runs a command"),
         format_help_command("read-session-chat <selector> [--subagent name-or-id] [--limit n] [--before-offset n] [--history-mode turns|detail] [--preserve-newest] [--wait-ms n --fingerprint f] --json", "Read a session or subagent transcript; --wait-ms long-polls the main chat; without --before-offset, --history-mode turns starts at the newest turn"),
         format_help_command("read-session-chat <selector> --all|--grep <text> [--role user,assistant] [--context n] [--before n] [--after n] [--since date] [--until date] [--last n] [--history-mode detail] [--format text|json]", "Read a whole thread in one call: --all walks it to the first turn, --grep searches it (a|b for either word), --context keeps rows around each match, --since/--until/--last trim it, --format text prints a readable conversation; read-session-chat --help has examples. <selector> can be a title, session id, global ref, zmx name, agent session id, or Copy Details' Session ID or Routing ID"),
         format_help_command("move-session-to-project <selector> --to <project> --json", "Move a chat from No project into one of your projects (id, name or folder): Claude and Codex resume there with their history under a new ref, other agents start a new chat there that points at the old conversation"),
+        format_help_command("bring-back-fork <selector> [--json]", "Send a forked session's new turns back into its parent conversation, waking a stopped parent first"),
         format_help_command("switch-draft-agent <selector> --agent-id <id> --json", "Switch an unprompted draft session to another project agent"),
         format_help_command("send-session-chat-key <selector> --key <key> --json", "Queue Enter or a shifted option key behind this session's pending chat writes"),
         format_help_command("select-session-chat-model <selector> [--model <model> --effort <effort>] [--scope session|default] [--mode <mode>] [--fast-mode on|off] [--permissions ask-for-approval|approve-for-me|full-access|read-only] [--defer] --json", "Change chat model, effort or mode; --permissions changes a Codex session's permission mode; --scope session applies it to this session without changing the agent's default (Claude, Codex 0.157 or newer, OpenCode); --defer queues the choice until the agent is ready"),
@@ -617,24 +622,28 @@ pub fn usage() -> String {
             "Set raw session flags",
         ),
         format_help_command(
+            "pin-session <id> true --sidebar-order <n>",
+            "Pin a session at a place among the pinned sessions (lower comes first)",
+        ),
+        format_help_command(
             "park-session <selector> [true|false] --json",
             "Park or unpark a session, honoring Sleep session when parking",
         ),
         format_help_command(
             "issues status | linear-key [--project-id id] [--clear]",
-            "Issues Workflow (formerly work-mode, which still works as an alias): say what is set up (it is on for every project once a Linear key applies or gh is signed in), or save the Linear API key from stdin",
+            "Issues Workflow (formerly work-mode, which still works as an alias): say what is set up (it is on for every project once a Linear key applies, its workspace is signed in to Jira, or gh is signed in), or save the Linear API key from stdin (only you, from a terminal outside Ghostex; agents are refused)",
         ),
         format_help_command(
-            "issues create-ticket --title t [--description d] [--source <ticket command id>] [--team-id id] [--linear-project-id id] [--no-assign] [--start] | start <SPX-1245|#218|PR link> [--source <ticket command id>] [--pr 412] [--agent id] [--model m] [--effort e] [--cloud [--provider claude-code] [--prompt-file path]]",
-            "Create a ticket assigned to you (a Linear ticket, a GitHub issue when the workspace's tracker is GitHub, or a ticket of the workspace's ticket command when that is the tracker or --source names it, which runs its create once and refuses Linear's flags), or start an agent on a ticket in a worktree on its branch, linked to it; nothing is sent to the agent. A ticket ID is read as the workspace's tracker's (its ticket command's, when that is the tracker and the ID has one of its keys), else as a GitHub issue number or a Linear ticket; --source names the ticket command to read it as. --cloud starts a Claude Code cloud session on the ticket's branch instead, with the file's task or one drafted from the ticket, and prints its link",
+            "issues jira --site acme.atlassian.net --email you@acme.com [--workspace name|id] | jira --clear [--workspace name|id]",
+            "Sign a workspace in to Jira Cloud: the API token is read from stdin and checked with Jira before it is saved; --clear signs out (only you, from a terminal outside Ghostex; agents are refused)",
         ),
         format_help_command(
-            "issues source [set <path> [--switch] | check | clear | credential <name> [--clear]] [--workspace name|id]",
-            "A workspace's ticket command, a program that describes its own tracker: show it, set or re-check its path (it runs the command's info and keeps the id it answers with; --switch accepts a new id), clear it (its credentials stay), or store one of its credentials from stdin (--clear removes it). Only this computer can set it, and a team workspace can't",
+            "issues create-ticket --title t [--description d] [--team-id id] [--linear-project-id id] [--no-assign] [--start] | start <SPX-1245|#218|PR link> [--source linear|github|jira] [--pr 412] [--agent id] [--model m] [--effort e] [--cloud [--provider claude-code] [--prompt-file path]]",
+            "Create a ticket assigned to you (a Linear ticket, or a GitHub issue when the workspace's tracker is GitHub; Jira issues are created on Jira's own page), or start an agent on a ticket in a worktree on its branch, linked to it; nothing is sent to the agent. A ticket ID is read as a GitHub issue number, else as a Jira issue in a project whose tracker is Jira, else as a Linear ticket; --source names the tracker to read it as. --cloud starts a Claude Code cloud session on the ticket's branch instead, with the file's task or one drafted from the ticket, and prints its link",
         ),
         format_help_command(
-            "issues tracker [linear|github|<command id>] [--workspace name|id | --project-id id | --path path]",
-            "Show or set the workspace's primary tracker: Linear tickets & projects, GitHub issues & projects, or the id of the workspace's ticket command (a team workspace's owners set Linear or GitHub for the whole team)",
+            "issues tracker [linear|github|jira] [--workspace name|id | --project-id id | --path path]",
+            "Show or set the workspace's primary tracker: Linear tickets & projects, GitHub issues & projects, or Jira (a team workspace's owners set it for the whole team, Linear or GitHub only)",
         ),
         format_help_command(
             "issues cleanup <session> clean-up|keep",
@@ -677,8 +686,8 @@ pub fn usage() -> String {
             "Post to the Slack working thread of the session's ticket; --final also posts it once in the threads the request came from",
         ),
         format_help_command(
-            "link-session <selector> [--pr n|url|none] [--linear SPX-1,SPX-2|none] [--issue n|none] [--ticket id:ID,id:ID|id:none] [--linear-project name|none] [--github-project owner/number|none] [--auto] | --candidates pullRequest|linearIssue|linearProject|githubIssue|githubProject [--query text]",
-            "Link a session to a PR, Linear or GitHub issues, its ticket command's tickets, a Linear project or a GitHub Project; --auto goes back to what its branch says; --candidates lists what the Link to picker suggests",
+            "link-session <selector> [--pr n|url|none] [--linear SPX-1,SPX-2|none] [--issue n|none] [--jira ACM-1,ACM-2|none] [--linear-project name|none] [--github-project owner/number|none] [--auto] | --candidates pullRequest|linearIssue|linearProject|githubIssue|githubProject [--query text]",
+            "Link a session to a PR, Linear, GitHub or Jira issues, a Linear project or a GitHub Project; --auto goes back to what its branch says; --candidates lists what the Link to picker suggests",
         ),
         format_help_command(
             "link add|remove|restore|pin|unpin|refresh|list [<url|#123|owner/repo#123|ABC-123>] [--session <session>] [--issue] [--json]",

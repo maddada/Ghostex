@@ -283,8 +283,8 @@ fn next_steps(
 }
 
 /// The exact `answer-session-chat-prompt` calls for the card the chat shows, so an answer is never
-/// guessed: an approval card's Approve needs its key and the card it was shown for, and an approval
-/// answer without them is a Deny (it sends Escape).
+/// guessed: both Approve and Deny name the card they were shown for so gxserver refuses a late
+/// answer after the card changed (`approvalSend: ""` sends Escape).
 fn answer_commands(session: Option<&Value>, chat: &str) -> String {
     use crate::session_chat_interactive::SessionChatInteractivePrompt;
     let card = session
@@ -293,21 +293,45 @@ fn answer_commands(session: Option<&Value>, chat: &str) -> String {
             crate::session_chat_interactive::parse_stored_session_chat_prompt(&stored)
         });
     match card {
-        Some(SessionChatInteractivePrompt::Approval { tool, summary, .. }) => {
-            let approve = json!({
+        Some(SessionChatInteractivePrompt::Approval {
+            tool,
+            summary,
+            tool_use_id,
+            ..
+        }) => {
+            let mut shown = json!({
                 "kind": "approval",
-                "approvalSend": "1",
                 "promptTool": tool,
-                "promptSummary": summary,
             });
+            if let Some(summary) = summary {
+                shown["promptSummary"] = json!(summary);
+            }
+            if let Some(id) = tool_use_id.filter(|id| !id.is_empty()) {
+                shown["toolUseId"] = json!(id);
+            }
+            let mut approve = shown.clone();
+            approve["approvalSend"] = json!("1");
+            let mut deny = shown;
+            deny["approvalSend"] = json!("");
             format!(
-                "Approve: `ghostex answer-session-chat-prompt {chat} --answer-json '{}'`. Deny: `ghostex answer-session-chat-prompt {chat} --answer-json '{{\"kind\":\"approval\"}}'` (an approval answer without `approvalSend` is a Deny).",
-                approve.to_string().replace('\'', "'\\''")
+                "Approve: `ghostex answer-session-chat-prompt {chat} --answer-json '{}'`. Deny: `ghostex answer-session-chat-prompt {chat} --answer-json '{}'`.",
+                approve.to_string().replace('\'', "'\\''"),
+                deny.to_string().replace('\'', "'\\''"),
             )
         }
         Some(SessionChatInteractivePrompt::Question { .. }) => format!(
             "Answer: `ghostex answer-session-chat-prompt {chat} --answer-json '{{\"kind\":\"question\",\"selections\":[{{\"indices\":[0]}}]}}'`, one selection per question in order (`indices` are the options you pick, from 0; `{{\"other\":\"<text>\"}}` for a written answer)."
         ),
+        // An Antigravity chat's screen panel waits for the user, as Autopilot leaves it
+        // (CDXC:Autopilot 2026-11-29 DECISION in server/src/server/autopilot_answers.rs).
+        None if session.is_some_and(|session| {
+            crate::session_chat_options::session_chat_option_agent(
+                crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
+            ) == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity)
+        }) =>
+        {
+            "Antigravity asks on its screen, which only the user answers: tell the user.".to_string()
+        }
         None => format!(
             "It asks on its screen: read it with `ghostex read-text {chat} --lines 40`, then pick its row with `ghostex answer-session-chat-prompt {chat} --answer-json '{{\"kind\":\"terminalChoice\",\"choiceIndex\":<row, 0 for the first>}}'`, or tell the user."
         ),

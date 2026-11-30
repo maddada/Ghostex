@@ -169,6 +169,7 @@ pub(super) fn materialize_pi_extension(
     let mut file = opts
         .open(&staged)
         .map_err(|err| format!("Failed creating staged Pi extension file: {err}"))?;
+    crate::platform::owner_only::restrict_file(&staged);
     file.write_all(GHOSTEX_PI_NATIVE_EXTENSION_SOURCE.as_bytes())
         .and_then(|_| file.flush())
         .map_err(|err| {

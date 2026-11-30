@@ -243,3 +243,52 @@ pub(crate) async fn switch_folder_branch(
     }
     Ok(answer)
 }
+
+/// The Branch changed card's Switch back (server/src/session_branch_change.rs): checks `branch` out
+/// in the session's own `folder`. Refused, with what to do, while another session of the project
+/// is working (its files would change mid-turn) or the folder has uncommitted changes (the card
+/// has no room to ask whether to take them along, as the new chat's branch menu does).
+pub(crate) async fn switch_session_folder_back(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    folder: &str,
+    branch: &str,
+) -> std::result::Result<(), DomainStateError> {
+    let refused = |message: String| DomainStateError {
+        code: "invalidState",
+        message,
+    };
+    if let Some(title) = working_session(state, project_id, session_id) {
+        return Err(refused(format!(
+            "{title} is working in this folder. Switch back once it finishes."
+        )));
+    }
+    let path = folder.to_string();
+    let changes = tokio::task::spawn_blocking(move || changed_files(&path))
+        .await
+        .unwrap_or(0);
+    if changes > 0 {
+        return Err(refused(
+            "This folder has changes that are not committed. Commit or stash them, then switch back."
+                .to_string(),
+        ));
+    }
+    let mut context_params = Map::new();
+    context_params.insert("projectId".to_string(), json!(project_id));
+    let context = resolve_project_worktree_operation_context(state, &context_params)
+        .map_err(|_| refused("Could not find this chat's project.".to_string()))?;
+    let mut params = Map::new();
+    params.insert("branch".to_string(), json!(branch));
+    let result = run_project_git_action(&context.projects, "checkout", folder, params)
+        .await
+        .map_err(|_| refused("Could not switch the branch.".to_string()))?;
+    if exit_code(&result) == 0 {
+        Ok(())
+    } else {
+        Err(refused(operation_failure_message(
+            &result,
+            "Could not switch the branch.",
+        )))
+    }
+}

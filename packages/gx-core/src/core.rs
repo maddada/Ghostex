@@ -100,6 +100,10 @@ pub enum Intent {
     TerminalEscape {
         session: SessionKey,
     },
+    /// The user marked an idle session unread from the session or bulk menu (`attention.rs`).
+    MarkSessionUnread {
+        session: SessionKey,
+    },
     /// The manual order of a project's sessions, written locally before `/api/updateSessionOrder`
     /// is awaited so the rows move under the user's finger.
     ReorderProjectSessions {
@@ -234,8 +238,12 @@ pub enum Effect {
     /// (`/api/acknowledgeCoordinatorThreads`) to mark their finished turns seen.
     AcknowledgeCoordinatorThreads { session: SessionKey },
     /// A live delta moved a session of this computer into unacknowledged attention: play the
-    /// completion sound unless the user turned it off.
-    SessionAttentionRaised { session: SessionKey },
+    /// configured sound (`needsYouSound` when `needs_you` is true, else `completionSound`) unless
+    /// the user turned it off.
+    SessionAttentionRaised {
+        session: SessionKey,
+        needs_you: bool,
+    },
     /// A live delta showed a session of this computer newly stuck (gxserver's `stuckSince`): play
     /// the not-moving sound and show a banner unless the user turned those off.
     SessionStuckRaised { session: SessionKey },
@@ -788,6 +796,13 @@ impl Core {
                 output,
             ),
             Intent::TerminalEscape { session } => crate::attention::terminal_escape(
+                &mut self.attention,
+                &mut self.presentation,
+                &session,
+                now_ms,
+                output,
+            ),
+            Intent::MarkSessionUnread { session } => crate::attention::mark_unread(
                 &mut self.attention,
                 &mut self.presentation,
                 &session,

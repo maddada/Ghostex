@@ -1187,6 +1187,7 @@ pub(crate) async fn run_provider_model_picker_job(
                         crate::acp::channel::set_model(
                             project_id,
                             session_id,
+                            &plan.provider,
                             &plan.model,
                             &plan.effort,
                         )
@@ -1232,6 +1233,7 @@ pub(crate) async fn run_provider_model_picker_job(
                         crate::acp::channel::set_model(
                             project_id,
                             session_id,
+                            &plan.provider,
                             &plan.model,
                             &plan.effort,
                         )
@@ -1260,6 +1262,7 @@ pub(crate) async fn run_provider_model_picker_job(
                     crate::acp::channel::set_model(
                         project_id,
                         session_id,
+                        &plan.provider,
                         &plan.model,
                         &plan.effort,
                     )

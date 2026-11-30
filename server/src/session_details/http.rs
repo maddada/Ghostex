@@ -491,7 +491,14 @@ fn read_claude_sections(
     Ok(())
 }
 
-/// `/api/stopSessionBackgroundTask`: ends one background command of a Claude or OpenCode session.
+/// `/api/stopSessionBackgroundTask`: ends one background command (`taskId`), or all background
+/// work (`all: true`), of a Claude or OpenCode session. It answers once the commands are gone or
+/// could not be ended, with `stoppedCount`, `stillRunningCount` and `cannotStopCount` (how many of
+/// the still running ones a second stop would not end either: part of the command runs in a
+/// process Ghostex does not stop). For Claude only a command the
+/// chat lists as background work is ended, and never a watch, which Ghostex cannot stop. Agents
+/// with no safe external stop mechanism (Codex, Grok, Pi, OMP, Antigravity, Cursor, Hermes,
+/// Empryo, Gemini, Copilot, etc.) do nothing and return an `unsupported` error explaining why.
 pub(crate) async fn handle_stop_session_background_task_http(
     state: &AppState,
     endpoint_path: String,
@@ -505,44 +512,156 @@ pub(crate) async fn handle_stop_session_background_task_http(
             text_param(&params, "sessionId"),
             text_param(&params, "taskId"),
         );
-        if project_id.is_empty() || session_id.is_empty() || task_id.is_empty() {
+        let stop_all = params.get("all").and_then(Value::as_bool) == Some(true);
+        if project_id.is_empty() || session_id.is_empty() || (!stop_all && task_id.is_empty()) {
             return Err(failure(
                 "invalidParams",
-                "stopSessionBackgroundTask requires projectId, sessionId and taskId.",
+                "stopSessionBackgroundTask requires projectId, sessionId and either taskId or all: true.",
             ));
         }
-        // Claude's task ids are short and plain; anything else is no task of Claude's.
-        if !task_id.chars().all(|character| {
-            character.is_ascii_alphanumeric() || character == '-' || character == '_'
-        }) {
+        if !task_id.is_empty()
+            && !task_id.chars().all(|character| {
+                character.is_ascii_alphanumeric() || character == '-' || character == '_'
+            })
+        {
             return Err(failure(
                 "invalidParams",
                 "That isn't a background command id.",
             ));
         }
         let (session, project) = read_session(state, &project_id, &session_id)?;
-        if crate::session_chat_follower::session_chat_display_agent_for_session(&session).as_deref()
-            == Some("opencode")
-        {
+        let raw_agent = crate::session_chat_follower::session_chat_display_agent_for_session(&session);
+        let agent = crate::agents::identity::normalize_agent_id(raw_agent.as_deref());
+        let (supported, unsupported_reason) =
+            super::background::agent_stop_support(raw_agent.as_deref());
+        if !supported {
+            return Err(failure(
+                "unsupported",
+                unsupported_reason.unwrap_or_else(|| {
+                    "This agent doesn't support stopping background work.".to_string()
+                }),
+            ));
+        }
+        if agent.as_deref() == Some("opencode") {
+            let single = (!stop_all).then_some(task_id.as_str());
+            if crate::acp::channel::channel_state(&project_id, &session_id).is_some() {
+                let result = crate::acp::channel::stop_opencode_background(
+                    &project_id,
+                    &session_id,
+                    single,
+                )
+                .await
+                .map_err(|message| failure("failed", message))?;
+                return Ok(result);
+            }
             let folder =
                 crate::session_git_status::effective_session_git_cwd(&session, project.as_ref());
-            tokio::task::spawn_blocking(move || {
-                super::opencode::stop_opencode_shell(&session, folder.as_deref(), &task_id)
+            let (stopped_count, still_running) = tokio::task::spawn_blocking(move || {
+                if stop_all {
+                    super::opencode::stop_all_opencode_shells(&session, folder.as_deref())
+                } else {
+                    super::opencode::stop_opencode_shell(&session, folder.as_deref(), &task_id)
+                        .map(|()| (1, 0))
+                }
             })
             .await
             .map_err(|error| failure("internalError", error.to_string()))?
             .map_err(|message| failure("failed", message))?;
-            return Ok(json!({"stopped": true}));
+            return Ok(json!({
+                "stopped": true,
+                "stoppedCount": stopped_count,
+                "stillRunningCount": still_running,
+            }));
         }
-        let zmx_name = crate::zmx::provider_zmx_session_name(&session)?;
         let home = state.paths.home_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            super::background::stop_background_task(&home, &zmx_name, &task_id)
+        let pid_project_id = project_id.clone();
+        let pid_session_id = session_id.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let agent_pid = super::background::agent_pid_for_session(
+                &home,
+                &pid_project_id,
+                &pid_session_id,
+                &session,
+            );
+            if agent_pid.is_none() && !cfg!(unix) {
+                return Err("The session's agent isn't running.".to_string());
+            }
+            // Only what the chat lists as background work is ever asked for, by Stop background
+            // work and by one command's own stop: the command Claude is running in the turn right
+            // now writes to a `…/tasks/<id>.output` too, and a caller that named its id would end
+            // it. Watches are not asked for at all (CDXC:SessionDetails 2026-11-29 in background.rs).
+            let listed =
+                crate::session_chat_claude_fleet::read_claude_background_tasks(&session, u64::MAX)
+                    .unwrap_or_default();
+            let wanted: std::collections::HashSet<String> = if stop_all {
+                let commands: std::collections::HashSet<String> = listed
+                    .iter()
+                    .filter(|task| task.kind != "monitor")
+                    .map(|task| task.id.clone())
+                    .collect();
+                if commands.is_empty() && !listed.is_empty() {
+                    return Err(super::background::WATCHES_NOT_STOPPABLE.to_string());
+                }
+                commands
+            } else {
+                match listed.iter().find(|task| task.id == task_id) {
+                    Some(task) if task.kind == "monitor" => {
+                        return Err(
+                            "Ghostex can't stop a watch. Ask Claude to stop it.".to_string()
+                        );
+                    }
+                    Some(_) => std::iter::once(task_id).collect(),
+                    None => return Err("That command has already ended.".to_string()),
+                }
+            };
+            if wanted.is_empty() {
+                return Err("No running background commands were found.".to_string());
+            }
+            let outcome = match agent_pid {
+                Some(agent_pid) => {
+                    super::background_stop::stop_background_tasks(agent_pid, &wanted)?
+                }
+                None => super::background_stop::without_agent(&wanted),
+            };
+            // A listed command no process writes to has ended without Claude writing so: it
+            // leaves the list for every client (CDXC:SessionDetails 2026-11-29 at `mark_ended`).
+            if let Some(transcript) = session
+                .pointer("/runtimeSettings/agentSessionPath")
+                .and_then(Value::as_str)
+            {
+                crate::session_chat_claude_background::mark_ended(
+                    std::path::Path::new(transcript),
+                    &outcome.ended,
+                );
+            }
+            Ok(outcome)
         })
         .await
         .map_err(|error| failure("internalError", error.to_string()))?
         .map_err(|message| failure("failed", message))?;
-        Ok(json!({"stopped": true}))
+        // One command that is still there is a failed stop for every client, also the ones that
+        // read no counts (the phones that only know the per-command stop).
+        if !stop_all && !outcome.left_running.is_empty() {
+            return Err(failure(
+                "failed",
+                "Part of that command is still running, and Ghostex can't stop it. Ask Claude to stop it.",
+            ));
+        }
+        if !stop_all && !outcome.still_running.is_empty() {
+            return Err(failure(
+                "failed",
+                "That command is still running. Try stopping it again.",
+            ));
+        }
+        // `stillRunningCount` holds both kinds for a chat that reads no `cannotStopCount`. A
+        // command that had already ended counts as stopped: it is gone from the list either way.
+        let stopped_count = outcome.stopped.len() + outcome.ended.len();
+        Ok(json!({
+            "stopped": stopped_count > 0,
+            "stoppedCount": stopped_count,
+            "stillRunningCount": outcome.still_running.len() + outcome.left_running.len(),
+            "cannotStopCount": outcome.left_running.len(),
+        }))
     }
     .await;
     match outcome {

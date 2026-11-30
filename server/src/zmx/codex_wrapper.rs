@@ -8,8 +8,55 @@
 //! GitHub #325: with Superset installed, Ghostex's wrapper ran Superset's `codex` wrapper, which runs the first `codex` outside its own folder: Ghostex's wrapper again. The two called each other until macOS refused to fork. Every pass now records the `codex` it ran in `GHOSTEX_CODEX_WRAPPER_TRIED` and a re-entered wrapper skips those, so the chain reaches each other wrapper once (Superset keeps its hooks) and then the real Codex, whatever the other wrapper is called. When every `codex` on PATH was tried, the last one runs again: that is the real Codex when a Codex agent runs `codex exec` itself. `GHOSTEX_CODEX_WRAPPER_DEPTH` stops a chain after `MAX_DEPTH` passes, for wrappers that loop with no real Codex behind them. Each session's setup clears both, so a gxserver started from inside a Codex does not hand its chain to new sessions.
 //! SEE-ALSO: server/src/agents/codex_daemon.rs (`with_codex_no_daemon`, the same flag on Ghostex's launches); server/src/zmx/session_bin.rs (the folder, its `zmx` entry and PATH); server/src/zmx/zsh_startup.rs, fish_startup.rs and bash_startup.rs (the folder back in front after the user's config); server/src/zmx/scripts_windows.rs (`start`).
 
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
 /// First-line marker every wrapper copy carries, so a wrapper never resolves another Ghostex copy's wrapper as the real `codex`.
 const MARKER: &str = "ghostex-codex-wrapper";
+
+/// Whether `path` carries Ghostex's session-bin `codex` wrapper marker (`MARKER`).
+pub(crate) fn is_codex_wrapper(path: &Path) -> bool {
+    // Both the POSIX (`#!/bin/sh\n# ghostex-codex-wrapper`) and Windows
+    // (`@echo off\r\nrem ghostex-codex-wrapper`) wrappers put the marker in their first ~64 bytes.
+    // Reading only a small prefix avoids reading multi-megabyte native binaries.
+    const PREFIX_LEN: usize = 512;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; PREFIX_LEN];
+    let mut read = 0;
+    while read < PREFIX_LEN {
+        match file.read(&mut buf[read..]) {
+            Ok(0) => break,
+            Ok(n) => read += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        }
+    }
+    buf[..read]
+        .windows(MARKER.len())
+        .any(|window| window == MARKER.as_bytes())
+}
+
+/// First runnable `codex` in `directories` that is not Ghostex's own session-bin wrapper.
+/// Skips `.ps1` scripts because neither `Command::new` nor `xswap` can start them directly on
+/// Windows.
+pub(crate) fn find_real_codex_in(directories: &[PathBuf]) -> Option<PathBuf> {
+    crate::platform::live_path::find_in_matching("codex", directories, |path| {
+        !path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("ps1"))
+            && !is_codex_wrapper(path)
+    })
+}
+
+/// First runnable `codex` on this process's `PATH` that is not Ghostex's own session-bin wrapper.
+pub(crate) fn find_real_codex_on_path() -> Option<PathBuf> {
+    let directories: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    find_real_codex_in(&directories)
+}
 
 /// The `codex` files this call chain already ran, in order (`:`-separated on POSIX, `;` on Windows). A wrapper re-entered through another tool's `codex` wrapper skips them, so it moves on to the next `codex` on PATH instead of handing the call back to that tool (GitHub #325).
 const TRIED_VARIABLE: &str = "GHOSTEX_CODEX_WRAPPER_TRIED";
@@ -241,7 +288,6 @@ fn write_if_changed(path: &std::path::Path, contents: &str) -> bool {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
 
     /// Like Superset's agent wrapper (GitHub #325): runs the first `codex` outside its own folder as a child, adding its flags. It gives up after 20 passes so a broken wrapper cannot fork-bomb the test machine.
     const LOOPING_WRAPPER: &str = r#"#!/bin/sh
@@ -270,7 +316,30 @@ case " $* " in *" nest "*) codex exec inner ;; esac
         path
     }
 
-    /// Runs `codex <args>` with PATH made of the given folders, the way a session's shell finds it.
+    /// The system tools the wrappers call, linked into a folder of their own.
+    ///
+    /// CDXC:AgentProviders 2026-11-30 WHY:
+    /// The tests' PATH ended in `/usr/bin:/bin`, where a computer's real `codex` can live. On such a computer the wrappers ran past the stand-ins into it: `wrappers_with_no_real_codex_behind_them_stop` found a Codex after all, and `codex_run_inside_codex_still_finds_the_real_codex` ran `codex exec inner` on the signed-in account, a real request to the model (seen on 2026-11-30). The PATH now ends in this folder, which holds only the tools the scripts use, so no test can reach a `codex` it did not write.
+    fn system_tools(root: &Path) -> PathBuf {
+        let tools = root.join("system-tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        for tool in ["dirname", "grep", "head", "wc"] {
+            let link = tools.join(tool);
+            if link.exists() {
+                continue;
+            }
+            let real = ["/usr/bin", "/bin"]
+                .iter()
+                .map(|dir| Path::new(dir).join(tool))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| panic!("no {tool} in /usr/bin or /bin"));
+            std::os::unix::fs::symlink(real, link).unwrap();
+        }
+        tools
+    }
+
+    /// Runs `codex <args>` with PATH made of the given folders and the tools the wrappers call
+    /// (`system_tools`), the way a session's shell finds it.
     fn run_codex(
         root: &Path,
         path_dirs: &[PathBuf],
@@ -283,7 +352,7 @@ case " $* " in *" nest "*) codex exec inner ;; esac
             .iter()
             .map(|dir| dir.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
-        path.push("/usr/bin:/bin".to_string());
+        path.push(system_tools(root).to_string_lossy().into_owned());
         let output = std::process::Command::new("/bin/sh")
             .arg("-c")
             .arg("codex \"$@\"")

@@ -1,5 +1,4 @@
-//! `PresentationSession.links`: every PR, GitHub issue, Linear ticket and ticket command ticket a
-//! session is linked to, with what was last read about each, and the PR and issue URLs offered
+//! `PresentationSession.links`: every PR, GitHub issue and Linear ticket a session is linked to, with what was last read about each, and the PR and issue URLs offered
 //! under Suggested. Pure cache reads, so the presentation projection can call it per row.
 //!
 //! CDXC:SessionLinks 2026-10-24 DECISION:
@@ -16,10 +15,10 @@ use serde_json::{json, Map, Value};
 
 use crate::session_git_status::effective_session_git_cwd;
 use crate::work_mode::{
-    cached_linear_issue_read, cached_work_github_issue, cached_work_github_issue_url,
-    cached_work_pull_request, cached_work_repo, manual_work_links, project_linear_key,
-    ticket_link_value, work_source, work_targets, LinearIssueRead, ManualPullRequest, TicketRef,
-    TicketScope, WorkSourceId,
+    cached_jira_issue, cached_linear_issue_read, cached_work_github_issue,
+    cached_work_github_issue_url, cached_work_pull_request, cached_work_repo, jira_browse_url,
+    manual_work_links, project_jira, project_linear_key, work_targets, LinearIssueRead,
+    ManualPullRequest, ProjectJira, WorkSourceId,
 };
 
 use super::{
@@ -119,17 +118,9 @@ pub(crate) fn session_link_entries(project: &Value, session: &Value) -> Vec<Sess
         let link = SessionLinkRef::Linear { identifier };
         push(live(link, manual.linear_issues.is_some()), &mut entries);
     }
-    // The workspace's ticket command's tickets, and those of a command it no longer reads, which
-    // show as unavailable with their last title (`work_targets`).
-    for linked in &targets.tickets {
-        let WorkSourceId::Command(source) = linked.ticket.source else {
-            continue;
-        };
-        let link = SessionLinkRef::Command {
-            source,
-            id: linked.ticket.id.clone(),
-        };
-        push(live(link, linked.by_hand), &mut entries);
+    for key in targets.ids_of(WorkSourceId::Jira) {
+        let link = SessionLinkRef::Jira { key };
+        push(live(link, manual.jira_issues.is_some()), &mut entries);
     }
     for item in stored.items {
         push(
@@ -252,10 +243,10 @@ fn insert_text(output: &mut Map<String, Value>, key: &str, value: Option<&str>) 
 /// A Linear ticket Linear says does not exist (deleted, or never visible to this key) has been read, so it is not `loading`: it is published as state `notFound`, state name "Not found" and finished, which every client already draws as a grey ticket under Merged / Closed (under Pinned when pinned), out of Open and its count (the desktop's icon tooltip says "Not found"), without a change there.
 fn entry_value(
     entry: &SessionLinkEntry,
-    project_id: &str,
     cwd: Option<&str>,
     repo: Option<&str>,
     linear_key: Option<u64>,
+    jira: Option<&ProjectJira>,
     read: &Map<String, Value>,
 ) -> Value {
     let link = &entry.link;
@@ -334,31 +325,24 @@ fn entry_value(
                 .or_else(|| linear_issue_url(identifier));
             insert_text(&mut output, "url", url.as_deref());
         }
-        SessionLinkRef::Command { source, id } => {
-            // What the command's own caches keep, `Unavailable` with its last title included;
-            // never `sessionLinks.read` (CDXC:SessionLinks 2026-11-03 in reference.rs).
-            let ticket = TicketRef::new(WorkSourceId::Command(*source), id.clone());
-            let scope = TicketScope {
-                project_id,
-                ..TicketScope::default()
-            };
-            let read = work_source(ticket.source).cached_ticket(&scope, id);
-            if let Value::Object(read) = ticket_link_value(&ticket, "", &read) {
-                for field in [
-                    "title",
-                    "state",
-                    "stateName",
-                    "stateGroup",
-                    "url",
-                    "finished",
-                    "loading",
-                ] {
-                    if let Some(value) = read.get(field) {
-                        output.insert(field.to_string(), value.clone());
-                    }
+        SessionLinkRef::Jira { key } => {
+            output.insert("identifier".to_string(), json!(key));
+            match jira.and_then(|found| cached_jira_issue(found.fingerprint, key)) {
+                Some(Some(issue)) => {
+                    insert_text(&mut output, "state", issue.status_category.as_deref());
+                    insert_text(&mut output, "stateName", issue.status_name.as_deref());
+                    insert_text(&mut output, "title", issue.summary.as_deref());
+                    finished = issue.status_category.as_deref() == Some("done");
                 }
+                Some(None) => {
+                    output.insert("state".to_string(), json!("notFound"));
+                    output.insert("stateName".to_string(), json!("Not found"));
+                    finished = true;
+                }
+                None => {}
             }
-            return Value::Object(output);
+            let url = jira.map(|found| jira_browse_url(&found.site, key));
+            insert_text(&mut output, "url", url.as_deref());
         }
     }
     if finished {
@@ -381,7 +365,7 @@ fn entry_value(
                     SessionLinkRef::Github { .. } => {
                         crate::session_git_status::gh_cli_is_available()
                     }
-                    SessionLinkRef::Command { .. } => false,
+                    SessionLinkRef::Jira { .. } => jira.is_some(),
                 };
                 if readable {
                     output.insert("loading".to_string(), json!(true));
@@ -406,13 +390,6 @@ pub(crate) fn session_links_read_snapshot(links: &Value) -> Map<String, Value> {
         else {
             continue;
         };
-        // A ticket command's last titles stay in its own table, which goes with its workspace.
-        if matches!(
-            SessionLinkRef::from_key(key),
-            Some(SessionLinkRef::Command { .. })
-        ) {
-            continue;
-        }
         let mut read = Map::new();
         for field in [
             "state",
@@ -463,13 +440,13 @@ fn kind_rank(item: &Value) -> u8 {
 fn other_entry_value(
     entry: &SessionLinkEntry,
     source: String,
-    project_id: &str,
     cwd: Option<&str>,
     repo: Option<&str>,
     linear_key: Option<u64>,
+    jira: Option<&ProjectJira>,
     read: &Map<String, Value>,
 ) -> Value {
-    let mut output = match entry_value(entry, project_id, cwd, repo, linear_key, read) {
+    let mut output = match entry_value(entry, cwd, repo, linear_key, jira, read) {
         Value::Object(output) => output,
         _ => Map::new(),
     };
@@ -515,6 +492,7 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
     let cwd = effective_session_git_cwd(session, Some(project));
     let repo = cwd.as_deref().and_then(cached_work_repo);
     let linear_key = project_linear_key(project_id);
+    let jira = project_jira(project_id);
     let mut items: Vec<(usize, Value)> = entries
         .iter()
         .enumerate()
@@ -523,10 +501,10 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
                 index,
                 entry_value(
                     entry,
-                    project_id,
                     cwd.as_deref(),
                     repo.as_deref(),
                     linear_key,
+                    jira.as_ref(),
                     &stored.read,
                 ),
             )
@@ -573,10 +551,10 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
             other_entry_value(
                 &entry,
                 "Mentioned in the chat".to_string(),
-                project_id,
                 cwd.as_deref(),
                 repo.as_deref(),
                 linear_key,
+                jira.as_ref(),
                 &stored.read,
             )
         })
@@ -607,10 +585,10 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
             other_entry_value(
                 &entry,
                 source,
-                project_id,
                 cwd.as_deref(),
                 repo.as_deref(),
                 linear_key,
+                jira.as_ref(),
                 &stored.read,
             )
         })

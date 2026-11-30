@@ -148,6 +148,8 @@ pub fn settle(
         } => {
             if let Some(round) = settle_outbox_answer(state, context, *request_id, outcome) {
                 effects.extend(round);
+            } else if let Some(toast) = settle_fork_bring_back(state, *request_id, outcome) {
+                effects.push(toast);
             } else if !crate::menus::picker::refresh::settle_rpc(state, *request_id) {
                 settle_fork_branches(state, *request_id, outcome);
             }
@@ -184,11 +186,11 @@ pub fn settle(
     effects
 }
 
-/// How long an OpenCode model picked in a draft waits for the switch to OpenCode to land.
+/// How long a model picked in a draft waits for the switch to its agent to land.
 pub const DRAFT_HANDOFF_MODEL_MS: i64 = 60_000;
 
-/// CDXC:AgentProviders 2026-11-02 WHY:
-/// OpenCode 2 has no launch model flag (`server/src/agents/launch_plan.rs` refuses one), so an OpenCode model picked in a draft running another agent cannot ride the draft switch the way a Claude or Codex model does. It waits until the chat reads the session as OpenCode and can queue a model, then goes into the durable outbox for this session only, and gxserver retries it until OpenCode's conversation takes it. Without this the switched draft started on OpenCode's own default, not the model that was picked.
+/// CDXC:AgentProviders 2026-11-30 WHY:
+/// A model picked in a draft for OpenCode or dsh cannot ride the draft switch (gxserver refuses OpenCode's launch model outside a coordinator, and dsh has none; every other agent's pick rides the switch, CDXC:Drafts 2026-11-30 in `picker::actions`). It waits until the session runs the exact agent it was picked for, then goes into the durable outbox, and gxserver keeps it pending until that agent's own Native host is connected (`acp::channel::set_model`). OpenCode takes it for this session only, so the pick saves no default; dsh's picker takes the default scope only. This narrows the 2026-11-02 OpenCode-only version.
 fn deliver_draft_handoff_model(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let Some(pending) = state.pickers.draft_handoff_model.clone() else {
         return Vec::new();
@@ -200,20 +202,26 @@ fn deliver_draft_handoff_model(state: &mut ChatState, context: &ChatContext) -> 
     if state.menus.draft_agent_switch.is_some() {
         return Vec::new();
     }
-    let ready = state
-        .pickers
-        .model_menu_context
-        .as_ref()
-        .is_some_and(|menu| menu.provider == Some(pending.provider) && !menu.disabled);
+    let ready = state.session.session_agent_id.as_deref() == Some(pending.agent_id.as_str())
+        && state
+            .pickers
+            .model_menu_context
+            .as_ref()
+            .is_some_and(|menu| menu.provider == Some(pending.provider) && !menu.disabled);
     if !ready {
         return Vec::new();
     }
     state.pickers.draft_handoff_model = None;
+    let scope = if pending.provider == ModelPickerProvider::OpenCode {
+        ModelSelectionScope::Session
+    } else {
+        ModelSelectionScope::Default
+    };
     queue_model_selection(
         state,
         pending.selection,
         Some(pending.provider),
-        ModelSelectionScope::Session,
+        scope,
         context.random_id(0),
     )
 }
@@ -228,6 +236,8 @@ fn settle_fork_branches(state: &mut ChatState, request_id: u64, outcome: &RpcOut
     let RpcOutcome::Ok { result } = outcome else {
         return;
     };
+    state.pickers.fork_branches.forked_from =
+        crate::transcript::forked_from::parse_forked_from(result);
     let branches: Vec<ForkBranch> = result
         .get("branches")
         .and_then(|branches| serde_json::from_value(branches.clone()).ok())
@@ -238,6 +248,33 @@ fn settle_fork_branches(state: &mut ChatState, request_id: u64, outcome: &RpcOut
     state.pickers.fork_branches.branches = branches;
     // `this.republish()`: unconditional, even for a family of one that draws no strip.
     state.core.request_publish();
+}
+
+/// Settles `/api/bringBackFork` triggered from the Branches menu (Q5394): reports success or
+/// failure with a toast matching side chat Bring back.
+fn settle_fork_bring_back(
+    state: &mut ChatState,
+    request_id: u64,
+    outcome: &RpcOutcome,
+) -> Option<Effect> {
+    if state.pickers.fork_branches.bring_back_request_id != Some(request_id) {
+        return None;
+    }
+    state.pickers.fork_branches.bring_back_request_id = None;
+    Some(match outcome {
+        RpcOutcome::Ok { .. } => Effect::Toast {
+            level: "info".to_string(),
+            message: "Brought back to the parent session.".to_string(),
+        },
+        RpcOutcome::Err { message, .. } => Effect::Toast {
+            level: "error".to_string(),
+            message: if message.trim().is_empty() {
+                "Could not bring back to the parent session.".to_string()
+            } else {
+                message.clone()
+            },
+        },
+    })
 }
 
 /// Puts a model and effort choice into the durable outbox, unless it would change nothing: the
@@ -419,9 +456,23 @@ fn settle_desired_receipt(state: &mut ChatState, context: &ChatContext) {
             if !desired.effort.is_empty() {
                 values.push(("effort".to_string(), desired.effort.clone()));
             }
+            // A Native Codex chat's Plan mode row sends `mode` like a terminal's, but keeps its
+            // value under its own id (`NATIVE_PLAN_MODE_ID`), apart from the approval level.
+            let native_codex = state.session.non_cli_mode
+                && crate::menus::option_catalog::session_option_catalog(
+                    &state.menus.model_catalog,
+                    state.session.agent.as_deref(),
+                )
+                .is_some_and(|catalog| catalog.model_icon == "codex");
             for (key, value) in &desired.options {
                 if let Some(value) = value.as_str() {
-                    values.push((key.clone(), value.to_string()));
+                    let key =
+                        if native_codex && key == "mode" && matches!(value, "plan" | "default") {
+                            crate::menus::option_menu::NATIVE_PLAN_MODE_ID.to_string()
+                        } else {
+                            key.clone()
+                        };
+                    values.push((key, value.to_string()));
                 }
             }
             let receipt = state

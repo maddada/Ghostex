@@ -192,6 +192,8 @@ pub(crate) fn gpui_focused_chat_hotkey_action_id(action_id: &str) -> bool {
             | "toggleChatSummaryMode"
             | "toggleChatComposerMaximized"
             | "toggleChatFilesLinks"
+            | "previousChatPrompt"
+            | "nextChatPrompt"
             | "toggleDictation"
             | "readAloudLastReply"
     )
@@ -249,6 +251,7 @@ pub(crate) fn gpui_runtime_keystroke_parses(keystroke: &str, cx: &gpui::App) -> 
 pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("createAgentSession", "cmd+n"),
     ("createSession", "cmd+shift+t"),
+    ("reopenClosedSession", ""),
     ("openCommandPalette", "cmd+shift+p"),
     ("openSessionSearchPalette", "cmd+p"),
     ("openProjectSearchPalette", "cmd+alt+shift+o"),
@@ -328,6 +331,8 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("toggleChatSummaryMode", "ctrl+alt+s"),
     ("toggleChatComposerMaximized", "ctrl+alt+m"),
     ("toggleChatFilesLinks", "ctrl+alt+l"),
+    ("previousChatPrompt", ""),
+    ("nextChatPrompt", ""),
     ("newChatPickProject", "alt+o"),
     ("newChatPickComputer", "alt+m"),
     ("newChatPickWhere", "alt+w"),
@@ -350,6 +355,10 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("closeFocusedSession", "cmd+shift+backspace"),
     ("popOutPane", "ctrl+shift+o"),
     ("generateSessionTitle", ""),
+    ("pinFocusedSession", ""),
+    ("snoozeFocusedSession", ""),
+    ("parkFocusedSession", ""),
+    ("copyFocusedSessionLink", ""),
     // CDXC:Navigation 2026-09-19: mirrors packages/settings-catalog/src/hotkey_definitions.rs,
     // where the brackets moved from group focus to Back/Forward.
     ("focusPreviousGroup", ""),
@@ -870,6 +879,7 @@ pub(crate) fn gpui_keyboard_owner_allows_hotkey(
             | "toggleScreenshotMode"
             | "openModelPicker"
             | "openFileInFiles"
+            | "reopenClosedSession"
     ) {
         return true;
     }

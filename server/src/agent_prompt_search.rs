@@ -28,7 +28,7 @@ use serde_json::{json, Map, Value};
 use ghostex_find::agent::{Agent, ALL_AGENTS};
 use ghostex_find::favorites::{self, FavoriteSet};
 use ghostex_find::index::{self as zehn_index, day_key, QueryOptions, SearchIndex};
-use ghostex_find::scan::RecordKind;
+use ghostex_find::scan::{RecordKind, SessionScope};
 use ghostex_find::store::SearchStore;
 
 /// Rows carry a bounded slice of the prompt so a keystroke never ships megabytes
@@ -64,7 +64,15 @@ struct CachedStore {
     sync_complete: bool,
     synced_at: Instant,
     synced_at_unix: i64,
+    /// Whether it was built with Read chats from outside Ghostex on; a store built the other way
+    /// is stale (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
+    outside_chats: bool,
 }
+
+/// While Read chats from outside Ghostex is off, Find keeps its store in this folder of the cache:
+/// a store of the chats Ghostex started only, so the full one (with outside chats) is never
+/// queried, and turning the switch back on finds the full store where it was.
+const GHOSTEX_CHATS_ONLY_STORE_DIR: &str = "ghostex-chats-only";
 
 static CACHE: OnceLock<Mutex<Option<CachedStore>>> = OnceLock::new();
 static SYNC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -153,7 +161,7 @@ fn resolve_search_paths(paths: &crate::paths::GxserverPaths) -> (String, PathBuf
     (home, cache_root, favorites_path)
 }
 
-fn spawn_answer_backfill(home: PathBuf, cache_root: PathBuf) {
+fn spawn_answer_backfill(home: PathBuf, cache_root: PathBuf, scope: SessionScope) {
     if BACKFILL_RUNNING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
@@ -167,6 +175,7 @@ fn spawn_answer_backfill(home: PathBuf, cache_root: PathBuf) {
             let Some(mut store) = SearchStore::open(&cache_root) else {
                 return;
             };
+            store.set_scope(scope);
             loop {
                 let stats =
                     store.sync_answer_sources_budgeted(&home, 50, Duration::from_millis(400));
@@ -191,11 +200,25 @@ fn sync_store(
     prev_epoch: u64,
 ) -> Result<CachedStore, PromptSearchError> {
     let (home, cache_root, favorites_path) = resolve_search_paths(paths);
-    let mut store = SearchStore::open(&cache_root).ok_or_else(|| PromptSearchError {
+    let scope = crate::agent_data_access::session_scope(paths);
+    let outside_chats = scope.is_all();
+    let store_root = if outside_chats {
+        cache_root.clone()
+    } else {
+        cache_root.join(GHOSTEX_CHATS_ONLY_STORE_DIR)
+    };
+    let mut store = SearchStore::open(&store_root).ok_or_else(|| PromptSearchError {
         code: "internalError",
         message: "Could not open the rebuildable search index database.".to_string(),
     })?;
-    let built = SearchIndex::build(&home, &cache_root, favorites_path.clone());
+    store.set_scope(scope.clone());
+    let built = SearchIndex::build_scoped(
+        &home,
+        &cache_root,
+        favorites_path.clone(),
+        scope.clone(),
+        Some(crate::acp::driver_muse::mirror::mirror_dir()),
+    );
     let user_sync = store.sync_user_records(&built.records);
     let home_path = PathBuf::from(&home);
     let stats = store.sync_answer_sources_budgeted(
@@ -204,7 +227,7 @@ fn sync_store(
         Duration::from_millis(FOREGROUND_ANSWER_BUDGET_MS),
     );
     if stats.remaining_files > 0 {
-        spawn_answer_backfill(home_path, cache_root);
+        spawn_answer_backfill(home_path, store_root, scope);
     }
     // Reload favorites right before installing so any star toggled while syncing survives.
     let mut favorites = FavoriteSet::new();
@@ -219,6 +242,7 @@ fn sync_store(
         sync_complete: user_sync.complete,
         synced_at: Instant::now(),
         synced_at_unix: now_unix(),
+        outside_chats,
     })
 }
 
@@ -249,6 +273,7 @@ fn with_store_policy<T>(
     sync_when_stale: bool,
     action: impl FnOnce(&mut CachedStore) -> Result<T, PromptSearchError>,
 ) -> Result<T, PromptSearchError> {
+    let outside_chats = crate::agent_data_access::outside_chats_allowed(paths);
     {
         let mut guard = cache().lock().map_err(|_| PromptSearchError {
             code: "internalError",
@@ -259,7 +284,9 @@ fn with_store_policy<T>(
             Some(cached) => {
                 !force_refresh
                     && (!sync_when_stale
-                        || (cached.sync_complete && cached.synced_at.elapsed() <= INDEX_MAX_AGE))
+                        || (cached.sync_complete
+                            && cached.synced_at.elapsed() <= INDEX_MAX_AGE
+                            && cached.outside_chats == outside_chats))
             }
         };
         if fresh {
@@ -284,7 +311,9 @@ fn with_store_policy<T>(
                 None => false,
                 Some(cached) => {
                     !sync_when_stale
-                        || (cached.sync_complete && cached.synced_at.elapsed() <= INDEX_MAX_AGE)
+                        || (cached.sync_complete
+                            && cached.synced_at.elapsed() <= INDEX_MAX_AGE
+                            && cached.outside_chats == outside_chats)
                 }
             };
             if fresh {
@@ -407,7 +436,12 @@ pub fn nudge_transcript_file(
     let Some(agent) = Agent::parse(agent_name) else {
         return;
     };
-    let (_, cache_root, _) = resolve_search_paths(paths);
+    let (_, mut cache_root, _) = resolve_search_paths(paths);
+    // A turn of a session Ghostex runs: while Read chats from outside Ghostex is off it goes to the
+    // store of Ghostex's chats, the one Find reads then.
+    if !crate::agent_data_access::outside_chats_allowed(paths) {
+        cache_root = cache_root.join(GHOSTEX_CHATS_ONLY_STORE_DIR);
+    }
     if !SearchStore::exists(&cache_root) {
         return;
     }
@@ -565,6 +599,39 @@ fn read_agents(params: &Map<String, Value>) -> Result<Vec<Agent>, PromptSearchEr
     Ok(agents)
 }
 
+/// The agents this caller can show: every agent it names in `knownAgents`, and without that list
+/// the agents every client knows (`Agent::needs_known_agents`). Names this gxserver does not know
+/// are skipped, so a newer client works against it; a list that names none of its agents counts as
+/// no list.
+fn caller_agents(params: &Map<String, Value>) -> Vec<Agent> {
+    let known: Option<Vec<&str>> =
+        params
+            .get("knownAgents")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .collect()
+            });
+    let named: Vec<Agent> = known
+        .map(|names| {
+            ALL_AGENTS
+                .into_iter()
+                .filter(|agent| names.contains(&agent.label()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !named.is_empty() {
+        return named;
+    }
+    ALL_AGENTS
+        .into_iter()
+        .filter(|agent| !agent.needs_known_agents())
+        .collect()
+}
+
 fn read_usize(params: &Map<String, Value>, key: &str, default: usize, max: usize) -> usize {
     params
         .get(key)
@@ -671,7 +738,17 @@ pub fn search_agent_prompts(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let agents = read_agents(params)?;
+    let shown_agents = caller_agents(params);
+    // Every agent this caller shows, or an empty list (no agent filter) when it shows them all.
+    let shown_filter: Vec<Agent> = if shown_agents.len() == ALL_AGENTS.len() {
+        Vec::new()
+    } else {
+        shown_agents.clone()
+    };
+    let mut agents = read_agents(params)?;
+    if agents.is_empty() {
+        agents = shown_filter.clone();
+    }
     let kinds = read_kinds(params)?;
     let project = params
         .get("project")
@@ -701,10 +778,10 @@ pub fn search_agent_prompts(
                 cached
                     .store
                     .query_empty_page(&kinds, &agents, project.as_deref(), offset, limit);
-            let total = if agents.is_empty() && project.is_none() {
+            let total = if agents == shown_filter && project.is_none() {
                 page.matched
             } else {
-                cached.store.total_count(&kinds)
+                cached.store.total_count(&kinds, &shown_filter)
             };
             let rows: Vec<Value> = page
                 .records
@@ -744,7 +821,7 @@ pub fn search_agent_prompts(
                 limit,
             };
             let result = zehn_index::rank_records(&candidates, &cached.favorites, &options);
-            let total = cached.store.total_count(&kinds);
+            let total = cached.store.total_count(&kinds, &shown_filter);
             let rows: Vec<Value> = result
                 .hits
                 .iter()
@@ -779,7 +856,7 @@ pub fn search_agent_prompts(
             payload["empryoError"] = json!(error);
         }
         if include_facets {
-            let (projects, present_agents) = cached.store.facets(&kinds);
+            let (projects, present_agents) = cached.store.facets(&kinds, &shown_filter);
             payload["projects"] = json!(projects
                 .into_iter()
                 .map(|path| json!({
@@ -787,8 +864,8 @@ pub fn search_agent_prompts(
                     "path": path,
                 }))
                 .collect::<Vec<_>>());
-            payload["agents"] = json!(ALL_AGENTS
-                .into_iter()
+            payload["agents"] = json!(shown_agents
+                .iter()
                 .map(|agent| json!({
                     "agent": agent.label(),
                     "color": agent.hex_color(),
@@ -1058,7 +1135,8 @@ pub fn resolve_agent_prompt_launch(
                 let Some(command) = agent.fresh_session_argv(&rec.text, accept_all) else {
                     return Err(PromptSearchError::invalid(format!(
                         "A prompt cannot be forked into {}: it takes no starting prompt. Fork it into another agent.",
-                        agent.label()
+                        crate::agents::launch_plan::default_agent_session_title_name(agent.label())
+                            .unwrap_or(agent.label())
                     )));
                 };
                 PromptLaunchPlan::Launch {

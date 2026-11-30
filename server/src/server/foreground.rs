@@ -62,6 +62,9 @@ pub async fn run_gxserver_foreground(
         .build_identity
         .unwrap_or_else(|| create_source_build_identity(&version));
     let paths = get_gxserver_paths(options.home_dir);
+    // Before the first private file is restricted (`ensure_gxserver_auth_token`): a file that
+    // can't be made private is logged to this server's gxserver.jsonl (platform/owner_only.rs).
+    crate::platform::owner_only::log_failures_under(&paths);
     // Before anything reads the port: native Windows moves off a port Windows reserved (#639).
     let start_port = crate::config::resolve_local_api_port_for_start();
 
@@ -114,6 +117,9 @@ pub async fn run_gxserver_foreground(
     // A project folder move a crash interrupted is finished or forgotten before anything is served.
     crate::project_folder_move::recover_on_startup(&paths, &identity.server_id);
     let auth = ensure_gxserver_auth_token(&paths)?;
+    // Windows: private files an older gxserver wrote with the folder's inherited access become
+    // this account's only (platform/owner_only.rs).
+    crate::platform::owner_only::restrict_existing_private_files(&paths);
     let logger = Arc::new(GxserverLogger::new(paths.clone()));
     crate::crash_report::report_previous_crash(&paths, &logger, &version);
     crate::crash_report::install(&paths);
@@ -521,13 +527,8 @@ pub async fn run_gxserver_foreground(
         "serverId": metadata.server_id.clone(),
         "type": "serverStarted",
     }));
-    // Before the first request: a link saved under a ticket command's id parses from the start,
-    // and the first snapshot's cards find their project's command and its tickets' last titles.
-    startup_gate.step("loading ticket sources");
-    crate::work_mode::load_work_source_store_at_startup(&paths, &logger);
     // The config folder's project in the home project's workspace before placement is read.
     crate::workspaces::config_project_follows_home_at_startup(&paths, &metadata.server_id);
-    crate::work_mode::replace_project_workspaces_at_startup(&paths, &metadata.server_id);
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
     startup_gate.step("starting its background runtimes");
@@ -553,6 +554,18 @@ pub async fn run_gxserver_foreground(
     crate::accounts::usage_warning::start(state.clone());
     crate::accounts::claude_swap_switch::start(state.clone());
     crate::accounts::usage_only::retire_usage_accounts(&state);
+    // The sealed copies of the plain-text tokens (crate::sealed_copy), remade on their own thread:
+    // the vault key may wait on the Keychain, which must never hold up the start.
+    {
+        let paths = paths.clone();
+        let logger = logger.clone();
+        let _ = std::thread::Builder::new()
+            .name("gx-sealed-copies".to_string())
+            .spawn(move || {
+                crate::accounts::usage_only::sync_sealed_usage_accounts_at_startup(&paths, &logger);
+                crate::work_mode::sync_sealed_work_credentials_at_startup(&paths, &logger);
+            });
+    }
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
     session_native_release_sweep::start_session_native_release_sweep(state.clone());
     crate::chief::start_chief_sweep(state.clone());

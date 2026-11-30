@@ -313,6 +313,7 @@ pub(super) fn classify_watchdog_record(
         | SessionChatTranscriptAgent::Cursor
         | SessionChatTranscriptAgent::Empryo
         | SessionChatTranscriptAgent::Hermes
+        | SessionChatTranscriptAgent::Muse
         | SessionChatTranscriptAgent::OpenCode
         | SessionChatTranscriptAgent::Pi
         | SessionChatTranscriptAgent::Zcode
@@ -492,6 +493,7 @@ fn user_submission_record(text: String) -> Option<WatchdogRecord> {
         queued: false,
         api_error: None,
         custom_message: None,
+        compaction: None,
     };
     (!is_noise_message(&probe)).then_some(WatchdogRecord::UserSubmission(text))
 }

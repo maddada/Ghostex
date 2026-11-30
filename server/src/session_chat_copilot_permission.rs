@@ -40,7 +40,7 @@ const SELECT_HINT: &str = "enter to select";
 const SCAN_LINES: usize = 80;
 /// The hint is the panel's last row; only its bottom border and the composer below may follow.
 const TAIL_LINES: usize = 8;
-const DETAIL_MAX_CHARS: usize = 400;
+const DETAIL_MAX_CHARS: usize = 1_600;
 const REQUEST_MAX_LINES: usize = 12;
 const KEY_ENTER: &str = "\r";
 
@@ -71,6 +71,17 @@ fn is_top_border(line: &str) -> bool {
 
 /// The live approval panel, or `None` when the screen shows none.
 pub fn detect_copilot_permission_picker(text: &str) -> Option<SessionChatTerminalPicker> {
+    detect_copilot_permission_picker_with_command(text).map(|(picker, _)| picker)
+}
+
+/// [`detect_copilot_permission_picker`] and what it asks about, line by line (the command, or a
+/// file's name and diff), for the card's `approvalCommand`.
+pub fn detect_copilot_permission_picker_with_command(
+    text: &str,
+) -> Option<(
+    SessionChatTerminalPicker,
+    Option<crate::session_chat_approval_cut::ApprovalCommandText>,
+)> {
     let mut window: Vec<String> = text
         .lines()
         .rev()
@@ -130,34 +141,37 @@ pub fn detect_copilot_permission_picker(text: &str) -> Option<SessionChatTermina
     let request_start = (top + 1..first_row - 1)
         .find(|&index| is_rule(&window[index]))
         .map_or(first_row - 1, |index| index + 1);
-    let request = window[request_start..first_row - 1]
+    let lines: Vec<String> = window[request_start..first_row - 1]
         .iter()
         .map(|line| inner(line))
         .filter(|line| !line.is_empty() && !line.chars().all(|ch| "╭╮╰╯─".contains(ch)))
-        .take(REQUEST_MAX_LINES)
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut detail = [title.unwrap_or_default(), request, heading]
+        .map(str::to_string)
+        .collect();
+    // A request longer than the card carries keeps its first and its last lines
+    // (session_chat_approval_cut.rs): the end of a command is part of what is asked.
+    let command = crate::session_chat_approval_cut::approval_command_from_lines(
+        &[],
+        &lines,
+        REQUEST_MAX_LINES,
+        DETAIL_MAX_CHARS,
+    );
+    let request = lines.join(" ");
+    let detail = [title.unwrap_or_default(), request, heading]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-    if detail.chars().count() > DETAIL_MAX_CHARS {
-        detail = format!(
-            "{}…",
-            detail
-                .chars()
-                .take(DETAIL_MAX_CHARS)
-                .collect::<String>()
-                .trim_end()
-        );
-    }
-    Some(SessionChatTerminalPicker {
-        kind: SessionChatTerminalPickerKind::CopilotPermission,
-        detail: Some(detail),
-        rows,
-        selected_index,
-    })
+    let detail =
+        crate::session_chat_approval_cut::head_and_tail_chars(&detail, DETAIL_MAX_CHARS, " ");
+    Some((
+        SessionChatTerminalPicker {
+            kind: SessionChatTerminalPickerKind::CopilotPermission,
+            detail: Some(detail),
+            rows,
+            selected_index,
+        },
+        command,
+    ))
 }
 
 /// The keys that answer row `target` of a Copilot approval panel (see the comment at the top).

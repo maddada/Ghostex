@@ -216,6 +216,7 @@ impl GhostexGpuiApp {
                 self.gx_store_mark_notification_item_seen(&machine, id, kind);
             }
             self.notification_feed_state.mark_all_seen_optimistically();
+            self.apply_app_icon_badge();
             self.mark_all_notifications_seen(cx);
         }
         cx.notify();
@@ -414,6 +415,9 @@ impl GhostexGpuiApp {
             self.titlebar_popup_menu = None;
             self.titlebar_popup_window = None;
             self.titlebar_dropdown_previous_focus_handle = None;
+            if kind == GpuiTitlebarPopupKind::Notifications {
+                self.apply_app_icon_badge();
+            }
             cx.notify();
         }
     }
