@@ -104,7 +104,7 @@ const AUTOPILOT_ON_ONLY_YOU: &str = "While \"Use a limit reset when an account h
 
 /// CDXC:Security 2026-11-21 DECISION:
 /// Fable's security review (findings 4 and 5, proven live): `env -u GHOSTEX_SESSION_TOKEN ghostex autopilot limit-resets on` inside a session reached gxserver through the token file and was taken as the user, and with the switch already on an agent's own token could turn Autopilot on, which arms the spending again. The user is the desktop app's owner session, a paired phone, or the token file from a terminal that names no Ghostex session (the CLI sends the session it runs in, `token_file_names_session`); and while the switch is on, turning Autopilot on is the user's too. What stays open is the same-user limit Ghostex can't close: an agent that sends the token file without the session header, or edits autopilot.json.
-pub(super) fn is_user(caller: &crate::security::Principal, token_file_names_session: bool) -> bool {
+pub(crate) fn is_user(caller: &crate::security::Principal, token_file_names_session: bool) -> bool {
     caller.is_owner_device()
         && !(matches!(caller, crate::security::Principal::LocalAgent) && token_file_names_session)
 }

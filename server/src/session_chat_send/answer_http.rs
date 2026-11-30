@@ -9,6 +9,9 @@ explicit answer action, so the directory scan cost is paid once per answer.
 */
 pub(crate) const SESSION_CHAT_PROMPT_SCAN_LIMIT: usize = 60;
 
+/// A Native chat's host that doesn't say what it waits on, answered by anyone but the user.
+const HOST_SILENT_USER_ONLY: &str = "Only the user can answer this card now: the chat didn't say what it is waiting on, so the answer can't be checked. Tell the user it is there; never answer it for them.";
+
 pub(crate) fn transcript_pending_question_prompt(
     session: &Value,
 ) -> Option<crate::session_chat::SessionChatInteractivePrompt> {
@@ -997,39 +1000,66 @@ async fn answer_session_chat_prompt(
                 {
                     return domain_error_response(endpoint_path, request_id, error);
                 }
-                let tool_use_id = params.get("toolUseId").and_then(Value::as_str);
-                // CDXC:Autopilot 2026-11-30 WHY: the host answers whichever open request the id names, but every check (the flagged-removal gate, Autopilot's rules, the supervisor's check) judges the request the host waits on first. So an answer that names a request is taken only for that front request, from every caller; one for a request behind it waits until its own card shows. The host is asked, not the row's copy, which the chat can clear (acp/waiting_request.rs).
-                if let Some(named) = tool_use_id
+                let named = params
+                    .get("toolUseId")
+                    .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|id| !id.is_empty())
-                    .map(str::to_string)
-                {
-                    let (project_id, session_id) =
-                        (target.project_id.clone(), target.session_id.clone());
-                    let front = tokio::task::spawn_blocking(move || {
-                        crate::acp::waiting_request::host_front_request(&project_id, &session_id)
-                    })
-                    .await
-                    .unwrap_or(crate::acp::waiting_request::HostRequest::NoAnswer);
-                    let refused = match front {
-                        crate::acp::waiting_request::HostRequest::Waiting(prompt) => {
-                            prompt.tool_use_id().is_some_and(|front| front != named)
+                    .map(str::to_string);
+                // CDXC:Autopilot 2026-11-30 WHY: the host answers whichever open request the id names, or with no id the first approval it holds, even one behind a question, but every check (the flagged-removal gate, Autopilot's rules, the supervisor's check) judges the request the host waits on first. So an approval answer is taken only for that front request, from every caller: the front's own id goes to the host whether or not the caller named one, an id for another request is refused, and so is any answer while a question or nothing is in front. When the host doesn't say what it waits on, only the user's answer is tried. The host is asked, not the row's copy, which the chat can clear (acp/waiting_request.rs).
+                let (project_id, session_id) =
+                    (target.project_id.clone(), target.session_id.clone());
+                let front = tokio::task::spawn_blocking(move || {
+                    crate::acp::waiting_request::host_front_request(&project_id, &session_id)
+                })
+                .await
+                .unwrap_or(crate::acp::waiting_request::HostRequest::NoAnswer);
+                let tool_use_id = match front {
+                    crate::acp::waiting_request::HostRequest::Waiting(
+                        crate::session_chat::SessionChatInteractivePrompt::Approval {
+                            tool_use_id: front,
+                            ..
+                        },
+                    ) => match (front, named) {
+                        (Some(front), Some(named)) if front != named => {
+                            return domain_error_response(
+                                endpoint_path,
+                                request_id,
+                                prompt_changed(),
+                            );
                         }
-                        // A silent host: the user's answer is tried as before; an agent's approval
-                        // was refused at the gate (server/flagged_card_gate.rs).
-                        crate::acp::waiting_request::HostRequest::Nothing
-                        | crate::acp::waiting_request::HostRequest::NoAnswer => false,
-                    };
-                    if refused {
+                        (Some(front), _) => Some(front),
+                        (None, named) => named,
+                    },
+                    crate::acp::waiting_request::HostRequest::Waiting(_)
+                    | crate::acp::waiting_request::HostRequest::Nothing => {
                         return domain_error_response(endpoint_path, request_id, prompt_changed());
                     }
-                }
+                    crate::acp::waiting_request::HostRequest::NoAnswer => {
+                        if !caller.is_some_and(|caller| {
+                            crate::server::caller_is_user(
+                                caller,
+                                crate::audit::token_file_names_session(),
+                            )
+                        }) {
+                            return domain_error_response(
+                                endpoint_path,
+                                request_id,
+                                DomainStateError {
+                                    code: "forbidden",
+                                    message: HOST_SILENT_USER_ONLY.to_string(),
+                                },
+                            );
+                        }
+                        named
+                    }
+                };
                 return match crate::acp::channel::answer_permission(
                     &target.project_id,
                     &target.session_id,
                     decision,
                     option_id,
-                    tool_use_id,
+                    tool_use_id.as_deref(),
                 )
                 .await
                 {
