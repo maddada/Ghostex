@@ -8,7 +8,8 @@
 #[derive(Debug, PartialEq)]
 struct Word {
     text: String,
-    /// The shell may change it before the command sees it: `$…`, `{…}`, `*`, `?`, `[…]`.
+    /// The shell may turn it into an option or into more words before the command sees it: an
+    /// unquoted `$…`, or a `$…`, `{…}`, `*`, `?`, `[…]` at its start or in a word starting with `-`.
     expands: bool,
 }
 
@@ -30,7 +31,7 @@ const FIND_ACTIONS: [&str; 9] = [
 /// A shell command is a safe step only when each command in it is: every part a `&&`, `||`, `;`,
 /// `|`, `&` or a new line joins begins with the words of an allow-list entry, and nothing in it
 /// runs another command or reads or writes a file by redirection (`$(…)`, backticks, `<(…)`, `>`,
-/// `<`, a `find` action, `rg --pre`, `git … --output`), apart from sending output to the other
+/// `<`, a `find` action, `rg --pre` or `--hostname-bin`, `git … --output`), apart from sending output to the other
 /// stream or to nowhere (`2>&1`, `>/dev/null`) and the commit message Claude Code writes as
 /// `git commit -m "$(cat <<'EOF' … EOF)"`. Empty parts (a trailing `;`, a blank or comment line)
 /// run nothing.
@@ -73,12 +74,14 @@ fn part_safe(part: &[Piece], safe_commands: &[&str]) -> bool {
     let expands = words.iter().any(|word| word.expands);
     match texts[0] {
         "find" => !expands,
-        // rg runs the `--pre` program on each file it searches.
+        // rg runs the `--pre` program on each file it searches, and the `--hostname-bin` one for
+        // its links.
         "rg" => {
             !expands
-                && !texts
-                    .iter()
-                    .any(|text| *text == "--pre" || text.starts_with("--pre="))
+                && !texts.iter().any(|text| {
+                    let name = text.split('=').next().unwrap_or_default();
+                    matches!(name, "--pre" | "--hostname-bin")
+                })
         }
         // git writes its output to the `--output` file; git also takes the option shortened.
         "git" => {
@@ -140,6 +143,17 @@ impl Reading {
         self.started = true;
     }
 
+    /// An expansion `c` in the word. The word counts as one the shell changes when what it turns
+    /// into could start with `-` (nothing written before it, or the word starts with `-`) or,
+    /// `anywhere`, wherever it is.
+    fn push_expansion(&mut self, c: char, anywhere: bool) {
+        if anywhere || self.text.is_empty() || self.text.starts_with('-') {
+            self.expands = true;
+        }
+        self.text.push(c);
+        self.started = true;
+    }
+
     fn end_word(&mut self) {
         if self.started {
             self.pieces.push(Piece::Word(Word {
@@ -194,10 +208,12 @@ fn pieces(command: &str) -> Option<Vec<Piece>> {
                         '"' => break,
                         '`' => return None,
                         '$' if chars.get(i + 1) == Some(&'(') => return None,
-                        '$' => {
-                            read.text.push('$');
-                            read.expands = true;
+                        // zsh runs what `${(e)…}` holds.
+                        '$' if chars.get(i + 1) == Some(&'{') && chars.get(i + 2) == Some(&'(') => {
+                            return None
                         }
+                        // Quoted, it stays one word: it can only turn into an option first.
+                        '$' => read.push_expansion('$', false),
                         '\\' if matches!(chars.get(i + 1), Some('"' | '\\' | '$' | '`' | '\n')) => {
                             if chars[i + 1] != '\n' {
                                 read.text.push(chars[i + 1]);
@@ -242,10 +258,10 @@ fn pieces(command: &str) -> Option<Vec<Piece>> {
             '`' | '(' | ')' | '\r' => return None,
             // `$(…)` runs a command; `$'…'` and `$"…"` are quotes with rules of their own.
             '$' if matches!(chars.get(i + 1), Some('(' | '\'' | '"')) => return None,
-            '$' | '{' | '*' | '?' | '[' => {
-                read.push(c);
-                read.expands = true;
-            }
+            // Unquoted, `$x` can also split into more words; `{…}` and a pattern only make words
+            // that start the way this one does.
+            '$' => read.push_expansion(c, true),
+            '{' | '*' | '?' | '[' => read.push_expansion(c, false),
             ';' | '\n' => read.next_command(),
             '|' | '&' if c == '|' || chars.get(i + 1) != Some(&'>') => {
                 read.next_command();

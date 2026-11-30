@@ -110,6 +110,9 @@ pub enum ChatRpcMethod {
     ReadSessionDetails,
     /// Where the session runs, for the where pill (`extras/where_pill.rs`).
     ReadSessionWhere,
+    /// The branches of a started chat's folder and its switch, for the branch chip's picker
+    /// (`extras/branch_picker.rs`).
+    SessionBranch,
     /// Ends one of the session's background commands (the Session details panel's stop button).
     StopSessionBackgroundTask,
     /// The Mode menu's "Restart in Bypass when idle" switch (server/src/session_chat_mode_restart.rs).
@@ -190,6 +193,7 @@ impl ChatRpcMethod {
             Self::ReadSessionChatSent => "readSessionChatSent",
             Self::ReadSessionDetails => "readSessionDetails",
             Self::ReadSessionWhere => "readSessionWhere",
+            Self::SessionBranch => "sessionBranch",
             Self::StopSessionBackgroundTask => "stopSessionBackgroundTask",
             Self::RestartSessionInMode => "restartSessionInMode",
             Self::SetSessionClaudeChrome => "setSessionClaudeChrome",
@@ -261,6 +265,7 @@ impl ChatRpcMethod {
             "readSessionChatSent" => Self::ReadSessionChatSent,
             "readSessionDetails" => Self::ReadSessionDetails,
             "readSessionWhere" => Self::ReadSessionWhere,
+            "sessionBranch" => Self::SessionBranch,
             "stopSessionBackgroundTask" => Self::StopSessionBackgroundTask,
             "restartSessionInMode" => Self::RestartSessionInMode,
             "setSessionClaudeChrome" => Self::SetSessionClaudeChrome,

@@ -450,12 +450,15 @@ view from the strip.
   the runtime starts quietly a few seconds after Ghostex opens, so pages open
   fast. When an app update brings a new version of the runtime, an installed
   runtime updates by itself in the background after Ghostex opens (web views
-  show Updating web runtime until it is done). Settings > Integrations >
-  Embedded browser (Chromium runtime (CEF))
+  show Updating web runtime until it is done). Settings > Browser > Web
+  runtime (Chromium runtime (CEF))
   installs, reinstalls or uninstalls it; the Install button on the first view
   that needs it does the same. Uninstall while the runtime is running removes
   it the next time Ghostex starts (Keep installed undoes that until then); on
-  Windows a Reinstall while it runs is done at the next start too.
+  Windows a Reinstall while it runs is done at the next start too. If the
+  runtime does not start, the view says why: Retry downloads a clean copy and
+  starts it, Details shows the exact reason, and a notice without Retry
+  (Browser features unavailable) says what to do and needs Ghostex restarted.
   Annotate the current page
   with Agentation (the pen) in the Browser toolbar; GitHub pages disallow that tool.
   Each element, text or area you pick is captured as a picture along with
@@ -2567,11 +2570,23 @@ by the project and the computer's icon and name (every computer goes by its own
 name, the one you're on too, or Cloud Box): the Cloud Box, the worktree, the
 branch with its lines changed, uncommitted files, commits ahead and behind, the
 pull request, the folder, the agent and its account, and the terminal backend
-(zmx, tmux or zellij). Click it for the same details, where clicking a value
-copies it and the Folder row has Copy path and Open folder. When the strip is
-crowded, the other pills drop their labels first, then this pill shortens its
-texts and then drops the project. A new chat shows its worktree tray instead, and the phone does not show
-this pill yet.
+(zmx, tmux or zellij). Click the project half for the same details, where
+clicking a value copies it and the Folder row has Copy path and Open folder.
+Click the branch half (it ends in a small arrow) to switch the chat's folder to
+another branch: it opens the list a new chat's bar opens, with Recent, Local and
+Remote branches, a search, and "Create <name> from <current branch>" for a name
+no branch has. The folder stays put while this chat's agent or another chat is
+working in it (also a chat of another project whose folder is inside the same
+checkout), and when it has uncommitted changes Ghostex asks first (Switch
+and take them, or Cancel); a card above the chat box says which, and shows
+git's own reason when git refuses. The branch on the pill follows the folder
+within a second or two, also after a `git switch` in a terminal. A folder that
+is on no branch (a detached HEAD) reads "No branch" there, and the list brings
+it back onto one. When the strip
+is crowded, the other pills drop their labels first, then this pill shortens its
+texts and then drops the project. A new chat shows its worktree tray instead.
+The phone has the same pill: tap the branch half for the list, and the project
+half (or hold either half) for the details.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
@@ -2701,7 +2716,33 @@ connected. Ghostex never switches Antigravity accounts on its own: at a limit th
 chat waits for the reset, or you switch model. To see Antigravity's limits, add
 Antigravity in Settings > Accounts (below). When Antigravity isn't
 signed in, its chat shows Finish signing in: sign in through Terminal view, then
-send your message. Commands:
+send your message. When Google stops a turn until you confirm your account, a
+Native Antigravity chat shows **Verify your Google account**: press **Verify
+account** to open Google's page in your browser, finish there, then come back
+and press **I've verified, continue**, which sends "Continue" for you. Nothing
+is sent until you press it.
+**Private profile** (Settings > Agents > Antigravity, shown while Session mode
+is Native, off by default, Linux computers only for now) starts new Native
+Antigravity chats in a profile of their own, with its own chats and settings and
+only your skills and AGENTS.md (the same files as your own Antigravity's, so a
+skill saved in a profile chat is saved for both). The profile uses this
+computer's Antigravity sign-in, the same Google account as your own Antigravity:
+Antigravity keeps one sign-in per computer. Google and Antigravity variables
+from your environment (such as GEMINI_API_KEY) and your own Antigravity agents,
+plugins, hooks and MCP servers are left out. Turn the switch on; the
+**Profile account** row under it says whether Antigravity is signed in on this
+computer, not which account. If it is not, press **Sign in** there and finish in
+the browser, which signs in your own Antigravity too. To sign out or switch
+account, use Antigravity itself or the Antigravity entry in Settings > Accounts.
+It is a starting point for new Native chats, not a lock: Terminal-based
+Antigravity chats and chats started before you turned it on keep using your own
+Antigravity, and a chat keeps the profile it was started in. Commands the agent
+runs see your config folders through links, and a new config folder they create
+stays in the profile. A profile chat cannot switch to Terminal view. The profile
+needs this computer's keyring, so it is refused over SSH, in a container or WSL,
+or when no keyring is running. The switch is only in the desktop app's Settings:
+you turn it on yourself, and agents, the `ghostex` CLI and the phone cannot
+change it. Setting: `antigravityPrivateProfile`. Commands:
 `ghostex send-session-chat-message`,
 `ghostex answer-session-chat-prompt`,
 `ghostex select-session-chat-model <session> --mode default|accept-edits|auto|plan --defer`.
@@ -3246,10 +3287,15 @@ itself.
 Claude children stay in the Subagents list while the terminal lists them, including
 between monitor events. Idle children are labelled Idle and their clocks pause;
 click a child's name or task to open its transcript.
-The Subagents pill shows for Antigravity, Claude, Codex, OpenCode, Grok, Hermes and
+The Subagents pill shows for Claude, Codex, OpenCode, Grok, Hermes and
 OMP, and for Cursor in Native mode; the sub-agent's name on the tool row that started
-it opens the same transcript. An Antigravity child stays in the list until your next
-message once it is done. Pi has no Subagents pill.
+it opens the same transcript. Pi has no Subagents pill.
+Antigravity's helpers (a sub-agent it starts, or a named swarm of several) show
+as a card in the chat instead, where Antigravity started them: the swarm's name
+or the helper's role, how many helpers are running and done, and one row per
+helper with what it was asked to do and how long it has run. The card stays
+after the turn ends. Click a row to open that helper's transcript; helpers can't
+take messages, so write in the main chat.
 For Codex and Claude, the Subagents list and popup title show the child's latest
 model and effort in compact form, such as Opus 5 High or Astra xHigh. Codex rows
 show the child's name/path beside the model and effort, after a ‣ separator.
@@ -5632,7 +5678,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   crosses no hard limit). Each card waits a minute for you first, so at your
   desk you answer it yourself. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
-  off the screen, always wait for you. A read-only thread (a coordinator's helper
+  off the screen, always wait for you. In a chat that is not Native, Autopilot
+  approves a card only while the agent's terminal shows a permission prompt for
+  that same request; otherwise it waits for you. A read-only thread (a coordinator's helper
   started with `--read-only`) never waits on Autopilot and stays read-only:
   what only reads (opening a file, searching, fetching a page) is approved, a
   request to stop planning ("Ready to code?") gets **No, keep planning** with a
@@ -6639,7 +6687,7 @@ Voice Agent leaves the sidebar. Dictate keeps working: Settings > Dictation
 still shows the key its engine needs and Past recordings. Turn it back on and everything returns, with your voice
 settings as you left them.
 
-Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; only you change these six, in Settings > Voice Agent or in the phone's Settings > Voice, never an agent or `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
+Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; these six are changed in Settings > Voice Agent or in the phone's Settings > Voice, which also works for a computer that runs only gxserver, and not with `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
 
 ## Remote machines, web, and mobile
 
@@ -7416,7 +7464,11 @@ agents, a connection from either side is enough.
   Accounts and Remote pages, folders, the glass picture or video, the
   interface scale and zoom, the microphone, automatic folder trust and the
   sync switches. Keyboard shortcuts come along to a computer of the same
-  system. Import settings opens the file and shows how many settings will
+  system. What the voice agent reads out (the six Read-out settings) comes
+  along too, and only your own import changes it: Import settings in the
+  Settings window, or `ghostex settings import` from a terminal outside
+  Ghostex. An import an agent runs in its session leaves those six as they are
+  and says so. Import settings opens the file and shows how many settings will
   change (Show lists which) before anything is saved; Cancel is the default.
   Settings an older Ghostex doesn't have and values it can't use are skipped
   and counted, and a file that isn't a Ghostex settings export is refused.
@@ -8201,7 +8253,8 @@ the folder's branch, and clicking it switches the folder to another branch
 right away: Recent (the branches the folder was on lately), Local and Remote (a
 remote branch with no local copy yet, which becomes a local branch tracking
 it), with a search; typing a name no branch has offers "Create <name> from
-<current branch>". If another session of the project is working right then, the
+<current branch>". If another chat is working in that folder right then (also
+one of another project whose folder is inside the same checkout), the
 folder stays put and the line under the bar offers New worktree from that
 branch instead. If the folder has uncommitted changes it asks first: Switch and
 take them (git carries them along, or says why it can't), New worktree from that
@@ -8209,9 +8262,10 @@ branch, or Cancel. Idle sessions of the project simply find the new branch on
 their next turn. When you open a chat whose folder is now on another branch than
 the one its last turn ended on (something else switched it), a "Branch changed"
 card above the chat box names both, with Switch back to check the old branch out
-again (refused while another session of the project is working or the folder has
+again (refused while a chat is working in that folder or the folder has
 uncommitted changes) and a close button; closed, it stays away until the folder
-moves to yet another branch. With a worktree picked, sending the first message
+moves to yet another branch. It does not show for a switch you made from that
+chat's own branch pill; it does show when an agent switched the folder. With a worktree picked, sending the first message
 creates it (Add Worktree's folder and setup command) and starts the chat there;
 the sidebar shows the chat under its project, with the worktree's branch on its row. The
 branch is named for you from the message: `spx-123-fix-copy-link` when it names
@@ -8946,8 +9000,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   any time with its x. SpaceO is macOS only: on Windows and Linux its rows
   are hidden. Ask agents to use SpaceO; they read `ghostex spaceo guide` to
   drive a Mac app on its hidden display.
-  The Embedded browser section holds the Chromium runtime (CEF); agents control
-  Ghostex's browser panes with `ghostex browser` (`ghostex browser --help`).
+  The Embedded browser section points to Settings > Browser, which holds the
+  Chromium runtime (CEF); agents control Ghostex's browser panes with
+  `ghostex browser` (`ghostex browser --help`).
   Commands: `ghostex spaceo guide`, `spaceo doctor`.
 - OpenCode Browse (websites in your own browser) lets agents use your real,
   signed-in Chrome (or Edge, Brave, Arc, Helium, Vivaldi, Opera, Chromium, or

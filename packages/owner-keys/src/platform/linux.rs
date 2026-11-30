@@ -61,3 +61,15 @@ pub(crate) fn confirm_presence(_reason: &str) -> Result<Presence, KeyError> {
         None => Err(KeyError::Cancelled),
     }
 }
+
+/// CDXC:AgentProviders 2026-11-30 WHY:
+/// Antigravity's private profile needs to know whether a program started from this process can keep a sign-in in the desktop's keyring (server/src/acp/antigravity_profile.rs `keyring_problem`). Opening a Secret Service session is the same first step every keyring client takes, and it asks the user nothing (no unlock, no item read). A service that does not answer within three seconds counts as unreachable: the caller refuses instead of waiting.
+pub(crate) fn secret_service_reachable() -> bool {
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = answer.send(futures::executor::block_on(oo7::dbus::Service::new()).is_ok());
+    });
+    answered
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap_or(false)
+}

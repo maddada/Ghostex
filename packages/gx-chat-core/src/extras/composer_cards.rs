@@ -14,6 +14,8 @@
 //! (gxserver's `branchChange`, server/src/session_branch_change.rs), a card says "Branch changed",
 //! "This chat last ran on X. The project is now on Y.", with Switch back and a close button in its
 //! header; it waits while the agent works. One card shape for both, the notices' tone card.
+//! The branch chip's card (a switch that waits or failed) is a third in the same shape, made in
+//! extras/branch_picker.rs.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/composer_cards.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/ComposerCards.tsx (phone).
 
@@ -120,6 +122,7 @@ fn watch_idle(state: &mut ChatState, now_ms: f64) {
 /// once gxserver's value moves on, so the next branch move shows it again.
 pub fn settle(state: &mut ChatState, now_ms: f64) {
     watch_idle(state, now_ms);
+    crate::extras::branch_picker::settle(state);
     let cards = &mut state.extras.panels.composer_cards;
     let pending = cards.calls.values().any(|card| card == BRANCH_CHANGED_CARD);
     if !pending
@@ -219,13 +222,18 @@ fn branch_changed_card(state: &ChatState) -> Option<Value> {
     }))
 }
 
-/// The document's `composerCards`, the not-responding card first.
+/// The document's `composerCards`, the not-responding card first; the branch chip's card about a
+/// switch that waits or failed (`extras/branch_picker.rs`) comes last, nearest the chip.
 pub fn project(state: &ChatState, context: &ChatContext) -> Value {
     Value::Array(
-        [force_stop_card(state, context), branch_changed_card(state)]
-            .into_iter()
-            .flatten()
-            .collect(),
+        [
+            force_stop_card(state, context),
+            branch_changed_card(state),
+            crate::extras::branch_picker::card(state),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     )
 }
 
@@ -248,6 +256,9 @@ pub fn act(state: &mut ChatState, action: &UserAction, request_id: u64) -> Optio
     let step = action.param("do").and_then(Value::as_str)?.to_string();
     if busy(state, &card) {
         return None;
+    }
+    if card == crate::extras::branch_picker::BRANCH_SWITCH_CARD {
+        return crate::extras::branch_picker::card_action(state, &step, request_id);
     }
     match (card.as_str(), step.as_str()) {
         (FORCE_STOP_CARD, "keepWaiting") => {

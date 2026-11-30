@@ -79,6 +79,29 @@ static PUMP_REENTRANCY_DETECTED: AtomicBool = AtomicBool::new(false);
 /// executable and use the existing $ORIGIN rpath.
 pub(super) struct PlatformCefRuntime;
 
+impl PlatformCefRuntime {
+    /// The file the dynamic loader mapped libcef from.
+    pub(super) fn library_path(&self) -> Option<std::path::PathBuf> {
+        use std::os::unix::ffi::OsStrExt as _;
+        // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name only looks the symbol up, and
+        // dladdr fills `info` with pointers into the loader's own tables, read before returning.
+        unsafe {
+            let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"cef_api_hash".as_ptr());
+            if symbol.is_null() {
+                return None;
+            }
+            let mut info = std::mem::zeroed::<libc::Dl_info>();
+            if libc::dladdr(symbol, &mut info) == 0 || info.dli_fname.is_null() {
+                return None;
+            }
+            let path = std::ffi::CStr::from_ptr(info.dli_fname);
+            Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
+                path.to_bytes(),
+            )))
+        }
+    }
+}
+
 pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
     let runtime_dir = std::env::var_os(crate::cef_component_window::CEF_RUNTIME_DIR_ENV)
         .map(std::path::PathBuf::from)

@@ -300,6 +300,16 @@ pub(super) fn client_options() -> Value {
     )
 }
 
+/// `readOut` of `/api/setVoiceAgentSettings` for a patch keyed by the six settings keys: each
+/// one's field with its value. Other keys are left out. `ghostex settings import` sends the
+/// read-out settings of an export file this way (ghostex_cli/settings_transfer.rs).
+pub(crate) fn request_fields(patch: &Map<String, Value>) -> Map<String, Value> {
+    KINDS
+        .iter()
+        .filter_map(|kind| Some((kind.field.to_string(), patch.get(kind.key)?.clone())))
+        .collect()
+}
+
 /// The settings patch for `readOut` of `/api/setVoiceAgentSettings` (an object of fields, each
 /// optional), or why it is refused.
 pub(super) fn settings_patch(read_out: &Value) -> Result<Map<String, Value>, String> {

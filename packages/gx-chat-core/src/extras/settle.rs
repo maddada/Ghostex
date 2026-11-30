@@ -68,6 +68,10 @@ fn settle_with_ids(
             {
                 effects.extend(more);
             } else if let Some(more) =
+                crate::extras::branch_picker::settle_rpc(state, *request_id, outcome.as_ref())
+            {
+                effects.extend(more);
+            } else if let Some(more) =
                 crate::extras::boosts::settle_rpc(state, *request_id, outcome.as_ref())
             {
                 effects.extend(more);

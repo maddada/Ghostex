@@ -432,9 +432,10 @@ pub struct ChatSideState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_you: Option<Value>,
     /// The branch this chat last ran on when its folder is on another one now (`{ lastBranch,
-    /// currentBranch }`, or `{}` for none, server/src/session_branch_change.rs); the Branch changed
-    /// card above its composer. gxserver writes it on every frame since 2026-11-28. Absent means
-    /// unchanged.
+    /// currentBranch }`, neither for no card, server/src/session_branch_change.rs); the Branch
+    /// changed card above its composer. gxserver writes it on every frame since 2026-11-28. Since
+    /// 2026-11-30 it also carries `folderBranch`, the branch the chat's folder is on now (`null`
+    /// off a branch), which the chat's branch chip shows. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_change: Option<Value>,
     /// This session's own work items while the Work items extension is on (`{ enabled, work?,

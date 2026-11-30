@@ -122,8 +122,10 @@ struct RendererClient {
 /// The message of a renderer command that found no app to send it to. A renderer that does not
 /// answer in time reports the same `dependencyUnavailable` code with another message, and a CLI
 /// verb that tells the user to open Ghostex has to tell the two apart.
+///
+/// CDXC:Copy 2026-11-30 WHY: every caller that has no words of its own passes this message on as it is, and people read it: on the phone under a setting that could not be saved on the computer (Settings › Voice, the session mode rows, the Analytics switch), and in a terminal after a `ghostex` verb that needs the app. So it follows the card wording rules: what happened and what to do, with no internal words. It names no platform (CDXC:PlatformSupport 2026-06-23 at `dependency_unavailable`). Supersedes "No renderer is connected to gxserver for renderer-only commands.".
 pub(crate) const NO_RENDERER_MESSAGE: &str =
-    "No renderer is connected to gxserver for renderer-only commands.";
+    "The Ghostex app isn't open on the computer. Open it there and try again.";
 
 #[derive(Debug)]
 pub struct RendererCommandError {
@@ -326,6 +328,8 @@ impl RendererCommandError {
 
     /// The renderer had the command and went away before it answered, so the command may have been
     /// performed; [`NO_RENDERER_MESSAGE`] is only for a command no renderer received.
+    ///
+    /// CDXC:VoiceMode 2026-11-30 SEE-ALSO: the phone's Settings › Voice tells a save whose outcome is unclear by the first words of this message and of `timeout`'s (`UNCLEAR_SAVE_ANSWERS` in apps/mobile/app/src/voice/voiceAgentSaves.ts), and the phones already installed keep those patterns, so both messages keep their wording.
     fn disconnected(action: &str) -> Self {
         Self {
             code: "dependencyUnavailable",

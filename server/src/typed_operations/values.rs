@@ -655,6 +655,87 @@ pub(crate) fn is_allowed_git_ref(value: &str) -> bool {
         && !value.ends_with('/')
 }
 
+/// Longest branch name a switch takes.
+const MAX_GIT_BRANCH_NAME_BYTES: usize = 200;
+
+/// Whether `name` is a branch name by git's own rules (`git check-ref-format --branch`), so a
+/// branch such as `feat/#123-hash`, `user@thing` or one with accented letters can be switched to.
+/// It is passed to git as one argument, never through a shell, so the rule only has to keep git
+/// from reading it as something else: no leading dash (an option), no `refs/` prefix or `HEAD` (a
+/// ref that is not a branch), and none of the characters and sequences git refuses in a ref.
+///
+/// CDXC:Git 2026-11-30 WHY:
+/// The stricter `is_allowed_git_ref` (ASCII letters, digits and `._/-`) hid such branches from the chat's branch list and refused them when typed (review of PR #934). It stays as it is for every other Git action.
+pub(crate) fn is_git_branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_GIT_BRANCH_NAME_BYTES
+        && name != "@"
+        && name != "HEAD"
+        && !name.starts_with('-')
+        && !name.starts_with('/')
+        && !name.starts_with("refs/")
+        && !name.ends_with('/')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("//")
+        && !name.contains("@{")
+        && !name.chars().any(|ch| {
+            ch.is_control()
+                || ch.is_whitespace()
+                || is_invisible_char(ch)
+                || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
+        && name
+            .split('/')
+            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+/// A character that draws nothing or only steers how its neighbours draw: zero-width spaces and
+/// joiners, direction marks and overrides, the soft hyphen, variation selectors, filler letters
+/// and the tag block.
+///
+/// CDXC:Git 2026-11-30 WHY:
+/// Git takes these in a branch name, so Create with a zero-width space after `main` made a second branch that reads exactly `main` in every list (review of PR #934). A name carrying one is refused, and a branch that already has one is left out of the chat's branch list, where it could not be told from its twin. Accents written as a letter and a combining mark are not in here: they draw.
+fn is_invisible_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
+
+pub(crate) fn normalize_git_branch_name(
+    input: Option<&Value>,
+    field: &str,
+) -> Result<String, TypedOperationError> {
+    let value = normalize_required_text(input, field)?;
+    if !is_git_branch_name(&value) {
+        return Err(TypedOperationError::bad_request(format!(
+            "{field} is not a branch name Git accepts."
+        )));
+    }
+    Ok(value)
+}
+
 pub(crate) fn normalize_git_remote_name(
     input: Option<&Value>,
 ) -> Result<String, TypedOperationError> {

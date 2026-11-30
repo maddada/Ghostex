@@ -89,7 +89,7 @@ pub(crate) fn gate(
         return Some(forbidden(
             endpoint_path,
             request_id,
-            VOICE_READ_OUT_ONLY_YOU,
+            crate::settings_agent_writable::READ_OUT_NOT_CHANGED,
         ));
     }
     // Guests and extensions keep their own endpoint allow-lists, checked at the auth gate; agents
@@ -829,13 +829,11 @@ fn tracker_sign_in_refused(caller: &Principal, endpoint_path: &str) -> bool {
                 && crate::audit::token_file_names_session()))
 }
 
-const VOICE_READ_OUT_ONLY_YOU: &str = "Only you can change what the voice agent reads out: in Settings > Voice Agent, or in Settings > Voice on your phone. Agent sessions and Ghostex terminal panes can't.";
-
 /// Whether this caller may not change the read-out settings through `/api/setVoiceAgentSettings`
 /// (its `readOut`); the route's other settings (voice, speed, call mode, language, turn words) stay
 /// open to every caller that reaches it.
 ///
-/// CDXC:VoiceMode 2026-11-30 SEE-ALSO: the decision that only the user changes the six read-out settings is at `VOICE_READ_OUT_SETTINGS` in packages/settings-catalog/src/help/mod.rs, which keeps them from `ghostex settings set` and `updateSettingsPatch`. This route is how the phone's Settings › Voice saves them (voice_agent/settings_http.rs), so it applies the same rule: your own devices (the desktop app, the web build, a paired phone, your own terminal outside Ghostex) may, and an agent's session token, the token file used from inside a session, another computer's agents, extensions and guests may not.
+/// CDXC:VoiceMode 2026-11-30 SEE-ALSO: the decision that only the user changes the six read-out settings is at `VOICE_READ_OUT_SETTINGS` in packages/settings-catalog/src/help/mod.rs, which keeps them from `ghostex settings set` and `updateSettingsPatch`. This route is how the phone's Settings › Voice saves them (voice_agent/settings_http.rs), so it applies the same rule: your own devices (the desktop app, the web build, a paired phone, your own terminal outside Ghostex) may, and an agent's session token, a call with the token file that names the session it comes from (the `ghostex` CLI inside one does), another computer's agents, extensions and guests may not.
 fn voice_read_out_refused(caller: &Principal, endpoint_path: &str, body: &Value) -> bool {
     endpoint_path == "/api/setVoiceAgentSettings"
         && read_domain_rpc_params(body).is_ok_and(|params| params.contains_key("readOut"))
