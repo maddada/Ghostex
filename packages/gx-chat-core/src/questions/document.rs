@@ -106,7 +106,8 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
             // A tool's name comes from the agent, so its hidden characters are written out.
             Some(InteractivePrompt::Approval { tool, .. }) => {
                 crate::questions::approval_text::plain_visible(&notice_tone::approval_title(
-                    state.session.agent.as_deref(),
+                    crate::extras::welcome::chat_agent_name(state, state.session.agent.as_deref())
+                        .as_deref(),
                     tool,
                 ))
             }

@@ -17,7 +17,7 @@ use crate::menus::picker::agents::picker_agent;
 use crate::menus::picker::model_picker::ModelPickerProvider;
 
 /// The tab order, and the only providers a model menu can show.
-pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 14] = [
+pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 15] = [
     ModelPickerProvider::Claude,
     ModelPickerProvider::Codex,
     ModelPickerProvider::Cursor,
@@ -31,6 +31,7 @@ pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 14] = [
     ModelPickerProvider::Dsh,
     ModelPickerProvider::Kiro,
     ModelPickerProvider::Fx,
+    ModelPickerProvider::Acp,
     ModelPickerProvider::Muse,
 ];
 pub const MODEL_MENU_FAVORITES_TAB: &str = "favorites";
@@ -198,7 +199,8 @@ pub struct ModelMenuCatalog {
     pub model_icon: String,
     /// `catalog.model.choices ?? []`, in catalog order.
     pub choices: Vec<ModelChoice>,
-    /// The tab's name when it is not the agent's own: a Hermes profile's bot, such as Harry.
+    /// The tab's name when it is not the agent's own: a Hermes profile's bot, such as Harry, or an
+    /// Any ACP agent's own name.
     pub agent_name: Option<String>,
 }
 

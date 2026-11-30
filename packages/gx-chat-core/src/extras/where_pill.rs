@@ -480,7 +480,8 @@ pub fn document(state: &ChatState) -> Value {
         }
         rows.push(line);
     }
-    let agent = crate::extras::welcome::welcome_agent_name(
+    let agent = crate::extras::welcome::chat_agent_name(
+        state,
         text(data, "/agent")
             .or_else(|| state.session.agent.clone())
             .as_deref(),

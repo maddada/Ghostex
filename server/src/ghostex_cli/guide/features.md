@@ -4653,7 +4653,7 @@ own.
 Any other agent that speaks ACP runs as a Native agent: in Settings > Agents > Add custom
 agent, set Works like to Any ACP agent, give it a name and the command that starts it in
 ACP mode (for example `my-agent acp`), and press Check to see that it answers. It shows
-the robot as its logo. From a terminal, `ghostex acp-agents add --name "My Agent"
+the robot as its logo, and its chat's model button lists the models the agent offers. From a terminal, `ghostex acp-agents add --name "My Agent"
 --command "my-agent acp"` saves one as `acp-my-agent`,
 `ghostex create-agent acp-my-agent --project-id <id>` starts a chat with it,
 `ghostex acp-agents list` shows the saved ones and `ghostex acp-agents remove my-agent`

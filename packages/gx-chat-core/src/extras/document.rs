@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use crate::document::{Document, NewSessionWelcome};
 use crate::extras::welcome::{
-    empty_state_copy, loading_notice, new_session_welcome_title, shows_new_session_welcome,
-    welcome_agent_icon, welcome_agent_name,
+    chat_agent_name, empty_state_copy, loading_notice, new_session_welcome_title,
+    shows_new_session_welcome, welcome_agent_icon,
 };
 use crate::extras::{
     chat_pills, coordinator_threads, panels, relayed_approvals, save_markdown, search,
@@ -198,7 +198,7 @@ pub fn document_with_board(
         && (shows_new_session_welcome(view_kind)
             || (view_kind == "loading" && state.session.available_agents.is_some()));
     into.new_session_welcome = show_welcome.then(|| {
-        let agent_name = welcome_agent_name(state.session.agent.as_deref());
+        let agent_name = chat_agent_name(state, state.session.agent.as_deref());
         NewSessionWelcome {
             // CDXC:Coordinators 2026-09-30 WHY: a new coordinator's first screen says what it is for; the generic "What should we build with Claude?" hides that this agent hands the work to threads.
             title: if coordinator_threads::is_chief(state.session.coordinator_threads.as_deref()) {

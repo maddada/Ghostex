@@ -180,6 +180,18 @@ pub(crate) fn family_for_custom_agent(agent_id: &str) -> Option<String> {
     is_local_family(&family).then_some(family)
 }
 
+/// The saved name of the Any ACP agent `family` (`acp-<id>`: one added with `ghostex acp-agents
+/// add`, or a Settings agent with icon `acp` as its host runs it), as its chat shows it. A
+/// `custom-<id>` is not taken: only the session says whether that agent is an Any ACP agent.
+pub(crate) fn saved_name_for_agent(family: &str) -> Option<String> {
+    let family = family.trim();
+    if !is_local_family(family) {
+        return None;
+    }
+    let name = plain_name(&find(family)?.name);
+    (!name.is_empty()).then_some(name)
+}
+
 /// Saves the command of a Settings "Any ACP agent" under its family before it starts, so the host
 /// finds it by id like a command saved with `ghostex acp-agents add`. Unchanged entries are left
 /// as they are.

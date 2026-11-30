@@ -2,7 +2,6 @@
 //! approval card. Each renderer maps the tone name to its hue and glyph through
 //! `packages/gx-chat-core/visual/notice-tone.json`.
 
-use crate::extras::welcome::welcome_agent_name;
 use crate::questions::model::TerminalNotice;
 
 /// CDXC:SessionChat 2026-10-11 DECISION:
@@ -78,9 +77,12 @@ pub fn is_error_terminal_notice(notice: &serde_json::Value) -> bool {
     !notice["dialog"].is_object()
 }
 
-/// What an approval card's title says the agent wants, by the kind of tool waiting.
-pub fn approval_title(agent_label: Option<&str>, tool: &str) -> String {
-    let agent = welcome_agent_name(agent_label).unwrap_or_else(|| "The agent".to_string());
+/// What an approval card's title says the agent wants, by the kind of tool waiting. `agent_name`
+/// is the name the chat shows for the agent (`extras::welcome::chat_agent_name`).
+pub fn approval_title(agent_name: Option<&str>, tool: &str) -> String {
+    let agent = agent_name
+        .filter(|name| !name.is_empty())
+        .unwrap_or("The agent");
     let wants = match crate::transcript::tool_rows::tool_glyph(tool) {
         "edit" => "wants to edit a file",
         "terminal" => "wants to run a command",
