@@ -1020,6 +1020,30 @@ pub(crate) fn build_agent_resume_command(
                 quote_shell_double_arg(&reference)
             )
         }),
+        "muse" => {
+            if input.acp_mode {
+                return Some(
+                    crate::acp::spec::build_acp_host_launch_command_with_profile(
+                        "muse",
+                        Some(&agent_command),
+                        exact_reference.as_deref(),
+                        input.acp_approval_level,
+                        &[],
+                        input.acp_model.as_deref(),
+                        input.acp_effort.as_deref(),
+                        false,
+                        input.acp_read_only,
+                        &input.acp_profile,
+                    ),
+                );
+            }
+            exact_reference.map(|reference| {
+                format!(
+                    "{agent_command} resume {}",
+                    quote_shell_double_arg(&reference)
+                )
+            })
+        }
         // CDXC:AgentProviders 2026-10-06 DECISION: "Resume. `empryo --session <id>`. The process-identity scan reads `--session` from argv." SEE-ALSO: extract_agent_process_session_id in server/src/zmx/process_identity.rs.
         // A session with no written folder: see `get_empryo_session_reference`.
         "omp" | "empryo" => {
@@ -1304,6 +1328,12 @@ pub(crate) fn build_agent_resume_copy_command(input: &AgentResumeInput) -> Optio
         }
         "grok" => exact_reference
             .map(|reference| format!("{agent_command} -r {}", quote_shell_double_arg(&reference))),
+        "muse" => exact_reference.map(|reference| {
+            format!(
+                "{agent_command} resume {}",
+                quote_shell_double_arg(&reference)
+            )
+        }),
         "freebuff" => exact_reference.map(|reference| {
             format!(
                 "{agent_command} --continue {}",
@@ -1444,8 +1474,8 @@ pub(crate) fn restorable_agent_id(value: Option<&str>) -> Option<&str> {
     match value {
         "amp" | "antigravity" | "claude" | "codebuddy" | "codex" | "command-code" | "copilot"
         | "cursor" | "devin" | "droid" | "dsh" | "empryo" | "freebuff" | "grok"
-        | "hermes-agent" | "kimi" | "kiro" | "omp" | "openclaude" | "opencode" | "pi" | "qoder"
-        | "rovodev" | "zcode" => Some(value),
+        | "hermes-agent" | "kimi" | "kiro" | "muse" | "omp" | "openclaude" | "opencode" | "pi"
+        | "qoder" | "rovodev" | "zcode" => Some(value),
         _ => None,
     }
 }
@@ -1464,6 +1494,10 @@ pub(crate) fn get_exact_agent_session_reference(
             .agent_session_id
             .clone()
             .filter(|id| crate::session_chat_dsh::is_safe_dsh_session_id(id)),
+        "muse" => input
+            .agent_session_id
+            .clone()
+            .filter(|id| crate::acp::driver_muse::mirror::is_safe_session_id(id)),
         _ => input.agent_session_id.clone(),
     }
 }

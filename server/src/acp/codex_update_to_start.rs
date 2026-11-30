@@ -41,16 +41,24 @@ async fn answer_press(
     state: &AppState,
     params: &Map<String, Value>,
 ) -> Result<(), DomainStateError> {
-    let invalid = |message: &str| DomainStateError {
-        code: "invalidState",
-        message: message.to_string(),
+    // A refused press is the caller's mistake, not the server's (HTTP 400).
+    let refused = || DomainStateError {
+        code: "badRequest",
+        message: "This chat is no longer waiting for a Codex update.".to_string(),
     };
     let target =
         crate::session_chat_send::resolve_session_chat_send_target(state, params, "restartAgent")?;
     let (project_id, session_id) = (target.project_id.clone(), target.session_id.clone());
+    // Only a Native Codex chat shows this card; a failed start another session reported for itself
+    // is not one.
+    if !super::session_is_non_cli(&target.session)
+        || super::resolve_native_family_for_session(&target.session).as_deref() != Some("codex")
+    {
+        return Err(refused());
+    }
     let waiting = startup_error::get(&project_id, &session_id)
         .filter(startup_error::codex_too_old)
-        .ok_or_else(|| invalid("This chat is no longer waiting for a Codex update."))?;
+        .ok_or_else(refused)?;
     if matches!(waiting.codex_update, Some(CodexUpdate::Running)) {
         return Ok(());
     }
@@ -75,32 +83,14 @@ async fn answer_press(
     let start_chat = |state: AppState, retry: Map<String, Value>| -> Answer {
         Box::pin(async move { crate::session_chat_agent_restart::restart(&state, &retry).await })
     };
+    // Asked with `|_| false`, the plan is never Codex's own updater (`CodexOwn`); the pattern
+    // only keeps the match whole.
     let method_id = match plan(&agent, &prompt, |_| false) {
-        UpdatePlan::Explain(why) => {
-            // The updater's own words name the tool when it knows it. When it does not, they speak
-            // of an update prompt this card has none of, so Details says only which copy it is.
-            let known_tool = agent["detectedMethodId"]
-                .as_str()
-                .is_some_and(|method| method != "manual");
-            let why = match agent["executablePath"].as_str() {
-                Some(executable) if !known_tool => format!(
-                    "This chat runs Codex from {executable}. Ghostex can't tell which tool installed that copy."
-                ),
-                _ => why,
-            };
+        UpdatePlan::Explain(_) | UpdatePlan::CodexOwn => {
             startup_error::set_codex_update(
                 &project_id,
                 &session_id,
-                CodexUpdate::CannotUpdate(why),
-            );
-            show_card(state, &project_id, &session_id);
-            return Ok(());
-        }
-        UpdatePlan::CodexOwn => {
-            startup_error::set_codex_update(
-                &project_id,
-                &session_id,
-                CodexUpdate::CannotUpdate(String::new()),
+                CodexUpdate::CannotUpdate(why_not_updated(&agent)),
             );
             show_card(state, &project_id, &session_id);
             return Ok(());
@@ -141,4 +131,33 @@ async fn answer_press(
         }
     });
     Ok(())
+}
+
+/// Details of "Codex was not updated" when Ghostex cannot update the copy: which copy it is and,
+/// when known, the tool that installed it. Written for this card: the updater's own explanation
+/// (`session_chat_codex_update::plan`) is for a Terminal-based session's update prompt.
+fn why_not_updated(agent: &Value) -> String {
+    let Some(executable) = agent["executablePath"].as_str() else {
+        return "Ghostex can't find the codex command new terminals run. Install Codex from Settings > Agents, then try again.".to_string();
+    };
+    let Some(method_id) = agent["detectedMethodId"]
+        .as_str()
+        .filter(|method| *method != "manual")
+    else {
+        return format!(
+            "This chat runs Codex from {executable}. Ghostex can't tell which tool installed that copy."
+        );
+    };
+    let method = agent["methods"]
+        .as_array()
+        .and_then(|methods| methods.iter().find(|method| method["id"] == method_id));
+    let label = method
+        .and_then(|method| method["label"].as_str())
+        .unwrap_or(method_id);
+    match method.and_then(|method| method["unavailableReason"].as_str()) {
+        Some(reason) => format!(
+            "This chat runs Codex from {executable}, installed with {label}. Ghostex can't update it here: {reason}"
+        ),
+        None => format!("This chat runs Codex from {executable}, installed with {label}."),
+    }
 }

@@ -416,11 +416,13 @@ the agent CLI can take seconds to minutes to flush its first JSONL line, and
 the follower's resolve-poll keeps looking. epoch/seq mirror the live follower
 stream when one exists so clients can order this read against frames.
 */
+/// `owner_view` is false for a reader who cannot answer secret requests (a Collab guest).
 pub(crate) async fn handle_read_session_chat_http(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
     body: &Value,
+    owner_view: bool,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
@@ -874,7 +876,12 @@ pub(crate) async fn handle_read_session_chat_http(
     // CDXC:Coordinators 2026-09-30 WHY: outside the running gate, because a sleeping coordinator's threads keep working and its panel must still show them.
     crate::coordinators::insert_coordinator_threads(&mut result, &project_id, &session_id);
     crate::side_chats::insert_side_chats(&mut result, &project_id, &session_id);
-    crate::secret_requests::insert_secret_requests(&mut result, &project_id, &session_id);
+    crate::secret_requests::insert_secret_requests(
+        &mut result,
+        &project_id,
+        &session_id,
+        owner_view,
+    );
     crate::session_needs_you::insert_needs_you(&mut result, &project_id, &session_id);
     crate::session_branch_change::insert_branch_change(&mut result, &project_id, &session_id);
     crate::coordinators::insert_relayed_answers(&mut result, &project_id, &session_id);

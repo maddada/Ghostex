@@ -76,6 +76,9 @@ fn hex(color: &str) -> Option<Hsla> {
 pub(super) struct ToneLook {
     pub(super) hue: Option<Hsla>,
     pub(super) icon: String,
+    /// The icon sits level with the title's line instead of centred on the title and detail
+    /// together (the secret request cards).
+    pub(super) icon_on_title: bool,
 }
 
 pub(super) fn tone_look(tone: &str, p: &ChatAppearance) -> ToneLook {
@@ -103,6 +106,7 @@ pub(super) fn tone_look(tone: &str, p: &ChatAppearance) -> ToneLook {
     ToneLook {
         hue,
         icon: format!("titlebar/{}.svg", entry.icon),
+        icon_on_title: false,
     }
 }
 
@@ -212,7 +216,18 @@ impl NativeChatView {
             .gap(px(v.header_gap * s))
             .px(px(v.pad_x * s))
             .py(px(v.pad_y * s))
-            .child(tone_tile(&parts.look, p))
+            .child(if parts.look.icon_on_title {
+                div()
+                    .self_start()
+                    .flex_shrink_0()
+                    .h(px(v.title_line_height * s))
+                    .flex()
+                    .items_center()
+                    .child(tone_tile(&parts.look, p))
+                    .into_any_element()
+            } else {
+                tone_tile(&parts.look, p)
+            })
             .child(title_column)
             .children(parts.trailing);
         let header = match header {
