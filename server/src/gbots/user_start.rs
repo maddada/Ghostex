@@ -29,6 +29,12 @@ static STARTED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Defaul
 /// The card's title for a message handed back to the user, which is not the chat's first.
 const HANDED_TITLE: &str = "Message not sent";
 
+/// A chat send the agent's terminal refused, with what held it, keyed by session: the send waits
+/// in the queue as a startup send, and its card says why once it is handed back
+/// (`note_refused_send`).
+static REFUSED: LazyLock<Mutex<HashMap<String, (String, crate::zmx::AgentFront)>>> =
+    LazyLock::new(Default::default);
+
 /// Why each session's waiting message was handed back, with its text, for the card's words.
 static HANDED: LazyLock<Mutex<HashMap<String, (String, &'static str)>>> =
     LazyLock::new(Default::default);
@@ -103,19 +109,51 @@ pub(crate) fn hand_startup_send_to_user(
     if !chat_waits_for_user_start(session) {
         return Ok(false);
     }
-    let startup: bool = db
+    let row: Option<(i64, String)> = db
         .query_row(
-            "SELECT startupSend FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'queued'",
+            "SELECT startupSend, text FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'queued'",
             params![prompt_id, project_id, session_id],
-            |row| row.get::<_, i64>(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
-        .map_err(storage_error)?
-        .is_some_and(|flag| flag != 0);
-    if !startup || started(project_id, session_id) {
+        .map_err(storage_error)?;
+    let Some((_, text)) = row.filter(|(startup, _)| *startup != 0) else {
+        return Ok(false);
+    };
+    if started(project_id, session_id) {
         return Ok(false);
     }
-    hand_to_user(db, project_id, session_id, prompt_id, "Agent just started")
+    // A send the terminal refused says what refused it; a startup send after a wake was not
+    // refused, its agent has just started.
+    let refused = REFUSED.lock().ok().and_then(|mut refused| {
+        refused
+            .remove(&key(project_id, session_id))
+            .filter(|(refused_text, _)| *refused_text == text)
+            .map(|(_, front)| front)
+    });
+    let note = refused.map_or("Agent just started", front_note);
+    hand_to_user(db, project_id, session_id, prompt_id, note)
+}
+
+/// A chat send to a GBot chat found the agent not running, or another program in front of it,
+/// and waits in the queue as a startup send: its card says so once it is handed back.
+pub(crate) fn note_refused_send(
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    front: crate::zmx::AgentFront,
+) {
+    if let Ok(mut refused) = REFUSED.lock() {
+        refused.insert(key(project_id, session_id), (text.to_string(), front));
+    }
+}
+
+/// The line beside the card's title for a message the agent's terminal refused.
+fn front_note(front: crate::zmx::AgentFront) -> &'static str {
+    match front {
+        crate::zmx::AgentFront::OtherProgram => "Another program is in front of the agent",
+        _ => "Agent not running",
+    }
 }
 
 /// After a delivery found the agent not running, or another program in front of it: the row,
@@ -132,11 +170,7 @@ pub(crate) fn hand_waiting_row_to_user(
     if !chat_waits_for_user_start(session) {
         return Ok(false);
     }
-    let note = match front {
-        crate::zmx::AgentFront::OtherProgram => "Another program is in front of the agent",
-        _ => "Agent not running",
-    };
-    hand_to_user(db, project_id, session_id, prompt_id, note)
+    hand_to_user(db, project_id, session_id, prompt_id, front_note(front))
 }
 
 /// Moves a queued row without pictures into the chat's first message, when it has none waiting.
