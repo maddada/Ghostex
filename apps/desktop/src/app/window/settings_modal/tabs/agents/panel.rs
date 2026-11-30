@@ -1,7 +1,8 @@
 //! The expanded panel of an Agents row (`settings-list-panel`). While the agent is off it holds
 //! only the CLI group and the Agent actions (`off_note`). While it is on, in these groups: Start (Name,
 //! Works like for custom agents, Command, Permission mode, Default interface for chat-capable
-//! agents, CDXC:AgentProviders 2026-08-27), Context (Claude Code only, claude_context.rs), CLI (the
+//! agents, CDXC:AgentProviders 2026-08-27), Context (Claude Code's in claude_context.rs; Antigravity's,
+//! OpenCode's and Grok's Compact idle chats in idle_compaction.rs), CLI (the
 //! agent CLI controls) and Session resume hook;
 //! then Duplicate as custom agent, Reset to defaults (built-in agents) and Delete agent (custom
 //! agents only: a built-in agent is turned off with its switch). Its rows sit inside the list
@@ -579,6 +580,12 @@ impl AgentsTab {
                 children.push(group_title(p, "Context"));
                 let rows = self.claude_context_rows(p, window, cx);
                 children.extend(rows.into_iter().map(panel_child));
+            }
+            // Compact idle chats, for the agents Ghostex compacts itself (idle_compaction.rs).
+            if let Some(row) = super::idle_compaction::row_for(agent) {
+                children.push(group_title(p, "Context"));
+                let row = self.idle_compaction_row(p, row, cx);
+                children.push(panel_child(row));
             }
             // What a message sent to a busy OMP or Pi does (pi_messages.rs). A Power User Flag
             // that stays in the panel and shows only with the page's flags (CDXC:Settings

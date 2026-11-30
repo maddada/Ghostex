@@ -110,9 +110,10 @@ fn select_targets(state: &AppState, settings: AutoSleepSettings) -> Vec<(String,
     else {
         return Vec::new();
     };
-    // A coordinator's thread that still owes work stays awake, and a Claude session waiting for
-    // its built-in idle compaction stays awake until compaction finishes or its 1-hour cache ends
-    // (zmx/endpoint.rs declines both too).
+    // A coordinator's thread that still owes work stays awake, a Claude session waiting for its
+    // built-in idle compaction stays awake until compaction finishes or its 1-hour cache ends,
+    // and so does a chat Ghostex is about to compact itself (agents/idle_compaction.rs);
+    // zmx/endpoint.rs declines all three too.
     let now_ms = chrono::Utc::now().timestamp_millis();
     sessions_to_sleep(
         &snapshot,
@@ -130,6 +131,11 @@ fn select_targets(state: &AppState, settings: AutoSleepSettings) -> Vec<(String,
                 .is_some_and(|session| {
                     crate::agents::claude_idle_compaction::session_waiting_for_idle_compaction(
                         &state.paths,
+                        &session,
+                        now_ms,
+                    ) || crate::agents::idle_compaction::session_waiting_for_idle_compaction(
+                        &state.paths,
+                        &repository,
                         &session,
                         now_ms,
                     )

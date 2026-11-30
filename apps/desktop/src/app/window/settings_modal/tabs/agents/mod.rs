@@ -16,6 +16,7 @@ mod config;
 mod editor;
 mod folder_trust_switch;
 mod hooks_card;
+mod idle_compaction;
 mod inline_input;
 pub(crate) mod logos;
 mod model;
@@ -102,6 +103,9 @@ pub(crate) struct AgentsTab {
     /// A search found Messages sent while it works, so OMP's and Pi's panels show open
     /// (pi_messages.rs `search_opens_pi`).
     search_opens_pi: bool,
+    /// The agents whose Compact idle chats switch a search found, so their panels show open
+    /// (idle_compaction.rs `search_opens`).
+    search_opens_idle_compaction: Vec<&'static str>,
     /// A search found Session mode, so Non-CLI-capable agent panels show open.
     search_opens_session_mode: bool,
     /// `draftAgentIds`: the order after a drop, until the synced roster catches up.
@@ -196,6 +200,7 @@ impl AgentsTab {
             expanded: Vec::new(),
             search_opens_claude: false,
             search_opens_pi: false,
+            search_opens_idle_compaction: Vec::new(),
             search_opens_session_mode: false,
             draft_agent_ids: None,
             synced_agent_ids: Vec::new(),
@@ -483,6 +488,7 @@ impl Render for AgentsTab {
         };
         self.search_opens_claude = claude_context::search_opens_claude(&search);
         self.search_opens_pi = pi_messages::search_opens_pi(&search);
+        self.search_opens_idle_compaction = idle_compaction::search_opens(&search);
         let agent_list_search = search.section("agentList");
         self.search_opens_session_mode = agent_list_search.is_searching
             && (agent_list_search.visible_keys.contains("agentSessionMode")

@@ -22,6 +22,7 @@ pub(crate) mod gone_activity;
 pub mod helpers;
 mod home_secret_folders;
 pub mod identity;
+pub(crate) mod idle_compaction;
 pub mod launch_plan;
 pub mod lead_links;
 mod marked_handovers;

@@ -11198,6 +11198,42 @@
       "agentWritable": true
     },
     {
+      "key": "antigravityIdleCompaction",
+      "title": "Compact idle Antigravity chats",
+      "subtitle": "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above (in Claude Code's row). Auto Sleep waits for it. In Antigravity's row.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "opencodeIdleCompaction",
+      "title": "Compact idle OpenCode chats",
+      "subtitle": "Ghostex compacts a long OpenCode chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above (in Claude Code's row). Auto Sleep waits for it. In OpenCode's row.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "grokIdleCompaction",
+      "title": "Compact idle Grok Build chats",
+      "subtitle": "Ghostex compacts a long Grok Build chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above (in Claude Code's row). Auto Sleep waits for it. In Grok Build's row.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "piMessagesWhileWorking",
       "title": "Messages sent while it works",
       "subtitle": "What a message you send to a working OMP or Pi does. Steer hands it over at the agent's next step, as Enter does in its own terminal. After yield waits until it finishes its turn. In the row of OMP, Pi and every agent that works like them; one setting for all of them.",
