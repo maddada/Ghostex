@@ -109,12 +109,30 @@ pub(super) async fn route_agents_http(
         | "/api/moveDraftSession"
         | "/api/draftRunLocation"
         | "/api/switchSessionAgent"
-        | "/api/requestSessionRename"
         | "/api/cancelFirstPromptAutoTitle"
         | "/api/ingestTerminalTitleEvent"
         | "/api/updateAgentActivity"
         | "/api/ingestAgentHookEvent" => {
             handle_agent_http(&state, endpoint.path, request_id, &body_json).await
+        }
+        // A session's token renaming another session gives it a title and nothing else: the mark
+        // is set here, from the caller, never taken from the request (security_gates.rs
+        // `other_session_rename_refused`).
+        "/api/requestSessionRename" => {
+            let mut body = body_json;
+            if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
+                let title_only = crate::server::security_gates::session_token_names_another_session(
+                    &caller, params,
+                );
+                params.remove(crate::agents::RENAME_TITLE_ONLY_KEY);
+                if title_only {
+                    params.insert(
+                        crate::agents::RENAME_TITLE_ONLY_KEY.to_string(),
+                        Value::Bool(true),
+                    );
+                }
+            }
+            handle_agent_http(&state, endpoint.path, request_id, &body).await
         }
         // The Ghostex Pi, OMP and ACP chat channel (pi_chat_channel.rs).
         "/api/agentChatChannel" => {

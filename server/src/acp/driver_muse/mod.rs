@@ -139,8 +139,9 @@ fn open_session(
     session
         .get("sessionId")
         .and_then(Value::as_str)
+        .filter(|id| mirror::is_safe_session_id(id))
         .map(|id| (id.to_string(), false))
-        .ok_or_else(|| "Muse Code started a session without an id.".to_string())
+        .ok_or_else(|| "Muse Code started a session without a usable id.".to_string())
 }
 
 /// Read the image attachments a chat message carries as MSP `image` parts.
@@ -339,6 +340,8 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
     };
     lock(&state).transcript_path = Some(mirror::mirror_path(&session_id));
+    let model = lock(&state).current_model.clone();
+    mirror::note_session(&mirror::mirror_path(&session_id), &cwd, model.as_deref());
     if carried_over {
         if let Some(mode) = approval_mode {
             set_approval_mode(&wire, &session_id, mode);

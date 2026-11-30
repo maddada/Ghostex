@@ -921,18 +921,11 @@ impl SearchStore {
             .flatten()
     }
 
-    pub fn total_count(&self, kinds: &[RecordKind]) -> usize {
-        let effective_kinds: Vec<&str> = if kinds.is_empty() {
-            vec![RecordKind::User.as_str(), RecordKind::AgentAnswer.as_str()]
-        } else {
-            kinds.iter().map(|k| k.as_str()).collect()
-        };
-        let placeholders = vec!["?"; effective_kinds.len()].join(", ");
-        let sql = format!("SELECT COUNT(*) FROM search_items WHERE kind IN ({placeholders})");
-        let params: Vec<rusqlite::types::Value> = effective_kinds
-            .into_iter()
-            .map(|k| rusqlite::types::Value::Text(k.to_string()))
-            .collect();
+    /// Every item of `kinds`, of `agents` only when that list is not empty.
+    pub fn total_count(&self, kinds: &[RecordKind], agents: &[Agent]) -> usize {
+        let mut params = Vec::new();
+        let where_clause = Self::build_filter_clause(kinds, agents, None, &mut params, "");
+        let sql = format!("SELECT COUNT(*) FROM search_items WHERE {where_clause}");
         self.conn
             .query_row(&sql, params_from_iter(params.iter()), |row| {
                 row.get::<_, i64>(0)
@@ -941,21 +934,14 @@ impl SearchStore {
             .max(0) as usize
     }
 
-    pub fn facets(&self, kinds: &[RecordKind]) -> (Vec<String>, Vec<Agent>) {
-        let effective_kinds: Vec<&str> = if kinds.is_empty() {
-            vec![RecordKind::User.as_str(), RecordKind::AgentAnswer.as_str()]
-        } else {
-            kinds.iter().map(|k| k.as_str()).collect()
-        };
-        let placeholders = vec!["?"; effective_kinds.len()].join(", ");
-        let params: Vec<rusqlite::types::Value> = effective_kinds
-            .iter()
-            .map(|k| rusqlite::types::Value::Text((*k).to_string()))
-            .collect();
+    /// The projects and agents of the items of `kinds`, of `agents` only when that list is not empty.
+    pub fn facets(&self, kinds: &[RecordKind], agents: &[Agent]) -> (Vec<String>, Vec<Agent>) {
+        let mut params = Vec::new();
+        let where_clause = Self::build_filter_clause(kinds, agents, None, &mut params, "");
 
         let mut projects = Vec::new();
         let proj_sql = format!(
-            "SELECT project FROM search_items WHERE kind IN ({placeholders}) AND project <> '' \
+            "SELECT project FROM search_items WHERE {where_clause} AND project <> '' \
              GROUP BY project ORDER BY MAX(ts) DESC LIMIT 400"
         );
         if let Ok(mut stmt) = self.conn.prepare(&proj_sql) {
@@ -967,8 +953,7 @@ impl SearchStore {
         }
 
         let mut present_set = HashSet::new();
-        let agent_sql =
-            format!("SELECT DISTINCT agent FROM search_items WHERE kind IN ({placeholders})");
+        let agent_sql = format!("SELECT DISTINCT agent FROM search_items WHERE {where_clause}");
         if let Ok(mut stmt) = self.conn.prepare(&agent_sql) {
             if let Ok(rows) = stmt.query_map(params_from_iter(params.iter()), |row| {
                 row.get::<_, String>(0)
