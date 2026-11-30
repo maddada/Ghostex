@@ -655,7 +655,11 @@ impl GhostexGpuiApp {
         ) else {
             return;
         };
+        // The updater, and the Ghostex it starts, inherit this process's environment: without
+        // this version's runtime folder (CDXC:CefRuntime 2026-11-30 in cef_component_window.rs).
+        let runtime_folder = cef_component_window::clear_cef_runtime_folder_for_next_launch(None);
         if updater.apply_after_exit(asset).is_err() {
+            cef_component_window::restore_cef_runtime_folder(runtime_folder);
             super::app_update_remote_control::note_remote_install_failed(
                 "Windows could not start the Ghostex updater.",
             );

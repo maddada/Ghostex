@@ -56,6 +56,7 @@ impl GhostexGpuiApp {
                 retry: prompt
                     .action
                     .map(|action| action == WebRuntimePromptAction::Retry),
+                details_shown: prompt.details_shown,
             },
             None => WebRuntimePromptModalContent {
                 title: format!("Opening {name}"),
@@ -64,6 +65,7 @@ impl GhostexGpuiApp {
                 )
                 .to_string(),
                 retry: None,
+                details_shown: None,
             },
         }
     }
@@ -91,6 +93,7 @@ impl GhostexGpuiApp {
         match command {
             WebRuntimePromptModalCommand::Install => self.install_web_runtime(false, cx),
             WebRuntimePromptModalCommand::Retry => self.retry_web_runtime(cx),
+            WebRuntimePromptModalCommand::ToggleDetails => self.toggle_web_runtime_details(cx),
             WebRuntimePromptModalCommand::Dismiss => {
                 if let Some(kind) = self.gpui_app_modal_deferred_for_cef_kind() {
                     self.forget_gpui_app_modal_deferred_for_cef();

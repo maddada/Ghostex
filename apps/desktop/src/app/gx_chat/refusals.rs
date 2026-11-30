@@ -150,6 +150,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::ReadSessionChatSent => "readSessionChatSent",
         ChatRpcMethod::ReadSessionDetails => "readSessionDetails",
         ChatRpcMethod::ReadSessionWhere => "readSessionWhere",
+        ChatRpcMethod::SessionBranch => "sessionBranch",
         ChatRpcMethod::StopSessionBackgroundTask => "stopSessionBackgroundTask",
         ChatRpcMethod::RestartSessionInMode => "restartSessionInMode",
         ChatRpcMethod::SetSessionClaudeChrome => "setSessionClaudeChrome",

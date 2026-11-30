@@ -4,8 +4,8 @@
 //! The file carries the settings gxserver's API may write (the settings catalog's `agentWritable`
 //! rule, which already leaves out tokens, keys, passwords, the Accounts and Remote pages, structured
 //! values and app state), plus the keyboard shortcut map, minus what only makes sense on the
-//! computer that wrote it. An import runs the same rule again, so a hand-edited file can carry
-//! nothing more than an export would.
+//! computer that wrote it, plus the settings in [`USER_ONLY_CARRIED`]. An import runs the same rule
+//! again, so a hand-edited file can carry nothing more than an export would.
 //!
 //! CDXC:SettingsSync 2026-11-14 DECISION:
 //! User: "can we please also in syncing page add export and import json for ghostex? this is to transfer settings between machines if someone needs". Export saves every transferable setting's current value; import shows how many change before it saves them, skips keys this Ghostex doesn't know (counted, for a file from a newer Ghostex) and values of the wrong type, and refuses a file that isn't a Ghostex settings export.
@@ -30,6 +30,12 @@ pub const SETTINGS_EXPORT_FORMAT_VERSION: u64 = 1;
 /// The structured value the file carries besides plain values: the keyboard shortcut map, between
 /// computers of the same system (as settings sync does).
 const HOTKEYS_KEY: &str = "hotkeys";
+
+/// Settings the API never writes for an agent that the file carries all the same: what the voice
+/// agent reads out (Settings > Voice Agent > Read-out).
+///
+/// CDXC:SettingsSync 2026-11-30 DECISION: User (W58 Q286, asked whether the six read-out settings travel in the export after they became user-only): "Carry them". Someone who set Diffs and Commands to Omit keeps that on the next computer instead of getting Summarize there without a word. On the way in they stay the user's alone: the desktop's Settings > Sync import applies them with the Settings window's own save, and `ghostex settings import` hands them to the voice settings route, which takes them from your own devices only (`voice_read_out_refused` in server/src/server/security_gates.rs) and leaves them out when it runs inside a session ([`ImportPlan::leave_user_only_to_the_user`]). A file written before this simply has none of them and imports as before.
+pub const USER_ONLY_CARRIED: &[&str] = &ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS;
 
 /// CDXC:SettingsSync 2026-11-14 WHY:
 /// Settings that only make sense on the computer that wrote them stay out of the file, besides the ones settings sync already keeps on each computer (`APPEARANCE_LEFT_OUT`: the glass picture and video, the interface scale and zoom): folders and files on that computer, the microphone and WSL distribution it has, each computer's own sync switches (Settings > Sync says each has its own), automatic folder trust (a security choice made on each computer; the API refuses turning it on anyway) and Start boxes from your phone (it copies keys to that computer's paired phones).
@@ -76,7 +82,10 @@ pub fn transfer_settings() -> &'static [TransferSetting] {
             .filter(|entry| {
                 let plain = !matches!(entry.value_type, ValueType::Json | ValueType::Ui)
                     && api_may_write(&entry.key, entry.agent_writable);
-                (plain || entry.key == HOTKEYS_KEY) && !left_out_on_purpose(&entry.key)
+                (plain
+                    || entry.key == HOTKEYS_KEY
+                    || USER_ONLY_CARRIED.contains(&entry.key.as_str()))
+                    && !left_out_on_purpose(&entry.key)
             })
             .map(|entry| TransferSetting {
                 options: entry
@@ -208,6 +217,9 @@ pub struct ImportPlan {
     /// Settings that differ between systems (the keyboard shortcuts), from a file written on
     /// another system.
     pub other_system: Vec<String>,
+    /// Settings only the user's own import changes ([`USER_ONLY_CARRIED`]), left for the user by an
+    /// import that is not theirs ([`ImportPlan::leave_user_only_to_the_user`]).
+    pub only_you: Vec<String>,
     pub from_computer: Option<String>,
     pub from_version: Option<String>,
     pub from_platform: Option<String>,
@@ -346,9 +358,35 @@ impl ImportPlan {
             .collect()
     }
 
+    /// The part of [`ImportPlan::patch`] that changes [`USER_ONLY_CARRIED`] settings.
+    pub fn user_only_patch(&self) -> Map<String, Value> {
+        self.changes
+            .iter()
+            .filter(|change| USER_ONLY_CARRIED.contains(&change.key.as_str()))
+            .map(|change| (change.key.clone(), change.to.clone()))
+            .collect()
+    }
+
+    /// Takes the [`USER_ONLY_CARRIED`] changes out of the plan and lists them as skipped
+    /// (`only_you`): for an import that is not the user's own, such as `ghostex settings import`
+    /// run inside a session.
+    pub fn leave_user_only_to_the_user(&mut self) {
+        let (kept, left): (Vec<ImportChange>, Vec<ImportChange>) =
+            std::mem::take(&mut self.changes)
+                .into_iter()
+                .partition(|change| !USER_ONLY_CARRIED.contains(&change.key.as_str()));
+        self.changes = kept;
+        self.only_you
+            .extend(left.into_iter().map(|change| change.key));
+    }
+
     /// How many settings the import skips.
     pub fn skipped(&self) -> usize {
-        self.unknown.len() + self.wrong_type.len() + self.left_out.len() + self.other_system.len()
+        self.unknown.len()
+            + self.wrong_type.len()
+            + self.left_out.len()
+            + self.other_system.len()
+            + self.only_you.len()
     }
 
     /// One plain sentence per kind of skipped setting, for the confirm and the CLI.
@@ -393,6 +431,12 @@ impl ImportPlan {
                 "Skipped {} that {} between systems (like keyboard shortcuts): the file comes from another system.",
                 count(self.other_system.len()),
                 verb(self.other_system.len(), "differ")
+            ));
+        }
+        if !self.only_you.is_empty() {
+            notes.push(format!(
+                "Skipped {} for what the voice agent reads out. Import the file in Settings > Sync, or from a terminal outside Ghostex.",
+                count(self.only_you.len())
             ));
         }
         notes

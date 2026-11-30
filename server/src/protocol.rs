@@ -482,6 +482,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // draft, like draftRunLocation above; it takes ids, a branch name, an opaque worktree key
         // from that daemon's own list and the message, never a path.
         | "/api/draftWorktree"
+        // CDXC:Git 2026-11-30 WHY: remote-allowed like draftWorktree: the branch picker on a started chat's branch chip asks the daemon that runs the session, whose folder it switches (worktree_ops/session_branch.rs). It takes ids and a branch name, never a path.
+        | "/api/sessionBranch"
         // CDXC:AgentProviders 2026-09-03: same reasoning as switchDraftAgent
         // above; the resume command is built by the daemon that owns the row.
         | "/api/switchSessionAgent"
