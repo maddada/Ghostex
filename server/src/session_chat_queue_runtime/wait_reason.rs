@@ -76,6 +76,9 @@ pub(super) enum WaitReason {
     InputBox(InputBoxStep),
     /// The send path found no input box a moment ago and put the row back.
     Retrying,
+    /// The send path found only a shell in the terminal of an agent whose input box Ghostex
+    /// can't read (session_chat_send/guarded_write.rs): the agent isn't running.
+    AgentNotRunning,
 }
 
 impl WaitReason {
@@ -103,6 +106,9 @@ impl WaitReason {
             Self::InputBox(InputBoxStep::SendingAnyway) | Self::Retrying => {
                 "Waiting: the agent's input box can't be read yet, trying to send anyway."
             }
+            Self::AgentNotRunning => {
+                "Waiting: the agent isn't running in its terminal. This goes out once it starts."
+            }
         }
     }
 
@@ -128,6 +134,7 @@ impl WaitReason {
             Self::InputBox(InputBoxStep::Reading) => "Reading screen",
             Self::InputBox(InputBoxStep::Repainting) => "Redrawing screen",
             Self::InputBox(InputBoxStep::SendingAnyway) | Self::Retrying => "Trying to send",
+            Self::AgentNotRunning => "Agent not running",
         }
     }
 
@@ -146,13 +153,16 @@ impl WaitReason {
             Self::Working => "working",
             Self::Answer => "answer",
             Self::Settling => "settling",
-            Self::InputBox(_) | Self::Retrying => "inputBox",
+            Self::InputBox(_) | Self::Retrying | Self::AgentNotRunning => "inputBox",
         }
     }
 
     /// Part of the input-box ladder, whose clock must survive the send path's retry spacing.
     pub(super) fn is_input_box(&self) -> bool {
-        matches!(self, Self::InputBox(_) | Self::Retrying)
+        matches!(
+            self,
+            Self::InputBox(_) | Self::Retrying | Self::AgentNotRunning
+        )
     }
 
     /// Whether the watchdog may hand the row to the send path once every other signal says the
@@ -160,7 +170,10 @@ impl WaitReason {
     /// question, a sign-in, a model pick, a closed or sleeping session, a booting agent), each
     /// already shown on the row; the send path's own guards apply either way.
     pub(super) fn escalates(&self) -> bool {
-        matches!(self, Self::Settling | Self::InputBox(_) | Self::Retrying)
+        matches!(
+            self,
+            Self::Settling | Self::InputBox(_) | Self::Retrying | Self::AgentNotRunning
+        )
     }
 }
 
@@ -271,6 +284,22 @@ pub(super) fn stuck_input_box_text(waited_minutes: i64, screen_tail: &[String]) 
         .unwrap_or_default();
     format!(
         "Not sent yet: the agent's input box hasn't been on screen for {}.{shows} Open the terminal to clear what is in the way; Ghostex keeps trying and sends it once the box is back.",
+        minutes(waited_minutes)
+    )
+}
+
+/// What a row says once it has waited this long on an agent that isn't running in its terminal.
+pub(super) fn stuck_agent_not_running_text(waited_minutes: i64) -> String {
+    format!(
+        "Not sent yet: the agent hasn't been running in its terminal for {}. Open the terminal and start it again; Ghostex sends this once it runs.",
+        minutes(waited_minutes)
+    )
+}
+
+/// The bell notification for a row stuck on an agent that isn't running in its terminal.
+pub(super) fn stuck_agent_not_running_body(waited_minutes: i64) -> String {
+    format!(
+        "A message has waited {} to reach this agent because the agent isn't running in its terminal. Open the terminal to start it again.",
         minutes(waited_minutes)
     )
 }

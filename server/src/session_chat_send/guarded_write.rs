@@ -63,6 +63,33 @@ impl GuardRefusal {
 const AGENT_NOT_RUNNING: &str =
     "The agent isn't running in its terminal, so nothing was typed. Your message goes out once it starts.";
 
+/// Whether a send's error is the guard finding only a shell in the agent's terminal, so the
+/// queued row says the agent isn't running rather than that its input box is hidden.
+pub(crate) fn refused_agent_not_running(error: &crate::domain::DomainStateError) -> bool {
+    error.message.contains(AGENT_NOT_RUNNING)
+}
+
+/// How often a session's "only the shell" refusal is logged while its message keeps retrying.
+const SHELL_IN_FRONT_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether this session's "only the shell" refusal is due in the log: the first one, then once
+/// a minute. A message waiting on an agent that never started retries every few seconds, and
+/// each retry logged the same line (PR #918: 39 lines in four minutes).
+fn shell_in_front_log_due(project_id: &str, session_id: &str) -> bool {
+    static LOGGED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    let Ok(mut logged) = LOGGED.get_or_init(Mutex::default).lock() else {
+        return true;
+    };
+    let now = Instant::now();
+    logged.retain(|_, at| now.duration_since(*at) < SHELL_IN_FRONT_LOG_EVERY);
+    let key = format!("{project_id}:{session_id}");
+    if logged.contains_key(&key) {
+        return false;
+    }
+    logged.insert(key, now);
+    true
+}
+
 /// Whether the terminal of an agent whose input box Ghostex can't read has only a shell at its
 /// prompt in front (or can't be read), so a message typed now would be run by the shell.
 ///
@@ -411,20 +438,22 @@ fn refused(
     refusal: &GuardRefusal,
     screen: Option<&str>,
 ) -> SessionChatSendError {
-    crate::session_chat_send_diagnostics::record_send_recovery_from_worker(
-        match refusal {
-            GuardRefusal::Prompt(_) => "sessionChatSendHeldForPrompt",
-            GuardRefusal::InputBox(_) | GuardRefusal::Unreadable | GuardRefusal::ShellInFront => {
-                "sessionChatSendGuardRefused"
-            }
-        },
-        project_id,
-        session_id,
-        refusal.reason(),
-        &screen
-            .map(crate::session_chat_composer::composer_terminal_preview_tail)
-            .unwrap_or_default(),
-    );
+    if *refusal != GuardRefusal::ShellInFront || shell_in_front_log_due(project_id, session_id) {
+        crate::session_chat_send_diagnostics::record_send_recovery_from_worker(
+            match refusal {
+                GuardRefusal::Prompt(_) => "sessionChatSendHeldForPrompt",
+                GuardRefusal::InputBox(_)
+                | GuardRefusal::Unreadable
+                | GuardRefusal::ShellInFront => "sessionChatSendGuardRefused",
+            },
+            project_id,
+            session_id,
+            refusal.reason(),
+            &screen
+                .map(crate::session_chat_composer::composer_terminal_preview_tail)
+                .unwrap_or_default(),
+        );
+    }
     match refusal {
         GuardRefusal::Prompt(_) => SessionChatSendError::new(
             SessionChatSendFailure::PromptWaiting,

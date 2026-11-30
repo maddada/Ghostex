@@ -447,6 +447,9 @@ pub struct SessionChatQueueDelivery {
     /// The hold was a running Native agent that must finish its current reply first: waits
     /// without spending the missing-input-box budget.
     pub held_for_busy: bool,
+    /// The hold was the send's guard finding only a shell in the agent's terminal: the row says
+    /// the agent isn't running instead of that its input box is hidden.
+    pub held_agent_not_running: bool,
     pub error_message: Option<String>,
     pub snapshot: SessionChatQueueSnapshot,
 }
@@ -921,11 +924,17 @@ impl ClaimedDelivery {
                 project_id, session_id, prompt_id, reason,
             );
         }
+        let held_agent_not_running = held
+            && outcome
+                .as_ref()
+                .err()
+                .is_some_and(crate::session_chat_send::refused_agent_not_running);
         Ok(SessionChatQueueDelivery {
             sent: error_message.is_none() && !held,
             held,
             held_for_prompt,
             held_for_busy,
+            held_agent_not_running,
             error_message,
             snapshot,
         })

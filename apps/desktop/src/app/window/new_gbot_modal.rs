@@ -9,9 +9,10 @@
 use super::native_modal_kit::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, rgb, svg,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, px, rgb, svg,
 };
 use gpui_component::input::{Enter, Escape, InputEvent, InputState, TextareaState};
 use gpui_component::{h_flex, v_flex};
@@ -47,8 +48,29 @@ pub(crate) enum NewGbotModalCommand {
         agent: String,
         /// The preset it starts from (`/api/gbots` `create` `preset`).
         preset: Option<String>,
+        reply: NewGbotCreateReply,
     },
     Cancel,
+}
+
+/// Where Create's outcome goes: the dialog that sent it, in its own window.
+pub(crate) struct NewGbotCreateReply {
+    pub(crate) view: WeakEntity<GpuiNewGbotModalWindow>,
+    pub(crate) window: AnyWindowHandle,
+}
+
+impl NewGbotCreateReply {
+    /// Created closes the dialog; a refusal keeps it open with gxserver's reason, so nothing typed
+    /// is lost. Returns whether the dialog was still there to take it.
+    pub(crate) fn finish(self, result: Result<(), String>, cx: &mut App) -> bool {
+        let view = self.view;
+        self.window
+            .update(cx, |_root, window, cx| {
+                view.update(cx, |dialog, cx| dialog.finish_create(result, window, cx))
+                    .is_ok()
+            })
+            .unwrap_or(false)
+    }
 }
 
 pub(crate) type NewGbotModalHost = Rc<dyn Fn(NewGbotModalCommand, &mut App)>;
@@ -76,6 +98,10 @@ pub(crate) struct GpuiNewGbotModalWindow {
     presets: Vec<Value>,
     /// The picked preset's index in `presets`.
     preset: Option<usize>,
+    /// Create was sent and gxserver hasn't answered yet.
+    pending: bool,
+    /// Why the last Create was refused, gxserver's own words.
+    error: Option<String>,
     fit: ModalFit,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -129,6 +155,8 @@ impl GpuiNewGbotModalWindow {
             agent_select: ModalSelect::new(),
             presets: config.presets,
             preset: None,
+            pending: false,
+            error: None,
             fit: ModalFit::fixed(),
             focus_handle: cx.focus_handle(),
             _subscriptions: vec![name_subscription],
@@ -151,7 +179,7 @@ impl GpuiNewGbotModalWindow {
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.trim().to_string();
-        if name.is_empty() {
+        if name.is_empty() || self.pending {
             return;
         }
         let title = self.title_input.read(cx).value().trim().to_string();
@@ -164,17 +192,39 @@ impl GpuiNewGbotModalWindow {
             .and_then(|index| self.presets.get(index))
             .and_then(|preset| preset["presetId"].as_str())
             .map(str::to_string);
-        self.close_window_and_send(
+        self.pending = true;
+        self.error = None;
+        cx.notify();
+        (self.host)(
             NewGbotModalCommand::Create {
                 name,
                 title,
                 instructions,
                 agent,
                 preset,
+                reply: NewGbotCreateReply {
+                    view: cx.entity().downgrade(),
+                    window: window.window_handle(),
+                },
             },
-            window,
             cx,
         );
+    }
+
+    fn finish_create(
+        &mut self,
+        result: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending = false;
+        match result {
+            Ok(()) => window.remove_window(),
+            Err(refusal) => {
+                self.error = Some(refusal);
+                cx.notify();
+            }
+        }
     }
 
     /// Enter in the name or role field creates; in the instructions it is a new line, and Cmd/Ctrl+Enter
@@ -416,6 +466,9 @@ impl GpuiNewGbotModalWindow {
                         cx,
                     )),
             )
+            .when_some(self.error.clone(), |body, error| {
+                body.child(modal_error(&p, SharedString::from(error)))
+            })
             .into_any_element()
     }
 
@@ -437,7 +490,7 @@ impl GpuiNewGbotModalWindow {
             CREATE,
             None,
             ModalButtonTone::Primary,
-            self.name.trim().is_empty(),
+            self.name.trim().is_empty() || self.pending,
             |this, window, cx| this.create(window, cx),
             cx,
         );

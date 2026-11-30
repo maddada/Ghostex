@@ -48,18 +48,20 @@ impl GhostexGpuiApp {
                 .and_then(|status| status["defaultAgentId"].as_str())
                 .map(str::to_string),
         };
-        let host = self.native_app_modal_host(cx, move |app, command, cx| {
-            if let NewGbotModalCommand::Create {
+        // The dialog stays open while gxserver creates the GBot and closes only when it did, so
+        // a refusal shows in the dialog with what was typed still there.
+        let host = self.native_app_modal_host(cx, move |app, command, cx| match command {
+            NewGbotModalCommand::Create {
                 name,
                 title,
                 instructions,
                 agent,
                 preset,
-            } = command
-            {
-                app.gx_store_create_gbot(name, title, instructions, agent, preset, cx);
+                reply,
+            } => app.gx_store_create_gbot(name, title, instructions, agent, preset, reply, cx),
+            NewGbotModalCommand::Cancel => {
+                app.release_native_app_modal_window(GpuiAppModalKind::NewGbot, cx)
             }
-            app.release_native_app_modal_window(GpuiAppModalKind::NewGbot, cx);
         });
         self.open_native_app_modal(
             GpuiAppModalKind::NewGbot,

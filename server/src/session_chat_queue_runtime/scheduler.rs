@@ -1,7 +1,7 @@
 use super::wait_reason::{
-    stuck_input_box_text, stuck_notification_body, HeadWait, InputBoxStep, WaitReason,
-    INPUT_BOX_LAST_RESORT_AFTER_MS, INPUT_BOX_RELOAD_AFTER_MS, STUCK_INPUT_BOX_LABEL,
-    WATCHDOG_AFTER_MS,
+    stuck_agent_not_running_body, stuck_agent_not_running_text, stuck_input_box_text,
+    stuck_notification_body, HeadWait, InputBoxStep, WaitReason, INPUT_BOX_LAST_RESORT_AFTER_MS,
+    INPUT_BOX_RELOAD_AFTER_MS, STUCK_INPUT_BOX_LABEL, WATCHDOG_AFTER_MS,
 };
 use super::*;
 
@@ -88,6 +88,9 @@ struct SessionQueueGate {
     head_wait: Option<HeadWait>,
     /// A blocking notice seen for the head row: its title and when a fresh read was asked for.
     notice_check: Option<(String, String, DateTime<Utc>)>,
+    /// The head row whose last try found only a shell in the agent's terminal: its input-box
+    /// wait says the agent isn't running.
+    agent_not_running: Option<String>,
 }
 
 /// A blocking notice fails the head row only when it is still on screen this long after a fresh
@@ -1293,6 +1296,11 @@ impl SessionChatQueueRuntime {
             } else {
                 self.composer_holds.clear(&key);
             }
+            if let Ok(mut gates) = self.gates.lock() {
+                gates.entry(key.clone()).or_default().agent_not_running = delivery
+                    .held_agent_not_running
+                    .then(|| ready.prompt_id.clone());
+            }
             if delivery.sent
                 && delivery
                     .snapshot
@@ -1628,6 +1636,15 @@ impl SessionChatQueueRuntime {
         if !reason.is_input_box() {
             gate.input_box_hold = None;
         }
+        // An input-box wait whose last try found only a shell says the agent isn't running; it
+        // stays on the input box's clock and ladder (same `kind`).
+        let not_running =
+            reason.is_input_box() && gate.agent_not_running.as_deref() == Some(prompt_id);
+        let reason = if not_running {
+            &WaitReason::AgentNotRunning
+        } else {
+            reason
+        };
         let words = HeadWait::observe(&mut gate.head_wait, prompt_id, reason, now)
             .filter(|_| *reason != WaitReason::ModelChangeFailed);
         let stuck = gate.head_wait.as_mut().and_then(|wait| {
@@ -1644,20 +1661,28 @@ impl SessionChatQueueRuntime {
             return noted;
         };
         let screen = screen();
-        let text = stuck_input_box_text(minutes, &screen);
+        let (text, label, body) = if not_running {
+            (
+                stuck_agent_not_running_text(minutes),
+                reason.label(),
+                stuck_agent_not_running_body(minutes),
+            )
+        } else {
+            (
+                stuck_input_box_text(minutes, &screen),
+                STUCK_INPUT_BOX_LABEL,
+                stuck_notification_body(minutes, &screen),
+            )
+        };
         noted.changed |= crate::session_chat_queue::set_queue_wait_reason(
             prompt_id,
             Some(crate::session_chat_queue::QueueWait {
                 text: text.clone(),
-                label: STUCK_INPUT_BOX_LABEL.to_string(),
+                label: label.to_string(),
             }),
         );
         if report {
-            noted.stuck = Some(StuckReport {
-                body: stuck_notification_body(minutes, &screen),
-                text,
-                screen,
-            });
+            noted.stuck = Some(StuckReport { body, text, screen });
         }
         noted
     }
