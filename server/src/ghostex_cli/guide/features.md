@@ -2748,15 +2748,16 @@ once (in its terminal), each new session opens on that guide, and a chat message
 waits until you finish or skip it.
 Command Code chats show your messages, its replies and thinking, the tools it
 runs with their results and pictures, and its compaction summaries, and they can
-be exported like any other chat. Its hooks do not name the conversation, so a
-new session's chat appears after its first message, and a woken session resumes
-the same conversation. The model pill shows the model and reasoning effort
-Command Code is running; its menu lists the models of your Command Code plan and
-the efforts the chosen model offers, and a pick types `/model` and `/effort`
-into the session (Command Code saves them as its defaults too). The mode button
-switches between Default, Accept edits, Plan and Bypass; Don't-ask can only be
-chosen when Command Code starts. Its questions, plan reviews, permission prompts
-and its other commands and settings stay in the terminal.
+be exported like any other chat. A new session's chat opens right away and takes
+your first message; the conversation shows in it once Command Code has replied,
+and a woken session resumes the same conversation. The model pill shows the
+model and reasoning effort Command Code is running; its menu lists the models of
+your Command Code plan and the efforts the chosen model offers, and a pick types
+`/model` and `/effort` into the session (Command Code saves them as its defaults
+too). The mode button switches between Default, Accept edits, Plan and Bypass;
+Don't-ask can only be chosen when Command Code starts. Its questions, plan
+reviews, permission prompts and its other commands and settings stay in the
+terminal.
 GitHub Copilot chats show its replies, the commands it runs, the files it reads,
 creates and edits with their changes, and its thinking when the model shares it.
 When Copilot asks for approval (in Manual Approval mode), the request appears as

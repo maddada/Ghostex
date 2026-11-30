@@ -90,17 +90,33 @@ pub(crate) fn resolve_commandcode_chat_transcript_path(
         .max_by_key(|path| fs::metadata(path).and_then(|meta| meta.modified()).ok())
 }
 
+/// Whether two session folders are the same directory, whichever way each is spelled (macOS
+/// reports `/tmp` as `/private/tmp`).
+fn same_folder(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (fs::canonicalize(left), fs::canonicalize(right)),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
+/// Who owns which conversation is decided against every live session, read here: a caller often
+/// holds only the one row it is repairing, and with that alone a session could take a file
+/// another live session already has. The sessions are read only when the store holds a file this
+/// session could have started.
 pub(crate) fn discover_commandcode_session_for_session(
     repository: &crate::domain::DomainRepository<'_>,
     session: &Value,
-    sessions: &[Value],
 ) -> Option<(String, PathBuf)> {
     let (cwd, created_ms) =
         crate::session_chat_freebuff::freebuff_session_context(repository, session)?;
+    let root = projects_root();
+    discover_commandcode_session(&root, &cwd, created_ms, &[], &[])?;
+    let sessions = repository.list_presentation_sessions().ok()?;
     let key = |row: &Value| (row.get("projectId").cloned(), row.get("sessionId").cloned());
     let mut claimed = Vec::new();
     let mut rivals = Vec::new();
-    for other in sessions {
+    for other in &sessions {
         if key(other) == key(session) || !crate::agents::is_active_identity_owner(other) {
             continue;
         }
@@ -109,14 +125,14 @@ pub(crate) fn discover_commandcode_session_for_session(
             if let Some((other_cwd, other_ms)) =
                 crate::session_chat_freebuff::freebuff_session_context(repository, other)
             {
-                if other_cwd == cwd {
+                if same_folder(&other_cwd, &cwd) {
                     rivals.push((other_ms, bound.is_some()));
                 }
             }
         }
         claimed.extend(bound);
     }
-    discover_commandcode_session(&projects_root(), &cwd, created_ms, &rivals, &claimed)
+    discover_commandcode_session(&root, &cwd, created_ms, &rivals, &claimed)
 }
 
 /// `rivals` are the other live Command Code sessions of the same folder: (created at, has a file).

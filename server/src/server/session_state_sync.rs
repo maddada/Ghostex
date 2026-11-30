@@ -438,7 +438,7 @@ pub(crate) fn sync_live_zmx_process_identities(
             // See CDXC:SessionIdentity in session_chat_commandcode.rs.
             if let Some((id, path)) =
                 crate::session_chat_commandcode::discover_commandcode_session_for_session(
-                    repository, &current, sessions,
+                    repository, &current,
                 )
             {
                 agent_session_id = Some(id);
