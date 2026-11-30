@@ -1,17 +1,18 @@
 //! Native GPUI New GBot dialog: a GBot's name, its role, its instructions and the agent it runs
 //! on. Its look (icon and colour) and the rest are set in GBot Settings afterwards.
 //!
-//! CDXC:GBots 2026-11-06 DECISION:
-//! User (via coordinator): "creating a bot (name, instructions, agent)", the agent being the user's own Claude Code or Codex. The agent is a segmented pick (the shared control), Claude Code first.
+//! CDXC:GBots 2026-11-30 DECISION:
+//! User, on running GBots on other agents: "allow all please". Runs on lists every agent turned on in Settings > Agents (`gbotAgents` of `/api/chief {op:"status"}`), so it is the select GBot Settings uses rather than a segmented pick, opening on the user's default agent. Supersedes the 2026-11-06 decision ("creating a bot (name, instructions, agent)", Claude Code or Codex as a segmented pick).
 //! CDXC:GBots 2026-11-09 DECISION:
 //! Plan piece 13: New GBot offers the built-in presets and the ones you kept (server/src/gbots/team_file/presets.rs) under Start from. Picking one fills the name, role and instructions, which you can still change; the preset's look, description and starter notes come with it when you create. Blank clears what a preset filled.
 //! SEE-ALSO: apps/desktop/src/app/new_gbot_modal_lifecycle.rs (open), apps/desktop/src/app/gx_store/create/bot.rs (`gx_store_create_gbot`, the gxserver call), server/src/gbots/ (what a new bot gets).
 use super::native_modal_kit::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, rgb, svg,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, px, rgb, svg,
 };
 use gpui_component::input::{Enter, Escape, InputEvent, InputState, TextareaState};
 use gpui_component::{h_flex, v_flex};
@@ -36,8 +37,8 @@ const BLANK: &str = "Blank";
 const CANCEL: &str = "Cancel";
 const CREATE: &str = "Create GBot";
 
-/// The agents a bot runs on: gxserver's id and the label.
-const AGENTS: [(&str, &str); 2] = [("claude", "Claude Code"), ("codex", "Codex")];
+/// The agents offered when gxserver's list can't be read: gxserver's id and the label.
+const FALLBACK_AGENTS: [(&str, &str); 2] = [("claude", "Claude Code"), ("codex", "Codex")];
 
 pub(crate) enum NewGbotModalCommand {
     Create {
@@ -47,8 +48,29 @@ pub(crate) enum NewGbotModalCommand {
         agent: String,
         /// The preset it starts from (`/api/gbots` `create` `preset`).
         preset: Option<String>,
+        reply: NewGbotCreateReply,
     },
     Cancel,
+}
+
+/// Where Create's outcome goes: the dialog that sent it, in its own window.
+pub(crate) struct NewGbotCreateReply {
+    pub(crate) view: WeakEntity<GpuiNewGbotModalWindow>,
+    pub(crate) window: AnyWindowHandle,
+}
+
+impl NewGbotCreateReply {
+    /// Created closes the dialog; a refusal keeps it open with gxserver's reason, so nothing typed
+    /// is lost. Returns whether the dialog was still there to take it.
+    pub(crate) fn finish(self, result: Result<(), String>, cx: &mut App) -> bool {
+        let view = self.view;
+        self.window
+            .update(cx, |_root, window, cx| {
+                view.update(cx, |dialog, cx| dialog.finish_create(result, window, cx))
+                    .is_ok()
+            })
+            .unwrap_or(false)
+    }
 }
 
 pub(crate) type NewGbotModalHost = Rc<dyn Fn(NewGbotModalCommand, &mut App)>;
@@ -57,6 +79,10 @@ pub(crate) struct NewGbotModalConfig {
     pub(crate) palette: ModalPalette,
     /// `/api/gbots` `presets`' list; empty when it couldn't be read.
     pub(crate) presets: Vec<Value>,
+    /// `(agentId, name)` a GBot may run on (`gbot_agent_choices`); empty when it couldn't be read.
+    pub(crate) agents: Vec<(String, String)>,
+    /// The agent it opens on when it is in the list (the user's default agent).
+    pub(crate) default_agent: Option<String>,
 }
 
 pub(crate) struct GpuiNewGbotModalWindow {
@@ -66,10 +92,16 @@ pub(crate) struct GpuiNewGbotModalWindow {
     title_input: Entity<InputState>,
     instructions_input: Entity<TextareaState>,
     name: String,
+    agents: Vec<(String, String)>,
     agent: usize,
+    agent_select: ModalSelect,
     presets: Vec<Value>,
     /// The picked preset's index in `presets`.
     preset: Option<usize>,
+    /// Create was sent and gxserver hasn't answered yet.
+    pending: bool,
+    /// Why the last Create was refused, gxserver's own words.
+    error: Option<String>,
     fit: ModalFit,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -97,6 +129,20 @@ impl GpuiNewGbotModalWindow {
             },
         );
         name_input.update(cx, |input, cx| input.focus(window, cx));
+        let agents = if config.agents.is_empty() {
+            FALLBACK_AGENTS
+                .iter()
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .collect()
+        } else {
+            config.agents
+        };
+        let agent = config
+            .default_agent
+            .as_deref()
+            .and_then(|default| agents.iter().position(|(id, _)| id == default))
+            .or_else(|| agents.iter().position(|(id, _)| id == "claude"))
+            .unwrap_or(0);
         Self {
             host,
             palette: config.palette,
@@ -104,9 +150,13 @@ impl GpuiNewGbotModalWindow {
             title_input,
             instructions_input,
             name: String::new(),
-            agent: 0,
+            agents,
+            agent,
+            agent_select: ModalSelect::new(),
             presets: config.presets,
             preset: None,
+            pending: false,
+            error: None,
             fit: ModalFit::fixed(),
             focus_handle: cx.focus_handle(),
             _subscriptions: vec![name_subscription],
@@ -123,34 +173,63 @@ impl GpuiNewGbotModalWindow {
         (self.host)(command, cx);
     }
 
+    /// Closes the dialog, except while gxserver is creating the GBot: closing then would leave a
+    /// GBot made that the user meant to cancel.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
         self.close_window_and_send(NewGbotModalCommand::Cancel, window, cx);
     }
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.trim().to_string();
-        if name.is_empty() {
+        if name.is_empty() || self.pending {
             return;
         }
         let title = self.title_input.read(cx).value().trim().to_string();
         let instructions = self.instructions_input.read(cx).value().trim().to_string();
-        let agent = AGENTS[self.agent.min(AGENTS.len() - 1)].0.to_string();
+        let Some(agent) = self.agents.get(self.agent).map(|(id, _)| id.clone()) else {
+            return;
+        };
         let preset = self
             .preset
             .and_then(|index| self.presets.get(index))
             .and_then(|preset| preset["presetId"].as_str())
             .map(str::to_string);
-        self.close_window_and_send(
+        self.pending = true;
+        self.error = None;
+        cx.notify();
+        (self.host)(
             NewGbotModalCommand::Create {
                 name,
                 title,
                 instructions,
                 agent,
                 preset,
+                reply: NewGbotCreateReply {
+                    view: cx.entity().downgrade(),
+                    window: window.window_handle(),
+                },
             },
-            window,
             cx,
         );
+    }
+
+    fn finish_create(
+        &mut self,
+        result: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending = false;
+        match result {
+            Ok(()) => window.remove_window(),
+            Err(refusal) => {
+                self.error = Some(refusal);
+                cx.notify();
+            }
+        }
     }
 
     /// Enter in the name or role field creates; in the instructions it is a new line, and Cmd/Ctrl+Enter
@@ -172,10 +251,31 @@ impl GpuiNewGbotModalWindow {
 
     fn on_escape_action(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        if self.agent_select.open {
+            self.agent_select.close();
+            cx.notify();
+            return;
+        }
         self.cancel(window, cx);
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match self
+            .agent_select
+            .handle_key(event.keystroke.key.as_str(), self.agents.len())
+        {
+            ModalSelectKey::Consumed => {
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+            ModalSelectKey::Choose(index) => {
+                self.choose_agent(index, cx);
+                cx.stop_propagation();
+                return;
+            }
+            ModalSelectKey::Ignored => {}
+        }
         match event.keystroke.key.as_str() {
             "escape" => self.cancel(window, cx),
             "enter" if event.keystroke.modifiers.secondary(cx) && !event.is_held => {
@@ -184,6 +284,60 @@ impl GpuiNewGbotModalWindow {
             _ => return,
         }
         cx.stop_propagation();
+    }
+
+    fn choose_agent(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.agents.len() {
+            self.agent = index;
+        }
+        self.agent_select.close();
+        cx.notify();
+    }
+
+    /// The Runs on select: every agent a GBot may run on.
+    fn render_agent_trigger(&self, cx: &mut Context<Self>) -> AnyElement {
+        let value = self.agents.get(self.agent).map(|(_, name)| name.clone());
+        let trigger = modal_select_trigger(
+            &self.palette,
+            &self.agent_select,
+            "new-gbot-agent",
+            value,
+            "Pick an agent",
+            false,
+            |this: &mut Self, _window, cx| {
+                let selected = Some(this.agent);
+                this.agent_select.toggle(selected);
+                cx.notify();
+            },
+            cx,
+        );
+        h_flex()
+            .w_full()
+            .on_children_prepainted(capture_child_bounds(
+                self.agent_select.trigger_bounds.clone(),
+                0,
+            ))
+            .child(trigger)
+            .into_any_element()
+    }
+
+    /// The open agent list, drawn over the dialog.
+    fn render_agent_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let labels: Vec<String> = self.agents.iter().map(|(_, name)| name.clone()).collect();
+        modal_select_menu(
+            &self.palette,
+            &self.agent_select,
+            "new-gbot-agent-menu",
+            &labels,
+            Some(self.agent),
+            |this: &mut Self, index, _window, cx| this.choose_agent(index, cx),
+            |this: &mut Self, _window, cx| {
+                this.agent_select.close();
+                cx.notify();
+            },
+            window,
+            cx,
+        )
     }
 
     /// Fills the fields from preset `index` (`None`: Blank empties them).
@@ -275,10 +429,6 @@ impl GpuiNewGbotModalWindow {
 
     fn render_body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let items: Vec<ModalSegmentedItem> = AGENTS
-            .iter()
-            .map(|(_, label)| ModalSegmentedItem { icon: None, label })
-            .collect();
         v_flex()
             .w_full()
             .flex_1()
@@ -303,17 +453,7 @@ impl GpuiNewGbotModalWindow {
                 v_flex()
                     .gap(px(8.0))
                     .child(modal_section_title(&p, FIELD_AGENT))
-                    .child(modal_segmented_control(
-                        &p,
-                        "new-gbot-agent",
-                        &items,
-                        self.agent,
-                        |this: &mut Self, index, _window, cx| {
-                            this.agent = index;
-                            cx.notify();
-                        },
-                        cx,
-                    )),
+                    .child(self.render_agent_trigger(cx)),
             )
             .child(
                 v_flex()
@@ -331,6 +471,9 @@ impl GpuiNewGbotModalWindow {
                         cx,
                     )),
             )
+            .when_some(self.error.clone(), |body, error| {
+                body.child(modal_error(&p, SharedString::from(error)))
+            })
             .into_any_element()
     }
 
@@ -342,7 +485,7 @@ impl GpuiNewGbotModalWindow {
             CANCEL,
             None,
             ModalButtonTone::Neutral,
-            false,
+            self.pending,
             |this, window, cx| this.cancel(window, cx),
             cx,
         );
@@ -352,7 +495,7 @@ impl GpuiNewGbotModalWindow {
             CREATE,
             None,
             ModalButtonTone::Primary,
-            self.name.trim().is_empty(),
+            self.name.trim().is_empty() || self.pending,
             |this, window, cx| this.create(window, cx),
             cx,
         );
@@ -368,6 +511,7 @@ impl Render for GpuiNewGbotModalWindow {
             self.render_body(window, cx),
         ];
         let footer = self.render_footer(cx);
+        let menu = self.render_agent_menu(window, cx);
         modal_shell(
             &p,
             "ghostex-gpui-new-gbot-modal",
@@ -376,7 +520,7 @@ impl Render for GpuiNewGbotModalWindow {
             Self::on_key_down,
             content,
             footer,
-            None,
+            menu,
             cx,
         )
         .capture_action(cx.listener(Self::on_enter_action))

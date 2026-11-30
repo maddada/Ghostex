@@ -1,7 +1,9 @@
 //! `/api/setVoiceAgentSettings`: the voice picker and speed buttons of a voice screen on another
 //! device (the phone) save the computer's `voiceAgentXaiVoice` / `voiceAgentOpenaiVoice`,
-//! `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage` and
-//! `voiceAgentTurnWords` (`call_language.rs`).
+//! `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`,
+//! `voiceAgentTurnWords` (`call_language.rs`) and the six read-out settings (`readOut`,
+//! `read_out.rs`), which only the user's own devices may send (`voice_read_out_refused` in
+//! server/security_gates.rs).
 //!
 //! CDXC:VoiceMode 2026-10-20 WHY:
 //! The voice and the speed are the computer's settings, shared by every client, so the phone saves them here instead of keeping its own. The write goes through the running desktop app's `updateSettingsPatch` (CDXC:Settings 2026-09-09: settings writes go through the app, never a direct file write); this endpoint only checks the values first, so a remote client can change these two settings and nothing else.
@@ -31,7 +33,9 @@ fn bad_request(endpoint_path: String, request_id: String, message: String) -> Ro
 /// `pushToTalk` (switches the running calls at once, too), `waitForReply` true or false (read when
 /// a call starts, keys.rs), `language` `device` or a supported code, and `turnWordsLanguage` with
 /// `turnWords` the words for that language (1 to 8, each 1 to 40 characters once trimmed; none
-/// goes back to the defaults). Answers the saved values.
+/// goes back to the defaults), and `readOut` an object with any of `questions` (`whole`,
+/// `summarize` or `omit`), `diffs`, `commands`, `code`, `paths` and `longAnswers` (`summarize` or
+/// `omit`). Answers the saved values.
 pub(crate) async fn handle_set_voice_agent_settings_http(
     state: &AppState,
     endpoint_path: String,
@@ -179,11 +183,18 @@ pub(crate) async fn handle_set_voice_agent_settings_http(
             Value::Object(saved),
         );
     }
+    if let Some(read_out) = params.get("readOut") {
+        match super::read_out::settings_patch(read_out) {
+            Ok(read_out) => patch.extend(read_out),
+            Err(message) => return bad_request(endpoint_path, request_id, message),
+        }
+    }
     if patch.is_empty() {
         return bad_request(
             endpoint_path,
             request_id,
-            "Send a voice, a speed, a callMode, waitForReply, language or turnWords.".to_string(),
+            "Send a voice, a speed, a callMode, waitForReply, language, turnWords or readOut."
+                .to_string(),
         );
     }
     let mut payload = Map::new();

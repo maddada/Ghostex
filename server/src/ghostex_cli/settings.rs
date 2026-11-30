@@ -560,6 +560,12 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
             "it decides whether agents may switch the user's view, so only the user changes it"
                 .to_string()
         }
+        _ if ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS
+            .contains(&entry.key.as_str()) =>
+        {
+            "it decides what the voice agent reads out and what reaches the voice provider, so only the user changes it"
+                .to_string()
+        }
         _ => "it may hold a secret".to_string(),
     };
     CliError::Other(format!(
