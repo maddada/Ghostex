@@ -187,24 +187,44 @@ pub(super) fn flagged_card_now(
         return Ok((FlaggedCard::Gone, String::new(), String::new()));
     };
     let project = repository.get_project(&key.0)?;
-    let open = crate::agents::session_chat_prompt_setting(&session)
-        .as_deref()
-        .and_then(crate::session_chat_interactive::parse_stored_session_chat_prompt)
-        .is_some_and(|prompt| match prompt {
-            crate::session_chat_interactive::SessionChatInteractivePrompt::Approval {
-                tool_use_id,
-                summary,
-                reason,
-                summary_omitted_chars,
-                ..
-            } => {
-                tool_use_id.as_deref() == Some(check.tool_use_id.as_str())
-                    && summary.as_deref().unwrap_or_default() == check.command
-                    && crate::acp::is_claude_flagged_removal(reason.as_deref())
-                    && !summary_omitted_chars.is_some_and(|count| count > 0)
+    drop(db);
+    // A Native chat's card is read from its host, not the row's copy the chat can clear
+    // (acp/waiting_request.rs); a host that gives no answer can't be judged, so nothing is decided.
+    let waiting = if crate::acp::session_is_acp(&session) {
+        match crate::chat_message_numbers::off_worker(|| {
+            crate::acp::waiting_request::host_front_request(&key.0, &key.1)
+        }) {
+            crate::acp::waiting_request::HostRequest::Waiting(prompt) => Some(prompt),
+            crate::acp::waiting_request::HostRequest::Nothing => None,
+            crate::acp::waiting_request::HostRequest::NoAnswer => {
+                return Err(DomainStateError {
+                    code: "invalidState",
+                    message:
+                        "The chat didn't say what it is waiting on, so the card waits for the user."
+                            .to_string(),
+                })
             }
-            _ => false,
-        });
+        }
+    } else {
+        crate::agents::session_chat_prompt_setting(&session)
+            .as_deref()
+            .and_then(crate::session_chat_interactive::parse_stored_session_chat_prompt)
+    };
+    let open = waiting.is_some_and(|prompt| match prompt {
+        crate::session_chat_interactive::SessionChatInteractivePrompt::Approval {
+            tool_use_id,
+            summary,
+            reason,
+            summary_omitted_chars,
+            ..
+        } => {
+            tool_use_id.as_deref() == Some(check.tool_use_id.as_str())
+                && summary.as_deref().unwrap_or_default() == check.command
+                && crate::acp::is_claude_flagged_removal(reason.as_deref())
+                && !summary_omitted_chars.is_some_and(|count| count > 0)
+        }
+        _ => false,
+    });
     let covered = config.enabled
         && config.flagged_removals() == autopilot::FlaggedRemovals::AskSupervisor
         && config.covers(
@@ -267,7 +287,10 @@ fn expire_flagged_checks(state: &AppState, config: &AutopilotConfig, now: i64) {
                 None,
             )
         } else {
-            match flagged_card_now(state, &key, &check, config, now) {
+            // It asks the chat's host (up to a few seconds): off the async workers.
+            match crate::chat_message_numbers::off_worker(|| {
+                flagged_card_now(state, &key, &check, config, now)
+            }) {
                 Ok((FlaggedCard::HandsOver, ..)) => continue,
                 Ok((FlaggedCard::Gone, ..)) => (None, None, None),
                 Ok((FlaggedCard::ForTheUser, title, project)) => (

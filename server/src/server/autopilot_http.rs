@@ -662,8 +662,16 @@ async fn decide_flagged(
         ));
     }
     let config = autopilot::read_config(&state.paths);
-    let (card, title, project) =
-        super::autopilot_judge::flagged_card_now(state, key, &check, &config, now)?;
+    // Asks the chat's host, which can take a few seconds: off the async workers.
+    let (card, title, project) = {
+        let (state, key, check, config) =
+            (state.clone(), key.clone(), check.clone(), config.clone());
+        tokio::task::spawn_blocking(move || {
+            super::autopilot_judge::flagged_card_now(&state, &key, &check, &config, now)
+        })
+        .await
+        .map_err(|_| refused("Could not read the card again, so it waits for the user."))??
+    };
     match card {
         super::autopilot_judge::FlaggedCard::HandsOver => {}
         super::autopilot_judge::FlaggedCard::Gone => {

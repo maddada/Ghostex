@@ -998,19 +998,29 @@ async fn answer_session_chat_prompt(
                     return domain_error_response(endpoint_path, request_id, error);
                 }
                 let tool_use_id = params.get("toolUseId").and_then(Value::as_str);
-                // CDXC:Autopilot 2026-11-30 WHY: the host answers whichever open request the id names, but the card every check reads (the flagged-removal gate, Autopilot's rules, the supervisor's check) is the one showing. So an answer that names a request is taken only for the request whose card is showing, from every caller; one for a request behind it waits until its own card shows.
-                if let Some(named) = tool_use_id.map(str::trim).filter(|id| !id.is_empty()) {
-                    let showing = crate::agents::session_chat_prompt_setting(&target.session)
-                        .as_deref()
-                        .and_then(crate::session_chat::parse_stored_session_chat_prompt)
-                        .and_then(|prompt| match prompt {
-                            crate::session_chat::SessionChatInteractivePrompt::Approval {
-                                tool_use_id,
-                                ..
-                            } => tool_use_id,
-                            _ => None,
-                        });
-                    if showing.is_some_and(|showing| showing != named) {
+                // CDXC:Autopilot 2026-11-30 WHY: the host answers whichever open request the id names, but every check (the flagged-removal gate, Autopilot's rules, the supervisor's check) judges the request the host waits on first. So an answer that names a request is taken only for that front request, from every caller; one for a request behind it waits until its own card shows. The host is asked, not the row's copy, which the chat can clear (acp/waiting_request.rs).
+                if let Some(named) = tool_use_id
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                {
+                    let (project_id, session_id) =
+                        (target.project_id.clone(), target.session_id.clone());
+                    let front = tokio::task::spawn_blocking(move || {
+                        crate::acp::waiting_request::host_front_request(&project_id, &session_id)
+                    })
+                    .await
+                    .unwrap_or(crate::acp::waiting_request::HostRequest::NoAnswer);
+                    let refused = match front {
+                        crate::acp::waiting_request::HostRequest::Waiting(prompt) => {
+                            prompt.tool_use_id().is_some_and(|front| front != named)
+                        }
+                        // A silent host: the user's answer is tried as before; an agent's approval
+                        // was refused at the gate (server/flagged_card_gate.rs).
+                        crate::acp::waiting_request::HostRequest::Nothing
+                        | crate::acp::waiting_request::HostRequest::NoAnswer => false,
+                    };
+                    if refused {
                         return domain_error_response(endpoint_path, request_id, prompt_changed());
                     }
                 }
