@@ -73,27 +73,18 @@ impl GhostexGpuiApp {
         )
     }
 
-    /// Something native is drawn over the document inside the main window (the notes list or
-    /// the composer). A browser page cannot sit under GPUI content, so it hides meanwhile. The
-    /// floating files list has a window of its own and leaves the page showing.
-    pub(crate) fn native_docs_browser_area_covered(&self) -> bool {
-        self.native_docs.composer.is_some()
-            || self.native_docs.notes_list_open
-            || self.native_docs.rename_dialog.is_some()
-    }
-
-    /// Creates, replaces or hides the page after the open file or the covering state changed.
+    /// Creates, replaces or hides the page after the open file changed. The notes list, the
+    /// composer and the rename dialog draw over the page, which shows its picture under them
+    /// meanwhile (`app/element/page_cover.rs`).
     pub(crate) fn native_docs_sync_browser_area(&mut self, cx: &mut Context<Self>) {
-        let key = (
-            self.native_docs
-                .active_document()
-                .filter(|document| document.kind.uses_browser_area())
-                .map(|document| {
-                    // Annotate is not part of it: the page switches it without reloading.
-                    (document.path.clone(), document.embed_revision)
-                }),
-            self.native_docs_browser_area_covered(),
-        );
+        let key = self
+            .native_docs
+            .active_document()
+            .filter(|document| document.kind.uses_browser_area())
+            .map(|document| {
+                // Annotate is not part of it: the page switches it without reloading.
+                (document.path.clone(), document.embed_revision)
+            });
         if self.native_docs.browser_area_key.as_ref() == Some(&key) {
             return;
         }

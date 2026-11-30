@@ -205,7 +205,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "newChatPickAgent",
         title: "New Chat: Agent",
-        description: "While a new chat's message box has focus, open the agent list in the bar above it. It takes Option+A from the message box on a Mac (no å there): if your keyboard types a letter with Option+A, pick another key.",
+        description: "While a new chat's message box has focus, open the model picker at the bottom left, where each agent has a tab. It takes Option+A from the message box on a Mac (no å there): if your keyboard types a letter with Option+A, pick another key.",
         default_key: "alt+a",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

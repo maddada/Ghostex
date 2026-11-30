@@ -88,9 +88,21 @@ async fn verify_answer_targets_shown_prompt(
             .get("toolUseId")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty());
-        let stored = crate::agents::session_chat_prompt_setting(&target.session)
-            .as_deref()
-            .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+        // A Native chat's card is checked against the request its host waits on, not the row's
+        // copy (acp/waiting_request.rs).
+        let stored = if crate::acp::session_is_acp(&target.session) {
+            let (project_id, session_id) = (target.project_id.clone(), target.session_id.clone());
+            tokio::task::spawn_blocking(move || {
+                crate::acp::waiting_request::host_front_prompt(&project_id, &session_id)
+            })
+            .await
+            .ok()
+            .flatten()
+        } else {
+            crate::agents::session_chat_prompt_setting(&target.session)
+                .as_deref()
+                .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+        };
         let same = match stored {
             Some(crate::session_chat::SessionChatInteractivePrompt::Approval {
                 tool,
