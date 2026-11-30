@@ -141,9 +141,17 @@ pub fn card(state: &ChatState) -> Option<Value> {
     let lines = preview.lines().count() as u64;
     let degraded = crate::extras::coordinator_quality::degraded_choice(state);
     let confirmed = degraded.is_some() && ui.confirmed == degraded;
+    // gxserver names a GBot chat's message it handed back to the user, which is not the chat's
+    // first, and why it waits (server/src/gbots/user_start.rs).
+    let given = |key: &str| {
+        message
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|words| !words.is_empty())
+    };
     Some(json!({
-        "title": TITLE,
-        "note": if in_box { NOTE_IN_BOX } else { NOTE_NOT_SENT },
+        "title": given("title").unwrap_or(TITLE),
+        "note": if in_box { NOTE_IN_BOX } else { given("note").unwrap_or(NOTE_NOT_SENT) },
         "text": text,
         "preview": preview,
         "inBox": in_box,
