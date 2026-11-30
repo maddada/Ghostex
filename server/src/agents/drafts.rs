@@ -550,16 +550,24 @@ pub(crate) fn switch_draft_agent(
         "launchAgentId",
         "agentName",
         crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY,
-        // The old agent's Native mode: kept, an Antigravity draft switched to Copilot was still
+        // The old agent's Native host: kept, an Antigravity draft switched to Copilot was still
         // read as Antigravity for model picks. The new agent's launch writes its own.
-        crate::acp::SESSION_NON_CLI_ACTIVE_KEY,
-        crate::acp::SESSION_ACP_ACTIVE_KEY,
         crate::acp::SESSION_ACP_FAMILY_KEY,
         crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY,
         // A draft that leaves a CLIProxyAPI hub no longer waits on that hub at a limit.
         crate::accounts::hub::launch::RUNTIME_KEY,
     ] {
         runtime_settings.remove(key);
+    }
+    // Native mode marks go only when on: a `false` is the person's choice of Terminal-based for
+    // this chat, which the new agent's launch keeps (`launch_plan.rs` `runtime_acp_off`).
+    for key in [
+        crate::acp::SESSION_NON_CLI_ACTIVE_KEY,
+        crate::acp::SESSION_ACP_ACTIVE_KEY,
+    ] {
+        if runtime_settings.get(key).and_then(Value::as_bool) == Some(true) {
+            runtime_settings.remove(key);
+        }
     }
     let mut launch_settings = object_field(&session, "launchSettings");
     for key in [
