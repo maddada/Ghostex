@@ -29,6 +29,14 @@ pub(super) async fn route_projects_http(
             request_id,
             &body_json,
             |repository, db, params, _| {
+                // Only gxserver and the user's own devices mark a project as a bot's.
+                let kept;
+                let params = if caller.is_user_device() {
+                    params
+                } else {
+                    kept = crate::bot_projects::keep_bot_project_marks(None, params);
+                    &kept
+                };
                 let project = repository.create_project(params)?;
                 let project =
                     crate::workspaces::place_added_project(repository, db, project, params)?;
@@ -70,6 +78,23 @@ pub(super) async fn route_projects_http(
                         params,
                     )?;
                 }
+                // Only gxserver and the user's own devices mark a project as a bot's.
+                let kept;
+                let params = if caller.is_user_device() || !params.contains_key("launchSettings") {
+                    params
+                } else {
+                    let stored = params
+                        .get("projectId")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|project_id| {
+                            repository
+                                .get_project_without_session_history(project_id)
+                                .ok()
+                                .flatten()
+                        });
+                    kept = crate::bot_projects::keep_bot_project_marks(stored.as_ref(), params);
+                    &kept
+                };
                 let project = repository.update_project(params)?;
                 let project_id = value_text(&project, "projectId")?;
                 schedule_presentation_project_delta(
@@ -211,6 +236,14 @@ pub(super) async fn route_projects_http(
             request_id,
             &body_json,
             |repository, db, params, _| {
+                // Only gxserver and the user's own devices mark a project as a bot's.
+                let kept;
+                let params = if caller.is_user_device() {
+                    params
+                } else {
+                    kept = crate::bot_projects::keep_bot_project_marks(None, params);
+                    &kept
+                };
                 let project = repository.add_project_path(params)?;
                 let project =
                     crate::workspaces::place_added_project(repository, db, project, params)?;
