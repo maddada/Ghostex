@@ -249,6 +249,7 @@ async fn answer(
         .ok_or_else(|| DomainStateError::bad_request("answer is required."))?;
     let reply = match answer.get("type").and_then(Value::as_str) {
         Some("decline") => SecretAnswer::Decline,
+        Some("dismiss") => SecretAnswer::Dismiss,
         Some("save") => SecretAnswer::Save(
             answer
                 .get("secret")
@@ -258,7 +259,7 @@ async fn answer(
         ),
         _ => {
             return Err(DomainStateError::bad_request(
-                "answer.type must be save or decline.",
+                "answer.type must be save, decline or dismiss.",
             ))
         }
     };

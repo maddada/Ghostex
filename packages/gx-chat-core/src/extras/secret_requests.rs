@@ -8,6 +8,9 @@
 //! CDXC:Secrets 2026-11-02 WHY:
 //! An agent asks for a password, key or token with `ghostex secret request`; the card shows its label and reason, a masked field, and Save privately / Decline. The value goes from the field to gxserver, which writes it to an owner-only file the agent's commands read, so it never reaches the transcript, the composer draft, client storage or the model. A request whose agent stopped waiting shows as ended and refuses answers.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/secret_request.rs (desktop and web), apps/mobile/app/src/chat/native/cards/SecretRequestCard.tsx (phone), server/src/secret_requests/ (the store and the CLI's wait).
+//!
+//! CDXC:Secrets 2026-11-30 DECISION:
+//! User: "When saving the key successfully, please make it show a green lock icon, and have a button to close this card on bottom right." A saved card (`saved`) draws its lock in the chat's success green, on the icon only, and gets a Close button at its bottom right (`dismissible`, `closeLabel`). Close sends `answerSecretRequest` with `{ type: "dismiss" }`; gxserver marks the request dismissed and leaves it out of every chat's `secretRequests`, so it stays closed on reload and on the user's other devices while the waiting CLI can still collect its file. The button shows only when gxserver says the row can be closed (`dismissible`), so an older gxserver keeps today's card.
 
 use serde_json::{json, Value};
 
@@ -43,8 +46,9 @@ pub fn receive(state: &mut ChatState, requests: Value) {
     state.session.secret_requests = Some(requests);
 }
 
-/// The cards, oldest first: `[{ id, label, reason, placeholder, status, open, busy, error, note,
-/// closedLabel }]`. Answered cards linger briefly so a second client sees them close.
+/// The cards, oldest first: `[{ id, label, reason, placeholder, status, open, saved, dismissible,
+/// busy, error, note, closedLabel, closeLabel }]`. Answered cards linger briefly so a second
+/// client sees them close; a saved one closes for good on its Close.
 pub fn project(state: &ChatState) -> Value {
     let panels = &state.extras.panels;
     let rows = state
@@ -60,6 +64,7 @@ pub fn project(state: &ChatState) -> Value {
             let id = text(row, "id");
             let status = text(row, "status");
             let open = status == "pending";
+            let saved = status == "saved";
             let busy = panels
                 .secret_request_calls
                 .values()
@@ -85,6 +90,9 @@ pub fn project(state: &ChatState) -> Value {
                 "placeholder": placeholder,
                 "status": status,
                 "open": open,
+                "saved": saved,
+                "dismissible": saved && row.get("dismissible") == Some(&Value::Bool(true)),
+                "closeLabel": "Close",
                 "busy": busy,
                 "error": panels.secret_request_errors.get(id).cloned().unwrap_or_default(),
                 "note": PRIVACY_NOTE,
@@ -98,8 +106,9 @@ pub fn project(state: &ChatState) -> Value {
     Value::Array(cards)
 }
 
-/// Save (`{ requestId, secret }`) or Decline (`{ requestId, decline: true }`) of one card. An
-/// empty Save does nothing; the renderer keeps its Save button off until the field has text.
+/// Save (`{ requestId, secret }`), Decline (`{ requestId, decline: true }`) or, once saved,
+/// Close (`{ requestId, dismiss: true }`) of one card. An empty Save does nothing; the renderer
+/// keeps its Save button off until the field has text.
 pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Option<Effect> {
     let id = action
         .param("requestId")
@@ -107,17 +116,25 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         .map(str::trim)
         .filter(|id| !id.is_empty())?
         .to_string();
-    let open = state
+    let dismiss = action.param("dismiss") == Some(&Value::Bool(true));
+    let answerable = state
         .session
         .secret_requests
         .as_ref()
         .and_then(Value::as_array)
         .is_some_and(|rows| {
-            rows.iter()
-                .any(|row| text(row, "id") == id && text(row, "status") == "pending")
+            rows.iter().any(|row| {
+                text(row, "id") == id
+                    && if dismiss {
+                        text(row, "status") == "saved"
+                            && row.get("dismissible") == Some(&Value::Bool(true))
+                    } else {
+                        text(row, "status") == "pending"
+                    }
+            })
         });
     let panels = &mut state.extras.panels;
-    if !open
+    if !answerable
         || panels
             .secret_request_calls
             .values()
@@ -126,7 +143,9 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         return None;
     }
     let decline = action.param("decline") == Some(&Value::Bool(true));
-    let answer = if decline {
+    let answer = if dismiss {
+        json!({ "type": "dismiss" })
+    } else if decline {
         json!({ "type": "decline" })
     } else {
         let secret = action.param("secret").and_then(Value::as_str)?;

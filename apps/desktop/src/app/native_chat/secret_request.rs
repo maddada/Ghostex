@@ -258,6 +258,13 @@ impl NativeChatView {
         );
     }
 
+    fn dismiss_secret_request(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.invoke(
+            json!({"type":"answerSecretRequest","requestId":id,"dismiss":true}),
+            cx,
+        );
+    }
+
     /// Every secret request card of this session, oldest first, or `None` when there is none.
     pub(super) fn render_secret_requests(
         &mut self,
@@ -301,12 +308,38 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let id = text(card, "id");
-        let look = ToneLook {
+        let mut look = ToneLook {
             icon: "titlebar/lock.svg".to_string(),
             ..tone_look("approval", p)
         };
         let label = text(card, "label");
         if card["open"] != true {
+            // CDXC:Secrets 2026-11-30 DECISION (packages/gx-chat-core/src/extras/secret_requests.rs): a saved card's lock is the success green, and it closes with its Close button.
+            if card["saved"] == true {
+                look.hue = Some(p.success());
+            }
+            let busy = card["busy"] == true;
+            let mut footer_end = Vec::new();
+            if card["dismissible"] == true {
+                let close_id = id.clone();
+                footer_end.push(
+                    self.tone_button(
+                        gpui::SharedString::from(format!("secret-request-close:{id}")),
+                        &text(card, "closeLabel"),
+                        None,
+                        ToneButton::Secondary,
+                        None,
+                        busy,
+                        p,
+                    )
+                    .when(!busy, |button| {
+                        button.on_click(cx.listener(move |this, _, _, cx| {
+                            this.dismiss_secret_request(&close_id, cx)
+                        }))
+                    })
+                    .into_any_element(),
+                );
+            }
             return self.tone_card(
                 ToneCardParts {
                     look,
@@ -316,7 +349,7 @@ impl NativeChatView {
                     body: Vec::new(),
                     footer_start: Vec::new(),
                     footer_note: None,
-                    footer_end: Vec::new(),
+                    footer_end,
                 },
                 None,
                 None,

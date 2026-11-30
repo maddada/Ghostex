@@ -61,6 +61,9 @@ struct SecretRequest {
     status: SecretRequestStatus,
     answered_at_ms: Option<i64>,
     file: Option<PathBuf>,
+    /// The user closed the saved card: no chat lists it any more, though the waiting CLI can
+    /// still collect its file.
+    dismissed: bool,
 }
 
 /// What a chat client draws: never the value, never the file path.
@@ -78,6 +81,11 @@ pub(crate) struct SecretRequestView {
     /// A 1Password provider was set up when the agent asked, so the card may say an `op://`
     /// reference works too.
     pub(crate) accepts_reference: bool,
+    /// A saved card the user may close (`answer` with [`SecretAnswer::Dismiss`]); clients that
+    /// do not know the field show no close button, which is how a newer client knows an older
+    /// gxserver cannot close one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) dismissible: bool,
 }
 
 /// What the waiting CLI gets back.
@@ -123,6 +131,8 @@ pub(crate) struct NewSecretRequest {
 pub(crate) enum SecretAnswer {
     Save(String),
     Decline,
+    /// Closes a saved card on every client.
+    Dismiss,
 }
 
 #[derive(Default)]
@@ -246,6 +256,7 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<String, SecretRequestErr
             status: SecretRequestStatus::Pending,
             answered_at_ms: None,
             file: None,
+            dismissed: false,
         },
     );
     Ok(id)
@@ -268,7 +279,11 @@ pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<Secret
     let mut views: Vec<SecretRequestView> = registry
         .requests
         .values()
-        .filter(|request| request.project_id == project_id && request.session_id == session_id)
+        .filter(|request| {
+            request.project_id == project_id
+                && request.session_id == session_id
+                && !request.dismissed
+        })
         .map(|request| SecretRequestView {
             id: request.id.clone(),
             label: request.label.clone(),
@@ -278,6 +293,7 @@ pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<Secret
             created_at_ms: request.created_at_ms,
             expires_at_ms: request.expires_at_ms,
             accepts_reference: request.accepts_reference,
+            dismissible: request.status == SecretRequestStatus::Saved,
         })
         .collect();
     views.sort_by(|left, right| {
@@ -305,6 +321,16 @@ pub(crate) fn answer(
         .get_mut(id)
         .filter(|request| request.project_id == project_id && request.session_id == session_id)
         .ok_or(SecretRequestError::NotFound)?;
+    if let SecretAnswer::Dismiss = answer {
+        // Only a saved card closes this way; an open one is answered, the others leave alone.
+        if request.status != SecretRequestStatus::Saved {
+            return Err(SecretRequestError::Invalid(
+                "Only a saved secret's card can be closed.",
+            ));
+        }
+        request.dismissed = true;
+        return Ok(());
+    }
     match request.status {
         SecretRequestStatus::Pending => {}
         SecretRequestStatus::Saved | SecretRequestStatus::Declined => {
@@ -332,6 +358,7 @@ pub(crate) fn answer(
             request.file = Some(file);
             request.status = SecretRequestStatus::Saved;
         }
+        SecretAnswer::Dismiss => {}
     }
     request.answered_at_ms = Some(now);
     drop(registry);
