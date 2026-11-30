@@ -2,7 +2,8 @@
 //! device (the phone) save the computer's `voiceAgentXaiVoice` / `voiceAgentOpenaiVoice`,
 //! `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`,
 //! `voiceAgentTurnWords` (`call_language.rs`) and the six read-out settings (`readOut`,
-//! `read_out.rs`).
+//! `read_out.rs`), which only the user's own devices may send (`voice_read_out_refused` in
+//! server/security_gates.rs).
 //!
 //! CDXC:VoiceMode 2026-10-20 WHY:
 //! The voice and the speed are the computer's settings, shared by every client, so the phone saves them here instead of keeping its own. The write goes through the running desktop app's `updateSettingsPatch` (CDXC:Settings 2026-09-09: settings writes go through the app, never a direct file write); this endpoint only checks the values first, so a remote client can change these two settings and nothing else.

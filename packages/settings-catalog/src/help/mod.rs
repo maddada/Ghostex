@@ -136,8 +136,24 @@ pub struct Catalog {
 /// through gxserver's API or `ghostex settings set`.
 pub const AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING: &str = "agentPagesOpenWithoutAsking";
 
+/// What the voice agent reads out (Settings > Voice Agent > Read-out): the six keys
+/// server/src/voice_agent/read_out.rs reads.
+///
+/// CDXC:VoiceMode 2026-11-30 DECISION: User, through the coordinator: the six read-out settings are changeable only by the user, since they keep content away from the voice provider. So gxserver's API and `ghostex settings set` never write them; you change them in Settings > Voice Agent or in the phone's Settings › Voice, whose save route takes them from your own devices only (`voice_read_out_refused` in server/src/server/security_gates.rs).
+pub const VOICE_READ_OUT_SETTINGS: [&str; 6] = [
+    "voiceAgentReadQuestions",
+    "voiceAgentReadDiffs",
+    "voiceAgentReadCommands",
+    "voiceAgentReadCode",
+    "voiceAgentReadPaths",
+    "voiceAgentReadLongAnswers",
+];
+
 fn agent_denied_key(key: &str) -> bool {
-    if key == "analyticsEnabled" || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING {
+    if key == "analyticsEnabled"
+        || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING
+        || VOICE_READ_OUT_SETTINGS.contains(&key)
+    {
         return true;
     }
     let lowered = key.to_lowercase();
