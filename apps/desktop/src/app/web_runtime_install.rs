@@ -79,12 +79,25 @@ impl GhostexGpuiApp {
         // Kept in both logs, with the file this process loaded and the folder it was pointed at:
         // the host log is where `gpui.cefRuntime.ready` is, and a report built from it showed no
         // failure at all (GitHub #889).
+        let loaded = cef::loaded_library_path();
         let details = serde_json::json!({
-            "error": message,
+            "error": cef_component_window::cef_runtime_log_text(&message),
             "restartRequired": permanent,
-            "loadedLibrary": cef::loaded_library_path().map(|path| path.display().to_string()),
+            "loadedLibrary": loaded
+                .as_ref()
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned()),
+            "loadedFrom": loaded.as_ref().map(|path| {
+                if cef_component_window::path_is_in_cef_runtime_folder(path) {
+                    "runtimeFolder"
+                } else {
+                    "elsewhere"
+                }
+            }),
             "runtimeFolder": std::env::var_os(cef_component_window::CEF_RUNTIME_DIR_ENV)
-                .map(|folder| folder.to_string_lossy().into_owned()),
+                .map(|folder| {
+                    cef_component_window::cef_runtime_folder_log_name(std::path::Path::new(&folder))
+                }),
         });
         support_logs::append(
             support_logs::GpuiSupportLog::CrashReports,
@@ -206,7 +219,11 @@ impl GhostexGpuiApp {
                     support_logs::append_always(
                         support_logs::GpuiSupportLog::HostLifecycle,
                         "gpui.cefRuntime.installFailed",
-                        serde_json::json!({ "error": error, "reinstall": reinstall }),
+                        serde_json::json!({
+                            "error": cef_component_window::cef_runtime_log_text(error),
+                            "noConnection": crate::component_store::is_no_connection_failure(error),
+                            "reinstall": reinstall,
+                        }),
                     );
                 }
                 let result = result.map_err(|error| web_runtime_install_failure_notice(&error));
@@ -346,6 +363,7 @@ impl GhostexGpuiApp {
     /// Redraws everything that shows the runtime's state: the web views' prompts, the Plugins row
     /// and the prompt dialog of a modal waiting for the runtime.
     pub(crate) fn refresh_web_runtime_views(&mut self, cx: &mut gpui::Context<Self>) {
+        self.republish_updates_for_web_runtime(cx);
         // The Plugins status measures the installed component on disk, so it is only rebuilt
         // while something that shows it (Settings) is open.
         if self.app_modal_window.is_some() || self.native_app_modal.is_some() {

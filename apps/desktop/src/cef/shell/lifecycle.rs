@@ -203,14 +203,9 @@ fn unsupported_cef_api_message(library: Option<&std::path::Path>) -> String {
         Some(found) => format!("is CEF {found}, but this version of Ghostex needs CEF {expected}."),
         None => format!("is not CEF {expected}, the one this version of Ghostex needs."),
     };
-    // The loader reports the path its own way (letter case, a `\\?\` prefix), so compare what
-    // the file system says both are.
-    let real = |path: &std::path::Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let stray = library.filter(|library| {
-        let in_chosen_folder = std::env::var_os(crate::cef_component_window::CEF_RUNTIME_DIR_ENV)
-            .map(std::path::PathBuf::from)
-            .is_some_and(|folder| real(library).starts_with(real(&folder)));
-        !(in_chosen_folder && crate::cef_component_window::cef_runtime_is_downloaded_component())
+        !(crate::cef_component_window::path_is_in_cef_runtime_folder(library)
+            && crate::cef_component_window::cef_runtime_is_downloaded_component())
     });
     match stray {
         Some(library) => format!(
