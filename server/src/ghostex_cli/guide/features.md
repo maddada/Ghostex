@@ -295,9 +295,11 @@ view from the strip.
   project when no project is open), using your last-used agent for that project in
   your default view (Chat or Terminal). In Chat View, the setup bar above the
   message box lets you change the project (Option+O), computer (Option+M),
-  folder or worktree or Cloud Box (Option+W), branch or box (Option+B), agent
-  (Option+A), and model and effort (Option+P), or toggle **No project** (moves
-  the draft to No project) and **Coordinator** before sending the first message.
+  folder or worktree or Cloud Box (Option+W) and branch or box (Option+B), or
+  toggle **No project** (moves the draft to No project) and **Coordinator**
+  before sending the first message. The agent, model and effort are picked from
+  the model pill at the bottom left of the message box (Option+P, or Option+A),
+  which has a tab for each agent.
   Cmd+Shift+T opens a new
   terminal, Cmd+T always opens a new browser tab, Cmd+Ctrl+Shift+F forks the
   focused session, and Cmd+D splits (from a session in a sidebar folder, the new
@@ -861,8 +863,8 @@ next to the bell, in both the Unified and the Project layout) immediately
 starts a one-click chat draft in the open session's project (or No project when
 no session is open), using that project's remembered agent. Before you send the
 first message, the setup bar above the message box lets you change the project,
-computer, worktree, agent, or model, or toggle **No project** and
-**Coordinator** (an untouched draft is removed when you leave it). A project's
+computer or worktree, or toggle **No project** and **Coordinator**, and the model
+pill at the bottom left picks the agent and model (an untouched draft is removed when you leave it). A project's
 "+" and the "+" on a project in the filter open that project's agent menu
 (New Coordinator…, its agents, Cloud Box where offered, and Terminal). When a
 project sheet opens to pick where a new session starts, **New Chat** is its
@@ -878,9 +880,10 @@ in the sidebar that slides in while the sidebar is hidden. Click it (or press
 Cmd+N) to start a one-click chat draft with your last-used agent in the active
 project (or No project when no project is open). Before you send the first
 message, the setup bar above the message box lets you switch the project
-(Option+O), computer (Option+M), folder or worktree or Cloud Box (Option+W),
-branch or box (Option+B), agent (Option+A), and model (Option+P), or toggle
-**No project** and **Coordinator** in place while keeping what you typed. Once
+(Option+O), computer (Option+M), folder or worktree or Cloud Box (Option+W) and
+branch or box (Option+B), or toggle **No project** and **Coordinator** in place
+while keeping what you typed; the model pill at the bottom left (Option+P, or
+Option+A) switches the agent and model. Once
 a message is sent the setup bar is gone and the chat stays in its project. To
 open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
 (☰) or a project header's chat menu.
@@ -3691,8 +3694,13 @@ after it the reasoning level, for example "Opus 5.5 High". Claude's Opus 5.5
 comes with a 1M or a 200K context window: picking it from another model always
 starts on 1M, and the pill only names the window when it is 200K
 ("Opus 5.5 High · 200K"). Click it to open the model picker: a row of agent tabs
-with a starred Favorites tab first (only agents that are turned on in Settings >
-Agents and installed on this computer get a tab, plus the chat's own agent),
+with a starred Favorites tab first, in the order of Settings > Agents (only agents
+that are turned on there and installed on this computer get a tab, plus the
+chat's own agent; the row scrolls sideways when they do not all fit). In a new
+chat, before the first message, every agent you can start gets its own tab, a
+second Claude such as Claude (work) too, and picking there starts the chat with
+that agent; an agent whose models Ghostex can't list has one **Start with**
+row and starts on its own default model,
 a **+** at the row's right end that opens Settings > Agents (on the phone, the
 computer's Agent CLIs) to install or turn on more, the models of the chosen tab (starred ones
 first, in alphabetical order, then the rest in their usual order),
@@ -4525,7 +4533,11 @@ folders and temporary-folder exclusions (an extra folder is left out when it is 
 the secret folders, does not exist, or is named through a link the chat could change). A gbot API chat keeps its own two profiles
 (read-only, or its folder and the network) whatever the file says. Ghostex's list of
 secret folders applies on every one of these levels: a config file cannot take a folder
-off it. This is about the sandbox
+off it. Where a chat may write your home folder (a No project chat that is not
+read-only, a gbot chat on the full profile, or a Codex config of yours that makes the
+home folder writable), that list is a guard, not a wall: a file the chat leaves in your
+home folder can run later outside the sandbox, when the next chat or terminal starts.
+This is about the sandbox
 setting only: MCP servers a project's config defines still start as Codex starts them,
 outside the sandbox, once Codex trusts the project.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
@@ -5635,8 +5647,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 - **Answers approval cards** (permission prompts, Connectors cards and folder
   trust), as **When it asks permission** says: **Wait for me** (only your click
   answers them), **Safe steps** (approves reads, builds, tests, edits and local
-  commits inside the project; anything else waits for you and every hard limit
-  is declined) or **All but limits** (the default; approves anything that
+  commits inside the project, and a chained or piped command only when every
+  part of it is one; anything else waits for you and every hard limit is
+  declined) or **All but limits** (the default; approves anything that
   crosses no hard limit). Each card waits a minute for you first, so at your
   desk you answer it yourself. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
@@ -6568,6 +6581,16 @@ with the same voice at the same speed and in the same mode. Once a call
 recalled the last conversation, it shows "Remembering last conversation" with
 Forget (a computer with an older Ghostex still offers the "Last conversation"
 card with Continue, Start fresh and Forget).
+With a phone app version that has waiting music (it comes with a new app version, not with an
+update of Ghostex on the computer or an over-the-air update of the app), a live voice call from
+the phone plays quiet waiting music while the agent works: once the agent has first spoken in the
+call, it starts when the agent has been thinking or running a tool for 1.5 s without a break,
+fades out as soon as the agent speaks or you talk, and stops when the call ends. It plays in the
+call's own audio and never plays in recorded-turn calls, Dictate or Read aloud. Its settings
+are in the phone's Settings > Voice under Calls on this phone and are kept on that phone, not on
+the computer: a Waiting music switch (off until you turn it on), its own volume from 0 to 100 %
+(30 % by default), and a choice of pieces, each with a short preview that also works while the
+switch is off. Calls from the desktop have no waiting music.
 
 The voice agent is a built-in extension, on by default; its settings are
 Settings > Voice Agent, under App in the Settings sidebar right below Dictation.

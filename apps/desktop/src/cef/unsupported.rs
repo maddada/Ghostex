@@ -246,6 +246,10 @@ impl CefBrowser {
         None
     }
 
+    pub fn capture_viewport(&self) -> Option<PageScreenshot> {
+        None
+    }
+
     pub fn wait_for_page_settled(&self, _timeout_ms: u64) -> Option<PageSettled> {
         None
     }
@@ -288,6 +292,8 @@ impl CefBrowser {
     }
 
     pub fn set_motion_hidden(&self, _hidden: bool, _fade_in: std::time::Duration) {}
+
+    pub fn set_covered(&self, _covered: bool) {}
 
     pub fn order_front(&self) {}
 

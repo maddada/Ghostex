@@ -122,6 +122,8 @@ pub fn switch_draft_agent_with(
     let known =
         crate::menus::option_menus::DraftAgent::list(state.session.available_agents.as_ref())
             .is_some_and(|agents| agents.iter().any(|agent| agent.agent_id == agent_id));
+    // A model still waiting for an earlier switch's agent is not this pick's.
+    state.pickers.draft_handoff_model = None;
     if !known || state.session.session_agent_id.as_deref() == Some(agent_id) {
         return Vec::new();
     }
@@ -159,6 +161,7 @@ pub fn switch_after_flush(
     if let Some(message) = error {
         // A refused flush throws out of the arm before the call is made.
         state.menus.draft_agent_switch = None;
+        state.pickers.draft_handoff_model = None;
         state.core.fail(message.to_string(), None);
         return Vec::new();
     }
@@ -200,6 +203,7 @@ pub fn switch_settled(
     state: &mut ChatState,
     context: &crate::state::ChatContext,
     request_id: u64,
+    outcome: &crate::wire::RpcOutcome,
 ) -> Vec<Effect> {
     if state
         .menus
@@ -211,6 +215,10 @@ pub fn switch_settled(
         return Vec::new();
     }
     state.menus.draft_agent_switch = None;
+    // A refused switch leaves the draft on its old agent: the model picked for the new one goes.
+    if matches!(outcome, crate::wire::RpcOutcome::Err { .. }) {
+        state.pickers.draft_handoff_model = None;
+    }
     let effects = crate::session::reads::request_resync(state, context);
     // `for (const delay of [2000, 6000]) schedule(() => chat.refresh(), delay)`: two more reads
     // follow, because the daemon settles the switched agent a moment after the call answers.

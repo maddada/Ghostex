@@ -1,6 +1,7 @@
 //! Rename and Delete for a drawing, from its ⋯ in the switcher: the Files view's rename dialog
-//! look (native_docs/rename_dialog.rs) over the Canvas view. The drawing's page hides while a
-//! dialog is up, because a browser page cannot sit under GPUI content.
+//! look (native_docs/rename_dialog.rs) over the Canvas view. A browser page cannot sit under GPUI
+//! content, so while a dialog is up the drawing's page shows its picture instead
+//! (`app/element/page_cover.rs`).
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -193,6 +194,7 @@ impl GhostexGpuiApp {
                     .id("canvas-dialog-backdrop")
                     .absolute()
                     .inset_0()
+                    .child(crate::app::element::page_cover())
                     .flex()
                     .items_center()
                     .justify_center()
