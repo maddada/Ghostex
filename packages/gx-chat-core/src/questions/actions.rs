@@ -490,6 +490,19 @@ fn dismiss_notice(
             &serde_json::json!({ "kind": "restartAgent", "actionId": "dismissIgnoredFlags" }),
         ));
     }
+    // One of a Native agent's own notices (an MCP server that did not start, a chat that started
+    // read-only): gxserver hears of it so the next one behind it shows
+    // (server/src/acp/driver_codex_notices.rs).
+    if notice.kind == "agentNote" {
+        effects.extend(answer_prompt(
+            state,
+            &serde_json::json!({
+                "kind": "restartAgent",
+                "actionId": "dismissAgentNote",
+                "noticeDetectedAt": notice.detected_at,
+            }),
+        ));
+    }
     // Dismissing a quota-blocked card (Q4461) dismisses the sidebar red dot on gxserver without
     // arming auto-resume. While already in `quotaWaiting`, Dismiss only hides the card locally
     // (Stop cancels the wait).

@@ -71,6 +71,14 @@ pub enum SessionChatSendStep {
     VerifyTerminalPicker {
         agent: String,
     },
+    /// Read the screen again before the next keys of an answer to Antigravity's ask_question are
+    /// written, and stop the job unless its question panel is up at the question they are for,
+    /// with no permission panel on screen (`antigravity_question_key_refusal`).
+    VerifyAntigravityQuestion(crate::session_chat_send::AntigravityQuestionCheck),
+    /// A pick of a row on the chat's card for Antigravity's permission panel: read the screen and
+    /// type the row's digit only while the panel is still the one the pick was made on
+    /// (`antigravity_row_answer_key`); otherwise stop the job and type nothing.
+    GuardAntigravityApprovalRow(crate::session_chat_antigravity_permission::AntigravityRowPick),
     /// Answer a chat card for OMP's tool approval at the front of the send queue: read the screen
     /// and type the Approve row's keys (`allow`) or Escape only while the dialog shows exactly the
     /// card's request (`omp_card_answer_key`), the keys read from that same screen; otherwise stop

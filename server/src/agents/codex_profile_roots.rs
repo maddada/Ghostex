@@ -1,0 +1,286 @@
+//! The folders Ghostex's Codex permission profiles list on Linux besides their fixed entries: the
+//! chat's folder where it needs an entry of its own, and the folders above a denied path that have
+//! to stay where they are.
+
+use std::path::{Path, PathBuf};
+
+/// The folders Codex itself keeps read-only, and in place, right under every writable root.
+const KEPT_BY_CODEX: [&str; 3] = [".git", ".codex", ".agents"];
+
+/// The Codex config flag a Terminal-based launch on a deny profile gets on Linux: the chat's
+/// commands run with `TMPDIR=/tmp`.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security review of PR #896, finding 2: `:workspace` has a `":tmpdir"` entry, which Codex resolves from the command's `TMPDIR` each time it builds a sandbox. A `TMPDIR` two or more folders deep inside the home folder is a path the chat's own commands can rename or re-link, and one that then led into a denied folder opened it (measured, codex-cli 0.172.0). A Native chat's Codex is started without `TMPDIR` (`spawn_and_init_codex`); a launch line cannot unset a variable without changing its first word, which the launch code reads as the program, so it sets the variable for the commands instead: with this flag the entry names `/tmp`, which the profile makes writable anyway and no command can replace (measured: the denied folder stayed closed with `TMPDIR` a link to it before the start, and with the folder above `TMPDIR` swapped during the chat). A dotted key, so a `shell_environment_policy` of the user's own keeps its other keys.
+pub(crate) const CODEX_TMPDIR_FLAG: &str = "shell_environment_policy.set.TMPDIR=\"/tmp\"";
+
+/// What one of Ghostex's Codex profiles lists as writable besides its fixed entries. Empty outside
+/// Linux.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// A deny entry is a path, and Codex's Linux sandbox closes it by mounting over that path for each command. A folder above the denied one that is an ordinary folder in a writable place could be renamed by a command, and the next command found the secrets under the new name with no entry naming them (measured on codex-cli 0.172.0 with `~/.config` above `~/.config/gh`, on the workspace and the full level). A folder that is a writable root of its own is a mount and cannot be renamed ("Device or resource busy"), so every folder between a writable root and a denied path is listed as one (`held`), by its real path. Listing only the folder right above is not enough: with `~/.local/share` listed and `~/.local` not, `~/.local` was renamed.
+/// Never listed: `.git`, `.codex` and `.agents` right under a writable root, and anything below them. Codex keeps those read-only and in place by itself, and an entry for one would make it writable (with `~/.codex` listed a command could write Codex's own `config.toml`).
+/// The same holds for the chat's folder on the workspace level: `:workspace` makes the chat's folder writable by its path, so a folder above it that a command can rename, or a link on the way to it that a command can re-point, decides what that path names. A chat whose folder is inside `/tmp`, or is reached through a link, gets the workspace level written out instead (`written_out`): `/` readable, `/tmp` writable, and the folder by its real path only when `/tmp` does not cover it. That is what the full level does for the home folder and `/tmp` (`codex_full_chat_root`).
+/// One spelling for every path: the denied paths are written by their real paths (`codex_deny_paths`), so each writable folder a denied path can lie in is written by its real path too, the home folder (`codex_home_root`) and the chat's folder included. Security review of PR #900, finding 1: with a home folder reached through a link, the denied paths were real paths and the home folder was still `~`, which Codex mounted by the link's name over the denied folders right under it, and they were readable. For the same reason the workspace level is written out for any chat folder whose path has a link in it, wherever the link is kept, and a gbot API chat's folder is listed by its real path.
+/// Linux only: macOS's sandbox has no mounts, so an entry there holds nothing in place.
+/// SEE-ALSO: `check_thread_reply` in server/src/acp/driver_codex_keep_default.rs accepts exactly these roots in a thread open's reply; the profiles are written in server/src/acp/driver_codex.rs (Native), server/src/agents/home_secret_folders.rs (Terminal-based) and `build_cli_switch_argv_with_options` in server/src/acp/spec.rs (Switch to Terminal).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodexProfileRoots {
+    /// The chat's folder as a root of its own, by its real path.
+    pub(crate) chat_root: Option<String>,
+    /// The folders above a denied path that are roots of their own so they stay in place, by
+    /// their real paths, outermost first.
+    pub(crate) held: Vec<String>,
+    /// The workspace level is written out, without `extends = ":workspace"`.
+    pub(crate) written_out: bool,
+}
+
+impl CodexProfileRoots {
+    /// Every root, the chat's folder first.
+    pub(crate) fn listed(&self) -> impl Iterator<Item = &str> {
+        self.chat_root
+            .iter()
+            .chain(self.held.iter())
+            .map(String::as_str)
+    }
+
+    /// The roots as `"<path>"="write"` entries of a profile's `filesystem` table.
+    pub(crate) fn write_entries(&self) -> Vec<String> {
+        self.listed()
+            .map(|root| format!("{}=\"write\"", super::codex_toml_string(root)))
+            .collect()
+    }
+}
+
+fn real(path: &Path) -> Option<PathBuf> {
+    path.canonicalize().ok()
+}
+
+/// The roots of the full-access profile: the chat's folder when the home folder and `/tmp` do not
+/// cover it, and the folders held in place under the three.
+pub(crate) fn codex_full_roots(
+    cwd: Option<&str>,
+    deny_paths: &[String],
+    linux: bool,
+) -> CodexProfileRoots {
+    if !linux {
+        return CodexProfileRoots::default();
+    }
+    let chat_root = super::codex_full_chat_root(cwd);
+    let home = crate::accounts::launch::home().ok();
+    let writable: Vec<PathBuf> = [
+        home.as_deref().and_then(real),
+        real(Path::new("/tmp")),
+        chat_root.as_deref().map(PathBuf::from),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    CodexProfileRoots {
+        held: held_folders(&writable, deny_paths),
+        chat_root,
+        written_out: false,
+    }
+}
+
+/// The roots of the workspace profile, and whether it is written out instead of extending
+/// `:workspace`.
+pub(crate) fn codex_workspace_roots(
+    cwd: Option<&str>,
+    deny_paths: &[String],
+    linux: bool,
+) -> CodexProfileRoots {
+    if !linux {
+        return CodexProfileRoots::default();
+    }
+    // The one temporary folder of these chats: Codex runs them with no `TMPDIR` of its own
+    // (`CODEX_TMPDIR_FLAG`, and `spawn_and_init_codex` for a Native chat).
+    let temporary: Vec<PathBuf> = real(Path::new("/tmp")).into_iter().collect();
+    let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
+    let chat = cwd.and_then(|cwd| real(Path::new(cwd)));
+    let covered = chat
+        .as_ref()
+        .is_some_and(|chat| temporary.iter().any(|folder| chat.starts_with(folder)));
+    let as_named = match (cwd, &chat) {
+        // Named by its own real path, outside `/tmp`: `:workspace` and the profile's real paths
+        // mean the same folder, and nothing above it is the chat's to rename.
+        (Some(cwd), Some(chat)) => !covered && Path::new(cwd) == chat.as_path(),
+        // No folder given, or one that does not resolve (Codex cannot start in it): nothing
+        // to read a real path from, so the profile stays as Codex's own level.
+        _ => true,
+    };
+    let chat_root = match &chat {
+        Some(chat) if !as_named && !covered => Some(chat.to_string_lossy().into_owned()),
+        _ => None,
+    };
+    let mut writable = temporary;
+    // Either way the chat's folder is writable: through `:workspace`, its own entry, or `/tmp`.
+    writable.extend(chat);
+    CodexProfileRoots {
+        held: held_folders(&writable, deny_paths),
+        chat_root,
+        written_out: !as_named,
+    }
+}
+
+/// The roots of a gbot API chat's workspace profile, whose only writable folder is the chat's: that
+/// folder by its real path, and the folders held in place under it.
+pub(crate) fn codex_api_workspace_roots(
+    cwd: Option<&str>,
+    deny_paths: &[String],
+    linux: bool,
+) -> CodexProfileRoots {
+    if !linux {
+        return CodexProfileRoots::default();
+    }
+    let chat = cwd
+        .map(str::trim)
+        .filter(|cwd| !cwd.is_empty())
+        .and_then(|cwd| real(Path::new(cwd)));
+    CodexProfileRoots {
+        held: held_folders(chat.as_slice(), deny_paths),
+        chat_root: chat.map(|chat| chat.to_string_lossy().into_owned()),
+        written_out: false,
+    }
+}
+
+/// The `filesystem={...}` entries of a gbot API chat's workspace profile: `/` readable, the chat's
+/// folder writable (by the real path `roots` has for it, else as given), the held folders, the
+/// denies.
+pub(crate) fn codex_api_workspace_filesystem(
+    cwd: Option<&str>,
+    roots: &CodexProfileRoots,
+    deny_paths: &[String],
+) -> String {
+    let mut entries = vec!["\"/\"=\"read\"".to_string()];
+    if roots.chat_root.is_none() {
+        if let Some(cwd) = cwd.map(str::trim).filter(|cwd| !cwd.is_empty()) {
+            entries.push(format!("{}=\"write\"", super::codex_toml_string(cwd)));
+        }
+    }
+    entries.extend(roots.write_entries());
+    entries.extend(
+        deny_paths
+            .iter()
+            .map(|path| format!("{}=\"deny\"", super::codex_toml_string(path))),
+    );
+    entries.join(", ")
+}
+
+/// The home folder as the Linux full-access profile lists it: `~`, or its real path when a link
+/// lies on the way to it (see [`CodexProfileRoots`]).
+pub(crate) fn codex_home_root() -> String {
+    crate::accounts::launch::home()
+        .ok()
+        .and_then(|home| {
+            let resolved = real(&home)?;
+            (resolved != home).then(|| resolved.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "~".to_string())
+}
+
+/// The workspace profile's inline table for `roots`: Codex's `:workspace` with the denies, or the
+/// same level written out (`CodexProfileRoots::written_out`; no `":tmpdir"` entry there, the chat's
+/// Codex has no `TMPDIR` besides `/tmp`). `network_key` writes
+/// `network={enabled=false}` on the extending form too (the written-out form always has it:
+/// without `:workspace` nothing else says the network is off).
+pub(crate) fn codex_workspace_profile(
+    roots: &CodexProfileRoots,
+    deny_paths: &[String],
+    network_key: bool,
+) -> String {
+    let denies = deny_paths
+        .iter()
+        .map(|path| format!("{}=\"deny\"", super::codex_toml_string(path)));
+    if roots.written_out {
+        let mut entries = vec![
+            "\"/\"=\"read\"".to_string(),
+            "\"/tmp\"=\"write\"".to_string(),
+        ];
+        entries.extend(roots.write_entries());
+        entries.extend(denies);
+        return format!(
+            "{{filesystem={{{}}}, network={{enabled=false}}}}",
+            entries.join(", ")
+        );
+    }
+    let mut entries = roots.write_entries();
+    entries.extend(denies);
+    format!(
+        "{{extends=\":workspace\", filesystem={{{}}}{}}}",
+        entries.join(", "),
+        if network_key {
+            ", network={enabled=false}"
+        } else {
+            ""
+        }
+    )
+}
+
+/// The folders above each of `deny_paths` that lie inside one of the `writable` folders (real
+/// paths), by their real paths: the ones a command could otherwise rename. `deny_paths` are the
+/// ones a profile gets (`codex_deny_paths`), so each one exists.
+fn held_folders(writable: &[PathBuf], deny_paths: &[String]) -> Vec<String> {
+    let home = crate::accounts::launch::home().ok();
+    let denied: Vec<PathBuf> = deny_paths
+        .iter()
+        .filter_map(|path| match path.strip_prefix("~/") {
+            Some(rest) => home.as_ref().map(|home| home.join(rest)),
+            None => Some(PathBuf::from(path)).filter(|path| path.is_absolute()),
+        })
+        .filter_map(|path| real(&path))
+        .collect();
+    let mut held: Vec<PathBuf> = Vec::new();
+    for above in denied.iter().filter_map(|path| path.parent()) {
+        for root in writable {
+            let Ok(rest) = above.strip_prefix(root) else {
+                continue;
+            };
+            let mut folder = root.clone();
+            for part in rest.components() {
+                if KEPT_BY_CODEX.iter().any(|kept| part.as_os_str() == *kept) {
+                    break;
+                }
+                folder.push(part);
+                // A folder that is denied itself is closed already, and so is everything below.
+                if denied.iter().any(|other| folder.starts_with(other)) {
+                    break;
+                }
+                if !held.contains(&folder) {
+                    held.push(folder.clone());
+                }
+            }
+        }
+    }
+    held.into_iter()
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// A profile's inline TOML table (the text a `-c permissions.<name>=...` flag carries) as the JSON
+/// value a Codex app-server request takes for the same table. `None` when the text is not one
+/// inline table of strings, booleans, whole numbers, arrays and tables.
+pub(crate) fn codex_profile_table(body: &str) -> Option<serde_json::Value> {
+    fn json(value: &toml_edit::Value) -> Option<serde_json::Value> {
+        Some(match value {
+            toml_edit::Value::String(text) => serde_json::Value::String(text.value().clone()),
+            toml_edit::Value::Boolean(flag) => serde_json::Value::Bool(*flag.value()),
+            toml_edit::Value::Integer(number) => serde_json::Value::from(*number.value()),
+            toml_edit::Value::Array(items) => {
+                serde_json::Value::Array(items.iter().map(json).collect::<Option<Vec<_>>>()?)
+            }
+            toml_edit::Value::InlineTable(table) => serde_json::Value::Object(
+                table
+                    .iter()
+                    .map(|(key, value)| Some((key.to_string(), json(value)?)))
+                    .collect::<Option<serde_json::Map<_, _>>>()?,
+            ),
+            toml_edit::Value::Float(_) | toml_edit::Value::Datetime(_) => return None,
+        })
+    }
+    let document = format!("profile = {body}")
+        .parse::<toml_edit::DocumentMut>()
+        .ok()?;
+    let table = document.get("profile")?.as_value()?;
+    table.is_inline_table().then(|| json(table)).flatten()
+}
