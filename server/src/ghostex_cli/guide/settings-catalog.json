@@ -11244,6 +11244,18 @@
       "agentWritable": false
     },
     {
+      "key": "antigravityPrivateProfile",
+      "title": "Private profile",
+      "subtitle": "Native Antigravity chats start in a profile of their own, with its own chats and settings and only your skills and AGENTS.md. It uses this computer's Antigravity sign-in. Google and Antigravity variables from your environment and your own Antigravity agents, plugins, hooks and MCP servers are left out. Terminal-based chats and chats started before keep using your own Antigravity. Commands the agent runs see your config folders through links; a new one they create stays in the profile. The Profile account row under the switch says whether Antigravity is signed in. Only you can change it, in the desktop app's Settings. Needs this computer's keyring. Linux computers only for now.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "agentDefaultModels",
       "title": "Default model",
       "subtitle": "Choose the model new chats and threads of this agent start on. Overrides the last model you picked in chat.",

@@ -161,6 +161,13 @@ pub fn store_problem() -> Option<String> {
     Store::current().err().map(|error| error.to_string())
 }
 
+/// Whether this process can reach the desktop's keyring: on Linux, a Secret Service that opens a
+/// session on the session bus. Asks the user nothing.
+#[cfg(target_os = "linux")]
+pub fn secret_service_reachable() -> bool {
+    platform::secret_service_reachable()
+}
+
 /// The owner key, made and saved the first time.
 pub fn load_or_create_owner_key() -> Result<DeviceKey, KeyError> {
     load_or_create(KeyRole::Owner)

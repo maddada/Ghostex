@@ -575,6 +575,10 @@ pub struct QuietTurnTail {
     /// Its plan cards stay in view (`plan_card.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plans: bool,
+    /// Its Antigravity helpers cards stay in view (`workflow_card.rs`): the card is the only
+    /// place the chat shows those helpers, so the line never folds it away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helpers: bool,
     /// The places in its `sentMessages` of the messages that were not sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<usize>,
@@ -1052,6 +1056,7 @@ impl Counts {
         artifacts: &[crate::document::ProjectedMessage],
         questions: &[Value],
         plans: &[Value],
+        workflows: &[Value],
         sent: &[Value],
         reply: Option<&crate::document::ProjectedMessage>,
         inputs: &Inputs,
@@ -1078,12 +1083,16 @@ impl Counts {
             artifacts: kept,
             questions: !questions.is_empty(),
             plans: !plans.is_empty(),
+            helpers: workflows
+                .iter()
+                .any(crate::transcript::workflow_card::is_helpers_card_id),
             sends: failed_sends(sent).collect(),
             reply: reply.is_some(),
         };
         (!tail.artifacts.is_empty()
             || tail.questions
             || tail.plans
+            || tail.helpers
             || !tail.sends.is_empty()
             || tail.reply)
             .then_some(tail)
@@ -1116,6 +1125,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
             artifacts,
             questions,
             plans,
+            workflows,
             sent_messages,
             final_message,
             ..
@@ -1126,6 +1136,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                 artifacts,
                 questions,
                 plans,
+                workflows,
                 sent_messages,
                 final_message.as_ref(),
                 inputs,
@@ -1150,6 +1161,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                         &turn.artifacts,
                         &turn.questions,
                         &turn.plans,
+                        &turn.workflows,
                         &turn.sent_messages,
                         turn.final_message.as_ref(),
                         inputs,

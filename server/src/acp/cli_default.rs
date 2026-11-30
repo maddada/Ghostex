@@ -26,8 +26,11 @@ pub(crate) fn cli_default_level(family: &str) -> Option<AcpApprovalLevel> {
 }
 
 fn antigravity_level() -> Option<AcpApprovalLevel> {
-    let path =
-        crate::session_chat_antigravity_mirror::antigravity_app_data_dir().join("settings.json");
+    // A host whose agy runs in the private profile reads the profile's own settings: the user's
+    // `toolPermission` is not what that agy starts with (acp/antigravity_profile.rs).
+    let app_data = super::antigravity_profile::host_app_data_dir()
+        .unwrap_or_else(crate::session_chat_antigravity_mirror::antigravity_app_data_dir);
+    let path = app_data.join("settings.json");
     let settings: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
     (settings.get("toolPermission")?.as_str()?.trim() == "always-proceed")
         .then_some(AcpApprovalLevel::FullAccess)

@@ -2716,7 +2716,33 @@ connected. Ghostex never switches Antigravity accounts on its own: at a limit th
 chat waits for the reset, or you switch model. To see Antigravity's limits, add
 Antigravity in Settings > Accounts (below). When Antigravity isn't
 signed in, its chat shows Finish signing in: sign in through Terminal view, then
-send your message. Commands:
+send your message. When Google stops a turn until you confirm your account, a
+Native Antigravity chat shows **Verify your Google account**: press **Verify
+account** to open Google's page in your browser, finish there, then come back
+and press **I've verified, continue**, which sends "Continue" for you. Nothing
+is sent until you press it.
+**Private profile** (Settings > Agents > Antigravity, shown while Session mode
+is Native, off by default, Linux computers only for now) starts new Native
+Antigravity chats in a profile of their own, with its own chats and settings and
+only your skills and AGENTS.md (the same files as your own Antigravity's, so a
+skill saved in a profile chat is saved for both). The profile uses this
+computer's Antigravity sign-in, the same Google account as your own Antigravity:
+Antigravity keeps one sign-in per computer. Google and Antigravity variables
+from your environment (such as GEMINI_API_KEY) and your own Antigravity agents,
+plugins, hooks and MCP servers are left out. Turn the switch on; the
+**Profile account** row under it says whether Antigravity is signed in on this
+computer, not which account. If it is not, press **Sign in** there and finish in
+the browser, which signs in your own Antigravity too. To sign out or switch
+account, use Antigravity itself or the Antigravity entry in Settings > Accounts.
+It is a starting point for new Native chats, not a lock: Terminal-based
+Antigravity chats and chats started before you turned it on keep using your own
+Antigravity, and a chat keeps the profile it was started in. Commands the agent
+runs see your config folders through links, and a new config folder they create
+stays in the profile. A profile chat cannot switch to Terminal view. The profile
+needs this computer's keyring, so it is refused over SSH, in a container or WSL,
+or when no keyring is running. The switch is only in the desktop app's Settings:
+you turn it on yourself, and agents, the `ghostex` CLI and the phone cannot
+change it. Setting: `antigravityPrivateProfile`. Commands:
 `ghostex send-session-chat-message`,
 `ghostex answer-session-chat-prompt`,
 `ghostex select-session-chat-model <session> --mode default|accept-edits|auto|plan --defer`.
@@ -3261,10 +3287,15 @@ itself.
 Claude children stay in the Subagents list while the terminal lists them, including
 between monitor events. Idle children are labelled Idle and their clocks pause;
 click a child's name or task to open its transcript.
-The Subagents pill shows for Antigravity, Claude, Codex, OpenCode, Grok, Hermes and
+The Subagents pill shows for Claude, Codex, OpenCode, Grok, Hermes and
 OMP, and for Cursor in Native mode; the sub-agent's name on the tool row that started
-it opens the same transcript. An Antigravity child stays in the list until your next
-message once it is done. Pi has no Subagents pill.
+it opens the same transcript. Pi has no Subagents pill.
+Antigravity's helpers (a sub-agent it starts, or a named swarm of several) show
+as a card in the chat instead, where Antigravity started them: the swarm's name
+or the helper's role, how many helpers are running and done, and one row per
+helper with what it was asked to do and how long it has run. The card stays
+after the turn ends. Click a row to open that helper's transcript; helpers can't
+take messages, so write in the main chat.
 For Codex and Claude, the Subagents list and popup title show the child's latest
 model and effort in compact form, such as Opus 5 High or Astra xHigh. Codex rows
 show the child's name/path beside the model and effort, after a ‣ separator.

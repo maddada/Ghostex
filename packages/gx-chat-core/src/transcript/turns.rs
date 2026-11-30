@@ -97,9 +97,25 @@ pub fn summary_cards(
                     .iter()
                     .any(|fence| fence.kind != ContentKind::Form))
                 || waiting(&row.id)
+                || starts_helpers(row)
         })
         .cloned()
         .collect()
+}
+
+/// Whether a row made the Antigravity call that started helpers, whose card is the only place the
+/// chat shows them.
+///
+/// CDXC:SessionChat 2026-11-29 DECISION:
+/// User, on the mockup page for the agent GUI picks (Q5521, option B): Antigravity's helpers show as a card in the chat where they were started and not in the Subagents pill, "One place only". Quiet View folds a turn's work away, so with the pill gone the card would show nowhere unless its row is drawn like a page or a chart; this adds it to what Q2766 (above) lets a summary turn show.
+fn starts_helpers(row: &ChatRow) -> bool {
+    row.blocks.iter().any(|block| {
+        matches!(
+            block,
+            ChatBlock::ToolCall { call_id: Some(id), .. }
+                if id.starts_with(crate::transcript::workflow_card::HELPERS_CARD_PREFIX)
+        )
+    })
 }
 
 /// The closed line above the newest reply that holds the turn's earlier replies and the messages
