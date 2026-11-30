@@ -5620,7 +5620,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   crosses no hard limit). Each card waits a minute for you first, so at your
   desk you answer it yourself. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
-  off the screen, always wait for you. A read-only thread (a coordinator's helper
+  off the screen, always wait for you. In a chat that is not Native, Autopilot
+  approves a card only while the agent's terminal shows a permission prompt for
+  that same request; otherwise it waits for you. A read-only thread (a coordinator's helper
   started with `--read-only`) never waits on Autopilot and stays read-only:
   what only reads (opening a file, searching, fetching a page) is approved, a
   request to stop planning ("Ready to code?") gets **No, keep planning** with a
