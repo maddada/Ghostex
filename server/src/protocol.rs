@@ -969,6 +969,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         The look is this computer's settings, changed through its own desktop app; the "Theme changed" card's Undo reaches it from the chat that shows the card, like the "GBot added" card's.
         */
         "/api/theme" => full_local(path),
+        // `communitySubmit` with a screenshot (server/src/theme/community_submit.rs): the same
+        // computer's own look, under a path with room for the picture.
+        "/api/themeSubmit" => full_local(path),
         // A sidebar extension's web pages call the extension API with this (extensions/ext_api.rs).
         "/api/extensionPageToken" => full_local(path),
         /*
