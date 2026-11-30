@@ -127,6 +127,9 @@ pub(crate) async fn restart(
         Some(crate::session_chat_conversation_unreported::ACTION_RESTART) => {
             return crate::session_chat_conversation_unreported::answer(state, params, false).await
         }
+        Some(crate::acp::codex_update_to_start::ACTION_UPDATE_CODEX_TO_START) => {
+            return crate::acp::codex_update_to_start::answer(state, params).await
+        }
         Some(crate::hookless_activity::ACTION_UPDATE_CODEX) => {
             return crate::hookless_activity::answer_codex_update(state, params).await
         }

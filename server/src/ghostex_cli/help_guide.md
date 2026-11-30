@@ -55,13 +55,16 @@ they ask for one.
    ```bash
    ghostex theme list                          # the themes: Default, the art themes, the agent-made looks
    ghostex theme apply moonwater               # one of them, as one change (default puts Ghostex's own look back)
-   ghostex theme apply mocha --background art  # with a background: art, live, transparent or solid
+   ghostex theme apply moonwater --background solid  # with a background: art, live, transparent or solid
+   ghostex theme community                     # the Community themes (Catppuccin, Tokyo Night, Solarized, Nord...), with their authors
+   ghostex theme community apply "Catppuccin Mocha"  # one of them, as one change
    ghostex theme background set glasshouse     # any theme's artwork behind any theme
    ghostex theme background image /path/art.png # your own image (copied and validated by Ghostex; --light for light mode)
    ghostex theme read                          # every look setting, grouped, with what it does
    ghostex theme set darkThemePreset=blue themeSidebarContrast=-6
    ghostex theme set --dark border=4% divider=3%   # a theme colour, here for dark mode
    ghostex theme save "Midnight Lake"          # saves the current look to Your themes
+   ghostex theme submit "Midnight Lake" --name "Midnight Lake" --author "Sam"  # the link that opens a filled-in Community theme issue on GitHub
    ghostex theme undo                          # puts the last change back; redo applies it again
    ghostex theme history                       # the last 20 changes, who made them, what changed
    ```
@@ -99,7 +102,13 @@ they ask for one.
    - For a ready-made look, `ghostex theme list` shows the themes of Settings >
      Themes (dark and light art themes and agent-made looks) and `ghostex
      theme apply <theme>` applies one; `ghostex settings open --tab theme`
-     opens the page.
+     opens the page. `ghostex theme community` lists the Community themes
+     people shared and `ghostex theme community apply <theme>` applies one.
+   - To share a look with everyone, save it (`ghostex theme save <name>`) and
+     run `ghostex theme submit "<name>" --name <name> --author <their name>`:
+     give the user the link it prints. They open it signed in to GitHub, paste
+     a screenshot of their window into the Screenshot box and press Create.
+     Never open the issue for them.
    - `ghostex theme` needs a Ghostex newer than 11.6.1. If it is unknown,
      change one look setting at a time with `ghostex settings set`; theme
      colours need `ghostex theme`.

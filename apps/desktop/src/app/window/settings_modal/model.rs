@@ -581,6 +581,12 @@ pub(crate) enum SettingsModalCommand {
     /// screenshots from the catalog). A `url` that starts with `/` is a gxserver path (the
     /// extension icons under `/ext/<id>/...`); `reply` runs on the main thread with the body.
     HttpGet { url: String, reply: HttpGetReply },
+    /// A PNG picture of the app's main window as it is on screen now (Submit to Community themes),
+    /// or why there is none.
+    CaptureAppWindow { reply: HttpGetReply },
+    /// Puts a PNG picture on the clipboard (the screenshot Submit to Community themes asks the
+    /// person to paste into the GitHub issue).
+    CopyImageToClipboard(Vec<u8>),
     /// A message the React page posted to the app-modal host itself (`postAppModalHostMessage`:
     /// `accountTitlebarChanged`, `accountSetup`), handled exactly as the host bridge handles it.
     HostMessage(Value),

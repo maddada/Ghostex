@@ -70,6 +70,9 @@ impl NativeChatView {
     ///
     /// CDXC:SessionChat 2026-09-25 WHY:
     /// GPUI cannot blur behind an element inside a window, so a see-through card over the chat would show the main transcript's text through it. Under glass the pane therefore stops painting the chat behind the viewer (render.rs, `covered`), and the backdrop is the pane's glass itself rather than a dark scrim.
+    ///
+    /// CDXC:SessionChat 2026-11-30 DECISION:
+    /// User, of this card over an art theme (it had become a flat opaque grey): "It should be like a blurred background, like we have for the live pages exactly ... This one is a very bad-contrast background." Over an artwork the card paints the Live page window's glass (helpers/floating_glass.rs `live_page_glass_backdrop`: the blurred artwork under that window's tint) and no fill of its own. This supersedes the opaque lifted fill there; glass without an artwork (a blurred desktop) keeps that fill, and a solid window the chat's own background.
     pub(super) fn render_subagent_viewer(
         &mut self,
         p: &ChatAppearance,
@@ -101,6 +104,16 @@ impl NativeChatView {
             p.background
         };
         let card_border = if glass { p.composer_border } else { p.border };
+        let card_radius = px(if glass { 16.0 } else { 8.0 } * s);
+        // Over an artwork: the Live page window's glass, inside the card's border.
+        let card_glass = crate::app::helpers::floating_glass_active(window)
+            .then(|| {
+                crate::app::helpers::live_page_glass_backdrop(
+                    gpui::Corners::all(card_radius - px(1.0)),
+                    p.light,
+                )
+            })
+            .flatten();
         let title = text(&state, "title");
         let tooltip = text(&state, "tooltip");
         let mut header = div()
@@ -188,14 +201,16 @@ impl NativeChatView {
             .h_full()
             .max_w(px(960.0 * s))
             .max_h(px(860.0 * s))
-            .rounded(px(if glass { 16.0 } else { 8.0 } * s))
+            .relative()
+            .rounded(card_radius)
             .border_1()
             .border_color(card_border)
-            .bg(card_fill)
+            .when(card_glass.is_none(), |card| card.bg(card_fill))
             .text_color(p.primary)
             .overflow_hidden()
             // A click inside the card is not a click on the backdrop that closes it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(card_glass)
             .child(header);
         if let Some(error) = state["error"].as_str() {
             card = card.child(
