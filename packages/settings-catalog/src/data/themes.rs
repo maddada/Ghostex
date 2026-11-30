@@ -50,6 +50,37 @@ const CLEAN_THEME_FILLS: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
+/// What a theme gives theme colour `role` of `appearance` (`dark` or `light`) when it does not set
+/// it itself: the clean fill (`CLEAN_THEME_FILLS`), or `default` (the colour is taken off) where
+/// there is none. The built-in themes take it through `fill_roles`; gxserver gives a community
+/// theme the same (server/src/theme/community.rs).
+pub fn clean_theme_fill(appearance: &str, role: &str) -> &'static str {
+    CLEAN_THEME_FILLS
+        .iter()
+        .find(|(mode, _)| *mode == appearance)
+        .and_then(|(_, fills)| fills.iter().find(|(id, _)| *id == role))
+        .map(|(_, value)| *value)
+        .unwrap_or("default")
+}
+
+/// The dimming, blur and glass tints an artwork is shown with when its theme names none, for a
+/// dark theme or a light one: what Art sets for an art theme (`background_changes`).
+pub fn art_background_defaults(dark: bool) -> Vec<(&'static str, &'static str)> {
+    let mut defaults = vec![
+        (
+            "windowArtDim",
+            if dark { ART_DIM_DARK } else { ART_DIM_LIGHT },
+        ),
+        ("windowArtBlur", "0"),
+    ];
+    defaults.extend(if dark {
+        ART_TINTS_DARK
+    } else {
+        ART_TINTS_LIGHT
+    });
+    defaults
+}
+
 /// The id and name of the theme that puts Ghostex's shipped look back.
 pub const DEFAULT_LOOK_ID: &str = "default";
 pub const DEFAULT_LOOK_NAME: &str = "Default";
@@ -334,18 +365,10 @@ impl Changes {
     /// User: "fix the color scheme for all the themes and make them look good ... clean and minimal", choosing "Clean pass, keep identity": every theme (Default, the art themes, the agent-made looks and the presets) takes the clean Default's borders, dividers, card, control, menu and chat box fills, hover and selected row for the colours it does not set itself, and keeps its own window colour, text, grey text, accent, links, status colours and terminal palette. Before, a colour a preset or look left unset was taken off (`default`), which fell back to the older built-in fills.
     /// CDXC:Theming 2026-11-25 WHY: the clean fills were the catalog's default `themeRoles` in PR 757, but the user kept their own default look (Polar Night's colours in `themeRoles`) when it was merged, so the fills have their own list here instead of following the default.
     fn fill_roles(&mut self, appearance: &str) {
-        let clean = CLEAN_THEME_FILLS
-            .iter()
-            .find(|(mode, _)| *mode == appearance)
-            .map(|(_, fills)| *fills);
         for role in THEME_ROLES {
             let key = format!("{appearance}.{}", role.id);
             if self.get(&key).is_none() {
-                let value = clean
-                    .and_then(|fills| fills.iter().find(|(id, _)| *id == role.id))
-                    .map(|(_, value)| *value)
-                    .unwrap_or("default");
-                self.set(&key, value);
+                self.set(&key, clean_theme_fill(appearance, role.id));
             }
         }
     }

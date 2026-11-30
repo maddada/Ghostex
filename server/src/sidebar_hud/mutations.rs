@@ -1,5 +1,135 @@
 use super::*;
 
+/// The id of the row a sidebar agent save writes, as `sidebar_agent_save_mutation` works it out:
+/// the id sent, or the hidden built-in the icon names (which the save turns back on). `None` is
+/// a new custom row, whose id the save makes up.
+fn resolved_save_agent_id(
+    stored_agents: &[StoredSidebarAgent],
+    params: &Map<String, Value>,
+) -> Option<String> {
+    let requested_agent_id = optional_trimmed_param(params, "agentId");
+    let selected_default_agent_id = params
+        .get("icon")
+        .and_then(Value::as_str)
+        .and_then(strict_sidebar_agent_icon)
+        .and_then(default_sidebar_agent_by_icon)
+        .map(|agent| agent.agent_id);
+    let should_restore_hidden_default = requested_agent_id.is_none()
+        && selected_default_agent_id
+            .map(|agent_id| !is_sidebar_agent_enabled(stored_agents, agent_id))
+            .unwrap_or(false);
+    requested_agent_id.or_else(|| {
+        should_restore_hidden_default
+            .then_some(selected_default_agent_id)
+            .flatten()
+            .map(str::to_string)
+    })
+}
+
+/// Why a `/api/mutateSidebarHudSettings` call on the agent list is refused for a caller that is
+/// not one of the user's own devices, when it would change which agent a row is, name a command
+/// such a caller may not name, or remove a row. `None` when the rows allow it.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// The rows of Settings > Agents are what every later chat starts with, so from a caller that is not the user's device a row keeps its agent: its icon stays (`agent_row_icon_change_refused`), a new or changed command is the CLI of that agent with a model and an effort (`agent_command_widens_reach`), and no row is removed. Removal is refused because a row that is gone can be added again under the same id as a new one, with another agent's icon and command, and the chats that name that id would start it. Every change to the agent list writes the one list to all projects, so a change is also refused while some project's list holds a row the list lacks: the write would remove it there.
+/// SEE-ALSO: server/src/server/security_gates.rs (`agent_row_change_refusal`, the same rules for a project's agent list).
+pub fn sidebar_agent_row_refusal(
+    projects: &[Value],
+    params: &Map<String, Value>,
+) -> Option<&'static str> {
+    use crate::acp::approval::{
+        agent_command_changes_agent, agent_command_widens_reach, agent_row_icon_change_refused,
+        refused_agent_command_message, AgentCommandUse, AGENT_ROW_USER_ONLY_MESSAGE,
+    };
+    if optional_trimmed_param(params, "target").as_deref() != Some("agent") {
+        return None;
+    }
+    let (stored_agents, _) = sidebar_agent_state_from_projects(projects);
+    let listed = |agent_id: &str| {
+        stored_agents
+            .iter()
+            .any(|agent| agent.agent_id.trim().eq_ignore_ascii_case(agent_id.trim()))
+    };
+    // The stored rows as they are, not as the list reads them: a row the list does not read
+    // (no name, no command, its id under another key) is one the write would remove too. Only
+    // the rows of the two agents Ghostex dropped are left out, as the list leaves them out.
+    let would_drop_a_row = projects.iter().any(|project| {
+        project
+            .get("customAgents")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    let agent_id = row.get("agentId").and_then(Value::as_str).map(str::trim);
+                    !matches!(agent_id, Some("campfire" | "gemini"))
+                        && !agent_id.is_some_and(listed)
+                })
+            })
+    });
+    if would_drop_a_row {
+        return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+    }
+    match optional_trimmed_param(params, "operation").as_deref() {
+        Some("save") => {
+            let requested_icon = params
+                .get("icon")
+                .and_then(Value::as_str)
+                .and_then(strict_sidebar_agent_icon);
+            let resolved_agent_id = resolved_save_agent_id(&stored_agents, params);
+            let resolved_agent_id = resolved_agent_id.as_deref();
+            // Match case-sensitively (`==`) to stay identical to `sidebar_agent_save_mutation`.
+            let existing_agent = resolved_agent_id
+                .and_then(|id| stored_agents.iter().find(|agent| agent.agent_id == id));
+            // The row this id names to a start, which finds a saved row and a built-in without
+            // regard to case (`resolve_project_agent_config`): the save itself would store
+            // `Claude` as a row of its own beside `claude`, and a start of `claude` can use it.
+            // So the icon rule and the command's agent are read from that row; `existing_agent`
+            // stays the exact match the save replaces.
+            let row_id = resolved_agent_id.map(str::to_ascii_lowercase);
+            let named_agent = existing_agent.or_else(|| {
+                let row_id = row_id.as_deref()?;
+                stored_agents
+                    .iter()
+                    .find(|agent| agent.agent_id.trim().eq_ignore_ascii_case(row_id))
+            });
+            let default_agent = row_id.as_deref().and_then(default_sidebar_agent_by_id);
+            // The icon the row has now and the one this save would give it: an agent's row keeps
+            // its icon, and no other row takes an agent's.
+            let current_icon = named_agent
+                .and_then(|agent| agent.icon.as_deref())
+                .or(default_agent.map(|agent| agent.icon));
+            if (named_agent.is_some() || default_agent.is_some())
+                && agent_row_icon_change_refused(current_icon, requested_icon.or(current_icon))
+            {
+                return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+            }
+            let cmd = optional_trimmed_param(params, "command")?;
+            let unchanged = existing_agent.is_some_and(|a| a.command.trim() == cmd);
+            // The row's id and icon say which agent Ghostex reads it as. The icon is the one the
+            // save would store (`requested_icon`), never the parameter as sent: an icon the save
+            // drops must not pick the list the command is held to.
+            let hints = [resolved_agent_id, requested_icon, current_icon];
+            // The row keeps the program its command runs now: the stored one, or the built-in
+            // agent's own when the row is a built-in the user never changed.
+            let another_agent = named_agent
+                .map(|agent| agent.command.as_str())
+                .or(default_agent.map(|agent| agent.command))
+                .is_some_and(|stored| agent_command_changes_agent(stored, &cmd));
+            (!unchanged
+                && (another_agent
+                    || agent_command_widens_reach(&cmd, &hints, AgentCommandUse::SavedRow)))
+            .then(|| refused_agent_command_message(&cmd))
+        }
+        // A built-in is only hidden by a delete, and keeps its row.
+        Some("delete") => {
+            let agent_id = optional_trimmed_param(params, "agentId")?;
+            (!is_default_sidebar_agent_id(&agent_id)
+                && stored_agents.iter().any(|agent| agent.agent_id == agent_id))
+            .then_some(AGENT_ROW_USER_ONLY_MESSAGE)
+        }
+        _ => None,
+    }
+}
+
 /// True when a `/api/mutateSidebarHudSettings` call would enable accept-all on a sidebar agent
 /// or clear a `"disabled"` override while global `agentAcceptAllEnabled` is `true`.
 pub fn sidebar_hud_mutation_raises_accept_all(
@@ -15,68 +145,11 @@ pub fn sidebar_hud_mutation_raises_accept_all(
     match operation.as_deref() {
         Some("save") => {
             let (stored_agents, _) = sidebar_agent_state_from_projects(projects);
-            let requested_agent_id = optional_trimmed_param(params, "agentId");
-            let requested_icon = params
-                .get("icon")
-                .and_then(Value::as_str)
-                .and_then(strict_sidebar_agent_icon);
-            let selected_default_agent_id = requested_icon
-                .and_then(default_sidebar_agent_by_icon)
-                .map(|agent| agent.agent_id);
-            let should_restore_hidden_default = requested_agent_id.is_none()
-                && selected_default_agent_id
-                    .map(|agent_id| !is_sidebar_agent_enabled(&stored_agents, agent_id))
-                    .unwrap_or(false);
-            let resolved_agent_id = requested_agent_id.as_deref().or_else(|| {
-                should_restore_hidden_default
-                    .then_some(selected_default_agent_id)
-                    .flatten()
-            });
+            let resolved_agent_id = resolved_save_agent_id(&stored_agents, params);
+            let resolved_agent_id = resolved_agent_id.as_deref();
             // Match case-sensitively (`==`) to stay identical to `sidebar_agent_save_mutation`.
             let existing_agent = resolved_agent_id
                 .and_then(|id| stored_agents.iter().find(|agent| agent.agent_id == id));
-            // The row this id names to a start, which finds a saved row and a built-in without
-            // regard to case (`resolve_project_agent_config`): the save itself would store
-            // `Claude` as a row of its own beside `claude`, and a start of `claude` can use it.
-            // So the icon rule and the command's CLI are read from that row; `existing_agent`
-            // stays the exact match the save replaces.
-            let row_id = resolved_agent_id.map(str::to_ascii_lowercase);
-            let named_agent = existing_agent.or_else(|| {
-                let row_id = row_id.as_deref()?;
-                stored_agents
-                    .iter()
-                    .find(|agent| agent.agent_id.trim().eq_ignore_ascii_case(row_id))
-            });
-            let default_agent = row_id.as_deref().and_then(default_sidebar_agent_by_id);
-            // The icon the row has now and the one this save would give it: a row of Claude,
-            // Codex, Kiro or OpenClaude keeps its icon, and no other row takes one of theirs.
-            let current_icon = named_agent
-                .and_then(|agent| agent.icon.as_deref())
-                .or(default_agent.map(|agent| agent.icon));
-            if (named_agent.is_some() || default_agent.is_some())
-                && crate::acp::approval::agent_row_icon_change_refused(
-                    current_icon,
-                    requested_icon.or(current_icon),
-                )
-            {
-                return true;
-            }
-            if let Some(cmd) = optional_trimmed_param(params, "command") {
-                let unchanged = existing_agent.is_some_and(|a| a.command.trim() == cmd);
-                // The row's id and icon say which CLI Ghostex reads it as. The icon is the one
-                // the save would store (`requested_icon`), never the parameter as sent: an icon
-                // the save drops must not pick the list the command is held to.
-                let hints = [resolved_agent_id, requested_icon, current_icon];
-                if !unchanged
-                    && crate::acp::approval::agent_command_widens_reach(
-                        &cmd,
-                        &hints,
-                        crate::acp::approval::AgentCommandUse::SavedRow,
-                    )
-                {
-                    return true;
-                }
-            }
             let incoming = match params.get("acceptAllMode") {
                 // Omitted means preserve the existing agent's stored acceptAllMode (no raise).
                 None => return false,

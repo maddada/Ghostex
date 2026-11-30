@@ -15,7 +15,8 @@ Environment:
         --features modal-demo-snapshot: draw offscreen to <png> and quit;
         GHOSTEX_NATIVE_MODAL_DEMO_HOVER=<x>,<y> points at that spot first, for a tooltip;
         GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y> clicks each spot in turn, for a click-through;
-        GHOSTEX_NATIVE_MODAL_DEMO_KEYS=<key>,<key> then presses each key, for a typing check)
+        GHOSTEX_NATIVE_MODAL_DEMO_KEYS=<key>,<key> then presses each key, for a typing check;
+        on Linux GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1 draws it with no window at all)
     GHOSTEX_EXPORT_MODAL_DEMO_MODE=handoff|export             (Handoff / Export only)
     GHOSTEX_EXPORT_MODAL_DEMO_PREFS=<file>                    (Handoff / Export's saved choices)
 Hosts simulate the daemon: a primary action answers after one second with a
@@ -459,20 +460,36 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 .await;
         }
         // GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y>…: left-click each point in turn (a
-        // second apart) before drawing, for a click-through check (a tile, then Back).
-        let clicks: Vec<gpui::Point<gpui::Pixels>> =
+        // second apart) before drawing, for a click-through check (a tile, then Back). An entry
+        // `key:<key>` presses that key at its place in the list (click a field, type, click Send).
+        let steps: Vec<Result<gpui::Point<gpui::Pixels>, String>> =
             std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_CLICKS")
                 .unwrap_or_default()
                 .split(';')
                 .filter_map(|spot| {
+                    if let Some(key) = spot.strip_prefix("key:") {
+                        return Some(Err(key.to_string()));
+                    }
                     let (x, y) = spot.split_once(',')?;
-                    Some(point(
+                    Some(Ok(point(
                         px(x.trim().parse().ok()?),
                         px(y.trim().parse().ok()?),
-                    ))
+                    )))
                 })
                 .collect();
-        for position in clicks {
+        for step in steps {
+            let position = match step {
+                Ok(position) => position,
+                Err(key) => {
+                    let _ = cx.update_window(window.into(), |_, window, cx| {
+                        press_demo_key(window, key, cx)
+                    });
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(150))
+                        .await;
+                    continue;
+                }
+            };
             let _ = cx.update_window(window.into(), |_, window, cx| {
                 let modifiers = gpui::Modifiers::default();
                 window.dispatch_event(
@@ -518,26 +535,8 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
             .map(str::to_string)
             .collect();
         for key in keys {
-            let key_char = (key.chars().count() == 1).then(|| key.clone());
-            let keystroke = gpui::Keystroke {
-                modifiers: gpui::Modifiers::default(),
-                key,
-                key_char,
-            };
             let _ = cx.update_window(window.into(), |_, window, cx| {
-                window.dispatch_event(
-                    gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-                        keystroke: keystroke.clone(),
-                        is_held: false,
-                        prefer_character_input: false,
-                    }),
-                    cx,
-                );
-                window.dispatch_event(
-                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
-                    cx,
-                );
-                window.refresh();
+                press_demo_key(window, key, cx)
             });
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(1000))
@@ -561,6 +560,20 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
         let _ = cx.update(|cx| cx.quit());
     })
     .detach();
+}
+
+/// Presses `key` in the preview as gpui's own tests do, so a character reaches a focused text
+/// field: a single character types itself (`space` types a space); `escape`, `enter` and the
+/// like are named.
+#[cfg(feature = "modal-demo-snapshot")]
+fn press_demo_key(window: &mut gpui::Window, key: String, cx: &mut App) {
+    let os = cx.platform_info().os;
+    let Ok(keystroke) = gpui::Keystroke::parse_with_os(&key, os) else {
+        eprintln!("unknown key {key:?}");
+        return;
+    };
+    window.dispatch_keystroke(keystroke, cx);
+    window.refresh();
 }
 
 #[cfg(not(feature = "modal-demo-snapshot"))]
@@ -853,70 +866,19 @@ fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
 
 fn main() {
     let demo = DemoEnv::read();
+    #[cfg(all(feature = "modal-demo-snapshot", target_os = "linux"))]
+    if env("GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS") == "1" {
+        headless_snapshot(&demo);
+        return;
+    }
     gpui_platform::application()
         .with_assets(assets::GhostexAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             ui_fonts::register(cx);
-            match demo.modal.as_str() {
-                "export-transcript" => open_export_transcript(&demo, cx),
-                "session-handoff" => open_session_handoff(&demo, cx),
-                // DEMO-ARMS: one arm per converted modal.
-                "account-switch" => account_switch_demo::open(&demo, cx),
-                "theme-modals" => theme_modals_showcase_demo::open(&demo, cx),
-                "add-project" => add_project_demo::open(&demo, cx),
-                "go-back" => go_back_demo::open(&demo, cx),
-                "crash-report" => crash_report_demo::open(&demo, cx),
-                "update-available" => update_available_demo::open(&demo, cx),
-                "notice-modal" => notice_modal_demo::open(&demo, cx),
-                "updates-menu" => updates_menu_demo::open(&demo, cx),
-                "share-popover" => share_popover_demo::open(&demo, cx),
-                "share-link-popover" => share_link_popover_demo::open(&demo, cx),
-                "share-inbox-ping" => share_link_popover_demo::open_inbox_ping(&demo, cx),
-                "share-transcript-card" => share_link_popover_demo::open_transcript_card(&demo, cx),
-                "jobs-popover" => jobs_popover_demo::open(&demo, cx),
-                "start-menu" => start_menu_demo::open(&demo, cx),
-                "start-menu-click" => start_menu_click_demo::open(&demo, cx),
-                "connect-device" | "remote-setup" => connect_device_demo::open(&demo, cx),
-                "delayed-send" => delayed_send_demo::open(&demo, cx),
-                "space-editor" => space_editor_demo::open(&demo, cx),
-                "settings" => settings_demo::open(&demo, cx),
-                "theme-editor" => settings_demo::open_theme_editor(&demo, cx),
-                "create-worktree" => create_worktree_demo::open(&demo, cx),
-                "remote-gxserver-install" => remote_gxserver_install_demo::open(&demo, cx),
-                "delete-worktree" => delete_worktree_demo::open(&demo, cx),
-                "rename-worktree" => rename_worktree_demo::open(&demo, cx),
-                "missing-project-folder" => missing_project_folder_demo::open(&demo, cx),
-                "rename-session" => rename_session_demo::open(&demo, cx),
-                "new-orchestrator" => new_coordinator_demo::open(&demo, cx),
-                "orchestrator-memory" => coordinator_details_demo::open(&demo, cx),
-                "gbot-settings" => gbot_settings_demo::open(&demo, cx),
-                "gbot-team" => gbot_team_demo::open(&demo, cx),
-                "new-gbot" => new_gbot_demo::open(&demo, cx),
-                "new-bot" => new_bot_demo::open(&demo, cx),
-                "native-mode-intro" => native_mode_intro_demo::open(&demo, cx),
-                "close-buttons" => close_buttons_demo::open(&demo, cx),
-                "browser-route-icon" => browser_route_icon_demo::open(&demo, cx),
-                "page-window-band" => page_window_band_demo::open(&demo, cx),
-                "page-window-menu" => page_window_menu_demo::open(&demo, cx),
-                "session-note" => session_note_demo::open(&demo, cx),
-                "chief-row" => chief_row_demo::open(&demo, cx),
-                "extension-menu" => extension_menu_demo::open(&demo, cx),
-                "header-more" => header_more_demo::open(&demo, cx),
-                "custom-links" => custom_links_demo::open(&demo, cx),
-                "custom-link-dialog" => custom_links_demo::open_dialog(&demo, cx),
-                "voice-panel" => voice_panel_demo::open(&demo, cx),
-                "permission-guide" => permission_guide_demo::open(&demo, cx),
-                "install-hooks" => agent_hooks_required_demo::open(&demo, cx),
-                "security-upgrade" => security_upgrade_demo::open(&demo, cx),
-                "agents-hub" => agents_hub_demo::open(&demo, cx),
-                "onboarding" => onboarding_demo::open(&demo, cx),
-                "web-runtime-prompt" => web_runtime_prompt_demo::open(&demo, cx),
-                other => {
-                    eprintln!("unknown modal {other:?}");
-                    cx.quit();
-                    return;
-                }
+            if !open_demo(&demo, cx) {
+                cx.quit();
+                return;
             }
             // A background or snapshot run never takes focus from the app the user is typing in.
             if env("GHOSTEX_NATIVE_MODAL_DEMO_BACKGROUND") != "1"
@@ -925,6 +887,106 @@ fn main() {
                 cx.activate(true);
             }
         });
+}
+
+/// CDXC:AppModal 2026-11-29 WHY: on Linux a snapshot window can't be read back and a test compositor needs a working GPU, so `GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1` draws the preview with gpui's headless renderer instead: no window on any display, and software Vulkan works (`VK_ICD_FILENAMES` naming SwiftShader's ICD). It runs on gpui's test clock, which this loop advances in step with real time, so a forwarded reply lands when it would in the app.
+#[cfg(all(feature = "modal-demo-snapshot", target_os = "linux"))]
+fn headless_snapshot(demo: &DemoEnv) {
+    let path = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT").unwrap_or_default();
+    let path = std::path::PathBuf::from(path.trim());
+    if path.as_os_str().is_empty() {
+        eprintln!("a headless run needs GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT=<png>");
+        return;
+    }
+    let _ = std::fs::remove_file(&path);
+    let text_system = gpui_platform::current_platform(true).text_system();
+    let mut cx = gpui::HeadlessAppContext::with_platform(
+        text_system,
+        std::sync::Arc::new(assets::GhostexAssets),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.allow_parking();
+    let opened = cx.update(|cx| {
+        gpui_component::init(cx);
+        ui_fonts::register(cx);
+        open_demo(demo, cx)
+    });
+    if !opened {
+        return;
+    }
+    for _ in 0..1200 {
+        cx.run_until_parked();
+        if path.exists() {
+            return;
+        }
+        cx.advance_clock(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    eprintln!("no snapshot after 60s of preview time");
+}
+
+/// Opens the preview `demo` names; false for an unknown one.
+fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
+    match demo.modal.as_str() {
+        "export-transcript" => open_export_transcript(&demo, cx),
+        "session-handoff" => open_session_handoff(&demo, cx),
+        // DEMO-ARMS: one arm per converted modal.
+        "account-switch" => account_switch_demo::open(&demo, cx),
+        "theme-modals" => theme_modals_showcase_demo::open(&demo, cx),
+        "add-project" => add_project_demo::open(&demo, cx),
+        "go-back" => go_back_demo::open(&demo, cx),
+        "crash-report" => crash_report_demo::open(&demo, cx),
+        "update-available" => update_available_demo::open(&demo, cx),
+        "notice-modal" => notice_modal_demo::open(&demo, cx),
+        "updates-menu" => updates_menu_demo::open(&demo, cx),
+        "share-popover" => share_popover_demo::open(&demo, cx),
+        "share-link-popover" => share_link_popover_demo::open(&demo, cx),
+        "share-inbox-ping" => share_link_popover_demo::open_inbox_ping(&demo, cx),
+        "share-transcript-card" => share_link_popover_demo::open_transcript_card(&demo, cx),
+        "jobs-popover" => jobs_popover_demo::open(&demo, cx),
+        "start-menu" => start_menu_demo::open(&demo, cx),
+        "start-menu-click" => start_menu_click_demo::open(&demo, cx),
+        "connect-device" | "remote-setup" => connect_device_demo::open(&demo, cx),
+        "delayed-send" => delayed_send_demo::open(&demo, cx),
+        "space-editor" => space_editor_demo::open(&demo, cx),
+        "settings" => settings_demo::open(&demo, cx),
+        "theme-editor" => settings_demo::open_theme_editor(&demo, cx),
+        "create-worktree" => create_worktree_demo::open(&demo, cx),
+        "remote-gxserver-install" => remote_gxserver_install_demo::open(&demo, cx),
+        "delete-worktree" => delete_worktree_demo::open(&demo, cx),
+        "rename-worktree" => rename_worktree_demo::open(&demo, cx),
+        "missing-project-folder" => missing_project_folder_demo::open(&demo, cx),
+        "rename-session" => rename_session_demo::open(&demo, cx),
+        "new-orchestrator" => new_coordinator_demo::open(&demo, cx),
+        "orchestrator-memory" => coordinator_details_demo::open(&demo, cx),
+        "gbot-settings" => gbot_settings_demo::open(&demo, cx),
+        "gbot-team" => gbot_team_demo::open(&demo, cx),
+        "new-gbot" => new_gbot_demo::open(&demo, cx),
+        "new-bot" => new_bot_demo::open(&demo, cx),
+        "native-mode-intro" => native_mode_intro_demo::open(&demo, cx),
+        "close-buttons" => close_buttons_demo::open(&demo, cx),
+        "browser-route-icon" => browser_route_icon_demo::open(&demo, cx),
+        "page-window-band" => page_window_band_demo::open(&demo, cx),
+        "page-window-menu" => page_window_menu_demo::open(&demo, cx),
+        "session-note" => session_note_demo::open(&demo, cx),
+        "chief-row" => chief_row_demo::open(&demo, cx),
+        "extension-menu" => extension_menu_demo::open(&demo, cx),
+        "header-more" => header_more_demo::open(&demo, cx),
+        "custom-links" => custom_links_demo::open(&demo, cx),
+        "custom-link-dialog" => custom_links_demo::open_dialog(&demo, cx),
+        "voice-panel" => voice_panel_demo::open(&demo, cx),
+        "permission-guide" => permission_guide_demo::open(&demo, cx),
+        "install-hooks" => agent_hooks_required_demo::open(&demo, cx),
+        "security-upgrade" => security_upgrade_demo::open(&demo, cx),
+        "agents-hub" => agents_hub_demo::open(&demo, cx),
+        "onboarding" => onboarding_demo::open(&demo, cx),
+        "web-runtime-prompt" => web_runtime_prompt_demo::open(&demo, cx),
+        other => {
+            eprintln!("unknown modal {other:?}");
+            return false;
+        }
+    }
+    true
 }
 
 /// CDXC:AppModal 2026-10-08 WHY:

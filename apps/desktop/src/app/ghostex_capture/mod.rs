@@ -29,6 +29,7 @@ mod screen_access;
 mod send;
 mod targets;
 mod tooltip;
+pub(crate) mod window_picture;
 
 pub(crate) use editor::ChatMarkup;
 pub(crate) use model::GhostexCaptureState;

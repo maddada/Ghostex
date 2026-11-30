@@ -183,6 +183,42 @@ pub(crate) fn align_observed_identity_with_launch_profile(
     identity
 }
 
+/// The agent whose CLI a program's file name is; `cswap` and `xswap` are the account wrappers
+/// of Claude and Codex. `executable` is the bare name, in lower case and without `.exe`.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// One table for reading a command (`infer_agent_id_from_command`) and for the rule on which programs a caller other than the user's own devices may name in an agent command (`acp::approval::agent_command_widens_reach`), so a program is a known agent CLI to both or to neither.
+pub(crate) fn agent_of_executable(executable: &str) -> Option<&'static str> {
+    Some(match executable {
+        "cursor-agent" => "cursor",
+        "hermes" => "hermes-agent",
+        "codebuddy" => "codebuddy",
+        "agy" => "antigravity",
+        "opencode" => "opencode",
+        "omp" => "omp",
+        "rovodev" => "rovodev",
+        "qodercli" => "qoder",
+        "empryo" | "em" => "empryo",
+        "commandcode" => "command-code",
+        "openclaude" => "openclaude",
+        "mastracode" => "mastra",
+        "devin" => "devin",
+        "kimi" => "kimi",
+        "kiro-cli" => "kiro",
+        "claude" | "cswap" => "claude",
+        "copilot" => "copilot",
+        "codex" | "xswap" => "codex",
+        "zcode" | "zcode-cli" => "zcode",
+        "droid" => "droid",
+        "freebuff" => "freebuff",
+        "dsh-tui" | "dst" => "dsh",
+        "grok" => "grok",
+        "amp" => "amp",
+        "pi" => "pi",
+        _ => return None,
+    })
+}
+
 /// Infer the first known CLI from shell words, preserving quoted paths on every host.
 /// CDXC:AgentProviders 2026-09-16 WHY:
 /// Resume validation must recognize quoted Unix paths and Windows launchers, including account wrappers, or a stale command can evade the family check.
@@ -212,33 +248,8 @@ pub(crate) fn infer_agent_id_from_command(command: &str) -> Option<String> {
             .iter()
             .find_map(|suffix| basename.strip_suffix(suffix))
             .unwrap_or(basename);
-        let agent = match executable {
-            "cursor-agent" => "cursor",
-            "hermes" => "hermes-agent",
-            "codebuddy" => "codebuddy",
-            "agy" => "antigravity",
-            "opencode" => "opencode",
-            "omp" => "omp",
-            "rovodev" => "rovodev",
-            "qodercli" => "qoder",
-            "empryo" | "em" => "empryo",
-            "commandcode" => "command-code",
-            "openclaude" => "openclaude",
-            "mastracode" => "mastra",
-            "devin" => "devin",
-            "kimi" => "kimi",
-            "kiro-cli" => "kiro",
-            "claude" | "cswap" => "claude",
-            "copilot" => "copilot",
-            "codex" | "xswap" => "codex",
-            "zcode" | "zcode-cli" => "zcode",
-            "droid" => "droid",
-            "freebuff" => "freebuff",
-            "dsh-tui" | "dst" => "dsh",
-            "grok" => "grok",
-            "amp" => "amp",
-            "pi" => "pi",
-            _ => continue,
+        let Some(agent) = agent_of_executable(executable) else {
+            continue;
         };
         return Some(agent.to_string());
     }
