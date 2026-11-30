@@ -69,6 +69,7 @@ mod skill;
 mod sweep;
 mod team_file;
 mod trash;
+mod user_start;
 
 /// The GBot playbook, which `ghostex gbots guide` prints.
 ///
@@ -108,7 +109,14 @@ pub(crate) use routine_runs::{
     routine_folder, routine_gate, routine_run_settled, start_routine_run, RoutineGate,
     SettledRoutineRun,
 };
-pub(crate) use session::rewrite_queued_gbots_first_lines;
+pub(crate) use session::{
+    bot_agent_family, bot_agent_rows_from_projects, rewrite_queued_gbots_first_lines, CHAT_KEY,
+};
 pub(crate) use skill::install_for_visiting_chat as install_gbots_skill_for_visiting_chat;
 pub(crate) use skill::{is_gbots_skill_openai_yaml, is_unedited_gbots_skill_md};
 pub(crate) use sweep::start_gbots_sweep;
+pub(crate) use user_start::{
+    card_words as handed_card_words, chat_waits_for_user_start,
+    forget_started as forget_user_started, hand_startup_send_to_user, hand_waiting_row_to_user,
+    note_started as note_user_started,
+};
