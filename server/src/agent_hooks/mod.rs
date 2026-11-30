@@ -15,6 +15,7 @@ pub(crate) mod hook_free;
 mod hook_free_cleanup;
 mod hook_store;
 pub mod install;
+pub(crate) mod native_mode;
 pub(crate) mod nested_agent;
 pub mod notify_runtime;
 pub(crate) mod on_demand;

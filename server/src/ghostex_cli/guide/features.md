@@ -2633,7 +2633,10 @@ Ghostex update the copy of Codex your sessions actually run, with the tool that
 installed it (mise, npm, pnpm, bun, Homebrew or the official installer, the same
 update as Settings > Agents), and restart Codex on the same conversation once it
 is idle; the chat shows the update's progress. When Ghostex can't tell which tool
-installed that copy, the card says where it is and how to update it. When Codex
+installed that copy, the card says where it is and how to update it. A Native
+Codex chat that cannot start because the installed Codex is too old shows Codex
+needs an update: Update Codex runs the same update and then starts the chat, and
+Try again starts it after you updated Codex yourself. When Codex
 quits to the terminal (after `/logout`, or an update Codex ran itself), the chat
 says so and offers Restart Codex, which starts it again on the same conversation.
 When Cursor isn't signed in, its chat shows Sign in to Cursor: Sign in opens
@@ -4461,19 +4464,28 @@ permission handling. In a remote computer's project, a custom agent starts as
 the built-in agent it works like (or whose command it runs), with that
 computer's own command; a custom command that is no built-in agent runs only on
 this computer. Custom agents can be turned off, or deleted from their
-expanded row; built-in agents are only turned off. Expand an agent row to edit
+expanded row; built-in agents are only turned off. An agent you ask can add a
+custom agent that runs a built-in agent's own CLI with a model and an effort,
+and set those on an agent that already runs that CLI; it can also rename an
+agent, turn one off and reorder the list. These are yours to do here, from your
+own computer or phone: a command with your own script or wrapper, a path, a
+variable or other flags, changing an agent's icon, and deleting a custom agent.
+An agent asked to do one of these for you is refused and told to ask you. Expand an agent row to edit
 its name, command, permission mode, **Default model** (`agentDefaultModels`,
 which overrides the last model picked in chat for new chats and threads of that
 agent) and default view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
 that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,
-Hermes Agent, Cursor CLI, Pi, OMP and Muse Code), the row also offers
+Hermes Agent, Cursor CLI, Pi Agent, OMP and Muse Code), the row also offers
 **Session mode** (`agentSessionMode`): **Native** (default on new Chat-first installs;
 structured host inside `zmx` that is faster, more stable, and survives Ghostex reloads
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
 instant switching between Chat and Terminal; fully supported). Existing installs and
 Terminal-first new installs keep their existing mode (existing installs see the one-time Native mode prompt).
+An agent set to Native needs no session resume hook, so its row and expanded panel
+show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
+status` lists its hook as not needed; switching it back to Terminal-based brings them back.
 Rewind to here works in Native Claude Code and Codex chats too: the agent goes back to
 before that message, the message returns to the chat box for editing, and files stay as
 they are. Native Antigravity chats do not offer it, because Antigravity has no way to go back.
@@ -9365,7 +9377,14 @@ the card and the command say what is hard to read. `ghostex theme undo` and `gho
 step through the last 20 changes, kept across restarts, and `ghostex theme history` lists them
 with when they were made, by which agent or by you, and what changed; Undo is refused once a
 setting it would put back was changed again.
-Settings > Themes shows this in the Themes group, under Appearance. The themes row starts with
+Settings > Themes shows this in the Themes group, under Appearance, in two tabs: **Built-in
+themes** (Ghostex's own) and **Community themes** (themes people made and shared). Both are a grid
+of cards with search and an All / Dark / Light filter, two and a half rows tall (scroll for the
+rest); a card shows the theme's picture and name, and **Applied** on the one that is on. One click
+on a card applies it. Before the first one, Ghostex keeps the look you have, all of it, and a
+**Your theme** card, first in the grid, puts it back; trying more themes never replaces it. **Keep
+this theme** on the line under the cards (or switching to or saving one of Your themes) forgets it
+once you have settled. The Built-in themes start with
 **Default**, Ghostex's own look (it puts the shipped colours, glass and Animated background back),
 then the seven **Art** themes, Ghostex's main themes: Moonwater (a quiet mountain night in ink and
 silver), Polar (Polar Night, a frozen sea of pack ice under a faint aurora, in cold graphite with
@@ -9380,13 +9399,34 @@ coastline in sea glass blue and sand), Sage (Sage Hill, soft meadows in sage and
 on warm paper with a cinnabar accent); applying one switches Appearance to Light and sets light
 mode's colours and artwork, leaving dark mode as it was. Then come five **Agent-made** looks
 (Firefly, Ember, Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84,
-Inkstone and Orchid Dusk). Every tile is a screenshot of Ghostex in that theme.
+Inkstone and Orchid Dusk). Every card shows a screenshot of Ghostex in that theme.
+**Community themes** come from the Ghostex extensions repository on GitHub, each credited to its
+author ("by Cagatay Ünlü"): Catppuccin Mocha, Latte, Macchiato and Frappé, Tokyo Night (Night,
+Storm, Moon and Day), Solarized Dark and Light, and Nord to start with, each with its picture, its
+artwork and a matching terminal palette (a card also says where its colours come from, such as
+the Catppuccin project). The list loads from GitHub when you open the tab, so a newly accepted
+theme shows up without a Ghostex update; offline you see the list as it last loaded. Clicking one
+downloads the theme, checks it and applies it as one theme change. A community theme can only set colours and a few look choices of the Themes
+page (never a font, a size, a file on your computer or anything outside Themes), and a dark
+theme leaves light mode alone. Its artwork is kept as this computer's **Your image** picture, so
+Artwork below shows Your image picked, and like any Your image picture it stays on this computer
+when settings sync. To share one of yours, save it under Your themes, open its … menu and choose
+**Submit to Community themes…**: give it a name, your name as the card should show it and one
+line about it, and Ghostex opens a filled-in "Community theme" issue in the Ghostex extensions
+repository on GitHub with the theme's values. Ghostex copies a picture of your window when it
+can: paste it into the issue's Screenshot box (or add one yourself) and press Create; the screenshot only lets the reviewer
+see it, and once the theme is accepted it appears under Community themes for everyone. From a
+terminal: `ghostex theme community` lists them, `ghostex theme community apply <theme>` applies
+one, and `ghostex theme submit "<saved theme>" --name <name> --author <you>` prints the link.
+The phone's Settings > Themes has the same two tabs (Community themes once a computer is
+connected), tap a card to apply it to the phone's own look, with Your theme and Keep this theme
+as on the computer; a community theme's artwork doesn't show on the phone.
 A theme starts with its own backdrop: its still artwork for Default, every Art theme and every Agent-made look
-(you can still switch any of them to Animated in Artwork below). **Your themes**, under the row, keeps
+(you can still switch any of them to Animated in Artwork below). **Your themes**, under the cards, keeps
 looks you save: **Save current theme** names the look on screen (its colours, artwork and
 transparency) and adds it as a tile showing a small Ghostex window in its colours, with its
 artwork behind; clicking one switches to it (with **Undo** until the next switch), and its …
-button renames it, updates it to the current look or deletes it. Saved themes sync with
+button renames it, updates it to the current look, deletes it or submits it to Community themes. Saved themes sync with
 Appearance (`savedThemes`). **Artwork**, under it, is what is painted behind the sidebar and the
 work area in the appearance on screen, with any theme: None, every theme's artwork, **Your
 image…** (any picture you choose; Ghostex keeps a copy on this computer, and it stays on this
@@ -9405,8 +9445,8 @@ bottom of the window and fading out toward the top, with a chat's text on a soft
 theme's colour; `windowArtStyle`), **Black and white** (off by default; on draws ASCII or Dither in
 the theme's own text colour and a Picture in greys; `windowArtMonochrome`), **Dimming** and **Blur** sit right under the strip; the Window transparency card below then says
 transparency is paused, with **Use transparency** to take the artwork off. Clicking a tile sets the whole look as one theme change, the same as
-`ghostex theme apply <theme> [--background art|live|transparent|solid]` (`ghostex theme list` lists them in the row's order, with their backgrounds; `ghostex theme background list` and `ghostex theme background set <image|art|live|transparent|solid>` pick a background); the line under the row then names it, with **Undo** (`ghostex theme undo`
-works too) and Change them. Hovering a look shows **Make it your own**, which opens a Help chat
+`ghostex theme apply <theme> [--background art|live|transparent|solid]` (`ghostex theme list` lists them in the row's order, with their backgrounds; `ghostex theme background list` and `ghostex theme background set <image|art|live|transparent|solid>` pick a background); the line under the cards then names it, with Change them (`ghostex theme undo`
+undoes it from a terminal). Hovering a look shows **Make it your own**, which opens a Help chat
 with the prompt that describes it as the draft, to change and send. **Design a theme with Ask
 Ghostex AI**, under Artwork, opens Ghostex AI's chat and starts a guided custom-theme flow (available
 when a Codex account is added in Settings > Accounts): it asks what mood, colours and artwork you

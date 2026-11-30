@@ -1053,6 +1053,17 @@ fn a_refused_clear_of_a_dropped_reading_is_made_by_the_sweep_from_a_cached_faile
     db.execute_batch("DROP TRIGGER refuse_screen_approval_clear;")
         .expect("the database takes writes again");
     let key = crate::server::session_observer_key(fixture.project_id(), &fixture.session_id);
+    // The cache keeps a failed capture for half a second, and on a busy computer the steps
+    // since the capture can take longer than that. So the capture counts as made now: the
+    // sweep gets the whole window to itself.
+    fixture
+        .state
+        .session_chat_option_cache
+        .lock()
+        .unwrap()
+        .get_mut(&key)
+        .expect("the failed capture is in the cache")
+        .fetched_at = std::time::Instant::now();
     let captured_at = || fixture.state.session_chat_option_cache.lock().unwrap()[&key].fetched_at;
     let failed_capture = captured_at();
     crate::server::session_stall_runtime::tick(&fixture.state, &Mutex::new(HashMap::new()));

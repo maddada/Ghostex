@@ -11,15 +11,18 @@ pub(crate) mod artwork;
 mod chat_colours;
 mod chat_preview;
 pub(crate) mod colours;
+mod community;
 mod controls;
 mod font;
 pub(crate) mod gallery;
 mod interface_scale;
+mod library;
 mod panels;
 pub(crate) mod presets;
 pub(crate) mod prompt_gallery;
 pub(crate) mod role_defaults;
 pub(crate) mod roles;
+mod submit;
 pub(crate) mod swatches;
 mod terminal_background;
 mod terminal_text;
@@ -168,8 +171,12 @@ pub(crate) struct ThemeTab {
     pending_font: Option<String>,
     monospace_font_dropdown: DropdownState,
     pending_monospace_font: Option<String>,
-    /// The Presets row's sideways scroll (presets.rs).
-    presets_row: presets::PresetsRow,
+    /// The themes library: its tab, filter and search (library.rs).
+    library: library::ThemeLibrary,
+    /// The Community tab's catalog, Apply and Undo (community.rs).
+    community: community::Community,
+    /// Submit to Community themes' form (submit.rs).
+    submit: submit::SubmitForm,
     /// The agent-made looks: the one being applied or undone, and the last one applied
     /// (prompt_gallery.rs).
     prompt_gallery: prompt_gallery::PromptGallery,
@@ -195,7 +202,13 @@ impl ThemeTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |page: &mut Self, _, cx| {
+            if page.page == SettingsTabId::Theme {
+                page.community_settings_changed(cx);
+            }
+            cx.notify()
+        })
+        .detach();
         chat_preview::register_preview_fonts(cx);
         cx.subscribe(
             &store,
@@ -250,7 +263,9 @@ impl ThemeTab {
             pending_font: None,
             monospace_font_dropdown: DropdownState::default(),
             pending_monospace_font: None,
-            presets_row: presets::PresetsRow::default(),
+            library: library::ThemeLibrary::default(),
+            community: community::Community::default(),
+            submit: submit::SubmitForm::default(),
             prompt_gallery: prompt_gallery::PromptGallery::default(),
             user_themes: user_themes::UserThemes::default(),
             row_width: Rc::new(Cell::new(f32::INFINITY)),
@@ -261,6 +276,8 @@ impl ThemeTab {
         }
         if page.page == SettingsTabId::Theme {
             page.load_codex_account(cx);
+            // From gxserver's copy: the applied line and Applied need it before the tab opens.
+            page.load_community(false, cx);
         }
         page.apply_preview_state(window, cx);
         page
@@ -303,6 +320,15 @@ impl ThemeTab {
         }
         if state == "theme-light-scheme" {
             self.scheme_dark = false;
+        }
+        // The preview binary's `theme-community…` states open the Community tab, and
+        // `theme-submit` opens Submit to Community themes for the first saved theme (library.rs,
+        // submit.rs).
+        if state.starts_with("theme-community") {
+            self.preview_library_community(cx);
+        }
+        if state == "theme-submit" {
+            self.preview_submit(window, cx);
         }
         // The preview binary's `theme-yours-naming` and `theme-yours-managing` (user_themes.rs).
         if state == "theme-yours-naming" || state == "theme-yours-managing" {
@@ -1046,8 +1072,8 @@ impl ThemeTab {
         }
         let p = t.p;
         if !t.searching {
-            rows.extend(self.presets_strip(&p, &t.values, cx));
-            rows.extend(self.look_applied_row(&p, &t.values, cx));
+            rows.extend(self.theme_library(&p, &t.values, window, cx));
+            rows.extend(self.library_applied_row(&p, &t.values, cx));
         }
         // Your themes and Artwork (CDXC:Theming 2026-11-22 in artwork.rs and user_themes.rs).
         if !t.searching || t.visible("savedThemes") {
