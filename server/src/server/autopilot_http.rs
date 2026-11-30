@@ -96,12 +96,15 @@ const LIMIT_RESETS_ONLY_YOU: &str = "Only the user can turn on \"Use a limit res
 /// The supervisor runs without asking, so only the user picks the agent it runs on.
 const SUPERVISOR_ONLY_YOU: &str = "Only the user can change the agent, model or effort Autopilot's supervisor runs on, in Settings > Autopilot. Tell the user; never change it for them.";
 
+/// Lets Autopilot's supervisor approve removals Claude flagged as dangerous.
+const FLAGGED_SUPERVISOR_ONLY_YOU: &str = "Only the user can turn on \"Approve dangerous commands after checking with supervisor model\", in Settings > Autopilot or with ghostex autopilot flagged-removals supervisor in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
+
 /// While "Use a limit reset when an account hits its limit" is on, turning Autopilot on arms it.
 const AUTOPILOT_ON_ONLY_YOU: &str = "While \"Use a limit reset when an account hits its limit\" is on, only the user can turn Autopilot on, in Settings > Autopilot or with ghostex autopilot on in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
 
 /// CDXC:Security 2026-11-21 DECISION:
 /// Fable's security review (findings 4 and 5, proven live): `env -u GHOSTEX_SESSION_TOKEN ghostex autopilot limit-resets on` inside a session reached gxserver through the token file and was taken as the user, and with the switch already on an agent's own token could turn Autopilot on, which arms the spending again. The user is the desktop app's owner session, a paired phone, or the token file from a terminal that names no Ghostex session (the CLI sends the session it runs in, `token_file_names_session`); and while the switch is on, turning Autopilot on is the user's too. What stays open is the same-user limit Ghostex can't close: an agent that sends the token file without the session header, or edits autopilot.json.
-fn is_user(caller: &crate::security::Principal, token_file_names_session: bool) -> bool {
+pub(super) fn is_user(caller: &crate::security::Principal, token_file_names_session: bool) -> bool {
     caller.is_owner_device()
         && !(matches!(caller, crate::security::Principal::LocalAgent) && token_file_names_session)
 }
@@ -140,6 +143,17 @@ fn refuses_limit_resets(
         return Some((
             "Change the agent, model or effort Autopilot's supervisor runs on",
             SUPERVISOR_ONLY_YOU,
+        ));
+    }
+    // CDXC:Autopilot 2026-11-30 DECISION: user (Q262), "Yes, you and the supervisor only": turning on "Approve dangerous commands after checking with supervisor model" (`flaggedRemovals: askSupervisor`, or the old `leaveFlaggedRemovals: false`) is the user's alone, like the limit resets; turning it off stays open to everyone. See server/src/server/flagged_card_gate.rs.
+    let mut after = before.clone();
+    autopilot::apply_patch(&mut after, patch);
+    if after.flagged_removals() == autopilot::FlaggedRemovals::AskSupervisor
+        && before.flagged_removals() != autopilot::FlaggedRemovals::AskSupervisor
+    {
+        return Some((
+            "Turn on Autopilot's \"Approve dangerous commands after checking with supervisor model\"",
+            FLAGGED_SUPERVISOR_ONLY_YOU,
         ));
     }
     if patch["enabled"] == true && !before.enabled && (before.use_limit_resets || resets_on) {

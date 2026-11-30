@@ -5612,8 +5612,10 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   named files, not a wildcard or the whole folder). If the supervisor can't
   answer within 10 minutes (at its limit, failing, or Autopilot turned off), the
   card waits for you. Hard limits and commands too long to read whole are still
-  settled first, as above. Also `ghostex autopilot flagged-removals
-  leave|supervisor`.
+  settled first, as above. Only you (from your computer or phone) or the
+  supervisor can approve one of these cards; other agents can decline it but
+  not approve it. Only you can turn the supervisor option on; anyone can turn
+  it off. Also `ghostex autopilot flagged-removals leave|supervisor`.
 - **Use a limit reset when an account hits its limit** (off by default): when a
   session Autopilot covers waits on its Claude account's usage limit and no
   other account has room, Autopilot uses one of that account's limit resets,

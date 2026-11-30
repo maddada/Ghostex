@@ -46,6 +46,11 @@ pub(crate) fn gate(
             if let Some(message) = relayed_card_refusal(caller, endpoint_path, &params) {
                 return Some(forbidden(endpoint_path, request_id, message));
             }
+            if let Some(message) =
+                super::flagged_card_gate::refusal(state, caller, endpoint_path, &params)
+            {
+                return Some(forbidden(endpoint_path, request_id, message));
+            }
         }
     }
     // Defense-in-depth: enforce accept-all default gating before the early return for
@@ -162,7 +167,7 @@ fn row_icon_change_refused(agent: &Value, stored_icon: Option<&str>, stored: boo
     crate::acp::approval::agent_row_icon_change_refused(current, next)
 }
 
-fn requests_mode_change(params: &Map<String, Value>) -> bool {
+pub(super) fn requests_mode_change(params: &Map<String, Value>) -> bool {
     params
         .get("options")
         .and_then(Value::as_object)
@@ -809,7 +814,7 @@ fn prompt_action(caller: &Principal, params: &Map<String, Value>) -> Option<Acti
 }
 
 /// Escape and Ctrl-C: what `interrupt-session-chat` and `ghostex send-key escape|ctrl-c` send.
-fn is_interrupt(text: &str) -> bool {
+pub(super) fn is_interrupt(text: &str) -> bool {
     matches!(text, "\u{1b}" | "\u{3}")
 }
 

@@ -146,6 +146,7 @@ mod coordinator_report_retry;
 mod coordinator_resolve;
 mod coordinator_runtime;
 mod empty_session_cleanup_runtime;
+mod flagged_card_gate;
 mod foreground;
 mod fork_bring_back_http;
 mod http_dispatch;
