@@ -158,6 +158,11 @@ impl IdleCompactionSettings {
         }
     }
 
+    /// Each agent's switch under its settings key, for the phone's Settings.
+    pub(crate) fn switches(&self) -> [(&'static str, bool); 3] {
+        IdleCompactAgent::ALL.map(|agent| (agent.setting(), self.enabled(agent)))
+    }
+
     /// Whether any agent's switch is on, so the pass has anything to look at.
     pub(crate) fn any_enabled(&self) -> bool {
         IdleCompactAgent::ALL

@@ -132,16 +132,26 @@ pub(crate) fn offer_compact_before_sending_enabled() -> bool {
 
 /// `/api/readClaudeCompaction`: the values as Settings shows them, for the phone's Settings >
 /// Chat, which changes them on a computer through `updateSettingsPatch` like any settings write
-/// (apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx).
+/// (apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx). It also carries
+/// `antigravityIdleCompaction`, `opencodeIdleCompaction` and `grokIdleCompaction`.
 pub(crate) fn read_endpoint_value() -> Value {
     let compaction = ClaudeCompaction::read();
-    json!({
+    let mut value = json!({
         "idleCompaction": compaction.idle_compaction,
         "idleCompactAbove": compaction.min_tokens.to_string(),
         "oneHourPromptCache": compaction.one_hour_cache,
         "offerCompactBeforeSending": offer_compact_before_sending_enabled(),
         "compactWorkersBeforeReturn": crate::carry_on_compaction::compact_workers_enabled(),
-    })
+    });
+    // The Compact idle chats switches of the agents Ghostex compacts itself, under their settings
+    // keys (idle_compaction.rs). A phone that predates them ignores the extra fields.
+    let others = super::idle_compaction::IdleCompactionSettings::read(
+        &crate::paths::get_gxserver_paths(None),
+    );
+    for (key, on) in others.switches() {
+        value[key] = json!(on);
+    }
+    value
 }
 
 /// CDXC:SessionSleep 2026-11-22 DECISION:
