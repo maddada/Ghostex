@@ -745,14 +745,24 @@ pub(crate) fn branch_name_skeleton(name: &str) -> String {
 /// CDXC:Git 2026-11-30 DECISION:
 /// Review of PR #946, round 2, and of PR #948 (decided for the user by their coordinator: "hide, and refuse in Create, a name whose part mixes Latin letters with Cyrillic or Greek look-alike letters, same treatment as the selector/joiner twins", then "judge mixed alphabets per name part (between slashes and dashes), not per run of letters, so `е2е-tests`, `і18n`, `k8ѕ`, `m_а_in` are caught; `add-русский-locale` still passes"): such a name reads exactly like another one and no compare form catches it. It is left out of the branch lists and refused in Create; a branch that already has such a name can still be switched to by name and by Switch back. A part is one of these when it has a look-alike letter, every letter in it is Latin or a look-alike (so the whole part reads as Latin), and it has a Latin letter or a digit beside them. So a part with a real Cyrillic or Greek word in it passes (`русский` has letters Latin has no twin for), and so does a word written wholly in one of those alphabets with no digit. Plain-ASCII look-alikes (`rnain`) and ones that depend on the font (a Latin alpha, a dotless i, Armenian letters) are not judged: that is where the user's coordinator drew the line.
 pub(crate) fn mixes_look_alike_letters(name: &str) -> bool {
-    name.split(['/', '-']).any(|part| {
-        let letters = || part.chars().filter(|ch| ch.is_alphabetic());
-        letters().any(is_latin_look_alike)
-            && letters().all(|ch| is_latin_letter(ch) || is_latin_look_alike(ch))
-            && part
-                .chars()
-                .any(|ch| is_latin_letter(ch) || ch.is_ascii_digit())
-    })
+    use unicode_normalization::UnicodeNormalization as _;
+    fn reads_as_latin(name: &str) -> bool {
+        name.split(['/', '-']).any(|part| {
+            let letters = || part.chars().filter(|ch| ch.is_alphabetic());
+            letters().any(is_latin_look_alike)
+                && letters().all(|ch| is_latin_letter(ch) || is_latin_look_alike(ch))
+                && part
+                    .chars()
+                    .any(|ch| is_latin_letter(ch) || ch.is_ascii_digit())
+        })
+    }
+    // Judged on the folded name too (NFKC, as the compare form is): the small Roman numeral `ⅿ`
+    // and the `ﬁ` ligature are neither Latin letters nor look-alikes as typed, so `ⅿаіn` and
+    // `ﬁх/login` passed until they were folded to `m` and `fi` first (review of PR #948). The
+    // name as typed is judged as well, because folding turns the lunate sigma `ϲ` into a final
+    // sigma, which draws like no Latin letter.
+    let folded: String = name.nfkc().collect();
+    reads_as_latin(name) || reads_as_latin(&folded)
 }
 
 fn is_latin_letter(ch: char) -> bool {

@@ -281,7 +281,8 @@ pub(super) async fn run_switch(
         false
     };
     // A new branch must not read like one that is there (CDXC:Git 2026-11-30 DECISION on
-    // `typed_operations::branch_name_skeleton`).
+    // `typed_operations::branch_name_skeleton`). "Too close", not "reads the same": the compare
+    // form also joins names that look a little different (`v3` and `v³`).
     if switch.create {
         let (path, name) = (folder.to_string(), local.clone());
         let twin = tokio::task::spawn_blocking(move || {
@@ -292,7 +293,7 @@ pub(super) async fn run_switch(
         .flatten();
         if let Some(twin) = twin {
             return Ok(failed(format!(
-                "The branch {twin} reads the same as that name. Pick another name."
+                "The branch {twin} is too close to that name. Pick another name."
             )));
         }
     }
