@@ -379,7 +379,7 @@ pub fn switch_existing_settings_to_rail(
 }
 
 /// Agent families that currently support Native mode (`agentSessionMode = "non-cli"`).
-pub const NATIVE_MODE_FAMILIES: [&str; 9] = [
+pub const NATIVE_MODE_FAMILIES: [&str; 10] = [
     "antigravity",
     "claude",
     "codex",
@@ -389,6 +389,7 @@ pub const NATIVE_MODE_FAMILIES: [&str; 9] = [
     "cursor",
     "pi",
     "omp",
+    "muse",
 ];
 
 /// True when `preferredAgentInterface` selects Chat (or is absent, since Chat is the default).

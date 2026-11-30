@@ -83,6 +83,7 @@ pub fn default_agent_id_for_icon(icon: Option<&str>) -> Option<&'static str> {
         "qoder" => "qoder",
         "kiro" => "kiro",
         "omp" => "omp",
+        "muse" => "muse",
         "kimi" => "kimi",
         "openclaude" => "openclaude",
         "command-code" => "command-code",
@@ -143,6 +144,7 @@ pub fn built_in_agent_id_for_command(command: &str) -> Option<&'static str> {
         "agy" => "antigravity",
         "opencode" => "opencode",
         "omp" => "omp",
+        "muse" => "muse",
         "rovodev" => "rovodev",
         "qodercli" => "qoder",
         "empryo" | "em" => "empryo",
@@ -315,6 +317,7 @@ fn default_session_agent_title_name(lowercased: &str) -> Option<&'static str> {
         "hermes" | "hermes-agent" => "Hermes Agent",
         "kimi" | "kimi-code" => "Kimi Code",
         "kiro" | "kiro-cli" => "Kiro CLI",
+        "muse" | "muse-code" => "Muse Code",
         "omp" => "OMP",
         "openclaude" | "open-claude" => "OpenClaude",
         "opencode" | "open-code" => "OpenCode",
@@ -362,13 +365,7 @@ impl TitleGenerationSettings {
             .filter(|agent| {
                 matches!(
                     *agent,
-                    "codex"
-                        | "cursor"
-                        | "claude"
-                        | "grok"
-                        | "pi"
-                        | "empryo"
-                        | "custom"
+                    "codex" | "cursor" | "claude" | "grok" | "pi" | "empryo" | "custom"
                 )
             })
             .unwrap_or("claude")

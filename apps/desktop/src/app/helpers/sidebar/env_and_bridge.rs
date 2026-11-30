@@ -134,6 +134,7 @@ pub(crate) fn gpui_sidebar_agent_icon(value: Option<&str>) -> Option<&'static st
         "codebuddy" => Some("codebuddy"),
         "qoder" => Some("qoder"),
         "kiro" | "kiro cli" => Some("kiro"),
+        "muse" | "muse code" | "muse-code" => Some("muse"),
         "omp" => Some("omp"),
         "kimi" | "kimi code" | "kimi-code" => Some("kimi"),
         "openclaude" | "open claude" | "open-claude" => Some("openclaude"),

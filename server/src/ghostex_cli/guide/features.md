@@ -4476,12 +4476,16 @@ which overrides the last model picked in chat for new chats and threads of that
 agent) and default view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
-that support Native mode (Claude Code, Codex, and Antigravity), the row also offers
+that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,
+Hermes Agent, Cursor CLI, Pi Agent, OMP and Muse Code), the row also offers
 **Session mode** (`agentSessionMode`): **Native** (default on new Chat-first installs;
 structured host inside `zmx` that is faster, more stable, and survives Ghostex reloads
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
 instant switching between Chat and Terminal; fully supported). Existing installs and
 Terminal-first new installs keep their existing mode (existing installs see the one-time Native mode prompt).
+An agent set to Native needs no session resume hook, so its row and expanded panel
+show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
+status` lists its hook as not needed; switching it back to Terminal-based brings them back.
 Rewind to here works in Native Claude Code and Codex chats too: the agent goes back to
 before that message, the message returns to the chat box for editing, and files stay as
 they are. Native Antigravity chats do not offer it, because Antigravity has no way to go back.
@@ -4508,19 +4512,36 @@ does the chat. On a managed computer the organization's allowed sandbox modes ap
 they do in Codex: a mode they do not allow becomes read-only.
 In No project and gbot chats, where Ghostex also hides your secret folders, the chat
 starts on the matching one of Ghostex's own profiles (read-only, workspace or full), or
-on your own profile with those folders hidden. In these chats a `.codex/config.toml`
-inside the folder can only tighten the sandbox setting, never widen it. One that names a
-profile of its own makes the chat read-only, and so does one that holds permission
-profiles while the chat runs on a profile of yours. To widen such a chat, change your own
-`~/.codex/config.toml` or pick a level on the Mode button. This is about the sandbox
+on your own profile with those folders hidden. A `.codex/config.toml` inside the chat's
+folder counts here as it does in Codex, once Codex trusts the folder: it can tighten the
+sandbox and it can widen it. One that sets `sandbox_mode = "danger-full-access"` gives a
+gbot chat a writable home folder and the network, and one that names or adds to a
+permission profile is followed too. Codex trusts a folder by itself the first time a chat
+may write there, so treat a config file in a gbot's folder like your own. With
+`sandbox_mode = "workspace-write"` (or nothing set in a trusted folder), your
+`[sandbox_workspace_write]` settings count too: its network access, extra writable
+folders and temporary-folder exclusions (an extra folder is left out when it is one of
+the secret folders, does not exist, or is named through a link the chat could change). A gbot API chat keeps its own two profiles
+(read-only, or its folder and the network) whatever the file says. Ghostex's list of
+secret folders applies on every one of these levels: a config file cannot take a folder
+off it. This is about the sandbox
 setting only: MCP servers a project's config defines still start as Codex starts them,
 outside the sandbox, once Codex trusts the project.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
 reviewer denies a command, a Native Codex chat shows a card that says so, with the
 server's error, the hook's reason or the reviewer's words under Details.
 When Codex cannot report its sandbox settings for one of these chats, the chat starts
-read-only and a card says so; the Mode button changes it.
+read-only and a card says so; the Mode button changes it. The same happens when a
+permission profile of your own has a writable folder that Ghostex cannot keep in place
+(one named through a link, or not there yet), or when the chat's folder is reached
+through a link kept where that profile lets commands write.
 Native Claude Code sessions honor Claude Code's own "Enabled by default" Claude in Chrome setting (`claudeInChromeDefaultEnabled: true` in that account's `.claude.json`) by launching and resuming with `--chrome` when your installed `claude` CLI accepts it. The Mode menu's Claude in Chrome switch changes it for one chat.
+Muse Code (Meta's coding agent, the `muse` command) runs Native too: its chat shows replies,
+reasoning and tool calls as they arrive, its approvals and questions open as cards in the chat,
+and its model and reasoning effort are picked in the chat. Ask and Auto-edits let Muse Code ask
+about anything its own rules don't allow, Auto lets it decide when to ask, and Full permissions
+allows everything; a write to a protected file always asks. Muse Code is hidden in the agent list
+until you turn it on in Settings > Agents, and installs with its official installer.
 For a Native session, **Switch to Terminal-based** lives in the chat's
 More actions (`•••`) menu instead of the composer toolbar; choosing it asks
 first and explains that switching is not instant and interrupts any active turn
