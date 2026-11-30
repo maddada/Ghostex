@@ -1786,7 +1786,7 @@ async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value
                     "session": session.to_tool_value(),
                     "kind": "answerInTerminal",
                     "title": hidden.title,
-                    "hidden": "The user's read-out setting hides what this approval would do; tell them so when you mention it.",
+                    "hidden": settings.hidden_in_terminal(),
                     "note": note,
                 }),
                 None => json!({

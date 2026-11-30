@@ -534,6 +534,15 @@ impl ReadOut {
         }
         note
     }
+
+    /// What a hidden approval that can only be answered in its terminal tells the model.
+    pub(super) fn hidden_in_terminal(self) -> &'static str {
+        if self.unreadable {
+            "Ghostex hides what this approval would do because the read-out settings could not be read; tell the user so when you mention it."
+        } else {
+            "The user's read-out setting hides what this approval would do; tell them so when you mention it."
+        }
+    }
 }
 
 /// The content-free label of picker row `number` (from 1) whose own `label` is hidden.
