@@ -32,12 +32,22 @@ pub fn agent_tabs(state: &ChatState) -> Vec<ModelMenuAgentTab> {
     DraftAgent::list(state.session.available_agents.as_ref())
         .unwrap_or_default()
         .into_iter()
-        .map(|agent| ModelMenuAgentTab {
-            provider: model_picker_provider(agent.icon.as_deref())
-                .or_else(|| model_picker_provider(agent.base_agent_id.as_deref())),
-            agent_id: agent.agent_id,
-            name: agent.name,
-            icon: agent.icon,
+        .map(|agent| {
+            let provider = model_picker_provider(agent.icon.as_deref())
+                .or_else(|| model_picker_provider(agent.base_agent_id.as_deref()))
+                // The Any ACP tab lists the models of the agent this chat runs, so only that
+                // agent's tab is the Any ACP tab; another Any ACP agent starts on its own default.
+                .filter(|provider| {
+                    *provider != ModelPickerProvider::Acp
+                        || state.session.session_agent_id.as_deref()
+                            == Some(agent.agent_id.as_str())
+                });
+            ModelMenuAgentTab {
+                provider,
+                agent_id: agent.agent_id,
+                name: agent.name,
+                icon: agent.icon,
+            }
         })
         .collect()
 }
