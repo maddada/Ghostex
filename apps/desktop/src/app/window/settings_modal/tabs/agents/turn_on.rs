@@ -9,7 +9,7 @@ use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use super::cli::{cli_definition, ghost_icon_button};
 use super::icons;
-use super::model::{AgentButton, HookStatus, hook_agent_id, hook_supported_agents};
+use super::model::{AgentButton, hook_agent_id, hook_supported_agents};
 use super::status::{amber, emerald};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -41,11 +41,7 @@ impl AgentsTab {
         self.set_agents_enabled(vec![agent.agent_id.clone()], true, cx);
         let cli_agent = self.cli_agent_id(agent);
         let hook = hook_agent_id(agent);
-        let status = self
-            .store
-            .read(cx)
-            .host_payload("agentHookStatus")
-            .map(HookStatus::parse);
+        let status = self.local_hook_status(cx);
         let hook_status = hook
             .as_deref()
             .and_then(|hook| status.as_ref().and_then(|status| status.item(hook)))
@@ -55,7 +51,7 @@ impl AgentsTab {
         {
             self.turn_on
                 .insert(agent.agent_id.clone(), TurnOnStep::InstallCli);
-            if hook.is_some() {
+            if self.agent_hook_matters(agent, cx) {
                 self.hook_after_cli.insert(cli_agent);
             }
             return;
@@ -129,6 +125,12 @@ impl AgentsTab {
         if !agent.enabled {
             return None;
         }
+        // A Native agent's hook does not matter (CDXC:AgentHooks 2026-11-30 in
+        // server/src/agent_hooks/native_mode.rs): no hook question, no hook checkbox.
+        let hook_matters = self.agent_hook_matters(agent, cx);
+        if step == TurnOnStep::HookQuestion && !hook_matters {
+            return None;
+        }
         let agent_id = agent.agent_id.clone();
         let name = agent.name.clone();
         let cli_agent = self.cli_agent_id(agent);
@@ -184,7 +186,7 @@ impl AgentsTab {
                 } else if let Some(controls) = self.render_cli_controls(p, &cli_agent, window, cx) {
                     body = body.child(controls);
                 }
-                if hook_agent_id(agent).is_some() {
+                if hook_matters {
                     let checked = self.hook_after_cli.contains(&cli_agent);
                     let toggle_cli = cli_agent.clone();
                     body = body.child(

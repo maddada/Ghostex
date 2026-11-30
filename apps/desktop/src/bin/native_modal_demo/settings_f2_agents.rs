@@ -14,7 +14,9 @@
 //! `agents-home-open` (its folders row opened by a search), `agents-antigravity` (Antigravity open,
 //! its command without `--agent`), `agents-antigravity-agent-flag` (the same with `--agent`, so its
 //! Command field wears the warning dot) and `agents-antigravity-custom` (a custom agent that works
-//! like Antigravity open, its command with `--agent=`). One panel at a time: both open would draw
+//! like Antigravity open, its command with `--agent=`), `agents-native` (Grok Build and Antigravity
+//! set to Native, Grok's panel open: no hook warning or hook rows) and `agents-terminal` (Grok
+//! Build Terminal-based, its panel open: its hook warning and rows). One panel at a time: both open would draw
 //! Antigravity's CLI group twice. The page reads the page states from `preview_state`.
 use crate::settings_modal::catalog::{module, settings_catalog};
 use serde_json::{Map, Value, json};
@@ -35,6 +37,33 @@ fn is_agents_state(state: &str) -> bool {
 pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     STATE.with(|current| *current.borrow_mut() = state.to_string());
     // The page opens scrolled like the Storybook captures (`scrollTop = 420`).
+    match state {
+        "agents-native" => {
+            settings.insert(
+                "agentSessionMode".into(),
+                json!({ "grok": "non-cli", "antigravity": "non-cli" }),
+            );
+        }
+        "agents-terminal" => {
+            settings.insert(
+                "agentSessionMode".into(),
+                json!({ "grok": "agent-cli", "antigravity": "agent-cli" }),
+            );
+        }
+        _ => {}
+    }
+    // GHOSTEX_NATIVE_MODAL_DEMO_AGENTS_SCROLL=<px> opens the native/terminal states scrolled down
+    // to Grok's panel.
+    if let Some(scroll) = matches!(state, "agents-native" | "agents-terminal")
+        .then(|| std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_AGENTS_SCROLL").ok())
+        .flatten()
+        .and_then(|value| value.parse::<f64>().ok())
+    {
+        settings.insert(
+            "settingsModalNavigation".into(),
+            json!({ "activeTab": "agents", "scrollTopByTab": { "agents": scroll }, "version": 1 }),
+        );
+    }
     if matches!(state, "agents-expanded") {
         settings.insert(
             "settingsModalNavigation".into(),

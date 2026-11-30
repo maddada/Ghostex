@@ -461,7 +461,9 @@ impl GpuiOnboardingWindow {
             };
             let agent_id = agent.agent_id.clone();
             let detail = agent.detail.clone();
-            let subtitle = if agent.built_in {
+            let subtitle = if agent.built_in && agent.native_mode {
+                "Runs in Native mode, no helper needed".to_string()
+            } else if agent.built_in {
                 "Followed from its own transcript".to_string()
             } else if agent.hooks_installed {
                 "Followed through its Ghostex helper".to_string()

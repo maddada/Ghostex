@@ -404,7 +404,9 @@ impl AgentsTab {
                 self.expanded = vec!["zcode".into(), "claude".into(), "pi".into(), "grok".into()]
             }
             "agents-cli-running" => self.expanded = vec!["qoder".into()],
-            "agents-cli-failed" => self.expanded = vec!["grok".into()],
+            "agents-cli-failed" | "agents-native" | "agents-terminal" => {
+                self.expanded = vec!["grok".into()]
+            }
             "agents-editor-new" => self.open_editor(None, window, cx),
             "agents-editor-edit" => self.expanded = vec!["codex".into()],
             "agents-skip-confirm" => self.confirming_bypass = true,
