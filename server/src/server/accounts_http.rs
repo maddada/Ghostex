@@ -124,6 +124,21 @@ pub(crate) fn refuse_unless_user_here(
     refused(action, summary, message, target)
 }
 
+/// Refuses `action` unless `caller` is one of the user's own devices: the desktop app, a paired
+/// phone, or the token file from a terminal outside a Ghostex session (`caller_is_user`).
+pub(crate) fn refuse_unless_user(
+    caller: &crate::security::Principal,
+    action: &str,
+    summary: &'static str,
+    message: &'static str,
+    target: String,
+) -> Option<DomainStateError> {
+    if caller_is_user(caller) {
+        return None;
+    }
+    refused(action, summary, message, target)
+}
+
 /// Records a refused user-only operation in the security log and returns its 403 error.
 fn refused(
     action: &str,

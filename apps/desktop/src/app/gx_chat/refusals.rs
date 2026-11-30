@@ -158,6 +158,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::ListHeldSessionChatSends => "listHeldSessionChatSends",
         ChatRpcMethod::CancelHeldSessionChatSend => "cancelHeldSessionChatSend",
         ChatRpcMethod::RefreshAgentModelLineup => "refreshAgentModelLineup",
+        ChatRpcMethod::AgentSignInCode => "agentSignInCode",
         ChatRpcMethod::Other(_) => "other",
     }
 }

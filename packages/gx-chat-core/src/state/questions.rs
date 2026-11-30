@@ -50,6 +50,12 @@ pub struct QuestionsState {
     pub answer_request: Option<AnswerRequest>,
     /// The interrupt a cancelled question card asked for.
     pub cancel_request: Option<u64>,
+    /// The sign-in card's code on its way to gxserver (`questions::sign_in::send_code`), and the
+    /// sign-in it was for (`signInId`). The code itself is never kept.
+    pub sign_in_code_request: Option<u64>,
+    pub sign_in_code_for: String,
+    /// The last code's refusal, with the sign-in it was for.
+    pub sign_in_code_error: Option<(String, String)>,
     /// Keys and search text sent to an open picker or pass-through screen, which do not hold the
     /// card (`crate::questions::terminal_picker::is_navigation_answer`).
     pub picker_requests: Vec<u64>,

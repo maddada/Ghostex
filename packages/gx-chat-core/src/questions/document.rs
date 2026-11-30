@@ -61,6 +61,10 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
                         .computer
                         .as_ref()
                         .is_some_and(|computer| computer.remote),
+                    crate::questions::sign_in::CodeBox {
+                        sending: questions.sign_in_code_request.is_some(),
+                        error: questions.sign_in_code_error.as_ref(),
+                    },
                 );
                 // The plan "Ready to code?" asks about is already its card in the conversation,
                 // so the approval card keeps only the question and its choices (Q5376 in

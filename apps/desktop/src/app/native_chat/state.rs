@@ -400,6 +400,8 @@ pub(crate) struct NativeChatView {
     pub(crate) answer_input: Option<(String, Entity<TextareaState>)>,
     pub(crate) answer_subscription: Option<Subscription>,
     pub(super) terminal_dialog_input: Option<super::terminal_dialog::TerminalDialogInput>,
+    /// The sign-in card's code box (notice.rs `sign_in_code_row`).
+    pub(super) sign_in_code: super::notice::SignInCodeBox,
     pub(super) secret_request_inputs: super::secret_request::SecretRequestInputs,
     pub(super) secret_send_warning: super::secret_send_warning::SecretSendWarning,
     pub(super) compact_prompt: super::compact_prompt::CompactPromptGuard,
@@ -877,6 +879,7 @@ impl NativeChatView {
             answer_input: None,
             answer_subscription: None,
             terminal_dialog_input: None,
+            sign_in_code: Default::default(),
             secret_request_inputs: Default::default(),
             secret_send_warning: Default::default(),
             compact_prompt: Default::default(),

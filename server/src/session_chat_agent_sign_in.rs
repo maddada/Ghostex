@@ -3,7 +3,7 @@
 //! says it is signed in the chat restarts and the held message goes out.
 //!
 //! CDXC:AgentProviders 2026-11-30 DECISION:
-//! User: "how tf do i login here now? please for native chat we need to be able to login from ghostex!" (a Native Antigravity chat ended on "Native session open failed: Authentication required"). A chat whose agent (Claude Code, Codex, Cursor, Antigravity) isn't signed in on the computer's own login says so and offers Sign in, which runs the agent's own sign-in (`claude auth login`, `codex login`, `cursor-agent login`, a plain `agy`) on the computer, so the browser opens there. The card then waits ("Finish signing in", with Cancel); once the agent's status read says signed in, the chat restarts by itself and the held message goes out; Cancel, a failed sign-in or 15 minutes end it on "Sign-in didn't finish" with Try again. Q212 ("Build the sign-in card as shown, on the computer and the phone?"): "Build it", on the desktop and the phone. Q213 ("After you sign in, send the failed Claude or Codex message again by itself?"): "Yes, once": a Native Claude or Codex message that failed because the agent was signed out goes out again once after the sign-in. Chats on a saved account keep Reconnect (session_chat_account_sign_in.rs), and hub chats keep their card.
+//! User: "how tf do i login here now? please for native chat we need to be able to login from ghostex!" (a Native Antigravity chat ended on "Native session open failed: Authentication required"). A chat whose agent (Claude Code, Codex, Cursor, Antigravity) isn't signed in on the computer's own login says so and offers Sign in, which runs the agent's own sign-in (`claude auth login`, `codex login`, `cursor-agent login`, `agy acp --login`) on the computer. The card then waits ("Finish signing in", with Cancel); once the agent's status read says signed in, the chat restarts by itself and the held message goes out; Cancel, a failed sign-in or 15 minutes end it on "Sign-in didn't finish" with Try again. Q212 ("Build the sign-in card as shown, on the computer and the phone?"): "Build it", on the desktop and the phone. Q213 ("After you sign in, send the failed Claude or Codex message again by itself?"): "Yes, once": a Native Claude or Codex message that failed because the agent was signed out goes out again once after the sign-in. Chats on a saved account keep Reconnect (session_chat_account_sign_in.rs), and hub chats keep their card.
 //! WHY: ACP's own `authenticate` was not used: one sign-in path for every agent, whose status read is also the "signed in now, restart" signal, with a page link, Cancel and a time limit gxserver controls.
 //! SEE-ALSO: agent_sign_in.rs (`chat_start`, `chat_progress`), session_chat_account_sign_in.rs (`enrich_notice` calls `decorate`), session_chat_agent_restart.rs (the `agentSignIn` / `agentSignInCancel` answers, the held restart), acp/driver_codex.rs (`codex_signed_out`), packages/gx-chat-core/src/questions/sign_in.rs (the card per device), apps/desktop/src/app/native_chat/notice.rs, apps/mobile/app/src/chat/native/cards/NoticeCard.tsx.
 
@@ -15,7 +15,7 @@ use std::{
 
 use serde_json::{json, Map, Value};
 
-use crate::agent_sign_in::ChatSignIn;
+use crate::agent_sign_in::{ChatSignIn, CodeFailure};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 use crate::session_chat_notice::{
@@ -46,13 +46,22 @@ enum Ended {
     Cancelled,
     TimeLimit,
     Failed,
+    /// The login ended after its code, still signed out: why, as one of Ghostex's fixed reasons.
+    CodeFailed(CodeFailure),
     /// The sign-in could not start: why, in Ghostex's words (not installed, too old).
     Refused(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
-    Waiting { url: Option<String> },
+    /// The login runs: which one, the page it printed, whether it takes that page's code, and
+    /// whether its code went in and is being checked.
+    Waiting {
+        sign_in_id: Option<String>,
+        url: Option<String>,
+        takes_code: bool,
+        checking: bool,
+    },
     DidntFinish(Ended),
 }
 
@@ -308,6 +317,12 @@ fn word_card(
         send: None,
     };
     let terminal_view = SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view");
+    // What the running sign-in takes; before one runs, what the agent's chat sign-in would.
+    let takes_code = match &phase {
+        Some(Phase::Waiting { takes_code, .. }) => *takes_code,
+        _ => crate::agent_sign_in::takes_code(agent),
+    };
+    let mut sign_in_id = None;
     let (state, url) = match phase {
         None => {
             if never_started {
@@ -323,14 +338,53 @@ fn word_card(
             notice.actions = vec![action(ACTION_SIGN_IN, "Sign in"), terminal_view];
             ("signedOut", None)
         }
-        Some(Phase::Waiting { url }) => {
+        Some(Phase::Waiting { checking: true, .. }) => {
             notice.severity = SessionChatTerminalNoticeSeverity::Warning;
-            notice.title = "Finish signing in".to_string();
+            notice.title = "Checking the code".to_string();
             notice.detail = Some(format!(
-                "Your browser opened {label}'s sign-in page on {computer}. Finish signing in there, and {goes_out} as soon as you're done."
+                "{label} is checking the code. {} as soon as it's done.",
+                capitalized(goes_out)
             ));
             notice.actions = vec![action(ACTION_CANCEL, "Cancel")];
+            ("checking", None)
+        }
+        Some(Phase::Waiting {
+            url,
+            sign_in_id: id,
+            ..
+        }) => {
+            sign_in_id = id;
+            notice.severity = SessionChatTerminalNoticeSeverity::Warning;
+            notice.title = "Finish signing in".to_string();
+            // Clients older than the code box (11.2.1 phones) show these words with no box, so
+            // they say where the code goes; the newer chat core words the card for its device.
+            notice.detail = Some(if takes_code {
+                format!(
+                    "Sign in to {label} in the browser on {computer}. If its last page shows a code, paste it into Ghostex on {computer}, and {goes_out}."
+                )
+            } else {
+                format!("Sign in to {label} in the browser on {computer}, and {goes_out} as soon as you're done.")
+            });
+            notice.actions = vec![action(ACTION_CANCEL, "Cancel")];
             ("waiting", url)
+        }
+        Some(Phase::DidntFinish(Ended::CodeFailed(CodeFailure::Refused))) => {
+            notice.severity = SessionChatTerminalNoticeSeverity::Error;
+            notice.title = "That code didn't work".to_string();
+            notice.detail = Some(format!(
+                "{label} is still signed out because the code wasn't accepted. Try again, and paste the code from the new page."
+            ));
+            notice.actions = vec![action(ACTION_SIGN_IN, "Try again"), terminal_view];
+            ("wrongCode", None)
+        }
+        Some(Phase::DidntFinish(Ended::CodeFailed(CodeFailure::Offline))) => {
+            notice.severity = SessionChatTerminalNoticeSeverity::Error;
+            notice.title = "Sign-in couldn't connect".to_string();
+            notice.detail = Some(format!(
+                "{label} couldn't reach its sign-in server to check the code. Check the internet connection on {computer}, then try again."
+            ));
+            notice.actions = vec![action(ACTION_SIGN_IN, "Try again"), terminal_view];
+            ("didntFinish", None)
         }
         Some(Phase::DidntFinish(ended)) => {
             notice.severity = SessionChatTerminalNoticeSeverity::Error;
@@ -339,22 +393,40 @@ fn word_card(
                 Ended::Refused(why) => why,
                 Ended::Cancelled => format!("{label} is still signed out because the sign-in was cancelled. Try again when you're ready."),
                 Ended::TimeLimit => format!("{label} is still signed out because the browser sign-in was open for 15 minutes. Try again when you're ready."),
-                Ended::Failed => format!("{label} is still signed out because its sign-in stopped with an error. Try again when you're ready."),
+                Ended::Failed | Ended::CodeFailed(_) => format!("{label} is still signed out because its sign-in stopped with an error. Try again when you're ready."),
             });
             notice.actions = vec![action(ACTION_SIGN_IN, "Try again"), terminal_view];
             ("didntFinish", None)
         }
     };
+    // `agentId`, `takesCode` and `signInId` are newer than the 11.2.1 phones, which read none of
+    // them: the code box shows only where the chat core knows them (gx-chat-core
+    // questions/sign_in.rs), and only for the sign-in `signInId` names.
     notice.sign_in = Some(json!({
         "agent": label,
+        "agentId": agent,
         "state": state,
         "computerName": computer,
         "url": url,
+        "signInId": sign_in_id,
+        "takesCode": takes_code,
+        "held": held,
     }));
 }
 
-/// Takes the sign-in page's address off a chat read for anyone but this computer's own app: the
-/// page finishes only in this computer's browser.
+/// `words` with its first letter in capitals, to start a sentence.
+fn capitalized(words: &str) -> String {
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Takes the sign-in page's address, and the id its code box answers, off a chat read for callers
+/// the server doesn't count as the user's own (`Principal::is_users_own_caller`; Q216 in
+/// gx-chat-core questions/sign_in.rs): whoever finishes the page picks the account the computer's
+/// agent signs in with.
 pub(crate) fn drop_link(result: &mut Map<String, Value>) {
     if let Some(sign_in) = result
         .get_mut("terminalNotice")
@@ -362,18 +434,22 @@ pub(crate) fn drop_link(result: &mut Map<String, Value>) {
         .and_then(Value::as_object_mut)
     {
         sign_in.remove("url");
+        sign_in.remove("signInId");
     }
 }
 
-/// [`drop_link`] for a chat frame on an event socket that isn't this computer's own app.
+/// [`drop_link`] for a chat frame on an event socket without the sign-in link.
 pub(crate) fn frame_without_link(
     event: crate::events::EventPayload,
 ) -> crate::events::EventPayload {
     let has_link = event
         .get("terminalNotice")
         .and_then(|notice| notice.get("signIn"))
-        .and_then(|sign_in| sign_in.get("url"))
-        .is_some_and(|url| !url.is_null());
+        .is_some_and(|sign_in| {
+            ["url", "signInId"]
+                .iter()
+                .any(|field| sign_in.get(field).is_some_and(|value| !value.is_null()))
+        });
     if !has_link {
         return event;
     }
@@ -469,7 +545,12 @@ pub(crate) async fn start(
             key(&project_id, &session_id),
             Wait {
                 agent,
-                phase: Phase::Waiting { url: None },
+                phase: Phase::Waiting {
+                    sign_in_id: None,
+                    url: None,
+                    takes_code: crate::agent_sign_in::takes_code(agent),
+                    checking: false,
+                },
                 since: Instant::now(),
                 resend,
             },
@@ -656,20 +737,30 @@ fn watch(state: &AppState, agent: &'static str) {
                 continue;
             };
             let outcome = match progress {
-                ChatSignIn::Running { url } => {
+                ChatSignIn::Running {
+                    sign_in_id,
+                    url,
+                    takes_code,
+                    checking,
+                } => {
+                    let now = Phase::Waiting {
+                        sign_in_id,
+                        url,
+                        takes_code,
+                        checking,
+                    };
                     let changed = {
                         let mut book = book();
                         let mut changed = Vec::new();
                         for ((pid, sid), wait) in book.waits.iter_mut() {
-                            if wait.agent != agent {
+                            if wait.agent != agent
+                                || !matches!(wait.phase, Phase::Waiting { .. })
+                                || wait.phase == now
+                            {
                                 continue;
                             }
-                            if let Phase::Waiting { url: kept } = &mut wait.phase {
-                                if *kept != url {
-                                    kept.clone_from(&url);
-                                    changed.push((pid.clone(), sid.clone()));
-                                }
-                            }
+                            wait.phase = now.clone();
+                            changed.push((pid.clone(), sid.clone()));
                         }
                         changed
                     };
@@ -681,8 +772,14 @@ fn watch(state: &AppState, agent: &'static str) {
                     continue;
                 }
                 ChatSignIn::SignedIn => None,
-                ChatSignIn::Ended { timed_out: true } => Some(Ended::TimeLimit),
-                ChatSignIn::Ended { timed_out: false } => Some(Ended::Failed),
+                ChatSignIn::Ended {
+                    timed_out: true, ..
+                } => Some(Ended::TimeLimit),
+                ChatSignIn::Ended {
+                    code_failure: Some(failure),
+                    ..
+                } => Some(Ended::CodeFailed(failure)),
+                ChatSignIn::Ended { .. } => Some(Ended::Failed),
                 // No sign-in runs any more and none landed: stopped elsewhere (setup's Cancel).
                 ChatSignIn::Idle => Some(Ended::Cancelled),
             };
@@ -724,7 +821,11 @@ fn watch(state: &AppState, agent: &'static str) {
                             "sessionChatAgentSignInEnded",
                             &pid,
                             &sid,
-                            &format!("{}'s sign-in did not finish: {ended:?}", agent_label(agent)),
+                            &format!(
+                                "{}'s sign-in did not finish: {}",
+                                agent_label(agent),
+                                format!("{ended:?}")
+                            ),
                             &[],
                         );
                     }

@@ -108,6 +108,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::AsyncQuestionSend
         | ActionKind::AsyncQuestionSkip
         | ActionKind::DismissNotice
+        | ActionKind::SignInCode
         | ActionKind::NoticePrimary
         | ActionKind::NoticeSecondary => Family::Questions,
 

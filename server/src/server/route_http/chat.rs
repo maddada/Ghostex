@@ -57,7 +57,10 @@ pub(super) async fn route_chat_http(
                 request_id,
                 &body_json,
                 owner_view,
-                caller.is_this_computers_app(),
+                // The sign-in page's address and its sign-in id go only to callers the server
+                // counts as the user's own (Q216): this computer's app, the owner's paired phones,
+                // and the owner's other desktop over an SSH tunnel, whose chat card hides them.
+                caller.is_users_own_caller(),
             )
             .await;
             if cut {

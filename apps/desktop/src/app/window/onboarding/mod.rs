@@ -159,6 +159,13 @@ pub(crate) enum OnboardingCommand {
         agent_id: String,
         operation: &'static str,
     },
+    /// `/api/agentSignInCode`: the code the agent's sign-in page showed, for its running login
+    /// `sign_in_id`.
+    AgentSignInCode {
+        agent_id: String,
+        sign_in_id: String,
+        code: sign_in::SignInCode,
+    },
     /// Run in terminal beside a failed agent install: a Main Hub terminal with its command typed in
     /// (server/src/shown_commands/installs.rs).
     OpenShownCommandTerminal(String),
@@ -304,6 +311,8 @@ pub(crate) struct GpuiOnboardingWindow {
     intro: Option<intro_video::IntroVideo>,
     /// The chosen agent's sign-in, read on the Agents panel (sign_in.rs).
     sign_in: sign_in::SignInState,
+    /// The box for the code the sign-in page shows (sign_in.rs).
+    sign_in_code: sign_in::SignInCodeField,
 }
 
 impl GpuiOnboardingWindow {
@@ -377,6 +386,7 @@ impl GpuiOnboardingWindow {
             guide_scroll: gpui::ScrollHandle::new(),
             intro: None,
             sign_in: sign_in::SignInState::default(),
+            sign_in_code: sign_in::SignInCodeField::default(),
         };
         this.get_started.reset(&this.settings, this.system_light);
         // CDXC:Onboarding 2026-09-11 DECISION:
@@ -885,9 +895,13 @@ impl GpuiOnboardingWindow {
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The arrows move the caret in the sign-in code box, not between pages.
+        if self.sign_in_code_focused(window, cx) {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         if key == "escape" && self.popup_open() {
