@@ -717,15 +717,21 @@ pub(crate) fn create_agent_session_params_for_project(
                     plan.insert("command".to_string(), Value::String(command));
                 }
                 // A GBot API chat is always held to the secret folders and gxserver's own files
-                // (home_secret_folders.rs `with_api_chat_sandbox`).
+                // (home_secret_folders.rs `with_api_chat_sandbox`); one Ghostex can't hold to
+                // them doesn't start.
                 if let Some(command) = plan
                     .get("command")
                     .and_then(Value::as_str)
                     .filter(|_| is_gbot_api_chat(Some(&runtime_settings)))
-                    .and_then(|command| {
-                        with_api_chat_sandbox(family.as_deref(), launch_cwd.as_deref(), command)
-                    })
+                    .map(str::to_string)
                 {
+                    let Some(command) =
+                        with_api_chat_sandbox(family.as_deref(), launch_cwd.as_deref(), &command)
+                    else {
+                        return Err(DomainStateError::bad_request(
+                            "This Bot API chat didn't start: Ghostex can't keep it out of your secret folders on this agent. Run the GBot on Claude Code or Codex.",
+                        ));
+                    };
                     plan.insert(
                         "startupText".to_string(),
                         Value::String(as_atuin_ignored_shell_input(&command)),
