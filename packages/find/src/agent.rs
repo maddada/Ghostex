@@ -17,11 +17,12 @@ pub enum Agent {
     Droid,
     Omp,
     Zcode,
+    Muse,
 }
 
 /// Filter order. The agents added on 2026-10-17 come after Empryo so the fork targets stay the
 /// leading six every surface numbers 1-6.
-pub const ALL_AGENTS: [Agent; 13] = [
+pub const ALL_AGENTS: [Agent; 14] = [
     Agent::Claude,
     Agent::Codex,
     Agent::Pi,
@@ -35,6 +36,7 @@ pub const ALL_AGENTS: [Agent; 13] = [
     Agent::Droid,
     Agent::Omp,
     Agent::Zcode,
+    Agent::Muse,
 ];
 
 impl Agent {
@@ -53,6 +55,7 @@ impl Agent {
             Agent::Droid => "droid",
             Agent::Omp => "omp",
             Agent::Zcode => "zcode",
+            Agent::Muse => "muse",
         }
     }
 
@@ -63,6 +66,15 @@ impl Agent {
             Agent::Hermes => "hermes-agent",
             other => other.label(),
         }
+    }
+
+    /// True for an agent a search caller has to say it knows (`knownAgents` on
+    /// `/api/searchAgentPrompts`) before its prompts are sent or counted.
+    ///
+    /// CDXC:PromptSearch 2026-11-30 WHY:
+    /// A phone drops each row whose agent it does not know and asks for its next page at the number of rows it kept, so once 120 rows of a new agent were dropped its pages repeated and the list stopped (on phones up to 12.4.0, which never get a newer list). Every agent added after the first thirteen is sent only to a caller that names it; one that names none gets the thirteen, as before.
+    pub fn needs_known_agents(self) -> bool {
+        matches!(self, Agent::Muse)
     }
 
     pub fn parse(name: &str) -> Option<Agent> {
@@ -84,6 +96,7 @@ impl Agent {
             Agent::Droid => 1 << 10,
             Agent::Omp => 1 << 11,
             Agent::Zcode => 1 << 12,
+            Agent::Muse => 1 << 13,
         }
     }
 
@@ -103,6 +116,7 @@ impl Agent {
             Agent::Droid => "\x1b[38;2;239;111;46m",  // #EF6F2E Factory orange
             Agent::Omp => "\x1b[38;2;199;146;234m",   // #C792EA oh-my-pi lavender
             Agent::Zcode => "\x1b[38;2;61;214;198m",  // #3DD6C6 Z.ai teal
+            Agent::Muse => "\x1b[38;2;0;130;251m",    // #0082FB Meta blue
         }
     }
 
@@ -122,6 +136,7 @@ impl Agent {
             Agent::Droid => "#EF6F2E",
             Agent::Omp => "#C792EA",
             Agent::Zcode => "#3DD6C6",
+            Agent::Muse => "#0082FB",
         }
     }
 
@@ -167,6 +182,7 @@ impl Agent {
                 Agent::Droid => vec!["droid", "--resume", session],
                 Agent::Omp => vec!["omp", "--session", session],
                 Agent::Zcode => vec!["zcode", "--resume", session],
+                Agent::Muse => vec!["muse", "resume", session],
             }
         } else {
             match self {
@@ -183,6 +199,7 @@ impl Agent {
                 Agent::Droid => vec!["droid", "--resume", session],
                 Agent::Omp => vec!["omp", "--session", session],
                 Agent::Zcode => vec!["zcode", "--resume", session],
+                Agent::Muse => vec!["muse", "resume", session],
             }
         };
         parts.into_iter().map(str::to_string).collect()
@@ -191,7 +208,8 @@ impl Agent {
     /// Argv that starts a brand-new session seeded with `prompt`. Unlike resume
     /// this needs no session id, so a prompt can be branched into any agent;
     /// `None` for Empryo and ZCode, whose terminal apps take no starting prompt
-    /// (`zcode -p` runs one prompt headless and exits).
+    /// (`zcode -p` runs one prompt headless and exits), and for Muse Code, which Ghostex starts
+    /// with no prompt on its command line anywhere.
     pub fn fresh_session_argv(self, prompt: &str, accept_all: bool) -> Option<Vec<String>> {
         let executable = match self {
             Agent::Claude => "claude",
@@ -205,7 +223,7 @@ impl Agent {
             Agent::Copilot => "copilot",
             Agent::Droid => "droid",
             Agent::Omp => "omp",
-            Agent::Empryo | Agent::Zcode => return None,
+            Agent::Empryo | Agent::Zcode | Agent::Muse => return None,
         };
         let mut argv = vec![executable.to_string()];
         // Hermes seeds an interactive chat from `chat -q` on a terminal.
@@ -224,7 +242,12 @@ impl Agent {
                 }
                 Agent::Antigravity => argv.push("--dangerously-skip-permissions".to_string()),
                 Agent::Hermes | Agent::Copilot => argv.push("--yolo".to_string()),
-                Agent::Pi | Agent::Empryo | Agent::Droid | Agent::Omp | Agent::Zcode => {}
+                Agent::Pi
+                | Agent::Empryo
+                | Agent::Droid
+                | Agent::Omp
+                | Agent::Zcode
+                | Agent::Muse => {}
             }
         }
         // These take a bare argument as a one-shot prompt; the flag keeps the session open.

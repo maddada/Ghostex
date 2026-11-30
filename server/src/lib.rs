@@ -249,6 +249,7 @@ mod session_chat_mode_availability;
 mod session_chat_mode_restart;
 mod session_chat_model_selection;
 mod session_chat_model_selection_alert;
+pub(crate) mod session_chat_muse;
 pub mod session_chat_notice;
 mod session_chat_notice_progress;
 pub mod session_chat_omp_blocking;

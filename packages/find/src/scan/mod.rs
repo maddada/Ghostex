@@ -15,6 +15,7 @@
 //! | droid    | `~/.factory/sessions/*/*.jsonl` plus sibling `*.settings.json`        |
 //! | omp      | `~/.omp/agent/sessions/*/*.jsonl` (Pi's session log)                  |
 //! | zcode    | `~/.zcode/cli/db/db.sqlite` (SQLite)                                  |
+//! | muse     | Ghostex's copy: `<gxserver state>/muse-chat-mirror/<sessionId>.jsonl` |
 //!
 //! CDXC:PromptSearch 2026-08-20:
 //! opencode history used to be read by shelling out to the `sqlite3` CLI, so a
@@ -35,6 +36,7 @@ mod files;
 mod grok;
 mod hermes;
 mod json;
+mod muse;
 mod omp;
 mod opencode;
 mod pi;
@@ -53,6 +55,7 @@ pub use empryo::*;
 use files::*;
 pub use grok::*;
 pub use json::*;
+pub use muse::muse_chat_copy_dir;
 use prompt_text::*;
 pub use records::*;
 pub use scanner::*;

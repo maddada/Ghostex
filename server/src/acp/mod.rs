@@ -34,6 +34,7 @@ mod driver_claude;
 mod driver_codex;
 pub(crate) mod driver_cursor;
 mod driver_grok;
+pub(crate) mod driver_muse;
 pub(crate) mod driver_opencode;
 mod driver_pi;
 mod elicitation;

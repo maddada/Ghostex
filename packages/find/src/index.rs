@@ -109,18 +109,21 @@ pub struct SearchIndex {
 impl SearchIndex {
     /// Scan every agent history store under `home` and load the favorites file.
     pub fn build(home: &str, cache_root: &Path, favorites_path: PathBuf) -> Self {
-        Self::build_scoped(home, cache_root, favorites_path, SessionScope::all())
+        Self::build_scoped(home, cache_root, favorites_path, SessionScope::all(), None)
     }
 
-    /// [`Self::build`] reading only the conversations `scope` allows (scan/scope.rs).
+    /// [`Self::build`] reading only the conversations `scope` allows (scan/scope.rs), and Ghostex's
+    /// copy of each Muse Code chat from `muse_chat_copy_dir` when given.
     pub fn build_scoped(
         home: &str,
         cache_root: &Path,
         favorites_path: PathBuf,
         scope: SessionScope,
+        muse_chat_copy_dir: Option<PathBuf>,
     ) -> Self {
         let mut scanner = Scanner::new(home, cache_root);
         scanner.scope = scope;
+        scanner.muse_chat_copy_dir = muse_chat_copy_dir;
         scanner.scan_all();
         let mut favorites = FavoriteSet::new();
         favorites.load(&favorites_path);
@@ -158,7 +161,13 @@ impl SearchIndex {
         let cache = cache_root_from_env(&home);
         let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
         let fav_path = favorites::path_for(&home, xdg_config.as_deref());
-        Some(Self::build_scoped(&home, &cache, fav_path, scope))
+        Some(Self::build_scoped(
+            &home,
+            &cache,
+            fav_path,
+            scope,
+            Some(crate::scan::muse_chat_copy_dir()),
+        ))
     }
 
     /// Restrict the index to a single agent (the `--agent` flag).

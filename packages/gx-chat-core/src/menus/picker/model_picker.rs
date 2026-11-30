@@ -20,6 +20,7 @@ pub enum ModelPickerProvider {
     Omp,
     Empryo,
     Dsh,
+    Muse,
 }
 
 impl ModelPickerProvider {
@@ -37,6 +38,7 @@ impl ModelPickerProvider {
             Self::Omp => "omp",
             Self::Empryo => "empryo",
             Self::Dsh => "dsh",
+            Self::Muse => "muse",
         }
     }
 
@@ -54,6 +56,7 @@ impl ModelPickerProvider {
             "omp" => Some(Self::Omp),
             "empryo" => Some(Self::Empryo),
             "dsh" => Some(Self::Dsh),
+            "muse" => Some(Self::Muse),
             _ => None,
         }
     }
@@ -132,15 +135,16 @@ pub const MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON: &str =
 
 /// Hermes is the other way round: `/model` without `--global` never saves a default, and the
 /// picker never sends `--global`, so every pick applies to this session alone. Pi's `/model` and
-/// `/thinking` and OMP's `/switch` are session-only the same way.
+/// `/thinking`, OMP's `/switch` and Muse Code's `session/setModel` are session-only the same way.
 pub const MODEL_PICKER_SESSION_SCOPE_ONLY_REASON: &str = "Every pick applies to this session only.";
 
 /// Why an agent's picker has one scope, for every agent without the session-only choice.
 pub fn model_picker_scope_reason(provider: ModelPickerProvider) -> &'static str {
     match provider {
-        ModelPickerProvider::Hermes | ModelPickerProvider::Pi | ModelPickerProvider::Omp => {
-            MODEL_PICKER_SESSION_SCOPE_ONLY_REASON
-        }
+        ModelPickerProvider::Hermes
+        | ModelPickerProvider::Pi
+        | ModelPickerProvider::Omp
+        | ModelPickerProvider::Muse => MODEL_PICKER_SESSION_SCOPE_ONLY_REASON,
         _ => MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON,
     }
 }
@@ -159,6 +163,7 @@ pub fn model_picker_provider(icon: Option<&str>) -> Option<ModelPickerProvider> 
         "omp" => Some(ModelPickerProvider::Omp),
         "empryo" => Some(ModelPickerProvider::Empryo),
         "dsh" => Some(ModelPickerProvider::Dsh),
+        "muse" => Some(ModelPickerProvider::Muse),
         _ => None,
     }
 }

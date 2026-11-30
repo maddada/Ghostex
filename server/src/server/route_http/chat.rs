@@ -50,8 +50,15 @@ pub(super) async fn route_chat_http(
                     .to_string()
             };
             let (project_id, session_id) = (ids("projectId"), ids("sessionId"));
-            let routed =
-                handle_read_session_chat_http(&state, endpoint.path, request_id, &body_json).await;
+            let owner_view = caller.has(crate::security::Capability::OwnerSecrets);
+            let routed = handle_read_session_chat_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                owner_view,
+            )
+            .await;
             if cut {
                 crate::session_chat_tool_outputs::cut_read_answer(routed, &project_id, &session_id)
                     .await

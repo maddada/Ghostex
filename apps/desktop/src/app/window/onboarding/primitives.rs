@@ -264,6 +264,7 @@ pub(crate) fn agent_logo_color(icon: &str) -> u32 {
         "hermes-agent" => 0xf3c46b,
         "kimi" => 0x7b6cf6,
         "kiro" => 0xa6e3ff,
+        "muse" => 0x0082fb,
         "omp" => 0xa663ed,
         "openclaude" => 0xf0a68a,
         "opencode" => 0x6d96c0,
