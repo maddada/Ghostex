@@ -26,9 +26,9 @@ fn resolved_save_agent_id(
     })
 }
 
-/// What an agent is told when a stored agent row has no name, no command or no id, so a change
-/// to the list would remove it.
-pub const SAVED_AGENT_INCOMPLETE_MESSAGE: &str = "A saved agent in Settings > Agents is incomplete, so an agent can't change the list. Ask the user to open Settings > Agents and turn any agent off and on again, which saves the list.";
+/// What an agent is told when a stored agent row has no command or no id, so it cannot start
+/// and a change to the list would remove it.
+pub const SAVED_AGENT_INCOMPLETE_MESSAGE: &str = "A saved agent in Settings > Agents is incomplete and can't start, so an agent can't change the list. Ask the user to open Settings > Agents and turn any agent off and on again, which saves the list without that agent.";
 
 /// What an agent is told when a project's stored agent list holds a row the newest list lacks.
 pub const AGENT_LISTS_DIFFER_MESSAGE: &str = "Two projects hold different agent lists, so an agent can't change the list. Ask the user to open Settings > Agents and turn any agent off and on again, which saves one list for every project.";
