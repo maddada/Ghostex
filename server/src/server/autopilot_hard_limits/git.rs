@@ -2,7 +2,7 @@
 
 use super::asked::{outside, Found, Limit};
 use super::words::{fixed_option, placed, stays_a_value};
-use crate::server::autopilot_limit_words::{Command, Cwd, Word};
+use crate::server::autopilot_limit_words::{Command, Cwd, Unread, Word};
 use crate::server::autopilot_write_reach::Reach;
 
 /// git's own commands. Any other word after `git` is an alias from its settings or a program
@@ -342,14 +342,14 @@ pub(super) fn git(
             .iter()
             .any(|word| word.text.starts_with("-i") || word.text.starts_with("--replace"));
     let Some(sub) = words.get(at) else {
-        found.unread |= leave && (command.fed || open);
+        found.wait(leave && (command.fed || open), Unread::Git);
         return;
     };
     if sub.expands || sub.text.contains("{}") || sub.text.starts_with(":::") || placed {
-        found.unread |= leave;
+        found.wait(leave, Unread::Git);
         return;
     }
-    found.unread |= leave && open;
+    found.wait(leave && open, Unread::Git);
     git_sub(
         &sub.text,
         &words[at + 1..],
@@ -376,11 +376,11 @@ pub(super) fn git_sub(
         "push" | "send-pack" => {
             found.limits.add(push(rest));
             // A branch or an option named by a variable may be main, or `--all`.
-            found.unread |= leave && rest.iter().any(|word| word.expands);
+            found.wait(leave && rest.iter().any(|word| word.expands), Unread::Git);
         }
         "subtree" | "lfs" if rest.iter().any(|word| word.text == "push") => {
             found.limits.add(push(rest));
-            found.unread |= leave && rest.iter().any(|word| word.expands);
+            found.wait(leave && rest.iter().any(|word| word.expands), Unread::Git);
         }
         "merge" if rest.iter().any(|word| word.text.starts_with("--ff")) => {
             found.limits.add(Limit::Merge);
@@ -390,7 +390,7 @@ pub(super) fn git_sub(
     if !leave {
         return;
     }
-    found.unread |= !GIT_COMMANDS.contains(&name);
+    found.wait(!GIT_COMMANDS.contains(&name), Unread::Git);
     if name == "config" {
         git_config(rest, cwd, project_path, found);
     }
@@ -415,7 +415,7 @@ pub(super) fn git_sub(
                     }
                 }
             }
-            None => found.unread = true,
+            None => found.wait(true, Unread::Git),
         }
     }
     // `git bundle create file`: the file it writes stands as a word of its own.
@@ -431,7 +431,7 @@ pub(super) fn git_sub(
                     }
                 }
             }
-            None => found.unread = true,
+            None => found.wait(true, Unread::Git),
         }
     }
     let prints = GIT_PRINTS.contains(&name);
@@ -471,14 +471,14 @@ pub(super) fn git_sub(
                         }
                     }
                 }
-                None => found.unread = true,
+                None => found.wait(true, Unread::Git),
             }
         }
         if prints {
             continue;
         }
         let value = at > 0 && !rest[at - 1].expands && valued.contains(&rest[at - 1].text.as_str());
-        found.unread |= !stays_a_value(word, value);
+        found.wait(!stays_a_value(word, value), Unread::Git);
     }
 }
 
@@ -508,7 +508,7 @@ pub(super) fn git_config(rest: &[Word], cwd: &Cwd, project_path: Option<&str>, f
             text if text.starts_with("--file=") => file = Some(word),
             text if text.starts_with('-') => {
                 // An option this does not know may be any of the above.
-                found.unread = true;
+                found.wait(true, Unread::Git);
             }
             _ => names.push(word),
         }
@@ -539,7 +539,7 @@ pub(super) fn git_config(rest: &[Word], cwd: &Cwd, project_path: Option<&str>, f
                     }
                 }
             }
-            None => found.unread = true,
+            None => found.wait(true, Unread::Git),
         }
     }
     let Some(name) = names.first() else {
@@ -547,7 +547,7 @@ pub(super) fn git_config(rest: &[Word], cwd: &Cwd, project_path: Option<&str>, f
         return;
     };
     if name.expands {
-        found.unread = true;
+        found.wait(true, Unread::Git);
         return;
     }
     let harmless = names

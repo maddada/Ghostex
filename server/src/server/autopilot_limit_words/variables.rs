@@ -11,6 +11,7 @@ use std::rc::Rc;
 use super::folders::Cwd;
 use super::names::reserved;
 use super::reader::{assignment, Reader, Word};
+use super::unread::{Unread, Unreads};
 
 /// The longest value put in for a variable. A longer one is left unknown.
 pub(super) const MAX_VALUE: usize = 256;
@@ -19,6 +20,7 @@ pub(super) const MAX_VALUE: usize = 256;
 /// found set in ways that leave them unknown.
 pub(super) struct Shared {
     spent: Cell<usize>,
+    why: Cell<Unreads>,
     limit: usize,
     pub(super) poisoned: RefCell<HashSet<String>>,
 }
@@ -30,6 +32,7 @@ impl Shared {
     pub(super) fn new(length: usize) -> Self {
         Self {
             spent: Cell::new(0),
+            why: Cell::new(Unreads::default()),
             limit: 48 * length + 4096,
             poisoned: RefCell::new(HashSet::new()),
         }
@@ -41,6 +44,29 @@ impl Shared {
 
     pub(super) fn over(&self) -> bool {
         self.spent.get() > self.limit
+    }
+
+    /// Notes why the text is not read whole, for what the agent is told.
+    pub(super) fn unread(&self, why: Unread) {
+        let mut all = self.why.get();
+        all.add(why);
+        self.why.set(all);
+    }
+
+    /// A `source` or an `eval` made the variables after it unknown.
+    pub(super) fn sourced(&self) {
+        let mut all = self.why.get();
+        all.sourced();
+        self.why.set(all);
+    }
+
+    pub(super) fn why(&self) -> Unreads {
+        self.why.get()
+    }
+
+    /// Puts back the reasons held before a reading that does not count.
+    pub(super) fn keep_why(&self, why: Unreads) {
+        self.why.set(why);
     }
 }
 
@@ -378,6 +404,7 @@ impl<'a> Reader<'a> {
     /// variable), which may set any variable and go to any folder.
     pub(super) fn all_unknown(&mut self) {
         self.unseen.push(self.at);
+        self.shared.sourced();
         self.cwd = Cwd::unknown();
     }
 
@@ -452,7 +479,10 @@ impl<'a> Reader<'a> {
             // Text the reader cannot see: a file, or a variable's value.
             "source" | "." => self.all_unknown(),
             // A function runs its commands whenever it is called: not followed.
-            "function" => self.whole = false,
+            "function" => {
+                self.whole = false;
+                self.shared.unread(Unread::Function);
+            }
             "eval" if given.iter().any(|word| word.expands) => self.all_unknown(),
             "export" | "declare" | "typeset" | "local" | "readonly" | "unset" => {
                 // `declare -n` makes a name stand for another.

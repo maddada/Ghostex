@@ -6,7 +6,7 @@ use super::asked::{outside, Found, Limit, DELETES};
 use super::git::{git, git_sub};
 use super::github::{gh, web_call};
 use super::scripts::{awk_only_prints, perl_code_only_substitutes, sed_scripts_only_edit};
-use crate::server::autopilot_limit_words::{program, Command, Cwd, Word};
+use crate::server::autopilot_limit_words::{program, Command, Cwd, Unread, Word};
 use crate::server::autopilot_write_reach::{names_protected, writes_files, Reach};
 
 /// The program a word names. `name=git` names git too: an alias or a variable set to a command
@@ -159,8 +159,11 @@ pub(super) fn word_limits(
     if runs {
         // What stands before the program must be understood, and the program be written out:
         // `$CMD args` runs whatever the variable holds.
-        found.unread |= !command.sure;
-        found.unread |= words.get(at).is_some_and(|program| program.expands);
+        found.wait(!command.sure, Unread::Option);
+        found.wait(
+            words.get(at).is_some_and(|program| program.expands),
+            Unread::Program,
+        );
     }
     // A rule reads the words after its program, so a command may run a few of them and no
     // more: `git git git …` waits instead of being read a thousand times over.
@@ -177,7 +180,7 @@ pub(super) fn word_limits(
             || DELETES.contains(&name);
         if ruled {
             if work < after.len() {
-                found.unread |= runs;
+                found.wait(runs, Unread::Long);
                 continue;
             }
             work -= after.len();
@@ -208,7 +211,7 @@ pub(super) fn word_limits(
                     || (names.is_empty() && command.fed)
                     || open_before(after, 1)
                     || candidates(&names, 0).any(|at| names[at].word.expands);
-                found.unread |= runs && open;
+                found.wait(runs && open, Unread::Option);
                 let step = if name == "eas" { "update" } else { "publish" };
                 if candidates(&names, 0).any(|at| names[at].word.text == step) {
                     found.limits.add(Limit::FinishRelease);
@@ -223,7 +226,7 @@ pub(super) fn word_limits(
                     let places = match placed(&command.cwd, &word.raw) {
                         Some(places) if !word.unknown => places,
                         _ => {
-                            found.unread |= runs;
+                            found.wait(runs, Unread::Path);
                             vec![word.raw.clone()]
                         }
                     };
@@ -254,10 +257,10 @@ pub(super) fn word_limits(
             // A program whose script is more than plain edits of the text it reads may run a
             // command or write a file of its own: it is not read, so the command waits.
             "awk" | "gawk" | "mawk" | "nawk" if here => {
-                found.unread |= !awk_only_prints(after);
+                found.wait(!awk_only_prints(after), Unread::Script);
             }
-            "sed" if here => found.unread |= !sed_scripts_only_edit(after),
-            "perl" if here => found.unread |= !perl_code_only_substitutes(after),
+            "sed" if here => found.wait(!sed_scripts_only_edit(after), Unread::Script),
+            "perl" if here => found.wait(!perl_code_only_substitutes(after), Unread::Script),
             _ => {}
         }
     }
@@ -268,7 +271,7 @@ pub(super) fn word_limits(
     // `xargs` hands the program words the text does not show: only a program that can do
     // nothing but read and print may take them.
     if command.fed {
-        found.unread |= !READERS.contains(&name);
+        found.wait(!READERS.contains(&name), Unread::Xargs);
     }
     // A program this has no rule for, given a word that names a protected place: whether it
     // reads the file or writes it cannot be told.
@@ -280,10 +283,13 @@ pub(super) fn word_limits(
         || writes_files(name);
     if known {
         // `rg --pre` names a program to run on every file.
-        found.unread |= name == "rg"
-            && words[at + 1..]
-                .iter()
-                .any(|word| word.text.starts_with("--pre"));
+        found.wait(
+            name == "rg"
+                && words[at + 1..]
+                    .iter()
+                    .any(|word| word.text.starts_with("--pre")),
+            Unread::Option,
+        );
         return;
     }
     for word in &words[at + 1..] {
@@ -308,7 +314,7 @@ pub(super) fn word_limits(
                 if names_protected(&place)
                     || (follows && found.reach(&place, project_path) == Reach::Protected)
                 {
-                    found.unread = true;
+                    found.wait(true, Unread::Protected);
                 }
             }
         }
@@ -365,7 +371,7 @@ pub(super) fn find(
                     }
                 }
             }
-            None => found.unread |= runs,
+            None => found.wait(runs, Unread::Path),
         }
     }
     if !(deletes || changes) {
@@ -405,7 +411,7 @@ pub(super) fn find(
         let paths = match placed(&command.cwd, &place.raw) {
             Some(paths) if !place.unknown => paths,
             _ => {
-                found.unread |= runs;
+                found.wait(runs, Unread::Path);
                 continue;
             }
         };

@@ -6,9 +6,11 @@ mod folders;
 mod names;
 mod quotes;
 mod reader;
+mod unread;
 mod variables;
 mod wrappers;
 
 pub(super) use folders::Cwd;
 pub(super) use reader::{assignment, program, read, Command, Word};
+pub(in crate::server) use unread::{Unread, Unreads};
 pub(super) use wrappers::{head, word_options, Read};

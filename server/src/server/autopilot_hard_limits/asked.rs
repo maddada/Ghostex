@@ -5,7 +5,7 @@
 //! The limits were tests on the command's text (`git push`, `gh pr merge`), so a second space, a quoted word, a backslash and a new line, or an option between the words (`git -C dir push`) passed them, on every chat type, with every limit off (the security review of #924). A command is now read into its commands and words (autopilot_limit_words/reader.rs) and each limit is tested on the words: the program by its name wherever it stands in a command (after `sudo`, `env`, `xargs`, a path), its own options skipped, inside `&&`, `;` and `|` chains, `$(…)`, backticks, brackets, a shell's `-c` text and heredocs. The old text tests still run on the text as written, so whatever they declined is still declined; the limits known by one name (`release:`, `webhook`) and the sign-in words are tested on the words joined by one space as well. The text is also split a second time with its quotes dropped and nothing else understood, for a shell with other rules (PowerShell, cmd) and for what a comment hides. Every limit a command crosses counts, not only the first: `gh pr merge 5; git push origin main` with merging allowed still pushes to main. What cannot be read to its end, or names the git or gh command to run by a variable, an alias or a placeholder, is left for the user instead of approved; so is a command in which the shell may change an option of git, gh or a package tool, or split one of its values in two, before the word that says what they do (`git -$X origin main`, `git -C $X status`), and a push whose branch is a variable. A variable the same command line sets is put in first by the reader, so those wait only when the value is not in the text.
 //! A call to GitHub's API is held to the limit of what it does (`gh api`, or `curl` to its address): merging a pull request, commenting, a release, moving a branch; a call that changes something else waits for the user, and one that reads crosses nothing.
 //! A file or folder a command names after a `cd` is placed in that folder before it is judged, and a delete or a `find … -delete` is held to the protected places as a write is.
-//! Where a word that decides what runs or what is written cannot be read with certainty, the command waits for the user: a program named by a variable; an option, a command word or an argument of git or gh that a variable may turn into something else; a git or gh word that is none of their own commands (an alias or an add-on the text does not show); a path the shell fills in where a file is written or deleted; a call to GitHub's API that is not surely a read; an `awk`, `sed` or `perl` script that runs a command or writes a file of its own; a link made and written through in one command line; `xargs` feeding any of these. Only what is read whole and crosses no limit is approved.
+//! Where a word that decides what runs or what is written cannot be read with certainty, the command waits for the user: a program named by a variable; an option, a command word or an argument of git or gh that a variable may turn into something else; a git or gh word that is none of their own commands (an alias or an add-on the text does not show); a path the shell fills in where a file is written or deleted; a call to GitHub's API that is not surely a read; an `awk`, `sed` or `perl` script that runs a command or writes a file of its own; a link made and written through in one command line; `xargs` feeding any of these. Only what is read whole and crosses no limit is approved. What becomes of a command that is not read is the answer's rule (autopilot_answers.rs `verdict`, the user's decision of 2026-12-01): it is declined and the agent is told why (`Asked::why`, autopilot_limit_words/unread.rs) and how to write it instead. Where the comments of these files say such a command "waits", they mean it is never approved.
 //! A reader cannot see what a script, another interpreter (`python -c`), or a variable or a folder an earlier command left behind will run; only a sandbox holds those.
 //!
 //! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words/reader.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes).
@@ -13,7 +13,7 @@
 use super::words::{named_program, word_limits};
 use crate::autopilot::HardLimits;
 use crate::server::autopilot_command_phrases::asks;
-use crate::server::autopilot_limit_words::{read, Command, Cwd, Word};
+use crate::server::autopilot_limit_words::{read, Command, Cwd, Unread, Unreads, Word};
 use crate::server::autopilot_write_reach::{
     changes_files, deletes_files, makes_link, named_paths, reach, written_by, Reach,
 };
@@ -111,6 +111,8 @@ pub(in crate::server) struct Asked {
     pub limits: Limits,
     /// Its command could not be read to the end, or leaves open which command runs.
     pub unread: bool,
+    /// Why not, for what the agent is told (empty when it was read).
+    pub why: Unreads,
     /// A file change whose card names no path, so what it reaches cannot be told.
     pub no_path: bool,
     /// A shell command that writes outside the project: no safe step, and no limit either.
@@ -121,6 +123,8 @@ pub(in crate::server) struct Asked {
 pub(super) struct Found {
     pub(super) limits: Limits,
     pub(super) unread: bool,
+    /// Why the command is not read for certain.
+    pub(super) why: Unreads,
     /// The text sets one of git's own variables that decide which command a word runs
     /// (`GIT_CONFIG_PARAMETERS` can hold an alias), so no git command in it can be told.
     pub(super) git_env: bool,
@@ -137,10 +141,18 @@ impl Found {
     pub(super) fn reach(&mut self, path: &str, project_path: Option<&str>) -> Reach {
         self.followed += 1;
         if self.followed > MAX_FOLLOWED {
-            self.unread = true;
+            self.wait(true, Unread::Long);
             return Reach::Inside;
         }
         reach(path, project_path)
+    }
+
+    /// The command is not read for certain when `when` holds, for this reason.
+    pub(super) fn wait(&mut self, when: bool, why: Unread) {
+        if when {
+            self.unread = true;
+            self.why.add(why);
+        }
     }
 }
 
@@ -242,7 +254,7 @@ pub(in crate::server) fn asked(
         let writes = written_by(command);
         // An option of a file program that is not one the reader knows: what it writes cannot
         // be told.
-        found.unread |= writes.unsure;
+        found.wait(writes.unsure, Unread::Option);
         for file in writes.files {
             written += usize::from(!linker);
             // A path the shell fills in, or a relative one after a `cd` to a folder the text
@@ -250,7 +262,7 @@ pub(in crate::server) fn asked(
             let places = match command.cwd.place(file.path) {
                 Some(places) if !file.open => places,
                 _ => {
-                    found.unread = true;
+                    found.wait(true, Unread::Path);
                     continue;
                 }
             };
@@ -347,18 +359,28 @@ pub(in crate::server) fn asked(
     // A link made in the same command line leads where the reader cannot follow yet: what is
     // written or deleted after it may go through it.
     if links && (written > 0 || deletes) {
-        found.unread = true;
+        found.wait(true, Unread::Link);
     }
     // CDXC:Autopilot 2026-11-30 DECISION: user (Q291, "Keep approving them"): Autopilot keeps approving the file changes Claude itself flags, outside the project and to protected files, as it did before file changes were judged by what they reach. So a request a Native Claude chat's host marks as flagged for its place (acp/claude_flagged.rs; only a Native chat's host can say so) is not held to the two limits on file changes, with or without their switch. A removal Claude flagged as dangerous keeps its own rule.
     if claude_flagged_place {
         found.limits.remove(Limit::WriteOutside);
         found.limits.remove(Limit::WriteProtected);
     }
+    // Text that holds something and gave no command to judge was not read.
+    let unread = shell && (!reading.whole || found.unread || nothing_read);
+    let mut why = Unreads::default();
+    if unread {
+        why.join(reading.why);
+        why.join(found.why);
+        if why.is_empty() {
+            why.add(Unread::Other);
+        }
+    }
     Asked {
         never,
         limits: found.limits,
-        // Text that holds something and gave no command to judge was not read.
-        unread: shell && (!reading.whole || found.unread || nothing_read),
+        unread,
+        why,
         no_path: no_path && !claude_flagged_place,
         writes_outside: writes_outside && !claude_flagged_place,
     }

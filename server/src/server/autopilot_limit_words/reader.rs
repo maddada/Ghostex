@@ -4,7 +4,7 @@
 //! CDXC:Autopilot 2026-11-30 WHY:
 //! The Safe steps reader (autopilot_safe_command.rs) refuses whatever runs another command or writes a file (`$(…)`, a backtick, a redirect, a bracket), which is right for an allow list and wrong here: on All but limits those commands are approved, so the hard limits have to be found inside them. This reader follows them instead: the commands inside `$(…)`, backticks, `<(…)`, brackets and `${…}` are read too, a redirect and its file are left out of the words, a heredoc's text and a quoted word holding spaces are read as commands as well (a shell handed them would run them), and `{a,b}` is expanded. Text a shell on the same line certainly runs (the words after its `-c`, what `eval`, `trap`, `watch` or `env -S` is given, `bash <<EOF`, `bash <<< '…'`, `echo '…' | cat | sh`) is read with the same care as the command line itself; any other quoted text only for a limit written out in it, so a commit message or a search pattern is never the reason a command waits. It never refuses a command for what it does; it says the read is not whole only when it cannot follow the text to its end (a quote, a `$(` or a `${` left open, a backtick without its pair, nesting too deep, a command a shell is handed encoded).
 //! A word is what the shell makes of it, so what a shell does before a command sees its words is followed where the text leaves no doubt, and marked where it does. A variable the command line itself sets once to plain text, at a place that surely ran before the use (variables.rs), is put in where it is used, split at its spaces when it stands outside quotes; a loop over plain words is read once for each word. Any other variable or substitution leaves its word marked as one the shell fills in (`unknown`), as one it may split or drop when it stands outside quotes, and as one that may turn out to start with a `-` when it starts the word. A `cd` adds the folder it names to the folders the commands after it may run in (folders.rs): it may not run, or may fail. The words before a program are read as the options of the programs that run another (wrappers.rs). And what one command of a pipeline writes is what the next ones read.
-//! The reader never guesses. Text a shell runs that is not in the command line as plain words (a pipe into `sh` from anything but `echo`, a here-string holding a variable), a `source`, an `eval` of a variable, an option of a wrapper it does not know, and work past what the text's length allows (variables.rs, `Shared`) all leave the read marked not whole, or the word marked unknown, so the rules make the command wait for the user instead of approving it (autopilot_hard_limits/asked.rs).
+//! The reader never guesses. Text a shell runs that is not in the command line as plain words (a pipe into `sh` from anything but `echo`, a here-string holding a variable), a `source`, an `eval` of a variable, an option of a wrapper it does not know, and work past what the text's length allows (variables.rs, `Shared`) all leave the read marked not whole, or the word marked unknown, so the rules never approve the command (autopilot_hard_limits/asked.rs); each place that marks it notes why (unread.rs), for what the agent is told when it is declined.
 //!
 //! SEE-ALSO: server/src/server/autopilot_safe_command.rs (the strict reader of the allow list).
 
@@ -16,6 +16,7 @@ use super::folders::{is_folder, Cwd};
 pub(super) use super::names::KEYWORDS;
 pub(in crate::server) use super::names::{assignment, program};
 use super::names::{is_command_flag, is_shell, runs_its_flag, runs_what_it_reads};
+use super::unread::{Unread, Unreads};
 use super::variables::{poison_scan, Assigned, Ends, Facts, Place, Shared};
 use super::wrappers::head;
 
@@ -72,6 +73,8 @@ pub(in crate::server) struct Reading {
     pub commands: Vec<Command>,
     /// False when the reader could not follow the text to its end.
     pub whole: bool,
+    /// Why not, and whether a `source` or an `eval` left the variables after it unknown.
+    pub why: Unreads,
 }
 
 /// How often a text is read again with what the reading before learned about its variables
@@ -93,6 +96,7 @@ pub(in crate::server) fn read(text: &str) -> Reading {
     let mut reading = Reading {
         whole: reader.whole && settled,
         commands: reader.out,
+        why: Unreads::default(),
     };
     // A loop over plain words (`for V in a b c`) is read once for every word its variable
     // holds, each word put in where the variable stands: what `run-$V.txt` or `git -C $V` name
@@ -130,10 +134,17 @@ pub(in crate::server) fn read(text: &str) -> Reading {
                 reading.commands = commands;
             }
         }
-        None => reading.whole = false,
+        None => {
+            reading.whole = false;
+            shared.unread(Unread::Long);
+        }
         Some(_) => {}
     }
-    reading.whole &= !shared.over();
+    if shared.over() {
+        reading.whole = false;
+        shared.unread(Unread::Long);
+    }
+    reading.why = shared.why();
     reading
 }
 
@@ -386,6 +397,7 @@ impl<'a> Reader<'a> {
         while let Some(c) = self.peek(0) {
             if self.shared.over() {
                 self.whole = false;
+                self.shared.unread(Unread::Long);
                 self.at = self.chars.len();
                 break;
             }
@@ -455,6 +467,7 @@ impl<'a> Reader<'a> {
                         self.repeats = true;
                         // A function is not followed: the command waits.
                         self.whole = false;
+                        self.shared.unread(Unread::Function);
                     }
                     cases = (cases
                         + self.end_command(&mut word, &mut words, &mut next, Ends::List))
@@ -628,7 +641,10 @@ impl<'a> Reader<'a> {
                 if self.shell_on_line || sourced {
                     self.nested(&text, Runs::NewShell);
                     // The shell fills the text in before it is handed on.
-                    self.whole &= !built.unknown;
+                    if built.unknown {
+                        self.whole = false;
+                        self.shared.unread(Unread::Shell);
+                    }
                 } else if text.chars().any(char::is_whitespace) {
                     self.nested(&text, Runs::Maybe);
                 }
@@ -764,6 +780,7 @@ impl<'a> Reader<'a> {
         let fed_a_program = !piped.is_empty() || std::mem::take(&mut self.reads_file);
         if fed_a_program && (sourced || runs_what_it_reads(&words[head.at.min(words.len())..])) {
             self.whole = false;
+            self.shared.unread(Unread::Shell);
         }
         // Whatever it is, it reads what those commands wrote (`echo '…' | tr … | xargs curl`).
         self.shared.spend(8 * piped.len());
@@ -789,6 +806,7 @@ impl<'a> Reader<'a> {
                 texts.clear();
                 self.piped_full = true;
                 self.whole = false;
+                self.shared.unread(Unread::Long);
             }
             self.piped = Some(texts);
         } else {
@@ -823,6 +841,7 @@ impl<'a> Reader<'a> {
                 && ((lower.len() >= 2 && "-encodedcommand".starts_with(&lower)) || lower == "-ec")
             {
                 self.whole = false;
+                self.shared.unread(Unread::Shell);
             }
             if let Some(rest) = lower.strip_prefix("--command=") {
                 let text = word.text[word.text.len() - rest.len()..].to_string();
@@ -833,7 +852,10 @@ impl<'a> Reader<'a> {
             if runs {
                 self.nested(&word.text, Runs::NewShell);
                 // The shell fills the word in before the new one reads it.
-                self.whole &= !word.unknown;
+                if word.unknown {
+                    self.whole = false;
+                    self.shared.unread(Unread::Shell);
+                }
             } else if word.text.chars().any(char::is_whitespace) {
                 // Of `NAME='some text'`, the text: the name is set by this command, not in it.
                 let text = assignment(&word.text).map_or(word.text.as_str(), |(_, _, value)| value);
@@ -853,6 +875,7 @@ impl<'a> Reader<'a> {
             // Text run from words is not followed: the command waits. It is still read, for a
             // limit written out in it.
             self.whole = false;
+            self.shared.unread(Unread::Eval);
             let line = given
                 .iter()
                 .map(|word| word.text.as_str())
@@ -934,11 +957,16 @@ impl<'a> Reader<'a> {
     pub(super) fn nested(&mut self, text: &str, runs: Runs) {
         let strict = runs != Runs::Maybe;
         if self.depth >= MAX_DEPTH || self.shared.over() {
-            self.whole &= !strict;
+            if strict {
+                self.whole = false;
+                self.shared.unread(Unread::Long);
+            }
             return;
         }
         let chars: Vec<char> = text.chars().collect();
         poison_scan(&chars, &self.shared);
+        // Text that may be no command at all gives no reason why the command is not read.
+        let why = self.shared.why();
         let same_shell = runs != Runs::NewShell;
         let outer = self.facts_for(same_shell);
         let quoted = if strict { self.quoted } else { true };
@@ -985,7 +1013,13 @@ impl<'a> Reader<'a> {
                 }
             }
             settled.home &= outer.home;
-            self.whole &= settled == *facts;
+            if settled != *facts {
+                self.whole = false;
+                self.shared.unread(Unread::Long);
+            }
+        }
+        if !strict {
+            self.shared.keep_why(why);
         }
         self.out.append(&mut reader.out);
         for (variable, inner) in reader.assigned {
@@ -1061,6 +1095,7 @@ impl<'a> Reader<'a> {
             word.expands = true;
             if !self.substitution() {
                 self.whole = false;
+                self.shared.unread(Unread::Open);
             }
             return;
         }
@@ -1113,6 +1148,7 @@ impl<'a> Reader<'a> {
             for command in &mut self.out[line_start..] {
                 if self.shared.over() {
                     self.whole = false;
+                    self.shared.unread(Unread::Long);
                     break;
                 }
                 self.shared.spend(body.len());
@@ -1130,7 +1166,10 @@ impl<'a> Reader<'a> {
             }
             if self.depth >= MAX_DEPTH {
                 // Too deep to read: it matters where a shell runs it, or fills it in.
-                self.whole &= !(self.shell_on_line || !heredoc.quoted);
+                if self.shell_on_line || !heredoc.quoted {
+                    self.whole = false;
+                    self.shared.unread(Unread::Long);
+                }
                 continue;
             }
             // An unquoted heredoc is filled in by this shell before anything reads it: the
@@ -1152,7 +1191,10 @@ impl<'a> Reader<'a> {
                 self.whole &= reader.whole;
                 self.out.append(&mut reader.out);
                 if self.shell_on_line {
-                    self.whole &= !filled.unknown;
+                    if filled.unknown {
+                        self.whole = false;
+                        self.shared.unread(Unread::Shell);
+                    }
                     handed = filled.text();
                 }
             }

@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use super::autopilot_hard_limits::{Limit, Limits};
+use super::autopilot_limit_words::Unreads;
 use crate::autopilot::{AutopilotConfig, FlaggedRemovals, Tier};
 use crate::session_chat_interactive::{
     parse_stored_session_chat_prompt, SessionChatInteractivePrompt,
@@ -73,9 +74,19 @@ pub(super) struct PromptMemory {
     seen: Option<(String, i64)>,
     /// Prompts already acted on or left, so each gets one decision.
     done: HashSet<String>,
+    /// The commands in a row that Autopilot declined because it could not read them, each by
+    /// its prompt; emptied when it approves one.
+    rewrites: Vec<String>,
 }
 
 impl PromptMemory {
+    /// Counts a command declined for not being readable.
+    fn declined_unread(&mut self, fingerprint: &str) {
+        if !self.rewrites.iter().any(|prompt| prompt == fingerprint) {
+            self.rewrites.push(fingerprint.to_string());
+        }
+    }
+
     pub(super) fn mark_done(&mut self, fingerprint: &str) {
         if self.done.len() > 64 {
             self.done.clear();
@@ -93,10 +104,12 @@ enum Class {
     Plain,
     /// Crosses these hard limits.
     Limit(Limits),
-    /// What Autopilot cannot judge, left for the user with this note: a command it could not
-    /// read to its end or that leaves open which command runs, or a file change that names no
-    /// path. With the hard limits found in what it could read.
+    /// What Autopilot cannot judge, left for the user with this note: a file change that names
+    /// no path. With the hard limits found in it.
     Left(Limits, &'static str),
+    /// A command it could not read to its end or that leaves open which command runs, and why.
+    /// With the hard limits found in what it could read.
+    Unread(Limits, Unreads),
     /// What only a human can do.
     Never(&'static str),
 }
@@ -131,10 +144,7 @@ fn classify_request(
         return Class::Never("a sign-in, identity check or payment");
     }
     if asked.unread {
-        return Class::Left(
-            asked.limits,
-            "Autopilot couldn't read all of its command, so it waits for you.",
-        );
+        return Class::Unread(asked.limits, asked.why);
     }
     if asked.no_path {
         return Class::Left(
@@ -304,6 +314,8 @@ enum Verdict {
     /// left for the user.
     Decline(String, String, Option<String>),
     Leave(String),
+    /// Decline a command that could not be read for certain and tell the agent how to write it.
+    Rewrite(Unreads),
     Wait,
     /// What it would do, held for the user's minute: look again in this many milliseconds.
     Hold(i64),
@@ -341,7 +353,9 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
             None,
         ),
         // CDXC:Autopilot 2026-11-14 DECISION: user (Q3033, "only full"): the hard-limit switches show and count only on "All but limits"; on "Safe steps" every hard limit is declined.
-        Class::Limit(_) | Class::Left(..) if refused_limit(config, class).is_some() => {
+        Class::Limit(_) | Class::Left(..) | Class::Unread(..)
+            if refused_limit(config, class).is_some() =>
+        {
             let limit = refused_limit(config, class);
             let what = limit.map_or("", Limit::words);
             // A change to a protected file has no switch (autopilot_write_reach.rs).
@@ -359,7 +373,9 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
                 )
             }
         }
-        // CDXC:Autopilot 2026-11-30 WHY: A command the reader of the hard limits cannot follow to its end may hold one it did not see, and a file change that names no path may reach anywhere, so both wait for the user at every level and are never approved (autopilot_hard_limits/asked.rs, autopilot_write_reach.rs). A read-only thread is never left waiting, so there they are declined like any step that is not a read.
+        // CDXC:Autopilot 2026-12-01 DECISION: user (Q309, what to do with a command Autopilot can't read for certain): "if it can't approve it then it should deny and tell the agent to write it different then approve when it can read it". A command the reader of the hard limits cannot follow to its end, or that leaves open what runs or what is written (autopilot_hard_limits/asked.rs), is never approved and no longer waits for the user: it is declined, and the agent is told what could not be read and how to write it instead (autopilot_limit_words/unread.rs). The version it sends next is judged by the usual rules. A read-only thread gets the same. After `MAX_REWRITES` such declines in a row the next one waits for the user (`rewrite_guard`). Hard limits and protected files are unchanged: one found in what could be read is declined as that limit, above. Supersedes the 2026-11-30 rule that such a command waits for the user.
+        Class::Unread(_, why) => Verdict::Rewrite(why),
+        // CDXC:Autopilot 2026-11-30 WHY: A file change that names no path may reach anywhere, so it waits for the user at every level and is never approved (autopilot_write_reach.rs). A read-only thread is never left waiting, so there it is declined like any step that is not a read.
         Class::Left(_, note) if !read_only => Verdict::Leave(note.to_string()),
         _ if read_only && reads && !matches!(class, Class::Left(..)) => Verdict::Approve,
         _ if read_only => Verdict::Decline(
@@ -380,7 +396,7 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
 /// The hard limit an approval crosses that Autopilot may not: any of them on Safe steps, one the
 /// user has not allowed on All but limits.
 fn refused_limit(config: &AutopilotConfig, class: Class) -> Option<Limit> {
-    let (Class::Limit(limits) | Class::Left(limits, _)) = class else {
+    let (Class::Limit(limits) | Class::Left(limits, _) | Class::Unread(limits, _)) = class else {
         return None;
     };
     if config.tier == Tier::Everything {
@@ -589,6 +605,59 @@ const KEEP_PLANNING_MESSAGE: &str = "Ghostex: [Autopilot] This is a read-only th
 /// Why a flagged removal goes to the supervisor, in the wake file.
 pub(super) const FLAGGED_WHY: &str = "Claude's safety check flagged this removal as dangerous. The user's Autopilot setting is \"Approve dangerous commands after checking with supervisor model\", so it is approved only if you approve it.";
 
+/// What the agent is told when its command could not be read for certain.
+const REWRITE_MESSAGE: &str = "Ghostex: [Autopilot] I declined that command: I approve one only when I can read for certain what it runs and what it writes. {told} Send it again written that way and it is judged like any other command.";
+
+/// How many commands in a row Autopilot declines for not being readable before the next one
+/// waits for the user: an agent that keeps sending such commands is not getting anywhere.
+const MAX_REWRITES: usize = 3;
+
+/// The decline of a command that could not be read, as the act and its log line.
+fn rewrite(params: Value, why: Unreads) -> PromptAct {
+    let did = format!(
+        "Declined it: Autopilot couldn't read it for certain ({}). Told the agent how to write it instead.",
+        why.noted()
+    );
+    PromptAct::Decline {
+        params,
+        message: REWRITE_MESSAGE.replace("{told}", &why.told()),
+        note: did.clone(),
+        did: Some(did),
+    }
+}
+
+/// Keeps an agent from being declined over and over: after [`MAX_REWRITES`] unreadable commands
+/// in a row the next waits for the user; on a read-only thread, which is never left waiting,
+/// it is declined like any step that is no read.
+fn rewrite_guard(
+    memory: &PromptMemory,
+    fingerprint: &str,
+    verdict: Verdict,
+    read_only: bool,
+) -> Verdict {
+    // The prompt being judged is not counted against itself.
+    let before = memory
+        .rewrites
+        .iter()
+        .filter(|prompt| prompt.as_str() != fingerprint)
+        .count();
+    match verdict {
+        Verdict::Rewrite(_) if before >= MAX_REWRITES && read_only => {
+            Verdict::Decline(
+                READ_ONLY_DID.to_string(),
+                "this is a read-only thread, so it can't change files or run commands that change things"
+                    .to_string(),
+                Some(READ_ONLY_DID.to_string()),
+            )
+        }
+        Verdict::Rewrite(_) if before >= MAX_REWRITES => Verdict::Leave(
+            "Autopilot declined three commands in a row that it couldn't read, so this one waits for you."
+                .to_string(),
+        ),
+        verdict => verdict,
+    }
+}
+
 const DECLINE_MESSAGE: &str ="Ghostex: [Autopilot] I declined that request: {why}. It's noted for them in Autopilot's log. Carry on with the rest of your task without it, and say at the end what's left for them.";
 
 /// What to do about the session's waiting prompt, if any: `None` when nothing waits (the other
@@ -716,16 +785,25 @@ pub(super) fn decide_prompt(
                         })
                     };
                     return match after_users_minute(
-                        verdict(
-                            config,
-                            classify("connector", &text, project_path),
+                        rewrite_guard(
+                            memory,
+                            &fingerprint,
+                            verdict(
+                                config,
+                                classify("connector", &text, project_path),
+                                read_only,
+                                false,
+                            ),
                             read_only,
-                            false,
                         ),
                         waited,
                     ) {
                         Verdict::Wait => wait(),
                         Verdict::Hold(after_ms) => hold(after_ms),
+                        Verdict::Rewrite(why) => {
+                            memory.declined_unread(&fingerprint);
+                            decision("unread", saw, rewrite(body(2), why))
+                        }
                         Verdict::Approve => decision(
                             "approval",
                             saw,
@@ -876,7 +954,12 @@ pub(super) fn decide_prompt(
                 User, after the security review of the Codex Native network ask: "Autopilot must always leave Codex managed-network asks (the 'Network access to host (protocol)' cards) to the user, at every Autopilot level, including for sub-agents." The card is Codex enforcing the user's, or their admin's, network allowlist, so only a person answers it: Autopilot neither approves it (All but limits approved it as a plain command) nor declines it (a read-only thread declined it). It is known by the reason the Codex driver gives it (`crate::acp::CODEX_NETWORK_ASK_REASON`), which a sub-agent's ask carries too. Where Autopilot answers no approvals it waits as before.
                 */
                 let flagged = crate::acp::is_claude_flagged_removal(reason.as_deref());
-                let judged = match verdict(config, class, read_only, reads_only(&tool, &text)) {
+                let judged = match rewrite_guard(
+                    memory,
+                    &fingerprint,
+                    verdict(config, class, read_only, reads_only(&tool, &text)),
+                    read_only,
+                ) {
                     Verdict::Wait => Verdict::Wait,
                     _ if crate::acp::is_codex_network_ask(reason.as_deref()) => Verdict::Leave(
                         "Codex's network policy asks before this connection, so it waits for you."
@@ -1019,6 +1102,7 @@ pub(super) fn decide_prompt(
                                     Verdict::Approve
                                 ) =>
                             {
+                                memory.rewrites.clear();
                                 decision(
                                     "approval",
                                     saw,
@@ -1037,7 +1121,17 @@ pub(super) fn decide_prompt(
                             ),
                         }
                     }
-                    Verdict::Approve => decision(
+                    Verdict::Rewrite(why) => {
+                        memory.declined_unread(&fingerprint);
+                        decision(
+                            "unread",
+                            saw,
+                            rewrite(json!({ "kind": "approval", "approvalSend": "" }), why),
+                        )
+                    }
+                    Verdict::Approve => {
+                        memory.rewrites.clear();
+                        decision(
                         "approval",
                         saw,
                         PromptAct::Answer {
@@ -1050,7 +1144,8 @@ pub(super) fn decide_prompt(
                             }),
                             did: "Approved it.".to_string(),
                         },
-                    ),
+                    )
+                    }
                     Verdict::Decline(note, why, did) => decision(
                         "hard-limit",
                         saw,
@@ -1132,7 +1227,12 @@ pub(super) fn decide_prompt(
         let body = |index: usize| answer_body(&notice, index);
         // Trusting the project folder lets the agent start; it is not a step out of read-only.
         let reads = !trust && reads_only(&tool, &text);
-        let judged = match verdict(config, class, read_only && !trust, reads) {
+        let judged = match rewrite_guard(
+            memory,
+            &fingerprint,
+            verdict(config, class, read_only && !trust, reads),
+            read_only && !trust,
+        ) {
             Verdict::Wait => Verdict::Wait,
             // CDXC:Autopilot 2026-11-29 WHY: A command read off a Copilot, Antigravity or Grok panel, or a Claude panel no hook named, reached Autopilot cut like the card (12 lines and 1,600 characters, 8 lines for Grok, 80 lines for Claude), started below a line output could plant, or with its start above the screen, so what it judged was not all that runs. Such an approval always waits for the user, at every level, as a hook approval whose summary was cut does.
             _ if !trust && notice.approval_text_was_cut() => Verdict::Leave(
@@ -1155,15 +1255,31 @@ pub(super) fn decide_prompt(
         return match after_users_minute(judged, waited) {
             Verdict::Wait => wait(),
             Verdict::Hold(after_ms) => hold(after_ms),
+            Verdict::Rewrite(why) => match no {
+                Some(index) => {
+                    memory.declined_unread(&fingerprint);
+                    decision("unread", saw, rewrite(body(index), why))
+                }
+                None => decision(
+                    "approval",
+                    saw,
+                    PromptAct::Leave {
+                        note: "Autopilot couldn't read its command and found no choice that declines it, so it waits for you.".to_string(),
+                    },
+                ),
+            },
             Verdict::Approve => match yes {
-                Some(index) => decision(
+                Some(index) => {
+                    memory.rewrites.clear();
+                    decision(
                     if trust { "trust" } else { "approval" },
                     saw,
                     PromptAct::Answer {
                         params: body(index),
                         did: "Approved it.".to_string(),
                     },
-                ),
+                )
+                }
                 None => decision(
                     "approval",
                     saw,

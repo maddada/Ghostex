@@ -2,6 +2,7 @@
 //! `$…`, `${…}`, `$(…)`, `$'…'` and backticks. reader.rs says why it reads as it does.
 
 use super::reader::{Building, Reader, Runs, MAX_NESTING};
+use super::unread::Unread;
 use super::variables::Ends;
 
 impl<'a> Reader<'a> {
@@ -13,6 +14,7 @@ impl<'a> Reader<'a> {
             match self.peek(0) {
                 None => {
                     self.whole = false;
+                    self.shared.unread(Unread::Open);
                     return;
                 }
                 Some('\'') => {
@@ -34,6 +36,7 @@ impl<'a> Reader<'a> {
             let Some(c) = self.peek(0) else {
                 if until_quote {
                     self.whole = false;
+                    self.shared.unread(Unread::Open);
                 }
                 return;
             };
@@ -86,6 +89,7 @@ impl<'a> Reader<'a> {
                 word.started = true;
                 if !self.substitution() {
                     self.whole = false;
+                    self.shared.unread(Unread::Open);
                 }
             }
             Some('{') => {
@@ -96,6 +100,7 @@ impl<'a> Reader<'a> {
                 if self.nesting >= MAX_NESTING {
                     self.at = self.chars.len();
                     self.whole = false;
+                    self.shared.unread(Unread::Long);
                     return;
                 }
                 self.nesting += 1;
@@ -208,6 +213,7 @@ impl<'a> Reader<'a> {
             match self.peek(0) {
                 None => {
                     self.whole = false;
+                    self.shared.unread(Unread::Open);
                     return;
                 }
                 Some('}') => {
@@ -245,6 +251,7 @@ impl<'a> Reader<'a> {
             match self.peek(0) {
                 None => {
                     self.whole = false;
+                    self.shared.unread(Unread::Open);
                     return;
                 }
                 Some('\'') => {
@@ -317,6 +324,7 @@ impl<'a> Reader<'a> {
                 // No pair: it is no substitution (PowerShell's escape character, a stray one).
                 None => {
                     self.whole = false;
+                    self.shared.unread(Unread::Open);
                     word.push('`', true);
                     self.at += 1;
                     return;

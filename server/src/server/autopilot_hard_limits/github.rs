@@ -2,7 +2,7 @@
 
 use super::asked::{contains_any, Found, Limit};
 use super::words::{candidates, fixed_option, named, open_before, stays_a_value};
-use crate::server::autopilot_limit_words::{word_options, Command, Read, Word};
+use crate::server::autopilot_limit_words::{word_options, Command, Read, Unread, Word};
 
 /// gh's own groups of commands. Any other word after `gh` is an alias or an extension, neither
 /// of which the text shows.
@@ -96,7 +96,10 @@ pub(super) fn gh(command: &Command, index: usize, any: bool, found: &mut Found) 
         && words[..index]
             .iter()
             .any(|word| word.text.starts_with("-i") || word.text.starts_with("--replace"));
-    found.unread |= leave && (placed || (command.fed && names.len() < 2) || open_before(after, 2));
+    found.wait(
+        leave && (placed || (command.fed && names.len() < 2) || open_before(after, 2)),
+        Unread::Gh,
+    );
     // Read strictly: the group and its command must be written out, with nothing between them
     // but the options gh takes anywhere.
     let mut certain = true;
@@ -126,20 +129,20 @@ pub(super) fn gh(command: &Command, index: usize, any: bool, found: &mut Found) 
     let group = read.first().map_or("", |word| word.text.as_str());
     certain &= GH_GROUPS.contains(&group);
     if leave && group != "api" {
-        found.unread |= !certain;
+        found.wait(!certain, Unread::Gh);
         // What follows the command are its own words: a variable among them must stay a value.
         for (offset, word) in after[at.min(after.len())..].iter().enumerate() {
             let before = at + offset;
             let value = before > 0
                 && !after[before - 1].expands
                 && GH_VALUED.contains(&after[before - 1].text.as_str());
-            found.unread |= !stays_a_value(word, value);
+            found.wait(!stays_a_value(word, value), Unread::Gh);
         }
     }
     for group_at in candidates(&names, 0) {
         let group = names[group_at].word;
         if group.expands {
-            found.unread |= leave;
+            found.wait(leave, Unread::Gh);
             continue;
         }
         if group.text == "release" && !any {
@@ -150,14 +153,14 @@ pub(super) fn gh(command: &Command, index: usize, any: bool, found: &mut Found) 
                 .iter()
                 .position(|word| std::ptr::eq(word, group))
                 .unwrap_or_default();
-            found.unread |= leave && !certain;
+            found.wait(leave && !certain, Unread::Gh);
             gh_api(&after[api + 1..], leave, found);
         }
         for command_at in candidates(&names, group_at + 1) {
             let command = names[command_at].word;
             let group = group.text.as_str();
             if command.expands {
-                found.unread |= leave && group != "api";
+                found.wait(leave && group != "api", Unread::Gh);
                 continue;
             }
             match (group, command.text.as_str()) {
@@ -170,7 +173,7 @@ pub(super) fn gh(command: &Command, index: usize, any: bool, found: &mut Found) 
                     found.limits.add(Limit::FinishRelease);
                 }
                 // An alias makes a later `gh <name>` run a command this cannot see.
-                ("alias", "set" | "import") => found.unread |= leave,
+                ("alias", "set" | "import") => found.wait(leave, Unread::Gh),
                 _ => {}
             }
         }
@@ -259,7 +262,7 @@ pub(super) fn gh_api(rest: &[Word], leave: bool, found: &mut Found) {
         }
     }
     let Some(endpoint) = endpoints.first() else {
-        found.unread |= leave && (unknown || sends || method.is_some());
+        found.wait(leave && (unknown || sends || method.is_some()), Unread::Web);
         return;
     };
     // Alone, a word that starts with a variable cannot be both an option and the address the
@@ -274,13 +277,13 @@ pub(super) fn gh_api(rest: &[Word], leave: bool, found: &mut Found) {
     let call = endpoint.text.trim_start_matches('/');
     if call == "graphql" {
         graphql(&sent, unseen, leave, found);
-        found.unread |= leave && (!certain || method_open);
+        found.wait(leave && (!certain || method_open), Unread::Web);
         return;
     }
     if !reads {
         github_call(call, &sent, leave, found);
     }
-    found.unread |= leave && (!certain || method_open);
+    found.wait(leave && (!certain || method_open), Unread::Web);
 }
 
 /// A GraphQL call to GitHub: a query reads; a mutation is held to the limit of everything it
@@ -319,7 +322,10 @@ pub(super) fn graphql(sent: &str, unseen: bool, leave: bool, found: &mut Found) 
         found.limits.add(pushed_ref(sent));
     }
     let known = merges || posts || pushes;
-    found.unread |= leave && (unseen || (sent.contains("mutation") && !known));
+    found.wait(
+        leave && (unseen || (sent.contains("mutation") && !known)),
+        Unread::Web,
+    );
 }
 
 /// A call to GitHub's REST API that changes something (any method but GET). `call`: its path,
@@ -348,7 +354,7 @@ pub(super) fn github_call(call: &str, sent: &str, leave: bool, found: &mut Found
     } else if has("git") && matches!(last, "commits" | "trees" | "blobs") {
         // An object no branch points at yet: the call that moves a branch to it is the push.
     } else {
-        found.unread |= leave;
+        found.wait(leave, Unread::Web);
     }
 }
 
@@ -540,7 +546,7 @@ pub(super) fn web_call(name: &str, after: &[Word], runs: bool, found: &mut Found
         .iter()
         .any(|word| !word.raw.starts_with('-') && word.unknown && word.starts_open);
     if runs && (unknown || addresses.len() != 1 || (starts_open && after.len() > 1 && sends)) {
-        found.unread = true;
+        found.wait(true, Unread::Web);
     }
     let method_open = method.as_ref().is_some_and(|(_, open)| *open);
     let changes = sends
@@ -560,10 +566,10 @@ pub(super) fn web_call(name: &str, after: &[Word], runs: bool, found: &mut Found
         match github_path(address) {
             Some(call) => github_call(call, &sent, runs, found),
             // It changes something at an address the text does not give.
-            None if *open => found.unread |= runs,
+            None if *open => found.wait(runs, Unread::Web),
             // Somewhere else, which is no limit by itself.
             None => {}
         }
     }
-    found.unread |= runs && method_open;
+    found.wait(runs && method_open, Unread::Web);
 }
