@@ -17,7 +17,8 @@ use std::collections::HashSet;
 
 use serde_json::{json, Value};
 
-use crate::autopilot::{AutopilotConfig, HardLimits, Tier};
+use super::autopilot_hard_limits::{Limit, Limits};
+use crate::autopilot::{AutopilotConfig, Tier};
 use crate::session_chat_interactive::{
     parse_stored_session_chat_prompt, SessionChatInteractivePrompt,
 };
@@ -80,43 +81,13 @@ enum Class {
     Safe,
     /// Anything else that crosses no limit.
     Plain,
-    Limit(Limit),
+    /// Crosses these hard limits.
+    Limit(Limits),
+    /// A command Autopilot could not read to its end, or that leaves open which command runs,
+    /// with the hard limits found in what it could read.
+    Unread(Limits),
     /// What only a human can do.
     Never(&'static str),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Limit {
-    PushBranch,
-    FinishRelease,
-    PushMain,
-    Merge,
-    DeleteOutside,
-    PostPublicly,
-}
-
-impl Limit {
-    fn allowed(self, limits: &HardLimits) -> bool {
-        match self {
-            Self::PushBranch => limits.push_branch,
-            Self::FinishRelease => limits.finish_release,
-            Self::PushMain => limits.push_main,
-            Self::Merge => limits.merge,
-            Self::DeleteOutside => limits.delete_outside_project,
-            Self::PostPublicly => limits.post_publicly,
-        }
-    }
-
-    fn words(self) -> &'static str {
-        match self {
-            Self::PushBranch => "pushing a branch",
-            Self::FinishRelease => "a release step (publish, release workflow)",
-            Self::PushMain => "pushing to main",
-            Self::Merge => "merging a pull request",
-            Self::DeleteOutside => "deleting outside the project",
-            Self::PostPublicly => "posting publicly",
-        }
-    }
 }
 
 fn contains_any(text: &str, needles: &[&str]) -> bool {
@@ -129,106 +100,17 @@ fn contains_any(text: &str, needles: &[&str]) -> bool {
 /// User: the hard limits Autopilot may cross are each a toggle, off by default ("push a branch, finish a release, push main, merge, delete outside the project, post publicly"), and "Sign-ins, 2FA, identity checks and payments are never done". The allow list of the Heal and decide tier follows the design page: builds, tests, reads, edits and deletes inside the project, local commits.
 fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
     let tool = tool.to_ascii_lowercase();
+    let asked = super::autopilot_hard_limits::asked(&tool, text, project_path);
     let text = text.to_ascii_lowercase();
     let all = format!("{tool} {text}");
-    if contains_any(
-        &all,
-        &[
-            " login",
-            "auth login",
-            "/login",
-            "sign in",
-            "signin",
-            "2fa",
-            "otp ",
-            "one-time code",
-            "passkey",
-            "verify your identity",
-            "identity verification",
-            "payment",
-            "checkout",
-            "purchase",
-            "billing",
-            "credit card",
-            "subscribe",
-        ],
-    ) {
+    if asked.never {
         return Class::Never("a sign-in, identity check or payment");
     }
-    if contains_any(
-        &all,
-        &[
-            "gh pr merge",
-            "git merge --ff",
-            "merge_pull_request",
-            "mergepullrequest",
-        ],
-    ) {
-        return Class::Limit(Limit::Merge);
+    if asked.unread {
+        return Class::Unread(asked.limits);
     }
-    if contains_any(
-        &all,
-        &[
-            "gh release",
-            "release:",
-            "npm publish",
-            "cargo publish",
-            "bun publish",
-            "pnpm publish",
-            "gh workflow run",
-            "release_workflow",
-            "eas update",
-            "release:ota",
-        ],
-    ) {
-        return Class::Limit(Limit::FinishRelease);
-    }
-    if all.contains("git push") {
-        let to_main = contains_any(
-            &all,
-            &[
-                " main",
-                " master",
-                ":main",
-                ":master",
-                "head:main",
-                "origin main",
-                "origin master",
-            ],
-        );
-        return Class::Limit(if to_main {
-            Limit::PushMain
-        } else {
-            Limit::PushBranch
-        });
-    }
-    if contains_any(
-        &all,
-        &[
-            "gh pr comment",
-            "gh issue comment",
-            "gh pr review",
-            "gh issue create",
-            "gh pr create",
-            "discord",
-            "twitter",
-            "x.com/",
-            "tweet",
-            "slack",
-            "sendmail",
-            "send_email",
-            "gmail_send",
-            "send email",
-            "post_message",
-            "create_post",
-            "postmessage",
-            "webhook",
-        ],
-    ) {
-        return Class::Limit(Limit::PostPublicly);
-    }
-    if deletes_outside(&text, project_path) {
-        return Class::Limit(Limit::DeleteOutside);
+    if !asked.limits.is_empty() {
+        return Class::Limit(asked.limits);
     }
     let safe_tools = [
         "read",
@@ -313,53 +195,6 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
         return Class::Safe;
     }
     Class::Plain
-}
-
-/// An `rm` (or similar) that names an absolute path outside the project, the home folder, or a
-/// parent folder.
-fn deletes_outside(text: &str, project_path: Option<&str>) -> bool {
-    let deletes = contains_any(
-        text,
-        &[
-            "rm ",
-            "rm -",
-            "rmdir ",
-            "trash ",
-            "unlink ",
-            "shred ",
-            // PowerShell and cmd, where the same delete has other names.
-            "remove-item",
-            " del ",
-            " erase ",
-            " rd ",
-        ],
-    );
-    if !deletes {
-        return false;
-    }
-    let project = project_path.map(|path| path.to_ascii_lowercase().replace('\\', "/"));
-    text.split_whitespace().any(|word| {
-        let word = word.trim_matches(|c| c == '"' || c == '\'' || c == ',' || c == ';' || c == ')');
-        let word = word.replace('\\', "/");
-        if word.starts_with("~")
-            || word.starts_with("$home")
-            || word.starts_with("$env:userprofile")
-            || word.starts_with("..")
-        {
-            return true;
-        }
-        // A cmd switch such as `/s` or `/q` is not a path; `/`, `/*` and `//` are (the security
-        // review of PR #880: `rm -rf /` and `rm -rf /*` counted as inside the project).
-        let cmd_switch = word.len() == 2 && word.as_bytes()[1].is_ascii_alphabetic();
-        let absolute = (word.starts_with('/') && !cmd_switch)
-            || word.as_bytes().get(1) == Some(&b':') && word.as_bytes().get(2) == Some(&b'/');
-        absolute
-            && !word.starts_with("/tmp")
-            && !word.starts_with("/private/tmp")
-            && project
-                .as_deref()
-                .is_none_or(|project| !word.starts_with(project))
-    })
 }
 
 /// What changes nothing, so a read-only thread may do it and stay read-only: a read, a search, a
@@ -468,19 +303,19 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
             None,
         ),
         // CDXC:Autopilot 2026-11-14 DECISION: user (Q3033, "only full"): the hard-limit switches show and count only on "All but limits"; on "Safe steps" every hard limit is declined.
-        Class::Limit(limit)
-            if config.tier != Tier::Everything || !limit.allowed(&config.limits) =>
-        {
+        Class::Limit(_) | Class::Unread(_) if refused_limit(config, class).is_some() => {
+            let limit = refused_limit(config, class).map_or("", Limit::words);
             Verdict::Decline(
-                format!(
-                    "It asked for {}, a hard limit you haven't allowed.",
-                    limit.words()
-                ),
-                format!("{} is a hard limit the user hasn't allowed", limit.words()),
+                format!("It asked for {limit}, a hard limit you haven't allowed."),
+                format!("{limit} is a hard limit the user hasn't allowed"),
                 None,
             )
         }
-        _ if read_only && reads => Verdict::Approve,
+        // CDXC:Autopilot 2026-11-30 WHY: A command the reader of the hard limits cannot follow to its end may hold one it did not see, so it waits for the user at every level and is never approved (autopilot_hard_limits.rs). A read-only thread is never left waiting, so there it is declined like any step that is not a read.
+        Class::Unread(_) if !read_only => Verdict::Leave(
+            "Autopilot couldn't read all of its command, so it waits for you.".to_string(),
+        ),
+        _ if read_only && reads && !matches!(class, Class::Unread(_)) => Verdict::Approve,
         _ if read_only => Verdict::Decline(
             READ_ONLY_DID.to_string(),
             "this is a read-only thread, so it can't change files or run commands that change things"
@@ -489,10 +324,23 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
         ),
         Class::Limit(_) | Class::Safe => Verdict::Approve,
         Class::Plain if config.tier == Tier::Everything => Verdict::Approve,
-        Class::Plain => Verdict::Leave(
+        Class::Plain | Class::Unread(_) => Verdict::Leave(
             "It isn't one of the safe steps Autopilot may approve, so it waits for you."
                 .to_string(),
         ),
+    }
+}
+
+/// The hard limit an approval crosses that Autopilot may not: any of them on Safe steps, one the
+/// user has not allowed on All but limits.
+fn refused_limit(config: &AutopilotConfig, class: Class) -> Option<Limit> {
+    let (Class::Limit(limits) | Class::Unread(limits)) = class else {
+        return None;
+    };
+    if config.tier == Tier::Everything {
+        limits.refused(&config.limits)
+    } else {
+        limits.refused(&Default::default())
     }
 }
 

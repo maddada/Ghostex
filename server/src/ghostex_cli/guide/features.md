@@ -5658,7 +5658,10 @@ off until you turn it on: push a branch, finish a release you asked for, push
 main, merge pull requests, delete outside the project, post publicly. A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
-log notes it for you.
+log notes it for you. A command counts however it is written (extra spaces,
+quotes, inside a chain or `$(…)`), for every limit it crosses, and one Autopilot
+can't read to its end (an open quote, or a variable where the git or gh command
+should be) waits for you.
 
 **The supervisor** is an agent that wakes only for judgment calls: a question
 with no recommended choice, or a session the rules could not keep moving. It
