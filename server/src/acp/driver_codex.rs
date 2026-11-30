@@ -1537,15 +1537,12 @@ fn spawn_and_init_codex(
     // sandbox Codex's own config asks for in this folder (driver_codex_keep_default.rs).
     let keep_sandbox = (keep_cli_default && deny_mode != CodexDenyMode::None)
         .then(|| read_codex_own_sandbox(&transport, &cfg.cwd));
-    // A read that failed started the chat read-only: the chat says so (driver_codex_notices.rs).
-    state
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .notices
-        .set_sandbox_unreadable(
-            keep_sandbox.as_ref().and_then(|(_, failed)| failed.clone()),
-            &now_iso_rfc3339(),
-        );
+    // A read that failed starts the chat read-only, and so does a profile of the user's own that
+    // cannot be used (below): the chat says which (driver_codex_notices.rs).
+    let mut read_only_start = keep_sandbox
+        .as_ref()
+        .and_then(|(_, failed)| failed.clone())
+        .map(notices::ReadOnlyStart::Unreadable);
     // What Codex's config asks for, as read (compared again once the thread is open), and what
     // the chat runs on, which is read-only when a profile of the user's own cannot be run with
     // the deny list in force.
@@ -1595,17 +1592,18 @@ fn spawn_and_init_codex(
             Err(KeepUnheld::Unread(why)) => keep_unread = Some(why),
             Err(KeepUnheld::Unfit(sentence)) => {
                 eprintln!("[Codex Native] The chat starts read-only. {sentence}");
-                state
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .notices
-                    .set_sandbox_unreadable(Some(sentence), &now_iso_rfc3339());
+                read_only_start = Some(notices::ReadOnlyStart::ProfileNotUsed(sentence));
                 if let Some(pick) = keep_pick.as_mut() {
                     pick.sandbox = keep_default::CodexOwnSandbox::ReadOnly;
                 }
             }
         }
     }
+    state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .notices
+        .set_read_only_start(read_only_start, &now_iso_rfc3339());
     // The profile the thread opens on, and its table when it is not one of the written ones: a
     // Keep default chat whose own Codex setting is a profile of the user's, or the workspace level
     // with what the user's `[sandbox_workspace_write]` adds (`codex_workspace_extras`).

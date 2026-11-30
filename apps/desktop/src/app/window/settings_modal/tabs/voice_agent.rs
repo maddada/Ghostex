@@ -2,7 +2,8 @@
 //! ([`VoiceAgentTab`], `page` says which). Dictation: the machine picker, Dictate's engine with
 //! the key a cloud engine needs right under it (`voice_dictate.rs`) and the Dictation history. Voice Agent: the provider with its key right under it, the voice, speed and
 //! call mode (catalog rows, `packages/settings-catalog/src/pages/voice_agent.rs`), the call's
-//! language and its turn words (listed and saved by gxserver, `/api/setVoiceAgentSettings`), and Memory.
+//! language and its turn words (listed and saved by gxserver, `/api/setVoiceAgentSettings`), what
+//! the agent reads out (the catalog's Read-out rows) and Memory.
 //! A key is pasted, sent once to `/api/setVoiceAgentKey` (which checks it with the provider
 //! before sealing it) and never shown again; the pages only learn whether each provider has one
 //! (`/api/readVoiceAgent`). Both pages save the same key and say the other uses it too.
@@ -49,6 +50,8 @@ const TURN_WORDS: &str = "voiceAgentTurnWords";
 const DEVICE_LANGUAGE: &str = "device";
 const OPENAI_KEY: &str = "voiceAgentOpenaiKey";
 const MEMORY: &str = "voiceAgentMemory";
+/// The catalog section of the read-out settings.
+const READ_OUT: &str = "readOut";
 
 const DICTATION_HISTORY: &str = "voiceAgentDictationHistory";
 
@@ -809,7 +812,7 @@ impl VoiceAgentTab {
     }
 
     /// Settings › Voice Agent: the provider with its key right under it, the voice, speed and
-    /// call mode, then Memory. The page leaves the rail while the voice agent is off
+    /// call mode, then Read-out and Memory. The page leaves the rail while the voice agent is off
     /// (`settingsPages` in official_extensions.rs).
     fn voice_agent_blocks(
         &mut self,
@@ -927,6 +930,23 @@ impl VoiceAgentTab {
                 }
             }
         }
+        // What the agent reads out: every row of the catalog's Read-out section, each a picker of
+        // the levels its kind offers (server/src/voice_agent/read_out.rs).
+        let read_out = settings_catalog()
+            .extra_tab(SettingsTabId::VoiceAgent.id())
+            .and_then(|tab| tab.sections.iter().find(|section| section.id == READ_OUT));
+        let mut read_out_rows = Vec::new();
+        for row in read_out
+            .map(|section| section.settings.as_slice())
+            .unwrap_or_default()
+        {
+            let key: &'static str = row.key.as_str();
+            if search.row_visible(READ_OUT, key)
+                && let Some(row) = self.select_row(p, key, window, cx)
+            {
+                read_out_rows.push(row);
+            }
+        }
         let mut memory_rows = Vec::new();
         if search.row_visible("memory", MEMORY)
             && let Some(row) = self.memory_row(p, cx)
@@ -945,6 +965,11 @@ impl VoiceAgentTab {
             provider_rows,
         ) {
             blocks.push(PageBlock::section("provider", section));
+        }
+        if let Some(section) = read_out.and_then(|section| {
+            settings_section(p, section.title.clone(), None, None, read_out_rows)
+        }) {
+            blocks.push(PageBlock::section(READ_OUT, section));
         }
         if let Some(section) = settings_section(p, "Memory", None, None, memory_rows) {
             blocks.push(PageBlock::section("memory", section));

@@ -7,6 +7,10 @@ use std::sync::{LazyLock, Mutex};
 
 use crate::shared_settings;
 
+// Compiled on every platform so the drawing can be rendered and checked anywhere.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod render;
+
 pub(crate) const SHOW_APP_ICON_UNREAD_BADGE_SETTINGS_KEY: &str = "showAppIconUnreadBadge";
 
 #[derive(Default)]
@@ -123,136 +127,171 @@ fn apply_platform_badge(count: usize) {
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn apply_platform_badge(_count: usize) {}
 
-/// Renders a 32x32 premultiplied BGRA circular badge with white count text (`1`..`99`, `99+`).
-/// Compiled on all platforms so the pixel rasterizer is verified on Linux even though only the
-/// Windows taskbar overlay icon consumes it.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn render_badge_bgra_32(count: usize) -> Vec<u8> {
-    const SIZE: usize = 32;
-    let mut pixels = vec![0u8; SIZE * SIZE * 4];
-    let center = (SIZE as f32 - 1.0) * 0.5;
-    let outer_r = 15.0_f32;
-    let rim_r = 13.5_f32;
-
-    // Red badge fill (#e11d48) with a crisp white rim so it reads on light and dark taskbars.
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = x as f32 - center;
-            let dy = y as f32 - center;
-            let dist = (dx * dx + dy * dy).sqrt();
-            if dist > outer_r + 0.5 {
-                continue;
-            }
-            let alpha = (outer_r + 0.5 - dist).clamp(0.0, 1.0);
-            let (r, g, b) = if dist >= rim_r {
-                (255.0_f32, 255.0_f32, 255.0_f32)
-            } else {
-                (225.0_f32, 29.0_f32, 72.0_f32)
-            };
-            let idx = (y * SIZE + x) * 4;
-            pixels[idx] = (b * alpha).round() as u8;
-            pixels[idx + 1] = (g * alpha).round() as u8;
-            pixels[idx + 2] = (r * alpha).round() as u8;
-            pixels[idx + 3] = (255.0 * alpha).round() as u8;
-        }
-    }
-
-    let label = crate::notification_feed::notification_feed_badge_label(count);
-    let chars: Vec<char> = label.chars().collect();
-    let scale = if chars.len() >= 3 { 1usize } else { 2usize };
-    let glyph_w = 5 * scale;
-    let glyph_h = 7 * scale;
-    let gap = if scale == 1 { 1 } else { 2 };
-    let total_w = chars.len() * glyph_w + chars.len().saturating_sub(1) * gap;
-    let start_x = SIZE.saturating_sub(total_w) / 2;
-    let start_y = SIZE.saturating_sub(glyph_h) / 2;
-
-    for (index, ch) in chars.iter().enumerate() {
-        let bitmap = badge_glyph_5x7(*ch);
-        let origin_x = start_x + index * (glyph_w + gap);
-        for (row_idx, row_bits) in bitmap.iter().enumerate() {
-            for col in 0..5 {
-                if (row_bits >> (4 - col)) & 1 == 0 {
-                    continue;
-                }
-                for sy in 0..scale {
-                    for sx in 0..scale {
-                        let px = origin_x + col * scale + sx;
-                        let py = start_y + row_idx * scale + sy;
-                        if px < SIZE && py < SIZE {
-                            let idx = (py * SIZE + px) * 4;
-                            pixels[idx] = 255;
-                            pixels[idx + 1] = 255;
-                            pixels[idx + 2] = 255;
-                            pixels[idx + 3] = 255;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    pixels
+/// Redraws the Windows taskbar badge when a window that shows it moved to a display with another
+/// scale, so the icon keeps matching the taskbar's pixel size there. Cheap when nothing changed:
+/// it only reads the DPI of the windows the badge was set on.
+#[cfg(target_os = "windows")]
+pub(crate) fn refresh_for_display_scale() {
+    windows_badge::refresh_for_display_scale();
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn badge_glyph_5x7(ch: char) -> [u8; 7] {
-    match ch {
-        '0' => [
-            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
-        ],
-        '1' => [
-            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
-        ],
-        '2' => [
-            0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
-        ],
-        '3' => [
-            0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110,
-        ],
-        '4' => [
-            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
-        ],
-        '5' => [
-            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
-        ],
-        '6' => [
-            0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
-        ],
-        '7' => [
-            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
-        ],
-        '8' => [
-            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
-        ],
-        '9' => [
-            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
-        ],
-        '+' => [
-            0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000,
-        ],
-        _ => [0; 7],
+/// Lets a window that can carry the Windows taskbar badge put it back when Explorer recreates
+/// its taskbar button (an Explorer restart drops every overlay icon), and gives it the badge now
+/// if one is showing and the window does not have it yet. Call it once per main or pop-out
+/// window, on the thread that owns the window.
+#[cfg(target_os = "windows")]
+pub(crate) fn watch_window(window: &gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+        windows_badge::watch_window(handle.hwnd.get() as windows_sys::Win32::Foundation::HWND);
     }
+}
+
+/// The count the Windows badge should show right now (after the setting gate), or 0.
+#[cfg(target_os = "windows")]
+fn applied_count() -> usize {
+    STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .applied
+        .unwrap_or(0)
 }
 
 #[cfg(target_os = "windows")]
 mod windows_badge {
-    use super::render_badge_bgra_32;
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, OnceLock};
+
+    use super::render::render_badge_bgra;
     use ::windows::Win32::Foundation::HWND;
     use ::windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
     };
     use ::windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
     use ::windows::Win32::UI::WindowsAndMessaging::HICON;
     use ::windows::core::PCWSTR;
-    use windows_sys::Win32::Foundation::{HWND as SysHWND, LPARAM};
+    use windows_sys::Win32::Foundation::{HWND as SysHWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-        DeleteObject,
+        DeleteObject, HGDIOBJ,
     };
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateIconIndirect, DestroyIcon, EnumWindows, GW_OWNER, GetWindow,
-        GetWindowThreadProcessId, HICON as SysHICON, ICONINFO, IsWindowVisible,
+        ChangeWindowMessageFilterEx, CreateIconIndirect, DestroyIcon, EnumWindows, GW_OWNER,
+        GetWindow, GetWindowThreadProcessId, HICON as SysHICON, ICONINFO, IsWindowVisible,
+        MSGFLT_ALLOW, RegisterWindowMessageW, SM_CXSMICON, WM_NCDESTROY,
     };
+
+    /// Deletes a GDI object when dropped, so every return path frees it exactly once.
+    struct GdiObject(HGDIOBJ);
+
+    impl Drop for GdiObject {
+        fn drop(&mut self) {
+            unsafe { DeleteObject(self.0) };
+        }
+    }
+
+    /// Balances a successful `CoInitializeEx` on this thread (S_OK and S_FALSE both count).
+    struct ComApartment(bool);
+
+    impl Drop for ComApartment {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    const TASKBAR_BUTTON_SUBCLASS_ID: usize = 0x6758_6261_6467; // "gxbadg"
+
+    /// The message Explorer sends a window when it (re)creates the window's taskbar button.
+    fn taskbar_button_created_message() -> u32 {
+        static MESSAGE: OnceLock<u32> = OnceLock::new();
+        *MESSAGE.get_or_init(|| {
+            let name: Vec<u16> = "TaskbarButtonCreated".encode_utf16().chain([0]).collect();
+            unsafe { RegisterWindowMessageW(name.as_ptr()) }
+        })
+    }
+
+    /// CDXC:Notifications 2026-11-30 WHY:
+    /// GPUI's Windows window lets the app see none of its messages, so the badge listens for
+    /// `TaskbarButtonCreated` through a comctl32 subclass, the same way the CEF hosts paint their
+    /// background (`cef/windows.rs`). Explorer sends it when it restarts (dropping every overlay)
+    /// and when a new window's button appears, so both get the current badge back. The message
+    /// filter lets it through when Ghostex runs elevated and Explorer does not.
+    pub(super) fn watch_window(hwnd: SysHWND) {
+        if hwnd.is_null() {
+            return;
+        }
+        let message = taskbar_button_created_message();
+        if message == 0 {
+            return;
+        }
+        unsafe {
+            ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, std::ptr::null_mut());
+            SetWindowSubclass(
+                hwnd,
+                Some(taskbar_button_subclass_proc),
+                TASKBAR_BUTTON_SUBCLASS_ID,
+                0,
+            );
+        }
+        let count = super::applied_count();
+        let already_shown = SHOWN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|shown| {
+                shown
+                    .windows
+                    .iter()
+                    .any(|&(shown, _)| shown == hwnd as usize)
+            });
+        if count > 0 && !already_shown {
+            apply(count);
+        }
+    }
+
+    unsafe extern "system" fn taskbar_button_subclass_proc(
+        hwnd: SysHWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _subclass_id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if message == WM_NCDESTROY {
+            unsafe {
+                RemoveWindowSubclass(
+                    hwnd,
+                    Some(taskbar_button_subclass_proc),
+                    TASKBAR_BUTTON_SUBCLASS_ID,
+                );
+            }
+        } else if message != 0 && message == taskbar_button_created_message() {
+            let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+            let count = super::applied_count();
+            if count > 0 {
+                apply(count);
+            }
+            return result;
+        }
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
+    /// The count last shown and the DPI each window's badge was drawn for (window handles kept
+    /// as integers so the record can live in a static).
+    struct Shown {
+        count: usize,
+        windows: Vec<(usize, u32)>,
+    }
+
+    static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 
     fn process_top_level_hwnds() -> Vec<SysHWND> {
         unsafe extern "system" fn visit(hwnd: SysHWND, lparam: LPARAM) -> windows_sys::core::BOOL {
@@ -272,14 +311,27 @@ mod windows_badge {
         list
     }
 
-    fn create_badge_hicon(count: usize) -> Option<SysHICON> {
-        const SIZE: i32 = 32;
-        let bgra = render_badge_bgra_32(count);
+    fn window_dpi(hwnd: SysHWND) -> u32 {
+        match unsafe { GetDpiForWindow(hwnd) } {
+            0 => 96,
+            dpi => dpi,
+        }
+    }
+
+    /// CDXC:Notifications 2026-11-30 WHY:
+    /// `SetOverlayIcon` wants a small icon, 16x16 at 96 DPI, and the taskbar scales whatever it is
+    /// given to that size for the display. The icon is drawn at `SM_CXSMICON` for the window's
+    /// DPI (20px at 125%, 28px at 175%, 32px at 200%), so Windows shows it pixel for pixel
+    /// instead of shrinking a fixed 32px image.
+    fn create_badge_hicon(count: usize, dpi: u32) -> Option<SysHICON> {
+        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.clamp(16, 256);
+        let label = crate::notification_feed::notification_feed_badge_label(count);
+        let bgra = render_badge_bgra(size as u32, &label)?;
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: SIZE,
-                biHeight: -SIZE,
+                biWidth: size,
+                biHeight: -size,
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB,
@@ -302,56 +354,84 @@ mod windows_badge {
                 0,
             )
         };
-        if color_bitmap.is_null() || bits.is_null() {
+        if color_bitmap.is_null() {
+            return None;
+        }
+        let color_bitmap = GdiObject(color_bitmap);
+        if bits.is_null() {
             return None;
         }
         unsafe {
             std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), bgra.len());
         }
-        let mask_bitmap = unsafe { CreateBitmap(SIZE, SIZE, 1, 1, std::ptr::null()) };
+        // An icon with an alpha channel takes its shape from the alpha; the AND mask must be all
+        // zero (opaque). Monochrome bitmap rows are padded to 16 bits.
+        let mask_stride = (size as usize).div_ceil(16) * 2;
+        let mask_bits = vec![0u8; mask_stride * size as usize];
+        let mask_bitmap = unsafe { CreateBitmap(size, size, 1, 1, mask_bits.as_ptr().cast()) };
         if mask_bitmap.is_null() {
-            unsafe { DeleteObject(color_bitmap) };
             return None;
         }
+        let mask_bitmap = GdiObject(mask_bitmap);
         let icon_info = ICONINFO {
             fIcon: 1,
             xHotspot: 0,
             yHotspot: 0,
-            hbmMask: mask_bitmap,
-            hbmColor: color_bitmap,
+            hbmMask: mask_bitmap.0,
+            hbmColor: color_bitmap.0,
         };
+        // CreateIconIndirect copies both bitmaps, so the guards free ours right after.
         let hicon = unsafe { CreateIconIndirect(&icon_info) };
-        unsafe {
-            DeleteObject(color_bitmap);
-            DeleteObject(mask_bitmap);
-        }
         (!hicon.is_null()).then_some(hicon)
     }
 
     pub(super) fn apply(count: usize) {
         let hwnds = process_top_level_hwnds();
+        let shown = apply_to(count, &hwnds);
+        *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = shown;
+    }
+
+    pub(super) fn refresh_for_display_scale() {
+        let count = {
+            let shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(shown) = shown.as_ref() else {
+                return;
+            };
+            let moved = shown
+                .windows
+                .iter()
+                .any(|&(hwnd, dpi)| window_dpi(hwnd as SysHWND) != dpi);
+            if !moved {
+                return;
+            }
+            shown.count
+        };
+        apply(count);
+    }
+
+    /// Sets (or clears, at zero) the overlay on `hwnds`, one icon per distinct DPI, and returns
+    /// what was shown.
+    fn apply_to(count: usize, hwnds: &[SysHWND]) -> Option<Shown> {
         if hwnds.is_empty() {
-            return;
+            return None;
         }
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            // Declared before `taskbar` so the COM object is released before the apartment.
+            let _apartment = ComApartment(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
             let Ok(taskbar): ::windows::core::Result<ITaskbarList3> =
                 CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)
             else {
-                return;
+                return None;
             };
             if taskbar.HrInit().is_err() {
-                return;
+                return None;
             }
             if count == 0 {
-                for hwnd in hwnds {
+                for &hwnd in hwnds {
                     let _ = taskbar.SetOverlayIcon(HWND(hwnd), HICON::default(), PCWSTR::null());
                 }
-                return;
+                return None;
             }
-            let Some(hicon) = create_badge_hicon(count) else {
-                return;
-            };
             let description: Vec<u16> = format!(
                 "{count} unread {}",
                 if count == 1 {
@@ -363,11 +443,26 @@ mod windows_badge {
             .encode_utf16()
             .chain([0])
             .collect();
-            for hwnd in hwnds {
-                let _ =
-                    taskbar.SetOverlayIcon(HWND(hwnd), HICON(hicon), PCWSTR(description.as_ptr()));
+            let mut by_dpi: BTreeMap<u32, Vec<SysHWND>> = BTreeMap::new();
+            for &hwnd in hwnds {
+                by_dpi.entry(window_dpi(hwnd)).or_default().push(hwnd);
             }
-            DestroyIcon(hicon);
+            let mut windows = Vec::with_capacity(hwnds.len());
+            for (dpi, group) in by_dpi {
+                let Some(hicon) = create_badge_hicon(count, dpi) else {
+                    continue;
+                };
+                for hwnd in group {
+                    let _ = taskbar.SetOverlayIcon(
+                        HWND(hwnd),
+                        HICON(hicon),
+                        PCWSTR(description.as_ptr()),
+                    );
+                    windows.push((hwnd as usize, dpi));
+                }
+                DestroyIcon(hicon);
+            }
+            Some(Shown { count, windows })
         }
     }
 }

@@ -145,7 +145,13 @@ impl SessionPopupRoot {
             let _ = bounds_app.update(cx, |app, _| {
                 app.session_popup_note_bounds(id, frame, display)
             });
+            // Same as the main window (workspace_windows/open.rs): a move to a display with
+            // another scale redraws the taskbar badge for it.
+            #[cfg(target_os = "windows")]
+            crate::app_icon_badge::refresh_for_display_scale();
         });
+        #[cfg(target_os = "windows")]
+        crate::app_icon_badge::watch_window(window);
         // The popup the user was in last is the one the next popped-out session joins.
         let active_app = app.downgrade();
         let activation = cx.observe_window_activation(window, move |_, window, cx| {

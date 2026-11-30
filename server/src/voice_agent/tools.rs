@@ -16,6 +16,7 @@ use super::control;
 use super::focus::{self, FocusScope, Purpose};
 use super::loopback;
 use super::question_forms;
+use super::read_out;
 use super::sessions::{self, Match, SessionInfo};
 use super::show;
 use super::{screen, when};
@@ -266,6 +267,17 @@ pub(super) struct ToolOutcome {
     pub(super) ok: bool,
 }
 
+tokio::task_local! {
+    /// The id of the tool call `run` is working on, set by [`with_call_id`].
+    static CALL_ID: String;
+}
+
+/// Runs `run` as tool call `call_id`, so what the call keeps for its result is bound to that call
+/// (`ToolMemory::take_recalled`), not to what its result says.
+pub(super) async fn with_call_id<F: std::future::Future>(call_id: String, run: F) -> F::Output {
+    CALL_ID.scope(call_id, run).await
+}
+
 /// A short human line for the client's status while the tool runs.
 /// `focus_title` names the session a focused call's tools work on when they name none.
 pub(super) fn label(name: &str, args: &Value, focus_title: Option<&str>) -> String {
@@ -355,6 +367,9 @@ pub(super) struct ToolMemory {
     /// The approval, terminal dialog or question card `get_pending_prompt` (or a focused briefing)
     /// last read out per session (`answer_prompt` consumes it once after the user replies).
     prompt_reads: std::sync::Mutex<std::collections::HashMap<String, RememberedPrompt>>,
+    /// The memory each `recall_last_conversation` call's result was made from, by the call's id,
+    /// until the conversation hands that call's result on (memory.rs, `recalled_still_allowed`).
+    recalled: std::sync::Mutex<std::collections::HashMap<String, super::memory::Memory>>,
 }
 
 impl ToolMemory {
@@ -393,6 +408,22 @@ impl ToolMemory {
                 .ok()
                 .and_then(|token| token.clone()),
         )
+    }
+
+    /// Keeps `remembered`, the memory the running recall call's result was made from, under that
+    /// call's id ([`with_call_id`]); outside a call nothing is kept, so its result is refused.
+    fn note_recalled(&self, remembered: super::memory::Memory) {
+        let Ok(call_id) = CALL_ID.try_with(String::clone) else {
+            return;
+        };
+        if let Ok(mut recalled) = self.recalled.lock() {
+            recalled.insert(call_id, remembered);
+        }
+    }
+
+    /// The memory the recall call `call_id`'s result was made from, once.
+    pub(super) fn take_recalled(&self, call_id: &str) -> Option<super::memory::Memory> {
+        self.recalled.lock().ok()?.remove(call_id)
     }
 
     fn key(name: &str) -> String {
@@ -833,7 +864,12 @@ async fn run_tool(
         },
         // The conversation applies the change when it sees this result (`Conversation::tool_done`).
         "widen_call" => Ok(json!({"ok": true, "widened": true})),
-        "recall_last_conversation" => super::memory::recall(&state.paths),
+        "recall_last_conversation" => {
+            super::memory::recall(&state.paths).map(|(output, remembered)| {
+                memory.note_recalled(remembered);
+                output
+            })
+        }
         other => Err(format!("There is no tool called {other}.")),
     };
     match result {
@@ -1338,17 +1374,22 @@ enum PendingPrompt {
         questions: Vec<Value>,
         shown: ShownPrompt,
     },
-    /// A permission prompt or on-screen picker: a title and its options.
+    /// A permission prompt or on-screen picker: a title and its options. `approval` is what it
+    /// asks to approve, when it is an approval; `card_options` marks the stored card's own Allow
+    /// and Deny, which say nothing of it.
     Choice {
         title: String,
         detail: Option<String>,
         options: Vec<PromptOption>,
         shown: ShownPrompt,
+        approval: Option<read_out::Approval>,
+        card_options: bool,
     },
     /// OMP's tool approval the chat leaves to the terminal: nothing here answers it.
     InTerminal {
         title: String,
         detail: Option<String>,
+        approval: Option<read_out::Approval>,
     },
 }
 
@@ -1430,7 +1471,11 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
             == Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_OMP_INPUT_BLOCKED)
             && title == crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE
         {
-            return PendingPrompt::InTerminal { title, detail };
+            return PendingPrompt::InTerminal {
+                title,
+                detail,
+                approval: read_out::notice_approval(notice),
+            };
         }
         let dialog_id = notice
             .pointer("/dialog/id")
@@ -1511,6 +1556,8 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
                 title,
                 detail,
                 options,
+                approval: read_out::notice_approval(notice),
+                card_options: false,
                 shown,
             };
         }
@@ -1549,6 +1596,8 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
                         answer: json!({"kind": "approval", "approvalSend": ""}),
                     },
                 ],
+                approval: Some(read_out::Approval::of_tool(tool)),
+                card_options: true,
                 shown,
             };
         }
@@ -1618,10 +1667,51 @@ fn omp_row_selection(session: &SessionInfo, chat: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A hidden approval as the model gets it: a title without content, each row's label without
+/// content, and what to tell the user (`read_out.rs`).
+struct HiddenChoice {
+    title: String,
+    labels: Vec<String>,
+    note: String,
+}
+
+/// `approval`'s title and rows without content, when the read-out settings keep its diff or
+/// command from the provider. The stored card's own Allow and Deny stay as they are. Only the words
+/// change: each row keeps its number and its answer, and OMP's read-out keeps its `detectedAt`,
+/// so an answer binds to exactly what it bound to before.
+fn hidden_choice(
+    approval: Option<&read_out::Approval>,
+    options: &[PromptOption],
+    card_options: bool,
+    settings: read_out::ReadOut,
+) -> Option<HiddenChoice> {
+    let approval = approval.filter(|approval| settings.hides(approval.content))?;
+    let rows: Vec<read_out::HiddenRow> = options
+        .iter()
+        .enumerate()
+        .map(|(index, option)| {
+            if card_options {
+                read_out::HiddenRow {
+                    label: option.label.clone(),
+                    classified: true,
+                }
+            } else {
+                read_out::hidden_row(&option.label, index + 1)
+            }
+        })
+        .collect();
+    Some(HiddenChoice {
+        title: approval.hidden_title(),
+        note: read_out::hidden_note(rows.iter().any(|row| !row.classified)),
+        labels: rows.into_iter().map(|row| row.label).collect(),
+    })
+}
+
 /// What `session` waits on, read from its `chat`: `get_pending_prompt`'s answer.
 async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value) -> Value {
     // The open questions in its chat (question forms and pages) ride every answer.
     let forms = question_forms::listing(state, session).await;
+    let settings = read_out::ReadOut::for_provider(&state.paths);
     let mut result = match pending_prompt(chat) {
         PendingPrompt::None if !forms.is_empty() => json!({
             "ok": true,
@@ -1660,26 +1750,55 @@ async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value
             title,
             detail,
             options,
+            approval,
+            card_options,
             ..
-        } => json!({
-            "ok": true,
-            "session": session.to_tool_value(),
-            "kind": "permissionOrChoice",
-            "title": short(&title, 300),
-            "detail": detail.map(|detail| short(&detail, 400)),
-            "options": options.iter().enumerate().map(|(n, option)| json!({"number": n + 1, "label": short(&option.label, 200)})).collect::<Vec<_>>(),
-        }),
-        PendingPrompt::InTerminal { title, detail } => json!({
-            "ok": true,
-            "session": session.to_tool_value(),
-            "kind": "answerInTerminal",
-            "title": short(&title, 300),
-            "detail": detail.map(|detail| short(&detail, 400)),
-            "note": format!(
+        } => match hidden_choice(approval.as_ref(), &options, card_options, settings) {
+            Some(hidden) => json!({
+                "ok": true,
+                "session": session.to_tool_value(),
+                "kind": "permissionOrChoice",
+                "title": hidden.title,
+                "hidden": hidden.note,
+                "options": hidden.labels.iter().enumerate().map(|(n, label)| json!({"number": n + 1, "label": label})).collect::<Vec<_>>(),
+            }),
+            None => json!({
+                "ok": true,
+                "session": session.to_tool_value(),
+                "kind": "permissionOrChoice",
+                "title": short(&title, 300),
+                "detail": detail.map(|detail| short(&detail, 400)),
+                "options": options.iter().enumerate().map(|(n, option)| json!({"number": n + 1, "label": short(&option.label, 200)})).collect::<Vec<_>>(),
+            }),
+        },
+        PendingPrompt::InTerminal {
+            title,
+            detail,
+            approval,
+        } => {
+            let note = format!(
                 "This approval in \"{}\" can only be answered in its terminal, not from here. Tell the user to answer it in the session's terminal; there is nothing to choose.",
                 session.title
-            ),
-        }),
+            );
+            match hidden_choice(approval.as_ref(), &[], false, settings) {
+                Some(hidden) => json!({
+                    "ok": true,
+                    "session": session.to_tool_value(),
+                    "kind": "answerInTerminal",
+                    "title": hidden.title,
+                    "hidden": "The user's read-out setting hides what this approval would do; tell them so when you mention it.",
+                    "note": note,
+                }),
+                None => json!({
+                    "ok": true,
+                    "session": session.to_tool_value(),
+                    "kind": "answerInTerminal",
+                    "title": short(&title, 300),
+                    "detail": detail.map(|detail| short(&detail, 400)),
+                    "note": note,
+                }),
+            }
+        }
     };
     if !forms.is_empty() {
         result["questionForms"] = json!(forms);
@@ -1994,6 +2113,8 @@ async fn answer_prompt(
         PendingPrompt::Choice {
             options,
             title,
+            approval,
+            card_options,
             shown: now,
             ..
         } => {
@@ -2009,14 +2130,23 @@ async fn answer_prompt(
                     &not_read_out,
                 )?)
             };
+            let hidden = hidden_choice(
+                approval.as_ref(),
+                &options,
+                card_options,
+                read_out::ReadOut::for_provider(&state.paths),
+            );
+            let title = match &hidden {
+                Some(hidden) => hidden.title.clone(),
+                None => short(&title, 120),
+            };
             let Some(index) = single_option else {
                 return Err(if options.len() == 1 {
-                    format!("Pick the 1 option of \"{}\" by number.", short(&title, 120))
+                    format!("Pick the 1 option of \"{title}\" by number.")
                 } else {
                     format!(
-                        "Pick one of the {} options of \"{}\" by number.",
+                        "Pick one of the {} options of \"{title}\" by number.",
                         options.len(),
-                        short(&title, 120)
                     )
                 });
             };
@@ -2035,7 +2165,11 @@ async fn answer_prompt(
                     bound.apply(answer);
                 }
             }
-            (answer, option.label.clone(), bound)
+            let said = match &hidden {
+                Some(hidden) => hidden.labels[index].clone(),
+                None => option.label.clone(),
+            };
+            (answer, said, bound)
         }
     };
     let mut params = answer.as_object().cloned().unwrap_or_default();
