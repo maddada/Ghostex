@@ -674,6 +674,8 @@ pub async fn run_gxserver_foreground(
     crate::zmx::end_stranded_zmx_session_daemons(&logger, &metadata.server_id);
     // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
     crate::zmx::remove_unused_session_hosts();
+    // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.
+    crate::zmx::watch_session_host_registrations();
     /*
     CDXC:RemotePairing 2026-09-01:
     The tailcat sidecar is a child of THIS daemon, so a restart has to bring it
