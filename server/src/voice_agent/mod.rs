@@ -35,6 +35,7 @@ mod provider;
 #[cfg(test)]
 mod provider_tests;
 pub(crate) mod question_forms;
+mod read_out;
 mod recordings;
 mod recordings_http;
 mod registry;
