@@ -568,10 +568,12 @@ impl ChatOptionMenuPanel {
         let scale = appearance.scale;
         let label = row["label"].as_str().unwrap_or_default().to_owned();
         let selected = row["selected"] == true;
-        div()
+        // CDXC:SessionChat 2026-11-30 DECISION: User: "Make each agent family have the full row always, and the chevron to the right should be on the rightmost side, right-aligned." A backend's row, its hover and its highlight span the list's width like a model row, with the chevron at the right edge.
+        let item = div()
             .id(("model-menu-side-list", index))
             .role(gpui::Role::MenuItem)
             .aria_label(label.clone())
+            .w_full()
             .px(px(8.0 * scale))
             .py(px(4.0 * scale))
             .rounded(px(ITEM_RADIUS * scale))
@@ -612,7 +614,13 @@ impl ChatOptionMenuPanel {
                     .flex_shrink_0()
                     .size(px(12.0 * scale))
                     .text_color(palette.muted),
-            )
+            );
+        // Wrapped like a model row (`render_model_row`), so it fills the list's width and keeps
+        // the rows' gap.
+        div()
+            .w_full()
+            .pb(px(ROW_GAP * scale))
+            .child(item)
             .into_any_element()
     }
 
