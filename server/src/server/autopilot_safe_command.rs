@@ -2,59 +2,94 @@
 //! one, read the way a shell reads it.
 //!
 //! CDXC:Autopilot 2026-11-30 WHY:
-//! The allow list tested only how a command starts, so `ls && curl … | sh` passed as a listing on Safe steps. A plain text split then refused ordinary commands (a quoted `a|b` pattern, a commit message with a `;`, Claude Code's `git commit -m "$(cat <<'EOF' … EOF)"`) and missed `find build "-delete"`. So the command is split into its commands and words with quotes in mind, and each command and word is judged after its quotes are removed.
+//! The allow list tested only how a command starts, so `ls && curl … | sh` passed as a listing on Safe steps. A plain text split then refused ordinary commands (a quoted `a|b` pattern, a commit message with a `;`, Claude Code's `git commit -m "$(cat <<'EOF' … EOF)"`) and missed `find build "-delete"`. So the command is split into its commands and words with quotes in mind, each command's first words must be an allow-list entry word for word, and each word is judged after its quotes are removed. What this reader cannot follow the way a shell does (`$'…'`, an unquoted `(`, a comment holding quotes or separators, a word the shell expands where it could turn into a `find` action, `--pre` or `--output`) waits for the user.
 
-/// One piece of a command line: a word with its quotes removed, or a mark between commands.
+/// One word of a command, its quotes removed.
+#[derive(Debug, PartialEq)]
+struct Word {
+    text: String,
+    /// The shell may change it before the command sees it: `$…`, `{…}`, `*`, `?`, `[…]`.
+    expands: bool,
+}
+
+/// One piece of a command line: a word, or a mark between commands.
 #[derive(Debug, PartialEq)]
 enum Piece {
-    Word(String),
+    Word(Word),
     Next,
 }
 
 /// Stands for Claude Code's quoted commit message (`"$(cat <<'EOF' … EOF)"`) in the words.
 const COMMIT_MESSAGE: &str = "\u{0}commit-message\u{0}";
 
-/// `find` actions that delete, write files or run another command. `--pre` (rg runs it on each
-/// file) and `--output` (git writes a file) are refused on every command.
+/// `find` actions that delete, write files or run another command.
 const FIND_ACTIONS: [&str; 9] = [
     "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
 ];
 
 /// A shell command is a safe step only when each command in it is: every part a `&&`, `||`, `;`,
-/// `|`, `&` or a new line joins starts with a safe word, and nothing in it runs another command or
-/// reads or writes a file by redirection (`$(…)`, backticks, `<(…)`, `>`, `<`, a `find` action,
-/// `--pre`, `--output`),
-/// apart from sending output to the other stream or to nowhere (`2>&1`, `>/dev/null`) and the
-/// commit message Claude Code writes as `git commit -m "$(cat <<'EOF' … EOF)"`.
+/// `|`, `&` or a new line joins begins with the words of an allow-list entry, and nothing in it
+/// runs another command or reads or writes a file by redirection (`$(…)`, backticks, `<(…)`, `>`,
+/// `<`, a `find` action, `rg --pre`, `git … --output`), apart from sending output to the other
+/// stream or to nowhere (`2>&1`, `>/dev/null`) and the commit message Claude Code writes as
+/// `git commit -m "$(cat <<'EOF' … EOF)"`. Empty parts (a trailing `;`, a blank or comment line)
+/// run nothing.
 pub(super) fn every_part_safe(command: &str, safe_commands: &[&str]) -> bool {
     let Some(pieces) = pieces(command) else {
         return false;
     };
-    pieces
+    let mut parts = pieces
         .split(|piece| *piece == Piece::Next)
-        .all(|part| part_safe(part, safe_commands))
+        .filter(|part| !part.is_empty())
+        .peekable();
+    parts.peek().is_some() && parts.all(|part| part_safe(part, safe_commands))
 }
 
 fn part_safe(part: &[Piece], safe_commands: &[&str]) -> bool {
-    let words: Vec<&str> = part
+    let words: Vec<&Word> = part
         .iter()
         .filter_map(|piece| match piece {
-            Piece::Word(word) => Some(word.as_str()),
+            Piece::Word(word) => Some(word),
             Piece::Next => None,
         })
         .collect();
-    if words.is_empty()
-        || words.iter().any(|word| {
-            FIND_ACTIONS.contains(word) || word.starts_with("--pre") || word.starts_with("--output")
-        })
+    let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+    // `ls=1 curl …` sets a variable named like a safe command and runs the next word.
+    if texts.is_empty() || texts[0].contains('=') {
+        return false;
+    }
+    let listed = safe_commands.iter().any(|safe| {
+        let safe_words: Vec<&str> = safe.split_whitespace().collect();
+        texts.len() >= safe_words.len() && texts[..safe_words.len()] == safe_words[..]
+    });
+    if !listed || texts.iter().any(|text| FIND_ACTIONS.contains(text)) {
+        return false;
+    }
+    if texts.iter().any(|text| text.contains(COMMIT_MESSAGE))
+        && texts.get(..2) != Some(&["git", "commit"][..])
     {
         return false;
     }
-    let text = words.join(" ");
-    if words.iter().any(|word| word.contains(COMMIT_MESSAGE)) && !text.starts_with("git commit ") {
-        return false;
+    let expands = words.iter().any(|word| word.expands);
+    match texts[0] {
+        "find" => !expands,
+        // rg runs the `--pre` program on each file it searches.
+        "rg" => {
+            !expands
+                && !texts
+                    .iter()
+                    .any(|text| *text == "--pre" || text.starts_with("--pre="))
+        }
+        // git writes its output to the `--output` file; git also takes the option shortened.
+        "git" => {
+            !expands
+                && !texts.iter().any(|text| {
+                    let name = text.split('=').next().unwrap_or_default();
+                    name.len() >= 4 && "--output".starts_with(name)
+                })
+        }
+        _ => true,
     }
-    safe_commands.iter().any(|safe| text.starts_with(safe))
 }
 
 /// Claude Code's commit message at `chars[at]`: `"$(cat <<'EOF'` (the delimiter any word, quoted
@@ -90,44 +125,66 @@ fn commit_message_end(chars: &[char], at: usize) -> Option<usize> {
     None
 }
 
+/// The word being read.
+#[derive(Default)]
+struct Reading {
+    pieces: Vec<Piece>,
+    text: String,
+    expands: bool,
+    started: bool,
+}
+
+impl Reading {
+    fn push(&mut self, c: char) {
+        self.text.push(c);
+        self.started = true;
+    }
+
+    fn end_word(&mut self) {
+        if self.started {
+            self.pieces.push(Piece::Word(Word {
+                text: std::mem::take(&mut self.text),
+                expands: std::mem::take(&mut self.expands),
+            }));
+            self.started = false;
+        }
+    }
+
+    fn next_command(&mut self) {
+        self.end_word();
+        self.pieces.push(Piece::Next);
+    }
+}
+
 /// The command's words and the marks between its commands, read as a POSIX shell reads them:
-/// quotes and backslashes removed, a backslash before a new line joining the lines. `None` when
-/// something in it runs another command or redirects other than the harmless ways, or a quote is
-/// left open.
+/// quotes and backslashes removed, a backslash before a new line joining the lines, comments
+/// dropped. `None` when something in it runs another command, redirects other than the harmless
+/// ways, or is read differently by some shells, or a quote is left open.
 fn pieces(command: &str) -> Option<Vec<Piece>> {
     let chars: Vec<char> = command.chars().collect();
-    let mut pieces = Vec::new();
-    let mut word = String::new();
-    let mut in_word = false;
+    let mut read = Reading::default();
     let mut i = 0;
-    let end_word = |pieces: &mut Vec<Piece>, word: &mut String, in_word: &mut bool| {
-        if *in_word {
-            pieces.push(Piece::Word(std::mem::take(word)));
-            *in_word = false;
-        }
-    };
     while i < chars.len() {
         let c = chars[i];
         match c {
-            ' ' | '\t' => end_word(&mut pieces, &mut word, &mut in_word),
+            ' ' | '\t' => read.end_word(),
             '\\' => match chars.get(i + 1) {
                 Some('\n') => i += 1,
                 Some(next) => {
-                    word.push(*next);
-                    in_word = true;
+                    read.push(*next);
                     i += 1;
                 }
                 None => return None,
             },
             '\'' => {
                 let close = chars[i + 1..].iter().position(|c| *c == '\'')?;
-                word.extend(&chars[i + 1..i + 1 + close]);
-                in_word = true;
+                read.text.extend(&chars[i + 1..i + 1 + close]);
+                read.started = true;
                 i += close + 1;
             }
             '"' if commit_message_end(&chars, i).is_some() => {
-                word.push_str(COMMIT_MESSAGE);
-                in_word = true;
+                read.text.push_str(COMMIT_MESSAGE);
+                read.started = true;
                 i = commit_message_end(&chars, i)? - 1;
             }
             '"' => {
@@ -137,38 +194,75 @@ fn pieces(command: &str) -> Option<Vec<Piece>> {
                         '"' => break,
                         '`' => return None,
                         '$' if chars.get(i + 1) == Some(&'(') => return None,
+                        '$' => {
+                            read.text.push('$');
+                            read.expands = true;
+                        }
                         '\\' if matches!(chars.get(i + 1), Some('"' | '\\' | '$' | '`' | '\n')) => {
                             if chars[i + 1] != '\n' {
-                                word.push(chars[i + 1]);
+                                read.text.push(chars[i + 1]);
                             }
                             i += 1;
                         }
-                        other => word.push(other),
+                        other => read.text.push(other),
                     }
                     i += 1;
                 }
-                in_word = true;
+                read.started = true;
             }
-            '`' => return None,
-            '$' if chars.get(i + 1) == Some(&'(') => return None,
-            ';' | '\n' => {
-                end_word(&mut pieces, &mut word, &mut in_word);
-                pieces.push(Piece::Next);
+            // A comment runs to the end of its line. One holding quotes, a backslash, an
+            // expansion or a separator waits: a shell reading it as words would run what is in it.
+            '#' if !read.started => {
+                let end = chars[i..]
+                    .iter()
+                    .position(|c| *c == '\n')
+                    .map_or(chars.len(), |n| i + n);
+                if chars[i..end].iter().any(|c| {
+                    matches!(
+                        c,
+                        '\'' | '"'
+                            | '\\'
+                            | '`'
+                            | '$'
+                            | ';'
+                            | '|'
+                            | '&'
+                            | '('
+                            | ')'
+                            | '<'
+                            | '>'
+                            | '\r'
+                    )
+                }) {
+                    return None;
+                }
+                i = end;
+                continue;
             }
-            '|' | '&' if chars.get(i + 1) != Some(&'>') => {
-                end_word(&mut pieces, &mut word, &mut in_word);
+            '`' | '(' | ')' | '\r' => return None,
+            // `$(…)` runs a command; `$'…'` and `$"…"` are quotes with rules of their own.
+            '$' if matches!(chars.get(i + 1), Some('(' | '\'' | '"')) => return None,
+            '$' | '{' | '*' | '?' | '[' => {
+                read.push(c);
+                read.expands = true;
+            }
+            ';' | '\n' => read.next_command(),
+            '|' | '&' if c == '|' || chars.get(i + 1) != Some(&'>') => {
+                read.next_command();
                 if chars.get(i + 1) == Some(&c) {
                     i += 1;
                 }
-                pieces.push(Piece::Next);
             }
             '>' | '<' | '&' => {
                 // A file descriptor written right before the redirect (`2>`) belongs to it.
-                let fd = if in_word && word.chars().all(|c| c.is_ascii_digit()) {
-                    in_word = false;
-                    std::mem::take(&mut word)
+                let fd = if read.started
+                    && !read.expands
+                    && read.text.chars().all(|c| c.is_ascii_digit())
+                {
+                    read.started = false;
+                    std::mem::take(&mut read.text)
                 } else {
-                    end_word(&mut pieces, &mut word, &mut in_word);
+                    read.end_word();
                     String::new()
                 };
                 let mut op = String::from(c);
@@ -197,16 +291,12 @@ fn pieces(command: &str) -> Option<Vec<Piece>> {
                 }
                 i = j - 1;
             }
-            '\r' => return None,
-            other => {
-                word.push(other);
-                in_word = true;
-            }
+            other => read.push(other),
         }
         i += 1;
     }
-    end_word(&mut pieces, &mut word, &mut in_word);
-    Some(pieces)
+    read.end_word();
+    Some(read.pieces)
 }
 
 /// Output sent to the other stream or to nowhere: `2>&1`, `1>&2`, `>&2`, `>/dev/null`,

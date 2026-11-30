@@ -289,6 +289,7 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
         "tsc",
         "node ",
         "python",
+        "python3",
         "mkdir",
         "touch",
         "cp ",
