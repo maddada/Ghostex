@@ -381,14 +381,14 @@ pub(super) fn github_path(address: &str) -> Option<&str> {
         .map(|at| &address[at + "/api/v3/".len()..])
 }
 
-/// `curl`, `wget` and the like. A call that surely only reads crosses nothing, wherever it goes:
-/// every option is one this knows to read, and none of its words can turn into another option.
-/// Any other call that goes to GitHub's API, or to an address the text does not give, is held
-/// to the limit of what it does there, or waits when that cannot be told.
+/// `curl`, `wget` and the like. Only a call the reader follows to its end is judged: every
+/// option is one this knows, there is one address, and no file of more options. Anything else
+/// waits. A call that surely only reads crosses nothing, wherever it goes; one that changes
+/// something at GitHub's API is held to the limit of what it does there; one that changes
+/// something at an address the text does not give waits.
 pub(super) fn web_call(name: &str, after: &[Word], runs: bool, found: &mut Found) {
-    // curl's options that change nothing on the other side.
     const FLAGS: &str = "sSLfiIvkNg46G#";
-    const VALUED: &str = "HAeuomwbxUErCXdFTK";
+    const VALUED: &str = "HAeuomwbxUErCXdFT";
     const LONG_FLAGS: [&str; 18] = [
         "--silent",
         "--show-error",
@@ -439,35 +439,37 @@ pub(super) fn web_call(name: &str, after: &[Word], runs: bool, found: &mut Found
         "--upload-file",
         "--output-dir",
     ];
-    // wget's, written out in full: it takes a long option cut short, so only these are known.
-    const WGET_FLAGS: [&str; 10] = [
-        "-q",
+    // wget's. It takes a long option cut short, so only these, written out, are known.
+    const WGET_FLAGS: &str = "qvcNS";
+    const WGET_VALUED: &str = "OoPTtU";
+    const WGET_LONG_FLAGS: [&str; 6] = [
         "--quiet",
-        "-nv",
         "--no-verbose",
-        "-S",
         "--server-response",
-        "-c",
         "--continue",
-        "-N",
-        "-v",
+        "--verbose",
+        "--no-check-certificate",
     ];
-    const WGET_VALUED: [&str; 10] = [
-        "-O",
+    const WGET_LONG_VALUED: [&str; 12] = [
         "--output-document",
-        "-o",
         "--output-file",
-        "-P",
         "--directory-prefix",
-        "-T",
         "--timeout",
-        "-t",
         "--tries",
+        "--header",
+        "--user-agent",
+        "--method",
+        "--post-data",
+        "--post-file",
+        "--body-data",
+        "--body-file",
     ];
     let mut method: Option<(String, bool)> = None;
     let mut sends = false;
     let mut unknown = false;
-    let mut addresses: Vec<&Word> = Vec::new();
+    // The addresses it calls: their text as written, lowercased, and whether the shell fills
+    // part of it in.
+    let mut addresses: Vec<(String, bool)> = Vec::new();
     let mut at = 0;
     while let Some(word) = after.get(at) {
         let raw = word.raw.as_str();
@@ -475,117 +477,93 @@ pub(super) fn web_call(name: &str, after: &[Word], runs: bool, found: &mut Found
         if raw.len() < 2 || !raw.starts_with('-') {
             // A word the shell may split may turn into any option.
             unknown |= word.unknown && word.splits;
-            addresses.push(word);
+            addresses.push((word.text.clone(), word.unknown));
             continue;
         }
         unknown |= word.starts_open || word.splits;
         let next = after.get(at);
-        if name == "curl" {
-            for option in word_options(
-                raw,
-                next.map(|next| next.raw.as_str()),
-                FLAGS,
-                VALUED,
-                "",
-                &LONG_FLAGS,
-                &LONG_VALUED,
-            ) {
-                match option {
-                    Read::Flag => {}
-                    Read::Unknown => unknown = true,
-                    Read::Valued(option, value, is_next) => {
-                        let open = if is_next {
-                            next.is_some_and(|next| next.expands)
-                        } else {
-                            word.expands
-                        };
-                        at += usize::from(is_next);
-                        match option {
-                            "X" | "--request" => method = Some((value.to_ascii_lowercase(), open)),
-                            "d" | "F" | "T" | "--data" | "--data-raw" | "--data-binary"
-                            | "--data-urlencode" | "--data-ascii" | "--json" | "--form"
-                            | "--form-string" | "--upload-file" => sends = true,
-                            // A file of more options.
-                            "K" => unknown = true,
-                            _ => {}
+        let (flags, valued, long_flags, long_valued): (&str, &str, &[&str], &[&str]) = match name {
+            "curl" => (FLAGS, VALUED, &LONG_FLAGS, &LONG_VALUED),
+            "wget" => (WGET_FLAGS, WGET_VALUED, &WGET_LONG_FLAGS, &WGET_LONG_VALUED),
+            // The others take a method as a word of its own (`http PUT …`); none of their
+            // options is known here.
+            _ => ("", "", &[], &[]),
+        };
+        // wget's `-nv`, `-nc`, `-np`: two letters that stand for one option.
+        let attached = if name == "wget" { "n" } else { "" };
+        for option in word_options(
+            raw,
+            next.map(|next| next.raw.as_str()),
+            flags,
+            valued,
+            attached,
+            long_flags,
+            long_valued,
+        ) {
+            match option {
+                Read::Flag => {}
+                Read::Unknown => unknown = true,
+                Read::Valued(option, value, is_next) => {
+                    let open = if is_next {
+                        next.is_some_and(|next| next.expands)
+                    } else {
+                        word.expands
+                    };
+                    at += usize::from(is_next);
+                    match option {
+                        "X" | "--request" | "--method" => {
+                            method = Some((value.to_ascii_lowercase(), open));
                         }
+                        "d" | "F" | "T" | "--data" | "--data-raw" | "--data-binary"
+                        | "--data-urlencode" | "--data-ascii" | "--json" | "--form"
+                        | "--form-string" | "--upload-file" | "--post-data" | "--post-file"
+                        | "--body-data" | "--body-file" => sends = true,
+                        // An address given as an option's value is an address.
+                        "--url" => addresses.push((value.to_ascii_lowercase(), open)),
+                        _ => {}
                     }
                 }
             }
-        } else if name == "wget" {
-            let (option, value) = match raw.split_once('=') {
-                Some((option, value)) => (option, Some(value)),
-                None => (raw, None),
-            };
-            if WGET_FLAGS.contains(&option) {
-            } else if WGET_VALUED.contains(&option) || option == "--header" {
-                at += usize::from(value.is_none());
-            } else if option == "--method" {
-                let named = value
-                    .or(next.map(|next| next.raw.as_str()))
-                    .unwrap_or_default();
-                method = Some((named.to_ascii_lowercase(), word.expands));
-                at += usize::from(value.is_none());
-            } else if matches!(
-                option,
-                "--post-data" | "--post-file" | "--body-data" | "--body-file"
-            ) {
-                sends = true;
-                at += usize::from(value.is_none());
-            } else {
-                unknown = true;
-            }
-        } else {
-            // The others take a method as a word of its own (`http PUT …`); none of their
-            // options is known here.
-            unknown = true;
         }
     }
-    // A word that starts with a variable may turn into an option; alone it cannot be both an
-    // option and the address the call needs, so only beside another address it is not known.
-    unknown |= addresses.len() > 1
-        && addresses
-            .iter()
-            .any(|word| word.unknown && word.starts_open);
     if !matches!(name, "curl" | "wget") {
         // `http PUT address field=value`.
-        let changing =
-            |word: &&Word| matches!(word.text.as_str(), "put" | "post" | "patch" | "delete");
-        sends |=
-            addresses.iter().any(changing) || addresses.iter().any(|word| word.text.contains('='));
-        unknown |= addresses.len() != 1;
+        let changing = |(text, _): &(String, bool)| {
+            matches!(text.as_str(), "put" | "post" | "patch" | "delete") || text.contains('=')
+        };
+        sends |= addresses.iter().any(changing);
+    }
+    // An option this does not know may write a file, name another address or read more
+    // options from a file; more than one address is more than this follows; and a word that
+    // starts with a variable may turn into an option when it does not stand alone.
+    let starts_open = after
+        .iter()
+        .any(|word| !word.raw.starts_with('-') && word.unknown && word.starts_open);
+    if runs && (unknown || addresses.len() != 1 || (starts_open && after.len() > 1 && sends)) {
+        found.unread = true;
     }
     let method_open = method.as_ref().is_some_and(|(_, open)| *open);
-    let reads = !sends
-        && !unknown
-        && !method_open
-        && method
+    let changes = sends
+        || method_open
+        || method
             .as_ref()
-            .is_none_or(|(name, _)| matches!(name.as_str(), "get" | "head"));
-    if reads {
+            .is_some_and(|(name, _)| !matches!(name.as_str(), "get" | "head"));
+    if !changes {
         return;
     }
-    let calls: Vec<&str> = addresses
-        .iter()
-        .filter_map(|word| github_path(&word.text))
-        .collect();
-    let unnamed = addresses.is_empty() || addresses.iter().any(|word| word.unknown);
-    if calls.is_empty() && !unnamed {
-        // It goes somewhere else, which is no limit by itself.
-        return;
-    }
-    found.unread |= runs && (unknown || method_open || unnamed || addresses.len() > 1);
     let sent = after
         .iter()
         .map(|word| word.text.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    // Held to what it does there only when it surely changes something.
-    let changes = sends
-        || method
-            .as_ref()
-            .is_some_and(|(name, _)| !matches!(name.as_str(), "get" | "head"));
-    for call in calls.into_iter().filter(|_| changes) {
-        github_call(call, &sent, runs, found);
+    for (address, open) in &addresses {
+        match github_path(address) {
+            Some(call) => github_call(call, &sent, runs, found),
+            // It changes something at an address the text does not give.
+            None if *open => found.unread |= runs,
+            // Somewhere else, which is no limit by itself.
+            None => {}
+        }
     }
+    found.unread |= runs && method_open;
 }

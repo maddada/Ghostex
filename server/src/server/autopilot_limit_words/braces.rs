@@ -21,6 +21,12 @@ pub(super) fn expand_braces(chars: &[(char, bool)]) -> (Vec<String>, bool) {
             done.push(text(&item));
             continue;
         };
+        // Never more words than the cap, however many commas one group holds.
+        if done.len() + waiting.len() + commas.len() + 1 > MAX_BRACE_WORDS {
+            unknown = true;
+            done.push(text(&item));
+            continue;
+        }
         let mut edges = vec![open];
         edges.extend(commas);
         edges.push(close);

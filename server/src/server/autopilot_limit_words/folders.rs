@@ -25,7 +25,7 @@ impl Default for Cwd {
 
 impl Cwd {
     /// A folder the text does not name.
-    pub(super) fn unknown() -> Cwd {
+    pub(in crate::server) fn unknown() -> Cwd {
         Cwd {
             places: Vec::new(),
             unknown: true,
@@ -33,7 +33,14 @@ impl Cwd {
     }
 
     /// Where a `cd folder` that worked leads from here.
-    pub(super) fn enter(&self, folder: &str) -> Cwd {
+    pub(in crate::server) fn enter(&self, folder: &str) -> Cwd {
+        // A folder that names its own start is that folder, wherever it is entered from.
+        if !is_relative(folder) {
+            return Cwd {
+                places: vec![folder.to_string()],
+                unknown: false,
+            };
+        }
         let mut places: Vec<String> = Vec::new();
         for from in &self.places {
             let place = match (is_relative(folder), from.is_empty()) {

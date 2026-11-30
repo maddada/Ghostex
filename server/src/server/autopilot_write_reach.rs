@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::autopilot_hard_limits::outside;
-use super::autopilot_limit_words::{program, Command, Word};
+use super::autopilot_limit_words::{program, word_options, Command, Read, Word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reach {
@@ -372,39 +372,20 @@ fn path_fields(value: &Value, named: bool, paths: &mut Vec<String>) {
     }
 }
 
-/// Whether a program, by its name lowercased, writes the files it is given.
+/// Whether a program, by its name lowercased, is one whose written files [`written_by`] reads
+/// off its words.
 pub(super) fn writes_files(name: &str) -> bool {
-    WRITERS.contains(&name)
+    spec(name).is_some()
+        || matches!(
+            name,
+            "tar" | "bsdtar" | "dd" | "sed" | "perl" | "curl" | "wget" | "patch" | "ed" | "ex"
+        )
+        || POWERSHELL.contains(&name)
 }
 
-/// Programs that write the files they are given.
-const WRITERS: [&str; 34] = [
-    "tee",
-    "cp",
-    "mv",
-    "install",
-    "ln",
-    "rsync",
-    "scp",
-    "touch",
-    "mkdir",
-    "chmod",
-    "chown",
-    "chgrp",
-    "truncate",
-    "dd",
-    "sed",
-    "perl",
-    "patch",
-    "curl",
-    "wget",
-    "sponge",
-    "ed",
-    "ex",
-    "tar",
-    "bsdtar",
-    "unzip",
-    // PowerShell's.
+/// PowerShell's file commands. Their options are not listed: every word they are given is
+/// taken as a file they write.
+const POWERSHELL: [&str; 8] = [
     "set-content",
     "add-content",
     "out-file",
@@ -412,11 +393,565 @@ const WRITERS: [&str; 34] = [
     "copy-item",
     "move-item",
     "rename-item",
-    "xcopy",
     "robocopy",
 ];
 
-/// curl's and wget's options that name a file they write, and the letter each goes by.
+/// A file a shell command writes, as its words say.
+pub(super) struct Written<'a> {
+    pub path: &'a str,
+    /// The shell fills in part of it, so where it lies is not known.
+    pub open: bool,
+}
+
+impl<'a> Written<'a> {
+    fn of(word: &'a Word) -> Self {
+        Written {
+            path: word.text.as_str(),
+            open: word.unknown,
+        }
+    }
+}
+
+/// What one shell command writes.
+#[derive(Default)]
+pub(super) struct Writes<'a> {
+    pub files: Vec<Written<'a>>,
+    /// One of its options is not one the reader knows for that program, or the program writes
+    /// files its words do not name (`patch`): what it writes cannot be told.
+    pub unsure: bool,
+}
+
+/// Which of a program's plain words it writes.
+#[derive(Clone, Copy, PartialEq)]
+enum Operands {
+    All,
+    Last,
+    Second,
+    None,
+}
+
+/// A file program's own options: the letters that stand alone, the letters that take a value,
+/// which of those values is a file or a folder it writes, the same for its long options, and
+/// which of its plain words it writes.
+struct Spec {
+    flags: &'static str,
+    valued: &'static str,
+    written: &'static str,
+    long_flags: &'static [&'static str],
+    long_valued: &'static [&'static str],
+    long_written: &'static [&'static str],
+    operands: Operands,
+}
+
+fn spec(name: &str) -> Option<Spec> {
+    let spec = |flags,
+                valued,
+                written,
+                long_flags: &'static [&'static str],
+                long_valued: &'static [&'static str],
+                long_written: &'static [&'static str],
+                operands| {
+        Some(Spec {
+            flags,
+            valued,
+            written,
+            long_flags,
+            long_valued,
+            long_written,
+            operands,
+        })
+    };
+    match name {
+        "tee" => spec(
+            "ai",
+            "",
+            "",
+            &["--append", "--ignore-interrupts"],
+            &[],
+            &[],
+            Operands::All,
+        ),
+        "sponge" => spec("a", "", "", &[], &[], &[], Operands::All),
+        "cp" => spec(
+            "abdfHiLlnPpRrsTuvx",
+            "tS",
+            "t",
+            &[
+                "--archive",
+                "--force",
+                "--interactive",
+                "--link",
+                "--dereference",
+                "--no-clobber",
+                "--no-dereference",
+                "--recursive",
+                "--symbolic-link",
+                "--update",
+                "--verbose",
+                "--no-target-directory",
+                "--parents",
+                "--one-file-system",
+                "--preserve",
+                "--reflink",
+                "--backup",
+            ],
+            &[
+                "--target-directory",
+                "--suffix",
+                "--preserve",
+                "--no-preserve",
+                "--reflink",
+                "--backup",
+                "--sparse",
+                "--update",
+            ],
+            &["--target-directory"],
+            Operands::Last,
+        ),
+        "mv" => spec(
+            "bfinuvT",
+            "tS",
+            "t",
+            &[
+                "--force",
+                "--interactive",
+                "--no-clobber",
+                "--update",
+                "--verbose",
+                "--no-target-directory",
+                "--backup",
+            ],
+            &["--target-directory", "--suffix", "--backup", "--update"],
+            &["--target-directory"],
+            Operands::All,
+        ),
+        "install" => spec(
+            "bCcDdpsv",
+            "mogSt",
+            "t",
+            &[
+                "--directory",
+                "--verbose",
+                "--preserve-timestamps",
+                "--strip",
+                "--compare",
+            ],
+            &[
+                "--mode",
+                "--owner",
+                "--group",
+                "--suffix",
+                "--target-directory",
+            ],
+            &["--target-directory"],
+            Operands::All,
+        ),
+        "ln" => spec(
+            "bdFfiLnPrsTv",
+            "tS",
+            "t",
+            &[
+                "--symbolic",
+                "--force",
+                "--no-dereference",
+                "--verbose",
+                "--relative",
+                "--logical",
+                "--physical",
+                "--interactive",
+                "--no-target-directory",
+                "--backup",
+            ],
+            &["--target-directory", "--suffix", "--backup"],
+            &["--target-directory"],
+            Operands::All,
+        ),
+        "touch" => spec(
+            "acfhm",
+            "dtr",
+            "",
+            &["--no-create", "--no-dereference"],
+            &["--date", "--reference", "--time"],
+            &[],
+            Operands::All,
+        ),
+        "mkdir" => spec(
+            "pv",
+            "m",
+            "",
+            &["--parents", "--verbose"],
+            &["--mode"],
+            &[],
+            Operands::All,
+        ),
+        // A mode may start with `-` (`chmod -x file`).
+        "chmod" => spec(
+            "RvcfhHLPrwxXstugo",
+            "",
+            "",
+            &[
+                "--recursive",
+                "--verbose",
+                "--changes",
+                "--silent",
+                "--quiet",
+                "--preserve-root",
+            ],
+            &["--reference"],
+            &[],
+            Operands::All,
+        ),
+        "chown" | "chgrp" => spec(
+            "RvcfhHLP",
+            "",
+            "",
+            &[
+                "--recursive",
+                "--verbose",
+                "--changes",
+                "--silent",
+                "--quiet",
+                "--no-dereference",
+                "--dereference",
+                "--preserve-root",
+            ],
+            &["--reference", "--from"],
+            &[],
+            Operands::All,
+        ),
+        "truncate" => spec(
+            "co",
+            "sr",
+            "",
+            &["--no-create", "--io-blocks"],
+            &["--size", "--reference"],
+            &[],
+            Operands::All,
+        ),
+        "sort" => spec(
+            "bdfgiMhnRrVcCmsuz",
+            "okStT",
+            "o",
+            &[
+                "--ignore-leading-blanks",
+                "--dictionary-order",
+                "--ignore-case",
+                "--general-numeric-sort",
+                "--ignore-nonprinting",
+                "--month-sort",
+                "--human-numeric-sort",
+                "--numeric-sort",
+                "--random-sort",
+                "--reverse",
+                "--version-sort",
+                "--check",
+                "--merge",
+                "--stable",
+                "--unique",
+                "--zero-terminated",
+            ],
+            &[
+                "--output",
+                "--key",
+                "--field-separator",
+                "--buffer-size",
+                "--parallel",
+                "--sort",
+            ],
+            &["--output"],
+            Operands::None,
+        ),
+        "uniq" => spec(
+            "cdDiuz",
+            "fsw",
+            "",
+            &[
+                "--count",
+                "--repeated",
+                "--unique",
+                "--ignore-case",
+                "--zero-terminated",
+            ],
+            &["--skip-fields", "--skip-chars", "--check-chars"],
+            &[],
+            Operands::Second,
+        ),
+        "rsync" => spec(
+            "avzrhnPqutpoglLHcxEAXWS",
+            "",
+            "",
+            &[
+                "--archive",
+                "--verbose",
+                "--compress",
+                "--recursive",
+                "--human-readable",
+                "--dry-run",
+                "--progress",
+                "--quiet",
+                "--update",
+                "--checksum",
+                "--delete",
+                "--delete-after",
+                "--delete-excluded",
+                "--stats",
+                "--mkpath",
+                "--links",
+                "--times",
+                "--perms",
+            ],
+            &[
+                "--exclude",
+                "--include",
+                "--chmod",
+                "--info",
+                "--out-format",
+            ],
+            &[],
+            Operands::Last,
+        ),
+        "scp" => spec("rpqvC346BO", "PiFlcJ", "", &[], &[], &[], Operands::Last),
+        "unzip" => spec("onqjlLtuvfaCX", "dxP", "d", &[], &[], &[], Operands::None),
+        _ => None,
+    }
+}
+
+/// The files one shell command writes, as far as its words say: what its redirects name, and
+/// what its program writes when it is one whose options are listed here ([`spec`]): the last
+/// word of a copy and the folder after its `-t`, every word of `tee` or `mv`, `sort -o`, `dd`'s
+/// `of=`, the files `sed -i` or `perl -pi` edit, where `curl -o` saves, where an archive is
+/// unpacked. Options are read alone or among other letters, with their value attached or as the
+/// next word (`-ft.git/hooks`, `--target-directory=dir`); one that is not listed leaves what
+/// the command writes untold. Streams such as `/dev/null` are no files. Each file is as
+/// written: the command's folder ([`Command::cwd`]) says where a relative one lies.
+pub(super) fn written_by(command: &Command) -> Writes<'_> {
+    let words = &command.words;
+    let mut writes = Writes {
+        files: command.writes.iter().map(Written::of).collect(),
+        unsure: false,
+    };
+    let Some(word) = words.get(command.program) else {
+        return writes;
+    };
+    let name = program(&word.text).to_ascii_lowercase();
+    let after = &words[command.program + 1..];
+    let plain = |word: &&Word| !(word.text.starts_with('-') && word.text.len() > 1);
+    if let Some(spec) = spec(&name) {
+        let mut operands: Vec<&Word> = Vec::new();
+        let mut at = 0;
+        let mut only_operands = false;
+        while let Some(word) = after.get(at) {
+            let text = word.text.as_str();
+            at += 1;
+            if only_operands || !(text.starts_with('-') && text.len() > 1) {
+                operands.push(word);
+                continue;
+            }
+            if text == "--" {
+                only_operands = true;
+                continue;
+            }
+            // An option the shell fills in is not one the reader can name.
+            writes.unsure |= word.starts_open || word.splits;
+            let next = after.get(at);
+            let options = word_options(
+                text,
+                next.map(|next| next.text.as_str()),
+                spec.flags,
+                spec.valued,
+                "",
+                spec.long_flags,
+                spec.long_valued,
+            );
+            for option in options {
+                match option {
+                    Read::Flag => {}
+                    Read::Unknown => writes.unsure = true,
+                    Read::Valued(option, value, is_next) => {
+                        at += usize::from(is_next);
+                        let written = spec.long_written.contains(&option)
+                            || (option.len() == 1 && spec.written.contains(option));
+                        if written {
+                            let open = if is_next {
+                                next.is_some_and(|next| next.unknown)
+                            } else {
+                                word.unknown
+                            };
+                            writes.files.push(Written { path: value, open });
+                        }
+                    }
+                }
+            }
+        }
+        match spec.operands {
+            Operands::All => writes
+                .files
+                .extend(operands.iter().map(|word| Written::of(word))),
+            Operands::Last => writes
+                .files
+                .extend(operands.last().map(|word| Written::of(word))),
+            Operands::Second => writes
+                .files
+                .extend(operands.get(1).map(|word| Written::of(word))),
+            Operands::None => {}
+        }
+        // An archive is unpacked into the folder after `-d`, or the one `unzip` runs in.
+        if name == "unzip" && !after.iter().any(|word| word.text.starts_with("-d")) {
+            writes.files.push(Written {
+                path: ".",
+                open: false,
+            });
+        }
+    } else {
+        match name.as_str() {
+            "dd" => {
+                writes.unsure |= after.iter().any(|word| !plain(&word));
+                writes.files.extend(after.iter().filter_map(|word| {
+                    word.text.strip_prefix("of=").map(|path| Written {
+                        path,
+                        open: word.unknown,
+                    })
+                }));
+            }
+            "tar" | "bsdtar" => unpacked(after, &mut writes),
+            "sed" | "perl" => edited_in_place(&name, after, &mut writes),
+            "curl" | "wget" => downloaded(&name, after, &mut writes),
+            // What these write is in the text they are fed, not in their words.
+            "patch" | "ed" | "ex" => writes.unsure = true,
+            name if POWERSHELL.contains(&name) => {
+                writes.files.extend(after.iter().map(Written::of));
+            }
+            _ => {}
+        }
+    }
+    writes.files.retain(|file| {
+        !file.path.is_empty() && !file.path.to_ascii_lowercase().starts_with("/dev/")
+    });
+    writes
+}
+
+/// `tar`: what it writes depends on what it is told to do. Unpacking writes into the folder
+/// after `-C` or the one it runs in; packing writes the archive after `-f`; listing writes
+/// nothing. The first word may hold its letters without a `-` (`tar xzf a.tgz`).
+fn unpacked<'a>(after: &'a [Word], writes: &mut Writes<'a>) {
+    const FLAGS: &str = "cxtruzjJvpkmhaS";
+    const VALUED: &str = "fCTXbH";
+    let mut mode = ' ';
+    let mut archive: Option<&Word> = None;
+    let mut folders: Vec<Written<'a>> = Vec::new();
+    let mut at = 0;
+    while let Some(word) = after.get(at) {
+        let text = word.text.as_str();
+        at += 1;
+        let bare = at == 1
+            && !text.starts_with('-')
+            && text.chars().all(|c| FLAGS.contains(c) || c == 'f');
+        if !(bare || (text.starts_with('-') && text.len() > 1)) {
+            continue;
+        }
+        writes.unsure |= word.starts_open || word.splits;
+        if let Some(long) = text.strip_prefix("--") {
+            let (option, attached) = match long.split_once('=') {
+                Some((option, value)) => (option, Some(value)),
+                None => (long, None),
+            };
+            // The value of an option that takes one: after its `=`, or the next word.
+            let takes = matches!(
+                option,
+                "file" | "directory" | "exclude" | "strip-components"
+            );
+            let value = match attached {
+                Some(value) => Some(Written {
+                    path: value,
+                    open: word.unknown,
+                }),
+                None if takes => {
+                    at += 1;
+                    after.get(at - 1).map(Written::of)
+                }
+                None => None,
+            };
+            writes.unsure |= takes && value.is_none();
+            match option {
+                "extract" | "get" => mode = 'x',
+                "create" => mode = 'c',
+                "append" | "update" => mode = 'r',
+                "list" => mode = 't',
+                "gzip"
+                | "bzip2"
+                | "xz"
+                | "zstd"
+                | "verbose"
+                | "keep-old-files"
+                | "no-same-owner"
+                | "no-same-permissions"
+                | "auto-compress" => {}
+                // With the archive attached, the word holds more than its path.
+                "file" => {
+                    archive = if attached.is_some() {
+                        Some(word)
+                    } else {
+                        after.get(at - 1)
+                    }
+                }
+                "directory" => folders.extend(value),
+                "exclude" | "strip-components" => {}
+                _ => writes.unsure = true,
+            }
+            continue;
+        }
+        let letters = if bare { text } else { &text[1..] };
+        for (index, letter) in letters.char_indices() {
+            if "cxtru".contains(letter) {
+                mode = if letter == 'u' { 'r' } else { letter };
+            } else if VALUED.contains(letter) {
+                let rest = &letters[index + letter.len_utf8()..];
+                let value = if rest.is_empty() {
+                    at += 1;
+                    after.get(at - 1).map(Written::of)
+                } else {
+                    Some(Written {
+                        path: rest,
+                        open: word.unknown,
+                    })
+                };
+                writes.unsure |= value.is_none();
+                match letter {
+                    'f' => {
+                        archive = if rest.is_empty() {
+                            after.get(at - 1)
+                        } else {
+                            Some(word)
+                        }
+                    }
+                    'C' => folders.extend(value),
+                    _ => {}
+                }
+                break;
+            } else if !FLAGS.contains(letter) {
+                writes.unsure = true;
+                break;
+            }
+        }
+    }
+    match mode {
+        'x' if folders.is_empty() => writes.files.push(Written {
+            path: ".",
+            open: false,
+        }),
+        'x' => writes.files.extend(folders),
+        // The archive it makes or adds to. Named with its option attached, the word holds
+        // more than the path: where it lies is then not told apart.
+        'c' | 'r' => match archive {
+            Some(word) if !word.text.starts_with('-') => writes.files.push(Written::of(word)),
+            _ => writes.unsure = true,
+        },
+        't' => {}
+        _ => writes.unsure = true,
+    }
+}
+
+/// curl's and wget's options that name a file they write.
 const DOWNLOAD_FILES: [&str; 12] = [
     "--output",
     "--output-dir",
@@ -432,184 +967,50 @@ const DOWNLOAD_FILES: [&str; 12] = [
     "--libcurl",
 ];
 
-/// A file a shell command writes, as its words say.
-pub(super) struct Written<'a> {
-    pub path: &'a str,
-    /// The shell fills in part of it, so where it lies is not known.
-    pub open: bool,
-    /// It may be a file the command writes, or no path at all (what follows an option's letter,
-    /// a word of a program that takes other words too): only a protected place counts.
-    pub maybe: bool,
-}
-
-impl<'a> Written<'a> {
-    /// A word that names a file the command surely writes.
-    fn sure(word: &'a Word) -> Self {
-        Written {
-            path: word.text.as_str(),
-            open: word.unknown,
-            maybe: false,
-        }
-    }
-}
-
-/// The files one shell command writes, as far as its words say: what its redirects name, and
-/// what a file command is given (the last word of a copy and the folder after its `-t`, every
-/// word of `tee` or `mv`, `dd`'s `of=`, every file `sed -i` or `perl -pi` edits, where `curl -o`
-/// saves, where an archive is unpacked). Streams such as `/dev/null` are no files. Each is as
-/// written: the command's folder ([`Command::cwd`]) says where a relative one lies. What stands
-/// after a letter of an option (`-ft.git/hooks`) or after a long option's `=` is given as a file
-/// it may write, whatever the option is, so no spelling of an option hides a protected place.
-pub(super) fn written_by(command: &Command) -> Vec<Written<'_>> {
-    let words = &command.words;
-    let mut files: Vec<Written<'_>> = command
-        .writes
-        .iter()
-        .map(|word| Written {
-            path: word.text.as_str(),
-            open: word.unknown,
-            maybe: false,
-        })
-        .collect();
-    for (index, word) in words.iter().enumerate() {
-        let name = program(&word.text).to_ascii_lowercase();
-        if !WRITERS.contains(&name.as_str()) {
-            continue;
-        }
-        let after = &words[index + 1..];
-        let option = |word: &&Word| word.text.starts_with('-') && word.text.len() > 1;
-        let given = || after.iter().filter(|word| !option(word));
-        // Whatever an option is, what follows one of its letters or its `=` may be a path.
-        for word in after.iter().filter(option) {
-            let text = word.text.as_str();
-            match text.split_once('=') {
-                Some((_, value)) if text.starts_with("--") => files.push(Written {
+/// Where `curl` and `wget` save. Their other options are read where the call itself is judged
+/// (autopilot_hard_limits/github.rs), which makes the command wait at one it does not know.
+fn downloaded<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
+    let letters: &[char] = if name == "curl" {
+        &['o', 'D', 'c']
+    } else {
+        &['O', 'P', 'o', 'a']
+    };
+    // wget saves where it runs unless told where; curl with `-O` does.
+    let mut here = name == "wget";
+    for (at, word) in after.iter().enumerate() {
+        let text = word.text.as_str();
+        let value = after.get(at + 1);
+        if let Some((option, value)) = text.split_once('=') {
+            if DOWNLOAD_FILES.contains(&option) {
+                writes.files.push(Written {
                     path: value,
-                    open: false,
-                    maybe: true,
-                }),
-                _ if text.starts_with("--") => {}
-                _ => files.extend(text.char_indices().skip(2).map(|(at, _)| Written {
-                    path: &text[at..],
-                    open: false,
-                    maybe: true,
-                })),
-            }
-        }
-        match name.as_str() {
-            "dd" => files.extend(given().filter_map(|word| {
-                word.text.strip_prefix("of=").map(|path| Written {
-                    path,
                     open: word.unknown,
-                    maybe: false,
-                })
-            })),
-            "sed" | "perl" => files.extend(edited_in_place(&name, after)),
-            "curl" | "wget" => {
-                let letters: &[char] = if name == "curl" {
-                    &['o', 'D', 'c']
-                } else {
-                    &['O', 'P', 'o', 'a']
-                };
-                // wget saves where it runs unless told where; curl with `-O` does.
-                let mut here = name == "wget";
-                for (at, word) in after.iter().enumerate() {
-                    let text = word.text.as_str();
-                    let value = after.get(at + 1);
-                    if let Some((option, value)) = text.split_once('=') {
-                        if DOWNLOAD_FILES.contains(&option) {
-                            files.push(Written {
-                                path: value,
-                                open: word.unknown,
-                                maybe: false,
-                            });
-                        }
-                    } else if DOWNLOAD_FILES.contains(&text) {
-                        files.extend(value.map(Written::sure));
-                    } else if let Some(cluster) =
-                        text.strip_prefix('-').filter(|rest| !rest.starts_with('-'))
-                    {
-                        // `-o file`, `-sSLo file`, `-ofile`.
-                        match cluster.char_indices().find(|(_, c)| letters.contains(c)) {
-                            Some((found, c)) if found + c.len_utf8() == cluster.len() => {
-                                files.extend(value.map(Written::sure));
-                            }
-                            Some((found, c)) => files.push(Written {
-                                path: &cluster[found + c.len_utf8()..],
-                                open: word.unknown,
-                                maybe: false,
-                            }),
-                            None => {}
-                        }
-                        here |= name == "curl" && (cluster.contains('O') || cluster.contains('J'));
-                    }
-                    here |= text == "--remote-name" || text == "--remote-name-all";
-                }
-                if here {
-                    files.push(Written {
-                        path: ".",
-                        open: false,
-                        maybe: false,
-                    });
-                }
+                });
             }
-            "tar" | "bsdtar" | "unzip" => {
-                // What an archive holds is written where it is unpacked: the folder after
-                // `-C` or `-d`, or the one it runs in. Any other word may be that folder too
-                // (`--dir .git`).
-                let unpacks = name == "unzip"
-                    || after.first().is_some_and(|first| {
-                        !first.text.starts_with("--") && first.text.contains('x')
-                    })
-                    || after.iter().any(|word| {
-                        word.text.starts_with("--ex")
-                            || word.text.starts_with("--g")
-                            || (word.text.starts_with('-')
-                                && !word.text.starts_with("--")
-                                && word.text.contains('x'))
-                    });
-                let mut folders = 0;
-                for (at, word) in after.iter().enumerate() {
-                    let text = word.text.as_str();
-                    let named = matches!(text, "-C" | "--directory" | "-d");
-                    folders += usize::from(named || text.starts_with("--directory="));
-                    if named && unpacks {
-                        files.extend(after.get(at + 1).map(Written::sure));
-                    }
+        } else if DOWNLOAD_FILES.contains(&text) {
+            writes.files.extend(value.map(Written::of));
+        } else if let Some(cluster) = text.strip_prefix('-').filter(|rest| !rest.starts_with('-')) {
+            // `-o file`, `-sSLo file`, `-ofile`.
+            match cluster.char_indices().find(|(_, c)| letters.contains(c)) {
+                Some((found, c)) if found + c.len_utf8() == cluster.len() => {
+                    writes.files.extend(value.map(Written::of));
                 }
-                if unpacks {
-                    files.extend(given().map(|word| Written {
-                        path: word.text.as_str(),
-                        open: false,
-                        maybe: true,
-                    }));
-                }
-                if unpacks && folders == 0 {
-                    files.push(Written {
-                        path: ".",
-                        open: false,
-                        maybe: false,
-                    });
-                }
+                Some((found, c)) => writes.files.push(Written {
+                    path: &cluster[found + c.len_utf8()..],
+                    open: word.unknown,
+                }),
+                None => {}
             }
-            "cp" | "install" | "rsync" | "scp" => {
-                files.extend(given().last().map(Written::sure));
-                // `cp -t folder file`: the folder comes first.
-                for (at, word) in after.iter().enumerate() {
-                    let text = word.text.as_str();
-                    if text == "-t" || text == "--target-directory" {
-                        files.extend(after.get(at + 1).map(Written::sure));
-                    }
-                }
-            }
-            // A move changes both places; a link is made at one and leads to the other.
-            _ => files.extend(given().map(Written::sure)),
+            here |= name == "curl" && (cluster.contains('O') || cluster.contains('J'));
         }
+        here |= text == "--remote-name" || text == "--remote-name-all";
     }
-    files.retain(|file| {
-        !file.path.is_empty() && !file.path.to_ascii_lowercase().starts_with("/dev/")
-    });
-    files
+    if here {
+        writes.files.push(Written {
+            path: ".",
+            open: false,
+        });
+    }
 }
 
 /// Whether one of the command's words is a program that makes a link (`ln`, or a copy told to
@@ -632,35 +1033,45 @@ pub(super) fn makes_link(command: &Command) -> bool {
     })
 }
 
-/// The files `sed` or `perl` edits in place. With `-i` (alone or among other letters, `-pi`,
-/// `-i.bak`, `--in-place`), a word that is surely a file is given as one; a word that may be
-/// the script or `-i`'s ending instead, and every word when an option is not one the reader
-/// knows, is given as a file it may edit.
-fn edited_in_place<'a>(name: &str, after: &'a [Word]) -> Vec<Written<'a>> {
+/// The files `sed` or `perl` edits in place: with `-i` (alone or among other letters, `-pi`,
+/// `-i.bak`, `--in-place`), its plain words but for the script. An option that is not one of
+/// its own, a script kept in a file, and `-i` followed by a word that may be the ending of the
+/// copy it keeps or the script (BSD `sed -i p …`) leave what it edits untold. Whether the
+/// script itself only edits is judged with the command's other words
+/// (autopilot_hard_limits/words.rs).
+fn edited_in_place<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
     let (flags, valued) = if name == "sed" {
-        ("nErsuz", "ef")
+        ("nErsuz", "e")
     } else {
-        ("pnlawsc0123456789", "eEIMFx")
+        ("pnlawsc0123456789", "eEIMF")
     };
     let mut in_place = false;
-    let mut known = true;
     let mut script_given = false;
     let mut plain: Vec<(&Word, bool)> = Vec::new();
     let mut at = 0;
     while let Some(word) = after.get(at) {
         let text = word.text.as_str();
         at += 1;
-        if text.starts_with("--") {
-            in_place |=
-                text.len() > 3 && "--in-place".starts_with(text.split('=').next().unwrap_or(text));
-            script_given |= text.starts_with("--e") || text.starts_with("--f");
-            known &= text.contains('=') || text.starts_with("--in") || text.len() == 2;
+        writes.unsure |= text.starts_with('-') && (word.starts_open || word.splits);
+        if let Some(long) = text.strip_prefix("--") {
+            let option = long.split('=').next().unwrap_or(long);
+            match option {
+                "in-place" => in_place = true,
+                "expression" => {
+                    script_given = true;
+                    at += usize::from(!long.contains('='));
+                }
+                "quiet" | "silent" | "regexp-extended" | "posix" | "null-data" | "separate"
+                | "unbuffered" => {}
+                _ => writes.unsure = true,
+            }
             continue;
         }
         let Some(letters) = text.strip_prefix('-').filter(|letters| !letters.is_empty()) else {
-            // The word right after `-i` may be its ending (BSD `sed -i '' …`).
+            // The word right after `-i` may be the ending of the copy it keeps.
             let after_in_place = at >= 2
                 && after[at - 2].text.starts_with('-')
+                && !after[at - 2].text.starts_with("--")
                 && after[at - 2].text.ends_with(['i', 'I']);
             plain.push((word, after_in_place));
             continue;
@@ -671,39 +1082,41 @@ fn edited_in_place<'a>(name: &str, after: &'a [Word]) -> Vec<Written<'a>> {
                 in_place = true;
                 break;
             } else if valued.contains(letter) {
-                script_given |= matches!(letter, 'e' | 'E' | 'f');
+                script_given |= matches!(letter, 'e' | 'E');
                 // Its value: the rest of the word, or the next word.
                 if index + letter.len_utf8() == letters.len() {
                     at += 1;
                 }
                 break;
             } else if !flags.contains(letter) {
-                known = false;
+                writes.unsure = true;
                 break;
             }
         }
     }
-    if !in_place && known {
-        return Vec::new();
+    if !in_place {
+        return;
     }
-    let mut files = Vec::new();
-    // Without `-e`, the first word is the script, or `-i`'s ending with the script after it
-    // (BSD `sed -i '' 's/a/b/' file`): never a file. The word after it may be either.
-    let skip = usize::from(!script_given);
-    let ending_first = !script_given
-        && plain
-            .first()
-            .is_some_and(|(_, after_in_place)| *after_in_place);
-    for (index, (word, after_in_place)) in plain.iter().enumerate().skip(skip) {
-        if word.text.is_empty() {
-            continue;
+    // Without `-e`, the first word is the script. Right after `-i`, a word that looks like an
+    // ending and not like a script may be either: BSD takes it for the ending and the next
+    // word for the script.
+    let ending = |word: &Word| {
+        word.text.chars().count() <= 8
+            && word
+                .text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '~' | '_' | '-'))
+    };
+    let skip = match plain.first() {
+        // An empty word after `-i` is an ending for sure (BSD `sed -i '' …`).
+        Some((word, true)) if word.text.is_empty() => 1 + usize::from(!script_given),
+        Some((word, true)) if ending(word) => {
+            writes.unsure = true;
+            1
         }
-        let unsure = !known || *after_in_place || (ending_first && index == 1);
-        files.push(Written {
-            path: word.text.as_str(),
-            open: word.unknown && !unsure,
-            maybe: unsure,
-        });
-    }
-    files
+        _ => usize::from(!script_given),
+    };
+    writes
+        .files
+        .extend(plain.iter().skip(skip).map(|(word, _)| Written::of(word)));
 }

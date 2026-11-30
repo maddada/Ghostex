@@ -5751,7 +5751,10 @@ log notes it for you. A command counts however it is written (extra spaces,
 quotes, inside a chain or `$(…)`, through a variable the same command sets), for
 every limit it crosses. A command waits for you when Autopilot can't tell for
 sure what it does: an open quote, a variable where a program, a git or gh
-command or a file to write should be, a `source` before such a variable, or a
+command or a file to write should be, a `source` before such a variable, a
+shell function or an `eval`, text handed to a shell from a file or from another
+program, an `awk`, `sed` or `perl` script that does more than print or
+substitute, an option it does not know on a command that writes files, or a
 call to GitHub's API that is not plainly a read. A call to
 GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
 commenting is a public post, moving a branch is a push. **Change files outside

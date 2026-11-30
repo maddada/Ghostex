@@ -15,8 +15,7 @@ use crate::autopilot::HardLimits;
 use crate::server::autopilot_command_phrases::asks;
 use crate::server::autopilot_limit_words::{read, Command, Cwd, Word};
 use crate::server::autopilot_write_reach::{
-    changes_files, deletes_files, makes_link, named_paths, names_protected, reach, written_by,
-    Reach,
+    changes_files, deletes_files, makes_link, named_paths, reach, written_by, Reach,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,6 +230,7 @@ pub(in crate::server) fn asked(
             None => no_path = true,
         }
     }
+    let nothing_read = reading.commands.is_empty() && text.chars().any(|c| !c.is_whitespace());
     let asked_by_words = asks(&reading.commands);
     let mut writes_outside = false;
     // Whether the command line makes a link, and how many files it writes besides.
@@ -239,18 +239,11 @@ pub(in crate::server) fn asked(
     for command in reading.commands.iter().filter(|command| !command.quoted) {
         let linker = makes_link(command);
         links |= linker;
-        for file in written_by(command) {
-            if file.maybe {
-                // What may be a path counts only where it names a protected place.
-                let places = command
-                    .cwd
-                    .place(file.path)
-                    .unwrap_or_else(|| vec![file.path.to_string()]);
-                if places.iter().any(|place| names_protected(place)) {
-                    found.limits.add(Limit::WriteProtected);
-                }
-                continue;
-            }
+        let writes = written_by(command);
+        // An option of a file program that is not one the reader knows: what it writes cannot
+        // be told.
+        found.unread |= writes.unsure;
+        for file in writes.files {
             written += usize::from(!linker);
             // A path the shell fills in, or a relative one after a `cd` to a folder the text
             // does not name, may lie anywhere.
@@ -285,6 +278,7 @@ pub(in crate::server) fn asked(
     // A Windows path, whose backslashes the reader above took for escapes.
     for command in &loose[1] {
         let windows = written_by(command)
+            .files
             .into_iter()
             .filter(|file| file.path.contains('\\'));
         for file in windows {
@@ -363,7 +357,8 @@ pub(in crate::server) fn asked(
     Asked {
         never,
         limits: found.limits,
-        unread: shell && (!reading.whole || found.unread),
+        // Text that holds something and gave no command to judge was not read.
+        unread: shell && (!reading.whole || found.unread || nothing_read),
         no_path: no_path && !claude_flagged_place,
         writes_outside: writes_outside && !claude_flagged_place,
     }

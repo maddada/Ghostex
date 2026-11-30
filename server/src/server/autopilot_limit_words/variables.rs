@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::folders::Cwd;
+use super::names::reserved;
 use super::reader::{assignment, Reader, Word};
 
 /// The longest value put in for a variable. A longer one is left unknown.
@@ -208,7 +209,7 @@ impl<'a> Reader<'a> {
             let Some(place) = assigned.place.clone() else {
                 continue;
             };
-            if poisoned.contains(name) {
+            if poisoned.contains(name) || reserved(name) {
                 continue;
             }
             match &assigned.value {
@@ -326,7 +327,7 @@ impl<'a> Reader<'a> {
         if name == "HOME" {
             return self.home_holds().then(|| ("$HOME".to_string(), length));
         }
-        if self.shared.poisoned.borrow().contains(&name) {
+        if self.shared.poisoned.borrow().contains(&name) || reserved(&name) {
             return None;
         }
         // A loop variable, in the reading that picks this word for it.
@@ -450,6 +451,8 @@ impl<'a> Reader<'a> {
         match name {
             // Text the reader cannot see: a file, or a variable's value.
             "source" | "." => self.all_unknown(),
+            // A function runs its commands whenever it is called: not followed.
+            "function" => self.whole = false,
             "eval" if given.iter().any(|word| word.expands) => self.all_unknown(),
             "export" | "declare" | "typeset" | "local" | "readonly" | "unset" => {
                 // `declare -n` makes a name stand for another.

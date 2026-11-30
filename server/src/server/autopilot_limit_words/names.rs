@@ -69,3 +69,85 @@ pub(in crate::server) fn program(word: &str) -> &str {
         _ => name,
     }
 }
+
+/// Programs that run a program written in their own language.
+const INTERPRETERS: [&str; 12] = [
+    "python",
+    "python3",
+    "node",
+    "ruby",
+    "perl",
+    "php",
+    "bun",
+    "deno",
+    "lua",
+    "rscript",
+    "tsx",
+    "osascript",
+];
+
+/// Whether a command whose program stands at `words[0]` is a shell or an interpreter that takes
+/// the program to run from what it is given to read: no `-c` or `-e` with the code, no file
+/// named to run (`bash`, `sh -s`, `python3 -`).
+pub(super) fn runs_what_it_reads(words: &[super::reader::Word]) -> bool {
+    let Some(first) = words.first() else {
+        return false;
+    };
+    let name = program(&first.text).to_ascii_lowercase();
+    let shell = SHELLS.contains(&name.as_str());
+    if !shell && !INTERPRETERS.contains(&name.as_str()) {
+        return false;
+    }
+    let after = &words[1..];
+    let coded = after.iter().any(|word| {
+        let text = word.text.to_ascii_lowercase();
+        is_command_flag(&text) || matches!(text.as_str(), "-e" | "-p" | "--eval" | "--print" | "-m")
+    });
+    let from_input = shell && after.iter().any(|word| word.text == "-s");
+    let named = after
+        .iter()
+        .any(|word| !word.text.starts_with('-') || word.text.len() == 1 && !shell);
+    let dash = after.iter().any(|word| word.text == "-");
+    !coded && (from_input || dash || !named)
+}
+
+/// Names the shell sets by itself, or that change how it reads: never taken as known, whatever
+/// the text sets them to (`REPLY` after a `read`, `MAPFILE`, `OPTARG`, `IFS`, `PATH`).
+pub(super) fn reserved(name: &str) -> bool {
+    const NAMES: [&str; 30] = [
+        "REPLY",
+        "MAPFILE",
+        "OPTARG",
+        "OPTIND",
+        "OPTERR",
+        "PWD",
+        "OLDPWD",
+        "RANDOM",
+        "SRANDOM",
+        "SECONDS",
+        "EPOCHSECONDS",
+        "EPOCHREALTIME",
+        "LINENO",
+        "PIPESTATUS",
+        "FUNCNAME",
+        "COPROC",
+        "IFS",
+        "_",
+        "PPID",
+        "UID",
+        "EUID",
+        "HOSTNAME",
+        "SHLVL",
+        "COLUMNS",
+        "LINES",
+        "DIRSTACK",
+        "GROUPS",
+        "PATH",
+        "CDPATH",
+        "ENV",
+    ];
+    NAMES.contains(&name)
+        || name.starts_with("BASH")
+        || name.starts_with("COMP_")
+        || name.starts_with("READLINE_")
+}

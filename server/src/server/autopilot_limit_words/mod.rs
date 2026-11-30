@@ -4,6 +4,7 @@
 mod braces;
 mod folders;
 mod names;
+mod quotes;
 mod reader;
 mod variables;
 mod wrappers;

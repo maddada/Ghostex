@@ -253,7 +253,10 @@ pub(in crate::server) fn head(words: &[Word]) -> Head {
                             head.chdir = Some((value.to_string(), value_expands));
                         }
                         if wrapper == "env" && matches!(option, "S" | "--split-string") {
+                            // What it splits into a command joins the words after it: not
+                            // followed.
                             head.split.push(value.to_string());
+                            head.sure = false;
                         }
                         at += usize::from(is_next);
                     }
@@ -267,12 +270,9 @@ pub(in crate::server) fn head(words: &[Word]) -> Head {
         } else if BEFORE.contains(&text) {
             wrapper.clear();
         } else if assignment(text).is_some() && matches!(wrapper.as_str(), "" | "env" | "sudo") {
-        } else if takes_time
-            && text.starts_with(|c: char| c.is_ascii_digit())
-            && text
-                .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, '.' | 's' | 'm' | 'h' | 'd'))
-        {
+        } else if takes_time {
+            // How long: one word, whatever it looks like (`30`, `.5s`, `inf`).
+            head.sure &= !word.expands;
             takes_time = false;
         } else {
             break;

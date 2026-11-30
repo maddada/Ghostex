@@ -1,8 +1,8 @@
 //! git's commands, options and settings, as far as the hard limits need them (words.rs).
 
-use super::asked::{Found, Limit};
+use super::asked::{outside, Found, Limit};
 use super::words::{fixed_option, placed, stays_a_value};
-use crate::server::autopilot_limit_words::{Command, Word};
+use crate::server::autopilot_limit_words::{Command, Cwd, Word};
 use crate::server::autopilot_write_reach::Reach;
 
 /// git's own commands. Any other word after `git` is an alias from its settings or a program
@@ -270,10 +270,13 @@ pub(super) fn git(
     command: &Command,
     index: usize,
     any: bool,
+    project: Option<&str>,
     project_path: Option<&str>,
     found: &mut Found,
 ) {
     let words = &command.words;
+    // The folder git works in: the command's, or the one after `-C`.
+    let mut cwd = command.cwd.clone();
     // Only a command that runs, with git written out, is left for the user when it can't be told.
     let leave = !any && !command.quoted;
     let mut open = found.git_env;
@@ -290,7 +293,15 @@ pub(super) fn git(
                 at += 1;
                 match (word.raw.as_str(), value) {
                     (_, None) => open = true,
-                    ("-C", Some(folder)) => open |= folder.splits,
+                    ("-C", Some(folder)) => {
+                        open |= folder.splits;
+                        // git stops when it cannot go there, so it works there or not at all.
+                        cwd = if folder.unknown {
+                            Cwd::unknown()
+                        } else {
+                            cwd.enter(&folder.raw)
+                        };
+                    }
                     (_, Some(setting)) => {
                         let (name, value) = setting
                             .text
@@ -343,7 +354,8 @@ pub(super) fn git(
         &sub.text,
         &words[at + 1..],
         leave,
-        command,
+        &cwd,
+        project,
         project_path,
         found,
     );
@@ -355,7 +367,8 @@ pub(super) fn git_sub(
     name: &str,
     rest: &[Word],
     leave: bool,
-    command: &Command,
+    cwd: &Cwd,
+    project: Option<&str>,
     project_path: Option<&str>,
     found: &mut Found,
 ) {
@@ -379,7 +392,47 @@ pub(super) fn git_sub(
     }
     found.unread |= !GIT_COMMANDS.contains(&name);
     if name == "config" {
-        git_config(rest, command, project_path, found);
+        git_config(rest, cwd, project_path, found);
+    }
+    // A git command that throws work away, in a folder outside the project, is a delete
+    // there: `git -C ~/other clean -fdx`, `cd ~/other && git reset --hard`.
+    let has = |wanted: &[&str]| rest.iter().any(|word| wanted.contains(&word.text.as_str()));
+    let discards = match name {
+        "clean" | "restore" | "rm" => true,
+        "reset" => has(&["--hard"]),
+        "checkout" => has(&["--", "-f", "--force", "."]),
+        "stash" => has(&["drop", "clear"]),
+        "worktree" => has(&["remove"]),
+        _ => false,
+    };
+    if discards {
+        match cwd.place(".") {
+            Some(places) => {
+                for place in places {
+                    let lower = place.to_ascii_lowercase().replace('\\', "/");
+                    if outside(lower.trim_end_matches("/."), project, false) {
+                        found.limits.add(Limit::DeleteOutside);
+                    }
+                }
+            }
+            None => found.unread = true,
+        }
+    }
+    // `git bundle create file`: the file it writes stands as a word of its own.
+    let bundle = (name == "bundle" && rest.first().is_some_and(|word| word.text == "create"))
+        .then(|| rest.get(1))
+        .flatten();
+    if let Some(file) = bundle {
+        match cwd.place(&file.raw).filter(|_| !file.unknown) {
+            Some(places) => {
+                for place in places {
+                    if found.reach(&place, project_path) == Reach::Protected {
+                        found.limits.add(Limit::WriteProtected);
+                    }
+                }
+            }
+            None => found.unread = true,
+        }
     }
     let prints = GIT_PRINTS.contains(&name);
     let valued = git_valued(name);
@@ -397,16 +450,20 @@ pub(super) fn git_sub(
         // A file git itself writes: `--output=file`, however the option is shortened, and
         // `-o file` where a command takes it.
         let option = text.split('=').next().unwrap_or(text);
-        let names_output = option.len() >= 4 && "--output".starts_with(option)
-            || (option == "-o" && matches!(name, "archive" | "format-patch" | "bundle"));
+        let short = matches!(name, "archive" | "format-patch") && text.starts_with("-o");
+        let names_output = (option.len() >= 4 && "--output".starts_with(option)) || short;
         if names_output {
             let file = match text.split_once('=') {
-                Some((_, file)) => Some((&word.raw[word.raw.len() - file.len()..], word.unknown)),
-                None => rest
+                Some((_, file)) if !short => {
+                    Some((&word.raw[word.raw.len() - file.len()..], word.unknown))
+                }
+                // `-ofile`: what follows the letter.
+                _ if short && text.len() > 2 => Some((&word.raw[2..], word.unknown)),
+                _ => rest
                     .get(at + 1)
                     .map(|file| (file.raw.as_str(), file.unknown)),
             };
-            match file.and_then(|(file, unknown)| placed(&command.cwd, file).filter(|_| !unknown)) {
+            match file.and_then(|(file, unknown)| placed(cwd, file).filter(|_| !unknown)) {
                 Some(places) => {
                     for place in places {
                         if found.reach(&place, project_path) == Reach::Protected {
@@ -428,12 +485,7 @@ pub(super) fn git_sub(
 /// `git config` that sets a value writes git's own settings: every project's with `--global`,
 /// a file of its own with `-f`, and a setting that makes git run a command wherever it is
 /// kept. Reading one is a read.
-pub(super) fn git_config(
-    rest: &[Word],
-    command: &Command,
-    project_path: Option<&str>,
-    found: &mut Found,
-) {
+pub(super) fn git_config(rest: &[Word], cwd: &Cwd, project_path: Option<&str>, found: &mut Found) {
     let mut names: Vec<&Word> = Vec::new();
     let mut file: Option<&Word> = None;
     let (mut everywhere, mut sets, mut reads) = (false, false, false);
@@ -479,7 +531,7 @@ pub(super) fn git_config(
     // The file it writes, when it names one.
     if let Some(file) = file {
         let raw = file.raw.strip_prefix("--file=").unwrap_or(&file.raw);
-        match placed(&command.cwd, raw).filter(|_| !file.unknown) {
+        match placed(cwd, raw).filter(|_| !file.unknown) {
             Some(places) => {
                 for place in places {
                     if found.reach(&place, project_path) == Reach::Protected {
