@@ -672,11 +672,10 @@ pub(super) fn create(
     let rows = super::session::bot_agent_rows(repository)?;
     let agent_id = match fields.agent_id.as_deref().map(str::trim) {
         Some(agent_id) if !agent_id.is_empty() => agent_id.to_string(),
-        _ => crate::coordinators::default_coordinator_launcher(&rows).ok_or_else(|| {
-            DomainStateError::bad_request(format!(
-                "No agent a GBot can run on is set up here. Set up {} first.",
-                crate::coordinators::coordinator_agent_families_text()
-            ))
+        _ => super::session::default_bot_agent(&rows).ok_or_else(|| {
+            DomainStateError::bad_request(
+                "No agent is turned on here. Turn one on in Settings > Agents first.",
+            )
         })?,
     };
     super::session::check_agent(&rows, &agent_id)?;
@@ -706,6 +705,7 @@ pub(super) fn create(
         updated_at: now,
     };
     fields.apply(&mut bot, &others)?;
+    super::session::check_agent_asks(&rows, &bot.agent_id, &bot.approval)?;
     let placement = super::departments::Placement::from_params(db, params)?;
     if placement.lead == Some(true) && placement.department.as_ref().is_none_or(Option::is_none) {
         return Err(DomainStateError::bad_request(
@@ -762,15 +762,39 @@ fn edit(
     let fields = BotFields::from_params(params);
     let placement = super::departments::Placement::from_params(db, params)?;
     check_approval(asker, &fields)?;
+    let rows = super::session::bot_agent_rows(repository)?;
     if let Some(agent_id) = fields.agent_id.as_deref() {
-        super::session::check_agent(
-            &super::session::bot_agent_rows(repository)?,
-            agent_id.trim(),
-        )?;
+        super::session::check_agent(&rows, agent_id.trim())?;
     }
+    let (names_approval, names_model, names_effort) = (
+        fields.approval.is_some(),
+        fields.model.is_some(),
+        fields.effort.is_some(),
+    );
     let others = list_bots(db)?;
     let mut bot = before.clone();
     fields.apply(&mut bot, &others)?;
+    // CDXC:GBots 2026-11-30 WHY: GBots on every agent (PR #918 review): a GBot moved to another
+    // agent kept its approval level, so a Codex GBot at Full (its start level, 2026-11-09) moved
+    // by Ghostex AI to Claude Code or Amp ran without asking there, though nobody chose Full for
+    // it. A new agent starts the GBot at that agent's own start level unless the same request
+    // names one (which `check_approval` holds to the user's devices). Its model and effort belong
+    // to the old agent and are cleared too, so a chat isn't refused for a model the new agent
+    // doesn't take; pickers and older phones then read the cleared values.
+    if bot.agent_id != before.agent_id {
+        if !names_approval {
+            bot.approval = super::session::default_approval(&rows, &bot.agent_id).to_string();
+        }
+        if !names_model {
+            bot.model = None;
+        }
+        if !names_effort {
+            bot.effort = None;
+        }
+    }
+    if bot.agent_id != before.agent_id || bot.approval != before.approval {
+        super::session::check_agent_asks(&rows, &bot.agent_id, &bot.approval)?;
+    }
     let persona_changed = bot != before;
     if persona_changed {
         bot.updated_at = now_iso();

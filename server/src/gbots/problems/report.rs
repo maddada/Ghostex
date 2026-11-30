@@ -132,7 +132,7 @@ fn chat_sender(
 ) -> MessageSender {
     let agent_id = text(session, "agentId");
     let agent_name =
-        crate::chief::chief_agent_rows(&repository.list_projects().unwrap_or_default())
+        crate::gbots::bot_agent_rows_from_projects(&repository.list_projects().unwrap_or_default())
             .iter()
             .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
             .and_then(|row| row.get("label").or_else(|| row.get("name")))

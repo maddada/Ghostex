@@ -342,15 +342,21 @@ pub(crate) fn build_zmx_run_command(input: ZmxRunCommandInput) -> String {
         .coordinator_environment
         .iter()
         .any(|(key, _)| *key == crate::acp::channel::ACP_CHANNEL_SECRET_ENV);
+    // The agent's run carries the launch mark (zmx/foreground_job.rs), taken away again after it
+    // so a program the user starts later at the prompt never has it.
+    let marked_startup = format!(
+        "export {mark}=1\n{startup_command}\nunset {mark}",
+        mark = super::foreground_job::AGENT_LAUNCH_MARK,
+    );
     let startup = if has_acp_secret {
         format!(
             "{}\n{}\nunset {}",
             prompt_editor_setup,
-            startup_command,
+            marked_startup,
             crate::acp::channel::ACP_CHANNEL_SECRET_ENV
         )
     } else {
-        format!("{}\n{}", prompt_editor_setup, startup_command)
+        format!("{}\n{}", prompt_editor_setup, marked_startup)
     };
     let login_shell = user_login_shell_path();
     let login_shell_name = std::path::Path::new(&login_shell)

@@ -90,6 +90,9 @@ fn environment_keys_to_strip() -> Vec<&'static str> {
         "XPC_FLAGS",
         "XPC_SERVICE_NAME",
         "__CFBundleIdentifier",
+        // The agent-run mark (foreground_job.rs): a gxserver started from an agent's terminal
+        // must not pass it to sessions it starts.
+        super::foreground_job::AGENT_LAUNCH_MARK,
     ]);
     keys.extend(session_identity_environment_keys());
     keys
