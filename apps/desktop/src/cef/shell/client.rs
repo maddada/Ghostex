@@ -207,6 +207,20 @@ wrap_load_handler! {
             }
         }
 
+        fn on_load_start(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: cef::TransitionType,
+        ) {
+            // Chromium drops the colour under the page with the page (browser_page_colours.rs).
+            if let (Some(browser), Some(frame)) = (browser, frame)
+                && frame.is_main() != 0
+            {
+                reapply_browser_page_backdrop_after_navigation(browser);
+            }
+        }
+
         fn on_load_end(
             &self,
             _browser: Option<&mut cef::Browser>,

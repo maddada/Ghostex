@@ -419,7 +419,11 @@ view from the strip.
   **Open Externally** in the Browser toolbar (the box with an arrow, right after
   the address) opens the page in your system browser, and the toolbar's ⋯ menu
   has **History**, **Page Size**, **Toggle DevTools** and the page appearance
-  (System, Light or Dark).
+  (System, Light or Dark). The appearance is what pages are told you prefer, and
+  it also colours a page that sets no background of its own: in Dark such a page
+  loads on black and gets light text (or white under it when its own text is
+  dark), in Light it is white with dark text as in any browser. A site that sets
+  its own background looks the same in both.
   Right-click a link or image in a page to open it in a new tab, save it
   (Save link as / Save image as ask where to save), copy its address, or copy
   the image itself; any page download also asks where to save.
