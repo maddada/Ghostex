@@ -218,11 +218,12 @@ pub(crate) fn discover_commandcode_session_for_session(
         .iter()
         .filter_map(|(row, ..)| row.get("zmxName")?.as_str().map(str::to_string))
         .collect();
+    // Without the other sessions' processes nobody can say what they could have begun: bind nothing.
     let processes = crate::zmx::read_cached_zmx_session_process_identities(
         &names,
         &crate::resume_lookup::home_dir(),
     )
-    .unwrap_or_default();
+    .ok()?;
     let peers: Vec<Peer> = rivals
         .iter()
         .filter_map(|(row, created_ms, bound)| {

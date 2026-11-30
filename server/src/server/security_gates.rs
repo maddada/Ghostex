@@ -47,12 +47,10 @@ pub(crate) fn gate(
             if let Some(message) = relayed_card_refusal(caller, endpoint_path, &params) {
                 return Some(forbidden(endpoint_path, request_id, message));
             }
-            if commandcode_mode_key_refused(state, caller, endpoint_path, &params) {
-                return Some(forbidden(
-                    endpoint_path,
-                    request_id,
-                    "Only your own devices can raise a session's approval level.",
-                ));
+            if let Some(message) =
+                commandcode_mode_route_refusal(state, caller, endpoint_path, &params)
+            {
+                return Some(forbidden(endpoint_path, request_id, message));
             }
         }
     }
@@ -460,39 +458,53 @@ fn other_session_rename_refused(caller: &Principal, endpoint_path: &str, body: &
         })
 }
 
-/// Whether this is the chat's Shift+Tab key for a Command Code session from a caller that is not
-/// one of the user's own devices: there the key walks into Accept edits and Bypass
-/// (CDXC:Security 2026-11-30 at `mode_needs_owner` in session_chat_model_selection.rs).
-fn commandcode_mode_key_refused(
+/// Whether a chat message's text is Command Code's `/mode` command (`/mode`, `/mode <name>`,
+/// `/mode:<name>`).
+fn is_mode_command(message: &str) -> bool {
+    message
+        .trim_start()
+        .strip_prefix("/mode")
+        .is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == ':')
+        })
+}
+
+/// Why a caller that is not one of the user's own devices may not use this chat route on a Command
+/// Code session, or `None`: the Shift+Tab key walks into Accept edits and Bypass, and a chat or
+/// queued message that starts with `/mode` sets a mode by name (CDXC:Security 2026-11-30 at
+/// `mode_needs_owner` in session_chat_model_selection.rs).
+fn commandcode_mode_route_refusal(
     state: &AppState,
     caller: &Principal,
     endpoint_path: &str,
     params: &Map<String, Value>,
-) -> bool {
-    if caller.is_user_device()
-        || endpoint_path != "/api/sendSessionChatMessage"
-        || !text(params, "key").is_some_and(|key| key.eq_ignore_ascii_case("shift-tab"))
-    {
-        return false;
+) -> Option<&'static str> {
+    if caller.is_user_device() {
+        return None;
     }
-    let (Some(project_id), Some(session_id)) =
-        (text(params, "projectId"), text(params, "sessionId"))
-    else {
-        return false;
+    let message = match endpoint_path {
+        "/api/sendSessionChatMessage"
+            if text(params, "key").is_some_and(|key| key.eq_ignore_ascii_case("shift-tab")) =>
+        {
+            "Only your own devices can raise a session's approval level."
+        }
+        "/api/sendSessionChatMessage"
+        | "/api/queueSessionChatPrompt"
+        | "/api/updateSessionChatQueuedPrompt"
+            if text(params, "text").is_some_and(is_mode_command) =>
+        {
+            "Only your own devices can send /mode to Command Code; an agent can pick Default or Plan instead."
+        }
+        _ => return None,
     };
-    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
-        return false;
-    };
+    let (project_id, session_id) = (text(params, "projectId")?, text(params, "sessionId")?);
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
     let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-    repository
-        .get_session(project_id, session_id)
-        .ok()
-        .flatten()
-        .is_some_and(|session| {
-            !crate::acp::session_is_acp(&session)
-                && crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref()
-                    == Some("command-code")
-        })
+    let session = repository.get_session(project_id, session_id).ok()??;
+    (!crate::acp::session_is_acp(&session)
+        && crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref()
+            == Some("command-code"))
+    .then_some(message)
 }
 
 fn requests_mode_change(params: &Map<String, Value>) -> bool {

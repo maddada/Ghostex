@@ -141,14 +141,11 @@ pub(crate) async fn selection_requested() {
 pub(crate) const SCOPE_SESSION: &str = "session";
 pub(crate) const SCOPE_DEFAULT: &str = "default";
 
-/// CDXC:SessionChat 2026-09-27 DECISION:
-/// User: a chat model pick can apply to this session alone instead of changing the agent's saved default (2026-09-18), and Codex uses its own session choice too (2026-09-27).
-/// Claude's `/model` list answers `s` with "for this session only"; Codex 0.157 added `s session` to its reasoning lists, answered with "for this conversation". This supersedes Claude-only session picks, from when confirming Codex's picker always rewrote `model` and `model_reasoning_effort` in `~/.codex/config.toml`; an older Codex refuses the session pick instead of saving the default.
-/// An absent scope stays `default`, so a client that predates the field keeps its old behaviour.
-/// SEE-ALSO: server/src/session_chat_codex_picker.rs drives both scopes, packages/shared/session-chat-agents.ts carries the wire type.
 /// CDXC:Security 2026-11-30 DECISION:
-/// User (Q287, "Keep it"): on a Command Code session, Accept edits and Bypass are the user's own to turn on. Command Code's Shift+Tab reaches every mode in any session, whatever flags it started with, so a mode pick that asks less, and the Shift+Tab key itself, are taken from the user's own devices only: when the pick is asked for, again when a queued pick is applied, and on the chat's key route. Any caller may pick Default or Plan. Bytes typed into the terminal are not held to this, as for every agent.
-/// SEE-ALSO: server/src/session_chat_codex_picker.rs (the pick's two checks), server/src/server/security_gates.rs (`commandcode_mode_key_refused`).
+/// User (Q287, asked whether to keep the rule that only your own devices pick Accept edits and Bypass on a Command Code session): "Keep it."
+/// CDXC:Security 2026-11-30 WHY:
+/// Command Code's Shift+Tab reaches every mode in any session, whatever flags it started with, and `/mode` sets one by name. So a mode pick that asks less, the chat's Shift+Tab key and a chat or queued message that starts with `/mode` are taken from the user's own devices only: when the pick is asked for, again when a queued pick is applied, and on those chat routes. Any caller may pick Default or Plan. Bytes typed straight into the terminal are not held to this, as for every agent.
+/// SEE-ALSO: server/src/session_chat_codex_picker.rs (the pick's two checks), server/src/server/security_gates.rs (`commandcode_mode_route_refusal`).
 pub(crate) fn mode_needs_owner(provider: &str, is_acp: bool, mode: Option<&str>) -> bool {
     !is_acp
         && provider == "command-code"
@@ -163,6 +160,11 @@ pub(crate) fn owner_only_mode_error() -> DomainStateError {
     }
 }
 
+/// CDXC:SessionChat 2026-09-27 DECISION:
+/// User: a chat model pick can apply to this session alone instead of changing the agent's saved default (2026-09-18), and Codex uses its own session choice too (2026-09-27).
+/// Claude's `/model` list answers `s` with "for this session only"; Codex 0.157 added `s session` to its reasoning lists, answered with "for this conversation". This supersedes Claude-only session picks, from when confirming Codex's picker always rewrote `model` and `model_reasoning_effort` in `~/.codex/config.toml`; an older Codex refuses the session pick instead of saving the default.
+/// An absent scope stays `default`, so a client that predates the field keeps its old behaviour.
+/// SEE-ALSO: server/src/session_chat_codex_picker.rs drives both scopes, packages/shared/session-chat-agents.ts carries the wire type.
 pub(crate) fn read_scope(
     provider: &str,
     params: &Map<String, Value>,
