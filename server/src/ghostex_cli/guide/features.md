@@ -4525,7 +4525,11 @@ folders and temporary-folder exclusions (an extra folder is left out when it is 
 the secret folders, does not exist, or is named through a link the chat could change). A gbot API chat keeps its own two profiles
 (read-only, or its folder and the network) whatever the file says. Ghostex's list of
 secret folders applies on every one of these levels: a config file cannot take a folder
-off it. This is about the sandbox
+off it. Where a chat may write your home folder (a No project chat that is not
+read-only, a gbot chat on the full profile, or a Codex config of yours that makes the
+home folder writable), that list is a guard, not a wall: a file the chat leaves in your
+home folder can run later outside the sandbox, when the next chat or terminal starts.
+This is about the sandbox
 setting only: MCP servers a project's config defines still start as Codex starts them,
 outside the sandbox, once Codex trusts the project.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
