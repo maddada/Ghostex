@@ -640,7 +640,7 @@ pub(crate) fn codex_bypass_filesystem_for(
     };
     if linux {
         set_entry("/".to_string(), "read");
-        set_entry("~".to_string(), "write");
+        set_entry(super::codex_home_root(), "write");
         set_entry("/tmp".to_string(), "write");
         for root in roots.listed() {
             set_entry(root.to_string(), "write");
@@ -747,14 +747,13 @@ pub(crate) fn codex_deny_paths_for_session(
         return None;
     }
     let folders = home_secret_folders();
-    if folders.is_empty() {
+    // Whether the chat gets the profiles depends on the list, not on what exists right now: a
+    // chat whose list names nothing that exists yet still gets them, with nothing denied, so the
+    // next start of its Codex can deny what has appeared since.
+    if codex_paths(&folders).is_empty() {
         return None;
     }
-    let expanded = codex_deny_paths(&folders);
-    if expanded.is_empty() {
-        return None;
-    }
-    Some((false, expanded))
+    Some((false, codex_deny_paths(&folders)))
 }
 
 /// Format a Codex TOML string literal (used by `driver_codex` when synthesizing Ghostex-generated
@@ -862,24 +861,10 @@ pub(crate) fn with_api_chat_sandbox(
             ] {
                 base = without_flag(&base, flag);
             }
-            let mut filesystem = vec!["\"/\"=\"read\"".to_string()];
-            if let Some(cwd) = cwd.filter(|cwd| !cwd.trim().is_empty()) {
-                filesystem.push(format!("{}=\"write\"", toml_string(cwd)));
-            }
             let paths = codex_deny_paths(&folders);
-            filesystem.extend(
-                super::codex_api_workspace_roots(cwd, &paths, cfg!(target_os = "linux"))
-                    .write_entries(),
-            );
-            filesystem.extend(
-                paths
-                    .iter()
-                    .map(|folder| format!("{}=\"deny\"", toml_string(folder))),
-            );
-            let profile = format!(
-                "{{filesystem={{{}}}, network={{enabled=true}}}}",
-                filesystem.join(", ")
-            );
+            let roots = super::codex_api_workspace_roots(cwd, &paths, cfg!(target_os = "linux"));
+            let filesystem = super::codex_api_workspace_filesystem(cwd, &roots, &paths);
+            let profile = format!("{{filesystem={{{filesystem}}}, network={{enabled=true}}}}");
             // A name of its own for this launch, as for the home profile
             // (`codex_profile_run_name`); the last profile named is the one Codex runs on, so one
             // an earlier step of this run added goes.

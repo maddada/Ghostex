@@ -2,7 +2,7 @@
 //! chat's folder where it needs an entry of its own, and the folders above a denied path that have
 //! to stay where they are.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// The folders Codex itself keeps read-only, and in place, right under every writable root.
 const KEPT_BY_CODEX: [&str; 3] = [".git", ".codex", ".agents"];
@@ -20,7 +20,8 @@ pub(crate) const CODEX_TMPDIR_FLAG: &str = "shell_environment_policy.set.TMPDIR=
 /// CDXC:AgentSandbox 2026-11-30 WHY:
 /// A deny entry is a path, and Codex's Linux sandbox closes it by mounting over that path for each command. A folder above the denied one that is an ordinary folder in a writable place could be renamed by a command, and the next command found the secrets under the new name with no entry naming them (measured on codex-cli 0.172.0 with `~/.config` above `~/.config/gh`, on the workspace and the full level). A folder that is a writable root of its own is a mount and cannot be renamed ("Device or resource busy"), so every folder between a writable root and a denied path is listed as one (`held`), by its real path. Listing only the folder right above is not enough: with `~/.local/share` listed and `~/.local` not, `~/.local` was renamed.
 /// Never listed: `.git`, `.codex` and `.agents` right under a writable root, and anything below them. Codex keeps those read-only and in place by itself, and an entry for one would make it writable (with `~/.codex` listed a command could write Codex's own `config.toml`).
-/// The same holds for the chat's folder on the workspace level: `:workspace` makes the chat's folder writable by its path, so a folder above it that a command can rename, or a link on the way to it that a command can re-point, decides what that path names. A chat whose folder is inside `/tmp`, or is reached through a link kept there, gets the workspace level written out instead (`written_out`): `/` readable, `/tmp` writable, and the folder by its real path only when `/tmp` does not cover it. That is what the full level does for the home folder and `/tmp` (`codex_full_chat_root`).
+/// The same holds for the chat's folder on the workspace level: `:workspace` makes the chat's folder writable by its path, so a folder above it that a command can rename, or a link on the way to it that a command can re-point, decides what that path names. A chat whose folder is inside `/tmp`, or is reached through a link, gets the workspace level written out instead (`written_out`): `/` readable, `/tmp` writable, and the folder by its real path only when `/tmp` does not cover it. That is what the full level does for the home folder and `/tmp` (`codex_full_chat_root`).
+/// One spelling for every path: the denied paths are written by their real paths (`codex_deny_paths`), so each writable folder a denied path can lie in is written by its real path too, the home folder (`codex_home_root`) and the chat's folder included. Security review of PR #900, finding 1: with a home folder reached through a link, the denied paths were real paths and the home folder was still `~`, which Codex mounted by the link's name over the denied folders right under it, and they were readable. For the same reason the workspace level is written out for any chat folder whose path has a link in it, wherever the link is kept, and a gbot API chat's folder is listed by its real path.
 /// Linux only: macOS's sandbox has no mounts, so an entry there holds nothing in place.
 /// SEE-ALSO: `check_thread_reply` in server/src/acp/driver_codex_keep_default.rs accepts exactly these roots in a thread open's reply; the profiles are written in server/src/acp/driver_codex.rs (Native), server/src/agents/home_secret_folders.rs (Terminal-based) and `build_cli_switch_argv_with_options` in server/src/acp/spec.rs (Switch to Terminal).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -101,7 +102,9 @@ pub(crate) fn codex_workspace_roots(
         .as_ref()
         .is_some_and(|chat| temporary.iter().any(|folder| chat.starts_with(folder)));
     let as_named = match (cwd, &chat) {
-        (Some(cwd), Some(_)) => !covered && !crosses_writable_link(Path::new(cwd), &temporary),
+        // Named by its own real path, outside `/tmp`: `:workspace` and the profile's real paths
+        // mean the same folder, and nothing above it is the chat's to rename.
+        (Some(cwd), Some(chat)) => !covered && Path::new(cwd) == chat.as_path(),
         // No folder given, or one that does not resolve (Codex cannot start in it): nothing
         // to read a real path from, so the profile stays as Codex's own level.
         _ => true,
@@ -120,7 +123,8 @@ pub(crate) fn codex_workspace_roots(
     }
 }
 
-/// The roots of a gbot API chat's workspace profile, whose only writable folder is the chat's.
+/// The roots of a gbot API chat's workspace profile, whose only writable folder is the chat's: that
+/// folder by its real path, and the folders held in place under it.
 pub(crate) fn codex_api_workspace_roots(
     cwd: Option<&str>,
     deny_paths: &[String],
@@ -129,16 +133,50 @@ pub(crate) fn codex_api_workspace_roots(
     if !linux {
         return CodexProfileRoots::default();
     }
-    let writable: Vec<PathBuf> = cwd
+    let chat = cwd
         .map(str::trim)
         .filter(|cwd| !cwd.is_empty())
-        .and_then(|cwd| real(Path::new(cwd)))
-        .into_iter()
-        .collect();
+        .and_then(|cwd| real(Path::new(cwd)));
     CodexProfileRoots {
-        held: held_folders(&writable, deny_paths),
-        ..CodexProfileRoots::default()
+        held: held_folders(chat.as_slice(), deny_paths),
+        chat_root: chat.map(|chat| chat.to_string_lossy().into_owned()),
+        written_out: false,
     }
+}
+
+/// The `filesystem={...}` entries of a gbot API chat's workspace profile: `/` readable, the chat's
+/// folder writable (by the real path `roots` has for it, else as given), the held folders, the
+/// denies.
+pub(crate) fn codex_api_workspace_filesystem(
+    cwd: Option<&str>,
+    roots: &CodexProfileRoots,
+    deny_paths: &[String],
+) -> String {
+    let mut entries = vec!["\"/\"=\"read\"".to_string()];
+    if roots.chat_root.is_none() {
+        if let Some(cwd) = cwd.map(str::trim).filter(|cwd| !cwd.is_empty()) {
+            entries.push(format!("{}=\"write\"", super::codex_toml_string(cwd)));
+        }
+    }
+    entries.extend(roots.write_entries());
+    entries.extend(
+        deny_paths
+            .iter()
+            .map(|path| format!("{}=\"deny\"", super::codex_toml_string(path))),
+    );
+    entries.join(", ")
+}
+
+/// The home folder as the Linux full-access profile lists it: `~`, or its real path when a link
+/// lies on the way to it (see [`CodexProfileRoots`]).
+pub(crate) fn codex_home_root() -> String {
+    crate::accounts::launch::home()
+        .ok()
+        .and_then(|home| {
+            let resolved = real(&home)?;
+            (resolved != home).then(|| resolved.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "~".to_string())
 }
 
 /// The workspace profile's inline table for `roots`: Codex's `:workspace` with the denies, or the
@@ -177,39 +215,6 @@ pub(crate) fn codex_workspace_profile(
             ""
         }
     )
-}
-
-/// Whether resolving `path` follows a link that is kept in one of the `writable` folders, where a
-/// command of the chat can point it somewhere else.
-fn crosses_writable_link(path: &Path, writable: &[PathBuf]) -> bool {
-    // `at` is always a real path: a plain part is added to one, a link is resolved.
-    let mut at = PathBuf::from("/");
-    for part in path.components() {
-        match part {
-            Component::Normal(name) => {
-                let next = at.join(name);
-                let is_link = next
-                    .symlink_metadata()
-                    .is_ok_and(|entry| entry.file_type().is_symlink());
-                if !is_link {
-                    at = next;
-                    continue;
-                }
-                if writable.iter().any(|folder| at.starts_with(folder)) {
-                    return true;
-                }
-                match real(&next) {
-                    Some(target) => at = target,
-                    None => return true,
-                }
-            }
-            Component::ParentDir => {
-                at.pop();
-            }
-            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
-        }
-    }
-    false
 }
 
 /// The folders above each of `deny_paths` that lie inside one of the `writable` folders (real

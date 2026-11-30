@@ -1608,22 +1608,18 @@ pub fn build_cli_switch_argv_with_options(
             .map(|p| format!("{}=\"deny\"", crate::agents::codex_toml_string(p)))
             .collect();
         let (prof_name, prof_val) = if is_api {
-            let mut fs_entries = vec!["\"/\"=\"read\"".to_string()];
-            if !read_only {
-                if let Some(c) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
-                    fs_entries.push(format!("{}=\"write\"", crate::agents::codex_toml_string(c)));
-                }
-                fs_entries.extend(
-                    crate::agents::codex_api_workspace_roots(cwd, &deny_paths, linux)
-                        .write_entries(),
-                );
-            }
-            fs_entries.extend(denies);
+            let filesystem = if read_only {
+                let mut fs_entries = vec!["\"/\"=\"read\"".to_string()];
+                fs_entries.extend(denies);
+                fs_entries.join(", ")
+            } else {
+                let roots = crate::agents::codex_api_workspace_roots(cwd, &deny_paths, linux);
+                crate::agents::codex_api_workspace_filesystem(cwd, &roots, &deny_paths)
+            };
             (
                 "ghostex-gbot-api",
                 format!(
-                    "{{filesystem={{{}}}, network={{enabled={}}}}}",
-                    fs_entries.join(", "),
+                    "{{filesystem={{{filesystem}}}, network={{enabled={}}}}}",
                     if read_only { "false" } else { "true" }
                 ),
             )
