@@ -118,5 +118,5 @@ pub(crate) use sweep::start_gbots_sweep;
 pub(crate) use user_start::{
     card_words as handed_card_words, chat_waits_for_user_start,
     forget_started as forget_user_started, hand_startup_send_to_user, hand_waiting_row_to_user,
-    note_started as note_user_started,
+    note_refused_send, note_started as note_user_started,
 };
