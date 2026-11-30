@@ -544,7 +544,7 @@ impl AgentsTab {
     /// card and the agent rows don't keep their old state until Refresh. gxserver installs or
     /// removes the three agents' hooks on its next upkeep pass, a few seconds after the change
     /// (hookless_activity/hook_free_fallback.rs), so the read goes out now and twice after that.
-    fn refresh_hooks_after_switch(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_hooks_after_switch(&mut self, cx: &mut Context<Self>) {
         if self.shown_machine.is_some() {
             // The switch is this computer's; the picked machine's hooks don't follow it.
             return;

@@ -77,6 +77,8 @@ pub(crate) struct DetectedAgent {
     /// Ghostex follows this agent from its own transcript, with no helper in its settings
     /// (`notRequired`: Claude Code, Codex and OpenCode while Use agent hooks is off).
     pub(crate) built_in: bool,
+    /// Its Session mode is Native, so it needs no helper (gxserver's `nativeMode`).
+    pub(crate) native_mode: bool,
     /// The settings file a helper goes into, home folder written as `~` (the row's first `paths`).
     pub(crate) helper_file: Option<String>,
 }
@@ -154,6 +156,7 @@ pub(crate) fn detected_agents_from_hook_status(
                 installs_on_demand: row.get("cliInstallsOnDemand").and_then(Value::as_bool)
                     == Some(true),
                 built_in: row.get("status").and_then(Value::as_str) == Some("notRequired"),
+                native_mode: row.get("nativeMode").and_then(Value::as_bool) == Some(true),
                 helper_file: row
                     .get("paths")
                     .and_then(Value::as_array)

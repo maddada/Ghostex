@@ -34,6 +34,7 @@ mod driver_claude;
 mod driver_codex;
 pub(crate) mod driver_cursor;
 mod driver_grok;
+pub(crate) mod driver_muse;
 pub(crate) mod driver_opencode;
 mod driver_pi;
 mod elicitation;
@@ -81,6 +82,7 @@ pub(crate) fn client_info() -> Value {
         "version": crate::constants::GXSERVER_VERSION,
     })
 }
+pub(crate) mod codex_update_to_start;
 pub(crate) mod startup_error;
 mod turn_quiet;
 
