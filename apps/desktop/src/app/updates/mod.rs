@@ -318,6 +318,23 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// The Chromium runtime's state changed (app/web_runtime_install.rs): while the top bar's
+    /// list holds its item, the list is published again now.
+    ///
+    /// CDXC:Updates 2026-11-30 WHY:
+    /// GitHub #889: the badge is what was last published, and only a read of gxserver's list (every five minutes) published it, so a runtime that failed to start and then recovered kept its red count in the top bar until then. Only its own item brings a publish forward; nothing else changes when the list is read.
+    pub(crate) fn republish_updates_for_web_runtime(&mut self, cx: &mut gpui::Context<Self>) {
+        let listed = with_snapshot(|snapshot| {
+            snapshot
+                .badge
+                .iter()
+                .any(|item| item["id"] == "component:cef")
+        });
+        if listed {
+            self.publish_updates(cx);
+        }
+    }
+
     /// Hands the list to an open Settings window and redraws every window's top bar.
     pub(crate) fn publish_updates(&mut self, cx: &mut gpui::Context<Self>) {
         let items = self.updates_items();

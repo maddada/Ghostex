@@ -62,7 +62,7 @@ impl GhostexGpuiApp {
                         set_web_runtime_state(WebRuntimeState::NotInstalled);
                         this.refresh_web_runtime_views(cx);
                     }
-                    Err(message) => this.fail_web_runtime_start(message, cx),
+                    Err(problem) => this.fail_web_runtime_start(problem, cx),
                 });
             })
             .detach();
@@ -73,14 +73,50 @@ impl GhostexGpuiApp {
 
     /// Verification or `cef::initialize` failed: the web views show the failure notice (and Retry
     /// only when initialization can still be retried in this process).
-    pub(crate) fn fail_web_runtime_start(&mut self, message: String, cx: &mut gpui::Context<Self>) {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub(crate) fn fail_web_runtime_start(
+        &mut self,
+        problem: impl Into<cef_component_window::CefRuntimeProblem>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let problem = problem.into();
+        let message = problem.detail;
         self.cef_runtime_requested = false;
         let permanent = cef::init_permanently_failed();
+        // Kept in both logs, with the file this process loaded and the folder it was pointed at:
+        // the host log is where `gpui.cefRuntime.ready` is, and a report built from it showed no
+        // failure at all (GitHub #889).
+        let loaded = cef::loaded_library_path();
+        let details = serde_json::json!({
+            "error": cef_component_window::cef_runtime_log_text(&message),
+            "restartRequired": permanent,
+            "loadedLibrary": loaded
+                .as_ref()
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned()),
+            "loadedFrom": loaded.as_ref().map(|path| {
+                if cef_component_window::path_is_in_cef_runtime_folder(path) {
+                    "runtimeFolder"
+                } else {
+                    "elsewhere"
+                }
+            }),
+            "runtimeFolder": std::env::var_os(cef_component_window::CEF_RUNTIME_DIR_ENV)
+                .map(|folder| {
+                    cef_component_window::cef_runtime_folder_log_name(std::path::Path::new(&folder))
+                }),
+        });
         support_logs::append(
             support_logs::GpuiSupportLog::CrashReports,
             "gpui.cefRuntime.startFailed",
-            serde_json::json!({ "error": message, "restartRequired": permanent }),
+            details.clone(),
         );
+        support_logs::append_always(
+            support_logs::GpuiSupportLog::HostLifecycle,
+            "gpui.cefRuntime.startFailed",
+            details,
+        );
+        set_web_runtime_start_failed(!permanent);
         if permanent {
             set_web_runtime_state(WebRuntimeState::Unavailable(cef_init_unavailable_notice()));
             self.refresh_web_runtime_views(cx);
@@ -89,7 +125,7 @@ impl GhostexGpuiApp {
                 cx,
             );
         } else {
-            set_web_runtime_state(WebRuntimeState::Failed(message));
+            set_web_runtime_failure(web_runtime_start_failure_notice(problem.kind), message);
             self.refresh_web_runtime_views(cx);
         }
     }
@@ -117,6 +153,7 @@ impl GhostexGpuiApp {
         if started && !reinstall {
             return;
         }
+        set_web_runtime_start_failed(false);
         // CDXC:CefRuntime 2026-09-28 WHY: Windows keeps a loaded DLL's file locked, so replacing the component under a running Chromium fails halfway and leaves no runtime for the next start. The next launch swaps it instead (app/helpers/web_runtime_pending.rs).
         if started && cfg!(target_os = "windows") {
             if let Err(message) =
@@ -185,6 +222,17 @@ impl GhostexGpuiApp {
                     return;
                 }
                 this.plugin_settings_action_progress.remove("cef");
+                if let Err(error) = &result {
+                    support_logs::append_always(
+                        support_logs::GpuiSupportLog::HostLifecycle,
+                        "gpui.cefRuntime.installFailed",
+                        serde_json::json!({
+                            "error": cef_component_window::cef_runtime_log_text(error),
+                            "noConnection": crate::component_store::is_no_connection_failure(error),
+                            "reinstall": reinstall,
+                        }),
+                    );
+                }
                 match result {
                     Ok(()) if started => {}
                     Ok(()) => {
@@ -197,11 +245,12 @@ impl GhostexGpuiApp {
                         set_web_runtime_state(WebRuntimeState::Installed);
                         this.resume_web_views_after_install(cx);
                     }
-                    Err(message) if started => {
-                        this.plugin_settings_action_errors.insert("cef", message);
+                    Err(error) if started => {
+                        this.plugin_settings_action_errors
+                            .insert("cef", web_runtime_install_failure_notice(&error));
                     }
-                    Err(message) => {
-                        set_web_runtime_state(WebRuntimeState::Failed(message));
+                    Err(error) => {
+                        set_web_runtime_failure(web_runtime_install_failure_notice(&error), error);
                     }
                 }
                 this.refresh_web_runtime_views(cx);
@@ -210,7 +259,11 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Retry on a web view: start again when a runtime is on disk, otherwise install it.
+    /// Retry on a web view: install the runtime when none is on disk, download a clean copy
+    /// when the one on disk did not start, otherwise start again.
+    ///
+    /// CDXC:CefRuntime 2026-11-30 WHY:
+    /// GitHub #889: Retry used to start whatever was on disk again, so a runtime with a missing or damaged file (an antivirus quarantine, a failed macOS signature check, whose message already says "Retry to download a clean copy") failed the same way on every press. After a failed start Retry now replaces the component Ghostex downloaded before starting it. It does not once this process has loaded the library (`cef::library_held_by_process`): Windows cannot replace those files until Ghostex quits, and a start that got that far did not fail on a missing or damaged file.
     pub(crate) fn retry_web_runtime(&mut self, cx: &mut gpui::Context<Self>) {
         if cef::init_permanently_failed()
             || matches!(web_runtime_state(), WebRuntimeState::Unavailable(_))
@@ -223,13 +276,20 @@ impl GhostexGpuiApp {
         let found = cef_component_window::configure_cef_framework_path_for_process();
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         let found = false;
-        if found {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let replace = found
+            && web_runtime_start_failed()
+            && !cef::library_held_by_process()
+            && cef_component_window::cef_runtime_is_downloaded_component();
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        let replace = false;
+        if found && !replace {
             set_web_runtime_state(WebRuntimeState::Installed);
             self.resume_web_views_after_install(cx);
             self.refresh_web_runtime_views(cx);
         } else {
             set_web_runtime_state(WebRuntimeState::NotInstalled);
-            self.install_web_runtime(false, cx);
+            self.install_web_runtime(replace, cx);
         }
     }
 
@@ -310,6 +370,7 @@ impl GhostexGpuiApp {
     /// Redraws everything that shows the runtime's state: the web views' prompts, the Plugins row
     /// and the prompt dialog of a modal waiting for the runtime.
     pub(crate) fn refresh_web_runtime_views(&mut self, cx: &mut gpui::Context<Self>) {
+        self.republish_updates_for_web_runtime(cx);
         // The Plugins status measures the installed component on disk, so it is only rebuilt
         // while something that shows it (Settings) is open.
         if self.app_modal_window.is_some() || self.native_app_modal.is_some() {

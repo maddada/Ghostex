@@ -89,7 +89,7 @@ pub(crate) fn gate(
         return Some(forbidden(
             endpoint_path,
             request_id,
-            VOICE_READ_OUT_ONLY_YOU,
+            crate::settings_agent_writable::READ_OUT_NOT_CHANGED,
         ));
     }
     // Guests and extensions keep their own endpoint allow-lists, checked at the auth gate; agents
@@ -828,10 +828,6 @@ fn tracker_sign_in_refused(caller: &Principal, endpoint_path: &str) -> bool {
             || (matches!(caller, Principal::LocalAgent)
                 && crate::audit::token_file_names_session()))
 }
-
-/// Says what was not done and where it is done, and nothing about who asked: the check knows a
-/// caller only by what the request carries.
-const VOICE_READ_OUT_ONLY_YOU: &str = "What the voice agent reads out wasn't changed. Change it in Settings > Voice Agent, or in Settings > Voice on your phone.";
 
 /// Whether this caller may not change the read-out settings through `/api/setVoiceAgentSettings`
 /// (its `readOut`); the route's other settings (voice, speed, call mode, language, turn words) stay

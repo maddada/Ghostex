@@ -111,6 +111,7 @@ pub(crate) fn schedule_presentation_session_delta(
         Ok(None) => {
             stop_zmx_title_observer(state, project_id, session_id, "session-removed");
             stop_session_chat_follower(state, project_id, session_id, "session-removed");
+            crate::session_branch_change::forget(project_id, session_id);
         }
         /*
         CDXC:AgentScreenDetection 2026-08-24:
