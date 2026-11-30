@@ -1419,11 +1419,7 @@ pub(crate) fn resume_agent_family_id(
     .any(|command| command_runs_empryo(command.as_deref()));
     read_text_from_map(agent_config, "icon")
         .or_else(|| read_text_from_map(launch_settings, "icon"))
-        .and_then(|icon| {
-            default_agent_icon_to_id(&icon)
-                .map(str::to_string)
-                .or_else(|| normalize_agent_id(Some(&icon)))
-        })
+        .and_then(|icon| agent_icon_family(&icon))
         .or_else(|| runs_empryo.then(|| "empryo".to_string()))
         .or(Some(configured))
 }
