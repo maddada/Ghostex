@@ -1976,9 +1976,10 @@ first, and repeats send only turns added since the last Bring back:
   pull down rebuilds the index, and tapping a result shows the whole prompt
   with Resume, Fork, Copy and Star. It lists prompts from Claude, Codex, Pi,
   OpenCode, Cursor, Grok, Empryo (from every repository Empryo has run in),
-  Antigravity, Hermes Agent (every profile), Copilot CLI, Factory Droid, OMP
-  and ZCode, and a prompt can be forked into Claude, Codex, Pi, OpenCode,
-  Cursor or Grok.
+  Antigravity, Hermes Agent (every profile), Copilot CLI, Factory Droid, OMP,
+  ZCode and Muse Code (the Muse Code chats you ran in Ghostex, read from the
+  copy Ghostex keeps of each), and a prompt can be forked into Claude, Codex,
+  Pi, OpenCode, Cursor or Grok.
 - Delayed Send opens Session Automations. Send Enter defaults to **When all
   agents finish**. It can also run after a delay, when this agent finishes, or
   **When a specific agent finishes**. Choose the specific agent from the Agent sessions

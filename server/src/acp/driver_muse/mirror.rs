@@ -96,6 +96,19 @@ pub(super) fn copy_for_fork(source_id: &str, fork_id: &str) {
     let _ = fs::write(target, out);
 }
 
+/// Records the folder and model a chat runs on, once, so Search by Prompt can show where a
+/// prompt was typed (`scan_muse` in packages/find reads the `museSession` line; the chat
+/// reader skips it). A chat started before this line existed gets it on its next open.
+pub(super) fn note_session(path: &Path, cwd: &str, model: Option<&str>) {
+    if fs::read_to_string(path).is_ok_and(|text| text.contains("\"museSession\"")) {
+        return;
+    }
+    append_line(
+        path,
+        &json!({ "museSession": { "cwd": cwd, "model": model.unwrap_or_default() } }),
+    );
+}
+
 /// A turn started or ended; `user_row` is the id of the turn's first user row.
 pub(super) fn append_lifecycle(path: &Path, state: &str, user_row: &str, timestamp: i64) {
     append_line(

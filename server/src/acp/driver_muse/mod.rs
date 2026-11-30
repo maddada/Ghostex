@@ -339,6 +339,8 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
     };
     lock(&state).transcript_path = Some(mirror::mirror_path(&session_id));
+    let model = lock(&state).current_model.clone();
+    mirror::note_session(&mirror::mirror_path(&session_id), &cwd, model.as_deref());
     if carried_over {
         if let Some(mode) = approval_mode {
             set_approval_mode(&wire, &session_id, mode);
