@@ -755,6 +755,12 @@ const HARD_LIMITS: &[(&str, &str, &str)] = &[
         "Delete outside the project",
         "Delete files outside the project and its work folders.",
     ),
+    // CDXC:Autopilot 2026-11-30 DECISION: user (Q292, "Add a switch"): file changes outside the project get a switch with the same shape as the other hard limits, on the computer and on the phone; protected files get none (server/src/server/autopilot_write_reach.rs).
+    (
+        "writeOutsideProject",
+        "Change files outside the project",
+        "Edit or create files outside the project. Never keys, shell startup files or agent settings.",
+    ),
     (
         "postPublicly",
         "Post publicly",

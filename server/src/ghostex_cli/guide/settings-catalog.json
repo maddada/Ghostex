@@ -10849,7 +10849,7 @@
     {
       "key": "autopilotHardLimits",
       "title": "Hard limits it may cross",
-      "subtitle": "With All but limits only. Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, post publicly. Sign-ins, 2FA, identity checks and payments are never done.",
+      "subtitle": "With All but limits only. Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. Sign-ins, 2FA, identity checks and payments are never done.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",

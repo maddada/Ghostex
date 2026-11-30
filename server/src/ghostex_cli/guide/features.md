@@ -5742,18 +5742,24 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 
 **Hard limits it may cross** show with **All but limits** only, each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
-main, merge pull requests, delete outside the project, post publicly. A prompt that would cross one you
+main, merge pull requests, delete outside the project, change files outside the
+project, post publicly. A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,
 quotes, inside a chain or `$(…)`), for every limit it crosses, and one Autopilot
 can't read to its end (an open quote, or a variable where the git or gh command
-should be) waits for you. Two more limits have no switch, at either level:
-Autopilot declines a change to a file outside the project (the temporary folder
-aside), and a change to a protected file anywhere, a shell startup file such as
-`~/.bashrc`, git's own files (`.git/`), keys (`~/.ssh`), or an agent's or
-editor's settings (`.claude/`, `.vscode/`), whether an edit asks for it or a
-shell command writes it. An edit whose card names no file waits for you.
+should be) waits for you. **Change files outside the project** covers an edit
+to a file that is not in the project or the temporary folder; a shell command
+that writes there is not held to that switch. One more limit has no switch, at
+either level: Autopilot declines a change to a protected file anywhere, a shell
+startup file such as `~/.bashrc`, git's own files (`.git/`), keys (`~/.ssh`), or
+an agent's or editor's settings (`.claude/`, `.vscode/`), whether an edit asks
+for it or a shell command writes it. An edit whose card names no file waits for
+you. A Native Claude chat is the exception to both of these limits: when Claude
+itself flags a request for where it reaches (a file outside the project, a
+sensitive file), Autopilot approves it as it always did, whatever the switch
+says.
 
 **The supervisor** is an agent that wakes only for judgment calls: a question
 with no recommended choice, or a session the rules could not keep moving. It
