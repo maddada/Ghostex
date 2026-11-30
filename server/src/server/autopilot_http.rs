@@ -514,7 +514,7 @@ async fn decide(
     let approve = params.get("approve").and_then(Value::as_bool) == Some(true);
     let decline = text(params, "decline");
     if approve || decline.is_some() {
-        return decide_flagged(state, caller, &key, approve, decline).await;
+        return decide_flagged(state, caller, &key, text(params, "check"), approve, decline).await;
     }
     let (title, project, bot) = {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -603,11 +603,12 @@ const FLAGGED_DECLINE_MESSAGE: &str = "Ghostex: [Autopilot] I declined that comm
 /// Autopilot handed it (autopilot_judge.rs `FlaggedCheck`).
 ///
 /// CDXC:Autopilot 2026-11-30 WHY:
-/// An approval is the one decision here that lets an agent run something, so it is held to the card Autopilot handed over: only the supervisor's own session (or the user) may give it, only while that card is still the one open in the session and its check has not run out, and only while Autopilot still covers the session with "Approve dangerous commands after checking with supervisor model" on. Otherwise an agent could approve its own flagged removal with `ghostex autopilot decide`, or a late answer could approve a card the user had already left waiting. Anything that does not fit is refused and the card stays with the user.
+/// An approval is the one decision here that lets an agent run something, so it is held to the card Autopilot handed over: only the supervisor's own session (or the user) may give it, it must name that card (`--check`, the card's id from the wake file), only while that card is still the one open in the session and its check has not run out, and only while Autopilot as set now would still hand that card over (the rules run again, so a lowered level, the approvals switch turned off or "Leave for me" stops it). Otherwise an agent could approve its own flagged removal with `ghostex autopilot decide`, or a late answer could approve a card the user had already left waiting. Anything that does not fit is refused and the card stays with the user.
 async fn decide_flagged(
     state: &Arc<AppState>,
     caller: &crate::security::Principal,
     key: &crate::coordinators::SessionKey,
+    check_id: Option<String>,
     approve: bool,
     decline: Option<String>,
 ) -> Result<Value, DomainStateError> {
@@ -627,83 +628,53 @@ async fn decide_flagged(
             message: "Only Autopilot's supervisor answers a removal Claude flagged as dangerous. Leave the card for the user.".to_string(),
         });
     }
+    let Some(check_id) = check_id else {
+        return Err(refused(
+            "Name the card: add --check with the id the wake file gives for it.",
+        ));
+    };
     let now = chrono::Utc::now().timestamp_millis();
-    let check = super::autopilot_judge::take_flagged_check(key, now).ok_or_else(|| {
+    let check = super::autopilot_judge::peek_flagged_check(key, now).ok_or_else(|| {
         refused("No flagged removal waits for the supervisor in that session (it was answered, or its time ran out and it waits for the user).")
     })?;
-    let config = autopilot::read_config(&state.paths);
-    let (title, project, still_open, covered) = {
-        let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
-            code: "internalError",
-            message: error.to_string(),
-        })?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let session = repository
-            .get_session(&key.0, &key.1)?
-            .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
-        let project = repository.get_project(&key.0)?;
-        let covered = config.covers(
-            &key.0,
-            project
-                .as_ref()
-                .and_then(autopilot::main_project_of)
-                .as_deref(),
-            &key.1,
-        );
-        let still_open = crate::agents::session_chat_prompt_setting(&session)
-            .as_deref()
-            .and_then(crate::session_chat_interactive::parse_stored_session_chat_prompt)
-            .is_some_and(|prompt| match prompt {
-                crate::session_chat_interactive::SessionChatInteractivePrompt::Approval {
-                    tool_use_id,
-                    summary,
-                    reason,
-                    summary_omitted_chars,
-                    ..
-                } => {
-                    tool_use_id.as_deref() == Some(check.tool_use_id.as_str())
-                        && summary.as_deref().unwrap_or_default() == check.command
-                        && crate::acp::is_claude_flagged_removal(reason.as_deref())
-                        && !summary_omitted_chars.is_some_and(|count| count > 0)
-                }
-                _ => false,
-            });
-        (
-            session["title"].as_str().unwrap_or_default().to_string(),
-            project
-                .and_then(|project| project["name"].as_str().map(str::to_string))
-                .unwrap_or_default(),
-            still_open,
-            covered,
-        )
-    };
-    if !still_open {
+    if check.tool_use_id != check_id {
         return Err(refused(
-            "That card isn't open any more (it was answered, or another one replaced it).",
+            "That --check id isn't the card waiting in that session (it was answered or replaced). Read the newest wake file and answer the card it names.",
         ));
     }
-    if !covered || config.flagged_removals() != autopilot::FlaggedRemovals::AskSupervisor {
-        return Err(refused("Autopilot no longer checks this session's flagged removals with the supervisor, so the card waits for the user."));
+    let config = autopilot::read_config(&state.paths);
+    let (card, title, project) =
+        super::autopilot_judge::flagged_card_now(state, key, &check, &config, now)?;
+    match card {
+        super::autopilot_judge::FlaggedCard::HandsOver => {}
+        super::autopilot_judge::FlaggedCard::Gone => {
+            return Err(refused(
+                "That card isn't open any more (it was answered, or another one replaced it).",
+            ))
+        }
+        super::autopilot_judge::FlaggedCard::ForTheUser => {
+            return Err(refused("Autopilot as it is set now doesn't let the supervisor answer this card, so it waits for the user."))
+        }
     }
+    let check = super::autopilot_judge::take_flagged_check(key, &check_id)
+        .ok_or_else(|| refused("That card was just answered or replaced."))?;
     let failed = |message: String| DomainStateError {
         code: "invalidState",
         message,
     };
+    let command = check.command.chars().take(160).collect::<String>();
     let did = if approve {
         super::autopilot_runtime::answer(state, key, &check.approve)
             .await
             .map_err(failed)?;
-        "The supervisor checked the removal Claude flagged as dangerous and approved it."
-            .to_string()
+        format!("The supervisor checked the removal Claude flagged as dangerous and approved it: {command}")
     } else {
         let note = decline.unwrap_or_default();
-        super::autopilot_runtime::answer(
-            state,
-            key,
-            &json!({ "kind": "approval", "approvalSend": "" }),
-        )
-        .await
-        .map_err(failed)?;
+        let mut params = check.approve.clone();
+        params["approvalSend"] = json!("");
+        super::autopilot_runtime::answer(state, key, &params)
+            .await
+            .map_err(failed)?;
         let said = note.trim().trim_end_matches('.');
         let message = FLAGGED_DECLINE_MESSAGE.replace(
             "{note} ",
@@ -716,7 +687,7 @@ async fn decide_flagged(
         super::autopilot_runtime::send_after_prompt_closes(state, key, &message)
             .await
             .map_err(failed)?;
-        format!("The supervisor declined the removal Claude flagged as dangerous and told the agent to do it another way: \"{said}\"")
+        format!("The supervisor declined the removal Claude flagged as dangerous ({command}) and told the agent to do it another way: \"{said}\"")
     };
     autopilot::append_log(
         &state.paths,
@@ -726,10 +697,7 @@ async fn decide_flagged(
             session_id: key.1.clone(),
             title,
             project,
-            saw: format!(
-                "Claude's safety check called this removal dangerous: {}",
-                check.command.chars().take(160).collect::<String>()
-            ),
+            saw: format!("Claude's safety check called this removal dangerous: {command}"),
             did: did.clone(),
             rule: "flagged-removal".to_string(),
             outcome: autopilot::Outcome::Done,

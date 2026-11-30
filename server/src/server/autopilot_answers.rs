@@ -590,6 +590,43 @@ fn short(text: &str, max: usize) -> String {
     }
 }
 
+/// The home folder or the top of the disk: a flagged removal run there is never handed over.
+fn is_home_or_root(folder: &str) -> bool {
+    let trimmed = |path: &str| path.trim().trim_end_matches(['/', '\\']).to_string();
+    let folder = trimmed(folder);
+    folder.is_empty()
+        || folder == "~"
+        || folder == trimmed(&crate::resume_lookup::home_dir().to_string_lossy())
+}
+
+/// The card's id when the session's waiting card is a removal Claude flagged as dangerous that
+/// Autopilot, under `config` as it is now, would still hand to the supervisor: the user's minute
+/// counts as passed, so only the rules and the settings decide.
+pub(super) fn flagged_hands_over_now(
+    state: &super::AppState,
+    session: &Value,
+    key: &(String, String),
+    config: &AutopilotConfig,
+    project_path: Option<&str>,
+    now: i64,
+) -> Option<String> {
+    let mut memory = PromptMemory::default();
+    // The first look starts the wait a day back; the second is past every wait.
+    decide_prompt(
+        state,
+        session,
+        key,
+        &mut memory,
+        config,
+        project_path,
+        now - 86_400_000,
+    );
+    match decide_prompt(state, session, key, &mut memory, config, project_path, now)?.act {
+        PromptAct::Check { check, .. } => Some(check.tool_use_id),
+        _ => None,
+    }
+}
+
 fn fingerprint(text: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -928,7 +965,14 @@ pub(super) fn decide_prompt(
                     Verdict::Hold(after_ms) => hold(after_ms),
                     // Never approved by the rules: only the supervisor's answer approves it.
                     Verdict::Approve if flagged => {
-                        let Some(tool_use_id) = tool_use_id.clone() else {
+                        // The check id goes into the supervisor's answer line, so it must be a
+                        // plain id.
+                        let Some(tool_use_id) = tool_use_id.clone().filter(|id| {
+                            !id.is_empty()
+                                && id
+                                    .chars()
+                                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                        }) else {
                             return decision(
                                 "approval",
                                 saw,
@@ -945,6 +989,15 @@ pub(super) fn decide_prompt(
                             .or(project_path)
                             .unwrap_or("(unknown)")
                             .to_string();
+                        if is_home_or_root(&folder) {
+                            return decision(
+                                "flagged-removal",
+                                saw,
+                                PromptAct::Leave {
+                                    note: "Claude's safety check called this removal dangerous, and it runs in your home folder, so it waits for you.".to_string(),
+                                },
+                            );
+                        }
                         let warning = reason.clone().unwrap_or_default();
                         let approve = json!({
                             "kind": "approval",
@@ -959,6 +1012,8 @@ pub(super) fn decide_prompt(
                             PromptAct::Check {
                                 why: FLAGGED_WHY.to_string(),
                                 detail: super::autopilot_judge::flagged_check_detail(
+                                    key,
+                                    &tool_use_id,
                                     &tool,
                                     &command,
                                     &folder,

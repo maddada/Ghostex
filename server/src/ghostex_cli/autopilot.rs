@@ -42,13 +42,15 @@ terminal ended. Every decision is logged. Settings > Autopilot has every choice.
                                            finds one (every 10 minutes by default)
   ghostex autopilot decide <project-id> <session-id> --answer <pick> [--answer ...]
                          | --message <text> | --reload | --leave <note>
-                         | --approve | --decline <what to do instead>
+                         | --check <id> (--approve | --decline <what to do instead>)
                                            The supervisor's decision for one session: answer
                                            its open questions (one --answer per question, in
                                            order), tell it how to carry on, reload it on its own
                                            conversation, or leave it for you. --approve and
                                            --decline answer a removal Claude flagged as
-                                           dangerous that Autopilot handed the supervisor";
+                                           dangerous that Autopilot handed the supervisor;
+                                           --check names that card, with the id its wake
+                                           file gives";
 
 fn call(params: Value) -> CliResult<Value> {
     call_gxserver_rpc("/api/autopilot", &params, &Flags::default())
@@ -282,6 +284,7 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
     let mut reload = false;
     let mut approve = false;
     let mut decline = None;
+    let mut check = None;
     let mut rest = args.iter().skip(1);
     while let Some(arg) = rest.next() {
         let value = |rest: &mut std::iter::Skip<std::slice::Iter<'_, String>>| {
@@ -296,6 +299,7 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
             "--reload" => reload = true,
             "--approve" => approve = true,
             "--decline" => decline = Some(value(&mut rest)?),
+            "--check" => check = Some(value(&mut rest)?),
             "--json" => {}
             other => positional.push(other.to_string()),
         }
@@ -315,6 +319,7 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
         "reload": reload,
         "approve": approve,
         "decline": decline,
+        "check": check,
     }))?;
     if json_out {
         super::output::print_json(&answer);
