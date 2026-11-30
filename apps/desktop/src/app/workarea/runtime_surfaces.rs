@@ -98,8 +98,9 @@ impl GhostexGpuiApp {
             && (!slot_key.is_code_editor() || slot_key == self.active_code_editor_slot())
     }
 
-    /// Whether the view a page belongs to may show a page at all: it is the active, awake view,
-    /// nothing covers it, and no tab drag is under way.
+    /// Whether the view a page belongs to may show a page at all: it is the active, awake view and
+    /// no tab drag is under way. Menus and dialogs drawn over a page leave it mounted and show its
+    /// picture in its place (`app/element/page_cover.rs`).
     ///
     /// CDXC:CodeEditor 2026-10-25 WHY:
     /// A switch between Code windows keeps the outgoing window's page on screen for a few frames (`code_window_handoff_keeps_visible`), but only in place of the selected-window rule below. It once bypassed this whole gate, so a tab drag that began mid-switch showed the old page over the drag.
@@ -113,10 +114,6 @@ impl GhostexGpuiApp {
             // The Work page never sleeps as a view, like the GPUI pages beside it.
             && (self.project_editor_shell.is_mode_awake(mode)
                 || slot_key == ProjectWorkareaCefSurfaceSlotKey::Work)
-            && !(slot_key == ProjectWorkareaCefSurfaceSlotKey::Manage
-                && self.native_docs_browser_area_covered())
-            // Canvas's Rename and Delete dialogs are drawn where its page is.
-            && !(mode.is_canvas() && self.canvas.dialog.is_some())
             && !self.browser_tab_drag_active
             && !self.command_tab_drag_active
             && !self.workspace_tab_drag_active

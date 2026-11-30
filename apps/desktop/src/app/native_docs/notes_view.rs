@@ -634,7 +634,8 @@ impl GhostexGpuiApp {
         }
         let panel = self
             .native_docs_composer_panel(p, false, window, cx)?
-            .w(px(width));
+            .w(px(width))
+            .child(crate::app::element::page_cover());
         Some(
             deferred(anchored().position(frame.origin).child(panel))
                 .with_priority(2)
@@ -1097,9 +1098,13 @@ impl GhostexGpuiApp {
                     .children(cards),
             );
         Some(
-            deferred(anchored().position(point(px(left), top)).child(panel))
-                .with_priority(2)
-                .into_any_element(),
+            deferred(
+                anchored()
+                    .position(point(px(left), top))
+                    .child(panel.child(crate::app::element::page_cover())),
+            )
+            .with_priority(2)
+            .into_any_element(),
         )
     }
 }
