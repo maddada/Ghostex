@@ -3,11 +3,12 @@
 //! for one, and drawn by GPUI in the page's place until the cover goes.
 //!
 //! CDXC:CefRuntime 2026-11-29 WHY:
-//! Pictures are taken ahead of time, because an overlay opening must not wait for a capture: a few hundred milliseconds after the page first shows, every few seconds while it stays on screen and uncovered, and at most once a second while the pointer moves over the window outside the page (it usually leaves the page to open a menu). Each is the page's own view at its own scale (DevTools `Page.captureScreenshot`), decoded off the main thread. The page goes off screen only after the frame with the picture and the cover is on screen, and the picture stays under the page for a moment after it comes back, so neither edge shows an empty area. Live content (video, animation) stands still under a cover; the user chose this knowing (Q229). A picture is drawn only when its size and scale still match the page's (within a pixel), never squeezed. When a cover comes and there is no such picture (none yet, or one from before a resize), the page stays up a moment longer while one is taken, and goes when it lands or after `PICTURE_WAIT`; past that the page's own background shows under the cover. A page hidden for a moment (a reconcile pass, a view switch and back) keeps its picture; one hidden for `FORGET_AFTER` drops it. Hiding a view drops the keyboard on every system, so a page that had it just before a cover came gets it back when the cover goes, unless GPUI focused something outside the page meanwhile. "Just before" is the page's last check while uncovered: a dialog moves GPUI focus to its own field as it opens, before its first frame, and on macOS that already takes the first responder from the page.
+//! Pictures are taken ahead of time, because an overlay opening must not wait for a capture: a few hundred milliseconds after the page first shows, every few seconds while it stays on screen and uncovered, and at most once a second while the pointer moves over the window outside the page (it usually leaves the page to open a menu). Each is the page's own view at its own scale (DevTools `Page.captureScreenshot`), decoded off the main thread. The page goes off screen only after the frame with the picture and the cover is on screen, and the picture stays under the page for a moment after it comes back, so neither edge shows an empty area. Live content (video, animation) stands still under a cover; the user chose this knowing (Q229). A picture is drawn only when its size and scale still match the page's (within a pixel), never squeezed; without one the page's own background shows under the cover. The page goes the frame the cover comes either way: waiting for a fresh picture first kept a dialog invisible under the page for a few hundred milliseconds (Mac check of #887). A page hidden for a moment (a reconcile pass, a view switch and back) keeps its picture; one hidden for `FORGET_AFTER` drops it. Hiding a view drops the keyboard on every system, so a page that had it just before a cover came gets it back when the cover goes, unless GPUI focused something outside the page meanwhile. "Just before" is the page's last check while uncovered: a dialog moves GPUI focus to its own field as it opens, before its first frame, and on macOS that already takes the first responder from the page.
 use super::CefSurface;
 use crate::app::element::page_cover;
 use crate::cef::CefBrowser;
 use gpui::{App, AppContext as _, Bounds, Context, FocusHandle, Pixels, RenderImage, Task, Window};
+use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -23,8 +24,6 @@ const POINTER_REFRESH_EVERY: Duration = Duration::from_secs(1);
 const UNCOVER_HOLD: Duration = Duration::from_millis(150);
 /// A capture not answered by then is given up on (a page that stopped drawing).
 const CAPTURE_GIVE_UP: Duration = Duration::from_secs(5);
-/// How long a page under a new cover waits for a fitting picture before it goes anyway.
-const PICTURE_WAIT: Duration = Duration::from_millis(400);
 /// A page off screen this long drops its picture.
 const FORGET_AFTER: Duration = Duration::from_secs(10);
 /// How often an uncovered page checks whether it has the keyboard (on X11 that asks the server).
@@ -42,10 +41,6 @@ pub(crate) struct PagePicture {
     in_flight: Option<Instant>,
     /// A cover overlapped the page on its last paint.
     covered: bool,
-    /// The page is to go off screen once this frame is drawn (asked once per cover).
-    hide_asked: bool,
-    /// When the current cover came, while the page still waits for a fitting picture.
-    cover_since: Option<Instant>,
     uncovered_at: Option<Instant>,
     /// Whether the page had the keyboard at its last check while uncovered, and when that was.
     keyboard: Option<(bool, Instant)>,
@@ -112,8 +107,8 @@ impl CefSurface {
         self.picture.borrow_mut().refresh = Some(task);
     }
 
-    /// Pictures the page when its view is on screen (a cover may already be drawn under it, while
-    /// it waits for a fitting picture) and its last picture is `every` old.
+    /// Pictures the page when its view is on screen and uncovered and its last picture is `every`
+    /// old.
     pub(super) fn take_picture_if_due(&mut self, every: Duration, cx: &mut Context<Self>) {
         if !self.visible
             || !self.browser.is_shown()
@@ -122,17 +117,51 @@ impl CefSurface {
         {
             return;
         }
-        let Some(mut shot) = self.browser.capture_viewport() else {
+        let Some(shot) = self.browser.capture_viewport() else {
             return;
         };
         self.picture.borrow_mut().in_flight = Some(Instant::now());
         let picture = self.picture.clone();
+        let browser_id = self.browser.identifier();
         cx.spawn(async move |surface, cx| {
-            let data = (&mut shot.picture).await.ok().flatten();
-            let image = match data {
-                Some(data) => cx.background_spawn(async move { decode(&data) }).await,
-                None => None,
+            // CDXC:CefRuntime 2026-11-30 WHY:
+            // The whole screenshot is moved in, not only its answer: an `async move` closure that names only `shot.picture` captures that one field and drops the rest at once, the DevTools observer's registration with it, so CEF released the observer, its answer slot went, and every capture ended cancelled with no picture (Mac check of #887 at e4754d3c). Same trap as CDXC:SessionChat 2026-10-23 in cef_surface.rs.
+            let mut shot = shot;
+            let answer = (&mut shot.picture).await;
+            drop(shot);
+            let (image, outcome) = match answer {
+                Err(_) => (None, json!({ "result": "cancelled" })),
+                Ok(None) => (None, json!({ "result": "refused" })),
+                Ok(Some(data)) => {
+                    let length = data.len();
+                    match cx.background_spawn(async move { decode(&data) }).await {
+                        Ok(image) => {
+                            let size = image.size(0);
+                            (
+                                Some(image),
+                                json!({
+                                    "result": "picture",
+                                    "base64Length": length,
+                                    "size": [size.width.0, size.height.0],
+                                }),
+                            )
+                        }
+                        Err(error) => (
+                            None,
+                            json!({
+                                "result": "undecodable",
+                                "base64Length": length,
+                                "error": error,
+                            }),
+                        ),
+                    }
+                }
             };
+            crate::support_logs::append(
+                crate::support_logs::GpuiSupportLog::TerminalFocus,
+                "gpui.cef.pagePicture",
+                json!({ "browserId": browser_id, "capture": outcome }),
+            );
             {
                 let mut picture = picture.borrow_mut();
                 picture.in_flight = None;
@@ -151,16 +180,18 @@ impl CefSurface {
 }
 
 /// Base64 PNG to the BGRA picture GPUI's atlas takes.
-fn decode(data: &str) -> Option<Arc<RenderImage>> {
+fn decode(data: &str) -> Result<Arc<RenderImage>, String> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
-        .ok()?;
-    let mut pixels = image::load_from_memory(&bytes).ok()?.into_rgba8();
+        .map_err(|error| format!("base64: {error}"))?;
+    let mut pixels = image::load_from_memory(&bytes)
+        .map_err(|error| format!("png: {error}"))?
+        .into_rgba8();
     for pixel in pixels.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
 }
 
 /// Once the frame that shows the page again is drawn, gives it the keyboard back, unless GPUI
@@ -228,8 +259,6 @@ pub(super) fn paint_page_picture(
         state.covered = covered;
         if covered {
             state.uncovered_at = None;
-            state.hide_asked = false;
-            state.cover_since = Some(Instant::now());
             // Hiding a view drops the keyboard on every system (AppKit moves the first responder,
             // X11 reverts the focus of an unmapped window, Win32 of a hidden one).
             let had_keyboard =
@@ -250,26 +279,8 @@ pub(super) fn paint_page_picture(
                     "page": [bounds.size.width.as_f32(), bounds.size.height.as_f32(), scale],
                 }),
             );
-        } else {
-            state.cover_since = None;
-            browser.set_covered(false);
-            state.uncovered_at = Some(Instant::now());
-            if let Some(focused_at_cover) = state.focus_restore.take() {
-                give_focus_back(surface, browser, focused_at_cover, window);
-            }
-        }
-    }
-    // Under a new cover the page goes once a fitting picture is drawn in its place, or once it
-    // has waited long enough for one; until then it stays up and is pictured.
-    let mut picture_needed = false;
-    if state.covered && !state.hide_asked {
-        let waited = state
-            .cover_since
-            .is_none_or(|since| since.elapsed() >= PICTURE_WAIT);
-        if fitting.is_some() || waited {
-            state.hide_asked = true;
-            state.cover_since = None;
-            // Off screen once this frame (the picture and the cover) is on screen.
+            // Off screen once this frame (the picture, or the page's background, and the cover)
+            // is on screen.
             let browser = browser.clone();
             let picture = picture.clone();
             window.on_next_frame(move |_, _| {
@@ -278,8 +289,11 @@ pub(super) fn paint_page_picture(
                 }
             });
         } else {
-            picture_needed = true;
-            window.request_animation_frame();
+            browser.set_covered(false);
+            state.uncovered_at = Some(Instant::now());
+            if let Some(focused_at_cover) = state.focus_restore.take() {
+                give_focus_back(surface, browser, focused_at_cover, window);
+            }
         }
     }
     let holding = state
@@ -290,8 +304,7 @@ pub(super) fn paint_page_picture(
     } else {
         state.uncovered_at = None;
     }
-    let picture_out_of_date =
-        picture_needed || (state.image.is_some() && fitting.is_none() && !state.covered);
+    let picture_out_of_date = state.image.is_some() && fitting.is_none() && !state.covered;
     if (state.covered || holding)
         && let Some(image) = fitting
     {
