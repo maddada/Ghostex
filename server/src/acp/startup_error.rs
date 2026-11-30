@@ -20,6 +20,20 @@ pub(crate) struct AcpStartupError {
     pub family: String,
     pub message: String,
     pub is_auth: bool,
+    /// Where the card's Update Codex stands, for a Codex too old to start this chat
+    /// (codex_update_to_start.rs). `None` until the button is pressed.
+    pub codex_update: Option<CodexUpdate>,
+}
+
+/// What became of Update Codex on the "Codex needs an update" card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CodexUpdate {
+    /// The update is running.
+    Running,
+    /// Ghostex cannot update this copy: why, for Details (empty when there is nothing to add).
+    CannotUpdate(String),
+    /// The update ran and failed: the updater's own words, for Details.
+    Failed(String),
 }
 
 static STARTUP_ERRORS: LazyLock<Mutex<HashMap<(String, String), AcpStartupError>>> =
@@ -46,6 +60,7 @@ pub(crate) fn record(
                 family: family.trim().to_string(),
                 message: trimmed.to_string(),
                 is_auth,
+                codex_update: None,
             },
         );
     }
@@ -56,6 +71,20 @@ pub(crate) fn get(project_id: &str, session_id: &str) -> Option<AcpStartupError>
         map.get(&(project_id.to_string(), session_id.to_string()))
             .cloned()
     })
+}
+
+/// Whether `err` is the failed start of a Codex too old for Ghostex's sandbox check.
+pub(crate) fn codex_too_old(err: &AcpStartupError) -> bool {
+    err.family == "codex" && err.message.ends_with(CODEX_TOO_OLD_TAIL)
+}
+
+/// Records where the card's Update Codex stands. Nothing happens when the failed start is gone.
+pub(crate) fn set_codex_update(project_id: &str, session_id: &str, update: CodexUpdate) {
+    if let Ok(mut map) = STARTUP_ERRORS.lock() {
+        if let Some(err) = map.get_mut(&(project_id.to_string(), session_id.to_string())) {
+            err.codex_update = Some(update);
+        }
+    }
 }
 
 pub(crate) fn clear(project_id: &str, session_id: &str) {
@@ -356,7 +385,7 @@ pub(crate) fn agent_label(family: &str) -> &'static str {
 
 /// How the failed-start message of a Codex too old for Ghostex's sandbox check ends
 /// (`spawn_and_init_codex` in driver_codex.rs writes it): the card for it has a title of its own.
-pub(crate) const CODEX_TOO_OLD_TAIL: &str = "Update Codex, then try again.";
+pub(crate) const CODEX_TOO_OLD_TAIL: &str = "Update Codex to start it.";
 
 pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminalNotice {
     let label = agent_label(&err.family);
@@ -380,19 +409,46 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         ])
         .with_input_blocking(true);
     }
-    if err.family == "codex" && err.message.ends_with(CODEX_TOO_OLD_TAIL) {
-        return SessionChatTerminalNotice::new(
-            SESSION_CHAT_NOTICE_AGENT_EXITED,
-            SessionChatTerminalNoticeSeverity::Error,
-            SessionChatTerminalNoticeSource::Watchdog,
-            "Codex needs an update".to_string(),
-        )
-        .with_detail(err.message.clone())
-        .with_actions(vec![
-            retry_action,
-            SessionChatTerminalNoticeAction::switch_to_terminal("Open Terminal"),
-        ])
-        .with_input_blocking(true);
+    if codex_too_old(err) {
+        // The card of a Native chat: its buttons act here, so it has no Terminal view
+        // (codex_update_to_start.rs).
+        let update_action = SessionChatTerminalNoticeAction {
+            id: super::codex_update_to_start::ACTION_UPDATE_CODEX_TO_START.to_string(),
+            label: "Update Codex".to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        };
+        let card = |title: &str, text: String| {
+            SessionChatTerminalNotice::new(
+                SESSION_CHAT_NOTICE_AGENT_EXITED,
+                SessionChatTerminalNoticeSeverity::Error,
+                SessionChatTerminalNoticeSource::Watchdog,
+                title.to_string(),
+            )
+            .with_detail(text)
+            .with_input_blocking(true)
+        };
+        let details = |said: &str| Some(said.trim().to_string()).filter(|said| !said.is_empty());
+        return match &err.codex_update {
+            None => card("Codex needs an update", err.message.clone())
+                .with_actions(vec![update_action, retry_action]),
+            Some(CodexUpdate::Running) => card(
+                "Updating Codex",
+                "Ghostex is updating Codex. This chat starts when the update is done.".to_string(),
+            ),
+            Some(CodexUpdate::CannotUpdate(why)) => card(
+                "Codex was not updated",
+                "Ghostex can't update this copy of Codex. Update it with the tool that installed it, then try again.".to_string(),
+            )
+            .with_details(details(why))
+            .with_actions(vec![retry_action]),
+            Some(CodexUpdate::Failed(said)) => card(
+                "Codex was not updated",
+                "The update did not finish, so this chat was not started. Update Codex again, or update it yourself and try again.".to_string(),
+            )
+            .with_details(details(said))
+            .with_actions(vec![update_action, retry_action]),
+        };
     }
     if err.is_auth {
         SessionChatTerminalNotice::new(
