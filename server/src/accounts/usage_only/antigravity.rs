@@ -4,7 +4,7 @@
 //! sign-in, as itself, and Ghostex only keeps the numbers it prints to its status line.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
-//! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux only for now (`supported_here`).
+//! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux and macOS for now (`supported_here`).
 //!
 //! CDXC:AgentProviders 2026-11-29 WHY:
 //! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and agy 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds none of the user's plugins, hooks, skills or rules (agy's own settings, logs and built-in skills land in that home's `.gemini/antigravity-cli`; the read keeps its newest five logs), in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
@@ -53,14 +53,14 @@ const SIGNED_OUT: &str =
 const NO_USAGE: &str = "The Antigravity CLI didn't report its usage. Ghostex tries again later.";
 const STOPPED: &str = "The Antigravity CLI stopped as soon as it started. Ghostex tries again later; Details shows what it said.";
 const NO_FOLDER: &str = "Ghostex couldn't prepare the folder it reads Antigravity usage in.";
-const NOT_HERE: &str = "Antigravity usage works only on Linux computers for now.";
+const NOT_HERE: &str = "Antigravity usage works only on Linux computers and Macs for now.";
 
 /// Whether this computer reads Antigravity usage at all.
 ///
 /// CDXC:AgentProviders 2026-11-29 WHY:
-/// Linux only. Not on native Windows (the Arch PM, for the user, on Fable's security review item 5): the read is unverified there and no Windows computer was available to try it. What is untried: agy starting with a changed home folder (`HOME` without `USERPROFILE`, so agy may still use the real profile's MCP servers and skills), the status line command's quoting under cmd.exe, and agy's Credential Manager sign-in from a hidden terminal. Not on macOS (the Mac run of 2026-11-29): with `HOME` set to the read's own folder, `/usr/bin/security` finds no keychain ("A default keychain could not be found"), so agy always reads as signed out. Linking `~/Library/Keychains` into the read's home was parked: it needs its own review and the user's OK. The entry is hidden, and Add account and Switch Google account refuse, until a run on that system proves a read that works.
+/// Linux and macOS. Not on native Windows (the Arch PM, for the user, on Fable's security review item 5): the read is unverified there and no Windows computer was available to try it. What is untried: agy starting with a changed home folder (`HOME` without `USERPROFILE`, so agy may still use the real profile's MCP servers and skills), the status line command's quoting under cmd.exe, and agy's Credential Manager sign-in from a hidden terminal. The entry is hidden there, and Add account and Switch Google account refuse, until a run on that system proves a read that works. macOS was refused until 2026-11-30 (the Mac run of 2026-11-29: with `HOME` set to the read's own folder, `/usr/bin/security` found no keychain, so agy always read as signed out); the read now names the login keychain in its own home (`name_login_keychain`). Switch Google account and the signed-out card's Sign in run agy in the real home, where agy finds its keychain as when the user runs it, so they are on with the read.
 pub(crate) fn supported_here() -> bool {
-    cfg!(target_os = "linux")
+    cfg!(any(target_os = "linux", target_os = "macos"))
 }
 
 /// When Switch Google account last ran, in seconds since the epoch (0: never).
@@ -440,6 +440,8 @@ impl Folder {
         }
         make_repository_root(&work).ok()?;
         copy_saved_scope(real_home, &home);
+        #[cfg(target_os = "macos")]
+        name_login_keychain(&home);
         for logs in ["log", "crashes"] {
             keep_newest(&home, &[".gemini", "antigravity-cli", logs], 5);
         }
@@ -500,6 +502,64 @@ fn copy_saved_scope(real_home: &Path, own_home: &Path) {
             let _ = std::fs::remove_file(&own);
         }
     }
+}
+
+/// CDXC:AgentProviders 2026-11-30 WHY:
+/// User (W1297 Q5579, "Build it"): Antigravity usage on the Mac. agy keeps its sign-in in the login keychain through go-keyring (one item, service `gemini`, account `antigravity`), which runs `/usr/bin/security find-generic-password` to read it and `add-generic-password -U` to save. `security` finds keychains from `$HOME`: its search list and default keychain come from `$HOME/Library/Preferences/com.apple.security.plist`, else `$HOME/Library/Keychains/login.keychain`. With the read's own home neither exists, so agy read as signed out (the Mac run of 2026-11-29); `CFFIXED_USER_HOME` does not change that (tried on macOS 27). So each read writes that one preferences file into the read's own home, with a search list of only the login keychain, named by its real path, and no default keychain. Why this and not the parked link of `~/Library/Keychains`: nothing in the read's home points into the user's keychain folder (no link agy could write or delete through; the other keychains stay out of its search list); the keychain is named by its real path, so securityd sees the same, already unlocked keychain and asks for no unlock; and with no default keychain `add-generic-password` has nowhere to go (`security default-keychain` under the read's home: "A default keychain could not be found"), so the hidden read can find agy's sign-in but not add to the keychain. Which items it may read is still each item's own access list, as when the user runs agy: agy's item lets `/usr/bin/security` read it, and the read answers no prompt. The path comes from the account's home in the user database, not `$HOME`, because that is where macOS keeps and unlocks the login keychain (and a test server, which runs with a HOME of its own, then reads the real sign-in too). The entry needs the Apple CSP/DL module's id (`{87191ca3-…}`): with the plain CSP's (`ca2`) `security list-keychains` still prints the path but no item is found. Tried on the Mac on 2026-11-30 with agy 1.5.20: the hidden read got agy's quota in about 3 s, with and without the copied account scope, no Keychain prompt showed, and the user's own `com.apple.security.plist` (absent), search list and default keychain were unchanged afterwards. Removed when there is no login keychain, so a read then shows signed out. Not used for Antigravity's private profile (acp/antigravity_profile.rs): it keeps the real home, so the keychain was never its problem; macOS taking agy's config folder from the home folder is.
+#[cfg(target_os = "macos")]
+fn name_login_keychain(own_home: &Path) {
+    let login = account_home().and_then(|home| {
+        let keychains = home.join("Library").join("Keychains");
+        ["login.keychain-db", "login.keychain"]
+            .iter()
+            .map(|name| keychains.join(name))
+            .find(|path| path.is_file())
+    });
+    let preferences = own_home.join("Library").join("Preferences");
+    let file = preferences.join("com.apple.security.plist");
+    let Some(login) = login else {
+        let _ = std::fs::remove_file(&file);
+        return;
+    };
+    let escaped = login
+        .to_string_lossy()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    // The search list entry `security` reads: the Apple CSP/DL module's id and its service type
+    // (data and crypto).
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n<dict>\n\t<key>DLDBSearchList</key>\n\t<array>\n\t\t<dict>\n\
+         \t\t\t<key>DbName</key>\n\t\t\t<string>{escaped}</string>\n\
+         \t\t\t<key>GUID</key>\n\t\t\t<string>{{87191ca3-0fc9-11d4-849a-000502b52122}}</string>\n\
+         \t\t\t<key>SubserviceType</key>\n\t\t\t<integer>6</integer>\n\
+         \t\t</dict>\n\t</array>\n</dict>\n</plist>\n"
+    );
+    if std::fs::create_dir_all(&preferences).is_ok() {
+        let _ = write_private(&file, body.as_bytes());
+    }
+}
+
+/// The macOS account's home folder from the user database, whatever `HOME` says: where macOS
+/// keeps, and at login unlocks, this account's login keychain.
+#[cfg(target_os = "macos")]
+fn account_home() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: `getpwuid` returns null or a pointer to static storage that stays valid until the
+    // next user-database call; the folder is copied out at once.
+    let dir = unsafe {
+        let passwd = libc::getpwuid(libc::getuid());
+        if passwd.is_null() || (*passwd).pw_dir.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr((*passwd).pw_dir)
+            .to_bytes()
+            .to_vec()
+    };
+    let home = PathBuf::from(std::ffi::OsStr::from_bytes(&dir));
+    home.is_absolute().then_some(home)
 }
 
 /// Keeps the newest `keep` files in `home/<parts>` (agy writes a log per start), by name, which
