@@ -729,20 +729,30 @@ pub(crate) fn branch_name_skeleton(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization as _;
     // One spelling for an accented letter too: `é` as one character and as `e` plus a combining
     // accent draw the same, so both spellings of `café` are one name here (review of PR #946).
+    // The compatibility forms of a letter fold into it as well (NFKC): the small Roman numeral
+    // `ⅿ`, the mathematical and fullwidth letters and the `ﬁ` ligature count as the plain
+    // letters, so `ⅿain` is `main` here (review of PR #948).
     name.chars()
         .filter(|ch| !matches!(ch, '\u{FE0E}' | '\u{FE0F}' | '\u{200D}'))
-        .nfc()
+        .nfkc()
         .collect()
 }
 
-/// Whether a word of `name` mixes Latin letters with Cyrillic or Greek letters that draw like
-/// Latin ones: `main` with a Cyrillic `а`, `docs` with a Greek `ο`.
+/// Whether a part of `name` (between slashes and dashes) reads as a Latin word but has a Cyrillic
+/// or Greek letter that draws like a Latin one in it: `main` with a Cyrillic `а`, `docs` with a
+/// Greek `ο`, `e2e` with two Cyrillic `е`.
 ///
 /// CDXC:Git 2026-11-30 DECISION:
-/// Review of PR #946, round 2 (decided for the user by their coordinator: "hide, and refuse in Create, a name whose part mixes Latin letters with Cyrillic or Greek look-alike letters, same treatment as the selector/joiner twins"): such a name reads exactly like another one and no compare form catches it. It is left out of the branch lists and refused in Create; a branch that already has such a name can still be switched to by name and by Switch back. A word is a run of letters, so a name with a Latin word and a Cyrillic or Greek word (`add-русский-locale`) is not one of these, and neither is a Greek letter that reads as itself beside Latin ones (`βeta`).
+/// Review of PR #946, round 2, and of PR #948 (decided for the user by their coordinator: "hide, and refuse in Create, a name whose part mixes Latin letters with Cyrillic or Greek look-alike letters, same treatment as the selector/joiner twins", then "judge mixed alphabets per name part (between slashes and dashes), not per run of letters, so `е2е-tests`, `і18n`, `k8ѕ`, `m_а_in` are caught; `add-русский-locale` still passes"): such a name reads exactly like another one and no compare form catches it. It is left out of the branch lists and refused in Create; a branch that already has such a name can still be switched to by name and by Switch back. A part is one of these when it has a look-alike letter, every letter in it is Latin or a look-alike (so the whole part reads as Latin), and it has a Latin letter or a digit beside them. So a part with a real Cyrillic or Greek word in it passes (`русский` has letters Latin has no twin for), and so does a word written wholly in one of those alphabets with no digit. Plain-ASCII look-alikes (`rnain`) and ones that depend on the font (a Latin alpha, a dotless i, Armenian letters) are not judged: that is where the user's coordinator drew the line.
 pub(crate) fn mixes_look_alike_letters(name: &str) -> bool {
-    name.split(|ch: char| !ch.is_alphabetic())
-        .any(|word| word.chars().any(is_latin_letter) && word.chars().any(is_latin_look_alike))
+    name.split(['/', '-']).any(|part| {
+        let letters = || part.chars().filter(|ch| ch.is_alphabetic());
+        letters().any(is_latin_look_alike)
+            && letters().all(|ch| is_latin_letter(ch) || is_latin_look_alike(ch))
+            && part
+                .chars()
+                .any(|ch| is_latin_letter(ch) || ch.is_ascii_digit())
+    })
 }
 
 fn is_latin_letter(ch: char) -> bool {
@@ -755,12 +765,13 @@ fn is_latin_look_alike(ch: char) -> bool {
     matches!(
         ch,
         // Cyrillic: а в е к м н о р с т у х and their capitals where those match, plus the
-        // letters Latin took whole (ѕ і ј һ ԁ ԛ ԝ, the palochka).
-        'а' | 'е' | 'о' | 'р' | 'с' | 'у' | 'х' | 'к' | 'ѕ' | 'і' | 'ј' | 'һ' | 'ԁ' | 'ԛ' | 'ԝ' | 'ӏ'
-            | 'А' | 'В' | 'Е' | 'К' | 'М' | 'Н' | 'О' | 'Р' | 'С' | 'Т' | 'У' | 'Х' | 'Ѕ' | 'І' | 'Ј' | 'Ӏ'
-            // Greek: ο ν ι κ α ρ υ and the capitals that match Latin ones.
-            | 'ο' | 'ν' | 'ι' | 'κ' | 'α' | 'ρ' | 'υ'
-            | 'Α' | 'Β' | 'Ε' | 'Ζ' | 'Η' | 'Ι' | 'Κ' | 'Μ' | 'Ν' | 'Ο' | 'Ρ' | 'Τ' | 'Υ' | 'Χ'
+        // letters Latin took whole (ѕ і ј һ ԁ ԛ ԝ, the palochka) and the izhitsa (ѵ for v).
+        'а' | 'е' | 'о' | 'р' | 'с' | 'у' | 'х' | 'к' | 'ѕ' | 'і' | 'ј' | 'һ' | 'ԁ' | 'ԛ' | 'ԝ' | 'ӏ' | 'ѵ'
+            | 'А' | 'В' | 'Е' | 'К' | 'М' | 'Н' | 'О' | 'Р' | 'С' | 'Т' | 'У' | 'Х' | 'Ѕ' | 'І' | 'Ј' | 'Ӏ' | 'Ѵ'
+            // Greek: ο ν ι κ α ρ υ, the lunate sigma (ϲ for c) and the yot (ϳ for j), and the
+            // capitals that match Latin ones.
+            | 'ο' | 'ν' | 'ι' | 'κ' | 'α' | 'ρ' | 'υ' | 'ϲ' | 'ϳ'
+            | 'Α' | 'Β' | 'Ε' | 'Ζ' | 'Η' | 'Ι' | 'Κ' | 'Μ' | 'Ν' | 'Ο' | 'Ρ' | 'Τ' | 'Υ' | 'Χ' | 'Ϲ' | 'Ϳ'
     )
 }
 

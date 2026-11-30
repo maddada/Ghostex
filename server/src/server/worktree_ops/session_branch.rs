@@ -83,8 +83,8 @@ pub(super) fn list_branches(folder: &str) -> Value {
 }
 
 /// Of the branches that read alike (`typed_operations::branch_name_skeleton`: an emoji with and
-/// without a selector, two symbols with and without a joiner), the list keeps one: the name
-/// without the extra characters when it is there, else the shortest, so the branch the user
+/// without a selector, two spellings of an accent, a letter and its compatibility form), the list
+/// keeps one: the plain spelling when it is there, else the shortest, so the branch the user
 /// already knows stays and its twin cannot be picked by mistake. A remote row whose local name
 /// reads like a local branch without being it is left out too, since it would look like that
 /// branch's remote copy.
@@ -92,15 +92,18 @@ pub(super) fn keep_one_of_look_alikes(rows: Vec<Value>) -> Vec<Value> {
     use crate::typed_operations::branch_name_skeleton;
     let name = |row: &Value| row["name"].as_str().unwrap_or_default().to_string();
     let is_remote = |row: &Value| row["remote"] == true;
-    // The name each compare form keeps: fewest characters first, then the list's own order.
+    // The name each compare form keeps: the one that is that form itself (the plain spelling,
+    // `main` before `ⅿain`), else fewest characters, else the list's own order.
     let mut kept: HashMap<String, String> = HashMap::new();
     for row in &rows {
         let candidate = name(row);
-        let entry = kept
-            .entry(branch_name_skeleton(&candidate))
-            .or_insert_with(|| candidate.clone());
-        if candidate.chars().count() < entry.chars().count() {
-            *entry = candidate;
+        let form = branch_name_skeleton(&candidate);
+        let rank = |name: &str| (name != form, name.chars().count());
+        match kept.get(&form) {
+            Some(current) if rank(current) <= rank(&candidate) => {}
+            _ => {
+                kept.insert(form, candidate);
+            }
         }
     }
     let locals: HashMap<String, String> = rows
