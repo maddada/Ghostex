@@ -97,6 +97,7 @@ pub(crate) fn client_info() -> Value {
         "version": crate::constants::GXSERVER_VERSION,
     })
 }
+pub(crate) mod codex_update_to_start;
 pub(crate) mod startup_error;
 mod turn_quiet;
 

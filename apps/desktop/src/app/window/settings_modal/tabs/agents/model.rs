@@ -512,6 +512,8 @@ pub(super) struct HookStatusItem {
     pub(super) hook_installed: bool,
     /// `installed` | `missing` | `cliMissing` | `notRequired` | `updateRequired`.
     pub(super) status: String,
+    /// The agent's Session mode is Native, so its hook does not matter (`nativeMode`).
+    pub(super) native_mode: bool,
 }
 
 /// `SidebarAgentHookStatusMessage`.
@@ -538,6 +540,8 @@ impl HookStatus {
                                 hook_installed: agent.get("hookInstalled").and_then(Value::as_bool)
                                     == Some(true),
                                 status: text(agent, "status").unwrap_or_default(),
+                                native_mode: agent.get("nativeMode").and_then(Value::as_bool)
+                                    == Some(true),
                             })
                         })
                         .collect()
@@ -550,6 +554,38 @@ impl HookStatus {
 
     pub(super) fn item(&self, agent_id: &str) -> Option<&HookStatusItem> {
         self.agents.iter().find(|item| item.agent_id == agent_id)
+    }
+
+    /// The rows as this computer's Session mode choices say now: gxserver marks a Native agent's
+    /// row itself (server/src/agent_hooks/native_mode.rs), and this marks it the moment the
+    /// choice changes, before the next status read. A missing CLI still reads `cliMissing`, as
+    /// gxserver does: Native runs the same CLI.
+    pub(super) fn with_session_modes(mut self, modes: &Value, legacy: &Value) -> Self {
+        for item in &mut self.agents {
+            if item.native_mode {
+                continue;
+            }
+            let Some(family) = non_cli_mode_family(&item.agent_id, None) else {
+                continue;
+            };
+            if session_mode_native(modes, legacy, family) {
+                item.native_mode = true;
+                if item.status != "cliMissing" {
+                    item.status = "notRequired".to_string();
+                }
+            }
+        }
+        self
+    }
+}
+
+/// Whether `family`'s Session mode is Native: its `agentSessionMode` entry, else the legacy
+/// `agentAcpMode`, else Terminal-based (gxserver's `agent_acp_setting`, which launch reads).
+pub(super) fn session_mode_native(modes: &Value, legacy: &Value, family: &str) -> bool {
+    match modes.get(family).and_then(Value::as_str) {
+        Some(mode) if mode.eq_ignore_ascii_case("non-cli") => true,
+        Some(_) => false,
+        None => legacy.get(family).and_then(Value::as_bool) == Some(true),
     }
 }
 

@@ -154,6 +154,11 @@ fn agent_process_running(session: &Value) -> bool {
 fn cause(agent_id: &str) -> Cause {
     let mut params = Map::new();
     params.insert("agentIds".to_string(), json!([agent_id]));
+    // This session runs in a terminal, so its hook matters whatever the agent's Session mode.
+    params.insert(
+        crate::agent_hooks::native_mode::IGNORE_SESSION_MODE_PARAM.to_string(),
+        json!(true),
+    );
     let status = crate::agent_hooks::read_agent_hook_status(
         &crate::paths::get_gxserver_paths(None),
         &params,

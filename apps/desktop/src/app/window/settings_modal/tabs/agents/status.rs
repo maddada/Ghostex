@@ -77,6 +77,39 @@ fn problem_label(p: &SettingsPalette, text: &'static str) -> AnyElement {
 }
 
 impl AgentsTab {
+    /// This computer's hook status, with agents whose Session mode is Native marked as not
+    /// needing their hook (CDXC:AgentHooks 2026-11-30 in server/src/agent_hooks/native_mode.rs).
+    pub(super) fn local_hook_status(&self, cx: &gpui::App) -> Option<HookStatus> {
+        let store = self.store.read(cx);
+        let status = store
+            .host_payload("agentHookStatus")
+            .map(HookStatus::parse)?;
+        Some(status.with_session_modes(
+            &store.value("agentSessionMode"),
+            &store.value("agentAcpMode"),
+        ))
+    }
+
+    /// Whether `agent`'s hook matters: it has one and its Session mode is not Native.
+    pub(super) fn agent_hook_matters(&self, agent: &AgentButton, cx: &gpui::App) -> bool {
+        let Some(hook) = hook_agent_id(agent) else {
+            return false;
+        };
+        self.local_hook_status(cx)
+            .and_then(|status| status.item(&hook).map(|item| !item.native_mode))
+            .unwrap_or_else(|| {
+                let store = self.store.read(cx);
+                !super::model::non_cli_mode_family(&agent.agent_id, agent.icon.as_deref())
+                    .is_some_and(|family| {
+                        super::model::session_mode_native(
+                            &store.value("agentSessionMode"),
+                            &store.value("agentAcpMode"),
+                            family,
+                        )
+                    })
+            })
+    }
+
     /// The problem a row that is on shows, if any.
     pub(super) fn row_problem(
         &self,
@@ -206,18 +239,14 @@ impl AgentsTab {
     /// Fix all: install every missing CLI (its hook follows) and every missing hook.
     fn fix_all(&mut self, cx: &mut Context<Self>) {
         let agents = self.ordered_agents(cx);
-        let status = self
-            .store
-            .read(cx)
-            .host_payload("agentHookStatus")
-            .map(HookStatus::parse);
+        let status = self.local_hook_status(cx);
         let problems = self.problems(&agents, status.as_ref(), self.hook_status_loading);
         let mut hooks = Vec::new();
         for (agent, problem) in problems {
             match problem {
                 RowProblem::CliMissing => {
                     let cli_agent = self.cli_agent_id(&agent);
-                    if hook_agent_id(&agent).is_some() {
+                    if self.agent_hook_matters(&agent, cx) {
                         self.hook_after_cli.insert(cli_agent.clone());
                     }
                     self.cli_install(CliSlot::Row, &cli_agent, cx);
@@ -267,14 +296,10 @@ impl AgentsTab {
     /// Nothing installs until this is clicked.
     fn install_all_missing(&mut self, cx: &mut Context<Self>) {
         let agents = self.ordered_agents(cx);
-        let status = self
-            .store
-            .read(cx)
-            .host_payload("agentHookStatus")
-            .map(HookStatus::parse);
+        let status = self.local_hook_status(cx);
         for agent in self.missing_from_sync(&agents, status.as_ref(), self.hook_status_loading) {
             let cli_agent = self.cli_agent_id(&agent);
-            if hook_agent_id(&agent).is_some() {
+            if self.agent_hook_matters(&agent, cx) {
                 self.hook_after_cli.insert(cli_agent.clone());
             }
             self.cli_install(CliSlot::Row, &cli_agent, cx);
