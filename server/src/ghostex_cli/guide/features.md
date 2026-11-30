@@ -4504,7 +4504,11 @@ folder counts here as it does in Codex, once Codex trusts the folder: it can tig
 sandbox and it can widen it. One that sets `sandbox_mode = "danger-full-access"` gives a
 gbot chat a writable home folder and the network, and one that names or adds to a
 permission profile is followed too. Codex trusts a folder by itself the first time a chat
-may write there, so treat a config file in a gbot's folder like your own. The secret
+may write there, so treat a config file in a gbot's folder like your own. With
+`sandbox_mode = "workspace-write"` (or nothing set in a trusted folder), your
+`[sandbox_workspace_write]` settings count too: its network access, extra writable
+folders and temporary-folder exclusions. A gbot API chat keeps its own two profiles
+(read-only, or its folder and the network) whatever the file says. The secret
 folders stay hidden whatever the file says. This is about the sandbox
 setting only: MCP servers a project's config defines still start as Codex starts them,
 outside the sandbox, once Codex trusts the project.

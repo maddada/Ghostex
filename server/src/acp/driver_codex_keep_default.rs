@@ -45,11 +45,46 @@ pub(super) fn codex_own_sandbox(
     requirements_read: &Value,
     cwd: &Path,
 ) -> CodexOwnSandbox {
-    limit_to_requirements(pick_from_layers(config_read, cwd), requirements_read)
+    limit_to_requirements(pick_from_layers(config_read, cwd).0, requirements_read)
 }
 
-/// What one layer asks for, `default_permissions` before `sandbox_mode`.
-fn layer_sandbox(layer: &Value) -> Option<CodexOwnSandbox> {
+/// What the user's own Codex config adds to the workspace level for the chat's folder: its
+/// `[sandbox_workspace_write]` table. Nothing unless [`codex_own_sandbox`] is the workspace level
+/// and Codex would apply the table to it.
+///
+/// CDXC:AgentSandbox 2026-11-30 DECISION:
+/// User (W58 Q247): "Match Codex exactly no need to be more secure than them". These chats ran the workspace level as Ghostex's own workspace profile with the network off and no folders besides the chat's, whatever `[sandbox_workspace_write]` said. Codex applies that table when workspace-write comes from `sandbox_mode` or from its default for a folder with a trust entry, and not when a layer names the built-in profile with `default_permissions = ":workspace"` (measured, codex-cli 0.172.0), so the same holds here. The values are the ones `config/read` reports as in force for the folder: Codex has merged the enabled layers by then (a later layer's `writable_roots` replaces an earlier one's), resolved the folders to absolute paths, and left out a folder it does not trust. Ghostex's `-c` flag sets none of them.
+/// SEE-ALSO: `codex_workspace_roots_with` in server/src/agents/codex_profile_roots.rs writes them into the profile, under the deny list and the held folders.
+pub(super) fn codex_workspace_extras(
+    config_read: &Value,
+    requirements_read: &Value,
+    cwd: &Path,
+) -> crate::agents::CodexWorkspaceExtras {
+    let (pick, named_by_profile) = pick_from_layers(config_read, cwd);
+    let workspace = limit_to_requirements(pick, requirements_read) == CodexOwnSandbox::Workspace;
+    let table = config_read.pointer("/config/sandbox_workspace_write");
+    let (Some(table), true) = (table, workspace && !named_by_profile) else {
+        return crate::agents::CodexWorkspaceExtras::default();
+    };
+    let flag = |key: &str| table.get(key).and_then(Value::as_bool).unwrap_or(false);
+    crate::agents::CodexWorkspaceExtras {
+        network_access: flag("network_access"),
+        writable_roots: table
+            .get("writable_roots")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        exclude_slash_tmp: flag("exclude_slash_tmp"),
+        exclude_tmpdir_env_var: flag("exclude_tmpdir_env_var"),
+    }
+}
+
+/// What one layer asks for, `default_permissions` before `sandbox_mode`, and whether it named a
+/// permission profile.
+fn layer_sandbox(layer: &Value) -> Option<(CodexOwnSandbox, bool)> {
     let text = |key: &str| {
         layer
             .pointer(&format!("/config/{key}"))
@@ -58,30 +93,35 @@ fn layer_sandbox(layer: &Value) -> Option<CodexOwnSandbox> {
             .filter(|value| !value.is_empty())
     };
     if let Some(profile) = text("default_permissions") {
-        return Some(match profile {
+        let named = match profile {
             ":danger-full-access" => CodexOwnSandbox::FullAccess,
             ":workspace" => CodexOwnSandbox::Workspace,
             ":read-only" => CodexOwnSandbox::ReadOnly,
             // An unknown built-in name: Codex would refuse it, so nothing wider than read-only.
             name if name.starts_with(':') => CodexOwnSandbox::ReadOnly,
             name => CodexOwnSandbox::Custom(name.to_string()),
-        });
+        };
+        return Some((named, true));
     }
-    text("sandbox_mode").map(|mode| match mode {
-        "danger-full-access" => CodexOwnSandbox::FullAccess,
-        "workspace-write" => CodexOwnSandbox::Workspace,
-        _ => CodexOwnSandbox::ReadOnly,
+    text("sandbox_mode").map(|mode| {
+        let named = match mode {
+            "danger-full-access" => CodexOwnSandbox::FullAccess,
+            "workspace-write" => CodexOwnSandbox::Workspace,
+            _ => CodexOwnSandbox::ReadOnly,
+        };
+        (named, false)
     })
 }
 
 /// The pick of the config layers, lowest to highest: the highest enabled layer that names a
-/// sandbox wins, a project's `.codex/config.toml` like any other.
+/// sandbox wins, a project's `.codex/config.toml` like any other. With it, whether that layer
+/// named a permission profile (`default_permissions`) and not a `sandbox_mode`.
 ///
 /// CDXC:AgentSandbox 2026-11-30 DECISION:
 /// User (W58 Q247, on whether a config file inside the folder may widen a chat Ghostex put on its deny profiles): "Match Codex exactly no need to be more secure than them". A trusted project's layer counts the way Codex counts it, so it can widen the chat as well as tighten it: `sandbox_mode = "danger-full-access"` there gives a gbot chat a writable home folder and the network, as it would in Codex, and a project that names a profile of its own or adds to the user's profile is followed too (`ghostex-keep` extends the merged profile). This replaces the tighten-only rule of PR #877's security review (finding 2), under which a project layer could only lower the pick and anything that could not be compared became read-only. What the decision does not touch: the secret folders stay denied on every level, the managed limits apply (`limit_to_requirements`), and the profile Ghostex writes for the thread is its own (`thread_profile_config`, `profile_named_in_files`), which no config file adds to.
-fn pick_from_layers(config_read: &Value, cwd: &Path) -> CodexOwnSandbox {
+fn pick_from_layers(config_read: &Value, cwd: &Path) -> (CodexOwnSandbox, bool) {
     let Some(layers) = config_read.get("layers").and_then(Value::as_array) else {
-        return CodexOwnSandbox::ReadOnly;
+        return (CodexOwnSandbox::ReadOnly, false);
     };
     // `config/read` lists layers from highest to lowest.
     let asked = layers.iter().find_map(|layer| {
@@ -95,11 +135,12 @@ fn pick_from_layers(config_read: &Value, cwd: &Path) -> CodexOwnSandbox {
         }
     });
     asked.unwrap_or_else(|| {
-        if folder_has_trust_entry(config_read.pointer("/config/projects"), cwd) {
+        let default = if folder_has_trust_entry(config_read.pointer("/config/projects"), cwd) {
             CodexOwnSandbox::Workspace
         } else {
             CodexOwnSandbox::ReadOnly
-        }
+        };
+        (default, false)
     })
 }
 
@@ -292,13 +333,17 @@ pub(super) fn check_thread_reply(
     ) = match plain {
         "ghostex-ro" | "ghostex-api-ro" => (false, false, false, None, Vec::new()),
         // Written out: `/tmp` is an entry of the profile, and Codex lists it.
+        // The network and the folders the user's own Codex config adds are part of `listed`
+        // (`CodexWorkspaceExtras`).
         "ghostex-ws" if listed.written_out => {
             let mut roots = own;
-            roots.push(PathBuf::from("/tmp"));
-            roots.extend(Path::new("/tmp").canonicalize().ok());
-            (true, false, false, None, roots)
+            if !listed.excludes_slash_tmp {
+                roots.push(PathBuf::from("/tmp"));
+                roots.extend(Path::new("/tmp").canonicalize().ok());
+            }
+            (true, listed.network, false, None, roots)
         }
-        "ghostex-ws" => (true, false, false, Some(":workspace"), own),
+        "ghostex-ws" => (true, listed.network, false, Some(":workspace"), own),
         "ghostex-api-ws" => (true, true, true, None, own),
         "ghostex-full" if linux => {
             let mut roots = always.clone();
@@ -344,6 +389,13 @@ pub(super) fn check_thread_reply(
     if excludes_tmp && (linux || !full) && (slash_tmp_open || tmpdir_open) {
         return Wider("the temporary folders are writable".to_string());
     }
+    // A workspace chat whose own Codex config keeps a temporary folder out.
+    if plain == "ghostex-ws"
+        && ((listed.excludes_slash_tmp && slash_tmp_open)
+            || (listed.excludes_tmpdir && tmpdir_open))
+    {
+        return Wider("the temporary folders are writable".to_string());
+    }
     if let Some(profile) = reply
         .get("activePermissionProfile")
         .filter(|p| p.is_object())
@@ -367,6 +419,7 @@ pub(super) fn keep_default_thread_config(
     sandbox: &CodexOwnSandbox,
     api: bool,
     deny_paths: &[String],
+    held: &[String],
 ) -> (&'static str, Option<Value>) {
     match (sandbox, api) {
         (CodexOwnSandbox::ReadOnly | CodexOwnSandbox::Custom(_), true) => ("ghostex-api-ro", None),
@@ -377,9 +430,11 @@ pub(super) fn keep_default_thread_config(
         (CodexOwnSandbox::Workspace, false) => ("ghostex-ws", None),
         (CodexOwnSandbox::FullAccess, false) => ("ghostex-full", None),
         (CodexOwnSandbox::Custom(parent), false) => {
-            let filesystem: Map<String, Value> = deny_paths
+            // The folders held in place for this profile (`keep_profile_held`), then the denies.
+            let filesystem: Map<String, Value> = held
                 .iter()
-                .map(|path| (path.clone(), json!("deny")))
+                .map(|folder| (folder.clone(), json!("write")))
+                .chain(deny_paths.iter().map(|path| (path.clone(), json!("deny"))))
                 .collect();
             (
                 KEEP_CUSTOM_PROFILE,
@@ -387,6 +442,115 @@ pub(super) fn keep_default_thread_config(
             )
         }
     }
+}
+
+/// The folders a chat on `ghostex-keep` holds in place: the ones between a folder the extended
+/// profile (`parent`) makes writable and a denied path. `reply` is the answer to the thread open,
+/// `config_read` Codex's config for the chat's folder, `had` the folders the thread's own table
+/// listed for this already. Nothing outside Linux.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// `ghostex-keep` extends a profile of the user's or the folder's own, so what it makes writable is not Ghostex's to know beforehand, and the folders it holds in place like the other profiles do (`CodexProfileRoots` in server/src/agents/codex_profile_roots.rs) are worked out once a thread is open. The thread's reply says which folders the profile makes writable; Codex never lists the folder the thread runs in, so whether that one is writable is read from the profile's merged table in `config/read`: its `extends` chain ends in `:workspace`, it sets `":project_roots"` to write, or its closest entry for the folder says write (measured on codex-cli 0.172.0 for each form, and for a profile that leaves the folder read-only). The host opens the thread, works these out and starts Codex once more with them in the table before any turn runs (`spawn_and_init_codex`). They widen nothing: a folder is held only inside a place the profile already makes writable, and never at or under an entry of the profile that says anything but write.
+pub(super) fn keep_profile_held(
+    reply: &Value,
+    config_read: &Value,
+    parent: &str,
+    cwd: &Path,
+    home: Option<&Path>,
+    deny_paths: &[String],
+    had: &[String],
+) -> Vec<String> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    let Some(sandbox) = reply.get("sandbox").filter(|sandbox| sandbox.is_object()) else {
+        return Vec::new();
+    };
+    if sandbox.get("type").and_then(Value::as_str) != Some("workspaceWrite") {
+        return Vec::new();
+    }
+    let real = |path: &Path| path.canonicalize().ok();
+    // The profile's own path entries, the closest profile in the chain first, and whether the
+    // chain gives the thread's folder to write.
+    let profiles = config_read.pointer("/config/permissions");
+    let mut entries: Vec<(PathBuf, bool)> = Vec::new();
+    let mut project_roots: Option<bool> = None;
+    let mut workspace = false;
+    let mut name = parent.to_string();
+    for _ in 0..8 {
+        if name.starts_with(':') {
+            workspace = name == ":workspace";
+            break;
+        }
+        let Some(table) = profiles.and_then(|profiles| profiles.get(&name)) else {
+            break;
+        };
+        for (key, access) in table
+            .get("filesystem")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            let Some(access) = access.as_str() else {
+                continue;
+            };
+            if key == ":project_roots" {
+                project_roots.get_or_insert(access == "write");
+                continue;
+            }
+            let path = match (key.as_str(), key.strip_prefix("~/"), home) {
+                ("~", _, Some(home)) => home.to_path_buf(),
+                (_, Some(rest), Some(home)) => home.join(rest),
+                _ => PathBuf::from(key),
+            };
+            if !path.is_absolute() || key.contains('*') {
+                continue;
+            }
+            if let Some(path) = real(&path) {
+                if !entries.iter().any(|(known, _)| known == &path) {
+                    entries.push((path, access == "write"));
+                }
+            }
+        }
+        match table.get("extends").and_then(Value::as_str) {
+            Some(next) => name = next.to_string(),
+            None => break,
+        }
+    }
+    let mut writable: Vec<PathBuf> = sandbox
+        .get("writableRoots")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|root| !had.iter().any(|folder| folder == root))
+        .filter_map(|root| real(Path::new(root)))
+        .collect();
+    if sandbox.get("excludeSlashTmp").and_then(Value::as_bool) != Some(true) {
+        writable.extend(real(Path::new("/tmp")));
+    }
+    if let Some(chat) = real(cwd) {
+        // The closest entry at or above the folder decides; with none, the chain does.
+        let closest = entries
+            .iter()
+            .filter(|(path, _)| chat.starts_with(path))
+            .max_by_key(|(path, _)| path.components().count());
+        let chat_writable = match closest {
+            Some((_, writes)) => *writes,
+            None => project_roots.unwrap_or(workspace),
+        };
+        if chat_writable {
+            writable.push(chat);
+        }
+    }
+    crate::agents::codex_held_folders(&writable, deny_paths)
+        .into_iter()
+        .filter(|folder| {
+            !entries
+                .iter()
+                .any(|(path, writes)| !writes && Path::new(folder).starts_with(path))
+        })
+        .collect()
 }
 
 /// The `config` of a thread open that defines the profile `table` under `name` and runs the
