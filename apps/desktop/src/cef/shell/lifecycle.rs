@@ -49,9 +49,13 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
     let args = cef::args::Args::new();
     let platform_runtime = platform::load_cef_runtime()?;
     crate::crash_report::note_cef_phase("loadLibraryDone");
+    let loaded_library = platform_runtime.library_path();
+    *CEF_LOADED_LIBRARY
+        .lock()
+        .expect("CEF loaded library mutex should not be poisoned") = loaded_library.clone();
 
     if cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0).is_null() {
-        anyhow::bail!(unsupported_cef_api_message());
+        anyhow::bail!(unsupported_cef_api_message(loaded_library.as_deref()));
     }
     platform::install_application_hooks();
 
@@ -166,11 +170,11 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 ///
 /// CDXC:CefRuntime 2026-10-27 WHY:
 /// A libcef from an older CEF answers `cef_api_hash(CEF_API_VERSION_LAST)` with NULL ("Request for unsupported CEF API version"), and the `cef_execute_process` call after it then aborts the whole app with SIGTRAP (GitHub #339). Checking the answer turns that into the web runtime's start error. On Linux the library is the one the loader picked, which can be a stray libcef.so found through the executable's `$ORIGIN` runpath when the runtime is started without the bootstrap, so the message names it.
-fn unsupported_cef_api_message() -> String {
+fn unsupported_cef_api_message(library: Option<&std::path::Path>) -> String {
     let expected = env!("GHOSTEX_CEF_VERSION");
     #[cfg(target_os = "linux")]
-    if let Some(library) = loaded_libcef_path() {
-        return match crate::cef_library_version::libcef_build_version(&library) {
+    if let Some(library) = library {
+        return match crate::cef_library_version::libcef_build_version(library) {
             Ok(Some(found)) => format!(
                 "Ghostex loaded the Chromium runtime at {}, which is CEF {found}, but this build needs CEF {expected}. Remove that old copy, then restart Ghostex.",
                 library.display()
@@ -181,31 +185,30 @@ fn unsupported_cef_api_message() -> String {
             ),
         };
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = library;
     format!(
         "The loaded Chromium runtime does not support CEF {expected}, which this build needs. Reinstall the web runtime, then restart Ghostex."
     )
 }
 
-/// The file the dynamic loader mapped libcef from.
-#[cfg(target_os = "linux")]
-fn loaded_libcef_path() -> Option<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStrExt as _;
-    // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name only looks the symbol up, and
-    // dladdr fills `info` with pointers into the loader's own tables, read before returning.
-    unsafe {
-        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"cef_api_hash".as_ptr());
-        if symbol.is_null() {
-            return None;
-        }
-        let mut info = std::mem::zeroed::<libc::Dl_info>();
-        if libc::dladdr(symbol, &mut info) == 0 || info.dli_fname.is_null() {
-            return None;
-        }
-        let path = std::ffi::CStr::from_ptr(info.dli_fname);
-        Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
-            path.to_bytes(),
-        )))
-    }
+/// The libcef file this process loaded, once `platform::load_cef_runtime` succeeded.
+static CEF_LOADED_LIBRARY: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// The libcef file this process loaded, for the start-failure log line. `None` until a start got
+/// as far as loading it.
+pub fn loaded_library_path() -> Option<std::path::PathBuf> {
+    CEF_LOADED_LIBRARY
+        .lock()
+        .expect("CEF loaded library mutex should not be poisoned")
+        .clone()
+}
+
+/// Whether this process has loaded libcef (Linux links it at load). Its files cannot be replaced
+/// under it (Windows keeps a loaded DLL locked), and a start that got this far did not fail on a
+/// missing or damaged file.
+pub fn library_held_by_process() -> bool {
+    cfg!(target_os = "linux") || loaded_library_path().is_some()
 }
 
 static CEF_START_ERROR: Mutex<Option<String>> = Mutex::new(None);

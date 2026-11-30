@@ -450,12 +450,14 @@ view from the strip.
   the runtime starts quietly a few seconds after Ghostex opens, so pages open
   fast. When an app update brings a new version of the runtime, an installed
   runtime updates by itself in the background after Ghostex opens (web views
-  show Updating web runtime until it is done). Settings > Integrations >
-  Embedded browser (Chromium runtime (CEF))
+  show Updating web runtime until it is done). Settings > Browser > Web
+  runtime (Chromium runtime (CEF))
   installs, reinstalls or uninstalls it; the Install button on the first view
   that needs it does the same. Uninstall while the runtime is running removes
   it the next time Ghostex starts (Keep installed undoes that until then); on
-  Windows a Reinstall while it runs is done at the next start too.
+  Windows a Reinstall while it runs is done at the next start too. If the
+  runtime does not start, the view says why, and Retry downloads a clean copy
+  and starts it.
   Annotate the current page
   with Agentation (the pen) in the Browser toolbar; GitHub pages disallow that tool.
   Each element, text or area you pick is captured as a picture along with

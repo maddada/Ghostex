@@ -618,7 +618,7 @@ pub(crate) fn configure_cef_framework_path_for_process() -> bool {
     #[cfg(not(target_os = "linux"))]
     let runtime_dir = bundled_cef_runtime_dir()
         .or_else(|| {
-            let configured = env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from)?;
+            let configured = configured_cef_runtime_dir()?;
             verify_cef_runtime_dir(&configured).ok()?;
             Some(configured)
         })
@@ -639,6 +639,101 @@ pub(crate) fn configure_cef_framework_path_for_process() -> bool {
         }
     }
     found
+}
+
+/// The folder `GHOSTEX_CEF_DIR` names, unless it is another Ghostex version's runtime.
+///
+/// CDXC:CefRuntime 2026-11-30 WHY:
+/// GitHub #889: Ghostex writes the runtime folder it chose into `GHOSTEX_CEF_DIR` for its helper processes, and on Windows the updater it starts, and the Ghostex that updater starts, inherit it. After an update that sealed a new CEF, the new app found the previous version's folder there, loaded its libcef.dll and showed "does not support CEF <new>" on the web views; Retry and Reinstall started the same folder again, so the card came back until Ghostex was quit and opened by hand. A folder the component store installed says what it holds in its marker, so one that is not this build's CEF is skipped and reported, and the store's current version decides (which also lets the launch-time update of an older runtime run, app/cef_deferred_startup.rs). A folder without a marker (one a developer points the variable at) is used as before. SEE-ALSO: `clear_cef_runtime_folder_for_next_launch` below, which stops handing the folder on.
+#[cfg(not(target_os = "linux"))]
+fn configured_cef_runtime_dir() -> Option<PathBuf> {
+    let configured = env::var_os(CEF_RUNTIME_DIR_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)?;
+    let Some(marker) = component_store::read_install_marker(&configured) else {
+        return Some(configured);
+    };
+    let expected = expected_cef_component_version();
+    if marker.name == CEF_COMPONENT && marker.version == expected {
+        return Some(configured);
+    }
+    static REPORTED: std::sync::Once = std::sync::Once::new();
+    REPORTED.call_once(|| {
+        crate::support_logs::append_always(
+            crate::support_logs::GpuiSupportLog::HostLifecycle,
+            "gpui.cefRuntime.inheritedFolderSkipped",
+            serde_json::json!({
+                "folder": configured.display().to_string(),
+                "holds": format!("{} {}", marker.name, marker.version),
+                "needs": expected,
+            }),
+        );
+    });
+    None
+}
+
+/// Takes this version's runtime folder out of what the next Ghostex inherits: `GHOSTEX_CEF_DIR`,
+/// and the folder's entry on `PATH` (cef/windows.rs puts it there). `command` is the program that
+/// starts it; `None` changes this process's own environment, for a starter Ghostex cannot hand a
+/// command to (the Windows updater), and returns what to put back with
+/// `restore_cef_runtime_folder` when that start fails.
+///
+/// CDXC:CefRuntime 2026-11-30 WHY:
+/// GitHub #889: the Ghostex an update or Go back starts next can be a build that still trusts an inherited folder (12.6.0 and earlier), and it needs its own CEF, not this one's. The Linux relaunch already drops it (linux_updater.rs `prepare_relaunch_environment`).
+#[cfg(target_os = "windows")]
+pub(crate) fn clear_cef_runtime_folder_for_next_launch(
+    command: Option<&mut std::process::Command>,
+) -> Option<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    let runtime_dir = env::var_os(CEF_RUNTIME_DIR_ENV)?;
+    let path = env::var_os("PATH");
+    let kept_path = path.as_ref().and_then(|path| {
+        env::join_paths(env::split_paths(path).filter(|entry| entry.as_os_str() != runtime_dir))
+            .ok()
+    });
+    match command {
+        Some(command) => {
+            command.env_remove(CEF_RUNTIME_DIR_ENV);
+            if let Some(kept_path) = kept_path {
+                command.env("PATH", kept_path);
+            }
+        }
+        // SAFETY: called on the main thread right before Ghostex quits for the update; Windows
+        // serialises environment reads and writes itself.
+        None => unsafe {
+            env::remove_var(CEF_RUNTIME_DIR_ENV);
+            if let Some(kept_path) = kept_path {
+                env::set_var("PATH", kept_path);
+            }
+        },
+    }
+    Some((runtime_dir, path))
+}
+
+/// Puts back what `clear_cef_runtime_folder_for_next_launch(None)` took out, when Ghostex keeps
+/// running after all.
+#[cfg(target_os = "windows")]
+pub(crate) fn restore_cef_runtime_folder(
+    previous: Option<(std::ffi::OsString, Option<std::ffi::OsString>)>,
+) {
+    let Some((runtime_dir, path)) = previous else {
+        return;
+    };
+    // SAFETY: as in `clear_cef_runtime_folder_for_next_launch`.
+    unsafe {
+        env::set_var(CEF_RUNTIME_DIR_ENV, runtime_dir);
+        if let Some(path) = path {
+            env::set_var("PATH", path);
+        }
+    }
+}
+
+/// Whether the runtime this process is pointed at is the component Ghostex downloaded, which it
+/// can download again: not one carried beside the app, and not a folder a developer named.
+#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
+pub(crate) fn cef_runtime_is_downloaded_component() -> bool {
+    env::var_os(CEF_RUNTIME_DIR_ENV)
+        .map(PathBuf::from)
+        .is_some_and(|runtime_dir| component_store::read_install_marker(&runtime_dir).is_some())
 }
 
 /// The component store's current CEF, when it is installed and is the version this build needs.
@@ -686,7 +781,7 @@ pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, St
             verify_cef_runtime_dir(&runtime_dir)?;
             return Ok(CefRuntimeReadiness::Ready);
         }
-        if let Some(runtime_dir) = env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from) {
+        if let Some(runtime_dir) = configured_cef_runtime_dir() {
             verify_cef_runtime_dir(&runtime_dir)?;
             return Ok(CefRuntimeReadiness::Ready);
         }

@@ -169,7 +169,11 @@ fn spawn_swap(kept: &std::path::Path) -> Result<(), String> {
         .ok_or("can't tell where Ghostex runs from")?;
     let script = kept_dir().join("go-back.ps1");
     std::fs::write(&script, SWAP_SCRIPT).map_err(|error| error.to_string())?;
-    std::process::Command::new("powershell.exe")
+    let mut command = std::process::Command::new("powershell.exe");
+    // The older Ghostex this starts needs its own Chromium runtime, not this version's
+    // (CDXC:CefRuntime 2026-11-30 in cef_component_window.rs).
+    crate::cef_component_window::clear_cef_runtime_folder_for_next_launch(Some(&mut command));
+    command
         .args([
             "-NoProfile",
             "-NonInteractive",

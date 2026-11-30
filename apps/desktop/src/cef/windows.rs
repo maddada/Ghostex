@@ -66,7 +66,17 @@ static PUMP_DISPATCH_PENDING: AtomicBool = AtomicBool::new(false);
 static PUMP_DISPATCH_DELAY_MS: Mutex<i64> = Mutex::new(PUMP_PLACEHOLDER_DELAY_MS);
 
 /// libcef.dll, loaded from the verified runtime folder for the rest of the process.
-pub(super) struct PlatformCefRuntime;
+pub(super) struct PlatformCefRuntime {
+    library: std::path::PathBuf,
+}
+
+impl PlatformCefRuntime {
+    /// The libcef.dll this process loaded by its full path. The delay-loaded CEF calls bind to
+    /// the module of that name already in the process, which is this one.
+    pub(super) fn library_path(&self) -> Option<std::path::PathBuf> {
+        Some(self.library.clone())
+    }
+}
 
 /// CDXC:CefRuntime 2026-09-28 WHY:
 /// ghostex-gpui.exe delay-loads libcef.dll (apps/desktop/build.rs) so it starts without the optional web runtime. Before the first CEF call this loads the installed component's libcef.dll by full path with LOAD_WITH_ALTERED_SEARCH_PATH, so its own imports (chrome_elf.dll) resolve from that folder and the delay-load helper then finds the module already loaded. The folder also goes first on PATH, for the helper subprocess (load-time linked) and anything Chromium loads by name, which is exactly what the bootstrap arranged before it stopped installing CEF; SetDllDirectoryW is not used because it would put Chromium's DLLs ahead of System32 for the whole app. Development layouts keep the DLL beside the executable, which is the same path.
@@ -106,9 +116,13 @@ pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
         }
     }
     let current_path = std::env::var_os("PATH").unwrap_or_default();
-    if !std::env::split_paths(&current_path).any(|path| path == runtime_dir) {
+    // First, not just present: a Ghostex started by an older version's updater inherits that
+    // version's runtime folder at the front of PATH (GitHub #889), and the helper processes take
+    // the first libcef.dll they find there.
+    if std::env::split_paths(&current_path).next().as_ref() != Some(&runtime_dir) {
         let joined = std::env::join_paths(
-            std::iter::once(runtime_dir.clone()).chain(std::env::split_paths(&current_path)),
+            std::iter::once(runtime_dir.clone())
+                .chain(std::env::split_paths(&current_path).filter(|path| *path != runtime_dir)),
         )
         .context("the CEF runtime folder cannot be added to PATH")?;
         // SAFETY: runs on the main thread inside cef::initialize, before CEF starts its own
@@ -123,7 +137,7 @@ pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
             runtime_dir.display()
         );
     }
-    Ok(PlatformCefRuntime)
+    Ok(PlatformCefRuntime { library })
 }
 
 pub(super) fn prepare_application() {

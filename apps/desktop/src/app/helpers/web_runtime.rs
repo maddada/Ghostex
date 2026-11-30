@@ -53,6 +53,19 @@ pub(crate) fn set_web_runtime_install_is_update(update: bool) {
     WEB_RUNTIME_INSTALL_IS_UPDATE.store(update, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether the failure the web views show came from starting the runtime (not from downloading
+/// it), so Retry knows the files on disk were tried and did not work.
+static WEB_RUNTIME_START_FAILED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_web_runtime_start_failed(failed: bool) {
+    WEB_RUNTIME_START_FAILED.store(failed, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn web_runtime_start_failed() -> bool {
+    WEB_RUNTIME_START_FAILED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn web_runtime_state() -> WebRuntimeState {
     WEB_RUNTIME_STATE
         .lock()
