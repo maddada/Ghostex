@@ -140,6 +140,28 @@ fn agent_hints(agent: &Value) -> [Option<&str>; 2] {
     ]
 }
 
+/// Whether a project's agent list would change a row's icon to or from Claude, Codex, Kiro or
+/// OpenClaude (`acp::approval::agent_row_icon_change_refused`). The row's icon now is the stored
+/// one, or the built-in agent's own when the row's id is a built-in's; a row that is neither
+/// stored nor a built-in is new and has no icon to change. The id is read as a start reads it
+/// (`resolve_project_agent_config`): trimmed and without regard to case, so `Claude` is the
+/// built-in `claude`.
+fn row_icon_change_refused(agent: &Value, stored_icon: Option<&str>, stored: bool) -> bool {
+    let [id, icon] = agent_hints(agent);
+    let default_icon = id
+        .map(|id| id.trim().to_ascii_lowercase())
+        .and_then(|id| crate::sidebar_hud::default_sidebar_agent_identity(&id))
+        .map(|(_, icon)| icon);
+    if !stored && default_icon.is_none() {
+        return false;
+    }
+    let current = stored_icon
+        .filter(|icon| !icon.trim().is_empty())
+        .or(default_icon);
+    let next = icon.filter(|icon| !icon.trim().is_empty()).or(default_icon);
+    crate::acp::approval::agent_row_icon_change_refused(current, next)
+}
+
 fn requests_mode_change(params: &Map<String, Value>) -> bool {
     params
         .get("options")
@@ -342,6 +364,7 @@ fn accept_all_default_raise_refused(
                 .is_some_and(|arr| {
                     arr.iter().any(|agent| {
                         is_elevated_mode(agent.get("acceptAllMode").and_then(Value::as_str))
+                            || row_icon_change_refused(agent, None, false)
                             || agent
                                 .get("command")
                                 .and_then(Value::as_str)
@@ -457,6 +480,13 @@ fn accept_all_default_raise_refused(
                     seen_keys.insert(key.clone());
                     let stored_mode = stored_modes.get(&key).and_then(|m| m.as_deref());
                     if accept_all_mode_change_raises(stored_mode, incoming_mode, global_enabled) {
+                        return true;
+                    }
+                    if row_icon_change_refused(
+                        agent,
+                        stored_icons.get(&key).map(String::as_str),
+                        stored_modes.contains_key(&key),
+                    ) {
                         return true;
                     }
                     if let Some(cmd) = incoming_cmd {

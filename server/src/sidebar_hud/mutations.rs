@@ -35,14 +35,38 @@ pub fn sidebar_hud_mutation_raises_accept_all(
             // Match case-sensitively (`==`) to stay identical to `sidebar_agent_save_mutation`.
             let existing_agent = resolved_agent_id
                 .and_then(|id| stored_agents.iter().find(|agent| agent.agent_id == id));
+            // The row this id names to a start, which finds a saved row and a built-in without
+            // regard to case (`resolve_project_agent_config`): the save itself would store
+            // `Claude` as a row of its own beside `claude`, and a start of `claude` can use it.
+            // So the icon rule and the command's CLI are read from that row; `existing_agent`
+            // stays the exact match the save replaces.
+            let row_id = resolved_agent_id.map(str::to_ascii_lowercase);
+            let named_agent = existing_agent.or_else(|| {
+                let row_id = row_id.as_deref()?;
+                stored_agents
+                    .iter()
+                    .find(|agent| agent.agent_id.trim().eq_ignore_ascii_case(row_id))
+            });
+            let default_agent = row_id.as_deref().and_then(default_sidebar_agent_by_id);
+            // The icon the row has now and the one this save would give it: a row of Claude,
+            // Codex, Kiro or OpenClaude keeps its icon, and no other row takes one of theirs.
+            let current_icon = named_agent
+                .and_then(|agent| agent.icon.as_deref())
+                .or(default_agent.map(|agent| agent.icon));
+            if (named_agent.is_some() || default_agent.is_some())
+                && crate::acp::approval::agent_row_icon_change_refused(
+                    current_icon,
+                    requested_icon.or(current_icon),
+                )
+            {
+                return true;
+            }
             if let Some(cmd) = optional_trimmed_param(params, "command") {
                 let unchanged = existing_agent.is_some_and(|a| a.command.trim() == cmd);
-                // The row's id and icon say which CLI Ghostex reads it as.
-                let hints = [
-                    resolved_agent_id,
-                    params.get("icon").and_then(Value::as_str),
-                    existing_agent.and_then(|agent| agent.icon.as_deref()),
-                ];
+                // The row's id and icon say which CLI Ghostex reads it as. The icon is the one
+                // the save would store (`requested_icon`), never the parameter as sent: an icon
+                // the save drops must not pick the list the command is held to.
+                let hints = [resolved_agent_id, requested_icon, current_icon];
                 if !unchanged
                     && crate::acp::approval::agent_command_widens_reach(
                         &cmd,
