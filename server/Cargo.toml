@@ -67,6 +67,8 @@ ureq = { version = "3.5", features = ["json"] }
 opentunnel = "0.6.2"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+# Native Muse Code speaks MSP through Meta's own Rust SDK; pin the exact Muse Code release it pairs with (acp/driver_muse/).
+muse-code-sdk = "=1.4.25"
 # `fallible_uint`: rusqlite 0.38 moved the u64 column reads and writes (session counts, the scan cache) behind it.
 # CDXC:Deps 2026-11-27 DECISION: SQLite is compiled in (`bundled`) on every platform, macOS included. This replaces the CDXC:Release 2026-10-23 decision to link macOS's own /usr/lib/libsqlite3.dylib, which saved about 1.2 MB of DMG. rusqlite 0.41 and later (the fix for RUSTSEC-2026-0459, a SQLite page-cache bug) call `sqlite3_set_clientdata`, which needs SQLite 3.44, newer than any SQLite macOS ships (3.39 on macOS 13, 3.43.2 on macOS 15, checked in the 24A335 dyld shared cache). The user chose a compiled-in SQLite over staying on the vulnerable rusqlite 0.40. User: "forget about macos 13 and 14 we dont support those. 15 minimum is fine with me". This replaces Q4463. Ghostex requires macOS 15.0.
 # SEE-ALSO: apps/desktop/Cargo.toml, packages/find/Cargo.toml, packages/project-docs/Cargo.toml, packages/client-storage-native/Cargo.toml.

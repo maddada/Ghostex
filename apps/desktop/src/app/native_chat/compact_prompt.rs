@@ -127,6 +127,7 @@ impl NativeChatView {
         let look = ToneLook {
             hue: tone_look("info", p).hue,
             icon: "titlebar/arrows-diagonal-minimize.svg".to_string(),
+            icon_on_title: false,
         };
         let dismiss_option =
             |id: &'static str, label: &'static str, scope: &'static str, tip: &'static str| {

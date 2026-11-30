@@ -14,7 +14,7 @@ pub struct SessionChatAgent {
 /// CDXC:SessionChat 2026-10-21 WHY:
 /// gxserver, gx-core, gx-chat-core and the desktop each kept their own copy of this list, and OpenCode 2's chat (10.25.0) reached only gxserver's, so its Chat View toggle stayed dimmed (#267). Every Rust layer reads this table now; add a chat agent here and nowhere else in Rust.
 /// SEE-ALSO: packages/shared/session-chat-agents.ts and its generated phone copy (apps/mobile/app/src/chat/session-chat-agents.generated.ts), apps/mobile/app/src/screens/sessions-screen/sidebar-menus.ts `transcriptAgent` (the phone cannot link this crate).
-pub const SESSION_CHAT_AGENTS: [SessionChatAgent; 13] = [
+pub const SESSION_CHAT_AGENTS: [SessionChatAgent; 14] = [
     SessionChatAgent {
         family: "claude",
         labels: &["claude", "openclaude"],
@@ -74,6 +74,11 @@ pub const SESSION_CHAT_AGENTS: [SessionChatAgent; 13] = [
         family: "freebuff",
         labels: &["freebuff"],
         names: &["Freebuff"],
+    },
+    SessionChatAgent {
+        family: "muse",
+        labels: &["muse", "muse-code", "muse code"],
+        names: &["Muse Code"],
     },
     SessionChatAgent {
         family: "dsh",

@@ -259,10 +259,15 @@ impl SingleLineCard {
         self.tile.glyph_size
     }
 
+    /// The green of the done check badge, for a mark that means the same (a saved secret's lock).
+    pub(super) fn check_green(&self, p: &ChatAppearance) -> Hsla {
+        hex_fill(&self.badge.fill, p.success())
+    }
+
     /// The green check badge: the turn's work, or a status that went well.
     pub(super) fn check_badge(&self, p: &ChatAppearance) -> Div {
         self.badge(
-            hex_fill(&self.badge.fill, p.success()),
+            self.check_green(p),
             "titlebar/chat-card-check.svg",
             gpui::white(),
             p,
