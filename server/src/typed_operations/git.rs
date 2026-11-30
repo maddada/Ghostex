@@ -2,10 +2,11 @@ use serde_json::{json, Map, Value};
 
 use super::project_setup::count_project_file_lines;
 use super::values::{
-    display_unknown_value, normalize_git_commit_message, normalize_git_ref,
-    normalize_git_remote_name, normalize_relative_file_path, optional_relative_file_path,
-    optional_relative_file_paths, required_relative_file_paths, run_process_command, typed_result,
-    CommandSummary, ProcessCommand, TypedOperationContext, TypedOperationError,
+    display_unknown_value, normalize_git_branch_name, normalize_git_commit_message,
+    normalize_git_ref, normalize_git_remote_name, normalize_relative_file_path,
+    optional_relative_file_path, optional_relative_file_paths, required_relative_file_paths,
+    run_process_command, typed_result, CommandSummary, ProcessCommand, TypedOperationContext,
+    TypedOperationError,
 };
 use super::worktree::parse_git_branch_list;
 
@@ -160,11 +161,35 @@ pub(crate) fn build_git_command(
             vec!["branch", "--show-current"],
             cwd,
         ),
+        // CDXC:Git 2026-11-30 WHY:
+        // `git checkout <name>` with nothing after the name reads a name that is no branch but is a file or folder as "restore this path": it drops the uncommitted edits under it, exits 0 and stays on the same branch (review of PR #934). The closing `--` says the name is a ref, so a path is refused and nothing is touched.
         "checkout" => ProcessCommand::new(
             "git",
             vec![
                 "checkout".to_string(),
                 normalize_git_ref(params.get("branch"), "branch")?,
+                "--".to_string(),
+            ],
+            cwd,
+        ),
+        // A chat's or a new chat's branch switch (server/worktree_ops/session_branch.rs and
+        // folder_branch.rs). `git switch` only ever takes a branch: a path, a tag, a commit or a
+        // full ref name such as `refs/heads/main` is refused instead of restoring files or
+        // leaving the folder off a branch. A remote branch with no local copy still gets one.
+        "switchBranch" => ProcessCommand::new(
+            "git",
+            vec![
+                "switch".to_string(),
+                normalize_git_branch_name(params.get("branch"), "branch")?,
+            ],
+            cwd,
+        ),
+        "switchNewBranch" => ProcessCommand::new(
+            "git",
+            vec![
+                "switch".to_string(),
+                "-c".to_string(),
+                normalize_git_branch_name(params.get("branch"), "branch")?,
             ],
             cwd,
         ),
@@ -535,6 +560,8 @@ pub(crate) fn normalize_git_action(input: Option<&Value>) -> Result<String, Type
         | "countFileLines"
         | "checkout"
         | "checkoutNewBranch"
+        | "switchBranch"
+        | "switchNewBranch"
         | "deleteLocalBranch"
         | "deleteLocalBranchForce"
         | "deleteRemoteBranch"

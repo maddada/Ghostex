@@ -338,6 +338,12 @@ fn parse_git_worktree_list_porcelain(stdout: &str) -> Vec<Value> {
 }
 
 pub(crate) fn parse_git_branch_list(stdout: &str) -> Vec<Value> {
+    parse_git_branch_list_with(stdout, is_allowed_git_ref)
+}
+
+/// [`parse_git_branch_list`] keeping the names `allowed` accepts (a chat's branch list takes every
+/// name git does, `values::is_git_branch_name`).
+pub(crate) fn parse_git_branch_list_with(stdout: &str, allowed: fn(&str) -> bool) -> Vec<Value> {
     let mut branches = Vec::new();
     let mut seen: HashMap<String, bool> = HashMap::new();
     for line in stdout.lines() {
@@ -349,7 +355,7 @@ pub(crate) fn parse_git_branch_list(stdout: &str) -> Vec<Value> {
             || ref_name.is_empty()
             || name.ends_with("/HEAD")
             || ref_name.ends_with("/HEAD")
-            || !is_allowed_git_ref(name)
+            || !allowed(name)
             || seen.contains_key(name)
         {
             continue;
