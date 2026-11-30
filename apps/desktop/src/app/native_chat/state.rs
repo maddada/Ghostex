@@ -90,13 +90,6 @@ impl FoldKeys {
         changed
     }
 
-    pub(crate) fn clear(&mut self) {
-        if !self.keys.is_empty() {
-            self.keys.clear();
-            self.revision += 1;
-        }
-    }
-
     pub(crate) fn retain(&mut self, keep: impl FnMut(&String) -> bool) {
         let before = self.keys.len();
         self.keys.retain(keep);

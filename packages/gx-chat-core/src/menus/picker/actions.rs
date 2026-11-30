@@ -258,11 +258,8 @@ fn switch_draft_to(
         carry(&model),
         carry(&effort),
     );
-    // OpenCode takes its model once it runs (`settle::deliver_draft_handoff_model`).
-    if provider == ModelPickerProvider::OpenCode
-        && !model.is_empty()
-        && state.menus.draft_agent_switch.is_some()
-    {
+    // Every other agent takes its model once it runs (`settle::deliver_draft_handoff_model`).
+    if !launchable && !model.is_empty() && state.menus.draft_agent_switch.is_some() {
         state.pickers.draft_handoff_model = Some(crate::state::DraftHandoffModel {
             provider,
             selection: ModelPickerSelection { model, effort },

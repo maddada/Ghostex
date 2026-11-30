@@ -67,7 +67,8 @@ pub struct PickersState {
     pub context: ContextState,
     /// The held-messages card and what it was built from (`menus/picker/hold_card.rs`).
     pub model_hold: Option<crate::menus::picker::hold_card::ModelHoldMemo>,
-    /// An OpenCode model picked in a draft running another agent, waiting for the switch to land.
+    /// A model picked in a draft for an agent whose launch cannot carry one, waiting for the
+    /// switch to that agent to land.
     pub draft_handoff_model: Option<DraftHandoffModel>,
     /// The model picker's Fetch latest models request in flight (`menus/picker/refresh.rs`).
     pub model_menu_refresh: Option<u64>,
