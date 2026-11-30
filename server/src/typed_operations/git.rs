@@ -184,6 +184,19 @@ pub(crate) fn build_git_command(
             ],
             cwd,
         ),
+        // A remote branch with no local copy yet, named with its remote (`origin/docs`): the
+        // local branch `docs` is made tracking that one. Naming the remote is what lets a branch
+        // that two remotes have (`origin/docs` and `upstream/docs`, the usual fork setup) be
+        // picked; by its bare name git refuses to guess between them.
+        "switchTrackBranch" => ProcessCommand::new(
+            "git",
+            vec![
+                "switch".to_string(),
+                "--track".to_string(),
+                normalize_git_branch_name(params.get("branch"), "branch")?,
+            ],
+            cwd,
+        ),
         "switchNewBranch" => ProcessCommand::new(
             "git",
             vec![
@@ -562,6 +575,7 @@ pub(crate) fn normalize_git_action(input: Option<&Value>) -> Result<String, Type
         | "checkoutNewBranch"
         | "switchBranch"
         | "switchNewBranch"
+        | "switchTrackBranch"
         | "deleteLocalBranch"
         | "deleteLocalBranchForce"
         | "deleteRemoteBranch"

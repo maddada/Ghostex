@@ -226,13 +226,30 @@ pub(super) async fn run_switch(
     switch: &FolderSwitch,
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let local = switch.local_name();
-    let mut params = Map::new();
-    params.insert("branch".to_string(), json!(local));
-    let action = if switch.create {
-        "switchNewBranch"
-    } else {
-        "switchBranch"
+    // A remote row whose local branch does not exist yet is switched to by its full name
+    // (`git switch --track origin/docs`), so a branch two remotes have can be picked. When the
+    // local branch is there after all (the list was a moment old), the pick lands on it.
+    let track = switch.remote && !switch.create && {
+        let (path, name) = (folder.to_string(), format!("refs/heads/{local}"));
+        !tokio::task::spawn_blocking(move || {
+            crate::worktree_sessions::worktree_git_succeeds(
+                &path,
+                &["show-ref", "--verify", "--quiet", &name],
+                crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
+            )
+        })
+        .await
+        .unwrap_or(false)
     };
+    let (action, branch) = if switch.create {
+        ("switchNewBranch", local.clone())
+    } else if track {
+        ("switchTrackBranch", switch.name.clone())
+    } else {
+        ("switchBranch", local.clone())
+    };
+    let mut params = Map::new();
+    params.insert("branch".to_string(), json!(branch));
     let result = run_project_git_action(projects, action, folder, params).await?;
     let failed =
         |message: String| json!({ "state": "failed", "branch": switch.name, "message": message });

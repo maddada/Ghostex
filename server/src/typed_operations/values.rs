@@ -682,11 +682,45 @@ pub(crate) fn is_git_branch_name(name: &str) -> bool {
         && !name.chars().any(|ch| {
             ch.is_control()
                 || ch.is_whitespace()
+                || is_invisible_char(ch)
                 || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
         })
         && name
             .split('/')
             .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+/// A character that draws nothing or only steers how its neighbours draw: zero-width spaces and
+/// joiners, direction marks and overrides, the soft hyphen, variation selectors, filler letters
+/// and the tag block.
+///
+/// CDXC:Git 2026-11-30 WHY:
+/// Git takes these in a branch name, so Create with a zero-width space after `main` made a second branch that reads exactly `main` in every list (review of PR #934). A name carrying one is refused, and a branch that already has one is left out of the chat's branch list, where it could not be told from its twin. Accents written as a letter and a combining mark are not in here: they draw.
+fn is_invisible_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
 }
 
 pub(crate) fn normalize_git_branch_name(
