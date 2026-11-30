@@ -15380,7 +15380,7 @@
           "value": "omit"
         }
       ],
-      "agentWritable": true
+      "agentWritable": false
     },
     {
       "key": "voiceAgentReadDiffs",
@@ -15402,7 +15402,7 @@
           "value": "omit"
         }
       ],
-      "agentWritable": true
+      "agentWritable": false
     },
     {
       "key": "voiceAgentReadCommands",
@@ -15424,7 +15424,7 @@
           "value": "omit"
         }
       ],
-      "agentWritable": true
+      "agentWritable": false
     },
     {
       "key": "voiceAgentReadCode",
@@ -15446,7 +15446,7 @@
           "value": "omit"
         }
       ],
-      "agentWritable": true
+      "agentWritable": false
     },
     {
       "key": "voiceAgentReadPaths",
@@ -15468,7 +15468,7 @@
           "value": "omit"
         }
       ],
-      "agentWritable": true
+      "agentWritable": false
     },
     {
       "key": "voiceAgentReadLongAnswers",
@@ -15490,7 +15490,7 @@
           "value": "omit"
         }
       ],
-      "agentWritable": true
+      "agentWritable": false
     },
     {
       "key": "voiceAgentMemory",
