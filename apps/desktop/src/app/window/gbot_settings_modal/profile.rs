@@ -272,6 +272,7 @@ impl GpuiGbotSettingsModalWindow {
             self.screen_held_agents.contains(agent),
             self.skips_asking_agents.contains(agent),
             self.codex_agents.contains(agent),
+            self.never_asks_agents.contains(agent),
         );
         wide_row(&p, "Approval", control, Some(hint.into()))
     }

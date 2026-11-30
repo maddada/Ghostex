@@ -257,6 +257,18 @@ pub(crate) fn gbot_codex_agents(status: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The agents that never ask before they act (Pi and OMP), so no level makes them ask.
+pub(crate) fn gbot_never_asks_agents(status: Option<&Value>) -> Vec<String> {
+    gbot_agent_rows(status)
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| matches!(row["family"].as_str(), Some("pi" | "omp")))
+                .filter_map(|row| row["agentId"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The agents Ghostex can start without asking, so Full permissions does what it says: rows with
 /// `skipsAsking` (server/src/chief/endpoint.rs), or Claude Code and Codex from a gxserver that
 /// predates it.
@@ -285,6 +297,7 @@ pub(crate) fn gbot_approval_hint(
     edits_held: bool,
     skips_asking: bool,
     codex: bool,
+    never_asks: bool,
 ) -> String {
     let base = GBOT_APPROVALS
         .iter()
@@ -292,6 +305,9 @@ pub(crate) fn gbot_approval_hint(
         .map(|(_, _, hint)| *hint)
         .unwrap_or(GBOT_APPROVALS[0].2);
     let mut lines = vec![match approval {
+        _ if never_asks => {
+            format!("{agent_name} never asks before it acts, whichever level you pick.")
+        }
         "edits" | "auto" if !edits_held => format!(
             "{agent_name} may still ask before edits: only Claude Code and Codex get an edit-without-asking mode from Ghostex."
         ),

@@ -519,7 +519,7 @@ pub(crate) fn create_agent_session_params_for_project(
                     // setting says (crate::autopilot::starts_without_asking).
                     accept_all_mode: supervisor_launch
                         .then(|| "enabled".to_string())
-                        .or_else(|| gbot_asks.then(|| "disabled".to_string()))
+                        .or_else(|| gbot_asks.then(|| GBOT_ASKS_MODE.to_string()))
                         .or_else(|| read_text_from_map(&agent_config, "acceptAllMode"))
                         .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode")),
                     agent_id: agent_id.clone(),
@@ -728,9 +728,7 @@ pub(crate) fn create_agent_session_params_for_project(
                     let Some(command) =
                         with_api_chat_sandbox(family.as_deref(), launch_cwd.as_deref(), &command)
                     else {
-                        return Err(DomainStateError::bad_request(
-                            "This Bot API chat didn't start: Ghostex can't keep it out of your secret folders on this agent. Run the GBot on Claude Code or Codex.",
-                        ));
+                        return Err(DomainStateError::bad_request(GBOT_API_CHAT_UNSANDBOXED));
                     };
                     plan.insert(
                         "startupText".to_string(),
@@ -1837,7 +1835,7 @@ pub(crate) fn session_is_coordinator(runtime_settings: &Map<String, Value>) -> b
 /// do more than ask first is the user's alone (CDXC:GBots 2026-11-08 in gbots/endpoint.rs), so for
 /// a GBot chat below Full its own level decides. Only "disabled" is taken from the launch first:
 /// a GBot at Full on a row set to ask still asks.
-fn gbot_asks_first(
+pub(crate) fn gbot_asks_first(
     runtime_settings: &Map<String, Value>,
     launch_settings: &Map<String, Value>,
 ) -> bool {
@@ -1862,21 +1860,18 @@ fn refuse_gbot_command_that_skips_asking(plan: &Value) -> Result<(), DomainState
 /// What a GBot below Full is told about an agent whose command runs without asking.
 pub(crate) const GBOT_COMMAND_SKIPS_ASKING: &str = "This agent's command in Settings > Agents runs without asking, so it can't run a GBot that asks first. Take that option out of the command, or give the GBot Full permissions.";
 
-/// Whether `command` carries a switch that stops its agent asking: one `command_has_accept_all_flag`
-/// knows, or an accept-all switch of an agent whose launcher knows it, which a custom command may
-/// carry under another agent's name.
+/// The accept-all mode a GBot chat below Full launches and wakes with: nothing that skips asking
+/// is added or kept, and no Auto mode for a hidden mode picker (CDXC:GBots 2026-11-30 at
+/// `gbot_asks_first`).
+pub(crate) const GBOT_ASKS_MODE: &str = "gbotAsks";
+
+/// Why a Bot API chat doesn't start (or wake) where the sandbox step answers nothing.
+pub(crate) const GBOT_API_CHAT_UNSANDBOXED: &str = "This Bot API chat didn't start: Ghostex can't keep it out of your secret folders on this agent. Run the GBot on Claude Code or Codex.";
+
+/// Whether `command` carries a switch that stops its agent asking (`command_has_accept_all_flag`,
+/// which knows every agent's switches, whatever row runs the command).
 pub(crate) fn command_skips_asking(command: &str) -> bool {
-    const MORE_SWITCHES: &[&str] = &[
-        "--dangerously-allow-all",
-        "--always-approve",
-        "--auto-approve",
-        "mastracode_yolo=1",
-    ];
     crate::acp::approval::command_has_accept_all_flag(command)
-        || command
-            .to_ascii_lowercase()
-            .split_whitespace()
-            .any(|token| MORE_SWITCHES.contains(&token.trim_matches(['\'', '"'])))
 }
 
 /// [`resolve_agent_launch_command`] for a session that may be a `coordinator`.
@@ -1910,9 +1905,10 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     workspace: Option<&WorkspaceNoteContext>,
 ) -> String {
     let is_auto = accept_all_mode == Some("auto");
+    let gbot_asks = accept_all_mode == Some(GBOT_ASKS_MODE);
     let enabled = match accept_all_mode {
         Some("enabled") => true,
-        Some("disabled") | Some("auto") => false,
+        Some("disabled") | Some("auto") | Some(GBOT_ASKS_MODE) => false,
         _ => global_accept_all_enabled,
     };
     let command = crate::agent_cli::opencode::with_opencode2(agent_id, icon, command);
@@ -1921,14 +1917,19 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
         agent_id,
         enabled,
         icon,
-        accept_all_mode == Some("disabled") || is_auto,
+        accept_all_mode == Some("disabled") || is_auto || gbot_asks,
     );
     let command = if is_auto {
         apply_auto_permission_mode(&command, agent_id, icon)
     } else {
         command
     };
-    let command = super::mode_picker_off::with_auto_mode(agent_id, icon, enabled, &command);
+    // A GBot below Full asks first: no Auto mode for a hidden mode picker either.
+    let command = if gbot_asks {
+        command
+    } else {
+        super::mode_picker_off::with_auto_mode(agent_id, icon, enabled, &command)
+    };
     let command = with_codex_no_daemon(agent_id, icon, &command);
     let command = with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace);
     let command = crate::connectors::with_connector_tools(agent_id, icon, &command);

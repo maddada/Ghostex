@@ -164,6 +164,8 @@ pub(crate) struct GbotSettingsModalConfig {
     pub(crate) skips_asking_agents: Vec<String>,
     /// The Codex agent ids (`gbot_codex_agents`).
     pub(crate) codex_agents: Vec<String>,
+    /// The agent ids that never ask (`gbot_never_asks_agents`).
+    pub(crate) never_asks_agents: Vec<String>,
     pub(crate) palette: ModalPalette,
     /// The tab it opens on.
     pub(crate) tab: GbotSettingsTab,
@@ -184,6 +186,7 @@ pub(crate) struct GpuiGbotSettingsModalWindow {
     pub(super) screen_held_agents: Vec<String>,
     pub(super) skips_asking_agents: Vec<String>,
     pub(super) codex_agents: Vec<String>,
+    pub(super) never_asks_agents: Vec<String>,
     pub(super) tab: GbotSettingsTab,
     pub(super) name_input: Entity<InputState>,
     pub(super) title_input: Entity<InputState>,
@@ -356,6 +359,7 @@ impl GpuiGbotSettingsModalWindow {
             screen_held_agents: config.screen_held_agents,
             skips_asking_agents: config.skips_asking_agents,
             codex_agents: config.codex_agents,
+            never_asks_agents: config.never_asks_agents,
             tab: config.tab,
             name_input,
             title_input,

@@ -180,7 +180,16 @@ pub fn global_accept_all_enabled_in_shared_settings(paths: &crate::paths::Gxserv
 /// above `ask`, `danger-full-access`, `bypassPermissions`, `--full-auto`, `--ask-for-approval never`,
 /// Kiro's `--trust-all-tools`, Muse Code's `--disable-approval` and `--disable-sandbox`, Grok
 /// Build's `--always-approve`, OpenCode's `--auto`, Amp's `--dangerously-allow-all`, Kimi's
-/// `--auto-approve` and Cursor CLI's `--force`, and Mastra Code's `MASTRACODE_YOLO=1`).
+/// `--auto-approve` and `-y`/`--yes`, Cursor CLI's `--force`, `-f` and `--auto-review`, Copilot's
+/// `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls` and `COPILOT_ALLOW_ALL`, Codex's
+/// `--approve-for-me`, and Mastra Code's `MASTRACODE_YOLO=1`). The short or common forms
+/// (`-f`, `-y`, `--yes`) count only when the command runs that agent's program.
+///
+/// CDXC:GBots 2026-11-30 WHY: GBots on every agent (PR #918 review): a GBot set to Ask is refused
+/// on a row whose command already skips asking, and that check is this list. It missed switches
+/// the agents' own `--help` documents (Copilot's `--allow-all-tools` started a GBot at Ask that
+/// asked nothing), so each agent's list here is read from its help, not only from the switches
+/// Ghostex adds itself.
 /// SEE-ALSO: `accept_all_spec` in agents/accept_all.rs and `cli_accept_all_flag` in acp/spec.rs,
 /// the flags Ghostex itself adds for accept-all, which this must keep seeing.
 pub fn command_has_accept_all_flag(cmd: &str) -> bool {
@@ -197,15 +206,19 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
         .collect();
     // A Kiro command: Kiro is one of the words before the first flag, so a launcher in front
     // (`env kiro-cli chat -a`) does not hide it.
-    let is_kiro = tokens
-        .iter()
-        .take_while(|tok| !tok.starts_with('-'))
-        .any(|word| {
-            matches!(
-                word.rsplit(['/', '\\']).next(),
-                Some("kiro-cli" | "kiro-cli.exe" | "kiro" | "kiro.exe")
-            )
-        });
+    let runs = |programs: &[&str]| {
+        tokens
+            .iter()
+            .take_while(|tok| !tok.starts_with('-'))
+            .any(|word| {
+                word.rsplit(['/', '\\'])
+                    .next()
+                    .is_some_and(|name| programs.contains(&name.trim_end_matches(".exe")))
+            })
+    };
+    let is_kiro = runs(&["kiro-cli", "kiro"]);
+    let is_cursor = runs(&["cursor-agent"]);
+    let is_kimi = runs(&["kimi"]);
     for (idx, tok) in tokens.iter().enumerate() {
         let next = tokens.get(idx + 1).map(String::as_str);
         if matches!(
@@ -234,7 +247,26 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
                 | "--force"
                 // Mastra Code: the variable Ghostex puts in front of its command (lowercased here).
                 | "mastracode_yolo=1"
+                // Copilot: each part of `--allow-all`.
+                | "--allow-all-tools"
+                | "--allow-all-paths"
+                | "--allow-all-urls"
+                // Codex: approvals answered by an automatic review.
+                | "--approve-for-me"
+                // Cursor CLI: a classifier runs the calls it deems safe without asking.
+                | "--auto-review"
         ) {
+            return true;
+        }
+        // Copilot: "true", "1", "yes", "on" or "y" in front of its command allows everything.
+        if let Some(value) = tok.strip_prefix("copilot_allow_all=") {
+            if matches!(value, "true" | "1" | "yes" | "on" | "y") {
+                return true;
+            }
+        }
+        // Cursor CLI's `-f` (its `--force`) and Kimi's `-y`/`--yes`: common short forms, so only
+        // for those programs (`npx -y` fetches a package).
+        if (is_cursor && tok == "-f") || (is_kimi && matches!(tok.as_str(), "-y" | "--yes")) {
             return true;
         }
         // Kiro's short form of the same flag, alone or bundled with others (`-ra`). `-a` is

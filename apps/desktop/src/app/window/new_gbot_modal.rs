@@ -173,7 +173,12 @@ impl GpuiNewGbotModalWindow {
         (self.host)(command, cx);
     }
 
+    /// Closes the dialog, except while gxserver is creating the GBot: closing then would leave a
+    /// GBot made that the user meant to cancel.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
         self.close_window_and_send(NewGbotModalCommand::Cancel, window, cx);
     }
 
@@ -480,7 +485,7 @@ impl GpuiNewGbotModalWindow {
             CANCEL,
             None,
             ModalButtonTone::Neutral,
-            false,
+            self.pending,
             |this, window, cx| this.cancel(window, cx),
             cx,
         );
