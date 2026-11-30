@@ -32,14 +32,36 @@ pub(crate) enum WebRuntimeState {
     Unavailable(String),
 }
 
-/// Plain notice shown on web views when `cef::initialize` failed in this process.
+/// Plain notice shown on web views when the web runtime cannot start again in this process:
+/// `cef::initialize` failed, or the Chromium runtime it loaded is not this version's (that notice
+/// names the file and what to do, cef/shell/lifecycle.rs).
 pub(crate) fn cef_init_unavailable_notice() -> String {
-    if crate::cef::init_failed_process_notified() {
+    if let Some(notice) = crate::cef::refused_library_notice() {
+        notice
+    } else if crate::cef::init_failed_process_notified() {
         "Browser features could not start because another copy of Ghostex is already using them. Close any other Ghostex windows and restart Ghostex to try again.".to_string()
     } else {
         "Browser features could not start, so they are off for now. Restart Ghostex to try again."
             .to_string()
     }
+}
+
+/// What the web views say when installing the runtime failed: the two causes a person can act on
+/// in plain words (no connection; on Windows, files another process still holds open, which read
+/// as "Access is denied. (os error 5)"), anything else as the installer reported it. The log keeps
+/// the raw error (`gpui.cefRuntime.installFailed`).
+pub(crate) fn web_runtime_install_failure_notice(error: &str) -> String {
+    if crate::component_store::is_no_connection_failure(error) {
+        return "Ghostex could not reach the download for the web runtime. Check the internet connection, then press Retry.".to_string();
+    }
+    let in_use = cfg!(target_os = "windows")
+        && ["(os error 5)", "(os error 32)"]
+            .iter()
+            .any(|code| error.contains(code));
+    if in_use {
+        return "Windows is still using the web runtime's files, so they could not be replaced. Restart Ghostex, then press Retry.".to_string();
+    }
+    error.to_string()
 }
 
 static WEB_RUNTIME_STATE: Mutex<WebRuntimeState> = Mutex::new(WebRuntimeState::NotInstalled);

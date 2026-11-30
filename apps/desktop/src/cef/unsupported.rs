@@ -34,6 +34,10 @@ pub fn library_held_by_process() -> bool {
     false
 }
 
+pub fn refused_library_notice() -> Option<String> {
+    None
+}
+
 pub fn init_failed_process_notified() -> bool {
     false
 }

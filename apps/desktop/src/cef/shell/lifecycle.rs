@@ -55,7 +55,23 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
         .expect("CEF loaded library mutex should not be poisoned") = loaded_library.clone();
 
     if cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0).is_null() {
-        anyhow::bail!(unsupported_cef_api_message(loaded_library.as_deref()));
+        let message = unsupported_cef_api_message(loaded_library.as_deref());
+        // The refused library stays loaded (Windows cannot swap a loaded DLL, Linux linked it at
+        // load), and nothing may call into it with this build's API, so this is the end of the
+        // web runtime for this process, like a failed `cef::initialize` (GitHub #724).
+        CEF_INIT_FAILED.store(true, Ordering::Release);
+        *CEF_LIBRARY_REFUSED
+            .lock()
+            .expect("CEF refused library mutex should not be poisoned") = Some(message.clone());
+        *CEF_START_ERROR
+            .lock()
+            .expect("CEF start error mutex should not be poisoned") = Some(message.clone());
+        *state = CefRuntimeState::InitFailed {
+            _platform: Some(platform_runtime),
+            _app: None,
+            error: message.clone(),
+        };
+        anyhow::bail!(message);
     }
     platform::install_application_hooks();
 
@@ -170,30 +186,47 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 ///
 /// CDXC:CefRuntime 2026-10-27 WHY:
 /// A libcef from an older CEF answers `cef_api_hash(CEF_API_VERSION_LAST)` with NULL ("Request for unsupported CEF API version"), and the `cef_execute_process` call after it then aborts the whole app with SIGTRAP (GitHub #339). Checking the answer turns that into the web runtime's start error. On Linux the library is the one the loader picked, which can be a stray libcef.so found through the executable's `$ORIGIN` runpath when the runtime is started without the bootstrap, so the message names it.
+///
+/// CDXC:CefRuntime 2026-11-30 WHY:
+/// GitHub #889: on Windows the message named no file ("The loaded Chromium runtime does not support CEF …"), so nobody could tell that the library came from the previous version's folder. Every platform now knows the file it loaded (`PlatformCefRuntime::library_path`, logged with every failed start), and the message says what to do by where that file is: the component Ghostex downloaded is reinstalled from Settings > Browser, and any other copy is a stray one, named so it can be removed. Either way it takes a restart, so the web views show it without Retry (`refused_library_notice`).
 fn unsupported_cef_api_message(library: Option<&std::path::Path>) -> String {
     let expected = env!("GHOSTEX_CEF_VERSION");
     #[cfg(target_os = "linux")]
-    if let Some(library) = library {
-        return match crate::cef_library_version::libcef_build_version(library) {
-            Ok(Some(found)) => format!(
-                "Ghostex loaded the Chromium runtime at {}, which is CEF {found}, but this build needs CEF {expected}. Remove that old copy, then restart Ghostex.",
-                library.display()
-            ),
-            _ => format!(
-                "The Chromium runtime at {} does not support CEF {expected}, which this build needs. Remove that old copy, then restart Ghostex.",
-                library.display()
-            ),
-        };
-    }
+    let found = library.and_then(|library| {
+        crate::cef_library_version::libcef_build_version(library)
+            .ok()
+            .flatten()
+    });
     #[cfg(not(target_os = "linux"))]
-    let _ = library;
-    format!(
-        "The loaded Chromium runtime does not support CEF {expected}, which this build needs. Reinstall the web runtime, then restart Ghostex."
-    )
+    let found: Option<String> = None;
+    let mismatch = match found {
+        Some(found) => format!("is CEF {found}, but this version of Ghostex needs CEF {expected}."),
+        None => format!("is not CEF {expected}, the one this version of Ghostex needs."),
+    };
+    // The loader reports the path its own way (letter case, a `\\?\` prefix), so compare what
+    // the file system says both are.
+    let real = |path: &std::path::Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let stray = library.filter(|library| {
+        let in_chosen_folder = std::env::var_os(crate::cef_component_window::CEF_RUNTIME_DIR_ENV)
+            .map(std::path::PathBuf::from)
+            .is_some_and(|folder| real(library).starts_with(real(&folder)));
+        !(in_chosen_folder && crate::cef_component_window::cef_runtime_is_downloaded_component())
+    });
+    match stray {
+        Some(library) => format!(
+            "Ghostex loaded the Chromium runtime at {}, which {mismatch} Remove that old copy, then restart Ghostex.",
+            library.display()
+        ),
+        None => format!(
+            "The Chromium runtime Ghostex downloaded {mismatch} Reinstall it in Settings > Browser, then restart Ghostex."
+        ),
+    }
 }
 
 /// The libcef file this process loaded, once `platform::load_cef_runtime` succeeded.
 static CEF_LOADED_LIBRARY: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+/// The notice of a library that refused this build's API version (`unsupported_cef_api_message`).
+static CEF_LIBRARY_REFUSED: Mutex<Option<String>> = Mutex::new(None);
 
 /// The libcef file this process loaded, for the start-failure log line. `None` until a start got
 /// as far as loading it.
@@ -209,6 +242,15 @@ pub fn loaded_library_path() -> Option<std::path::PathBuf> {
 /// missing or damaged file.
 pub fn library_held_by_process() -> bool {
     cfg!(target_os = "linux") || loaded_library_path().is_some()
+}
+
+/// What the web views say when the loaded libcef is not this build's CEF: which file it is and
+/// what to do about it. Set together with `init_permanently_failed`.
+pub fn refused_library_notice() -> Option<String> {
+    CEF_LIBRARY_REFUSED
+        .lock()
+        .expect("CEF refused library mutex should not be poisoned")
+        .clone()
 }
 
 static CEF_START_ERROR: Mutex<Option<String>> = Mutex::new(None);

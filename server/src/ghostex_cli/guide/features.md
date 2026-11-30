@@ -456,8 +456,9 @@ view from the strip.
   that needs it does the same. Uninstall while the runtime is running removes
   it the next time Ghostex starts (Keep installed undoes that until then); on
   Windows a Reinstall while it runs is done at the next start too. If the
-  runtime does not start, the view says why, and Retry downloads a clean copy
-  and starts it.
+  runtime does not start, the view says why: Retry downloads a clean copy and
+  starts it, and a notice without Retry (Browser features unavailable) says
+  what to do and needs Ghostex restarted.
   Annotate the current page
   with Agentation (the pen) in the Browser toolbar; GitHub pages disallow that tool.
   Each element, text or area you pick is captured as a picture along with

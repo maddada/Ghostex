@@ -209,6 +209,7 @@ impl GhostexGpuiApp {
                         serde_json::json!({ "error": error, "reinstall": reinstall }),
                     );
                 }
+                let result = result.map_err(|error| web_runtime_install_failure_notice(&error));
                 match result {
                     Ok(()) if started => {}
                     Ok(()) => {
