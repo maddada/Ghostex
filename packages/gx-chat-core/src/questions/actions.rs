@@ -35,6 +35,9 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::DismissNotice => {
             effects.extend(dismiss_notice(state, notice.as_ref(), context));
         }
+        ActionKind::SignInCode => {
+            effects.extend(crate::questions::sign_in::send_code(state, action));
+        }
         ActionKind::NoticePrimary | ActionKind::NoticeSecondary => {
             let primary = action.kind == ActionKind::NoticePrimary;
             if let Some(answer) = notice_answer(state, notice.as_ref(), primary) {

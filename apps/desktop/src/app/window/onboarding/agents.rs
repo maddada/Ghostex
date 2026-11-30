@@ -372,7 +372,6 @@ impl GpuiOnboardingWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let _ = window;
         let installed = installed_agents(&self.agents)
             .into_iter()
             .cloned()
@@ -686,7 +685,7 @@ impl GpuiOnboardingWindow {
         } else {
             format!("Connect {} agents & continue", needs_helper.len())
         };
-        out.extend(self.render_sign_in_line(s, now, cx));
+        out.extend(self.render_sign_in_line(s, now, window, cx));
         out.push(
             foot_actions(s, 1)
                 .child({

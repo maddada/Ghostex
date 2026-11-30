@@ -97,16 +97,23 @@ pub(crate) async fn handle_events(
     let cut_outputs = query_value(&uri, "toolOutputs").as_deref() == Some("cut");
     // Project icons by ref on the sessions list for a phone that asked (sessions/icon_refs.rs).
     let icon_refs = query_value(&uri, "iconRefs").as_deref() == Some("1");
-    // The sign-in page's address goes only to this computer's own app: the main token or the
-    // owner's session, from outside a Ghostex pane. Paired phones and guests don't get it.
+    // The sign-in page's address goes only to the user's own apps: this computer's (the main token
+    // or the owner's session, from outside a Ghostex pane) and the owner's paired phones (a device
+    // token that names its phone), Q216 in gx-chat-core questions/sign_in.rs. Guests, other
+    // computers and agents don't get it.
+    let paired_phone = authentication
+        .as_ref()
+        .and_then(Option::as_ref)
+        .is_some_and(|device| !device.device_id().is_empty());
     let sign_in_link = share_scope.is_none()
-        && bearer_token(&headers)
-            .into_iter()
-            .chain(query_token.as_deref())
-            .any(|token| {
-                crate::auth::is_expected_gxserver_auth_token(token, &state.auth_token)
-                    || state.security.session_tokens.is_owner_session(token)
-            })
+        && (paired_phone
+            || bearer_token(&headers)
+                .into_iter()
+                .chain(query_token.as_deref())
+                .any(|token| {
+                    crate::auth::is_expected_gxserver_auth_token(token, &state.auth_token)
+                        || state.security.session_tokens.is_owner_session(token)
+                }))
         && !headers.contains_key(crate::audit::CALLER_SESSION_HEADER);
     ws.on_upgrade(move |socket| {
         handle_event_socket_scoped(
@@ -128,8 +135,8 @@ pub(crate) async fn handle_events(
 
 /// What a client asked of its event socket in the query: deflated frames (`encoding=deflate`), the
 /// model catalog it holds (`catalogRevision=`), cut tool outputs (`toolOutputs=cut`), project icons
-/// by ref on the sessions list (`iconRefs=1`), and whether the socket is this computer's own app
-/// (`sign_in_link`, the only reader that gets a chat's sign-in page address).
+/// by ref on the sessions list (`iconRefs=1`), and whether the socket is the user's own app or paired
+/// phone (`sign_in_link`, the readers that get a chat's sign-in page address).
 #[derive(Default)]
 pub(crate) struct SocketOptions {
     pub(crate) deflate: bool,

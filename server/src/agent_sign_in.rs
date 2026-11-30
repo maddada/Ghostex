@@ -2,13 +2,13 @@
 //! setup's Agents panel (`/api/agentSignIn`).
 //!
 //! CDXC:Onboarding 2026-11-11 DECISION:
-//! User, on the first-run page (step 15, the agent is missing or signed out), picked "Check install and sign-in during setup": the Agents panel checks that the chosen agent is installed and signed in, says so, and offers the sign-in when it is not, so the first message does not end on a "Sign in to Claude" card. This reads the CLI's own status command (`claude auth status --json`, `codex login status`, `cursor-agent status`, `agy models`) and runs its own login command (`claude auth login`, `codex login`, `cursor-agent login`, a plain `agy`), which opens the browser; Ghostex never handles the credential. Agents without a status command answer `signedIn: null` (unknown) and the panel says nothing about them.
+//! User, on the first-run page (step 15, the agent is missing or signed out), picked "Check install and sign-in during setup": the Agents panel checks that the chosen agent is installed and signed in, says so, and offers the sign-in when it is not, so the first message does not end on a "Sign in to Claude" card. This reads the CLI's own status command (`claude auth status --json`, `codex login status`, `cursor-agent status`, `agy models`) and runs its own login command (`claude auth login`, `codex login`, `cursor-agent login`, `agy acp --login`), whose sign-in page the panel opens; Ghostex never keeps the credential, and a code the page shows goes straight into the login (`send_code`). Agents without a status command answer `signedIn: null` (unknown) and the panel says nothing about them.
 //! WHY: the status read is its own call, not a field of `/api/readAgentHookStatus`: that read runs before every agent launch and takes milliseconds, while a CLI status command can take seconds.
 //! SEE-ALSO: apps/desktop/src/app/window/onboarding/agents.rs (the panel), accounts/default_login.rs (the same `claude auth status` read for cswap's default login), accounts/setup.rs (Settings > Accounts' sign-in of a saved account, which this does not touch).
 
 use std::{
     collections::HashMap,
-    io::Read,
+    io::{Read, Write},
     path::Path,
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
@@ -35,18 +35,19 @@ const ACCOUNT_CHECK_FRESH_FOR: Duration = Duration::from_secs(30);
 /// after these waits [`ACCOUNT_CHECK_FRESH_FOR`].
 const WATCH_BACKOFF: [u64; 3] = [5, 10, 20];
 
+/// The longest code (or pasted page address) a login takes: Google's codes are about 80
+/// characters and Claude's about 100; a whole page address stays well under this.
+const CODE_LIMIT: usize = 2048;
+
 /// The agents whose CLI can say whether it is signed in, with the executable, its status
 /// arguments and its login arguments.
 struct SignInCommands {
     executable: &'static str,
     status: &'static [&'static str],
     login: &'static [&'static str],
-    /// A menu the login shows first, answered with Enter on its first choice when this text
-    /// appears (Antigravity's "Select login method", whose first choice is Google OAuth).
-    confirm_menu: Option<&'static str>,
-    /// The login goes on into the agent itself once signed in instead of exiting, so it is stopped
-    /// as soon as the status read says signed in.
-    stays_open: bool,
+    /// The sign-in page can end on a code that the login waits for, pasted into its terminal
+    /// (`send_code`): Antigravity always, Claude Code when its printed link was used.
+    takes_code: bool,
     /// The status command asks the agent's own server on the user's account (`agy models`), so
     /// it runs as little as it can: see [`reading`].
     status_asks_account: bool,
@@ -54,44 +55,53 @@ struct SignInCommands {
 
 fn commands(agent_id: &str) -> Option<SignInCommands> {
     Some(match agent_id {
+        // CDXC:AgentProviders 2026-12-01 DECISION: Q217 ("Claude Code gets the same box?"): "Yes". The link `claude auth login` prints ("Browser didn't open? Use the URL below") ends on a page with a code to paste back ("Paste code here if prompted"); the browser it opens itself finishes on localhost without one.
         "claude" => SignInCommands {
             executable: "claude",
             status: &["auth", "status", "--json"],
             login: &["auth", "login"],
-            confirm_menu: None,
-            stays_open: false,
+            takes_code: true,
             status_asks_account: false,
         },
+        // `codex login` finishes on a localhost page on this computer and `cursor-agent login`
+        // polls its page: neither takes a pasted code.
         "codex" => SignInCommands {
             executable: "codex",
             status: &["login", "status"],
             login: &["login"],
-            confirm_menu: None,
-            stays_open: false,
+            takes_code: false,
             status_asks_account: false,
         },
         "cursor" => SignInCommands {
             executable: "cursor-agent",
             status: &["status"],
             login: &["login"],
-            confirm_menu: None,
-            stays_open: false,
+            takes_code: false,
             status_asks_account: false,
         },
-        // CDXC:Onboarding 2026-11-21 DECISION: User: Antigravity is "one of the fully supported options in the onboarding". `agy` has no status or login command: `agy models` lists the models only when signed in ("Please sign in to view available models" otherwise, exit 1; agy 1.5.13), and a plain `agy` signs in: it asks for a login method (Enter picks Google OAuth), opens the browser on accounts.google.com, and then goes on into the agent.
+        // CDXC:Onboarding 2026-11-21 DECISION: User: Antigravity is "one of the fully supported options in the onboarding". `agy` has no status command: `agy models` lists the models only when signed in ("Please sign in to view available models" otherwise, exit 1; agy 1.5.13).
+        // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it"), after the user's real try: "not work. needs me enter code for antigravity but no input box there". Google's sign-in for agy ends on `antigravity.google/oauth-callback`, a page that shows a code to paste back into agy; nothing returns to this computer by itself. So the sign-in runs `agy acp --login` (agy's own "Log in with Google interactively, then exit (ACP terminal auth)", agy 1.5.20): it prints the link on one line, opens no browser, reads one line (the code, or the whole address of the last page) and exits, failing with "couldn't log in: …" on a refused code. It replaces a plain `agy`, whose menu needed an Enter, whose screen broke the link into indented rows Ghostex could not read, and which never exited after a refused code. `--cli_dir_name ghostex-acp` puts its log beside the Native chat's; the sign-in itself is the one every agy on this computer shares (the system keyring).
         // The private profile's sign-in row (acp/antigravity_profile.rs): the same agy and the same
         // commands, run with the profile's config folder (`profile_command`).
         "antigravity" | crate::acp::antigravity_profile::SIGN_IN_AGENT => SignInCommands {
             executable: "agy",
             status: &["models"],
-            login: &[],
-            confirm_menu: Some("Select login method"),
-            stays_open: true,
+            login: &["acp", "--login", "--cli_dir_name", "ghostex-acp"],
+            takes_code: true,
             status_asks_account: true,
         },
         _ => return None,
     })
 }
+
+/// Whether the agent's sign-in can end on a code to paste back ([`send_code`]).
+pub(crate) fn takes_code(agent_id: &str) -> bool {
+    commands(agent_id).is_some_and(|commands| commands.takes_code)
+}
+
+/// The login terminal's input, shared by the thread that answers the terminal's queries and
+/// [`send_code`].
+type LoginInput = Arc<Mutex<Box<dyn std::io::Write + Send>>>;
 
 /// A sign-in started from setup, by agent id.
 struct SignIn {
@@ -109,6 +119,16 @@ struct SignIn {
     finished_at: Option<Instant>,
     /// The login was stopped because the browser sign-in stayed open past [`SIGN_IN_LIMIT`].
     timed_out: bool,
+    /// The login terminal's input, while the login runs.
+    input: Option<LoginInput>,
+    /// The code went to the login: one per sign-in, since the link that made it is spent.
+    code_sent: bool,
+    /// The code itself, in memory only while this entry lives, so its echo on the login's screen
+    /// is taken out of [`SignIn::last_line`].
+    code: Option<String>,
+    /// The login's last line once a code went in, without the code: what a refused code's
+    /// Details show.
+    last_line: Option<String>,
 }
 
 static SIGN_INS: LazyLock<Mutex<HashMap<String, SignIn>>> = LazyLock::new(Default::default);
@@ -196,7 +216,7 @@ pub(crate) fn dispatch(
     }
 }
 
-/// agy's own sign-in (it opens the browser), for Settings > Accounts' Switch account on the
+/// agy's own sign-in (`agy acp --login`), for Settings > Accounts' Switch account on the
 /// Antigravity entry after agy signed out (accounts/usage_only/antigravity.rs).
 pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
     antigravity_ready_to_sign_in(home)?;
@@ -428,11 +448,14 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         sign_ins
             .get(agent_id)
             .filter(|sign_in| sign_in.finished.is_none())
-            .map(|sign_in| sign_in.url.clone())
+            .map(|sign_in| (sign_in.url.clone(), sign_in.code_sent))
     };
+    let takes_code = takes_code(agent_id);
+    // agy signed in some other way (a terminal) while this login waits for its code: the login is
+    // done with.
     if signed_in == Some(true)
         && running.is_some()
-        && commands(agent_id).is_some_and(|commands| commands.stays_open)
+        && commands(agent_id).is_some_and(|commands| commands.status_asks_account)
     {
         stop(agent_id);
         return json!({
@@ -442,9 +465,10 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
             "signInUrl": null,
             "signInFailed": false,
             "needsUpdate": needs_update,
+            "takesCode": takes_code,
         });
     }
-    let (failed, timed_out) = {
+    let (failed, timed_out, code_refused, error_line) = {
         let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
         // A finished sign-in is reported to every read for a while, then forgotten. One that
         // succeeded is forgotten as soon as a read says signed in, so a sign-out right after it
@@ -459,20 +483,38 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         }
         match sign_ins
             .get(agent_id)
-            .and_then(|sign_in| (sign_in.finished == Some(false)).then_some(sign_in.timed_out))
+            .filter(|sign_in| sign_in.finished == Some(false))
         {
-            Some(timed_out) => (signed_in != Some(true), timed_out),
-            None => (false, false),
+            Some(sign_in) => {
+                let failed = signed_in != Some(true);
+                // A login that exited after its code, and not at the time limit: the code was
+                // refused.
+                let refused = failed && sign_in.code_sent && !sign_in.timed_out;
+                (
+                    failed,
+                    sign_in.timed_out,
+                    refused,
+                    refused.then(|| sign_in.last_line.clone()).flatten(),
+                )
+            }
+            None => (false, false, false, None),
         }
     };
+    let signing_in = running.is_some() && signed_in != Some(true);
+    let (url, code_sent) = running.unwrap_or((None, false));
+    // Every field after `needsUpdate` is newer than the 11.2.1 phones, which read none of them.
     json!({
         "agentId": agent_id,
         "signedIn": signed_in,
-        "signingIn": running.is_some() && signed_in != Some(true),
-        "signInUrl": running.flatten(),
+        "signingIn": signing_in,
+        "signInUrl": url,
         "signInFailed": failed,
         "signInTimedOut": failed && timed_out,
         "needsUpdate": needs_update,
+        "takesCode": takes_code,
+        "codeSent": signing_in && code_sent,
+        "codeRefused": code_refused,
+        "signInError": error_line,
     })
 }
 
@@ -481,10 +523,16 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
 pub(crate) enum ChatSignIn {
     /// The CLI says it is signed in.
     SignedIn,
-    /// The login runs; the page it printed, when it printed one.
-    Running { url: Option<String> },
+    /// The login runs; the page it printed, when it printed one, and whether its code went in
+    /// and is being checked.
+    Running { url: Option<String>, checking: bool },
     /// The login ended still signed out: stopped at the time limit, or it failed or was closed.
-    Ended { timed_out: bool },
+    /// `code_refused`: it ended after its code, with its last line (the code taken out).
+    Ended {
+        timed_out: bool,
+        code_refused: bool,
+        detail: Option<String>,
+    },
     /// No login runs and the CLI is not signed in (or can't tell).
     Idle,
 }
@@ -503,6 +551,85 @@ pub(crate) fn chat_stop(agent_id: &str) {
     stop(agent_id);
 }
 
+/// The agent's sign-in state on the computer's own login, as `/api/agentSignIn` answers it: what
+/// `/api/agentSignInCode` answers once the code went in.
+pub(crate) fn status_after_code(state: &AppState, agent_id: &str) -> Value {
+    status_reading(&state.paths.home_dir, agent_id, false, false)
+}
+
+/// `/api/agentSignInCode`: types `code` (what the agent's sign-in page showed) into the agent's
+/// running login and presses Enter, once per sign-in. One line of plain text only: anything with a
+/// control character (a second line, Escape) would be keys the login reads as more than its code.
+///
+/// CDXC:Security 2026-12-01 WHY: the code goes from the request straight into the login's terminal
+/// and is kept in memory only to take its echo out of the login's last line ([`last_line`]). It is
+/// never written to a log, the security log, a chat frame, Details, a draft or saved storage: the
+/// route records only that a code was sent, and the clients keep it in the box until it is sent.
+pub(crate) fn send_code(agent_id: &str, code: &str) -> Result<(), DomainStateError> {
+    if !takes_code(agent_id) {
+        return Err(bad("This agent's sign-in doesn't take a code."));
+    }
+    let code = code.trim();
+    if code.is_empty() {
+        return Err(bad("Paste the code from the sign-in page."));
+    }
+    if code.len() > CODE_LIMIT || code.chars().any(char::is_control) {
+        return Err(bad("Paste only the code from the sign-in page."));
+    }
+    let input = {
+        let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
+        let sign_in = sign_ins
+            .get_mut(agent_id)
+            .filter(|sign_in| sign_in.finished.is_none())
+            .ok_or_else(|| bad("This sign-in has stopped. Start it again."))?;
+        if sign_in.code_sent {
+            return Err(bad(
+                "This sign-in already has its code. Start again for a new one.",
+            ));
+        }
+        let input = sign_in
+            .input
+            .clone()
+            .ok_or_else(|| bad("This sign-in has stopped. Start it again."))?;
+        sign_in.code_sent = true;
+        sign_in.code = Some(code.to_string());
+        input
+    };
+    let code = code.to_string();
+    // The code, then Enter on its own a moment later: a full-screen login (Claude Code) takes a
+    // burst with Enter in it as a paste and would not submit it.
+    std::thread::spawn(move || {
+        let write = |bytes: &[u8]| {
+            let mut input = input.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = input.write_all(bytes);
+            let _ = input.flush();
+        };
+        write(code.as_bytes());
+        std::thread::sleep(Duration::from_millis(150));
+        write(b"\r");
+    });
+    Ok(())
+}
+
+/// The last line of a login's screen, without the code it was given: a line holding the code (its
+/// echo) is skipped, and the code is taken out of any other.
+fn last_line(screen: &str, code: Option<&str>) -> Option<String> {
+    let code = code.filter(|code| !code.is_empty());
+    screen
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .find(|line| code.is_none_or(|code| !line.contains(code)))
+        .map(|line| {
+            let line = match code {
+                Some(code) => line.replace(code, "…"),
+                None => line.to_string(),
+            };
+            line.chars().take(300).collect()
+        })
+}
+
 /// The agent's sign-in as a chat waits on it. Reads the CLI on the computer's own login, never the
 /// saved-account shortcut setup uses; agy's read is reused as [`reading`] says.
 pub(crate) fn chat_progress(home: &Path, agent_id: &str) -> ChatSignIn {
@@ -512,10 +639,13 @@ pub(crate) fn chat_progress(home: &Path, agent_id: &str) -> ChatSignIn {
     } else if status["signingIn"] == true {
         ChatSignIn::Running {
             url: status["signInUrl"].as_str().map(str::to_string),
+            checking: status["codeSent"] == true,
         }
     } else if status["signInFailed"] == true {
         ChatSignIn::Ended {
             timed_out: status["signInTimedOut"] == true,
+            code_refused: status["codeRefused"] == true,
+            detail: status["signInError"].as_str().map(str::to_string),
         }
     } else {
         ChatSignIn::Idle
@@ -640,7 +770,8 @@ fn output_within(mut command: std::process::Command, limit: Duration) -> Option<
     Some((status.success(), text))
 }
 
-/// Runs the CLI's own login command in a terminal of its own, which opens the browser. One per
+/// Runs the CLI's own login command in a terminal of its own; its printed sign-in page is kept
+/// for the client that asked, which opens it. One per
 /// agent at a time; a second start while one runs changes nothing.
 fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
     let commands =
@@ -682,10 +813,11 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
         .master
         .try_clone_reader()
         .map_err(|error| bad(error.to_string()))?;
-    let mut writer = pair
-        .master
-        .take_writer()
-        .map_err(|error| bad(error.to_string()))?;
+    let input: LoginInput = Arc::new(Mutex::new(
+        pair.master
+            .take_writer()
+            .map_err(|error| bad(error.to_string()))?,
+    ));
     let mut child = pair
         .slave
         .spawn_command(command)
@@ -702,11 +834,14 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
             finished: None,
             finished_at: None,
             timed_out: false,
+            input: Some(input.clone()),
+            code_sent: false,
+            code: None,
+            last_line: None,
         },
     );
     let id = agent_id.to_string();
     let reader_id = id.clone();
-    let mut confirm_menu = commands.confirm_menu;
     std::thread::spawn(move || {
         let mut terminal = LoginTerminal::new();
         let mut bytes = [0; 4096];
@@ -717,36 +852,42 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
             // The terminal's answers to the CLI's own queries (cursor position and the like).
             let replies = terminal.process(&bytes[..n]);
             if !replies.is_empty() {
-                let _ = std::io::Write::write_all(&mut writer, &replies);
+                let mut input = input.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = input.write_all(&replies);
             }
-            if confirm_menu.is_some_and(|menu| terminal.text().contains(menu)) {
-                confirm_menu = None;
-                let _ = std::io::Write::write_all(&mut writer, b"\r");
-            }
-            if let Some(url) = sign_in_url(&reader_id, &terminal.text()) {
-                if let Some(sign_in) = SIGN_INS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get_mut(&reader_id)
-                    .filter(|sign_in| sign_in.id == sign_in_id)
-                {
-                    // A long link (Google's) can reach the screen over several reads: a longer
-                    // one with the same start is the same link, more of it.
-                    let longer = sign_in.url.as_ref().is_none_or(|kept| {
-                        url.len() > kept.len() && url.starts_with(kept.as_str())
-                    });
-                    if longer {
-                        sign_in.url = Some(url);
-                    }
+            let screen = terminal.text();
+            let url = sign_in_url(&reader_id, &screen);
+            let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(sign_in) = sign_ins
+                .get_mut(&reader_id)
+                .filter(|sign_in| sign_in.id == sign_in_id)
+            else {
+                continue;
+            };
+            if let Some(url) = url {
+                // A long link (Google's) can reach the screen over several reads: a longer
+                // one with the same start is the same link, more of it.
+                let longer = sign_in
+                    .url
+                    .as_ref()
+                    .is_none_or(|kept| url.len() > kept.len() && url.starts_with(kept.as_str()));
+                if longer {
+                    sign_in.url = Some(url);
                 }
+            }
+            // After the code, the screen's last line is what a refused code's Details show, with
+            // the echoed code taken out.
+            if sign_in.code_sent {
+                sign_in.last_line = last_line(&screen, sign_in.code.as_deref());
             }
         }
     });
-    // A login that goes on into the agent once signed in (agy) is stopped here, not only when the
-    // panel next asks: closing setup mid-sign-in must not leave it running. Every login is held
-    // to the time limit the same way. The checks back off (`reading`'s decision): after 5, 10 and
-    // 20 s, then every 30 s, each kept as the panel's reading.
-    let stays_open = commands.stays_open;
+    // Every login is held to the time limit here, not only when the panel next asks: closing
+    // setup mid-sign-in must not leave it running. agy's login is also stopped once agy says it is
+    // signed in some other way (a terminal) while the login waits for its code. Those checks back
+    // off (`reading`'s decision): after 5, 10 and 20 s, then every 30 s, each kept as the panel's
+    // reading.
+    let checks_account = commands.status_asks_account;
     let watched_id = id.clone();
     let mut watched_killer = child.clone_killer();
     let watch_home = home.to_path_buf();
@@ -774,7 +915,7 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
                 let _ = watched_killer.kill();
                 return;
             }
-            if !stays_open || Instant::now() < next_check {
+            if !checks_account || Instant::now() < next_check {
                 continue;
             }
             let signed_in = {
@@ -808,6 +949,7 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
         {
             Some(sign_in) => {
                 sign_in.killer = None;
+                sign_in.input = None;
                 sign_in.finished = Some(succeeded);
                 sign_in.finished_at = Some(Instant::now());
                 true

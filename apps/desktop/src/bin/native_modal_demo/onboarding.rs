@@ -641,6 +641,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                             "https://claude.ai/oauth/authorize?code=true"
                         },
                         "signInFailed": false,
+                        "takesCode": agent_id != "codex",
                     })
                 };
                 if operation == "start" {
@@ -655,6 +656,27 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 later(cx, Duration::from_millis(400), move |cx| {
                     with_view(&host, cx, move |view, cx| {
                         view.receive_agent_sign_in(&id, Some(answer), cx)
+                    })
+                });
+            }
+            // A code always finishes the demo's sign-in.
+            OnboardingCommand::AgentSignInCode { agent_id, .. } => {
+                let answer = {
+                    let mut state = host.borrow_mut();
+                    state.signing_in = false;
+                    state.signed_in = true;
+                    json!({
+                        "agentId": agent_id,
+                        "signedIn": true,
+                        "signingIn": false,
+                        "signInUrl": null,
+                        "signInFailed": false,
+                    })
+                };
+                let id = agent_id.clone();
+                later(cx, Duration::from_millis(400), move |cx| {
+                    with_view(&host, cx, move |view, cx| {
+                        view.receive_agent_sign_in_code(&id, Ok(answer), cx)
                     })
                 });
             }

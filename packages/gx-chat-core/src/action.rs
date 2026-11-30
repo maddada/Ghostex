@@ -243,6 +243,7 @@ action_kinds! {
     AsyncQuestionSend => "asyncQuestionSend",
     AsyncQuestionSkip => "asyncQuestionSkip",
     DismissNotice => "dismissNotice",
+    SignInCode => "signInCode",
     NoticePrimary => "noticePrimary",
     NoticeSecondary => "noticeSecondary",
 

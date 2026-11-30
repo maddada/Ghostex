@@ -19,6 +19,9 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let snapshot = self.snapshot.clone();
         let notice = &snapshot["terminalNotice"];
+        if !notice["signInCode"].is_object() || snapshot["noticeVisible"] != true {
+            self.sign_in_code.field = None;
+        }
         if !notice.is_object() || snapshot["noticeVisible"] != true {
             self.terminal_dialog_input = None;
             self.terminal_picker_input = None;
@@ -385,11 +388,14 @@ impl NativeChatView {
             }
             body.push(rows.into_any_element());
         }
-        // The sign-in page of a chat whose agent is signing in on this computer, for when the
-        // browser didn't open (gx-chat-core questions/sign_in.rs; never on the phone).
+        // The sign-in page of a chat whose agent is signing in on this computer, and the box for
+        // the code that page ends on (gx-chat-core questions/sign_in.rs).
         let sign_in_link = text(notice, "signInLink");
         if !collapsed && !sign_in_link.is_empty() {
             body.push(self.sign_in_link_row(sign_in_link, p, cx));
+        }
+        if !collapsed && notice["signInCode"].is_object() {
+            body.push(self.sign_in_code_row(&notice["signInCode"], p, window, cx));
         }
         // CDXC:AgentProviders 2026-11-14 DECISION in server/src/carry_on_compaction.rs (GitHub #608,
         // Q3238): a card Ghostex makes itself can carry checkboxes (Compact first; one per thread
@@ -708,6 +714,7 @@ impl NativeChatView {
                         );
                         continue;
                     }
+                    let starts_sign_in = action["id"] == "agentSignIn";
                     actions.push(
                         self.tone_button(
                             gpui::SharedString::from(format!(
@@ -722,9 +729,12 @@ impl NativeChatView {
                             p,
                         )
                         .when(!held, |button| {
-                            button.on_click(
-                                cx.listener(move |this, _, _, cx| this.invoke(answer.clone(), cx)),
-                            )
+                            button.on_click(cx.listener(move |this, _, _, cx| {
+                                if starts_sign_in {
+                                    this.sign_in_code.pressed_at = Some(web_time::Instant::now());
+                                }
+                                this.invoke(answer.clone(), cx)
+                            }))
                         })
                         .into_any_element(),
                     );
@@ -1137,5 +1147,166 @@ impl NativeChatView {
                 })),
             )
             .into_any_element()
+    }
+}
+
+/// How long after Sign in this view still opens the page it brings: `agy acp --login` prints it
+/// within a few seconds.
+const SIGN_IN_OPEN_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The longest code the box takes, as gxserver's `agent_sign_in::CODE_LIMIT`.
+const SIGN_IN_CODE_LIMIT: usize = 2048;
+
+/// The sign-in card's code box: its field, for the page it was made for, and when this view's
+/// Sign in started a sign-in, so the page it brings opens once.
+#[derive(Default)]
+pub(super) struct SignInCodeBox {
+    pub(super) field: Option<(
+        String,
+        gpui::Entity<gpui_component::input::InputState>,
+        gpui::Subscription,
+    )>,
+    pub(super) pressed_at: Option<web_time::Instant>,
+    opened_page: Option<String>,
+}
+
+impl NativeChatView {
+    /// The code box under a waiting sign-in card, with Finish sign-in and the refusal of the last
+    /// code under it.
+    ///
+    /// CDXC:AgentProviders 2026-12-01 DECISION in packages/gx-chat-core/src/questions/sign_in.rs
+    /// (Q215): the code stays in this field until Finish sign-in sends it once in the `signInCode`
+    /// action; the field keeps no draft or history, is emptied after it sends and is dropped with
+    /// the card.
+    fn sign_in_code_row(
+        &mut self,
+        code: &Value,
+        p: &ChatAppearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use gpui::AppContext as _;
+        use gpui_component::input::{Input, InputEvent, InputState};
+        let page = text(code, "page");
+        let sending = code["sending"] == true;
+        if self
+            .sign_in_code
+            .field
+            .as_ref()
+            .is_none_or(|(for_page, _, _)| *for_page != page)
+        {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .validate(|value, _| value.len() <= SIGN_IN_CODE_LIMIT && !value.contains('\n'))
+                    .placeholder(text(code, "placeholder"))
+            });
+            let subscription = cx.subscribe_in(
+                &input,
+                window,
+                |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { shift: false, .. } => {
+                        this.send_sign_in_code(window, cx)
+                    }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            );
+            self.sign_in_code.field = Some((page.clone(), input, subscription));
+        }
+        // Sign in on this card started the sign-in: open the page it brings once, since
+        // `agy acp --login` opens no browser of its own.
+        if code["autoOpen"] == true
+            && !page.is_empty()
+            && self.sign_in_code.opened_page.as_deref() != Some(page.as_str())
+            && self
+                .sign_in_code
+                .pressed_at
+                .is_some_and(|at| at.elapsed() < SIGN_IN_OPEN_WINDOW)
+        {
+            self.sign_in_code.opened_page = Some(page.clone());
+            self.sign_in_code.pressed_at = None;
+            let href = page.clone();
+            cx.defer_in(window, move |this, _, cx| {
+                this.invoke(
+                    json!({"type":"openMarkdownLink","href":href,"external":true}),
+                    cx,
+                )
+            });
+        }
+        let input = self.sign_in_code.field.as_ref().unwrap().1.clone();
+        let empty = input.read(cx).value().trim().is_empty();
+        let error = text(code, "error");
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0 * p.scale))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0 * p.scale))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&input)
+                                .disabled(sending)
+                                .caret_color(p.foreground)
+                                .w_full()
+                                .text_size(px(14.0 * p.scale)),
+                        ),
+                    )
+                    .child(
+                        self.tone_button(
+                            "notice-sign-in-code-send",
+                            &text(code, "button"),
+                            None,
+                            ToneButton::Primary,
+                            None,
+                            sending || empty,
+                            p,
+                        )
+                        .when(!sending && !empty, |button| {
+                            button.on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.send_sign_in_code(window, cx)
+                                }),
+                            )
+                        }),
+                    ),
+            )
+            .when(!error.is_empty(), |column| {
+                column.child(
+                    div()
+                        .id("notice-sign-in-code-error")
+                        .text_size(px(12.0 * p.scale))
+                        .line_height(px(17.0 * p.scale))
+                        .text_color(p.error())
+                        .child(error),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Finish sign-in: the code crosses once in the `signInCode` action and leaves the field.
+    fn send_sign_in_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = &self.snapshot["terminalNotice"]["signInCode"];
+        if !code.is_object() || code["sending"] == true {
+            return;
+        }
+        let Some((_, input, _)) = self.sign_in_code.field.as_ref() else {
+            return;
+        };
+        let input = input.clone();
+        let value = input.read(cx).value().trim().to_string();
+        if value.is_empty() {
+            return;
+        }
+        let action = json!({
+            "type": "signInCode",
+            "agentId": code["agentId"].clone(),
+            "page": code["page"].clone(),
+            "code": value,
+        });
+        input.update(cx, |input, cx| input.set_value("", window, cx));
+        self.invoke(action, cx);
     }
 }

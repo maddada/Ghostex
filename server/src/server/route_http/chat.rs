@@ -57,7 +57,8 @@ pub(super) async fn route_chat_http(
                 request_id,
                 &body_json,
                 owner_view,
-                caller.is_this_computers_app(),
+                // The sign-in page's address: the user's own apps and paired phones only (Q216).
+                caller.is_users_own_caller(),
             )
             .await;
             if cut {

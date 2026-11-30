@@ -279,9 +279,9 @@ pub(super) async fn route_agents_http(
             });
             match result {
                 Ok(mut result) => {
-                    // The sign-in page finishes only in this computer's browser, so only this
-                    // computer's own app gets its address.
-                    if !caller.is_this_computers_app() {
+                    // The sign-in page's address goes to the user's own apps and paired phones
+                    // only (Q216 in gx-chat-core questions/sign_in.rs).
+                    if !caller.is_users_own_caller() {
                         if let Some(url) = result.get_mut("signInUrl") {
                             *url = Value::Null;
                         }
@@ -294,6 +294,71 @@ pub(super) async fn route_agents_http(
                 }
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
             }
+        }
+        // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it") and Q216 ("On the phone"): the code an agent's sign-in page shows is pasted into the sign-in card (or setup) and goes into that agent's running login here. Only the user's own devices send it: this computer's app, the token file outside a Ghostex pane, and the owner's paired phones (`is_users_own_caller`), never an agent, another computer, an extension or a Collab guest. The check and the write run on the request task; the security log gets the agent and the outcome, never the code (agent_sign_in.rs `send_code`).
+        "/api/agentSignInCode" => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            let agent: String = params
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .chars()
+                .take(64)
+                .collect();
+            if let Some(error) = accounts_http::refuse_unless_user(
+                &caller,
+                "agentSignIn.code",
+                "Send a sign-in code to an agent CLI",
+                "Only the user can finish an agent CLI's sign-in, in Ghostex on their computer or paired phone.",
+                agent.clone(),
+            ) {
+                return Ok(domain_error_response(endpoint.path, request_id, error));
+            }
+            if agent.is_empty() {
+                return Ok(domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request("agentId is required".to_string()),
+                ));
+            }
+            let code = params.get("code").and_then(Value::as_str).unwrap_or("");
+            let sent = crate::agent_sign_in::send_code(&agent, code);
+            crate::audit::record(
+                crate::audit::Action::new(
+                    "agentSignIn.code".to_string(),
+                    "Send a sign-in code to an agent CLI",
+                )
+                .target(agent.clone()),
+                crate::audit::Actor::current(),
+                match &sent {
+                    Ok(()) => crate::audit::Outcome::Done,
+                    Err(error) => crate::audit::Outcome::Failed(error.message.clone()),
+                },
+                None,
+            );
+            if let Err(error) = sent {
+                return Ok(domain_error_response(endpoint.path, request_id, error));
+            }
+            let worker_state = state.clone();
+            let mut result = tokio::task::spawn_blocking(move || {
+                crate::agent_sign_in::status_after_code(&worker_state, &agent)
+            })
+            .await
+            .unwrap_or_else(|_| json!({}));
+            // Only the user's own callers get here, so the page's address may stay; it is spent
+            // once the code went in anyway.
+            if let Some(url) = result.get_mut("signInUrl") {
+                *url = Value::Null;
+            }
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            )
         }
         "/api/readHooklessActivityComparison" => {
             let params = match read_domain_rpc_params(&body_json) {
