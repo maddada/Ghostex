@@ -79,6 +79,8 @@ pub(super) enum WaitReason {
     /// The send path found only a shell in the terminal of an agent whose input box Ghostex
     /// can't read (session_chat_send/guarded_write.rs): the agent isn't running.
     AgentNotRunning,
+    /// A GBot chat's first message waits for the user's Start (gbots/user_start.rs).
+    FirstMessage,
 }
 
 impl WaitReason {
@@ -109,6 +111,7 @@ impl WaitReason {
             Self::AgentNotRunning => {
                 "Waiting: the agent isn't running in its terminal. This goes out once it starts."
             }
+            Self::FirstMessage => "Waiting for you to start the first message.",
         }
     }
 
@@ -135,6 +138,7 @@ impl WaitReason {
             Self::InputBox(InputBoxStep::Repainting) => "Redrawing screen",
             Self::InputBox(InputBoxStep::SendingAnyway) | Self::Retrying => "Trying to send",
             Self::AgentNotRunning => "Agent not running",
+            Self::FirstMessage => "Waiting for Start",
         }
     }
 
@@ -154,6 +158,7 @@ impl WaitReason {
             Self::Answer => "answer",
             Self::Settling => "settling",
             Self::InputBox(_) | Self::Retrying | Self::AgentNotRunning => "inputBox",
+            Self::FirstMessage => "firstMessage",
         }
     }
 

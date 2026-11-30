@@ -29,9 +29,6 @@ pub(crate) fn zmx_session_runs_foreground_command(zmx_name: &str) -> Option<bool
     #[cfg(unix)]
     {
         let commands = foreground_commands(zmx_name)?;
-        if commands.is_empty() {
-            return None;
-        }
         Some(commands.iter().any(|command| !is_shell_command(command)))
     }
     #[cfg(not(unix))]
@@ -41,34 +38,121 @@ pub(crate) fn zmx_session_runs_foreground_command(zmx_name: &str) -> Option<bool
     }
 }
 
-/// `Some(true)` when the session's terminal has only shells at their prompt in front: shells with
-/// no script or command to run (`zsh`, `-bash`, `bash --login`, not `bash ./agent.sh` or
-/// `sh -c …`), so text typed now goes to a shell. `Some(false)` when anything else is in front,
-/// `None` when it can't be read. Read by a chat send before it types (CDXC:SessionChat 2026-11-30
-/// in session_chat_send/guarded_write.rs).
-pub(crate) fn zmx_session_shell_prompt_in_front(zmx_name: &str) -> Option<bool> {
+/// The words a program goes by: its file name without the folder, a Python's version digits and
+/// an npm package's scope and version dropped (`/usr/bin/python3.12` → `python`,
+/// `@sourcegraph/amp@latest` → `amp`).
+#[cfg(unix)]
+fn program_name(word: &str) -> String {
+    let word = word.trim_matches(|ch| ch == '\'' || ch == '"');
+    let name = word.rsplit('/').next().unwrap_or(word);
+    let name = match name.rfind('@') {
+        Some(at) if at > 0 => &name[..at],
+        _ => name,
+    };
+    if name.starts_with("python") {
+        return name
+            .trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.')
+            .to_string();
+    }
+    name.to_string()
+}
+
+/// Programs that run the program named after them (a script, a package), so the one after them
+/// is what a command runs.
+#[cfg(unix)]
+const RUNNERS: &[&str] = &[
+    "env", "exec", "command", "nohup", "node", "bun", "deno", "python", "ruby", "perl", "npx",
+    "bunx", "pnpx", "uvx", "sh", "bash", "zsh", "fish", "dash", "ksh",
+];
+
+/// What a command line runs: its first word that is not a variable assignment, a flag or a runner
+/// (`FOO=1 npx -y @scope/amp --x` → `amp`, `node /usr/lib/amp/cli.js` → `cli.js`,
+/// `python3 -u ./agent.py` → `agent.py`). `None` for a runner alone (a shell at its prompt).
+#[cfg(unix)]
+fn command_program(command: &str) -> Option<String> {
+    let mut after_runner = false;
+    for word in command.split_whitespace() {
+        let bare = word.trim_matches(|ch| ch == '\'' || ch == '"');
+        if bare.is_empty() || (!after_runner && bare.contains('=') && !bare.starts_with('-')) {
+            continue;
+        }
+        if bare.starts_with('-') {
+            if after_runner {
+                continue;
+            }
+            // A login shell's `-bash` is its runner name.
+            let name = program_name(bare.trim_start_matches('-'));
+            if RUNNERS.contains(&name.as_str()) {
+                after_runner = true;
+            }
+            continue;
+        }
+        let name = program_name(bare);
+        if RUNNERS.contains(&name.as_str()) {
+            after_runner = true;
+            continue;
+        }
+        return Some(name);
+    }
+    None
+}
+
+/// Whether a running process is `program`: what its command line runs is that program, or one
+/// of the two is named after the other (`kiro-cli-chat` for `kiro-cli`, `gemini` for the package
+/// `gemini-cli`), or its first word is (a process that renamed itself). A runner alone (`node`,
+/// a shell) never counts.
+#[cfg(unix)]
+fn process_runs(process_command: &str, program: &str) -> bool {
+    let after = |longer: &str, shorter: &str| {
+        longer
+            .strip_prefix(shorter)
+            .is_some_and(|rest| rest.starts_with(['-', '_', '.']))
+    };
+    let named = |name: &str| {
+        !RUNNERS.contains(&name)
+            && (name == program || after(name, program) || after(program, name))
+    };
+    command_program(process_command).is_some_and(|name| named(&name))
+        || process_command
+            .split_whitespace()
+            .next()
+            .is_some_and(|first| named(&program_name(first.trim_start_matches('-'))))
+}
+
+/*
+CDXC:SessionChat 2026-11-30 WHY:
+GBots on every agent (PR #918 review): a chat send to an agent whose input box Ghostex can't read typed the message whenever anything but a shell at its prompt held the terminal. Any other program counted as the agent: `sleep`, an installer, `ssh`, `sudo -s`, or the agent's own sign-in check that then gave up. What was typed stayed in the terminal's input and the shell ran it when that program ended, on another computer or as root with `ssh` or `sudo -s`. A shell's own command line can't say whether it is at its prompt either: fish starts as `fish -l -i -C <init>`. So the send now types only when the program in front is the one the session's command runs (`command_program`: the agent's binary, the script a custom agent runs, the package `npx` fetches), and the session's own shell is told apart by its process id, never its arguments (`foreground_commands`).
+*/
+/// `Some(true)` when the program `agent_command` runs is in the session's terminal's foreground
+/// (not the session's own shell, not another program the user started there), `Some(false)` when
+/// something else is, or only the shell is, `None` when it can't be read.
+pub(crate) fn zmx_session_agent_in_front(zmx_name: &str, agent_command: &str) -> Option<bool> {
     #[cfg(unix)]
     {
         let commands = foreground_commands(zmx_name)?;
-        if commands.is_empty() {
-            return None;
-        }
-        Some(commands.iter().all(|command| {
-            is_shell_command(command)
-                && command
-                    .split_whitespace()
-                    .skip(1)
-                    .all(|word| word.starts_with('-'))
-        }))
+        let Some(program) = command_program(agent_command) else {
+            return Some(false);
+        };
+        Some(
+            commands
+                .iter()
+                .any(|command| process_runs(command, &program)),
+        )
     }
     #[cfg(not(unix))]
     {
-        let _ = zmx_name;
+        let _ = (zmx_name, agent_command);
         None
     }
 }
 
-/// The command lines of the session's processes that are in their terminal's foreground group.
+/// The command lines of the session's processes that are in their terminal's foreground group,
+/// the session's own shell left out.
+///
+/// WHY: `zmx list` names the session's own process as its `pid=`: the shell zmx started (`bash
+/// -li`, `zsh -li`, `fish -l -i -C <init>`), which the agent runs under and which is in front
+/// whenever the shell shows its prompt. It is left out by that id on every platform, on purpose:
+/// an empty list is "only the session's shell is in front".
 #[cfg(unix)]
 fn foreground_commands(zmx_name: &str) -> Option<Vec<String>> {
     let zmx = require_zmx().ok()?;
@@ -84,12 +168,13 @@ fn foreground_commands(zmx_name: &str) -> Option<Vec<String>> {
         return None;
     }
     let names = [zmx_name.to_string()];
-    let root = *super::provider::parse_zmx_root_pids(&result.stdout, &names).get(zmx_name)?;
+    let shell = *super::provider::parse_zmx_root_pids(&result.stdout, &names).get(zmx_name)?;
     #[cfg(target_os = "macos")]
     {
-        let rows = super::process_table_macos::process_tree_rows(&[root]);
+        let rows = super::process_table_macos::process_tree_rows(&[shell]);
         Some(
             rows.iter()
+                .filter(|row| row.pid() != shell)
                 .filter(|row| {
                     super::process_table_macos::process_group_and_foreground(row.pid())
                         .is_some_and(|(group, foreground)| group == foreground)
@@ -101,11 +186,10 @@ fn foreground_commands(zmx_name: &str) -> Option<Vec<String>> {
     // Linux reads the session's tree from /proc (session_tree.rs); the script ran `zmx list` only.
     #[cfg(not(target_os = "macos"))]
     {
-        let rows = super::session_tree::linux_process_tree_rows(&[root]);
+        let rows = super::session_tree::linux_process_tree_rows(&[shell]);
         Some(
             rows.iter()
-                // The root is the daemon, which the walk below it never counted.
-                .filter(|row| row.pid() != root)
+                .filter(|row| row.pid() != shell)
                 .filter(|row| {
                     linux_group_and_foreground(row.pid())
                         .is_some_and(|(group, foreground)| group == foreground)

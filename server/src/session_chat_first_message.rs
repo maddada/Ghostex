@@ -176,6 +176,21 @@ pub(crate) fn create_holds_first_message(params: &Map<String, Value>) -> bool {
         .unwrap_or(false)
 }
 
+/// Keeps `text` as the session's waiting first message inside the caller's write (a GBot chat's
+/// queued message handed to the user, gbots/user_start.rs); the queue's broadcast shows it.
+pub(crate) fn hold_in(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO session_chat_first_messages (projectId, sessionId, text, state, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        params![project_id, session_id, text, WAITING, now_iso()],
+    )
+    .map(|_| ())
+}
+
 /// Keeps `text` as the session's first message, to be typed into its agent's box once it is up.
 pub(crate) fn hold(
     state: &AppState,
@@ -669,6 +684,7 @@ pub(crate) async fn start(
     // Typed before the update, the box held the retired skill's line; the agent gets the current one.
     let text =
         crate::coordinators::with_current_coordinator_line(&message.text).unwrap_or(message.text);
+    crate::gbots::note_user_started(project_id, session_id);
     crate::server::queue_session_chat_prompt(state, project_id, session_id, &text, true)?;
     log(
         state,

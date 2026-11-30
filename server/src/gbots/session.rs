@@ -521,13 +521,14 @@ pub(crate) fn create_bot_chat_with(
     // a message that would not queue is reported by the chat, not a reason to leave a session
     // nobody started. Its playbook comes from `ghostex gbots guide`.
     let family = crate::agents::session_agent_family_id(&project, &session).or(family);
-    let _ = queue_session_chat_prompt(
-        state,
-        &project_id,
-        &session_id,
-        &first_message(bot, family.as_deref(), task),
-        true,
-    );
+    let first = first_message(bot, family.as_deref(), task);
+    // On an agent Ghostex can't watch, the first message waits for the user's Start
+    // (CDXC:GBots 2026-11-30 in user_start.rs).
+    if super::chat_waits_for_user_start(&session) {
+        let _ = crate::session_chat_first_message::hold(state, &project_id, &session_id, &first);
+    } else {
+        let _ = queue_session_chat_prompt(state, &project_id, &session_id, &first, true);
+    }
     restore_parked_project_for_new_session(state, db, repository, &project_id)?;
     schedule_presentation_session_delta(state, db, repository, &project_id, &session_id)?;
     // A plain start failure is tried once more; a chat nobody supervises that still did not start

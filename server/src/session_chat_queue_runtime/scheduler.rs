@@ -778,6 +778,20 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Skip;
         };
+        // A GBot chat Ghostex can't watch whose first message waits for the user's Start: what
+        // comes after it waits too, and nothing wakes the chat (CDXC:GBots 2026-11-30 in
+        // gbots/user_start.rs).
+        if crate::gbots::chat_waits_for_user_start(&session) {
+            let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
+            if snapshot.first_message.is_some() {
+                self.reset_gate(key);
+                return snapshot
+                    .deliverable_head()
+                    .map_or(Assessment::Skip, |head| {
+                        hold(head, WaitReason::FirstMessage)
+                    });
+            }
+        }
         /*
         A sleeping or stopped session keeps its queue rather than failing it:
         the rows drain once it is awake again. Writing into a dead provider
