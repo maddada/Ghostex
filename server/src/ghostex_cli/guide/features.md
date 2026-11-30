@@ -8891,8 +8891,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   any time with its x. SpaceO is macOS only: on Windows and Linux its rows
   are hidden. Ask agents to use SpaceO; they read `ghostex spaceo guide` to
   drive a Mac app on its hidden display.
-  The Embedded browser section holds the Chromium runtime (CEF); agents control
-  Ghostex's browser panes with `ghostex browser` (`ghostex browser --help`).
+  The Embedded browser section points to Settings > Browser, which holds the
+  Chromium runtime (CEF); agents control Ghostex's browser panes with
+  `ghostex browser` (`ghostex browser --help`).
   Commands: `ghostex spaceo guide`, `spaceo doctor`.
 - OpenCode Browse (websites in your own browser) lets agents use your real,
   signed-in Chrome (or Edge, Brave, Arc, Helium, Vivaldi, Opera, Chromium, or
