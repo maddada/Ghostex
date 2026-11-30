@@ -5664,7 +5664,9 @@ moves a chat out of No project.
 Autopilot keeps your agent sessions moving while you are away, until you turn it
 off. Turn it on in **Settings > Autopilot** (on the phone too: Settings ›
 Autopilot, per computer), from the **Autopilot** pill in any coordinator's chat
-(above its chat box, beside Board), or with `ghostex autopilot on`. The top of
+(above its chat box, beside Board), or with `ghostex autopilot on` in your own
+terminal outside Ghostex. Only you turn it on or put a project or a session in
+it; an agent that tries is refused, and can only turn it off or take one out. The top of
 the page picks how much it does: **Off**, **Careful** (answers questions after
 15 minutes and approves safe steps), **Full** (answers questions after 10
 minutes and approves anything that is not a hard limit), or **Custom** (your own
@@ -5737,8 +5739,7 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   spent on the weekly limit), once Anthropic confirms the account is at that
   limit. It waits when the limit lifts on its own within 30 minutes. Each use is
   in the security log and the bell. Only you turn it on (here, on the phone or in
-  your own terminal outside Ghostex); an agent that tries is refused, and while
-  it is on, only you can turn Autopilot on.
+  your own terminal outside Ghostex); an agent that tries is refused.
 
 **Hard limits it may cross** show with **All but limits** only, each a switch
 off until you turn it on: push a branch, finish a release you asked for, push

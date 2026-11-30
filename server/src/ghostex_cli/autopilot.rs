@@ -15,7 +15,9 @@ one that stays frozen, moves one at a usage limit to an account with room, and r
 terminal ended. Every decision is logged. Settings > Autopilot has every choice.
 
   ghostex autopilot                        Whether it is on, what it covers, and what it did
-  ghostex autopilot on | off               Turn it on or off for everything it covers
+  ghostex autopilot on | off               Turn it on or off for everything it covers. Only
+                                           you turn it on, or put a project or a session in:
+                                           an agent's call is refused. Off and out are open
   ghostex autopilot log [--last <n>]       Its newest decisions (20 by default)
   ghostex autopilot project <project-id> on|off
                                            Put a project (and its worktrees) in or out
@@ -115,17 +117,17 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
     // Ghostex session pane that is an agent that dropped its token, so turning on the reset switch,
     // or Autopilot itself, is refused here as clear-command refuses it (clear_command.rs). So is
     // every other verb that lets Autopilot do more (`read-only-plan on`, `flagged-removals
-    // supervisor`), the same set /api/autopilot keeps for the user (`lets_autopilot_do_more`).
+    // supervisor`) or cover more (`project … on`, `session … on`; CDXC:Autopilot 2026-11-30,
+    // `COVER_ONLY_YOU`), the same set /api/autopilot keeps for the user.
+    let word = |at: usize| words.get(at).map(|word| word.as_str());
     let turns_on = matches!(
-        (
-            words.first().map(|word| word.as_str()),
-            words.get(1).map(|word| word.as_str())
-        ),
+        (word(0), word(1)),
         (Some("on"), _)
             | (Some("limit-resets"), Some("on"))
             | (Some("read-only-plan"), Some("on"))
             | (Some("flagged-removals"), Some("supervisor"))
-    );
+    ) || (word(0) == Some("project") && word(2) == Some("on"))
+        || (word(0) == Some("session") && word(3) == Some("on"));
     let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
         .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
     if turns_on && !holds_session_token && crate::agent_hooks::caller_ancestry().in_session_pane {
