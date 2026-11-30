@@ -112,22 +112,48 @@ pub(crate) fn refusal_message(keys: &[String]) -> String {
         return TURN_ON_REFUSAL.to_string();
     }
     let catalog = ghostex_settings_catalog::help::catalog();
-    let named = keys
-        .iter()
-        .map(|key| {
-            if let Some((_, title, page)) = EDITED_ON_PAGE.iter().find(|(id, ..)| id == key) {
-                return format!("\"{title}\" (Settings > {page})");
+    // Settings are named with their page; a key that is no setting (app state saved with the
+    // settings, or a key Ghostex does not know) is told apart, since no Settings page changes it.
+    let mut settings = Vec::new();
+    let mut not_settings = Vec::new();
+    for key in keys {
+        if let Some((_, title, page)) = EDITED_ON_PAGE.iter().find(|(id, ..)| id == key) {
+            settings.push(format!("\"{title}\" (Settings > {page})"));
+            continue;
+        }
+        match catalog.settings.iter().find(|entry| &entry.key == key) {
+            Some(entry)
+                if entry.section != ghostex_settings_catalog::help::INTERNAL_STATE_SECTION =>
+            {
+                settings.push(format!(
+                    "\"{}\" (Settings > {})",
+                    entry.title, entry.tab_title
+                ));
             }
-            catalog
-                .settings
-                .iter()
-                .find(|entry| &entry.key == key)
-                .map(|entry| format!("\"{}\" (Settings > {})", entry.title, entry.tab_title))
-                .unwrap_or_else(|| format!("\"{key}\""))
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "Only you can change this in Ghostex's Settings window, not an agent or the ghostex CLI: {named}."
-    )
+            _ => not_settings.push(format!("\"{key}\"")),
+        }
+    }
+    // What was not done and where it is done, and nothing about who asked ([`READ_OUT_NOT_CHANGED`]).
+    let mut sentences = Vec::new();
+    match settings.as_slice() {
+        [] => {}
+        [one] => sentences.push(format!(
+            "{one} wasn't changed. Change it in Ghostex's Settings window."
+        )),
+        several => sentences.push(format!(
+            "These settings weren't changed: {}. Change them in Ghostex's Settings window.",
+            several.join(", ")
+        )),
+    }
+    match not_settings.as_slice() {
+        [] => {}
+        [one] => sentences.push(format!(
+            "{one} isn't a setting, so nothing was changed for it."
+        )),
+        several => sentences.push(format!(
+            "These aren't settings, so nothing was changed for them: {}.",
+            several.join(", ")
+        )),
+    }
+    sentences.join(" ")
 }
