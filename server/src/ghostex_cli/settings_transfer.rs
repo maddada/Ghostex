@@ -4,6 +4,8 @@
 //! (CDXC:SettingsSync 2026-11-14 there); an import saves through the same `updateSettingsPatch`
 //! path as `ghostex settings set`, so it applies live, or is saved by gxserver on a computer
 //! without the desktop app.
+//!
+//! CDXC:SettingsSync 2026-11-30 SEE-ALSO: the six read-out settings travel in the file (the user's W58 Q286, at `USER_ONLY_CARRIED` in packages/gx-core/src/settings_transfer.rs) and are the user's alone to change, so an import never sends them with `updateSettingsPatch`, which refuses them for every caller. It sends them to `/api/setVoiceAgentSettings`, whose gate (`voice_read_out_refused` in server/security_gates.rs) takes them from your own devices only, and inside a Ghostex session it leaves them out and says where to import them.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -17,7 +19,7 @@ use serde_json::{json, Map, Value};
 use crate::ghostex_cli::actions::send_gxserver_cli_action;
 use crate::ghostex_cli::args::{parse_args, Flags};
 use crate::ghostex_cli::output::print_json;
-use crate::ghostex_cli::rpc::{CliError, CliResult};
+use crate::ghostex_cli::rpc::{call_gxserver_rpc, CliError, CliResult};
 
 use super::settings::{read_settings_file, values_equal, SETTINGS_UPDATE_SOURCE};
 
@@ -76,23 +78,57 @@ pub(super) fn import_command(args: &[String]) -> CliResult<()> {
     let settings = read_settings_file()?;
     let mut plan = plan_settings_import(&text, &settings)
         .map_err(|error| CliError::Other(error.message().to_string()))?;
+    // What the voice agent reads out is the user's to import: a CLI that speaks as a session
+    // leaves it out (gxserver would refuse it anyway).
+    if runs_in_a_session() {
+        plan.leave_user_only_to_the_user();
+    }
+    let read_out = plan.user_only_patch();
+    let mut patch = plan.patch();
+    patch.retain(|key, _| !read_out.contains_key(key));
     // The API's own rule once more, so the import can never send what `settings set` refuses.
-    let refused = crate::settings_agent_writable::refused_keys(&plan.patch());
+    let refused = crate::settings_agent_writable::refused_keys(&patch);
     if !refused.is_empty() {
         plan.changes.retain(|change| !refused.contains(&change.key));
+        patch.retain(|key, _| !refused.contains(key));
         plan.left_out.extend(refused);
     }
     let dry_run = parsed.flags.truthy("dryRun");
-    if !dry_run && !plan.changes.is_empty() {
-        save_patch(&plan.patch(), &parsed.flags)?;
+    if !dry_run {
+        let mut saved = patch.clone();
+        send_patch(&patch, &parsed.flags)?;
+        if !read_out.is_empty() {
+            match send_read_out(&read_out, &parsed.flags) {
+                Ok(()) => saved.extend(read_out),
+                // gxserver took this call for an agent's: the rest is imported, these are left.
+                Err(error) if is_forbidden(&error) => plan.leave_user_only_to_the_user(),
+                Err(error) => return Err(error),
+            }
+        }
+        if !saved.is_empty() {
+            wait_until_saved(&saved)?;
+        }
     }
     report(&plan, dry_run, parsed.flags.truthy("json"));
     Ok(())
 }
 
-/// Sends the patch in pieces the settings route takes, then waits until the settings file shows
-/// every value.
-fn save_patch(patch: &Map<String, Value>, flags: &Flags) -> CliResult<()> {
+/// Whether this CLI speaks as a Ghostex session: it holds the session's token, or the variables
+/// Ghostex sets in every session (the ones the CLI names its session with, rpc.rs).
+fn runs_in_a_session() -> bool {
+    std::env::var("GHOSTEX_SESSION_TOKEN").is_ok_and(|token| !token.trim().is_empty())
+        || crate::ghostex_cli::rpc::caller_session_from_env().is_some()
+}
+
+fn is_forbidden(error: &CliError) -> bool {
+    matches!(error, CliError::Rpc { response, .. }
+    if ["error", "code"].iter().any(|field| {
+        response.get(*field).and_then(Value::as_str) == Some("forbidden")
+    }))
+}
+
+/// Sends the patch in pieces the settings route takes.
+fn send_patch(patch: &Map<String, Value>, flags: &Flags) -> CliResult<()> {
     let entries: Vec<(&String, &Value)> = patch.iter().collect();
     for chunk in entries.chunks(ghostex_gx_core::SETTINGS_PATCH_MAX_KEYS) {
         let piece: Map<String, Value> = chunk
@@ -105,6 +141,21 @@ fn save_patch(patch: &Map<String, Value>, flags: &Flags) -> CliResult<()> {
             flags,
         )?;
     }
+    Ok(())
+}
+
+/// Sends the read-out settings to the voice settings route, keyed by its fields.
+fn send_read_out(read_out: &Map<String, Value>, flags: &Flags) -> CliResult<()> {
+    call_gxserver_rpc(
+        "/api/setVoiceAgentSettings",
+        &json!({ "readOut": crate::voice_agent::read_out_request_fields(read_out) }),
+        flags,
+    )
+    .map(|_| ())
+}
+
+/// Waits until the settings file shows every value of `patch`.
+fn wait_until_saved(patch: &Map<String, Value>) -> CliResult<()> {
     let started = Instant::now();
     loop {
         let saved = read_settings_file()?;
@@ -149,6 +200,7 @@ fn report(plan: &ImportPlan, dry_run: bool, as_json: bool) {
                 "wrongType": plan.wrong_type,
                 "leftOut": plan.left_out,
                 "otherSystem": plan.other_system,
+                "onlyYou": plan.only_you,
             },
             "from": {
                 "computer": plan.from_computer,

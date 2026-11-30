@@ -7423,7 +7423,11 @@ agents, a connection from either side is enough.
   Accounts and Remote pages, folders, the glass picture or video, the
   interface scale and zoom, the microphone, automatic folder trust and the
   sync switches. Keyboard shortcuts come along to a computer of the same
-  system. Import settings opens the file and shows how many settings will
+  system. What the voice agent reads out (the six Read-out settings) comes
+  along too, and only your own import changes it: Import settings in the
+  Settings window, or `ghostex settings import` from a terminal outside
+  Ghostex. An import an agent runs in its session leaves those six as they are
+  and says so. Import settings opens the file and shows how many settings will
   change (Show lists which) before anything is saved; Cancel is the default.
   Settings an older Ghostex doesn't have and values it can't use are skipped
   and counted, and a file that isn't a Ghostex settings export is refused.
