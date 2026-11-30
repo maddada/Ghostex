@@ -509,7 +509,7 @@ validate_assembled_app() {
 	# CDXC:OsIntegration 2026-11-30 WHY: build-macos-app.sh leaves the document and ghostex:// claims out of
 	# every build not marked GHOSTEX_GPUI_OPEN_WITH_CLAIMS=1 (so test copies stay out of Finder's Open With);
 	# a release that lost the variable would ship an app nothing can open files or links with.
-	plutil -extract CFBundleDocumentTypes xml1 -o /dev/null "$INFO_PLIST"
+	plutil -extract CFBundleDocumentTypes.0 xml1 -o /dev/null "$INFO_PLIST"
 	[[ "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$INFO_PLIST")" == "ghostex" ]]
 	codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 	node --input-type=module -e \
