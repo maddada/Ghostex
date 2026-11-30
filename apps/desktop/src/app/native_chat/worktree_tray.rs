@@ -39,11 +39,9 @@ const WHERE_TRIGGER: &str = "chat-worktree-where";
 const DETAIL_TRIGGER: &str = "chat-worktree-detail";
 const REPOS_TRIGGER: &str = "chat-worktree-repos";
 const CLOUD_TRIGGER: &str = "chat-cloud-box-picker";
-const AGENT_TRIGGER: &str = "chat-draft-agent";
 const FAILED_COLOR: u32 = 0xef4444;
 const STAR_COLOR: u32 = 0xf5b301;
 const MENU_WIDTH: f32 = 280.0;
-const AGENT_MENU_WIDTH: f32 = 220.0;
 /// The message box's corner radius (`composer.rs`), which the tray is inset by.
 const COMPOSER_RADIUS: f32 = 22.0;
 /// The gap the composer's footer leaves between the tray and the box (`composer.rs`).
@@ -111,28 +109,6 @@ fn menu_rows(rows: &Value) -> Vec<Value> {
             row
         })
         .collect()
-}
-
-/// Fallback human label when `availableAgents` has no matching name yet.
-fn fallback_agent_label(raw: &str) -> String {
-    match raw {
-        "claude" => "Claude".to_string(),
-        "codex" => "Codex".to_string(),
-        "antigravity" | "antigravity-cli" => "Antigravity".to_string(),
-        "opencode" => "OpenCode".to_string(),
-        "cursor" => "Cursor".to_string(),
-        "gemini" => "Gemini".to_string(),
-        "amp" => "Amp".to_string(),
-        "pi" => "Pi".to_string(),
-        "hermes" => "Hermes".to_string(),
-        other => {
-            let mut chars = other.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                None => String::new(),
-            }
-        }
-    }
 }
 
 impl NativeChatView {
@@ -207,91 +183,6 @@ impl NativeChatView {
             .is_some_and(|tray| tray["busy"] != true && tray["status"].is_null())
     }
 
-    /// The Agent segment for a draft setup bar (`Option+A` / click opens the agent list).
-    fn draft_agent_part(&self) -> Option<Part> {
-        let current_id = self.snapshot["sessionAgentId"]
-            .as_str()
-            .map(str::trim)
-            .filter(|id| !id.is_empty());
-        let agents = self.snapshot["availableAgents"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        let current_entry = current_id.and_then(|id| {
-            agents
-                .iter()
-                .find(|row| row["agentId"].as_str() == Some(id))
-        });
-        let label = current_entry
-            .and_then(|row| row["name"].as_str())
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                self.snapshot["optionLabels"]["agentChip"]["name"]
-                    .as_str()
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned)
-            })
-            .or_else(|| {
-                self.snapshot["optionLabels"]["agentIcon"]
-                    .as_str()
-                    .or(current_id)
-                    .map(fallback_agent_label)
-                    .filter(|name| !name.is_empty())
-            })?;
-        let icon = current_entry
-            .and_then(|row| row["icon"].as_str().or_else(|| row["baseAgentId"].as_str()))
-            .or_else(|| self.snapshot["optionLabels"]["agentIcon"].as_str())
-            .or(current_id)
-            .filter(|icon| !icon.is_empty())
-            .map(str::to_owned);
-        let rows: Vec<Value> = agents
-            .iter()
-            .filter_map(|row| {
-                let agent_id = row["agentId"].as_str()?.trim();
-                let name = row["name"].as_str()?.trim();
-                if agent_id.is_empty() || name.is_empty() {
-                    return None;
-                }
-                let mut item = json!({
-                    "label": name,
-                    "checked": current_id == Some(agent_id),
-                    "command": { "type": "switchDraftAgent", "agentId": agent_id },
-                });
-                if let Some(row_icon) = row["icon"]
-                    .as_str()
-                    .or_else(|| row["baseAgentId"].as_str())
-                    .filter(|icon| !icon.is_empty())
-                {
-                    item["icon"] = json!(row_icon);
-                }
-                Some(item)
-            })
-            .collect();
-        let pickable = !rows.is_empty();
-        Some(Part {
-            id: AGENT_TRIGGER,
-            glyph: icon.is_none().then(|| "sparkles".to_string()),
-            agent_icon: icon,
-            star: false,
-            prefix: None,
-            tooltip: format!("Agent: {label}"),
-            label,
-            muted: false,
-            hotkey: pickable.then_some("newChatPickAgent"),
-            action: if pickable {
-                PartAction::Menu {
-                    trigger: AGENT_TRIGGER,
-                    rows,
-                    width: AGENT_MENU_WIDTH,
-                }
-            } else {
-                PartAction::None
-            },
-            bounds: self.worktree_tray_agent_bounds.clone(),
-        })
-    }
-
     /// Toggles Coordinator mode on this draft, showing the coordinator first-message card and a
     /// toast prompting the user to pick model/effort and click Send.
     pub(super) fn toggle_draft_coordinator(&mut self, cx: &mut Context<Self>) {
@@ -318,7 +209,7 @@ impl NativeChatView {
 
     /// The setup bar's parts in two groups:
     /// - Row 0: place and where (`project`, `computer`, `where`, `branch/detail`)
-    /// - Row 1: the agent
+    /// - Row 1: empty since the agent chip left the bar (below)
     ///
     /// CDXC:Worktrees 2026-11-25 DECISION:
     /// User: "no need to be able to pick the model again here wtf. it's already there bottom left of
@@ -327,7 +218,6 @@ impl NativeChatView {
     fn tray_parts(&self, tray: &Value, cx: &Context<Self>) -> [Vec<Part>; 2] {
         let mut place = Vec::new();
         let no_project = self.draft_is_no_project(cx);
-        let idle = tray["busy"] != true && tray["status"].is_null();
         if no_project {
             // In "No project" mode, hide Project, Where and Branch/Worktree; keep only the machine picker.
             if let Some((label, local, pickable)) = self.draft_machine_part(cx) {
@@ -481,13 +371,8 @@ impl NativeChatView {
                 });
             }
         }
-        let mut agent_group = Vec::new();
-        if idle {
-            if let Some(agent) = self.draft_agent_part() {
-                agent_group.push(agent);
-            }
-        }
-        [place, agent_group]
+        // CDXC:Drafts 2026-11-30 DECISION: User: "We shouldn't have two places where I can click to set the agent. Please only let me set the agent from the bottom left there in the chat box. I don't like having it also above the chat box." The bar has no agent part: a new chat's agent is picked on the model picker's agent tabs (gx-chat-core `picker::agent_tabs`), and New Chat: Agent (Option+A) opens that picker.
+        [place, Vec::new()]
     }
 
     /// Opens what a part opens, from a click or its hotkey.
@@ -533,6 +418,11 @@ impl NativeChatView {
             return;
         };
         if tray["busy"] == true {
+            return;
+        }
+        // The agent is picked on the model picker's agent tabs (`tray_parts`).
+        if action_id == "newChatPickAgent" {
+            self.toggle_model_menu(None, window, cx);
             return;
         }
         let parts = self.tray_parts(&tray, cx);

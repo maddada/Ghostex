@@ -295,9 +295,11 @@ view from the strip.
   project when no project is open), using your last-used agent for that project in
   your default view (Chat or Terminal). In Chat View, the setup bar above the
   message box lets you change the project (Option+O), computer (Option+M),
-  folder or worktree or Cloud Box (Option+W), branch or box (Option+B), agent
-  (Option+A), and model and effort (Option+P), or toggle **No project** (moves
-  the draft to No project) and **Coordinator** before sending the first message.
+  folder or worktree or Cloud Box (Option+W) and branch or box (Option+B), or
+  toggle **No project** (moves the draft to No project) and **Coordinator**
+  before sending the first message. The agent, model and effort are picked from
+  the model pill at the bottom left of the message box (Option+P, or Option+A),
+  which has a tab for each agent.
   Cmd+Shift+T opens a new
   terminal, Cmd+T always opens a new browser tab, Cmd+Ctrl+Shift+F forks the
   focused session, and Cmd+D splits (from a session in a sidebar folder, the new
@@ -861,8 +863,8 @@ next to the bell, in both the Unified and the Project layout) immediately
 starts a one-click chat draft in the open session's project (or No project when
 no session is open), using that project's remembered agent. Before you send the
 first message, the setup bar above the message box lets you change the project,
-computer, worktree, agent, or model, or toggle **No project** and
-**Coordinator** (an untouched draft is removed when you leave it). A project's
+computer or worktree, or toggle **No project** and **Coordinator**, and the model
+pill at the bottom left picks the agent and model (an untouched draft is removed when you leave it). A project's
 "+" and the "+" on a project in the filter open that project's agent menu
 (New Coordinator…, its agents, Cloud Box where offered, and Terminal). When a
 project sheet opens to pick where a new session starts, **New Chat** is its
@@ -878,9 +880,10 @@ in the sidebar that slides in while the sidebar is hidden. Click it (or press
 Cmd+N) to start a one-click chat draft with your last-used agent in the active
 project (or No project when no project is open). Before you send the first
 message, the setup bar above the message box lets you switch the project
-(Option+O), computer (Option+M), folder or worktree or Cloud Box (Option+W),
-branch or box (Option+B), agent (Option+A), and model (Option+P), or toggle
-**No project** and **Coordinator** in place while keeping what you typed. Once
+(Option+O), computer (Option+M), folder or worktree or Cloud Box (Option+W) and
+branch or box (Option+B), or toggle **No project** and **Coordinator** in place
+while keeping what you typed; the model pill at the bottom left (Option+P, or
+Option+A) switches the agent and model. Once
 a message is sent the setup bar is gone and the chat stays in its project. To
 open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
 (☰) or a project header's chat menu.
@@ -3691,8 +3694,13 @@ after it the reasoning level, for example "Opus 5.5 High". Claude's Opus 5.5
 comes with a 1M or a 200K context window: picking it from another model always
 starts on 1M, and the pill only names the window when it is 200K
 ("Opus 5.5 High · 200K"). Click it to open the model picker: a row of agent tabs
-with a starred Favorites tab first (only agents that are turned on in Settings >
-Agents and installed on this computer get a tab, plus the chat's own agent),
+with a starred Favorites tab first, in the order of Settings > Agents (only agents
+that are turned on there and installed on this computer get a tab, plus the
+chat's own agent; the row scrolls sideways when they do not all fit). In a new
+chat, before the first message, every agent you can start gets its own tab, a
+second Claude such as Claude (work) too, and picking there starts the chat with
+that agent; an agent whose models Ghostex can't list has one **Start with**
+row and starts on its own default model,
 a **+** at the row's right end that opens Settings > Agents (on the phone, the
 computer's Agent CLIs) to install or turn on more, the models of the chosen tab (starred ones
 first, in alphabetical order, then the rest in their usual order),
