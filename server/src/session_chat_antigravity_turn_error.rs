@@ -15,7 +15,10 @@
 //! (the step type, the payload's layout and the error's shape are the ones the open source agent GUI the user compared Ghostex with reads; no failed turn was recorded here, since the user allowed no real agy run for it). The notice is read from the database's last step each time, never remembered: the next turn's first step ends it, also across a restart. The database is opened read-only and never written; a database in write-ahead-log mode without its `-shm` file is read only when it has no `-wal` either (as immutable), because a read-only open would otherwise create the `-shm` beside agy's file (CDXC:Deps 2026-11-21 in session_chat_status_line.rs).
 //!
 //! CDXC:Security 2026-11-29 WHY:
-//! The link comes out of a file an agent's process wrote, and the card tells the user to open it to verify their Google account, so only an `https` link on google.com (or a subdomain of it) is shown. Any other link is left out and the card only says what happened.
+//! The link comes out of a file an agent's process wrote, and the card tells the user to open it to verify their Google account, so only an `https` link on `accounts.google.com` is shown, the host Google's own error names and the one the sign-in code takes (agent_sign_in.rs). Any other link is left out and the card only says what happened. The first build took every google.com subdomain; the delta review of PR #885 showed that lets through pages anyone can publish (Google Sites, Apps Script, Forms) and redirects (`www.google.com/url?q=…`).
+//!
+//! CDXC:Security 2026-11-30 WHY:
+//! "I've verified, continue" puts the word "Continue" into the chat as the user's own message, so only the user may press it: the delta review of PR #885 sent it with one session's token for another chat, which read a bare "Continue" without the "Message from another agent" block every agent's message gets (session_chat_send/sender_mark.rs). The answer route takes it only from one of the user's own devices (session_chat_send/answer_http.rs), and `answer_continue` sends only while this card is showing on a Native Antigravity chat.
 //! SEE-ALSO: server/src/session_chat_options/detection.rs (`acp_terminal_notice` shows it), server/src/session_chat_antigravity_mirror.rs (`antigravity_app_data_dir`).
 
 use std::collections::HashMap;
@@ -126,7 +129,10 @@ fn balanced_object(text: &str, start: usize) -> Option<&str> {
     None
 }
 
-/// An `https` link on google.com or one of its subdomains, without spaces or control characters.
+/// Google's account pages: the only host a "Verify account" link may name.
+const VERIFY_HOST: &str = "accounts.google.com";
+
+/// An `https` link on [`VERIFY_HOST`], without spaces or control characters.
 fn google_link(url: &str) -> Option<String> {
     let url = url.trim();
     if url.len() > MAX_URL_CHARS || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -139,7 +145,7 @@ fn google_link(url: &str) -> Option<String> {
         return None;
     }
     let host = authority.to_ascii_lowercase();
-    (host == "google.com" || host.ends_with(".google.com")).then(|| url.to_string())
+    (host == VERIFY_HOST).then(|| url.to_string())
 }
 
 /// Whether `text` holds Google's "verify this account" error, and the link it gave.
@@ -250,24 +256,54 @@ pub(crate) fn verification_notice(session: &Value) -> Option<SessionChatTerminal
     .with_input_blocking(false))
 }
 
+/// Whether the card is showing for `session` now: a Native Antigravity chat whose conversation
+/// ended on Google's "verify this account" error.
+fn card_showing(session: &Value) -> bool {
+    crate::acp::session_is_acp(session)
+        && crate::acp::resolve_native_family_for_session(session).as_deref() == Some("antigravity")
+        && verification_notice(session).is_some()
+}
+
 /// "I've verified, continue": sends "Continue" as the user's next message, so Antigravity takes
-/// the turn up where Google stopped it.
+/// the turn up where Google stopped it. Only while the card is showing for that chat (see the
+/// module's Security note); the answer route lets only the user's own devices this far.
 pub(crate) async fn answer_continue(
     state: &crate::server::AppState,
     params: &serde_json::Map<String, Value>,
 ) -> Result<(), crate::domain::DomainStateError> {
+    use crate::domain::DomainStateError;
     let text = |key: &str| {
         params
             .get(key)
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|text| !text.is_empty())
-            .ok_or_else(|| crate::domain::DomainStateError::bad_request("Missing session."))
+            .ok_or_else(|| DomainStateError::bad_request("Missing session."))
     };
+    let (project_id, session_id) = (text("projectId")?, text("sessionId")?);
+    let showing = {
+        let state = state.clone();
+        let (project_id, session_id) = (project_id.to_string(), session_id.to_string());
+        tokio::task::spawn_blocking(move || {
+            let db = crate::storage::open_gxserver_database(&state.paths)
+                .map_err(|error| DomainStateError::bad_request(error.to_string()))?;
+            let session = crate::domain::DomainRepository::new(&db, &state.metadata.server_id)
+                .get_session(&project_id, &session_id)?
+                .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
+            Ok::<bool, DomainStateError>(card_showing(&session))
+        })
+        .await
+        .map_err(|error| DomainStateError::bad_request(error.to_string()))??
+    };
+    if !showing {
+        return Err(DomainStateError::bad_request(
+            "That card is no longer showing in this chat.",
+        ));
+    }
     crate::session_chat_queue_runtime::send_session_chat_message_internal(
         state,
-        text("projectId")?,
-        text("sessionId")?,
+        project_id,
+        session_id,
         CONTINUE_MESSAGE,
         &[],
         crate::session_chat_queue_runtime::SessionChatMessageSource::Composer,

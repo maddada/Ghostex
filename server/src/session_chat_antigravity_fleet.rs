@@ -9,6 +9,7 @@
 //! The child's log is the same step log the lead's chat mirrors, so the viewer reads it through the same mirror. `state` stays `ALIVE` after the child's last reply (it can still be messaged) and turns `KILLED` when it is stopped, so whether it is still working comes from its log's last step: a reply with no tool calls is a finished child, anything else is work in flight. A child with no step for ten minutes is a leftover, not work. The roster lists working children and the ones started since the lead's latest prompt, so a finished child stays openable from the menu for the rest of that turn, also after a resume.
 //! SEE-ALSO: server/src/session_chat_fleet_status.rs (read_fleet), server/src/session_chat_subagent.rs (opening a child), server/src/session_chat_antigravity_mirror.rs (the step log and the `agentId:` line on the spawn row), server/src/session_chat_antigravity_swarm.rs (a swarm's workers: their names, tasks and whether they were parked or stopped).
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -458,10 +459,40 @@ pub(crate) fn starts_helper(name: &str, args: &Value) -> bool {
 
 /// The lead's steps that started helpers: each `PLANNER_RESPONSE` step with an `invoke_subagent`
 /// call or a `swarm` call that adds a worker, and whether it was a swarm's.
+///
+/// Kept per step log until the log changes (its size and time): detection asks about once a second
+/// while a chat is open, and the whole log is read to find these steps (the delta review of
+/// PR #885).
 fn spawn_steps(root_id: &str) -> Vec<(u64, bool)> {
+    type Stamp = (u64, Option<SystemTime>);
+    static KEPT: std::sync::Mutex<Option<HashMap<PathBuf, (Stamp, Vec<(u64, bool)>)>>> =
+        std::sync::Mutex::new(None);
+    const MAX_KEPT: usize = 128;
     let Some(path) = find_antigravity_transcript(root_id) else {
         return Vec::new();
     };
+    let stamp = fs::metadata(&path)
+        .ok()
+        .map(|meta| (meta.len(), meta.modified().ok()));
+    if let (Some(stamp), Ok(kept)) = (stamp, KEPT.lock()) {
+        if let Some((seen, steps)) = kept.as_ref().and_then(|kept| kept.get(&path)) {
+            if *seen == stamp {
+                return steps.clone();
+            }
+        }
+    }
+    let steps = read_spawn_steps(&path);
+    if let (Some(stamp), Ok(mut kept)) = (stamp, KEPT.lock()) {
+        let kept = kept.get_or_insert_with(HashMap::new);
+        if kept.len() >= MAX_KEPT {
+            kept.clear();
+        }
+        kept.insert(path, (stamp, steps.clone()));
+    }
+    steps
+}
+
+fn read_spawn_steps(path: &Path) -> Vec<(u64, bool)> {
     let mut bytes = Vec::new();
     if File::open(path)
         .and_then(|mut file| file.read_to_end(&mut bytes))

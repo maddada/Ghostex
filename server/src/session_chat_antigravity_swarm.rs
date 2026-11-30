@@ -29,6 +29,8 @@ const MAX_ROSTER_BYTES: u64 = 1024 * 1024;
 const MAX_MESSAGE_BYTES: u64 = 1024 * 1024;
 const MAX_MESSAGE_FILES: usize = 256;
 const MAX_MEMBERS: usize = 64;
+/// How much of a worker's name a card shows.
+const NAME_CHARS: usize = 64;
 /// How much of a task the roster row carries.
 const TASK_CHARS: usize = 200;
 
@@ -79,7 +81,13 @@ pub(crate) fn swarm_members(records: &Path) -> HashMap<String, SwarmMember> {
         if text(member, "role") == Some("coordinator") {
             continue;
         }
-        let name = name.trim().trim_start_matches('@');
+        // A roster is a file the agent's commands can write: the name is a card label, kept short.
+        let name: String = name
+            .trim()
+            .trim_start_matches('@')
+            .chars()
+            .take(NAME_CHARS)
+            .collect();
         if name.is_empty() {
             continue;
         }
@@ -87,7 +95,7 @@ pub(crate) fn swarm_members(records: &Path) -> HashMap<String, SwarmMember> {
         members.insert(
             id.to_string(),
             SwarmMember {
-                name: name.to_string(),
+                name,
                 killed: member.get("killed").and_then(Value::as_bool) == Some(true)
                     || state("desired_state")
                     || state("phase"),
