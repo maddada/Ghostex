@@ -42,7 +42,31 @@ pub(crate) fn session_chat_display_agent_for_session(session: &Value) -> Option<
             .is_some_and(Value::is_object)
             .then(|| crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID.to_string());
     };
-    Some(omp_agent_for_pi_transcript(session, agent))
+    Some(acp_agent_for_mirror(
+        session,
+        omp_agent_for_pi_transcript(session, agent),
+    ))
+}
+
+/// Kiro, fx and every saved local ACP command share the host's `acp` mirror format, so the chat is
+/// told the session's own agent (`kiro`, `fx`, `acp-<id>`) for its name, logo and model picker.
+fn acp_agent_for_mirror(session: &Value, agent: String) -> String {
+    if agent != "acp" {
+        return agent;
+    }
+    // A Settings "Any ACP agent" is stored as `custom-…`; its Native host runs it as `acp-<id>`.
+    crate::session_chat_composer::session_chat_composer_agent_id(session)
+        .filter(|id| ghostex_gx_protocol::session_chat_transcript_family(id) == Some("acp"))
+        .or_else(|| {
+            session
+                .pointer("/runtimeSettings/acpFamily")
+                .and_then(Value::as_str)
+                .filter(|family| {
+                    ghostex_gx_protocol::session_chat_transcript_family(family) == Some("acp")
+                })
+                .map(str::to_string)
+        })
+        .unwrap_or(agent)
 }
 
 /// CDXC:AgentScreenDetection 2026-10-28 WHY:

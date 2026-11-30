@@ -30,10 +30,11 @@ pub(crate) enum ProjectEditorPlaceholderAction {
     ProjectViewOpen,
     ProjectViewConfigure,
     /// The web runtime prompt (app/render/web_runtime_prompt.rs): hide this view's tab, install
-    /// the runtime, or try a failed install or start again.
+    /// the runtime, try a failed install or start again, or open and close its exact reason.
     HideViewTab,
     InstallWebRuntime,
     RetryWebRuntime,
+    ToggleWebRuntimeDetails,
 }
 
 impl ProjectEditorPlaceholderSignature {

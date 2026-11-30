@@ -450,12 +450,15 @@ view from the strip.
   the runtime starts quietly a few seconds after Ghostex opens, so pages open
   fast. When an app update brings a new version of the runtime, an installed
   runtime updates by itself in the background after Ghostex opens (web views
-  show Updating web runtime until it is done). Settings > Integrations >
-  Embedded browser (Chromium runtime (CEF))
+  show Updating web runtime until it is done). Settings > Browser > Web
+  runtime (Chromium runtime (CEF))
   installs, reinstalls or uninstalls it; the Install button on the first view
   that needs it does the same. Uninstall while the runtime is running removes
   it the next time Ghostex starts (Keep installed undoes that until then); on
-  Windows a Reinstall while it runs is done at the next start too.
+  Windows a Reinstall while it runs is done at the next start too. If the
+  runtime does not start, the view says why: Retry downloads a clean copy and
+  starts it, Details shows the exact reason, and a notice without Retry
+  (Browser features unavailable) says what to do and needs Ghostex restarted.
   Annotate the current page
   with Agentation (the pen) in the Browser toolbar; GitHub pages disallow that tool.
   Each element, text or area you pick is captured as a picture along with
@@ -2713,7 +2716,33 @@ connected. Ghostex never switches Antigravity accounts on its own: at a limit th
 chat waits for the reset, or you switch model. To see Antigravity's limits, add
 Antigravity in Settings > Accounts (below). When Antigravity isn't
 signed in, its chat shows Finish signing in: sign in through Terminal view, then
-send your message. Commands:
+send your message. When Google stops a turn until you confirm your account, a
+Native Antigravity chat shows **Verify your Google account**: press **Verify
+account** to open Google's page in your browser, finish there, then come back
+and press **I've verified, continue**, which sends "Continue" for you. Nothing
+is sent until you press it.
+**Private profile** (Settings > Agents > Antigravity, shown while Session mode
+is Native, off by default, Linux computers only for now) starts new Native
+Antigravity chats in a profile of their own, with its own chats and settings and
+only your skills and AGENTS.md (the same files as your own Antigravity's, so a
+skill saved in a profile chat is saved for both). The profile uses this
+computer's Antigravity sign-in, the same Google account as your own Antigravity:
+Antigravity keeps one sign-in per computer. Google and Antigravity variables
+from your environment (such as GEMINI_API_KEY) and your own Antigravity agents,
+plugins, hooks and MCP servers are left out. Turn the switch on; the
+**Profile account** row under it says whether Antigravity is signed in on this
+computer, not which account. If it is not, press **Sign in** there and finish in
+the browser, which signs in your own Antigravity too. To sign out or switch
+account, use Antigravity itself or the Antigravity entry in Settings > Accounts.
+It is a starting point for new Native chats, not a lock: Terminal-based
+Antigravity chats and chats started before you turned it on keep using your own
+Antigravity, and a chat keeps the profile it was started in. Commands the agent
+runs see your config folders through links, and a new config folder they create
+stays in the profile. A profile chat cannot switch to Terminal view. The profile
+needs this computer's keyring, so it is refused over SSH, in a container or WSL,
+or when no keyring is running. The switch is only in the desktop app's Settings:
+you turn it on yourself, and agents, the `ghostex` CLI and the phone cannot
+change it. Setting: `antigravityPrivateProfile`. Commands:
 `ghostex send-session-chat-message`,
 `ghostex answer-session-chat-prompt`,
 `ghostex select-session-chat-model <session> --mode default|accept-edits|auto|plan --defer`.
@@ -3276,10 +3305,15 @@ itself.
 Claude children stay in the Subagents list while the terminal lists them, including
 between monitor events. Idle children are labelled Idle and their clocks pause;
 click a child's name or task to open its transcript.
-The Subagents pill shows for Antigravity, Claude, Codex, OpenCode, Grok, Hermes and
+The Subagents pill shows for Claude, Codex, OpenCode, Grok, Hermes and
 OMP, and for Cursor in Native mode; the sub-agent's name on the tool row that started
-it opens the same transcript. An Antigravity child stays in the list until your next
-message once it is done. Pi has no Subagents pill.
+it opens the same transcript. Pi has no Subagents pill.
+Antigravity's helpers (a sub-agent it starts, or a named swarm of several) show
+as a card in the chat instead, where Antigravity started them: the swarm's name
+or the helper's role, how many helpers are running and done, and one row per
+helper with what it was asked to do and how long it has run. The card stays
+after the turn ends. Click a row to open that helper's transcript; helpers can't
+take messages, so write in the main chat.
 For Codex and Claude, the Subagents list and popup title show the child's latest
 model and effort in compact form, such as Opus 5 High or Astra xHigh. Codex rows
 show the child's name/path beside the model and effort, after a ‣ separator.
@@ -4516,7 +4550,7 @@ agent) and default view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
 that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,
-Hermes Agent, Cursor CLI, Pi Agent, OMP and Muse Code), the row also offers
+Hermes Agent, Cursor CLI, Pi Agent, OMP, Kiro CLI and Muse Code), the row also offers
 **Session mode** (`agentSessionMode`): **Native** (default on new Chat-first installs;
 structured host inside `zmx` that is faster, more stable, and survives Ghostex reloads
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
@@ -4625,6 +4659,27 @@ commands, a `cd` followed by other commands is asked too, because Claude does no
 which part matched. Autopilot answers these cards like any other, except one: a card
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
 with "This removal was flagged as dangerous.") waits for you instead of being approved.
+Kiro CLI runs Native too (`kiro-cli acp`): the model picker shows Kiro's own models and
+efforts, its Agent button picks the Kiro agent the chat runs (Default, Spec, Plan and the
+ones in `~/.kiro/agents`), Full permissions turns on Kiro's autopilot, and a
+`--agent <name>` in the Kiro command starts the chat on that Kiro agent. fx (0.0.13 or
+newer) runs only Native (`fx acp`): its tab in the model picker has one row per backend,
+which opens that backend's models beside the picker, and its Mode menu offers Auto and
+Full permissions only (new fx chats start in Auto), because fx's Ask can stall when a
+sub-agent needs an answer; in Auto, fx still asks you about anything it refuses on its
+own.
+Any other agent that speaks ACP runs as a Native agent: in Settings > Agents > Add custom
+agent, set Works like to Any ACP agent, give it a name and the command that starts it in
+ACP mode (for example `my-agent acp`), and press Check to see that it answers. It shows
+the robot as its logo, and its chat's model button lists the models the agent offers. From a terminal, `ghostex acp-agents add --name "My Agent"
+--command "my-agent acp"` saves one as `acp-my-agent`,
+`ghostex create-agent acp-my-agent --project-id <id>` starts a chat with it,
+`ghostex acp-agents list` shows the saved ones and `ghostex acp-agents remove my-agent`
+deletes one. These chats run only Native (no Terminal-based switch). Only your own
+computer or phone can save or change such a command (an agent can't). One added with
+`ghostex acp-agents add` stays on this computer; one saved in Settings is part of the agent
+list, which Settings Sync copies to your other computers. To turn one back into a plain
+command, set its Works like to Plain command.
 
 Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
 agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a
@@ -5662,7 +5717,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   crosses no hard limit). Each card waits a minute for you first, so at your
   desk you answer it yourself. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
-  off the screen, always wait for you. A read-only thread (a coordinator's helper
+  off the screen, always wait for you. In a chat that is not Native, Autopilot
+  approves a card only while the agent's terminal shows a permission prompt for
+  that same request; otherwise it waits for you. A read-only thread (a coordinator's helper
   started with `--read-only`) never waits on Autopilot and stays read-only:
   what only reads (opening a file, searching, fetching a page) is approved, a
   request to stop planning ("Ready to code?") gets **No, keep planning** with a
@@ -7438,7 +7495,11 @@ agents, a connection from either side is enough.
   Accounts and Remote pages, folders, the glass picture or video, the
   interface scale and zoom, the microphone, automatic folder trust and the
   sync switches. Keyboard shortcuts come along to a computer of the same
-  system. Import settings opens the file and shows how many settings will
+  system. What the voice agent reads out (the six Read-out settings) comes
+  along too, and only your own import changes it: Import settings in the
+  Settings window, or `ghostex settings import` from a terminal outside
+  Ghostex. An import an agent runs in its session leaves those six as they are
+  and says so. Import settings opens the file and shows how many settings will
   change (Show lists which) before anything is saved; Cancel is the default.
   Settings an older Ghostex doesn't have and values it can't use are skipped
   and counted, and a file that isn't a Ghostex settings export is refused.
@@ -8970,8 +9031,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   any time with its x. SpaceO is macOS only: on Windows and Linux its rows
   are hidden. Ask agents to use SpaceO; they read `ghostex spaceo guide` to
   drive a Mac app on its hidden display.
-  The Embedded browser section holds the Chromium runtime (CEF); agents control
-  Ghostex's browser panes with `ghostex browser` (`ghostex browser --help`).
+  The Embedded browser section points to Settings > Browser, which holds the
+  Chromium runtime (CEF); agents control Ghostex's browser panes with
+  `ghostex browser` (`ghostex browser --help`).
   Commands: `ghostex spaceo guide`, `spaceo doctor`.
 - OpenCode Browse (websites in your own browser) lets agents use your real,
   signed-in Chrome (or Edge, Brave, Arc, Helium, Vivaldi, Opera, Chromium, or

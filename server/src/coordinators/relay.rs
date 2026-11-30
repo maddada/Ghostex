@@ -146,7 +146,28 @@ pub fn relay_card(session: &Value) -> Option<Value> {
     if kind == "connector" {
         card["labels"] = json!(CONNECTOR_CARD_LABELS);
     }
+    // An Any ACP agent's own name, so the card names it as its chat does. Optional: a client
+    // without it title-cases `agent`. Read from the session, which says whether it is an Any ACP
+    // agent (`acp-<id>`, or a Settings agent with icon `acp`); a plain custom agent whose id
+    // matches a saved command's gets no name of that command's.
+    if let Some(name) = any_acp_family(session)
+        .as_deref()
+        .and_then(crate::acp::local_command::saved_name_for_agent)
+    {
+        card["agentName"] = json!(name);
+    }
     Some(card)
+}
+
+/// The saved Any ACP agent family (`acp-<id>`) a session runs, if it runs one.
+fn any_acp_family(session: &Value) -> Option<String> {
+    [
+        crate::agents::identity::locked_session_agent_id(session),
+        crate::agents::identity::session_launch_agent_provider_id(session),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|id| crate::acp::local_command::is_local_family(id))
 }
 
 /// One answer the user sent from a coordinator's chat, until the card it answered ends. It is

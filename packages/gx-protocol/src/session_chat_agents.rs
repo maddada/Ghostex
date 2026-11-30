@@ -14,7 +14,7 @@ pub struct SessionChatAgent {
 /// CDXC:SessionChat 2026-10-21 WHY:
 /// gxserver, gx-core, gx-chat-core and the desktop each kept their own copy of this list, and OpenCode 2's chat (10.25.0) reached only gxserver's, so its Chat View toggle stayed dimmed (#267). Every Rust layer reads this table now; add a chat agent here and nowhere else in Rust.
 /// SEE-ALSO: packages/shared/session-chat-agents.ts and its generated phone copy (apps/mobile/app/src/chat/session-chat-agents.generated.ts), apps/mobile/app/src/screens/sessions-screen/sidebar-menus.ts `transcriptAgent` (the phone cannot link this crate).
-pub const SESSION_CHAT_AGENTS: [SessionChatAgent; 15] = [
+pub const SESSION_CHAT_AGENTS: [SessionChatAgent; 16] = [
     SessionChatAgent {
         family: "claude",
         labels: &["claude", "openclaude"],
@@ -75,6 +75,15 @@ pub const SESSION_CHAT_AGENTS: [SessionChatAgent; 15] = [
         labels: &["freebuff"],
         names: &["Freebuff"],
     },
+    /*
+    CDXC:AgentProviders 2026-11-29 WHY:
+    Native Kiro, fx and saved local ACP commands (`acp-<id>`) have no transcript Ghostex can read, so their Native host writes Ghostex's own mirror (server/src/acp/acp_mirror.rs) and Chat View reads it as this family. Saved local commands match by their `acp-` prefix in `session_chat_transcript_family`.
+    */
+    SessionChatAgent {
+        family: "acp",
+        labels: &["kiro", "kiro-cli", "kiro cli", "fx", "acp"],
+        names: &["Kiro", "fx"],
+    },
     SessionChatAgent {
         family: "muse",
         labels: &["muse", "muse-code", "muse code"],
@@ -99,6 +108,20 @@ pub fn session_chat_transcript_family(label: &str) -> Option<&'static str> {
         .iter()
         .find(|agent| agent.labels.contains(&label))
         .map(|agent| agent.family)
+        .or_else(|| is_local_acp_agent_label(label).then_some("acp"))
+}
+
+/// A saved local ACP command's agent id (`acp-<id>`), which Chat View reads through the `acp`
+/// family's mirror.
+pub fn is_local_acp_agent_label(label: &str) -> bool {
+    label.strip_prefix("acp-").is_some_and(|id| {
+        !id.is_empty()
+            && id.len() <= 63
+            && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    })
 }
 
 /// "Claude, Codex, … and Command Code": the agents Chat View supports, for messages that say so.

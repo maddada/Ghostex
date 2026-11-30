@@ -8,7 +8,8 @@
 //! States: `agents` (the Agents story), `agents-hooks` (the `agentHooks` deep link),
 //! `agents-expanded` (Codex and Claude open), `agents-off` (Codex turned off, its panel open), `agents-clis` (ZCode, Claude, Pi and Grok open),
 //! `agents-cli-running` (Qoder installing), `agents-cli-failed` (Grok's failed update),
-//! `agents-editor-new`, `agents-editor-edit` (Claude), `agents-skip-confirm`, `agents-loading`
+//! `agents-editor-new`, `agents-editor-acp` (an "Any ACP agent" form), `agents-editor-acp-checked` (its
+//! Check answered), `agents-editor-edit` (Claude), `agents-skip-confirm`, `agents-loading`
 //! (hook status never answers), `agents-empty` (no launchers), `agents-search` ("approval"),
 //! `agents-no-match` ("tailscale"), `agents-home` (scrolled to the Home folder card),
 //! `agents-home-open` (its folders row opened by a search), `agents-antigravity` (Antigravity open,
@@ -70,6 +71,24 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             json!({ "activeTab": "agents", "scrollTopByTab": { "agents": 420 }, "version": 1 }),
         );
     }
+    // The form sits under the agent list: open scrolled down to it (GHOSTEX_NATIVE_MODAL_DEMO_SCROLL
+    // moves it when the roster changes length).
+    if matches!(
+        state,
+        "agents-editor-acp"
+            | "agents-editor-acp-checked"
+            | "agents-acp-works-like"
+            | "agents-acp-turned-plain"
+    ) {
+        let scroll = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SCROLL")
+            .ok()
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .unwrap_or(930.0);
+        settings.insert(
+            "settingsModalNavigation".into(),
+            json!({ "activeTab": "agents", "scrollTopByTab": { "agents": scroll }, "version": 1 }),
+        );
+    }
 }
 
 /// `createDefaultSidebarAgentButtons()`.
@@ -123,6 +142,27 @@ pub(super) fn extend_sidebar_state(message: &mut Value) {
             "agentId": "agy-reviewer", "command": custom, "icon": "antigravity-cli",
             "isDefault": false, "name": "Antigravity reviewer"
         }));
+    }
+    extend_acp_agent(message);
+}
+
+/// An Any ACP agent saved in Settings, for its "Works like" list (`agents-acp-works-like`), and
+/// the same agent turned into a plain command (`agents-acp-turned-plain`).
+fn extend_acp_agent(message: &mut Value) {
+    let plain = state() == "agents-acp-turned-plain";
+    if state() != "agents-acp-works-like" && !plain {
+        return;
+    }
+    if let Some(agents) = message["hud"]["agents"].as_array_mut() {
+        let mut agent = json!({
+            "agentId": "custom-my-agent", "command": "my-agent acp", "icon": "acp",
+            "isDefault": false, "name": "My agent"
+        });
+        // After Works like > Plain command: the same agent with no type.
+        if plain {
+            agent.as_object_mut().map(|agent| agent.remove("icon"));
+        }
+        agents.push(agent);
     }
 }
 

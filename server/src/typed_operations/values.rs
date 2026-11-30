@@ -667,26 +667,162 @@ const MAX_GIT_BRANCH_NAME_BYTES: usize = 200;
 /// CDXC:Git 2026-11-30 WHY:
 /// The stricter `is_allowed_git_ref` (ASCII letters, digits and `._/-`) hid such branches from the chat's branch list and refused them when typed (review of PR #934). It stays as it is for every other Git action.
 pub(crate) fn is_git_branch_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_GIT_BRANCH_NAME_BYTES
-        && name != "@"
-        && name != "HEAD"
-        && !name.starts_with('-')
-        && !name.starts_with('/')
-        && !name.starts_with("refs/")
+    git_branch_name_problem(name).is_none()
+}
+
+/// Why `name` is not taken as a branch name, in a sentence a card can show, or `None` when it is.
+///
+/// Each kind of refusal has its own sentence: "it has a character it does not take" also
+/// answered `-f`, `HEAD` and a name with a space, which have no such character (review of PR #946).
+pub(crate) fn git_branch_name_problem(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        return Some("A branch needs a name.");
+    }
+    if name.len() > MAX_GIT_BRANCH_NAME_BYTES {
+        return Some("That branch name is too long. Pick a shorter one.");
+    }
+    if name.starts_with('-') {
+        return Some("A branch name can't start with a dash. Pick another name.");
+    }
+    if name == "@" || name == "HEAD" || name.starts_with("refs/") {
+        return Some("That name is one Git keeps for itself. Pick another name.");
+    }
+    if name.chars().any(char::is_whitespace) {
+        return Some("A branch name can't have a space or a line break. Pick another name.");
+    }
+    if has_stray_invisible_char(name) {
+        return Some(
+            "This name has a character that draws nothing, so Ghostex does not take it. Switch to that branch in a terminal instead.",
+        );
+    }
+    let git_takes_it = !name.starts_with('/')
         && !name.ends_with('/')
         && !name.ends_with('.')
         && !name.contains("..")
         && !name.contains("//")
         && !name.contains("@{")
-        && !name.chars().any(|ch| {
-            ch.is_control()
-                || ch.is_whitespace()
-                || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
-        })
+        && !name
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
         && name
             .split('/')
-            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"));
+    if git_takes_it {
+        None
+    } else {
+        Some("Git does not take that as a branch name. Pick another name.")
+    }
+}
+
+/// `name` without the three characters that may sit inside an emoji and draw nothing on their own
+/// (the two variation selectors and the zero-width joiner): what two names are compared by to
+/// tell whether they read the same.
+///
+/// CDXC:Git 2026-11-30 DECISION:
+/// Review of PR #946, finding 2 (decided for the user by their coordinator: "close it"): after a symbol or an emoji a selector or a joiner may draw nothing, so a name with a fire emoji and the same name with U+FE0F after it, or an arrow with one, read alike. Names are compared in this form. Create is refused when it equals another branch's, and of two branches that read alike only one is listed, the one without the extra characters (`keep_one_of_look_alikes` in server/worktree_ops/session_branch.rs).
+pub(crate) fn branch_name_skeleton(name: &str) -> String {
+    name.chars()
+        .filter(|ch| !matches!(ch, '\u{FE0E}' | '\u{FE0F}' | '\u{200D}'))
+        .collect()
+}
+
+/// A character that draws nothing or only steers how its neighbours draw: zero-width spaces and
+/// joiners, direction marks and overrides, the soft hyphen, variation selectors, filler letters
+/// and the tag block.
+///
+/// CDXC:Git 2026-11-30 WHY:
+/// Git takes these in a branch name, so Create with a zero-width space after `main` made a second branch that reads exactly `main` in every list (review of PR #934). A name carrying one is refused, and a branch that already has one is left out of the chat's branch list, where it could not be told from its twin. Accents written as a letter and a combining mark are not in here: they draw.
+///
+/// Two of them are part of how emoji are written, and there they are taken: the variation selector
+/// right after an emoji (`❤️`, `⚠️`, `🛠️` carry U+FE0F) and the zero-width joiner between two
+/// emoji (`👨‍💻`, `🏳️‍🌈`). After plain letters either one is still refused, which is where a
+/// twin name would hide it (review of PR #943: `fix/❤️-heart` and `dev/👨‍💻-coder` were hidden).
+fn has_stray_invisible_char(name: &str) -> bool {
+    let chars: Vec<char> = name.chars().collect();
+    let emoji_at = |index: Option<usize>| {
+        index
+            .and_then(|index| chars.get(index))
+            .is_some_and(|ch| is_emoji_char(*ch))
+    };
+    chars.iter().enumerate().any(|(index, ch)| {
+        if !is_invisible_char(*ch) {
+            return false;
+        }
+        let before = index.checked_sub(1);
+        match ch {
+            '\u{FE0E}' | '\u{FE0F}' => !emoji_at(before),
+            '\u{200D}' => {
+                // The emoji before the joiner may carry its own selector (`🏳️‍🌈`).
+                let selected = before.is_some_and(|before| {
+                    matches!(chars[before], '\u{FE0E}' | '\u{FE0F}')
+                        && emoji_at(before.checked_sub(1))
+                });
+                !((emoji_at(before) || selected) && emoji_at(Some(index + 1)))
+            }
+            _ => true,
+        }
+    })
+}
+
+/// A character of the blocks emoji come from: the symbol and pictograph blocks, the dingbats, the
+/// arrows and shapes that have an emoji form, and the few lone ones (`©`, `®`, `‼`, `™`). Wide on
+/// purpose: it only decides where a selector or a joiner may sit.
+fn is_emoji_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00A9}'
+            | '\u{00AE}'
+            | '\u{203C}'
+            | '\u{2049}'
+            | '\u{2122}'
+            | '\u{2139}'
+            | '\u{2190}'..='\u{21FF}'
+            | '\u{2300}'..='\u{23FF}'
+            | '\u{24C2}'
+            | '\u{25A0}'..='\u{27BF}'
+            | '\u{2900}'..='\u{297F}'
+            | '\u{2B00}'..='\u{2BFF}'
+            | '\u{3030}'
+            | '\u{303D}'
+            | '\u{3297}'
+            | '\u{3299}'
+            | '\u{1F000}'..='\u{1FAFF}'
+    )
+}
+
+/// Whether a branch belongs in a branch list: a name [`is_git_branch_name`] takes, with no part
+/// that starts with a dash. A remote branch such as `origin/-f` or `origin/--detach` exists when
+/// the remote took it, but its local name would start with a dash, which git refuses, so the row
+/// could never be picked (review of PR #943).
+pub(crate) fn is_listed_git_branch_name(name: &str) -> bool {
+    is_git_branch_name(name) && !name.split('/').any(|part| part.starts_with('-'))
+}
+
+fn is_invisible_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
 }
 
 pub(crate) fn normalize_git_branch_name(
@@ -694,12 +830,10 @@ pub(crate) fn normalize_git_branch_name(
     field: &str,
 ) -> Result<String, TypedOperationError> {
     let value = normalize_required_text(input, field)?;
-    if !is_git_branch_name(&value) {
-        return Err(TypedOperationError::bad_request(format!(
-            "{field} is not a branch name Git accepts."
-        )));
+    match git_branch_name_problem(&value) {
+        Some(problem) => Err(TypedOperationError::bad_request(problem)),
+        None => Ok(value),
     }
-    Ok(value)
 }
 
 pub(crate) fn normalize_git_remote_name(

@@ -20,6 +20,12 @@ pub enum ModelPickerProvider {
     Omp,
     Empryo,
     Dsh,
+    Kiro,
+    Fx,
+    /// An Any ACP agent: a Settings agent that works like Any ACP agent, or one added with
+    /// `ghostex acp-agents add`, which runs as `acp-<id>`. Its tab lists that agent's own models,
+    /// in its own chat only.
+    Acp,
     Muse,
     #[serde(rename = "command-code")]
     CommandCode,
@@ -40,6 +46,9 @@ impl ModelPickerProvider {
             Self::Omp => "omp",
             Self::Empryo => "empryo",
             Self::Dsh => "dsh",
+            Self::Kiro => "kiro",
+            Self::Fx => "fx",
+            Self::Acp => "acp",
             Self::Muse => "muse",
             Self::CommandCode => "command-code",
         }
@@ -59,6 +68,9 @@ impl ModelPickerProvider {
             "omp" => Some(Self::Omp),
             "empryo" => Some(Self::Empryo),
             "dsh" => Some(Self::Dsh),
+            "kiro" => Some(Self::Kiro),
+            "fx" => Some(Self::Fx),
+            "acp" => Some(Self::Acp),
             "muse" => Some(Self::Muse),
             "command-code" => Some(Self::CommandCode),
             _ => None,
@@ -148,6 +160,9 @@ pub fn model_picker_scope_reason(provider: ModelPickerProvider) -> &'static str 
         ModelPickerProvider::Hermes
         | ModelPickerProvider::Pi
         | ModelPickerProvider::Omp
+        | ModelPickerProvider::Kiro
+        | ModelPickerProvider::Fx
+        | ModelPickerProvider::Acp
         | ModelPickerProvider::Muse => MODEL_PICKER_SESSION_SCOPE_ONLY_REASON,
         _ => MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON,
     }
@@ -167,8 +182,14 @@ pub fn model_picker_provider(icon: Option<&str>) -> Option<ModelPickerProvider> 
         "omp" => Some(ModelPickerProvider::Omp),
         "empryo" => Some(ModelPickerProvider::Empryo),
         "dsh" => Some(ModelPickerProvider::Dsh),
+        "kiro" => Some(ModelPickerProvider::Kiro),
+        "fx" => Some(ModelPickerProvider::Fx),
         "muse" => Some(ModelPickerProvider::Muse),
         "command-code" => Some(ModelPickerProvider::CommandCode),
+        "acp" => Some(ModelPickerProvider::Acp),
+        icon if ghostex_gx_protocol::session_chat_agents::is_local_acp_agent_label(icon) => {
+            Some(ModelPickerProvider::Acp)
+        }
         _ => None,
     }
 }

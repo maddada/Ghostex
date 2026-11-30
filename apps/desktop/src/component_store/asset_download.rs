@@ -134,11 +134,12 @@ pub(crate) fn is_no_connection_failure(message: &str) -> bool {
     message.contains(NO_CONNECTION_MARK)
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn ureq_error_is_no_connection(error: &ureq::Error) -> bool {
     match error {
         ureq::Error::HostNotFound
         | ureq::Error::ConnectionFailed
+        | ureq::Error::ConnectProxyFailed(_)
         | ureq::Error::Timeout(_)
         | ureq::Error::BodyStalled => true,
         ureq::Error::Io(error) => io_error_is_no_connection(error),
@@ -147,7 +148,7 @@ fn ureq_error_is_no_connection(error: &ureq::Error) -> bool {
 }
 
 /// A socket that could not connect or lost its peer; ureq wraps its own errors in io errors on reads.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn io_error_is_no_connection(error: &std::io::Error) -> bool {
     use std::io::ErrorKind;
     if let Some(inner) = error
@@ -172,7 +173,31 @@ fn io_error_is_no_connection(error: &std::io::Error) -> bool {
         || error.to_string().contains("failed to lookup address information")
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// The same question for the Windows downloader's error, which wraps the request's `ureq` error
+/// and the read's io error.
+///
+/// CDXC:CefRuntime 2026-11-30 WHY:
+/// GitHub #889: only the Linux download marked a failure that never reached the server, so on Windows a download behind a dead proxy showed the raw "Network error … actively refused it. (os error 10061)" on the web runtime card instead of the plain "could not reach the download" notice. Each platform's download now decides it from its own typed error (the macOS one from curl's exit code).
+#[cfg(target_os = "windows")]
+fn velopack_error_is_no_connection(error: &velopack::Error) -> bool {
+    match error {
+        velopack::Error::Network(network) => match network.as_ref() {
+            velopack::NetworkError::Http(error) => ureq_error_is_no_connection(error),
+            velopack::NetworkError::Url(_) => false,
+        },
+        velopack::Error::Io(error) => io_error_is_no_connection(error),
+        _ => false,
+    }
+}
+
+/// curl's exit codes for a transfer that never reached the server or lost it: no proxy or host
+/// found (5, 6), no connection (7), timed out (28), the connection dropped (56).
+#[cfg(target_os = "macos")]
+fn curl_exit_is_no_connection(status: &std::process::ExitStatus) -> bool {
+    matches!(status.code(), Some(5 | 6 | 7 | 28 | 56))
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn no_connection_mark(is_no_connection: bool) -> String {
     if is_no_connection {
         format!(" {NO_CONNECTION_MARK}")
@@ -217,7 +242,10 @@ pub(crate) fn download(
                     return Ok(());
                 }
                 Err(error) => {
-                    last_error = Some(error.to_string());
+                    last_error = Some(format!(
+                        "HTTPS request failed{}: {error}",
+                        no_connection_mark(velopack_error_is_no_connection(&error))
+                    ));
                     if attempt < 3 {
                         thread::sleep(Duration::from_millis(500 * attempt));
                     }
@@ -362,7 +390,12 @@ pub(crate) fn download(
             Ok(())
         } else {
             Err(format!(
-                "Could not download component asset from {url}: downloader exited with {status}"
+                "Could not download component asset from {url}: downloader exited with {status}{}",
+                if curl_exit_is_no_connection(&status) {
+                    format!(" {NO_CONNECTION_MARK}")
+                } else {
+                    String::new()
+                }
             ))
         }
     }

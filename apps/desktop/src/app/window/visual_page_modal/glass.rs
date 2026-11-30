@@ -239,7 +239,8 @@ fn page_glass(window: &Window, cx: &mut App) -> Option<Glass> {
     if crate::app::helpers::window_art_active() {
         let art = crate::app::helpers::window_art_snapshot(cx)?;
         let jpeg = softened(&art.jpeg, display_width);
-        let tint = art_tint(workspace, work_alpha, art.dim, art.light);
+        let tint =
+            crate::app::helpers::live_page_art_tint(workspace, work_alpha, art.dim, art.light);
         return Some(Glass {
             jpeg,
             rect: picture_rect(bounds.size, art.size, None),
@@ -298,32 +299,6 @@ fn page_glass(window: &Window, cx: &mut App) -> Option<Glass> {
         rect: picture_rect(bounds.size, snapshot.screen, on_screen),
         tint,
     })
-}
-
-/// Combines the artwork dimming wash (`dim` of black in dark mode, white in light mode) with the
-/// work area's tint (`workspace` at `work_alpha`) into one equivalent Source-Over tint layer.
-/// Keeping the dimming in the tint layer rather than baking it into the JPEG also lets the reader
-/// flip the page's Dark / Light switch to the other appearance cleanly.
-fn art_tint(workspace: Rgba, work_alpha: f32, dim: f32, light: bool) -> Rgba {
-    let w = work_alpha.clamp(0.0, 1.0);
-    let d = dim.clamp(0.0, 1.0);
-    let alpha = 1.0 - (1.0 - w) * (1.0 - d);
-    if alpha <= f32::EPSILON {
-        return Rgba {
-            r: workspace.r,
-            g: workspace.g,
-            b: workspace.b,
-            a: 0.0,
-        };
-    }
-    let wash = if light { 1.0 } else { 0.0 };
-    let dim_weight = (1.0 - w) * d;
-    Rgba {
-        r: (workspace.r * w + wash * dim_weight) / alpha,
-        g: (workspace.g * w + wash * dim_weight) / alpha,
-        b: (workspace.b * w + wash * dim_weight) / alpha,
-        a: alpha,
-    }
 }
 
 /// What the page window's picture is a picture of: the custom picture the glass shows, else the

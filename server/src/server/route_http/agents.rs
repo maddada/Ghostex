@@ -47,6 +47,34 @@ pub(super) async fn route_agents_http(
                 crate::agents::claude_idle_compaction::read_endpoint_value(),
             ),
         ),
+        crate::acp::command_check::CHECK_ENDPOINT => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            match crate::acp::command_check::check(&caller, &Value::Object(params)).await {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
+        crate::acp::local_command_api::ACP_AGENTS_ENDPOINT => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            match crate::acp::local_command_api::handle(&caller, &Value::Object(params)) {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         "/api/agentCliMaintenance" => {
             agent_cli_http::handle(&state, endpoint.path, request_id, &body_json).await
         }
@@ -205,13 +233,35 @@ pub(super) async fn route_agents_http(
                 .get("operation")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if matches!(operation, "start" | "cancel") {
-                let agent = params.get("agentId").and_then(Value::as_str).unwrap_or("");
+            // The agent id as `dispatch` reads it (trimmed), so no spelling passes here and
+            // means the profile there.
+            let agent = params
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            // CDXC:Security 2026-11-30 WHY: Antigravity's private profile (acp/antigravity_profile.rs) is the user's in every operation, `status` and `check` included: its check runs agy with the profile's sign-in, and the security review of PR #888 found any agent session could ask for it. `signOut` exists for the profile only.
+            let profile = agent == crate::acp::antigravity_profile::SIGN_IN_AGENT;
+            if profile || matches!(operation, "start" | "cancel" | "signOut") {
+                let (what, why) = if matches!(operation, "start" | "cancel" | "signOut") {
+                    (
+                        "Start or stop an agent CLI's sign-in",
+                        "Only the user can start or stop an agent CLI's sign-in, in Ghostex's setup or Settings on the computer it runs on.",
+                    )
+                } else {
+                    (
+                        "Read the private Antigravity profile's sign-in",
+                        "Only the user can check the private Antigravity profile's sign-in, in Settings on the computer it runs on.",
+                    )
+                };
                 if let Some(error) = accounts_http::refuse_unless_user_here(
                     &caller,
-                    &format!("agentSignIn.{operation}"),
-                    "Start or stop an agent CLI's sign-in",
-                    "Only the user can start or stop an agent CLI's sign-in, in Ghostex's setup or Settings on the computer it runs on.",
+                    &format!(
+                        "agentSignIn.{}",
+                        operation.chars().take(32).collect::<String>()
+                    ),
+                    what,
+                    why,
                     agent.chars().take(64).collect(),
                 ) {
                     return Ok(domain_error_response(endpoint.path, request_id, error));

@@ -11,7 +11,9 @@ pub(crate) fn schedule_session_chat_option_redetect(
     session_id: &str,
     agent: Option<&str>,
 ) {
-    if crate::session_chat_options::session_chat_option_agent(agent).is_none() {
+    if crate::session_chat_options::session_chat_option_agent(agent).is_none()
+        && !crate::acp::family_options::is_acp_option_agent(agent)
+    {
         return;
     }
     let detector = SessionChatOptionDetector::new(state);

@@ -22,6 +22,8 @@
 
 use serde_json::{json, Value};
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::session_chat_options::{normalize_spaces, strip_ansi_sgr};
 
 /// Content lines carried to the card: a longer command or file keeps its first and last lines,
@@ -51,6 +53,12 @@ pub struct ClaudePermissionRequest {
     pub note: Option<String>,
     /// "Do you want to proceed?", "Do you want to make this edit to new.txt?".
     pub question: String,
+    /// A line of the content fills the panel, so the line after it may go on in the middle of a
+    /// word (Claude Code cuts a word longer than the line), not after a space or a new line.
+    pub content_fills_a_line: bool,
+    /// The screen was read without a side panel whose divider the panel's own rules do not stop
+    /// at, so the column cut off may belong to the command.
+    pub side_panel_unproven: bool,
 }
 
 impl ClaudePermissionRequest {
@@ -69,8 +77,10 @@ impl ClaudePermissionRequest {
     }
 }
 
+/// One of the panel's own rules, which Claude Code draws from the first column; the lines of a
+/// command, a file or a description sit at least one column in, so none of them reads as a rule.
 fn is_rule(line: &str, fill: char) -> bool {
-    let line = line.trim();
+    let line = line.trim_end();
     line.chars().count() >= 20 && line.chars().all(|c| c == fill)
 }
 
@@ -107,6 +117,8 @@ fn block(lines: &[&str]) -> Vec<String> {
 /// The permission prompt on `screen`, when its heading is painted. Liveness (the Yes and No rows,
 /// no composer after them) is `detect_session_chat_terminal_picker`'s to prove.
 pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermissionRequest> {
+    let side_panel = crate::session_chat_resume_prompt::claude_side_panel_column(screen);
+    let raw = screen;
     let screen = crate::session_chat_resume_prompt::strip_claude_side_panel(screen);
     let lines: Vec<String> = screen
         .lines()
@@ -133,6 +145,18 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
         }
     }
     let top = top?;
+    // Claude Code's side panel cuts its rules short at its divider (measured on 2.1.311 at 200
+    // columns); a column of `│` that a command draws runs through rules that span the panel.
+    let side_panel_unproven = side_panel.is_some_and(|column| {
+        let raw: Vec<&str> = raw.lines().collect();
+        std::iter::once(top)
+            .chain(dashed.iter().copied())
+            .any(|index| {
+                raw.get(index)
+                    .map(|line| normalize_spaces(&strip_ansi_sgr(line)).chars().nth(column))
+                    != Some(Some('\u{2502}'))
+            })
+    });
     let (header_end, content, note) = match dashed.as_slice() {
         [below, above] => (
             *above,
@@ -155,6 +179,13 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
         .filter(|line| !line.starts_with("Tip:"))
         .collect::<Vec<_>>()
         .join(" ");
+    // Measured on Claude Code 2.1.332: a line cut in the middle of a word is drawn one column
+    // short of the rule; one column more is left for a line that ends just before a long word.
+    let panel_width = UnicodeWidthStr::width(lines[header_end].as_str());
+    let content_fills_a_line = content.len() > 1
+        && content[..content.len() - 1]
+            .iter()
+            .any(|line| UnicodeWidthStr::width(line.as_str()) + 2 >= panel_width);
     let content = block(
         &content
             .iter()
@@ -190,6 +221,8 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
         note_label,
         note: (!note.is_empty()).then_some(note),
         question: lines[heading].trim().to_string(),
+        content_fills_a_line,
+        side_panel_unproven,
     })
 }
 

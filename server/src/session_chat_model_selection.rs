@@ -28,6 +28,9 @@ pub struct SelectionOptions {
     /// Codex's permission mode, one of `CODEX_PERMISSION_MODES`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<String>,
+    /// The Kiro agent a Native Kiro chat runs (its picker's Agent button).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// Internal server-stamped marker: whether an owner device requested the queued mode change.
     /// Stripped from client input in `read_options` so callers can never forge it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,7 +39,10 @@ pub struct SelectionOptions {
 
 impl SelectionOptions {
     pub fn is_empty(&self) -> bool {
-        self.mode.is_none() && self.fast_mode.is_none() && self.permissions.is_none()
+        self.mode.is_none()
+            && self.fast_mode.is_none()
+            && self.permissions.is_none()
+            && self.agent.is_none()
     }
 }
 
@@ -118,8 +124,12 @@ pub(crate) fn read_options(
         provider == "codex"
             && crate::session_chat_options::codex_permissions_command(value).is_some()
     });
+    let valid_agent = options.agent.as_deref().is_none_or(|agent| {
+        is_acp && provider == "kiro" && crate::acp::family_options::is_valid_kiro_agent_name(agent)
+    });
     if (options.fast_mode.is_some() && !matches!(provider, "codex" | "claude"))
         || !valid_mode
+        || !valid_agent
         || !valid_permissions
         || !options
             .fast_mode
@@ -304,7 +314,7 @@ pub(crate) fn validate_selection(
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-._[]():/@+".contains(&byte))
     };
-    if !matches!(
+    if (!matches!(
         provider,
         "codex"
             | "claude"
@@ -317,9 +327,12 @@ pub(crate) fn validate_selection(
             | "omp"
             | "empryo"
             | "dsh"
+            | "kiro"
+            | "fx"
             | "muse"
             | "command-code"
-    ) || !token(model)
+    ) && !crate::acp::local_command::is_local_family(provider))
+        || !token(model)
         || (!effort.is_empty() && !token(effort))
     {
         return Err(DomainStateError {
@@ -522,6 +535,9 @@ fn enqueue_selection(
     }
     if incoming_options.fast_mode.is_some() {
         options.fast_mode = incoming_options.fast_mode;
+    }
+    if incoming_options.agent.is_some() {
+        options.agent = incoming_options.agent;
     }
     // CDXC:SessionChat 2026-09-19 WHY:
     // Only a request that names a model carries a scope of its own; an absent one means `default`

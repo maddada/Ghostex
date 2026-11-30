@@ -256,6 +256,13 @@ pub const DEFAULT_SIDEBAR_AGENTS: J = J::Arr(&[
         ("name", J::Str("Kiro CLI")),
     ]),
     J::Obj(&[
+        ("agentId", J::Str("fx")),
+        ("command", J::Str("fx")),
+        ("hiddenByDefault", J::Bool(true)),
+        ("icon", J::Str("fx")),
+        ("name", J::Str("fx")),
+    ]),
+    J::Obj(&[
         ("agentId", J::Str("omp")),
         ("command", J::Str("omp")),
         ("hiddenByDefault", J::Bool(true)),

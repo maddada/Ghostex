@@ -9,6 +9,7 @@
 //!
 //! Like the React tab panel, the page forgets its view state (open rows, the form, CLI answers,
 //! a dragged order) when another page is shown; hook status belongs to the modal and stays.
+mod antigravity_profile;
 mod chips;
 mod claude_context;
 mod cli;
@@ -137,6 +138,8 @@ pub(crate) struct AgentsTab {
     confirming_bypass: bool,
     /// Trust project folders automatically while it is being turned on (folder_trust_switch.rs).
     folder_trust_switch: folder_trust_switch::FolderTrustSwitch,
+    /// Antigravity's private profile: its account row (antigravity_profile.rs).
+    antigravity_profile: antigravity_profile::ProfileAccount,
     /// The Uninstall hooks for all agents? confirmation is open (shares `confirm_focus`).
     confirming_uninstall_hooks: bool,
     confirm_focus: FocusHandle,
@@ -214,6 +217,7 @@ impl AgentsTab {
             hooks_menu_trigger: Rc::new(Cell::new(None)),
             confirming_bypass: false,
             folder_trust_switch: Default::default(),
+            antigravity_profile: Default::default(),
             confirming_uninstall_hooks: false,
             confirm_focus: cx.focus_handle(),
             cli: cli::CliModel::default(),
@@ -408,7 +412,21 @@ impl AgentsTab {
                 self.expanded = vec!["grok".into()]
             }
             "agents-editor-new" => self.open_editor(None, window, cx),
+            "agents-editor-acp" | "agents-editor-acp-checked" => {
+                let form = serde_json::json!({
+                    "icon": "acp", "name": "My agent", "command": "my-agent acp",
+                });
+                self.restore_editor(&form, window, cx);
+                if state == "agents-editor-acp-checked" {
+                    self.check_acp_command(cx);
+                }
+            }
             "agents-editor-edit" => self.expanded = vec!["codex".into()],
+            "agents-acp-works-like" => {
+                self.expanded = vec!["custom-my-agent".into()];
+                self.pending_open_dropdown = Some("agent-works-like-custom-my-agent".to_string());
+            }
+            "agents-acp-turned-plain" => self.expanded = vec!["custom-my-agent".into()],
             "agents-skip-confirm" => self.confirming_bypass = true,
             "agents-prompt-dropdown" => {
                 self.pending_open_dropdown = Some("defaultPromptAgent".to_string())

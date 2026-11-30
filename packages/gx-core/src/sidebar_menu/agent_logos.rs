@@ -14,6 +14,13 @@ use crate::keys::encode_uri_component;
 /// is in the binary once: the desktop's `agent-icons/<key>.svg` assets read it through
 /// [`agent_logo_svg`] instead of embedding the same files again.
 static LOGOS: &[(&str, &str, &str)] = &[
+    // CDXC:AgentProviders 2026-11-29 DECISION:
+    // User (mockup Q5529): an agent added as "Works like: Any ACP agent" that has no logo of its own shows the robot.
+    (
+        "acp",
+        "#ffffff",
+        include_str!("../../../core-ui/assets/acp.svg"),
+    ),
     (
         "amp-cli",
         "#ffffff",
@@ -142,6 +149,13 @@ static LOGOS: &[(&str, &str, &str)] = &[
         "freebuff",
         "#ffffff",
         include_str!("../../../core-ui/assets/freebuff.svg"),
+    ),
+    // CDXC:AgentProviders 2026-11-29 DECISION:
+    // User (mockup Q5531): fx shows its own real logo, the fx glyph from fx.sh.
+    (
+        "fx",
+        "#ffffff",
+        include_str!("../../../core-ui/assets/fx.svg"),
     ),
     (
         "dsh",

@@ -60,7 +60,7 @@ async fn switch(
 
 /// The folder's branches, local and remote, by git's own naming rules (a branch such as
 /// `feat/#123-hash` is listed), in the shape `listBranches` answers.
-fn list_branches(folder: &str) -> Value {
+pub(super) fn list_branches(folder: &str) -> Value {
     crate::worktree_sessions::run_worktree_git(
         folder,
         &[
@@ -72,12 +72,87 @@ fn list_branches(folder: &str) -> Value {
         crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
     )
     .map(|stdout| {
-        Value::Array(crate::typed_operations::parse_git_branch_list_with(
-            &stdout,
-            crate::typed_operations::is_git_branch_name,
+        Value::Array(keep_one_of_look_alikes(
+            crate::typed_operations::parse_git_branch_list_with(
+                &stdout,
+                crate::typed_operations::is_listed_git_branch_name,
+            ),
         ))
     })
     .unwrap_or_else(|| Value::Array(Vec::new()))
+}
+
+/// Of the branches that read alike (`typed_operations::branch_name_skeleton`: an emoji with and
+/// without a selector, two symbols with and without a joiner), the list keeps one: the name
+/// without the extra characters when it is there, else the shortest, so the branch the user
+/// already knows stays and its twin cannot be picked by mistake. A remote row whose local name
+/// reads like a local branch without being it is left out too, since it would look like that
+/// branch's remote copy.
+pub(super) fn keep_one_of_look_alikes(rows: Vec<Value>) -> Vec<Value> {
+    use crate::typed_operations::branch_name_skeleton;
+    let name = |row: &Value| row["name"].as_str().unwrap_or_default().to_string();
+    let is_remote = |row: &Value| row["remote"] == true;
+    // The name each compare form keeps: fewest characters first, then the list's own order.
+    let mut kept: HashMap<String, String> = HashMap::new();
+    for row in &rows {
+        let candidate = name(row);
+        let entry = kept
+            .entry(branch_name_skeleton(&candidate))
+            .or_insert_with(|| candidate.clone());
+        if candidate.chars().count() < entry.chars().count() {
+            *entry = candidate;
+        }
+    }
+    let locals: HashMap<String, String> = rows
+        .iter()
+        .filter(|row| !is_remote(row))
+        .map(&name)
+        .filter(|local| kept.get(&branch_name_skeleton(local)) == Some(local))
+        .map(|local| (branch_name_skeleton(&local), local))
+        .collect();
+    rows.into_iter()
+        .filter(|row| {
+            let candidate = name(row);
+            if kept.get(&branch_name_skeleton(&candidate)) != Some(&candidate) {
+                return false;
+            }
+            if !is_remote(row) {
+                return true;
+            }
+            let tail = candidate
+                .split_once('/')
+                .map_or(candidate.as_str(), |(_, tail)| tail);
+            locals
+                .get(&branch_name_skeleton(tail))
+                .is_none_or(|local| local == tail)
+        })
+        .collect()
+}
+
+/// BLOCKING. The branch of `folder` that `name` reads like without being it (a local branch, or
+/// a remote branch by its local name), for a Create that would make its twin.
+pub(super) fn look_alike_branch(folder: &str, name: &str) -> Option<String> {
+    use crate::typed_operations::branch_name_skeleton;
+    let wanted = branch_name_skeleton(name);
+    let stdout = crate::worktree_sessions::run_worktree_git(
+        folder,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)%09%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+        crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
+    )?;
+    stdout.lines().find_map(|line| {
+        let (short, full) = line.split_once('\t')?;
+        let local = if full.starts_with("refs/remotes/") {
+            short.split_once('/').map_or(short, |(_, tail)| tail)
+        } else {
+            short
+        };
+        (local != name && branch_name_skeleton(local) == wanted).then(|| short.to_string())
+    })
 }
 
 /// What a chat whose folder is gone reads on its card, instead of a path that does not exist.

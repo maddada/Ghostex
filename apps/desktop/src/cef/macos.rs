@@ -89,6 +89,13 @@ pub(super) struct PlatformCefRuntime {
     path: PathBuf,
 }
 
+impl PlatformCefRuntime {
+    /// The framework executable this process loaded.
+    pub(super) fn library_path(&self) -> Option<PathBuf> {
+        Some(self.path.clone())
+    }
+}
+
 pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
     let executable = std::env::current_exe().context("failed to resolve GPUI executable path")?;
     let path = resolve_cef_framework_executable(&executable)?;

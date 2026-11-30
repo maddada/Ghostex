@@ -606,6 +606,32 @@ pub(crate) async fn set_codex_turn_options(
     })
 }
 
+/// Puts a live Native Kiro session on another Kiro agent (its `mode` config option).
+pub(crate) async fn set_agent(
+    project_id: &str,
+    session_id: &str,
+    agent: &str,
+) -> Result<Value, DomainStateError> {
+    if live(project_id, session_id, "model").is_none() {
+        return Err(DomainStateError {
+            code: "dependencyUnavailable",
+            message: "The Native host is not connected yet.".to_string(),
+        });
+    }
+    request(
+        project_id,
+        session_id,
+        "model",
+        json!({ "model": "", "effort": "", "agent": agent }),
+        Duration::from_secs(15),
+    )
+    .await
+    .map_err(|error| DomainStateError {
+        code: "invalidParams",
+        message: format!("Could not switch the Kiro agent: {error}"),
+    })
+}
+
 /// Persist the remembered ACP approval level on the session's `runtimeSettings` in `state.db`,
 /// with `picked` recording whether the user chose it (`acpApprovalLevelPicked`).
 pub(crate) async fn persist_approval_level(
@@ -1279,6 +1305,11 @@ pub(crate) async fn switch_to_cli(
                 code: "notFound",
                 message: "The session no longer exists.".to_string(),
             })?;
+        // A chat that lives in Antigravity's private profile stays Native, asleep or running:
+        // the interactive agy cannot open it (acp/antigravity_profile.rs `terminal_refusal`).
+        if let Some(reason) = super::antigravity_profile::terminal_refusal(&session) {
+            return Ok(Some(reason.to_string()));
+        }
         Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
             &paths, &session,
         ))

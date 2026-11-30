@@ -62,6 +62,7 @@ pub(super) async fn detect_and_adopt_successor_transcript(
         | SessionChatTranscriptAgent::Pi
         | SessionChatTranscriptAgent::Zcode
         | SessionChatTranscriptAgent::Freebuff
+        | SessionChatTranscriptAgent::Acp
         | SessionChatTranscriptAgent::Dsh => return None,
     };
     // The agent is now narrowed to Claude or Codex; a bool keeps the blocking

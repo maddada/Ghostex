@@ -234,6 +234,9 @@ impl ChatOptionMenuPanel {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if row["sideList"].is_object() {
+            return self.render_model_side_list_row(index, row, active, appearance, palette, cx);
+        }
         let scale = appearance.scale;
         let label = row["label"].as_str().unwrap_or_default().to_owned();
         let description = row["description"]
@@ -615,6 +618,76 @@ impl ChatOptionMenuPanel {
             tray = tray.child(buttons);
         }
         Some(tray.into_any_element())
+    }
+
+    /// A backend's row (fx): its name, lit while it holds the session's model, and a chevron; a
+    /// click, Enter or Right opens its models beside the card.
+    fn render_model_side_list_row(
+        &self,
+        index: usize,
+        row: &Value,
+        active: bool,
+        appearance: &ChatAppearance,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scale = appearance.scale;
+        let label = row["label"].as_str().unwrap_or_default().to_owned();
+        let selected = row["selected"] == true;
+        // CDXC:SessionChat 2026-11-30 DECISION: User: "Make each agent family have the full row always, and the chevron to the right should be on the rightmost side, right-aligned." A backend's row, its hover and its highlight span the list's width like a model row, with the chevron at the right edge.
+        let item = div()
+            .id(("model-menu-side-list", index))
+            .role(gpui::Role::MenuItem)
+            .aria_label(label.clone())
+            .w_full()
+            .px(px(8.0 * scale))
+            .py(px(4.0 * scale))
+            .rounded(px(ITEM_RADIUS * scale))
+            .flex()
+            .items_center()
+            .gap(px(10.0 * scale))
+            .border_1()
+            .border_color(if selected {
+                palette.ink(0.09)
+            } else {
+                gpui::transparent_black()
+            })
+            .when(selected, |item| item.bg(palette.ink(0.11)))
+            .when(active && !selected, |item| item.bg(palette.ink(0.05)))
+            .on_mouse_move(cx.listener(move |panel, _, _, cx| {
+                if let Some(state) = panel.model_menu.as_mut()
+                    && state.active != index
+                {
+                    state.active = index;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |panel, _, window, cx| {
+                panel.open_model_side_list(index, window, cx)
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.5 * scale))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child(label),
+            )
+            .child(
+                svg()
+                    .path("titlebar/chevron-right.svg")
+                    .flex_shrink_0()
+                    .size(px(12.0 * scale))
+                    .text_color(palette.muted),
+            );
+        // Wrapped like a model row (`render_model_row`), so it fills the list's width and keeps
+        // the rows' gap.
+        div()
+            .w_full()
+            .pb(px(ROW_GAP * scale))
+            .child(item)
+            .into_any_element()
     }
 
     /// The tab's Legacy models toggle: pinned under the list while it is shut, and drawn in the

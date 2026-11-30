@@ -1524,6 +1524,7 @@ pub(crate) async fn handle_select_session_chat_model_http(
             Err(error) => return domain_error_response(endpoint_path, request_id, error),
         };
         let is_acp = crate::acp::session_is_acp(&session);
+        // A Native session's own family (`kiro`), not its chat's transcript family (`acp`).
         let provider = crate::acp::session_acp_family(&session)
             .or_else(|| crate::session_chat_follower::session_chat_agent_for_session(&session))
             .unwrap_or_default();
@@ -1543,6 +1544,17 @@ pub(crate) async fn handle_select_session_chat_model_http(
                     return domain_error_response(endpoint_path, request_id, error);
                 }
             }
+        }
+        // CDXC:AgentProviders 2026-11-30 WHY: A Kiro agent brings its own trusted tools, hooks and MCP servers (from `~/.kiro/agents` or the project's `.kiro/agents`, which a chat at Auto-edits may write), so picking one can turn off Kiro's asks while the chat still shows the level the user picked. Like a Mode raise, only the user's own devices may pick it (security review of PR #891, finding 5).
+        if !is_user_device && is_acp && parsed_options.agent.is_some() {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "forbidden",
+                    message: "Only your own devices can pick the agent a chat runs.".to_string(),
+                },
+            );
         }
         if !is_user_device && is_acp {
             // Plan mode is not an approval level, so it needs no owner.
@@ -1856,6 +1868,10 @@ pub(crate) async fn select_session_chat_model(
                 &effort,
             );
         }
+        if let Some(kiro_agent) = options.agent.as_deref().filter(|a| !a.is_empty()) {
+            crate::acp::channel::set_agent(&target.project_id, &target.session_id, kiro_agent)
+                .await?;
+        }
         let plan_mode = options.mode.as_deref().and_then(|mode| {
             crate::session_chat_model_selection::native_codex_plan_mode(
                 acp_agent.as_deref().unwrap_or_default(),
@@ -1936,6 +1952,12 @@ pub(crate) async fn select_session_chat_model(
         Some("pi") => crate::session_chat_composer::session_chat_composer_agent_id(&target.session)
             .filter(|display| display == "omp")
             .or(agent),
+        // Kiro and fx share the host's `acp` mirror; a Native host applies their picks.
+        Some("acp") => {
+            crate::session_chat_composer::session_chat_composer_agent_id(&target.session)
+                .filter(|display| matches!(display.as_str(), "kiro" | "fx"))
+                .or(agent)
+        }
         _ => agent,
     };
     if !matches!(
@@ -1951,6 +1973,8 @@ pub(crate) async fn select_session_chat_model(
                 | "omp"
                 | "empryo"
                 | "dsh"
+                | "kiro"
+                | "fx"
                 | "command-code"
         )
     ) {

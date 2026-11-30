@@ -158,18 +158,23 @@ Start-Process -FilePath (Join-Path $App 'Ghostex.exe')
 Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
 "#;
 
+/// CDXC:Release 2026-11-30 WHY:
+/// The script was started with DETACHED_PROCESS next to CREATE_NO_WINDOW. Windows ignores CREATE_NO_WINDOW beside it, so PowerShell had no console at all and exited with 0 without running the `-File` script: Ghostex quit, nothing was swapped, no go-back.log was written, and the version stayed marked as one to skip. With its own windowless console (CREATE_NO_WINDOW alone, as gxserver and the editor daemon are started) the script runs and outlives Ghostex, which it has to: it waits for Ghostex to quit.
 #[cfg(target_os = "windows")]
 fn spawn_swap(kept: &std::path::Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt as _;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
     let app = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
         .ok_or("can't tell where Ghostex runs from")?;
     let script = kept_dir().join("go-back.ps1");
     std::fs::write(&script, SWAP_SCRIPT).map_err(|error| error.to_string())?;
-    std::process::Command::new("powershell.exe")
+    let mut command = std::process::Command::new("powershell.exe");
+    // The older Ghostex this starts needs its own Chromium runtime, not this version's
+    // (CDXC:CefRuntime 2026-11-30 in cef_component_window.rs).
+    crate::cef_component_window::clear_cef_runtime_folder_for_next_launch(Some(&mut command));
+    command
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -186,7 +191,7 @@ fn spawn_swap(kept: &std::path::Path) -> Result<(), String> {
         .arg(kept)
         .arg("-Log")
         .arg(log_path())
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .creation_flags(CREATE_NO_WINDOW)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

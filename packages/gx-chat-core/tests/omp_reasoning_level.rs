@@ -101,6 +101,7 @@ fn catalogs(catalog: &AgentModelCatalog) -> ModelMenuCatalogs {
                 label: choice.label.clone(),
                 description: choice.description.clone(),
                 legacy: false,
+                side_list: None,
             })
             .collect();
         (

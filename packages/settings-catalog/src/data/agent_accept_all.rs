@@ -121,6 +121,7 @@ pub const AGENT_ACCEPT_ALL_SPECS: J = J::Obj(&[
         ]),
     ),
     ("kiro", J::Null),
+    ("fx", J::Null),
     ("omp", J::Null),
     (
         "openclaude",
