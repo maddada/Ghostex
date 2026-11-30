@@ -21,6 +21,10 @@ Usage:
   gx theme [read] [--json]
   gx theme set <key>=<value> [<key>=<value> ...] [--dark|--light] [--json]
   gx theme save <name> [--json]
+  gx theme community [list] [--refresh] [--json]
+  gx theme community apply <theme> [--json]
+  gx theme submit [<saved theme>] --name <name> --author <author>
+                  [--about <one line>] [--screenshot <file>] [--dark|--light] [--json]
   gx theme undo [<change-id>] [--json]
   gx theme redo [<change-id>] [--json]
   gx theme history [--json]
@@ -60,6 +64,21 @@ set      Changes one or more look settings or theme colours as one change, saved
          with Undo.
 save     Saves the current look (colours, artwork and transparency) into Your
          themes under <name>, so one click in Settings > Themes switches back.
+community
+         The Community themes of Settings > Themes: themes people made and
+         shared through the Ghostex extensions repository, each with its
+         author. The applied one is marked. --refresh loads the list from
+         GitHub again now.
+community apply
+         Applies one community theme by its id or name, as one change Undo
+         puts back. Its artwork, when it has one, is downloaded, checked and
+         shown behind a solid window as Your image.
+submit   Prints the link that opens a filled-in \"Community theme\" issue in
+         the Ghostex extensions repository for one of Your themes (or, with
+         no saved theme named, the look on screen): the person opens it
+         signed in to GitHub, pastes a screenshot of their window into the
+         Screenshot box and presses Create. Nothing is posted by Ghostex.
+         --screenshot keeps a copy of that picture and prints where it is.
 undo     Puts back what the newest change (or <change-id>) replaced. Refused
          when one of its settings was changed again since.
 redo     Applies the newest undone change (or <change-id>) again.
@@ -95,7 +114,9 @@ Backgrounds:
 
 Examples:
   gx theme apply moonwater
-  gx theme apply mocha --background art
+  gx theme apply moonwater --background solid
+  gx theme community apply \"Catppuccin Mocha\"
+  gx theme submit \"Twilight Lake\" --name \"Twilight Lake\" --author \"Sam\"
   gx theme background set glasshouse
   gx theme background image ~/Pictures/twilight.png
   gx theme background set transparent
@@ -317,6 +338,137 @@ fn apply(rest: &[String], flags: &Flags) -> CliResult<()> {
     let answer = theme(with_caller(params), flags)?;
     let headline = format!("{} applied", text(&answer, "theme"));
     print_change(answer, flags, &headline)
+}
+
+/// `community [list]`: the community themes, the applied one marked.
+fn community_list(flags: &Flags) -> CliResult<()> {
+    let answer = theme(
+        json!({ "op": "communityList", "refresh": flags.truthy("refresh") }),
+        flags,
+    )?;
+    if flags.truthy("json") {
+        print_json(&answer);
+        return Ok(());
+    }
+    let themes = answer["themes"].as_array().cloned().unwrap_or_default();
+    if themes.is_empty() {
+        println!("There are no community themes yet.");
+        return Ok(());
+    }
+    println!("Community themes (apply one with `ghostex theme community apply <id>`)");
+    for theme in &themes {
+        let mark = if theme["applied"] == true {
+            "  (applied)"
+        } else {
+            ""
+        };
+        println!(
+            "  {:<24} {:<24} by {} [{}]{mark}",
+            text(theme, "id"),
+            text(theme, "name"),
+            text(theme, "author"),
+            text(theme, "mode"),
+        );
+    }
+    if text(&answer, "source") == "cache" {
+        println!("  (GitHub could not be reached: this is the list Ghostex last loaded.)");
+    }
+    Ok(())
+}
+
+/// The id of the community theme `wanted` names: its id, else the one theme with that name (any
+/// case). gxserver applies by id only, so a theme titled like another's id can't stand in for it.
+fn community_theme_id(wanted: &str, flags: &Flags) -> CliResult<String> {
+    let wanted = wanted.trim();
+    // Only the names and ids: no picture is downloaded for this.
+    let answer = theme(json!({ "op": "communityList", "pictures": false }), flags)?;
+    let themes = answer["themes"].as_array().cloned().unwrap_or_default();
+    if themes.iter().any(|theme| text(theme, "id") == wanted) {
+        return Ok(wanted.to_string());
+    }
+    let named: Vec<&str> = themes
+        .iter()
+        .filter(|theme| text(theme, "name").eq_ignore_ascii_case(wanted))
+        .map(|theme| text(theme, "id"))
+        .collect();
+    match named.as_slice() {
+        [id] => Ok((*id).to_string()),
+        [] => Err(CliError::Other(format!(
+            "There is no community theme \"{wanted}\". `ghostex theme community` lists them."
+        ))),
+        ids => Err(CliError::Other(format!(
+            "More than one community theme is named \"{wanted}\": apply one by its id ({}).",
+            ids.join(", ")
+        ))),
+    }
+}
+
+/// `community apply <theme>`: one community theme, as one change.
+fn community_apply(rest: &[String], flags: &Flags) -> CliResult<()> {
+    let wanted = rest.join(" ");
+    if wanted.trim().is_empty() {
+        return Err(CliError::Other(
+            "ghostex theme community apply needs a theme: `ghostex theme community` shows them."
+                .to_string(),
+        ));
+    }
+    let id = community_theme_id(&wanted, flags)?;
+    let answer = theme(
+        with_caller(json!({ "op": "communityApply", "theme": id })),
+        flags,
+    )?;
+    let headline = format!(
+        "{} by {} applied",
+        text(&answer, "theme"),
+        text(&answer, "author")
+    );
+    print_change(answer, flags, &headline)
+}
+
+fn community(rest: &[String], flags: &Flags) -> CliResult<()> {
+    match rest.first().map(String::as_str).unwrap_or("list") {
+        "list" => community_list(flags),
+        "apply" | "use" => community_apply(rest.get(1..).unwrap_or_default(), flags),
+        other => Err(CliError::Other(format!(
+            "Unknown theme community command: {other}. Use `ghostex theme community` or `ghostex theme community apply <theme>`."
+        ))),
+    }
+}
+
+/// `submit [<saved theme>] --name .. --author ..`: the link to the filled-in issue form.
+fn submit(rest: &[String], flags: &Flags, appearance: Option<&str>) -> CliResult<()> {
+    let mut params = json!({
+        "op": "communitySubmit",
+        "savedTheme": rest.join(" ").trim(),
+        "name": flags.text("name").unwrap_or_default(),
+        "author": flags.text("author").unwrap_or_default(),
+        "about": flags.text("about").unwrap_or_default(),
+    });
+    if let Some(appearance) = appearance {
+        params["mode"] = json!(appearance);
+    }
+    if let Some(file) = flags.text("screenshot") {
+        use base64::Engine as _;
+        let bytes = std::fs::read(&file)
+            .map_err(|failure| CliError::Other(format!("Could not read {file}: {failure}")))?;
+        params["screenshotBase64"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+    }
+    // The path with room for the screenshot (`THEME_SUBMIT_ENDPOINT` in server/src/theme/endpoint.rs).
+    let answer = call_gxserver_rpc("/api/themeSubmit", &params, flags)?;
+    if flags.truthy("json") {
+        print_json(&answer);
+        return Ok(());
+    }
+    println!("Open this link signed in to GitHub, then press Create:");
+    println!("  {}", text(&answer, "issueUrl"));
+    match answer["screenshotPath"].as_str() {
+        Some(path) => println!("Paste or drag your screenshot into the Screenshot box: {path}"),
+        None => println!("Paste a screenshot of your window into the Screenshot box."),
+    }
+    if let Some(path) = answer["artworkPath"].as_str() {
+        println!("Drag your artwork into the Artwork box too: {path}");
+    }
+    Ok(())
 }
 
 /// `background list`: the artworks, which show now, and the applied theme's background.
@@ -608,6 +760,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "background" | "backgrounds" => background(tail, &flags, appearance),
         "set" => set(tail, &flags, appearance),
         "save" => save_theme(tail, &flags),
+        "community" => community(tail, &flags),
+        "submit" => submit(tail, &flags, appearance),
         "undo" => undo_or_redo("undo", tail, &flags),
         "redo" => undo_or_redo("redo", tail, &flags),
         "history" | "changes" => history(&flags),

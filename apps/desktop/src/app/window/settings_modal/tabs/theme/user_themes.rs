@@ -2,7 +2,8 @@
 //! theme names the look on screen and keeps every Themes setting it is made of (`savedThemes`);
 //! each saved look is a tile showing a small Ghostex window in its own colours (sidebar, work
 //! area, accent, and its artwork when it has one); its … button opens Rename, Update to current
-//! look and Delete under the strip; switching keeps Undo until the next switch.
+//! look, Submit to Community themes (submit.rs) and Delete under the strip; switching keeps Undo
+//! until the next switch.
 //!
 //! CDXC:Theming 2026-11-22 DECISION:
 //! User (Q4473 note on the Themes reorganisation): "let the user save his current theme so he can return to it later and switch between themes; show a small preview for his themes: a low-fidelity Ghostex window in the theme's colours so he recognises it". A saved theme is a snapshot of the Themes page's own settings (the `theming` catalog section and the custom colours' depths), without the per-computer files a look does not own (the glass picture and videos, the terminal background image) and without Your themes itself. They are one `savedThemes` setting in the Appearance sync category, so they follow the user to their other computers; a Your image picture stays on the computer it was picked on (`windowArtImage` is left out of sync), so there a theme that uses it paints a solid window until a picture is chosen. Switching saves the snapshot in one settings save; nothing else on the page changes. There was no stored user theme before this (the theme editor and the agent-made looks write the settings directly), so this is the first schema: `[{ id, name, savedAt, settings: { <key>: <value> } }]`.
@@ -33,6 +34,13 @@ use serde_json::{Map, Value, json};
 
 /// The setting the saved themes live in.
 const SAVED_THEMES_KEY: &str = "savedThemes";
+
+/// The look from before the user tried themes in the library: `{ savedAt, settings }`, the same
+/// settings a saved theme keeps. It has no row and stays on this computer.
+///
+/// CDXC:Theming 2026-11-30 DECISION:
+/// User, on the Community themes Ship-it page (Q5542 note): "I don't like apply button on every theme there, make clicking once apply a theme but we need to save the user's theme fully first so he can go back to it". One click on a library card applies it. Before the first one, every setting a saved theme keeps is stored here; later clicks leave it alone, so it is always the look from before trying. The Your theme card, first in the grid, puts it back; Keep this theme on the applied line, switching to one of Your themes or saving the look as one of them forgets it.
+const BEFORE_TRYING_KEY: &str = "themeBeforeTrying";
 
 /// Themes page settings a saved theme leaves out: the files that belong to the computer, and the
 /// saved themes themselves.
@@ -118,8 +126,23 @@ fn snapshot(values: &SettingsValues) -> Map<String, Value> {
         .collect()
 }
 
+/// The look kept from before trying themes, while it is not the look on screen.
+pub(super) fn look_before_trying(values: &SettingsValues) -> Option<Map<String, Value>> {
+    values
+        .value(BEFORE_TRYING_KEY)
+        .get("settings")
+        .and_then(Value::as_object)
+        .filter(|settings| !settings.is_empty())
+        .filter(|settings| {
+            !settings
+                .iter()
+                .all(|(key, saved)| same_value(saved, &values.value(key)))
+        })
+        .cloned()
+}
+
 /// Whether two saved values are the same (numbers by value, so 20, 20.0 and "20" match).
-fn same_value(a: &Value, b: &Value) -> bool {
+pub(super) fn same_value(a: &Value, b: &Value) -> bool {
     let number = |value: &Value| match value {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.trim().parse::<f64>().ok(),
@@ -244,12 +267,24 @@ fn mini_colours(values: &SettingsValues, dark: bool, backdrop_shows: bool) -> Mi
 /// A low-fidelity Ghostex window in a theme's colours: the sidebar with its rows, the work area
 /// with a reply, your message in the accent and the chat box, over the theme's backdrop.
 fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElement {
+    mini_window_scaled(colours, backdrop, 1.0, 7.0)
+}
+
+/// [`mini_window`] drawn `scale` times as large, with `corner` rounding (the Your theme card fills
+/// its picture with one, square, as the other cards' pictures do).
+fn mini_window_scaled(
+    colours: &MiniColours,
+    backdrop: Option<AnyElement>,
+    scale: f32,
+    corner: f32,
+) -> AnyElement {
+    let s = |value: f32| px(value * scale);
     let ink = hsla(colours.ink);
     let bar = |width: f32, alpha: f32| {
         div()
-            .h(px(2.5))
+            .h(s(2.5))
             .w(gpui::relative(width))
-            .rounded(px(1.5))
+            .rounded(s(1.5))
             .bg(ink.opacity(alpha))
     };
     let accent = hsla(colours.accent);
@@ -257,7 +292,7 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
         .relative()
         .size_full()
         .overflow_hidden()
-        .rounded(px(7.0))
+        .rounded(px(corner))
         .bg(hsla(colours.work))
         .children(backdrop)
         .child(
@@ -268,23 +303,23 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
                 .size_full()
                 .child(
                     v_flex()
-                        .w(px(24.0))
+                        .w(s(24.0))
                         .h_full()
                         .flex_shrink_0()
-                        .px(px(3.0))
-                        .py(px(4.0))
-                        .gap(px(3.0))
+                        .px(s(3.0))
+                        .py(s(4.0))
+                        .gap(s(3.0))
                         .bg(hsla(colours.sidebar).opacity(colours.sidebar_cover))
                         .border_r_1()
                         .border_color(ink.opacity(0.08))
-                        .child(h_flex().gap(px(1.5)).children(
-                            (0..3).map(|_| div().size(px(2.5)).rounded_full().bg(ink.opacity(0.3))),
+                        .child(h_flex().gap(s(1.5)).children(
+                            (0..3).map(|_| div().size(s(2.5)).rounded_full().bg(ink.opacity(0.3))),
                         ))
                         .child(
                             div()
                                 .w_full()
-                                .h(px(6.0))
-                                .rounded(px(2.0))
+                                .h(s(6.0))
+                                .rounded(s(2.0))
                                 .bg(ink.opacity(0.16)),
                         )
                         .child(bar(0.8, 0.22))
@@ -296,8 +331,8 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
                         .flex_1()
                         .h_full()
                         .min_w_0()
-                        .p(px(4.0))
-                        .gap(px(3.0))
+                        .p(s(4.0))
+                        .gap(s(3.0))
                         .bg(hsla(colours.work).opacity(colours.work_cover))
                         .child(bar(0.7, 0.28))
                         .child(bar(0.5, 0.2))
@@ -305,8 +340,8 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
                             h_flex().w_full().justify_end().child(
                                 div()
                                     .w(gpui::relative(0.55))
-                                    .h(px(7.0))
-                                    .rounded(px(3.0))
+                                    .h(s(7.0))
+                                    .rounded(s(3.0))
                                     .bg(accent.opacity(0.4))
                                     .border_1()
                                     .border_color(accent.opacity(0.8)),
@@ -316,8 +351,8 @@ fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElemen
                             div()
                                 .mt_auto()
                                 .w_full()
-                                .h(px(8.0))
-                                .rounded(px(3.0))
+                                .h(s(8.0))
+                                .rounded(s(3.0))
                                 .border_1()
                                 .border_color(ink.opacity(0.2))
                                 .bg(ink.opacity(0.05)),
@@ -401,6 +436,11 @@ impl ThemeTab {
         }
     }
 
+    /// Shows saved theme `id`'s actions (the preview binary's `theme-submit`).
+    pub(super) fn user_themes_manage(&mut self, id: &str) {
+        self.user_themes.managing = Some(id.to_string());
+    }
+
     fn cancel_naming(&mut self, cx: &mut Context<Self>) {
         self.user_themes.naming = None;
         self.user_themes.name_input = None;
@@ -438,6 +478,7 @@ impl ThemeTab {
                     saved_at: now.to_rfc3339(),
                     settings: snapshot(&values),
                 });
+                self.forget_look_before_trying(cx);
             }
         }
         self.save_saved_themes(&themes, cx);
@@ -445,7 +486,8 @@ impl ThemeTab {
     }
 
     /// Switches to saved theme `id` in one save, keeping the look before it for Undo.
-    fn switch_to_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn switch_to_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.forget_look_before_trying(cx);
         let values = self.store.read(cx).values();
         let Some(theme) = saved_themes(&values)
             .into_iter()
@@ -465,6 +507,65 @@ impl ThemeTab {
         }
         self.user_themes.before_switch = Some((theme.name.clone(), snapshot(&values)));
         self.save_patch(patch, cx);
+    }
+
+    /// Before a library card applies a theme: keeps the look on screen, unless the look from
+    /// before trying is kept already.
+    pub(super) fn keep_look_before_trying(&mut self, cx: &mut Context<Self>) {
+        let values = self.store.read(cx).values();
+        if look_before_trying(&values).is_some() {
+            return;
+        }
+        let kept = json!({
+            "savedAt": chrono::Utc::now().to_rfc3339(),
+            "settings": snapshot(&values),
+        });
+        self.save(BEFORE_TRYING_KEY, kept, cx);
+    }
+
+    /// The Your theme card: the look from before trying, in one save, and it is forgotten.
+    pub(super) fn back_to_look_before_trying(&mut self, cx: &mut Context<Self>) {
+        let values = self.store.read(cx).values();
+        let Some(kept) = look_before_trying(&values) else {
+            return;
+        };
+        let keys = theme_keys();
+        let mut patch: Map<String, Value> = kept
+            .into_iter()
+            .filter(|(key, _)| keys.contains(key))
+            .collect();
+        patch.insert(BEFORE_TRYING_KEY.into(), Value::Null);
+        self.save_patch(patch, cx);
+    }
+
+    /// Keep this theme: the look on screen is the user's, so the one from before trying goes.
+    pub(super) fn forget_look_before_trying(&mut self, cx: &mut Context<Self>) {
+        let values = self.store.read(cx).values();
+        if !values.value(BEFORE_TRYING_KEY).is_null() {
+            self.save(BEFORE_TRYING_KEY, Value::Null, cx);
+        }
+    }
+
+    /// The Your theme card's picture: the look from before trying as a Ghostex window over its
+    /// backdrop, filling a picture `height` tall, and whether it is dark.
+    pub(super) fn look_before_trying_preview(
+        &mut self,
+        kept: &Map<String, Value>,
+        values: &SettingsValues,
+        height: f32,
+    ) -> (AnyElement, bool) {
+        let mut map = values.map().clone();
+        map.extend(kept.clone());
+        let kept_values = SettingsValues::from_map(map);
+        let dark = preview_scheme_dark(&kept_values.string("sidebarTheme"), self.scheme_dark);
+        let backdrop_element = self.mini_backdrop(&kept_values, dark);
+        let colours = mini_colours(&kept_values, dark, backdrop_element.is_some());
+        // Your themes' tiles draw it 48 tall.
+        let scale = (height / 48.0).max(1.0);
+        (
+            mini_window_scaled(&colours, backdrop_element, scale, 0.0),
+            dark,
+        )
     }
 
     fn undo_switch(&mut self, cx: &mut Context<Self>) {
@@ -550,9 +651,9 @@ impl ThemeTab {
         let description = match (&undo, themes.is_empty()) {
             (Some(name), _) => format!("Switched to {name}. Undo goes back to the look you had before."),
             // Save current theme is off while the look on screen is already saved; this says why.
-            (None, false) if let Some(name) = &current_name => format!("The look on screen is saved as {name}. Click another to switch to it; its \u{2026} button renames, updates or deletes it."),
+            (None, false) if let Some(name) = &current_name => format!("The look on screen is saved as {name}. Click another to switch to it; its \u{2026} button renames, updates, deletes or submits it."),
             (None, true) => "Save the look you have now, with its colours, artwork and transparency, to switch back to it later.".to_string(),
-            (None, false) => "Your saved looks. Click one to switch to it; its \u{2026} button renames, updates or deletes it.".to_string(),
+            (None, false) => "Your saved looks. Click one to switch to it; its \u{2026} button renames, updates, deletes or submits it.".to_string(),
         };
         let mut actions: Vec<AnyElement> = Vec::new();
         if undo.is_some() {
@@ -644,7 +745,7 @@ impl ThemeTab {
                         12.0,
                         22.0,
                         ButtonVariant::Outline,
-                        Some("Rename, update or delete".into()),
+                        Some("Rename, update, delete or submit".into()),
                         false,
                         move |page: &mut Self, _window, cx| {
                             page.user_themes.managing = if managing {
@@ -653,6 +754,7 @@ impl ThemeTab {
                                 Some(manage_id.clone())
                             };
                             page.cancel_naming(cx);
+                            page.close_submit(cx);
                         },
                         cx,
                     ),
@@ -710,8 +812,13 @@ impl ThemeTab {
         {
             if self.user_themes.naming == Some(Some(id.clone())) {
                 rows.push(self.name_row(p, "Rename", window, cx));
+            } else if self.submit.theme() == Some(id.as_str()) {
+                let theme = theme.clone();
+                let current = current.as_deref() == Some(id.as_str());
+                rows.push(self.submit_rows(p, &theme, current, window, cx));
             } else {
-                rows.push(self.manage_row(p, theme, cx));
+                let current = current.as_deref() == Some(id.as_str());
+                rows.push(self.manage_row(p, theme, current, cx));
             }
         }
         rows
@@ -782,6 +889,7 @@ impl ThemeTab {
         &mut self,
         p: &SettingsPalette,
         theme: &SavedTheme,
+        current: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rename_id = theme.id.clone();
@@ -833,6 +941,22 @@ impl ThemeTab {
             Box::new(move |page, _window, cx| page.delete_saved_theme(&delete_id, cx)),
             cx,
         );
+        let submit_theme = theme.clone();
+        let submit = settings_sized_button(
+            p,
+            "theme-user-submit",
+            "Submit to Community themes\u{2026}",
+            Some("modals/settings/users-group.svg"),
+            None,
+            SizedButtonVariant::Secondary,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            move |page: &mut Self, window, cx| {
+                page.start_submit(&submit_theme, current, window, cx)
+            },
+            cx,
+        );
         let done = button(
             "theme-user-done",
             "Done",
@@ -863,6 +987,7 @@ impl ThemeTab {
             )
             .child(rename)
             .child(update)
+            .child(submit)
             .child(delete)
             .child(done)
             .into_any_element()

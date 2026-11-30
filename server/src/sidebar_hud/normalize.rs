@@ -20,12 +20,20 @@ pub(super) fn normalized_stored_sidebar_agents(
         if agent_id == "campfire" || agent_id == "gemini" || seen_agent_ids.contains(agent_id) {
             continue;
         }
-        let Some(name) = trimmed_json_string_field(item, "name") else {
-            continue;
-        };
         let Some(command) = trimmed_json_string_field(item, "command") else {
             continue;
         };
+        // CDXC:AgentLauncher 2026-11-30 WHY: a row that has an id and a command starts, with or without a name, so a missing name does not make it a row to leave out: left out here, the next save of the list removed an agent that worked. It is listed under the built-in agent's name its id or icon stands for, else under its id.
+        let name = trimmed_json_string_field(item, "name")
+            .or_else(|| default_sidebar_agent_by_id(agent_id).map(|agent| agent.name))
+            .or_else(|| {
+                item.get("icon")
+                    .and_then(Value::as_str)
+                    .and_then(strict_sidebar_agent_icon)
+                    .and_then(default_sidebar_agent_by_icon)
+                    .map(|agent| agent.name)
+            })
+            .unwrap_or(agent_id);
         agents.push(StoredSidebarAgent {
             accept_all_mode: item
                 .get("acceptAllMode")
@@ -428,6 +436,28 @@ pub(crate) fn default_sidebar_agent_identity(
     agent_id: &str,
 ) -> Option<(&'static str, &'static str)> {
     default_sidebar_agent_by_id(agent_id).map(|agent| (agent.name, agent.icon))
+}
+
+/// The ids of the agents Settings > Agents lists from a project's stored rows, as written.
+pub(crate) fn listed_sidebar_agent_ids(custom_agents: &Value) -> Vec<String> {
+    normalized_stored_sidebar_agents(Some(custom_agents))
+        .into_iter()
+        .map(|agent| agent.agent_id)
+        .collect()
+}
+
+/// The command a built-in agent starts with when the user never changed it.
+pub(crate) fn default_sidebar_agent_command(agent_id: &str) -> Option<&'static str> {
+    default_sidebar_agent_by_id(agent_id).map(|agent| agent.command)
+}
+
+/// The built-in agent whose own command starts with `program` (`acli` for Rovo Dev's
+/// `acli rovodev run`).
+pub(crate) fn default_sidebar_agent_of_program(program: &str) -> Option<&'static str> {
+    DEFAULT_SIDEBAR_AGENTS
+        .iter()
+        .find(|agent| agent.command.split(' ').next() == Some(program))
+        .map(|agent| agent.agent_id)
 }
 
 pub(super) fn default_sidebar_agent_by_id(agent_id: &str) -> Option<&'static DefaultSidebarAgent> {

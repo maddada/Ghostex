@@ -51,6 +51,9 @@ pub(crate) fn gate(
     // Defense-in-depth: enforce accept-all default gating before the early return for
     // Guest/Extension/Anonymous so future allow-list changes cannot accidentally bypass it.
     if let Ok(params) = read_domain_rpc_params(body) {
+        if let Some(message) = agent_row_change_refusal(state, caller, endpoint_path, &params) {
+            return Some(forbidden(endpoint_path, request_id, message));
+        }
         if accept_all_default_raise_refused(state, caller, endpoint_path, &params) {
             return Some(forbidden(
                 endpoint_path,
@@ -140,8 +143,8 @@ fn agent_hints(agent: &Value) -> [Option<&str>; 2] {
     ]
 }
 
-/// Whether a project's agent list would change a row's icon to or from Claude, Codex, Kiro or
-/// OpenClaude (`acp::approval::agent_row_icon_change_refused`). The row's icon now is the stored
+/// Whether a project's agent list would change a row's icon to or from an agent's
+/// (`acp::approval::agent_row_icon_change_refused`). The row's icon now is the stored
 /// one, or the built-in agent's own when the row's id is a built-in's; a row that is neither
 /// stored nor a built-in is new and has no icon to change. The id is read as a start reads it
 /// (`resolve_project_agent_config`): trimmed and without regard to case, so `Claude` is the
@@ -160,6 +163,190 @@ fn row_icon_change_refused(agent: &Value, stored_icon: Option<&str>, stored: boo
         .or(default_icon);
     let next = icon.filter(|icon| !icon.trim().is_empty()).or(default_icon);
     crate::acp::approval::agent_row_icon_change_refused(current, next)
+}
+
+/// Why an agent list sent by a caller that is not one of the user's own devices is refused:
+/// `own` are the rows the project starts its chats from today, none of which may be missing from
+/// `incoming`, and `elsewhere` the rows of the other projects, which say what an id `own` does
+/// not have already is.
+fn agent_list_refusal(
+    own: &[Value],
+    elsewhere: &[&Value],
+    incoming: &[Value],
+) -> Option<&'static str> {
+    use crate::acp::approval::{
+        agent_command_changes_agent, agent_command_widens_reach, refused_agent_command_message,
+        AgentCommandUse, AGENT_ROW_USER_ONLY_MESSAGE,
+    };
+    let mut stored: std::collections::HashMap<String, &Value> = std::collections::HashMap::new();
+    for row in own.iter().chain(elsewhere.iter().copied()) {
+        if let Some(key) = custom_agent_identity_key(row) {
+            stored.entry(key).or_insert(row);
+        }
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    for agent in incoming {
+        let command = agent.get("command").and_then(Value::as_str);
+        let Some(key) = custom_agent_identity_key(agent) else {
+            // No reader uses a row without an id; its command is held to the rule all the same.
+            if let Some(cmd) = command.filter(|cmd| {
+                agent_command_widens_reach(cmd, &agent_hints(agent), AgentCommandUse::SavedRow)
+            }) {
+                return Some(refused_agent_command_message(cmd));
+            }
+            continue;
+        };
+        let stored_row = stored.get(&key).copied();
+        seen.insert(key.clone());
+        // A stored row comes back as the row it is: its id written the same way, and with a
+        // name, without which the sidebar no longer lists it.
+        if let Some(stored_row) = stored_row {
+            let text = |row: &Value, field: &str| {
+                row.get(field)
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.trim().is_empty())
+                    .map(str::to_string)
+            };
+            if text(agent, "agentId") != text(stored_row, "agentId")
+                || (text(stored_row, "name").is_some() && text(agent, "name").is_none())
+            {
+                return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+            }
+        }
+        let stored_icon = stored_row
+            .and_then(|row| row.get("icon"))
+            .and_then(Value::as_str);
+        if row_icon_change_refused(agent, stored_icon, stored_row.is_some()) {
+            return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+        }
+        let stored_command = stored_row
+            .and_then(|row| row.get("command"))
+            .and_then(Value::as_str)
+            .filter(|stored| !stored.trim().is_empty());
+        // A row that has a command is sent back with one: left out, the row would stop
+        // starting, and its next command would count as a new row's.
+        if stored_command.is_some() && command.is_none_or(|cmd| cmd.trim().is_empty()) {
+            return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+        }
+        if let Some(cmd) = command {
+            let unchanged = stored_command == Some(cmd);
+            let [id, icon] = agent_hints(agent);
+            let hints = [id, icon, stored_icon];
+            // The row keeps the program its command runs now: the stored one, or the built-in
+            // agent's own when the row is a built-in the user never changed.
+            let built_in_command = crate::sidebar_hud::default_sidebar_agent_command(&key);
+            let another_agent = stored_command
+                .or(built_in_command)
+                .is_some_and(|stored| agent_command_changes_agent(stored, cmd));
+            if !unchanged
+                && (another_agent
+                    || agent_command_widens_reach(cmd, &hints, AgentCommandUse::SavedRow))
+            {
+                return Some(refused_agent_command_message(cmd));
+            }
+        }
+    }
+    if own
+        .iter()
+        .filter_map(custom_agent_identity_key)
+        .any(|key| !seen.contains(&key))
+    {
+        return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+    }
+    // And by the sidebar's own reading: every agent Settings > Agents lists from the rows today
+    // is still listed from the rows sent.
+    let listed =
+        |rows: &[Value]| crate::sidebar_hud::listed_sidebar_agent_ids(&Value::Array(rows.to_vec()));
+    let after = listed(incoming);
+    listed(own)
+        .iter()
+        .any(|agent_id| !after.contains(agent_id))
+        .then_some(AGENT_ROW_USER_ONLY_MESSAGE)
+}
+
+/// Why a change to the agent rows is refused for a caller that is not one of the user's own
+/// devices (an agent's session token, a guest, an extension): on a project's agent list
+/// (`/api/updateProject`), the list a new project is created with, and the sidebar's agent list.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// The rows of Settings > Agents are what every later chat starts with, so from these callers a row keeps its agent on every route: its icon stays, a new or changed command is the CLI of an agent Ghostex knows and of the agent the row is for, with a model and an effort (`acp::approval::agent_command_widens_reach`), and no row is removed from the list. Removal is refused because a removed row can be added again under its id as a new one, with another agent's icon and command. A project that has no list of its own starts its chats from the most recently changed list (`project_with_global_agent_list`), so that list is the one its rows are compared with, and an id that only another project's list has is judged as that project's row. The refusal tells the agent to ask the user to do it in Settings > Agents. An unchanged command passes, so the user's own custom agents keep working.
+/// SEE-ALSO: server/src/sidebar_hud/mutations.rs (`sidebar_agent_row_refusal`), server/src/acp/approval.rs (`guard_create_session_params`, `guard_update_session_params` for a session's own command and icon).
+fn agent_row_change_refusal(
+    state: &AppState,
+    caller: &Principal,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+) -> Option<&'static str> {
+    use crate::acp::approval::AGENT_ROW_USER_ONLY_MESSAGE;
+    if caller.is_user_device() {
+        return None;
+    }
+    let sidebar = endpoint_path == "/api/mutateSidebarHudSettings";
+    // `/api/addProjectPath` makes a new project from the request as `/api/createProject` does.
+    let project_list = matches!(
+        endpoint_path,
+        "/api/createProject" | "/api/addProjectPath" | "/api/updateProject"
+    ) && (params.contains_key("customAgents")
+        || params.contains_key("customAgentOrder"));
+    if !sidebar && !project_list {
+        return None;
+    }
+    // Fail closed when the stored rows cannot be read.
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+    };
+    let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let Ok(projects) = repo.list_projects_without_session_history() else {
+        return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+    };
+    if sidebar {
+        return crate::sidebar_hud::sidebar_agent_row_refusal(&projects, params);
+    }
+    let project = if endpoint_path == "/api/updateProject" {
+        let stored = params
+            .get("projectId")
+            .and_then(Value::as_str)
+            .and_then(|project_id| repo.get_project(project_id).ok().flatten());
+        match stored {
+            Some(stored) => stored,
+            None => return Some(AGENT_ROW_USER_ONLY_MESSAGE),
+        }
+    } else {
+        Value::Object(Map::new())
+    };
+    let rows = |project: &Value| {
+        project
+            .get("customAgents")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    // An order alone makes a project's list its own (`project_has_own_agent_list`), and a list
+    // of its own without rows starts none of the agents the project started before. So an order
+    // comes with rows: the project's own, or the ones this request sends.
+    let sends_order = params
+        .get("customAgentOrder")
+        .and_then(Value::as_array)
+        .is_some_and(|order| !order.is_empty());
+    let rows_after = match params.get("customAgents") {
+        Some(sent) => sent.as_array().cloned().unwrap_or_default(),
+        None => rows(&project),
+    };
+    if sends_order && rows_after.is_empty() {
+        return Some(AGENT_ROW_USER_ONLY_MESSAGE);
+    }
+    if !params.contains_key("customAgents") {
+        return None;
+    }
+    let project = crate::agents::project_with_global_agent_list(&db, &project).unwrap_or(project);
+    let own = rows(&project);
+    let elsewhere: Vec<Value> = projects.iter().flat_map(rows).collect();
+    let incoming = params
+        .get("customAgents")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    agent_list_refusal(&own, &elsewhere.iter().collect::<Vec<_>>(), &incoming)
 }
 
 fn requests_mode_change(params: &Map<String, Value>) -> bool {
@@ -293,10 +480,10 @@ fn record_allowed(caller: &Principal, request: &ActionRequest) {
     );
 }
 
+/// A row's id as every reader takes it (a start, the sidebar): its `agentId`, and nothing else.
 fn custom_agent_identity_key(agent: &Value) -> Option<String> {
     agent
         .get("agentId")
-        .or_else(|| agent.get("id"))
         .and_then(Value::as_str)
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
@@ -314,9 +501,8 @@ fn accept_all_default_raise_refused(
     params: &Map<String, Value>,
 ) -> bool {
     use crate::acp::approval::{
-        accept_all_mode_change_raises, agent_command_widens_reach,
-        global_accept_all_enabled_in_shared_settings, is_accept_all_auto_value,
-        is_accept_all_disabled_value, is_accept_all_enabled_value, AgentCommandUse,
+        accept_all_mode_change_raises, global_accept_all_enabled_in_shared_settings,
+        is_accept_all_auto_value, is_accept_all_disabled_value, is_accept_all_enabled_value,
     };
     let is_elevated_mode =
         |mode: Option<&str>| is_accept_all_enabled_value(mode) || is_accept_all_auto_value(mode);
@@ -346,7 +532,8 @@ fn accept_all_default_raise_refused(
             .any(|ptr| payload.pointer(ptr).and_then(Value::as_bool) == Some(true))
         }
         "/api/undoSettingsSyncChange" | "/api/restoreSettingsSyncComputer" => true,
-        "/api/createProject" => {
+        // `/api/addProjectPath` makes a new project from the request as `/api/createProject` does.
+        "/api/createProject" | "/api/addProjectPath" => {
             if is_elevated_mode(params.get("acceptAllMode").and_then(Value::as_str))
                 || is_elevated_mode(
                     params
@@ -364,17 +551,6 @@ fn accept_all_default_raise_refused(
                 .is_some_and(|arr| {
                     arr.iter().any(|agent| {
                         is_elevated_mode(agent.get("acceptAllMode").and_then(Value::as_str))
-                            || row_icon_change_refused(agent, None, false)
-                            || agent
-                                .get("command")
-                                .and_then(Value::as_str)
-                                .is_some_and(|cmd| {
-                                    agent_command_widens_reach(
-                                        cmd,
-                                        &agent_hints(agent),
-                                        AgentCommandUse::SavedRow,
-                                    )
-                                })
                     })
                 })
         }
@@ -426,12 +602,6 @@ fn accept_all_default_raise_refused(
             if has_custom_agents {
                 let mut stored_modes: std::collections::HashMap<String, Option<String>> =
                     std::collections::HashMap::new();
-                let mut stored_cmds: std::collections::HashMap<String, String> =
-                    std::collections::HashMap::new();
-                // Which CLI Ghostex reads a stored row as, by its icon: a row is judged as the
-                // CLI it was before the request as well as the one the request says.
-                let mut stored_icons: std::collections::HashMap<String, String> =
-                    std::collections::HashMap::new();
                 if let Some(stored_arr) =
                     stored_project.get("customAgents").and_then(Value::as_array)
                 {
@@ -441,13 +611,7 @@ fn accept_all_default_raise_refused(
                                 .get("acceptAllMode")
                                 .and_then(Value::as_str)
                                 .map(|s| s.trim().to_string());
-                            stored_modes.insert(key.clone(), mode);
-                            if let Some(icon) = agent.get("icon").and_then(Value::as_str) {
-                                stored_icons.insert(key.clone(), icon.to_string());
-                            }
-                            if let Some(cmd) = agent.get("command").and_then(Value::as_str) {
-                                stored_cmds.insert(key, cmd.to_string());
-                            }
+                            stored_modes.insert(key, mode);
                         }
                     }
                 }
@@ -459,20 +623,10 @@ fn accept_all_default_raise_refused(
                 let mut seen_keys: HashSet<String> = HashSet::new();
                 for agent in incoming_agents {
                     let incoming_mode = agent.get("acceptAllMode").and_then(Value::as_str);
-                    let incoming_cmd = agent.get("command").and_then(Value::as_str);
                     let Some(key) = custom_agent_identity_key(agent) else {
                         // Fail closed when an agent entry lacks an identity key and tries to
                         // enable accept-all (or could mask a disabled agent when global is on).
-                        if is_elevated_mode(incoming_mode)
-                            || incoming_cmd.is_some_and(|cmd| {
-                                agent_command_widens_reach(
-                                    cmd,
-                                    &agent_hints(agent),
-                                    AgentCommandUse::SavedRow,
-                                )
-                            })
-                            || global_enabled
-                        {
+                        if is_elevated_mode(incoming_mode) || global_enabled {
                             return true;
                         }
                         continue;
@@ -481,23 +635,6 @@ fn accept_all_default_raise_refused(
                     let stored_mode = stored_modes.get(&key).and_then(|m| m.as_deref());
                     if accept_all_mode_change_raises(stored_mode, incoming_mode, global_enabled) {
                         return true;
-                    }
-                    if row_icon_change_refused(
-                        agent,
-                        stored_icons.get(&key).map(String::as_str),
-                        stored_modes.contains_key(&key),
-                    ) {
-                        return true;
-                    }
-                    if let Some(cmd) = incoming_cmd {
-                        let unchanged = stored_cmds.get(&key).map(String::as_str) == Some(cmd);
-                        let [id, icon] = agent_hints(agent);
-                        let hints = [id, icon, stored_icons.get(&key).map(String::as_str)];
-                        if !unchanged
-                            && agent_command_widens_reach(cmd, &hints, AgentCommandUse::SavedRow)
-                        {
-                            return true;
-                        }
                     }
                 }
                 // Dropping (or nulling) a stored `"disabled"` agent entry while global

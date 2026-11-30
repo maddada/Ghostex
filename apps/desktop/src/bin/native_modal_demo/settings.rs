@@ -39,6 +39,8 @@ mod settings_machines;
 mod settings_secrets;
 #[path = "settings_sync.rs"]
 mod settings_sync;
+#[path = "settings_themes.rs"]
+mod settings_themes;
 #[path = "settings_updates.rs"]
 mod settings_updates;
 #[path = "settings_voice.rs"]
@@ -171,6 +173,10 @@ fn deliver(slot: &Slot, payload: Value, cx: &mut App) {
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = demo.state.clone();
     let settings = Rc::new(RefCell::new(story_settings(&state)));
+    // With a test gxserver, the page starts on that server's settings so its theme changes line up.
+    if let Some(server) = settings_themes::server_settings() {
+        settings.borrow_mut().extend(server);
+    }
     let slot: Slot = Rc::new(RefCell::new(None));
     let host_slot = slot.clone();
     let host_settings = settings.clone();
@@ -200,6 +206,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         match command {
             SettingsModalCommand::SavePatch { patch, source } => {
                 eprintln!("save patch ({source}): {}", Value::Object(patch.clone()));
+                settings_themes::save_on_server(&patch);
                 apply(&patch, false, cx);
             }
             SettingsModalCommand::SaveSettings { settings, source } => {
@@ -250,6 +257,39 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 ..
             } => {
                 eprintln!("gxserver rpc: {path} {params}");
+                if settings_themes::forwards(&path) {
+                    let background = cx.background_executor().clone();
+                    let changes_look = settings_themes::changes_look(&params);
+                    let settings = host_settings.clone();
+                    let slot = host_slot.clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { settings_themes::forward(&path, &params) })
+                            .await;
+                        // The app hears the server's settings save through its settings file;
+                        // the preview reads the file back instead.
+                        let server = (changes_look && result.is_ok())
+                            .then(settings_themes::server_settings)
+                            .flatten();
+                        let _ = cx.update(|cx| {
+                            if let Some(server) = server {
+                                settings.borrow_mut().extend(server);
+                                let message = sidebar_state(&settings.borrow());
+                                let target = slot.borrow().clone();
+                                if let Some((window, view)) = target {
+                                    let _ = window.update(cx, |_, _, cx| {
+                                        view.update(cx, |modal, cx| {
+                                            modal.receive_sidebar_state(message, cx)
+                                        });
+                                    });
+                                }
+                            }
+                            reply(result, cx)
+                        });
+                    })
+                    .detach();
+                    return;
+                }
                 if path == "/api/telemetryPreview" {
                     let result = telemetry_preview_demo(&host_state, &host_settings.borrow());
                     cx.defer(move |cx| reply(Ok(result), cx));
@@ -371,6 +411,14 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 eprintln!("http get: {url}");
                 let result = settings_f1::http_get(&url);
                 cx.defer(move |cx| reply(result, cx));
+            }
+            SettingsModalCommand::CaptureAppWindow { reply } => {
+                eprintln!("capture app window");
+                let result = settings_themes::window_picture();
+                cx.defer(move |cx| reply(result, cx));
+            }
+            SettingsModalCommand::CopyImageToClipboard(bytes) => {
+                eprintln!("copy image: {} bytes", bytes.len())
             }
             SettingsModalCommand::HostMessage(message) => eprintln!("host message: {message}"),
             SettingsModalCommand::Toast {
