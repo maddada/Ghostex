@@ -133,12 +133,18 @@ pub(super) struct QuietPlace {
 const RAIL_ROW_GAP: f32 = 8.0;
 
 /// `item` without what of it stays in view after its line.
+/// Whether a workflow card id is an Antigravity helpers card's (the core's `is_helpers_card_id`).
+fn is_helpers_card_id(id: &Value) -> bool {
+    ghostex_gx_chat_core::transcript::workflow_card::is_helpers_card_id(id)
+}
+
 fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
     let mut item = item.clone();
     let trim = |turn: &QuietTurnTail,
                 artifacts: &mut Vec<ProjectedMessage>,
                 questions: &mut Vec<Value>,
                 plans: &mut Vec<Value>,
+                workflows: &mut Vec<Value>,
                 sent: &mut Vec<Value>,
                 reply: &mut Option<ProjectedMessage>| {
         artifacts.retain(|row| {
@@ -151,6 +157,10 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
         }
         if turn.plans {
             plans.clear();
+        }
+        // Antigravity's helpers cards stay in view after the line (the core's `helpers`).
+        if turn.helpers {
+            workflows.retain(|id| !is_helpers_card_id(id));
         }
         let mut at = 0usize;
         sent.retain(|_| {
@@ -167,6 +177,7 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
             artifacts,
             questions,
             plans,
+            workflows,
             sent_messages,
             final_message,
             ..
@@ -177,6 +188,7 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
                     artifacts,
                     questions,
                     plans,
+                    workflows,
                     sent_messages,
                     final_message,
                 );
@@ -190,6 +202,7 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
                         &mut grouped.artifacts,
                         &mut grouped.questions,
                         &mut grouped.plans,
+                        &mut grouped.workflows,
                         &mut grouped.sent_messages,
                         &mut grouped.final_message,
                     );
@@ -202,7 +215,7 @@ fn fold_part(item: &TranscriptItem, tail: &QuietTail) -> TranscriptItem {
 }
 
 /// What one turn of `item` keeps in view: (its `work:` key, rows, questions, plans, unsent,
-/// reply).
+/// reply, helpers cards).
 type KeptTurn = (
     String,
     Vec<ProjectedMessage>,
@@ -210,6 +223,7 @@ type KeptTurn = (
     Vec<Value>,
     Vec<Value>,
     Option<ProjectedMessage>,
+    Vec<Value>,
 );
 
 fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
@@ -218,6 +232,7 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
                 artifacts: &[ProjectedMessage],
                 questions: &[Value],
                 plans: &[Value],
+                workflows: &[Value],
                 sent: &[Value],
                 reply: &Option<ProjectedMessage>| {
         (
@@ -246,6 +261,15 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
                 .filter_map(|at| sent.get(*at).cloned())
                 .collect(),
             reply.clone().filter(|_| turn.reply),
+            if turn.helpers {
+                workflows
+                    .iter()
+                    .filter(|id| is_helpers_card_id(id))
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            },
         )
     };
     match item {
@@ -254,6 +278,7 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
             artifacts,
             questions,
             plans,
+            workflows,
             sent_messages,
             final_message,
             ..
@@ -267,6 +292,7 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
                     artifacts,
                     questions,
                     plans,
+                    workflows,
                     sent_messages,
                     final_message,
                 )
@@ -283,6 +309,7 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
                     &grouped.artifacts,
                     &grouped.questions,
                     &grouped.plans,
+                    &grouped.workflows,
                     &grouped.sent_messages,
                     &grouped.final_message,
                 ))
@@ -550,7 +577,7 @@ impl NativeChatView {
                     let kept = kept_parts(item, tail);
                     let mut drawn: Vec<(AnyElement, bool)> = Vec::new();
                     self.hide_file_changes = true;
-                    for (key, artifacts, questions, plans, sent, reply) in &kept {
+                    for (key, artifacts, questions, plans, sent, reply, helpers) in &kept {
                         // The turn's answered questions are drawn shut as a line of their own.
                         let turn = key.strip_prefix("work:").unwrap_or(key);
                         let answers = self
@@ -593,7 +620,7 @@ impl NativeChatView {
                                 questions,
                                 sent_messages: sent,
                                 gbot_cards: &[],
-                                workflows: &[],
+                                workflows: helpers,
                                 plans,
                                 final_message: reply.as_deref(),
                             },

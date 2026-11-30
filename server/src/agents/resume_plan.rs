@@ -38,6 +38,13 @@ pub(crate) fn build_agent_resume_plan(
             super::launch_plan::GBOT_API_CHAT_UNSANDBOXED,
         );
     }
+    // A chat that lives in Antigravity's private profile resumes as Native or not at all: its
+    // terminal only prints why (acp/antigravity_profile.rs `terminal_refusal`).
+    if !input.acp_mode {
+        if let Some(reason) = crate::acp::antigravity_profile::terminal_refusal(session) {
+            return hub_refused_resume_plan(input.agent_id.clone(), reason);
+        }
+    }
     // CDXC:Sessions 2026-09-08 WHY:
     // Detected conversations already have an exact transcript and provider home; resolving by title or the current account could open a different conversation.
     if session

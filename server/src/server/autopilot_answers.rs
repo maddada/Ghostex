@@ -922,9 +922,58 @@ pub(super) fn decide_prompt(
                     ),
                     judged => judged,
                 };
+                // A terminal chat's Allow is typed into whatever its terminal shows: it goes only
+                // to the dialog that asks this card's request (autopilot_terminal_card.rs). A
+                // Native chat's card is its host's own request (above), and OMP's answer is checked
+                // against its dialog at the answer (omp_approval_answer.rs).
+                let terminal = !crate::acp::session_is_acp(session) && !is_omp(session);
                 return match after_users_minute(judged, waited) {
                     Verdict::Wait => wait(),
                     Verdict::Hold(after_ms) => hold(after_ms),
+                    Verdict::Approve if terminal => {
+                        let folder = crate::session_git_status::effective_session_git_cwd(
+                            session,
+                            project_path.map(|path| json!({ "path": path })).as_ref(),
+                        );
+                        let shown = super::autopilot_terminal_card::shown_card_request(
+                            notice.as_ref(),
+                            &tool,
+                            summary.as_deref(),
+                            folder.as_deref(),
+                        );
+                        let yes = notice
+                            .as_ref()
+                            .and_then(|notice| approving_row(&notice_rows(notice)));
+                        match (shown, notice.as_ref(), yes) {
+                            (Some(shown), Some(notice), Some(index))
+                                if matches!(
+                                    verdict(
+                                        config,
+                                        classify(shown.tool, &shown.text, project_path),
+                                        read_only,
+                                        reads_only(shown.tool, &shown.text),
+                                    ),
+                                    Verdict::Approve
+                                ) =>
+                            {
+                                decision(
+                                    "approval",
+                                    saw,
+                                    PromptAct::Answer {
+                                        params: answer_body(notice, index),
+                                        did: "Approved it.".to_string(),
+                                    },
+                                )
+                            }
+                            _ => decision(
+                                "approval",
+                                saw,
+                                PromptAct::Leave {
+                                    note: "Its terminal doesn't show this request for Autopilot to answer, so it waits for you.".to_string(),
+                                },
+                            ),
+                        }
+                    }
                     Verdict::Approve => decision(
                         "approval",
                         saw,
@@ -1109,6 +1158,14 @@ fn is_antigravity(session: &Value) -> bool {
     crate::session_chat_options::session_chat_option_agent(
         crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
     ) == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity)
+}
+
+/// Whether `session` runs OMP (its Pi transcript says so).
+fn is_omp(session: &Value) -> bool {
+    crate::session_chat_follower::session_chat_agent_for_session(session)
+        .map(|agent| crate::session_chat_follower::omp_agent_for_pi_transcript(session, agent))
+        .as_deref()
+        == Some("omp")
 }
 
 /// The fingerprint of the prompt Autopilot just decided, to mark it done.

@@ -56,6 +56,9 @@ pub(crate) async fn restart(
         Some(crate::accounts::quota_wait::ACTION_DISMISS_USAGE_LIMIT) => {
             return crate::accounts::quota_wait::answer_dismiss(state, params).await
         }
+        Some(crate::session_chat_antigravity_turn_error::ACTION_CONTINUE) => {
+            return crate::session_chat_antigravity_turn_error::answer_continue(state, params).await
+        }
         // One of the Native host's own notices was closed (server/src/acp/driver_codex_notices.rs).
         // The answer route takes this only from one of the person's own devices, and it must
         // name the notice it closes.

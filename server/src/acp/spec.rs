@@ -225,11 +225,13 @@ pub fn transcript_path_for_session(family: &str, native_session_id: &str) -> Opt
             ) {
                 return None;
             }
-            let logs = crate::session_chat_antigravity_mirror::antigravity_app_data_dir()
-                .join("brain")
-                .join(native_session_id)
-                .join(".system_generated")
-                .join("logs");
+            let logs = crate::session_chat_antigravity_mirror::antigravity_app_data_dir_for(
+                native_session_id,
+            )
+            .join("brain")
+            .join(native_session_id)
+            .join(".system_generated")
+            .join("logs");
             let full = logs.join("transcript_full.jsonl");
             if full.is_file() {
                 return Some(full);

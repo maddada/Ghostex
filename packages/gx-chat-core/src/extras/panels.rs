@@ -70,7 +70,7 @@ pub fn project(state: &ChatState, context: &ChatContext) -> (Value, Value, bool)
     let mut clock = context.clone();
     clock.now_ms = context.clock_read(usize::MAX);
     let strip = agent_fleet_rows(
-        state.session.agent_fleet.as_ref(),
+        crate::extras::agent_fleet::shown_agent_fleet(state).as_ref(),
         state.session.agent.as_deref(),
         &clock,
     );

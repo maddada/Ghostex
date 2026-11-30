@@ -149,10 +149,16 @@ pub const VOICE_READ_OUT_SETTINGS: [&str; 6] = [
     "voiceAgentReadLongAnswers",
 ];
 
+/// Antigravity's private profile for Native chats (server/src/acp/antigravity_profile.rs).
+///
+/// CDXC:Security 2026-11-29 WHY: the switch decides which Google keys and which of the user's own Antigravity agents, plugins, hooks and MCP servers reach a Native Antigravity chat, and which Google account it bills (the mockup page's words for it: "It changes what a turn costs and which keys reach Antigravity, so it is your call"). So only the user changes it, in the desktop app's Settings: an agent cannot change, unseen, what the user's next Native Antigravity chats start with. It is a default for those chats, not a wall around an agent, which can still start a Terminal-based Antigravity chat or run `agy` in a shell on the user's own agy (the security review of PR #888). This is the thread's own conservative choice, raised with the user; Q2140 below lets agents change every other setting.
+pub const ANTIGRAVITY_PRIVATE_PROFILE_SETTING: &str = "antigravityPrivateProfile";
+
 fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING
         || VOICE_READ_OUT_SETTINGS.contains(&key)
+        || key == ANTIGRAVITY_PRIVATE_PROFILE_SETTING
     {
         return true;
     }

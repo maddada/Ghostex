@@ -99,14 +99,14 @@ fn wal_file(file: &Path) -> PathBuf {
     side_file(file, "-wal")
 }
 
-fn side_file(file: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn side_file(file: &Path, suffix: &str) -> PathBuf {
     let mut side = file.as_os_str().to_owned();
     side.push(suffix);
     PathBuf::from(side)
 }
 
 /// `file:<path>?immutable=1`, with the characters a URI path cannot hold escaped.
-fn immutable_uri(file: &Path) -> Option<String> {
+pub(crate) fn immutable_uri(file: &Path) -> Option<String> {
     let path = file.to_str()?;
     let mut uri = String::from("file:");
     for character in path.chars() {
