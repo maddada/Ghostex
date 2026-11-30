@@ -430,6 +430,28 @@ pub(crate) fn default_sidebar_agent_identity(
     default_sidebar_agent_by_id(agent_id).map(|agent| (agent.name, agent.icon))
 }
 
+/// The ids of the agents Settings > Agents lists from a project's stored rows, as written.
+pub(crate) fn listed_sidebar_agent_ids(custom_agents: &Value) -> Vec<String> {
+    normalized_stored_sidebar_agents(Some(custom_agents))
+        .into_iter()
+        .map(|agent| agent.agent_id)
+        .collect()
+}
+
+/// The command a built-in agent starts with when the user never changed it.
+pub(crate) fn default_sidebar_agent_command(agent_id: &str) -> Option<&'static str> {
+    default_sidebar_agent_by_id(agent_id).map(|agent| agent.command)
+}
+
+/// The built-in agent whose own command starts with `program` (`acli` for Rovo Dev's
+/// `acli rovodev run`).
+pub(crate) fn default_sidebar_agent_of_program(program: &str) -> Option<&'static str> {
+    DEFAULT_SIDEBAR_AGENTS
+        .iter()
+        .find(|agent| agent.command.split(' ').next() == Some(program))
+        .map(|agent| agent.agent_id)
+}
+
 pub(super) fn default_sidebar_agent_by_id(agent_id: &str) -> Option<&'static DefaultSidebarAgent> {
     DEFAULT_SIDEBAR_AGENTS
         .iter()

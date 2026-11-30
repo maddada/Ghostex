@@ -289,32 +289,74 @@ pub fn command_widens_agent_reach(cmd: &str) -> bool {
     agent_command_widens_reach(cmd, &[], AgentCommandUse::SavedRow)
 }
 
-/// True when a save by a caller other than the user's own devices would change a row's icon to
-/// or from Claude, Codex, Kiro or OpenClaude. `current` is the row's icon before the save and
-/// `next` the one it would have after it. Which CLI an icon means is read as a start reads it
-/// (`agents::agent_icon_family`), so `kiro-cli` and `claude code` are Kiro's and Claude's; and
-/// such an icon is kept as it is written, because other parts of Ghostex know only the plain
-/// name: `claude` saved as `claude code` is a change.
+/// True when a save by a caller other than the user's own devices would change an icon to or
+/// from one that names an agent Ghostex knows. `current` is the icon of the row (or session)
+/// before the save and `next` the one it would have after it. Which agent an icon means is read
+/// as a start reads it (`agents::agent_icon_family`), so `kiro-cli` and `claude code` are Kiro's
+/// and Claude's; and such an icon is kept as it is written, because other parts of Ghostex know
+/// only the plain name: `claude` saved as `claude code` is a change.
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// A row's icon is how Ghostex reads which CLI a custom row is, and one of the things that say which list its command is held to (`agent_command_widens_reach`). So the icon of a row of one of the four CLIs is the user's to change: with a new icon in the same request, a command of the icon's CLI would be judged as that CLI's row, and with a new icon alone Ghostex would stop adding the CLI's own words to a command that still runs it, or start adding them to another program. Both save gates ask this whether or not the command changes. A row that does not exist yet has no icon to change.
-/// SEE-ALSO: server/src/sidebar_hud/mutations.rs (the sidebar save), server/src/server/security_gates.rs (a project's agent list).
+/// A row's icon is how Ghostex reads which agent a custom row is, and one of the things that say which list its command is held to (`agent_command_widens_reach`). So the icon of an agent's row is the user's to change: with a new icon in the same request, a command of the icon's CLI would be judged as that CLI's row, and with a new icon alone Ghostex would stop adding the CLI's own words to a command that still runs it, or start adding them to another program. It holds for every agent Ghostex knows, not only Claude, Codex, Kiro and OpenClaude: with the icon and then the command changed in two requests, a row of one agent became a row of another, and some of them ask before nothing. Both save gates and the session guards ask this whether or not the command changes. A row that does not exist yet has no icon to change.
+/// SEE-ALSO: server/src/sidebar_hud/mutations.rs (the sidebar save), server/src/server/security_gates.rs (a project's agent list), `guard_create_session_params`, `guard_update_session_params`.
 pub fn agent_row_icon_change_refused(current: Option<&str>, next: Option<&str>) -> bool {
     fn icon(icon: Option<&str>) -> Option<&str> {
         icon.map(str::trim).filter(|icon| !icon.is_empty())
     }
     let (current, next) = (icon(current), icon(next));
-    let names_cli = |icon: Option<&str>| icon.is_some_and(|icon| hint_names_cli(icon).is_some());
-    current != next && (names_cli(current) || names_cli(next))
+    let names_agent = |icon: Option<&str>| icon.is_some_and(|icon| hint_agent(icon).is_some());
+    current != next && (names_agent(current) || names_agent(next))
 }
 
-/// Which of Claude, Codex, Kiro and OpenClaude a row's id or icon names, in any spelling a start
-/// reads as that CLI (`agents::agent_icon_family`).
-fn hint_names_cli(hint: &str) -> Option<&'static str> {
+/// The agent Ghostex knows that a row's id or icon names, in any spelling a start reads as that
+/// agent (`agents::agent_icon_family`): one of the built-in agents.
+pub fn hint_agent(hint: &str) -> Option<String> {
     let family = crate::agents::agent_icon_family(hint)?;
-    ["claude", "codex", "kiro", "openclaude"]
-        .into_iter()
-        .find(|cli| *cli == family)
+    crate::sidebar_hud::default_sidebar_agent_identity(&family).map(|_| family)
+}
+
+/// The agent a command's program is the CLI of: a name in the table a start reads commands with
+/// (`agents::agent_of_executable`, the account wrappers `cswap` and `xswap` included), or the
+/// first word of a built-in agent's own command (`acli` for Rovo Dev).
+fn program_agent(program: &str) -> Option<&'static str> {
+    crate::agents::agent_of_executable(program)
+        .or_else(|| crate::sidebar_hud::default_sidebar_agent_of_program(program))
+}
+
+/// True when `cmd` may not take the place of `stored`, the command a row or a session has now:
+/// a changed command starts with the same program word, and only when that word is an agent's
+/// CLI by bare name. A stored command with anything else in front (the user's own script, a
+/// path, a variable, `env`, an account wrapper) stays as the user wrote it.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// A row without an agent's id or icon is read by what its command runs, so its command is what says which agent it is. Held only to "a known CLI", a caller that is not the user's device could turn the user's own script row, or a row of one agent, into a row of another agent, and the agents differ in what they ask before doing. And what the user put in front of a CLI is theirs: a proxy address, the account a row runs on, a pinned binary. So a changed command keeps the stored command's program, on a saved row and on a session, and a stored row or session keeps its command when a request leaves it out (`agent_list_refusal` in server/security_gates.rs refuses, `guard_update_session_params` puts it back): left out in one request, it would count as new in the next.
+pub fn agent_command_changes_agent(stored: &str, cmd: &str) -> bool {
+    let stored_words: Vec<&str> = stored.trim().split(' ').collect();
+    let (stored_at, stored_program) = command_program(&stored_words);
+    let plain_cli = !stored_words[stored_at].contains('/')
+        && !matches!(stored_program.as_str(), "cswap" | "xswap")
+        && program_agent(&stored_program).is_some();
+    let words: Vec<&str> = cmd.trim_matches(' ').split(' ').collect();
+    // The same program word in the same place: `command claude` is not `claude` (it skips a
+    // shell function or alias the user gave that name).
+    !plain_cli || command_program(&words) != (stored_at, stored_program)
+}
+
+/// Where a command's program stands in its words (after an optional `command`) and its name.
+/// Only Windows ignores a program's case and its `.exe` or `.cmd`: elsewhere `CLAUDE` and
+/// `claude.exe` are other programs.
+fn command_program(words: &[&str]) -> (usize, String) {
+    let at = usize::from(words[0] == "command" && words.len() > 1);
+    let program = if cfg!(windows) {
+        let lower = words[at].to_ascii_lowercase();
+        lower
+            .trim_end_matches(".exe")
+            .trim_end_matches(".cmd")
+            .to_string()
+    } else {
+        words[at].to_string()
+    };
+    (at, program)
 }
 
 /// Where a command named by a caller other than the user's own devices is going.
@@ -327,11 +369,12 @@ pub enum AgentCommandUse {
     Session,
 }
 
-/// `command_widens_agent_reach` for a command whose agent is known: `hints` are the agent's id
-/// and icon, which say which CLI Ghostex reads the row as whatever its command says.
+/// True when a caller other than the user's own devices may not name this command for an agent:
+/// `hints` are the agent's id and icon, which say which agent Ghostex reads the row as whatever
+/// its command says.
 ///
 /// CDXC:Security 2026-11-30 WHY:
-/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. On those words: no accept-all flag; none of the flags that widen what the CLI does without asking; for Codex no `-c`/`--config`, `-p`/`--profile` or `-s`/`--sandbox`; and for a row Ghostex reads as Claude, Codex, Kiro or OpenClaude (by its id, its icon, a word of the command, or the account wrapper it starts with), the program is that CLI by bare name, or the account wrapper (`cswap` for Claude, `xswap` for Codex), so no launcher or path stands in for it, and on a row whose id or icon names its CLI no other of the four either. For a Claude, Codex, Kiro or OpenClaude row the words after the program are then held to a short list (`claude_flags_allowed`, `codex_words_allowed`, `kiro_words_allowed`, `openclaude_flags_allowed`): a model, an effort, and on a session's own command the conversation to resume. A saved row never names a conversation: every later chat of that agent would open inside it. The user's own devices are never asked.
+/// A Terminal-based chat types the command into a shell (bash or zsh, PowerShell on Windows), and Ghostex adds what it needs at the end of the line (the read-only flags of a read-only thread, the deny list for secret folders, a GBot's sandbox profile, Claude's `--settings`). A list of characters a shell treats specially was tried first and kept missing some (a backslash in front of a quote, a quote inside a flag, zsh and PowerShell forms), so the rule is the other way round: from a caller that is not one of the user's own devices, a command is plain words separated by single spaces, each made only of letters, digits and `_ . / = : + % -`. No quotes, no backslash, nothing any of those shells expands, so every shell hands the program exactly the words the checks below read. A list of flags that widen what a CLI does was tried next and could not cover programs Ghostex does not know, so that is the other way round too: the program is the CLI of an agent Ghostex knows, by bare name (`program_agent`; no path, launcher or script stands in for it), it is the CLI of the agent the row's id and icon name, and the words after it are held to that CLI's short list (`claude_flags_allowed`, `codex_words_allowed`, `kiro_words_allowed`, `openclaude_flags_allowed`, `other_cli_words_allowed`): a model, an effort, and for Claude, Codex, Kiro and OpenClaude on a session's own command the conversation to resume. A saved row never names a conversation: every later chat of that agent would open inside it. Any other command is the user's to add or change in Settings > Agents; one that is already saved and sent back unchanged is not asked about (the callers compare first). The user's own devices are never asked.
 /// SEE-ALSO: server/src/coordinators/read_only.rs and server/src/agents/launch_plan.rs (what is added to the command).
 pub fn agent_command_widens_reach(
     cmd: &str,
@@ -355,116 +398,86 @@ pub fn agent_command_widens_reach(
     if command_has_accept_all_flag(cmd) {
         return true;
     }
-    // A leading `NAME=value`.
-    if is_env_assignment(&words[0].to_ascii_lowercase()) {
+    // The program: a bare name, after an optional `command`.
+    let (at, program) = command_program(&words);
+    if words[at].contains('/') {
         return true;
     }
-    // A word's file name. Only Windows ignores a program's case and its `.exe` or `.cmd`:
-    // elsewhere `CLAUDE` and `claude.exe` are other programs.
-    let names: Vec<String> = words
-        .iter()
-        .map(|word| {
-            let name = word.rsplit('/').next().unwrap_or_default();
-            if cfg!(windows) {
-                let lower = name.to_ascii_lowercase();
-                lower
-                    .trim_end_matches(".exe")
-                    .trim_end_matches(".cmd")
-                    .to_string()
-            } else {
-                name.to_string()
-            }
-        })
-        .collect();
-    let at = usize::from(words[0] == "command" && words.len() > 1);
-    let program = names[at].as_str();
-    // Which CLI Ghostex reads the row as: its id or icon, a word of the command, or the
-    // account wrapper it starts with.
-    let hinted = |family: &str| {
-        hints
-            .iter()
-            .flatten()
-            .any(|hint| hint_names_cli(hint) == Some(family))
+    let program = program.as_str();
+    let Some(agent) = program_agent(program) else {
+        return true;
     };
-    let named = |binaries: &[&str]| names.iter().any(|name| binaries.contains(&name.as_str()));
-    let is_claude = hinted("claude") || named(&["claude"]) || program == "cswap";
-    let is_codex = hinted("codex") || named(&["codex"]) || program == "xswap";
-    // `kiro` alone only as a bare word: a folder of that name in a path is not the program.
-    let is_kiro = hinted("kiro")
-        || named(&["kiro-cli"])
-        || words.iter().any(|word| word.eq_ignore_ascii_case("kiro"));
-    let is_openclaude = hinted("openclaude") || named(&["openclaude"]);
-    if is_claude || is_codex || is_kiro || is_openclaude {
-        // A row whose id or icon names its CLI runs that CLI (or its account wrapper), not
-        // another of the four: Ghostex goes on reading the row by its id and icon, and adds that
-        // CLI's own words to whatever the command starts. Only a row with no such id or icon is
-        // read by the words of its command.
-        let by_row = [
-            hinted("claude"),
-            hinted("codex"),
-            hinted("kiro"),
-            hinted("openclaude"),
-        ];
-        let [claude, codex, kiro, openclaude] = if by_row.contains(&true) {
-            by_row
-        } else {
-            [is_claude, is_codex, is_kiro, is_openclaude]
-        };
-        let own_program = !words[at].contains('/')
-            && ((claude && matches!(program, "claude" | "cswap"))
-                || (codex && matches!(program, "codex" | "xswap"))
-                || (kiro && matches!(program, "kiro-cli" | "kiro"))
-                || (openclaude && program == "openclaude"));
-        if !own_program {
-            return true;
-        }
+    // A row whose id or icon names an agent runs that agent's CLI: Ghostex goes on reading the
+    // row by its id and icon, and adds that agent's own words to whatever the command starts.
+    let another_agents_row = hints
+        .iter()
+        .flatten()
+        .filter_map(|hint| hint_agent(hint))
+        .any(|named| named != agent);
+    if another_agents_row {
+        return true;
     }
-    // A row Ghostex reads as one of these: the program and a short list of words, nothing
-    // else. Which conversation to open is a session's own matter, never a saved row's.
+    // The program and a short list of words, nothing else. Which conversation to open is a
+    // session's own matter, never a saved row's.
     let after_program = &words[at + 1..];
     let conversation = usage == AgentCommandUse::Session;
-    match program {
-        "claude" => return !claude_flags_allowed(after_program, conversation),
-        "codex" => return !codex_words_allowed(after_program, conversation),
-        "cswap" => {
-            return !after_account_wrapper(after_program)
-                .is_some_and(|list| claude_flags_allowed(list, conversation))
-        }
-        "xswap" => {
-            return !after_account_wrapper(after_program)
-                .is_some_and(|list| codex_words_allowed(list, conversation))
-        }
-        "kiro-cli" | "kiro" => return !kiro_words_allowed(after_program, conversation),
-        "openclaude" => return !openclaude_flags_allowed(after_program, conversation),
-        _ => {}
+    let allowed = match program {
+        "claude" => claude_flags_allowed(after_program, conversation),
+        "codex" => codex_words_allowed(after_program, conversation),
+        "cswap" => after_account_wrapper(after_program)
+            .is_some_and(|list| claude_flags_allowed(list, conversation)),
+        "xswap" => after_account_wrapper(after_program)
+            .is_some_and(|list| codex_words_allowed(list, conversation)),
+        "kiro-cli" => kiro_words_allowed(after_program, conversation),
+        "openclaude" => openclaude_flags_allowed(after_program, conversation),
+        _ => other_cli_words_allowed(agent, program, after_program),
+    };
+    !allowed
+}
+
+/// The words after the program of any other agent Ghostex knows: the rest of that agent's own
+/// command when `program` starts it (`rovodev run` after `acli`), then only the flags Ghostex
+/// itself writes for a model and an effort (agents/session_command.rs), each with one value.
+fn other_cli_words_allowed(agent: &str, program: &str, words: &[&str]) -> bool {
+    let own_words: Vec<&str> = crate::sidebar_hud::default_sidebar_agent_command(agent)
+        .map(|command| command.split(' ').collect::<Vec<_>>())
+        .filter(|command| command.first() == Some(&program))
+        .map(|command| command[1..].to_vec())
+        .unwrap_or_default();
+    if words.len() < own_words.len() || words[..own_words.len()] != own_words[..] {
+        return false;
     }
-    words.iter().enumerate().any(|(index, word)| {
-        let lower = word.to_ascii_lowercase();
-        let (flag, value) = match lower.split_once('=') {
-            Some((flag, value)) => (flag, Some(value.to_string())),
-            None => (lower.as_str(), None),
+    let words = &words[own_words.len()..];
+    let mut seen: Vec<&str> = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        let (flag, glued) = match words[at].split_once('=') {
+            Some((flag, value)) => (flag, Some(value)),
+            None => (words[at], None),
         };
-        match flag {
-            // `--trust-tools` is Kiro's list of tools it runs without asking.
-            "--add-dir" | "--allowedtools" | "--allowed-tools" | "--settings" | "--mcp-config"
-            | "--trust-tools" => true,
-            "--permission-mode" => {
-                let value =
-                    value.or_else(|| words.get(index + 1).map(|next| next.to_ascii_lowercase()));
-                !matches!(value.as_deref(), Some("default" | "plan"))
-            }
-            "--config" | "--profile" | "--sandbox" if is_codex => true,
-            // Codex's short forms; other CLIs use the same letters for other things. The value
-            // may be glued on (`-cfoo=bar`), and the flag keeps its case (`-C` is `--cd`).
-            _ if is_codex
-                && (word.starts_with("-c") || word.starts_with("-p") || word.starts_with("-s"))
-                && !word.starts_with("--") =>
-            {
-                true
+        let allowed = match flag {
+            "--model" | "-m" => flag_value(glued, words, &mut at).is_some_and(is_model_name),
+            "--provider" => flag_value(glued, words, &mut at).is_some_and(|value| {
+                !value.is_empty()
+                    && !value.starts_with(['-', '.'])
+                    && value.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+                    })
+            }),
+            "--effort" | "--thinking" | "--reasoning-effort" | "--reasoning" => {
+                flag_value(glued, words, &mut at).is_some_and(|value| {
+                    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_lowercase())
+                })
             }
             _ => false,
+        };
+        if !allowed || seen.contains(&flag) {
+            return false;
         }
-    })
+        seen.push(flag);
+        at += 1;
+    }
+    true
 }
 
 /// A word no shell changes: letters, digits and `_ . / = : + % -`. A comma is left out because
@@ -477,10 +490,18 @@ fn is_plain_word(word: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_./=:+%-".contains(&byte))
 }
 
-/// A model name: letters, digits and `. _ : / -`, not starting with a dash.
+/// A model name: letters, digits and `. _ : / -`, not starting with a dash. It is a name,
+/// `provider/id` or `name:tag`, for every CLI: never an address or a path.
 fn is_model_name(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let address = ["http:", "https:", "file:", "ftp:", "ws:", "wss:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme));
     !value.is_empty()
-        && !value.starts_with('-')
+        && !value.starts_with(['-', '/', '.'])
+        && !value.contains("//")
+        && !value.contains("..")
+        && !address
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._:/-".contains(&byte))
@@ -667,26 +688,19 @@ fn openclaude_flags_allowed(words: &[&str], conversation: bool) -> bool {
     no_effort && no_quoted_model && claude_flags_allowed(words, conversation)
 }
 
-/// A leading `NAME=value` word of a lowercased command.
-fn is_env_assignment(token: &str) -> bool {
-    token.split_once('=').is_some_and(|(name, _)| {
-        !name.is_empty()
-            && !name.starts_with(|ch: char| ch.is_ascii_digit() || ch == '-')
-            && name
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-    })
-}
-
 /// What a caller that is not one of the user's own devices is told when its agent command is
 /// refused.
 pub fn refused_agent_command_message(cmd: &str) -> &'static str {
     if command_has_accept_all_flag(cmd) {
-        "Only your own devices can pass accept-all flags in an agent command."
+        "An agent can't set an agent command with accept-all flags. Ask the user to add or change this command in Settings > Agents."
     } else {
-        "Only your own devices can save an agent command that adds folders, allowed tools, settings, a permission mode, a sandbox or profile, variables, quotes or shell characters, another program, or for Claude and Codex anything but a model, an effort and a conversation to resume."
+        "An agent can set an agent command only to the CLI of an agent Ghostex knows (for example `claude`, `codex` or `opencode`), the one its row is for, with a model and an effort and nothing else. Ask the user to add or change this command in Settings > Agents."
     }
 }
+
+/// What a caller that is not one of the user's own devices is told when it would change which
+/// agent a row or a session is, or remove a row.
+pub const AGENT_ROW_USER_ONLY_MESSAGE: &str = "An agent can't change an agent's icon, turn it into another agent, or remove it from the list. Ask the user to do that in Settings > Agents.";
 
 /// The `runtimeSettings` keys that hold the command a session wakes and forks with
 /// (`agentCommand`, the account's `accountCommand` and its `accountBaseCommand`) and the marks
@@ -751,6 +765,16 @@ pub fn guard_create_session_params(
                 .and_then(|launch| launch.get("icon"))
                 .and_then(Value::as_str),
         ];
+        // A session of one agent never carries another agent's icon: for a built-in agent with
+        // no saved row the request's own icon is the one the session keeps.
+        if let [Some(by_id), Some(by_icon)] = hints.map(|hint| hint.and_then(hint_agent)) {
+            if by_id != by_icon {
+                return Err(DomainStateError {
+                    code: "forbidden",
+                    message: AGENT_ROW_USER_ONLY_MESSAGE.to_string(),
+                });
+            }
+        }
         if let Some(cmd) = cleaned.get("agentCommand").and_then(Value::as_str) {
             if agent_command_widens_reach(cmd, &hints, AgentCommandUse::Session) {
                 return Err(DomainStateError {
@@ -1000,6 +1024,30 @@ pub fn guard_update_session_params(
                 message: "Only your own devices can enable accept-all on a session.".to_string(),
             });
         }
+        // A session keeps its icon: an update replaces the stored launch settings, so the icon
+        // is compared with the stored one here and put back below when the request leaves it out.
+        let stored_icon = stored_launch
+            .and_then(|m| m.get("icon"))
+            .and_then(Value::as_str);
+        let built_in_icon = current_session
+            .and_then(|s| s.get("agentId"))
+            .and_then(Value::as_str)
+            .map(|id| id.trim().to_ascii_lowercase())
+            .and_then(|id| crate::sidebar_hud::default_sidebar_agent_identity(&id))
+            .map(|(_, icon)| icon);
+        let current_icon = stored_icon
+            .filter(|icon| !icon.trim().is_empty())
+            .or(built_in_icon);
+        let incoming_icon = incoming_launch
+            .and_then(|m| m.get("icon"))
+            .and_then(Value::as_str)
+            .filter(|icon| !icon.trim().is_empty());
+        if incoming_icon.is_some() && agent_row_icon_change_refused(current_icon, incoming_icon) {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: AGENT_ROW_USER_ONLY_MESSAGE.to_string(),
+            });
+        }
         if let Some(launch) = incoming_launch {
             let stored_plan = stored_launch.and_then(|m| m.get("agentLaunchPlan"));
             if let Some(incoming_plan) = launch.get("agentLaunchPlan").filter(|v| !v.is_null()) {
@@ -1036,12 +1084,33 @@ pub fn guard_update_session_params(
                         .and_then(|s| s.get("agentId"))
                         .and_then(Value::as_str),
                     launch.get("icon").and_then(Value::as_str),
-                    stored_launch
-                        .and_then(|m| m.get("icon"))
-                        .and_then(Value::as_str),
+                    current_icon,
                 ];
+                // The session keeps the program its command runs now. One that has no command
+                // of its own takes one only when its id or icon says which agent it is.
+                // A built-in agent's session that stores none has that agent's own command.
+                let built_in_command = current_session
+                    .and_then(|s| s.get("agentId"))
+                    .and_then(Value::as_str)
+                    .map(|id| id.trim().to_ascii_lowercase())
+                    .and_then(|id| crate::sidebar_hud::default_sidebar_agent_command(&id));
+                let another_agent = match stored_cmd
+                    .filter(|stored| !stored.trim().is_empty())
+                    .or(built_in_command)
+                {
+                    Some(stored) => agent_command_changes_agent(stored, incoming_cmd),
+                    None => !hints
+                        .iter()
+                        .flatten()
+                        .any(|hint| hint_agent(hint).is_some()),
+                };
                 if stored_cmd != Some(incoming_cmd)
-                    && agent_command_widens_reach(incoming_cmd, &hints, AgentCommandUse::Session)
+                    && (another_agent
+                        || agent_command_widens_reach(
+                            incoming_cmd,
+                            &hints,
+                            AgentCommandUse::Session,
+                        ))
                 {
                     return Err(DomainStateError {
                         code: "forbidden",
@@ -1051,12 +1120,33 @@ pub fn guard_update_session_params(
             }
         }
     }
+    // Launch settings sent as `null` would drop the stored icon and command with everything
+    // else; as an empty object they get both back below.
+    if !is_user_device
+        && cleaned
+            .get("launchSettings")
+            .is_some_and(|v| !v.is_object())
+    {
+        cleaned.insert("launchSettings".to_string(), Value::Object(Map::new()));
+    }
     // From any caller: never a command beside `agentCommand` (see `guard_create_session_params`).
     if let Some(launch) = cleaned
         .get_mut("launchSettings")
         .and_then(Value::as_object_mut)
     {
         launch.remove("command");
+        // An update replaces the stored launch settings, so what says which agent the session
+        // is stays when the request leaves it out: its icon and its command.
+        if !is_user_device {
+            for key in ["icon", "agentCommand"] {
+                if !value_has_non_empty_text(launch.get(key)) {
+                    match stored_launch.and_then(|m| m.get(key)) {
+                        Some(stored) => launch.insert(key.to_string(), stored.clone()),
+                        None => launch.remove(key),
+                    };
+                }
+            }
+        }
     }
 
     Ok(cleaned)
