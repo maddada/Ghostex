@@ -5,6 +5,12 @@
 //! folder. gx-chat-core words all of it (`wherePill`,
 //! packages/gx-chat-core/src/extras/where_pill.rs, where the user's decision lives).
 //!
+//! While gxserver offers it (`wherePill.branchMenu`), the branch half is a button of its own with a
+//! small chevron: it opens the branch list the new chat's bar opens (draft_project_picker.rs,
+//! `DraftListKind::FolderBranch`), and a pick switches the chat's folder (the user's decision is
+//! CDXC:Git 2026-11-30 in packages/gx-chat-core/src/extras/branch_picker.rs). The project half
+//! still opens the details.
+//!
 //! The pill counts in the strip's fit (`pills_strip.rs`, `plan_strip_with_where`): the panel pills
 //! drop their labels first, then the pill shortens its texts (`WhereTier::Short`), then drops the
 //! project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill.
@@ -44,6 +50,10 @@ const ICON: f32 = 14.0;
 const GAP: f32 = 5.0;
 const HAIRLINE: f32 = 1.0;
 const BORDER: f32 = 1.0;
+/// The chevron after the branch while the branch half opens the branch list.
+const CHEVRON: f32 = 11.0;
+/// The branch half's own element id, the list's anchor.
+pub(super) const BRANCH_TRIGGER: &str = "chat-pill-where-branch";
 
 /// How much of the pill shows, widest first (`plan_strip_with_where`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,6 +92,8 @@ impl WhereTier {
 struct Measured {
     project: f32,
     branch: Option<f32>,
+    /// The branch half opens the branch list, so it ends in a chevron.
+    switchable: bool,
 }
 
 /// The texts' widths at `tier` for the strip's fit: each measured width (a pixel over) under its
@@ -112,6 +124,9 @@ fn pill_width(measured: &Measured, tier: WhereTier) -> f32 {
         width += HAIRLINE + PAD + ICON + PAD;
         if branch > 0.0 {
             width += GAP + branch;
+        }
+        if measured.switchable {
+            width += GAP + CHEVRON;
         }
     }
     width
@@ -344,6 +359,7 @@ impl NativeChatView {
         let measured = Measured {
             project: width(&text(pill, "project")),
             branch: pill["branch"].as_str().map(width),
+            switchable: pill["branchMenu"].is_object(),
         };
         Some(WhereTier::ALL.map(|tier| pill_width(&measured, tier)))
     }
@@ -369,6 +385,12 @@ impl NativeChatView {
         let open = self.chat_menu_is_open(WHERE_TRIGGER);
         let bounds = self.pill_bounds.cell(WHERE_MENU);
         let measured_bounds = bounds.clone();
+        // The branch half is its own button while gxserver offers the branch list.
+        let branch_menu = Some(&pill["branchMenu"]).filter(|menu| menu.is_object());
+        let switchable = branch_menu.is_some();
+        let branch_busy = branch_menu.is_some_and(|menu| menu["busy"] == true);
+        let branch_open = self.pending_branch_picker.is_some() || self.draft_card_open();
+        let branch_bounds = self.where_branch_bounds.clone();
         let label = |content: String, cap: f32, color: Hsla| {
             div()
                 .max_w(px(cap * s))
@@ -400,7 +422,24 @@ impl NativeChatView {
         } else {
             machine_icon(&pill)
         };
+        let details = |this: &mut Self, window: &mut gpui::Window, cx: &mut Context<Self>| {
+            this.toggle_pill_menu(
+                WHERE_MENU,
+                this.pill_bounds.cell(WHERE_MENU).get(),
+                window,
+                cx,
+            );
+        };
         let left = half()
+            .id("chat-pill-where-place")
+            .h_full()
+            .when(branch.is_some(), |half| half.rounded_l_full())
+            .when(branch.is_none(), |half| half.rounded_full())
+            .hover(|style| style.bg(p.foreground.opacity(0.06)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                details(this, window, cx);
+            }))
             .child(crate::app::native_sidebar::computer_mark::with_here_dot_at(
                 icon(place_icon),
                 ICON * s,
@@ -414,11 +453,52 @@ impl NativeChatView {
                 half.child(label(project.clone(), project_w, p.foreground))
             });
         let right = branch.clone().zip(branch_w).map(|(branch, branch_w)| {
+            let name = branch.clone();
             half()
-                .child(icon(branch_icon(&pill)))
+                .id(BRANCH_TRIGGER)
+                .h_full()
+                .rounded_r_full()
+                .hover(|style| style.bg(p.foreground.opacity(0.06)))
+                .when(switchable, |half| {
+                    half.role(gpui::Role::Button)
+                        .aria_label(format!("Switch branch, now on {name}"))
+                        .aria_expanded(branch_open)
+                        .when(branch_open, |half| half.bg(p.foreground.opacity(0.08)))
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    if switchable {
+                        this.press_branch_chip(window, cx);
+                    } else {
+                        details(this, window, cx);
+                    }
+                }))
+                // A switch in flight shows on the chip it started from.
+                .child(icon(if branch_busy {
+                    icon_path("loader2")
+                } else {
+                    branch_icon(&pill)
+                }))
                 .when(branch_w > 0.0, |half| {
                     half.child(label(branch, branch_w, p.foreground))
                 })
+                .when(switchable, |half| {
+                    half.child(
+                        svg()
+                            .path(icon_path("chevron-down"))
+                            .size(px(CHEVRON * s))
+                            .flex_shrink_0()
+                            .text_color(p.card_muted),
+                    )
+                })
+                .child(
+                    canvas(
+                        move |painted, _, _| branch_bounds.set(painted),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
         });
         let card = pill.clone();
         Some(
@@ -440,7 +520,6 @@ impl NativeChatView {
                 .whitespace_nowrap()
                 .chat_cursor_pointer()
                 .when(open, |pill| pill.bg(p.foreground.opacity(0.08)))
-                .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 .child(left)
                 .when_some(right, |pill, right| {
                     pill.child(
@@ -452,8 +531,9 @@ impl NativeChatView {
                     )
                     .child(right)
                 })
-                // The hover card, A's card from the mockups; not while the details are open.
-                .when(!open, |element| {
+                // The hover card, A's card from the mockups; not while the details or the branch
+                // list are open.
+                .when(!open && !branch_open, |element| {
                     element.tooltip(move |window, cx| {
                         let card = card.clone();
                         crate::app::native_sidebar::tooltips::frosted_element_tooltip(
@@ -470,10 +550,6 @@ impl NativeChatView {
                         )
                     })
                 })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.toggle_pill_menu(WHERE_MENU, bounds.get(), window, cx);
-                }))
                 .child(
                     canvas(
                         move |painted, _, _| measured_bounds.set(painted),
@@ -484,6 +560,71 @@ impl NativeChatView {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The branch half was pressed: the list is read again from gxserver and opens when the answer
+    /// lands (`open_pending_branch_picker`), so its rows are the folder's branches now. A press
+    /// while the list is open closes it.
+    fn press_branch_chip(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.draft_card_toggled_shut(cx) || self.pending_branch_picker.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let revision = self
+            .where_pill()
+            .and_then(|pill| pill["branchMenu"]["revision"].as_u64())
+            .unwrap_or(0);
+        self.pending_branch_picker = Some((revision, window.window_handle()));
+        self.close_pill_menu(cx);
+        self.invoke(json!({"type": "wherePill", "do": "branches"}), cx);
+        cx.notify();
+    }
+
+    /// Opens the branch list once the read the press asked for was answered: the new chat's branch
+    /// card (draft_project_picker.rs), above the branch half, with the core's rows.
+    pub(super) fn open_pending_branch_picker(&mut self, cx: &mut Context<Self>) {
+        let Some((asked_at, handle)) = self.pending_branch_picker else {
+            return;
+        };
+        let menu = self
+            .where_pill()
+            .map(|pill| pill["branchMenu"].clone())
+            .filter(Value::is_object);
+        let Some(menu) = menu else {
+            self.pending_branch_picker = None;
+            return;
+        };
+        if menu["revision"].as_u64().unwrap_or(0) <= asked_at {
+            return;
+        }
+        self.pending_branch_picker = None;
+        let mut rows = menu["rows"].as_array().cloned().unwrap_or_default();
+        if self.pane_hidden || rows.is_empty() {
+            return;
+        }
+        // The search's "Create <typed> from <branch>".
+        if let Some(from) = menu["create"]["from"].as_str() {
+            rows.push(json!({
+                "createFrom": from,
+                "command": menu["create"]["command"].clone(),
+            }));
+        }
+        let chip = self.where_branch_bounds.get();
+        let chat = cx.entity();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                chat.update(cx, |chat, cx| {
+                    chat.toggle_draft_list_picker(
+                        super::draft_project_picker::DraftListKind::FolderBranch,
+                        rows,
+                        chip,
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                });
+            });
+        });
     }
 
     /// The details menu's content height (unscaled), or `None` once the pill is gone, which closes

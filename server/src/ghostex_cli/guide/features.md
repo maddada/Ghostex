@@ -2567,11 +2567,20 @@ by the project and the computer's icon and name (every computer goes by its own
 name, the one you're on too, or Cloud Box): the Cloud Box, the worktree, the
 branch with its lines changed, uncommitted files, commits ahead and behind, the
 pull request, the folder, the agent and its account, and the terminal backend
-(zmx, tmux or zellij). Click it for the same details, where clicking a value
-copies it and the Folder row has Copy path and Open folder. When the strip is
-crowded, the other pills drop their labels first, then this pill shortens its
-texts and then drops the project. A new chat shows its worktree tray instead, and the phone does not show
-this pill yet.
+(zmx, tmux or zellij). Click the project half for the same details, where
+clicking a value copies it and the Folder row has Copy path and Open folder.
+Click the branch half (it ends in a small arrow) to switch the chat's folder to
+another branch: it opens the list a new chat's bar opens, with Recent, Local and
+Remote branches, a search, and "Create <name> from <current branch>" for a name
+no branch has. The folder stays put while this chat's agent or another chat is
+working in it, and when it has uncommitted changes Ghostex asks first (Switch
+and take them, or Cancel); a card above the chat box says which, and shows
+git's own reason when git refuses. The branch on the pill follows the folder
+within a second or two, also after a `git switch` in a terminal. When the strip
+is crowded, the other pills drop their labels first, then this pill shortens its
+texts and then drops the project. A new chat shows its worktree tray instead.
+On the phone a tap on the pill opens the details; switching the branch from it
+is on the desktop and the web only.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
@@ -8154,7 +8163,8 @@ the one its last turn ended on (something else switched it), a "Branch changed"
 card above the chat box names both, with Switch back to check the old branch out
 again (refused while another session of the project is working or the folder has
 uncommitted changes) and a close button; closed, it stays away until the folder
-moves to yet another branch. With a worktree picked, sending the first message
+moves to yet another branch. It does not show for a switch you made from that
+chat's own branch pill. With a worktree picked, sending the first message
 creates it (Add Worktree's folder and setup command) and starts the chat there;
 the sidebar shows the chat under its project, with the worktree's branch on its row. The
 branch is named for you from the message: `spx-123-fix-copy-link` when it names

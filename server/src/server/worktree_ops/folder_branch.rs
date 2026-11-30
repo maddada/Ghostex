@@ -119,7 +119,7 @@ pub(crate) fn recent_branches(path: &str, branches: &Value, current: Option<&str
 
 /// Uncommitted changes to tracked files in `path` (new untracked files ride along harmlessly and
 /// are not counted).
-fn changed_files(path: &str) -> usize {
+pub(super) fn changed_files(path: &str) -> usize {
     crate::worktree_sessions::run_worktree_git(
         path,
         &["status", "--porcelain", "--untracked-files=no"],
@@ -156,15 +156,15 @@ fn working_session(state: &AppState, project_id: &str, session_id: &str) -> Opti
 }
 
 /// What `folderBranch` asks: `{name, remote?, create?, force?}`.
-struct FolderSwitch {
-    name: String,
-    remote: bool,
-    create: bool,
-    force: bool,
+pub(super) struct FolderSwitch {
+    pub(super) name: String,
+    pub(super) remote: bool,
+    pub(super) create: bool,
+    pub(super) force: bool,
 }
 
 impl FolderSwitch {
-    fn read(value: &Value) -> std::result::Result<Self, DomainStateError> {
+    pub(super) fn read(value: &Value) -> std::result::Result<Self, DomainStateError> {
         let flag = |key: &str| value.get(key).and_then(Value::as_bool) == Some(true);
         let name = normalize_project_worktree_git_ref(value.get("name"), "folderBranch.name")?;
         Ok(Self {
@@ -177,7 +177,7 @@ impl FolderSwitch {
 
     /// The local branch a pick lands on: a remote `origin/x` checks out as `x`, which git makes
     /// track it.
-    fn local_name(&self) -> String {
+    pub(super) fn local_name(&self) -> String {
         if self.remote {
             self.name
                 .split_once('/')

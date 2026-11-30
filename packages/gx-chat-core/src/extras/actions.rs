@@ -34,7 +34,9 @@ pub fn handle_with_ids(
         | ActionKind::StopBackgroundWork => {
             crate::extras::session_details::actions::handle(state, action, context, next_request_id)
         }
-        ActionKind::WherePill => crate::extras::where_pill::handle(state, action),
+        ActionKind::WherePill => {
+            crate::extras::where_pill::handle(state, action, &mut next_request_id)
+        }
         ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
