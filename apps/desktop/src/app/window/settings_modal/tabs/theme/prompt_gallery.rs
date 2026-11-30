@@ -209,7 +209,6 @@ pub(crate) fn artwork_thumbnail_bytes(id: &str) -> Option<&'static [u8]> {
 #[derive(Default)]
 pub(super) struct PromptGallery {
     pub(super) busy: Option<String>,
-    applied: Option<(String, String)>,
     /// The Artwork strip's sideways scroll (artwork.rs).
     pub(super) artworks_scroll: gpui::ScrollHandle,
     /// The axis the strip's current swipe is locked to.
@@ -292,36 +291,17 @@ pub(crate) fn applied_theme<'a>(
     best.map(|(_, found)| found)
 }
 
-/// "Orchid Dusk is applied. It set 16 colours, your messages included.", Undo while it is the
-/// look last applied here, and Change them, which opens the colours it set (CDXC:Theming 2026-11-18
-/// in packages/settings-catalog/src/theme_roles.rs, Q3981 "both").
+/// "Orchid Dusk is applied. It set 16 colours, your messages included.", Keep this theme while
+/// the look from before trying themes is kept (`keep`), and Change them, which opens the colours it
+/// set (CDXC:Theming 2026-11-18 in packages/settings-catalog/src/theme_roles.rs, Q3981 "both").
 fn applied_line(
     p: &SettingsPalette,
     themes: &[GalleryTheme],
     values: &SettingsValues,
-    gallery: &PromptGallery,
+    keep: Option<AnyElement>,
     cx: &mut Context<ThemeTab>,
 ) -> Option<AnyElement> {
     let (theme, count, mine) = applied_theme(themes, values)?;
-    let undo = gallery
-        .applied
-        .as_ref()
-        .is_some_and(|(id, _)| *id == theme.id)
-        .then(|| {
-            settings_sized_button(
-                p,
-                "theme-look-undo",
-                "Undo",
-                None,
-                None,
-                SizedButtonVariant::Secondary,
-                SizedButtonSize::Sm,
-                gallery.busy.is_some(),
-                None,
-                |page: &mut ThemeTab, _window, cx| page.undo_gallery_theme(cx),
-                cx,
-            )
-        });
     let colours = if count == 1 {
         "1 colour".to_string()
     } else {
@@ -358,7 +338,7 @@ fn applied_line(
                             .child(detail),
                     ),
             )
-            .children(undo)
+            .children(keep)
             .child(settings_sized_button(
                 p,
                 "theme-prompt-change-colours",
@@ -432,19 +412,6 @@ impl ThemeTab {
         );
     }
 
-    /// Undoes the change the gallery last applied.
-    fn undo_gallery_theme(&mut self, cx: &mut Context<Self>) {
-        let Some((id, change)) = self.prompt_gallery.applied.clone() else {
-            return;
-        };
-        self.theme_call(
-            &id,
-            json!({ "op": "undo", "change": change }),
-            "Couldn\u{2019}t undo the theme",
-            cx,
-        );
-    }
-
     /// One `/api/theme` call for theme `id`'s tile; a failure shows as a notice titled `failed`.
     pub(super) fn theme_call(
         &mut self,
@@ -456,12 +423,10 @@ impl ThemeTab {
         if self.prompt_gallery.busy.is_some() {
             return;
         }
-        let undo = params["op"] == "undo";
         self.prompt_gallery.busy = Some(id.to_string());
         cx.notify();
         let this = cx.weak_entity();
         let store = self.store.clone();
-        let id = id.to_string();
         store_gxserver_rpc(
             &self.store,
             THEME_ENDPOINT,
@@ -470,21 +435,9 @@ impl ThemeTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.prompt_gallery.busy = None;
-                    match result {
-                        Ok(_) if undo => page.prompt_gallery.applied = None,
-                        Ok(answer) => {
-                            if let Some(change) = answer["change"]["changeId"]
-                                .as_str()
-                                .filter(|id| !id.is_empty())
-                            {
-                                page.prompt_gallery.applied = Some((id, change.to_string()));
-                            }
-                        }
-                        Err(message) => {
-                            let reason = short_reason(&message);
-                            store
-                                .update(cx, |store, cx| store.toast("warning", failed, &reason, cx))
-                        }
+                    if let Err(message) = result {
+                        let reason = short_reason(&message);
+                        store.update(cx, |store, cx| store.toast("warning", failed, &reason, cx))
                     }
                     cx.notify();
                 });
@@ -518,20 +471,15 @@ impl ThemeTab {
         Some(picture)
     }
 
-    /// A community theme was applied after the built-in theme last applied here: that one's Undo
-    /// no longer belongs to the look on screen.
-    pub(super) fn prompt_gallery_forget_applied(&mut self) {
-        self.prompt_gallery.applied = None;
-    }
-
     /// The applied look's line, under the themes row.
     pub(super) fn look_applied_row(
         &mut self,
         p: &SettingsPalette,
         values: &SettingsValues,
+        keep: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        applied_line(p, &gallery_themes(), values, &self.prompt_gallery, cx)
+        applied_line(p, &gallery_themes(), values, keep, cx)
     }
 
     /// Checks `/api/agentAccounts` (cached read) for an added Codex account so the

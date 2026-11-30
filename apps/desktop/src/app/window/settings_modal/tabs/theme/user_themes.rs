@@ -35,6 +35,13 @@ use serde_json::{Map, Value, json};
 /// The setting the saved themes live in.
 const SAVED_THEMES_KEY: &str = "savedThemes";
 
+/// The look from before the user tried themes in the library: `{ savedAt, settings }`, the same
+/// settings a saved theme keeps. It has no row and stays on this computer.
+///
+/// CDXC:Theming 2026-11-30 DECISION:
+/// User, on the Community themes Ship-it page (Q5542 note): "I don't like apply button on every theme there, make clicking once apply a theme but we need to save the user's theme fully first so he can go back to it". One click on a library card applies it. Before the first one, every setting a saved theme keeps is stored here; later clicks leave it alone, so it is always the look from before trying. The Your theme card, first in the grid, puts it back; Keep this theme on the applied line, switching to one of Your themes or saving the look as one of them forgets it.
+const BEFORE_TRYING_KEY: &str = "themeBeforeTrying";
+
 /// Themes page settings a saved theme leaves out: the files that belong to the computer, and the
 /// saved themes themselves.
 const NOT_IN_A_THEME: &[&str] = &[
@@ -117,6 +124,21 @@ fn snapshot(values: &SettingsValues) -> Map<String, Value> {
         })
         .filter(|(_, value)| !value.is_null())
         .collect()
+}
+
+/// The look kept from before trying themes, while it is not the look on screen.
+pub(super) fn look_before_trying(values: &SettingsValues) -> Option<Map<String, Value>> {
+    values
+        .value(BEFORE_TRYING_KEY)
+        .get("settings")
+        .and_then(Value::as_object)
+        .filter(|settings| !settings.is_empty())
+        .filter(|settings| {
+            !settings
+                .iter()
+                .all(|(key, saved)| same_value(saved, &values.value(key)))
+        })
+        .cloned()
 }
 
 /// Whether two saved values are the same (numbers by value, so 20, 20.0 and "20" match).
@@ -444,6 +466,7 @@ impl ThemeTab {
                     saved_at: now.to_rfc3339(),
                     settings: snapshot(&values),
                 });
+                self.forget_look_before_trying(cx);
             }
         }
         self.save_saved_themes(&themes, cx);
@@ -452,6 +475,7 @@ impl ThemeTab {
 
     /// Switches to saved theme `id` in one save, keeping the look before it for Undo.
     pub(super) fn switch_to_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.forget_look_before_trying(cx);
         let values = self.store.read(cx).values();
         let Some(theme) = saved_themes(&values)
             .into_iter()
@@ -471,6 +495,59 @@ impl ThemeTab {
         }
         self.user_themes.before_switch = Some((theme.name.clone(), snapshot(&values)));
         self.save_patch(patch, cx);
+    }
+
+    /// Before a library card applies a theme: keeps the look on screen, unless the look from
+    /// before trying is kept already.
+    pub(super) fn keep_look_before_trying(&mut self, cx: &mut Context<Self>) {
+        let values = self.store.read(cx).values();
+        if look_before_trying(&values).is_some() {
+            return;
+        }
+        let kept = json!({
+            "savedAt": chrono::Utc::now().to_rfc3339(),
+            "settings": snapshot(&values),
+        });
+        self.save(BEFORE_TRYING_KEY, kept, cx);
+    }
+
+    /// The Your theme card: the look from before trying, in one save, and it is forgotten.
+    pub(super) fn back_to_look_before_trying(&mut self, cx: &mut Context<Self>) {
+        let values = self.store.read(cx).values();
+        let Some(kept) = look_before_trying(&values) else {
+            return;
+        };
+        let keys = theme_keys();
+        let mut patch: Map<String, Value> = kept
+            .into_iter()
+            .filter(|(key, _)| keys.contains(key))
+            .collect();
+        patch.insert(BEFORE_TRYING_KEY.into(), Value::Null);
+        self.save_patch(patch, cx);
+    }
+
+    /// Keep this theme: the look on screen is the user's, so the one from before trying goes.
+    pub(super) fn forget_look_before_trying(&mut self, cx: &mut Context<Self>) {
+        let values = self.store.read(cx).values();
+        if !values.value(BEFORE_TRYING_KEY).is_null() {
+            self.save(BEFORE_TRYING_KEY, Value::Null, cx);
+        }
+    }
+
+    /// The Your theme card's picture: the look from before trying as a little Ghostex window over
+    /// its backdrop, and whether it is dark.
+    pub(super) fn look_before_trying_preview(
+        &mut self,
+        kept: &Map<String, Value>,
+        values: &SettingsValues,
+    ) -> (AnyElement, bool) {
+        let mut map = values.map().clone();
+        map.extend(kept.clone());
+        let kept_values = SettingsValues::from_map(map);
+        let dark = preview_scheme_dark(&kept_values.string("sidebarTheme"), self.scheme_dark);
+        let backdrop_element = self.mini_backdrop(&kept_values, dark);
+        let colours = mini_colours(&kept_values, dark, backdrop_element.is_some());
+        (mini_window(&colours, backdrop_element), dark)
     }
 
     fn undo_switch(&mut self, cx: &mut Context<Self>) {

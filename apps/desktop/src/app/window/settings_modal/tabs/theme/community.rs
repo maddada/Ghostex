@@ -1,5 +1,5 @@
 //! Community themes: the themes people submitted to Ghostex extensions, read from gxserver's
-//! community catalog (`/api/theme` `communityList`), Apply (`communityApply`) and its Undo, and a
+//! community catalog (`/api/theme` `communityList`), applying one (`communityApply`), and a
 //! saved theme's Submit to Community themes (`communitySubmit`).
 //!
 //! gxserver owns the catalog, the downloads and their hash check, and applying (artwork included);
@@ -98,14 +98,13 @@ pub(super) enum CatalogState {
     Failed(String),
 }
 
-/// What the Community tab is doing: the catalog, whether it was fetched fresh on this page, the
-/// theme being applied, and the last one applied here with its change (for Undo).
+/// What the Community tab is doing: the catalog, whether it was fetched fresh on this page and the
+/// theme being applied.
 #[derive(Default)]
 pub(super) struct Community {
     pub(super) catalog: CatalogState,
     refreshed: bool,
     pub(super) busy: Option<String>,
-    pub(super) applied: Option<(String, String)>,
     /// The settings the catalog's `applied` flags were read against: when they change, the list
     /// is read again (from gxserver's copy, no download) so the flags stay true.
     read_against: Option<u64>,
@@ -327,16 +326,7 @@ impl ThemeTab {
                 let _ = this.update(cx, |page, cx| {
                     page.community.busy = None;
                     match result {
-                        Ok(answer) => {
-                            if let Some(change) = answer["change"]["changeId"]
-                                .as_str()
-                                .filter(|change| !change.is_empty())
-                            {
-                                page.community.applied =
-                                    Some((theme.id.clone(), change.to_string()));
-                                // The built-in themes' Undo belongs to the change before this one.
-                                page.prompt_gallery_forget_applied();
-                            }
+                        Ok(_) => {
                             // gxserver's Applied changed even if the new settings haven't reached
                             // this page yet.
                             page.community.read_against = None;
@@ -344,49 +334,6 @@ impl ThemeTab {
                         }
                         Err(message) => store.update(cx, |store, cx| {
                             store.toast("warning", "Theme not applied", &short_line(&message), cx)
-                        }),
-                    }
-                    cx.notify();
-                });
-            },
-            cx,
-        );
-    }
-
-    /// Undoes the community theme last applied here (the same theme history as the built-in
-    /// themes).
-    pub(super) fn undo_community_theme(&mut self, cx: &mut Context<Self>) {
-        let Some((id, change)) = self.community.applied.clone() else {
-            return;
-        };
-        if self.community.busy.is_some() {
-            return;
-        }
-        self.community.busy = Some(id);
-        cx.notify();
-        let this = cx.weak_entity();
-        let store = self.store.clone();
-        store_gxserver_rpc(
-            &self.store,
-            THEME_ENDPOINT,
-            json!({ "op": "undo", "change": change }),
-            APPLY_TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    page.community.busy = None;
-                    match result {
-                        Ok(_) => {
-                            page.community.applied = None;
-                            page.community.read_against = None;
-                            page.load_community(false, cx);
-                        }
-                        Err(message) => store.update(cx, |store, cx| {
-                            store.toast(
-                                "warning",
-                                "Couldn\u{2019}t undo the theme",
-                                &short_line(&message),
-                                cx,
-                            )
                         }),
                     }
                     cx.notify();

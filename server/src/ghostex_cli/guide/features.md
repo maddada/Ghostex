@@ -9305,8 +9305,12 @@ with when they were made, by which agent or by you, and what changed; Undo is re
 setting it would put back was changed again.
 Settings > Themes shows this in the Themes group, under Appearance, in two tabs: **Built-in
 themes** (Ghostex's own) and **Community themes** (themes people made and shared). Both are a grid
-of cards with search and an All / Dark / Light filter; a card shows the theme's picture and name
-with **Apply**, or **Applied** on the one that is on. The Built-in themes start with
+of cards with search and an All / Dark / Light filter, two and a half rows tall (scroll for the
+rest); a card shows the theme's picture and name, and **Applied** on the one that is on. One click
+on a card applies it. Before the first one, Ghostex keeps the look you have, all of it, and a
+**Your theme** card, first in the grid, puts it back; trying more themes never replaces it. **Keep
+this theme** on the line under the cards (or switching to or saving one of Your themes) forgets it
+once you have settled. The Built-in themes start with
 **Default**, Ghostex's own look (it puts the shipped colours, glass and Animated background back),
 then the seven **Art** themes, Ghostex's main themes: Moonwater (a quiet mountain night in ink and
 silver), Polar (Polar Night, a frozen sea of pack ice under a faint aurora, in cold graphite with
@@ -9327,9 +9331,8 @@ author ("by Cagatay Ünlü"): Catppuccin Mocha, Latte, Macchiato and Frappé, To
 Storm, Moon and Day), Solarized Dark and Light, and Nord to start with, each with its picture, its
 artwork and a matching terminal palette (a card also says where its colours come from, such as
 the Catppuccin project). The list loads from GitHub when you open the tab, so a newly accepted
-theme shows up without a Ghostex update; offline you see the list as it last loaded. **Apply**
-downloads the theme, checks it and applies it as one theme change, with **Undo** on the line
-under the cards. A community theme can only set colours and a few look choices of the Themes
+theme shows up without a Ghostex update; offline you see the list as it last loaded. Clicking one
+downloads the theme, checks it and applies it as one theme change. A community theme can only set colours and a few look choices of the Themes
 page (never a font, a size, a file on your computer or anything outside Themes), and a dark
 theme leaves light mode alone. Its artwork is kept as this computer's **Your image** picture, so
 Artwork below shows Your image picked, and like any Your image picture it stays on this computer
@@ -9342,8 +9345,8 @@ see it, and once the theme is accepted it appears under Community themes for eve
 terminal: `ghostex theme community` lists them, `ghostex theme community apply <theme>` applies
 one, and `ghostex theme submit "<saved theme>" --name <name> --author <you>` prints the link.
 The phone's Settings > Themes has the same two tabs (Community themes once a computer is
-connected); Apply there changes the phone's own look, and a community theme's artwork doesn't show
-on the phone.
+connected), tap a card to apply it to the phone's own look, with Your theme and Keep this theme
+as on the computer; a community theme's artwork doesn't show on the phone.
 A theme starts with its own backdrop: its still artwork for Default, every Art theme and every Agent-made look
 (you can still switch any of them to Animated in Artwork below). **Your themes**, under the cards, keeps
 looks you save: **Save current theme** names the look on screen (its colours, artwork and
@@ -9368,8 +9371,8 @@ bottom of the window and fading out toward the top, with a chat's text on a soft
 theme's colour; `windowArtStyle`), **Black and white** (off by default; on draws ASCII or Dither in
 the theme's own text colour and a Picture in greys; `windowArtMonochrome`), **Dimming** and **Blur** sit right under the strip; the Window transparency card below then says
 transparency is paused, with **Use transparency** to take the artwork off. Clicking a tile sets the whole look as one theme change, the same as
-`ghostex theme apply <theme> [--background art|live|transparent|solid]` (`ghostex theme list` lists them in the row's order, with their backgrounds; `ghostex theme background list` and `ghostex theme background set <image|art|live|transparent|solid>` pick a background); the line under the row then names it, with **Undo** (`ghostex theme undo`
-works too) and Change them. Hovering a look shows **Make it your own**, which opens a Help chat
+`ghostex theme apply <theme> [--background art|live|transparent|solid]` (`ghostex theme list` lists them in the row's order, with their backgrounds; `ghostex theme background list` and `ghostex theme background set <image|art|live|transparent|solid>` pick a background); the line under the cards then names it, with Change them (`ghostex theme undo`
+undoes it from a terminal). Hovering a look shows **Make it your own**, which opens a Help chat
 with the prompt that describes it as the draft, to change and send. **Design a theme with Ask
 Ghostex AI**, under Artwork, opens Ghostex AI's chat and starts a guided custom-theme flow (available
 when a Codex account is added in Settings > Accounts): it asks what mood, colours and artwork you
