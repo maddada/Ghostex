@@ -236,7 +236,7 @@ fn antigravity_tool_call_blocks(record: &Map<String, Value>) -> Vec<SessionChatB
             let tool_call = tool_call.as_object()?;
             let name = extract_string(tool_call.get("name")).unwrap_or_else(|| "tool".to_string());
             let args = tool_call.get("args").cloned().unwrap_or(Value::Null);
-            let call_id = matches!(name.as_str(), "invoke_subagent" | "swarm")
+            let call_id = crate::session_chat_antigravity_fleet::starts_helper(&name, &args)
                 .then(|| helpers_card.take())
                 .flatten();
             let (name, input) = antigravity_canonical_tool_call(&name, &args);
