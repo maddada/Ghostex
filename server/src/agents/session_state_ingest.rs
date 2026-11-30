@@ -683,8 +683,12 @@ pub(crate) fn ingest_terminal_title_event_with_home(
     carry_session_chat_prompt(&session, &mut activity_update.activity);
     // A coordinator's turn that ends while its threads still work is stored as seen
     // (CDXC:Notifications 2026-11-14 in coordinators/quiet_turn_end.rs).
-    let quiet_turn_end =
-        crate::coordinators::quiet_turn_end(repository, &session, &mut activity_update);
+    // The end of the turn Ghostex's own idle compaction started changes nothing the user sees
+    // (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
+    let compaction_turn_end =
+        super::idle_compaction::quiet_compaction_turn_end(&session, &mut activity_update);
+    let quiet_turn_end = !compaction_turn_end
+        && crate::coordinators::quiet_turn_end(repository, &session, &mut activity_update);
     let should_update_activity = should_persist_activity_update(&session, &activity_update);
     if should_update_activity {
         let mut runtime_settings = object_field(&session, "runtimeSettings");
@@ -692,6 +696,9 @@ pub(crate) fn ingest_terminal_title_event_with_home(
             "agentActivity".to_string(),
             activity_update.activity.clone(),
         );
+        if compaction_turn_end {
+            super::idle_compaction::forget_compaction_turn(&mut runtime_settings);
+        }
         promote_draft_on_first_activity(
             &session,
             &mut runtime_settings,

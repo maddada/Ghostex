@@ -76,7 +76,7 @@ impl AgentsTab {
                 MIN_TOKENS,
                 RowSpec::new("Compact chats above")
                     .description(
-                        "The size at and above which Claude Code compacts an idle chat, and Ghostex offers to compact before sending or compacts before carrying a session on after a restart or a usage-limit reset. Claude Code's default is 200K.",
+                        "The size at and above which an idle chat is compacted (by Claude Code itself, and by Ghostex for Antigravity, OpenCode and Grok Build), and Ghostex offers to compact before sending or compacts before carrying a session on after a restart or a usage-limit reset. One size for every agent. Claude Code's default is 200K.",
                     )
                     .keyed(&values, MIN_TOKENS),
                 Some(reset_key::<Self>(MIN_TOKENS)),

@@ -97,8 +97,16 @@ pub(crate) fn update_agent_activity_endpoint(
     }
     // A coordinator's turn that ends while its threads still work is stored as seen
     // (CDXC:Notifications 2026-11-14 in coordinators/quiet_turn_end.rs).
-    let quiet_turn_end = crate::coordinators::quiet_turn_end(repository, &current, &mut update);
+    // The end of the turn Ghostex's own idle compaction started changes nothing the user sees
+    // (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
+    let compaction_turn_end =
+        super::idle_compaction::quiet_compaction_turn_end(&current, &mut update);
+    let quiet_turn_end = !compaction_turn_end
+        && crate::coordinators::quiet_turn_end(repository, &current, &mut update);
     let mut runtime_settings = object_field(&current, "runtimeSettings");
+    if compaction_turn_end {
+        super::idle_compaction::forget_compaction_turn(&mut runtime_settings);
+    }
     runtime_settings.insert("agentActivity".to_string(), update.activity.clone());
     promote_draft_on_first_activity(
         &current,
@@ -363,7 +371,12 @@ pub(crate) fn ingest_agent_hook_event(
         if !is_stale_activity_event(&session, now_ms) {
             // A coordinator's turn that ends while its threads still work is stored as seen
             // (CDXC:Notifications 2026-11-14 in coordinators/quiet_turn_end.rs).
-            quiet_turn_end = crate::coordinators::quiet_turn_end(repository, &session, &mut update);
+            // The end of the turn Ghostex's own idle compaction started changes nothing the
+            // user sees (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
+            let compaction_turn_end =
+                super::idle_compaction::quiet_compaction_turn_end(&session, &mut update);
+            quiet_turn_end = !compaction_turn_end
+                && crate::coordinators::quiet_turn_end(repository, &session, &mut update);
             let next_activity_name = update
                 .activity
                 .get("activity")
@@ -375,6 +388,9 @@ pub(crate) fn ingest_agent_hook_event(
             if activity_changed {
                 let mut runtime_settings = object_field(&session, "runtimeSettings");
                 runtime_settings.insert("agentActivity".to_string(), update.activity.clone());
+                if compaction_turn_end {
+                    super::idle_compaction::forget_compaction_turn(&mut runtime_settings);
+                }
                 promote_draft_on_first_activity(
                     &session,
                     &mut runtime_settings,

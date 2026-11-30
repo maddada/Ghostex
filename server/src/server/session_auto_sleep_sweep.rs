@@ -134,10 +134,7 @@ fn select_targets(state: &AppState, settings: AutoSleepSettings) -> Vec<(String,
                         &session,
                         now_ms,
                     ) || crate::agents::idle_compaction::session_waiting_for_idle_compaction(
-                        &state.paths,
-                        &repository,
-                        &session,
-                        now_ms,
+                        &session, now_ms,
                     )
                 })
     })

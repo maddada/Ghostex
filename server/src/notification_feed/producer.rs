@@ -58,7 +58,13 @@ pub(crate) fn observe_agent_activity_result(
         }
     }
     let entered_attention = result.get("enteredAttention").and_then(Value::as_bool) == Some(true);
-    let left_attention = previous == "attention" && next != "attention";
+    // An unread chat Ghostex is compacting on its own keeps its row unread
+    // (CDXC:Notifications 2026-11-30 in server/src/agents/idle_compaction.rs).
+    let left_attention = previous == "attention"
+        && next != "attention"
+        && !result.get("session").is_some_and(|session| {
+            crate::agents::idle_compaction::compaction_turn_keeps_unread(session, previous, next)
+        });
     let explicitly_acknowledged = endpoint_path == "/api/updateAgentActivity"
         && matches!(
             params.get("event").and_then(Value::as_str),

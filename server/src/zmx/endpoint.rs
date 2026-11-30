@@ -730,8 +730,6 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 // The same wait for a chat Ghostex itself compacts while idle (Antigravity,
                 // OpenCode, Grok): CDXC:SessionSleep 2026-11-30 in agents/idle_compaction.rs.
                 if crate::agents::idle_compaction::session_waiting_for_idle_compaction(
-                    &paths,
-                    repository,
                     &session,
                     chrono::Utc::now().timestamp_millis(),
                 ) {
