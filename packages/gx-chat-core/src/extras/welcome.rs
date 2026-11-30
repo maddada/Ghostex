@@ -48,7 +48,28 @@ pub fn welcome_agent_name(agent_label: Option<&str>) -> Option<String> {
     if let Some((_, name)) = default_agent_by_id(Some(normalized)) {
         return Some(name.to_string());
     }
+    // An Any ACP agent's label is `acp-<id>`: its name is the id, without the family prefix.
+    let normalized = normalized
+        .strip_prefix("acp-")
+        .filter(|_| ghostex_gx_protocol::session_chat_agents::is_local_acp_agent_label(normalized))
+        .unwrap_or(normalized);
     Some(title_case_words(&replace_separators(normalized)))
+}
+
+/// The name a chat shows for its agent: an Any ACP agent goes by the name its Native host
+/// publishes with its models (the one saved in Settings or by `ghostex acp-agents add`), every
+/// other agent by `welcome_agent_name`.
+pub fn chat_agent_name(
+    state: &crate::state::ChatState,
+    agent_label: Option<&str>,
+) -> Option<String> {
+    agent_label
+        .map(js_trim)
+        .filter(|label| ghostex_gx_protocol::session_chat_agents::is_local_acp_agent_label(label))
+        .and_then(|label| state.menus.model_catalog.agents.get(label))
+        .map(|agent| js_trim(&agent.name).to_string())
+        .filter(|name| !name.is_empty())
+        .or_else(|| welcome_agent_name(agent_label))
 }
 
 /// `sessionChatWelcomeAgentIcon`: a draft's own agent row wins, then the default table, then the

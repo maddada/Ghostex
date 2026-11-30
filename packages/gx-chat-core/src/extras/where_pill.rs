@@ -362,11 +362,13 @@ pub fn document(state: &ChatState) -> Value {
                 if let Some(number) = number(pull_request, "/number") {
                     let provider = text(pull_request, "/provider")
                         .as_deref()
-                        .and_then(ghostex_gx_protocol::git_provider::GitHostProvider::from_wire_name)
+                        .and_then(
+                            ghostex_gx_protocol::git_provider::GitHostProvider::from_wire_name,
+                        )
                         .or_else(|| {
-                            text(pull_request, "/url")
-                                .as_deref()
-                                .and_then(ghostex_gx_protocol::git_provider::detect_provider_from_pr_url)
+                            text(pull_request, "/url").as_deref().and_then(
+                                ghostex_gx_protocol::git_provider::detect_provider_from_pr_url,
+                            )
                         })
                         .unwrap_or_default();
                     let terms = provider.terms();
@@ -425,7 +427,8 @@ pub fn document(state: &ChatState) -> Value {
         }
         rows.push(line);
     }
-    let agent = crate::extras::welcome::welcome_agent_name(
+    let agent = crate::extras::welcome::chat_agent_name(
+        state,
         text(data, "/agent")
             .or_else(|| state.session.agent.clone())
             .as_deref(),
