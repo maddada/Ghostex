@@ -296,9 +296,8 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
         "rm ",
         "sleep",
     ];
-    let command = text.trim_start();
     if (tool.is_empty() || tool == "bash" || tool == "shell" || tool == "exec")
-        && safe_commands.iter().any(|safe| command.starts_with(safe))
+        && every_part_safe(&text, &safe_commands)
     {
         return Class::Safe;
     }
@@ -313,6 +312,45 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
         return Class::Safe;
     }
     Class::Plain
+}
+
+/// A shell command is a safe step only when each command in it is: every part a `&&`, `||`, `;`,
+/// `|`, `&` or a new line joins starts with a safe word, and nothing in it runs another command or
+/// reads or writes a file by redirection (`$(…)`, backticks, `<(…)`, `>`, `<`, `find -exec`),
+/// apart from sending output to the other stream or to nowhere (`2>&1`, `>/dev/null`).
+///
+/// CDXC:Autopilot 2026-11-30 WHY:
+/// The allow list tested only how a command starts, so `ls && curl … | sh` passed as a listing on Safe steps.
+fn every_part_safe(command: &str, safe_commands: &[&str]) -> bool {
+    let mut command = command.to_string();
+    for harmless in [
+        "2>&1",
+        "1>&2",
+        "&>/dev/null",
+        "2>/dev/null",
+        "2> /dev/null",
+        ">/dev/null",
+        "> /dev/null",
+        ">&2",
+    ] {
+        command = command.replace(harmless, " ");
+    }
+    if contains_any(
+        &command,
+        &[
+            "`", "$(", "<(", ">", "<", "\r", " -exec", " -ok", " -delete",
+        ],
+    ) {
+        return false;
+    }
+    command
+        .replace("&&", "\n")
+        .replace("||", "\n")
+        .split(['\n', ';', '|', '&'])
+        .all(|part| {
+            let part = part.trim();
+            !part.is_empty() && safe_commands.iter().any(|safe| part.starts_with(safe))
+        })
 }
 
 /// An `rm` (or similar) that names an absolute path outside the project, the home folder, or a
@@ -623,7 +661,9 @@ pub(super) fn decide_prompt(
     project_path: Option<&str>,
     now: i64,
 ) -> Option<PromptDecision> {
-    let stored = crate::agents::session_chat_prompt_setting(session);
+    // A Native chat's approval is judged from the request its host waits on, not the row's copy
+    // (acp/waiting_request.rs).
+    let stored = crate::acp::waiting_request::decision_prompt_setting(&key.0, &key.1, session);
     let read_only_thread = crate::coordinators::is_read_only_thread(
         session.get("runtimeSettings").and_then(Value::as_object),
     );
