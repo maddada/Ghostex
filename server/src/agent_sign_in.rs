@@ -262,6 +262,20 @@ fn status_read_lock(agent_id: &str) -> Arc<Mutex<()>> {
         .clone()
 }
 
+/// Sign-in starts, by agent id, run one at a time: two starts at once (a chat card and Settings,
+/// or two chat cards) see each other's sign-in and reuse or replace it, so one login runs.
+static START_LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+    LazyLock::new(Default::default);
+
+fn start_lock(agent_id: &str) -> Arc<Mutex<()>> {
+    START_LOCKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(agent_id.to_string())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
 /// The last status read of an agent whose status command asks its server, by agent id.
 #[derive(Clone, Default)]
 struct Reading {
@@ -350,15 +364,17 @@ pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
 
 /// What [`start_antigravity_sign_in`] needs, checked before Switch Google account signs agy out so
 /// a sign-in that can't start never leaves agy signed out: an agy new enough, found where the
-/// sign-in looks for it. A running sign-in that takes a code (a chat card's or setup's) is stopped
-/// here, before the sign-out, since the plain agy sign-in replaces it.
+/// sign-in looks for it. A running sign-in of either kind (a chat card's or setup's that takes a
+/// code, or an earlier Sign in from Settings) is stopped here, before the sign-out: Settings' Sign
+/// in starts a new plain agy each time, so the browser opens again after its tab was closed.
 pub(crate) fn antigravity_browser_sign_in_ready(home: &Path) -> Result<(), String> {
     antigravity_ready_to_sign_in(home)?;
     let commands = commands("antigravity").ok_or("Ghostex can't sign in to Antigravity here.")?;
     crate::accounts::helpers::probe_executable(home, commands.executable)
         .ok_or_else(|| format!("{} isn't installed yet.", commands.executable))?;
-    let (_, _, takes_code) = login_command("antigravity", &commands, Login::Browser);
-    reuse_or_stop_running("antigravity", takes_code);
+    let lock = start_lock("antigravity");
+    let _starting = lock.lock().unwrap_or_else(|e| e.into_inner());
+    stop("antigravity");
     Ok(())
 }
 
@@ -1006,6 +1022,9 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
     let executable = crate::accounts::helpers::probe_executable(home, commands.executable)
         .ok_or_else(|| bad(format!("{} isn't installed yet.", commands.executable)))?;
     let (plain_agy, arguments, takes_code) = login_command(agent_id, &commands, login);
+    // Held until this sign-in is the agent's, so a start at the same moment reuses it.
+    let lock = start_lock(agent_id);
+    let starting = lock.lock().unwrap_or_else(|e| e.into_inner());
     if reuse_or_stop_running(agent_id, takes_code) {
         return Ok(());
     }
@@ -1061,7 +1080,7 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
         .map_err(|error| bad(error.to_string()))?;
     drop(pair.slave);
     let sign_in_id = NEXT_SIGN_IN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    SIGN_INS.lock().unwrap_or_else(|e| e.into_inner()).insert(
+    let replaced = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner()).insert(
         agent_id.to_string(),
         SignIn {
             id: sign_in_id,
@@ -1078,6 +1097,12 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
             failure: None,
         },
     );
+    drop(starting);
+    // A login this one took the place of stops with it.
+    if let Some(mut killer) = replaced.and_then(|mut sign_in| sign_in.killer.take()) {
+        let _ = killer.kill();
+    }
+    let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let id = agent_id.to_string();
     let reader_id = id.clone();
     let mut confirm_menu = plain_agy.then_some(AGY_LOGIN_MENU);
@@ -1099,12 +1124,6 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
                 let _ = input.write_all(&replies);
             }
             let screen = terminal.text();
-            // Plain agy's login menu: Enter on its first choice, Google OAuth.
-            if confirm_menu.is_some_and(|menu| screen.contains(menu)) {
-                confirm_menu = None;
-                let mut input = input.lock().unwrap_or_else(|e| e.into_inner());
-                let _ = input.write_all(b"\r");
-            }
             let url = sign_in_url(&reader_id, &screen);
             let screen_before = std::mem::replace(&mut last_screen, screen.clone());
             let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1114,6 +1133,13 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
             else {
                 continue;
             };
+            // Plain agy's login menu: Enter on its first choice, Google OAuth, only while this is
+            // the agent's sign-in (a cancelled or replaced one opens no browser).
+            if confirm_menu.is_some_and(|menu| screen.contains(menu)) {
+                confirm_menu = None;
+                let mut input = input.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = input.write_all(b"\r");
+            }
             if let Some(url) = url {
                 // A long link (Google's) can reach the screen over several reads: a longer
                 // one with the same start is the same link, more of it.
@@ -1148,6 +1174,7 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
     let watched_id = id.clone();
     let mut watched_killer = child.clone_killer();
     let watch_home = home.to_path_buf();
+    let watched_exited = exited.clone();
     std::thread::spawn(move || {
         let started = Instant::now();
         let mut waits = WATCH_BACKOFF
@@ -1157,7 +1184,11 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
         let mut next_check = started + waits.next().unwrap_or(ACCOUNT_CHECK_FRESH_FOR);
         loop {
             std::thread::sleep(Duration::from_secs(1));
+            // Cancelled, replaced or finished: a login still running then is stopped with it.
             if !sign_in_current(&watched_id, sign_in_id) {
+                if !watched_exited.load(std::sync::atomic::Ordering::Acquire) {
+                    let _ = watched_killer.kill();
+                }
                 return;
             }
             if started.elapsed() > SIGN_IN_LIMIT {
@@ -1198,6 +1229,7 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
     });
     std::thread::spawn(move || {
         let succeeded = child.wait().is_ok_and(|exit| exit.success());
+        exited.store(true, std::sync::atomic::Ordering::Release);
         drop(pair.master);
         let mine = match SIGN_INS
             .lock()
