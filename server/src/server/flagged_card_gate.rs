@@ -10,7 +10,7 @@ use crate::security::Principal;
 
 use super::AppState;
 
-const HOST_SILENT_ONLY_YOU: &str = "Only the user can approve this card now: the chat didn't say what it is waiting on, so the request can't be checked. You may decline it or interrupt the session. Tell the user it is there; never approve it for them.";
+const HOST_SILENT_ONLY_YOU: &str = "Only the user can approve this card now: the chat didn't say what it is waiting on, so the request can't be checked. You may interrupt the session. Tell the user it is there; never approve it for them.";
 
 const FLAGGED_CARD_ONLY_YOU: &str = "Only the user can approve this card: Claude's safety check flagged the command as a dangerous removal, so it waits for the user (or for Autopilot's supervisor, when the user turned that on). You may decline it or interrupt the session. Tell the user it is there; never approve it for them.";
 
