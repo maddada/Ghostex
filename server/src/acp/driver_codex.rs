@@ -427,11 +427,13 @@ fn codex_lacks_method(err: &CodexRpcError, method: &str) -> bool {
 }
 
 /// Whether what Codex printed before it exited is its refusal of `--stdio`, the argument every
-/// release before 0.140.0 lacks ("error: unexpected argument '--stdio' found").
+/// release before 0.140.0 lacks: a line that starts with the argument parser's own
+/// "error: unexpected argument '--stdio'". Codex quotes config lines on stderr after a timestamp
+/// or a `1 | ` margin, so a config file holding the text does not match.
 fn codex_refused_stdio(stderr_head: &str) -> bool {
     stderr_head
         .lines()
-        .any(|line| line.contains("unexpected argument '--stdio'"))
+        .any(|line| line.starts_with("error: unexpected argument '--stdio'"))
 }
 
 /// The failed-start message of a Codex too old for this chat; the card for it offers Update Codex
@@ -1618,7 +1620,7 @@ fn spawn_and_init_codex(
 
     let live_profile_name = sent_profile_name.into_inner();
     // CDXC:AgentSandbox 2026-11-30 WHY:
-    // Review of PR #904: the reply's sandbox shape alone does not say which profile the thread runs on (a `readOnly` reply fits every profile, and the denied folders are not in it). So the reply's `activePermissionProfile.id` must be the name of the answered request, the profile the request defined. Every release from 0.140.0 reports it on `thread/start`, `thread/resume` and `thread/fork` (measured on 0.140.0, 0.160.0 and 0.172.0; a resume in a fresh app-server reports the new request's name). A reply without it is an older Codex and gets the update card; a different name is refused like any wider thread.
+    // Review of PR #904: the reply's sandbox shape alone does not say which profile the thread runs on (a `readOnly` reply fits every profile, and the denied folders are not in it). So the reply's `activePermissionProfile.id` must be the name of the answered request, the profile the request defined. Every release from 0.140.0 reports it on `thread/start`, `thread/resume` and `thread/fork` (measured on 0.140.0 to 0.172.0; a resume in a fresh app-server reports the new request's name), and only those take `--stdio`, so a reply without it is not an old Codex: it is a Codex that opened the thread on its own sandbox instead, which an administrator's limit does (`allowed_sandbox_modes = ["read-only"]` makes 0.140.0 to 0.172.0 open a writable profile's thread plain read-only and name no profile). Both a missing and a different name are refused; a missing one says the computer's Codex settings do not allow the level, without Update Codex, which cannot help.
     if let Some(name) = live_profile_name.as_deref() {
         let refusal = match thread_res
             .pointer("/activePermissionProfile/id")
@@ -1635,11 +1637,15 @@ fn spawn_and_init_codex(
             }
             None => {
                 eprintln!(
-                    "[Codex Native] The thread was refused: Codex did not say which sandbox profile it runs on."
+                    "[Codex Native] The thread was refused: Codex did not open it on the profile {name}; it named no profile (a managed limit such as allowed_sandbox_modes does this). Codex reported: {}",
+                    thread_res
+                        .get("sandbox")
+                        .map(Value::to_string)
+                        .unwrap_or_else(|| "no sandbox".to_string())
                 );
-                Some(codex_too_old_message(
-                    "for Ghostex to check this chat's sandbox settings",
-                ))
+                Some(
+                    "Codex's settings on this computer don't allow this level for the chat, so it was not started. Pick a lower level, then try again.".to_string(),
+                )
             }
         };
         if let Some(refusal) = refusal {

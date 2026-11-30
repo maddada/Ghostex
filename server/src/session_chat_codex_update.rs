@@ -71,7 +71,7 @@ pub(crate) fn plan(
                 command: command.to_string(),
             },
             (_, reason) => UpdatePlan::Explain(format!(
-                "This session runs Codex from {executable}, installed with {label}, and Ghostex can't update it here{}. Update it with {label}, then start Codex again.",
+                "This chat runs Codex from {executable}, installed with {label}, and Ghostex can't update it here{}. Update it with {label}, then start Codex again.",
                 reason.map(|reason| format!(": {reason}")).unwrap_or_default()
             )),
         };
@@ -80,7 +80,7 @@ pub(crate) fn plan(
         return UpdatePlan::CodexOwn;
     }
     UpdatePlan::Explain(format!(
-        "This session runs Codex from {executable}. Ghostex can't tell which tool installed that copy, and Codex's own update ({}) would change a different copy, so nothing was updated. Update {executable} with the tool that installed it, then start Codex again.",
+        "This chat runs Codex from {executable}. Ghostex can't tell which tool installed that copy, and Codex's own update ({}) would change a different copy, so nothing was updated. Update {executable} with the tool that installed it, then start Codex again.",
         prompt.command
     ))
 }
