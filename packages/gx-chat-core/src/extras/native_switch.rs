@@ -45,6 +45,7 @@ pub fn canonical_native_agent(raw: &str) -> Option<(&'static str, &'static str)>
         "cursor" | "cursor-cli" | "cursor-agent" => Some(("cursor", "Cursor CLI")),
         "omp" | "omp-cli" | "oh-my-pi" => Some(("omp", "OMP")),
         "pi" | "pi-cli" => Some(("pi", "Pi")),
+        "muse" | "muse-code" => Some(("muse", "Muse Code")),
         _ => None,
     }
 }

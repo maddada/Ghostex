@@ -234,6 +234,7 @@ pub(super) fn agent_display_name(agent: SessionChatTranscriptAgent) -> &'static 
         SessionChatTranscriptAgent::Empryo => "Empryo",
         SessionChatTranscriptAgent::Grok => "Grok",
         SessionChatTranscriptAgent::Hermes => "Hermes Agent",
+        SessionChatTranscriptAgent::Muse => "Muse Code",
         SessionChatTranscriptAgent::OpenCode => "OpenCode",
         SessionChatTranscriptAgent::Pi => "Pi",
         SessionChatTranscriptAgent::Zcode => "ZCode",
