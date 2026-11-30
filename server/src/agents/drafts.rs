@@ -550,6 +550,12 @@ pub(crate) fn switch_draft_agent(
         "launchAgentId",
         "agentName",
         crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY,
+        // The old agent's Native mode: kept, an Antigravity draft switched to Copilot was still
+        // read as Antigravity for model picks. The new agent's launch writes its own.
+        crate::acp::SESSION_NON_CLI_ACTIVE_KEY,
+        crate::acp::SESSION_ACP_ACTIVE_KEY,
+        crate::acp::SESSION_ACP_FAMILY_KEY,
+        crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY,
         // A draft that leaves a CLIProxyAPI hub no longer waits on that hub at a limit.
         crate::accounts::hub::launch::RUNTIME_KEY,
     ] {

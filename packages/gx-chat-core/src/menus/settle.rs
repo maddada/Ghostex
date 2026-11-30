@@ -45,6 +45,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
                 state,
                 context,
                 *request_id,
+                outcome.as_ref(),
             ));
             // The option dispatch walks its steps on the same answers; it claims only the id it
             // issued, so family d's keystroke marker still sees the very same call.

@@ -101,6 +101,7 @@ pub(crate) fn client_info() -> Value {
 pub(crate) mod codex_update_to_start;
 pub(crate) mod startup_error;
 mod turn_quiet;
+pub(crate) mod waiting_request;
 
 pub use approval::{AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY};
 pub(crate) use child_lifetime::ensure_dead_host_child_stopped;

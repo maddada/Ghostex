@@ -176,10 +176,16 @@ fn model_menu_catalogs(
 }
 
 /// Agents outside the model catalog keep their own model and options pills; the picker needs a
-/// provider's lineup.
+/// provider's lineup. A new chat always gets the picker, since its agent tabs are where its agent
+/// is picked (CDXC:Drafts 2026-11-30 in `picker::agent_tabs`).
 fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<ModelMenuContext> {
-    let provider = ModelPickerProvider::from_wire(options.model_provider?)?;
-    let catalog = options.catalog.as_ref()?;
+    let agent_tabs = crate::menus::picker::agent_tabs::agent_tabs(state);
+    let provider = options
+        .model_provider
+        .and_then(ModelPickerProvider::from_wire);
+    let (Some(provider), Some(catalog)) = (provider, options.catalog.as_ref()) else {
+        return (!agent_tabs.is_empty()).then(|| draft_context_without_models(state, agent_tabs));
+    };
     let caps = options.caps();
     let descriptors = visible_options(&options.option_descriptors, caps);
     let model_id = catalog.model.id.clone();
@@ -232,7 +238,41 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
         orchestrator: crate::menus::options::limits_orchestrator_efforts(state),
         coordinator: crate::menus::options::is_orchestrator(state),
         raw: Value::Object(raw),
+        agent_tabs,
+        draft_agent_id: state.session.session_agent_id.clone(),
+        provider_order: crate::menus::picker::agent_tabs::provider_order(state),
     })
+}
+
+/// A new chat whose agent's models chat cannot list (Copilot, an Any ACP agent): no model to
+/// pick in place, only the agent tabs.
+fn draft_context_without_models(
+    state: &ChatState,
+    agent_tabs: Vec<crate::menus::picker::agent_tabs::ModelMenuAgentTab>,
+) -> ModelMenuContext {
+    let draft_agent_id = state.session.session_agent_id.clone();
+    let model_label = agent_tabs
+        .iter()
+        .find(|agent| Some(&agent.agent_id) == draft_agent_id.as_ref())
+        .map(|agent| agent.name.clone());
+    ModelMenuContext {
+        model_label: model_label.clone(),
+        draft: true,
+        raw: json!({
+            "provider": Value::Null,
+            "modelLabel": model_label,
+            "descriptors": [],
+            "state": {},
+            "selectionError": Value::Null,
+            "disabled": false,
+            "draft": true,
+            "nonCliMode": state.session.non_cli_mode,
+        }),
+        agent_tabs,
+        draft_agent_id,
+        provider_order: crate::menus::picker::agent_tabs::provider_order(state),
+        ..Default::default()
+    }
 }
 
 /// `others`: the visible descriptors without the Mode button's descriptor, each resolved against the

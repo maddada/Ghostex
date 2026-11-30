@@ -44,7 +44,17 @@ pub fn refresh(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         .param("tab")
         .and_then(Value::as_str)
         .map(ModelMenuTabId::from_wire)
-        .or(state.pickers.model_menu_view.tab);
+        .or_else(|| state.pickers.model_menu_view.tab.clone());
+    // A new chat's agent tab reads its family's list.
+    let tab = match (tab, state.pickers.model_menu_context.as_ref()) {
+        (Some(tab @ ModelMenuTabId::Agent(_)), Some(context)) => context
+            .agent_tabs
+            .iter()
+            .find(|agent| Some(agent.agent_id.as_str()) == tab.agent_id())
+            .and_then(|agent| agent.provider)
+            .map(ModelMenuTabId::Provider),
+        (tab, _) => tab,
+    };
     let Some(ModelMenuTabId::Provider(provider)) = tab else {
         return Vec::new();
     };

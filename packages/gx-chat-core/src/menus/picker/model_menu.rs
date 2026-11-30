@@ -47,24 +47,47 @@ const LONG_CONTEXT_SUFFIX: &str = "[1m]";
 const CONTEXT_LABEL_STANDARD: &str = "200K";
 const CONTEXT_LABEL_LONG: &str = "1M";
 
-/// Which tab is open: the favorites tab, or one agent's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The wire id of a new chat's agent tab is this prefix and the agent's id (`agent:claude`).
+pub const MODEL_MENU_AGENT_TAB_PREFIX: &str = "agent:";
+
+/// Which tab is open: the favorites tab, one model family's, or (in a new chat) one agent's.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelMenuTabId {
     Favorites,
     Provider(ModelPickerProvider),
+    /// One row of a new chat's agent list, by its wire id ([`MODEL_MENU_AGENT_TAB_PREFIX`] and the
+    /// agent id); see `picker::agent_tabs`.
+    Agent(String),
 }
 
 impl ModelMenuTabId {
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Favorites => MODEL_MENU_FAVORITES_TAB,
             Self::Provider(provider) => provider.as_str(),
+            Self::Agent(id) => id,
+        }
+    }
+
+    /// The agent tab of this agent id.
+    pub fn agent(agent_id: &str) -> Self {
+        Self::Agent(format!("{MODEL_MENU_AGENT_TAB_PREFIX}{agent_id}"))
+    }
+
+    /// The agent id an agent tab names.
+    pub fn agent_id(&self) -> Option<&str> {
+        match self {
+            Self::Agent(id) => id.strip_prefix(MODEL_MENU_AGENT_TAB_PREFIX),
+            _ => None,
         }
     }
 
     /// The tab with this id. An unknown id is the favorites tab, which is what the TypeScript's
     /// `entries[params.tab] ?? []` degrades to.
     pub fn from_wire(value: &str) -> Self {
+        if value.starts_with(MODEL_MENU_AGENT_TAB_PREFIX) {
+            return Self::Agent(value.to_string());
+        }
         ModelPickerProvider::from_wire(value)
             .map(Self::Provider)
             .unwrap_or(Self::Favorites)
@@ -378,14 +401,17 @@ pub fn model_menu_entry_for<'a>(
 
 /// `modelMenuTabs`.
 pub fn model_menu_tabs(entries: &ModelMenuEntries, tab: ModelMenuTabId) -> Vec<ModelMenuTab> {
-    let mut tabs = vec![ModelMenuTab {
-        id: MODEL_MENU_FAVORITES_TAB.to_string(),
-        icon: None,
-        name: "Favorites".to_string(),
-        active: tab == ModelMenuTabId::Favorites,
-        handoff: false,
-    }];
-    for provider in MODEL_MENU_PROVIDERS {
+    model_menu_tabs_in(entries, tab, &MODEL_MENU_PROVIDERS)
+}
+
+/// The favorites tab, then a tab per provider with models, in `order`.
+pub fn model_menu_tabs_in(
+    entries: &ModelMenuEntries,
+    tab: ModelMenuTabId,
+    order: &[ModelPickerProvider],
+) -> Vec<ModelMenuTab> {
+    let mut tabs = vec![model_menu_favorites_tab(tab == ModelMenuTabId::Favorites)];
+    for &provider in order {
         let rows = entries_of(entries, provider.as_str());
         let Some(first) = rows.first() else {
             continue;
@@ -401,19 +427,45 @@ pub fn model_menu_tabs(entries: &ModelMenuEntries, tab: ModelMenuTabId) -> Vec<M
     tabs
 }
 
+/// The favorites tab, which every picker starts with.
+pub fn model_menu_favorites_tab(active: bool) -> ModelMenuTab {
+    ModelMenuTab {
+        id: MODEL_MENU_FAVORITES_TAB.to_string(),
+        icon: None,
+        name: "Favorites".to_string(),
+        active,
+        handoff: false,
+    }
+}
+
+/// Whether this provider's tab lists any model.
+pub fn model_menu_has_models(entries: &ModelMenuEntries, provider: ModelPickerProvider) -> bool {
+    !entries_of(entries, provider.as_str()).is_empty()
+}
+
 /// `modelMenuOpeningTab`: the session's own agent, where a pick applies in place; favorites
 /// already float to the top of every tab.
 pub fn model_menu_opening_tab(
     entries: &ModelMenuEntries,
     provider: Option<ModelPickerProvider>,
 ) -> ModelMenuTabId {
+    model_menu_opening_tab_in(entries, provider, &MODEL_MENU_PROVIDERS)
+}
+
+/// [`model_menu_opening_tab`] with the tabs in `order`.
+pub fn model_menu_opening_tab_in(
+    entries: &ModelMenuEntries,
+    provider: Option<ModelPickerProvider>,
+    order: &[ModelPickerProvider],
+) -> ModelMenuTabId {
     if let Some(provider) = provider {
         if !entries_of(entries, provider.as_str()).is_empty() {
             return ModelMenuTabId::Provider(provider);
         }
     }
-    MODEL_MENU_PROVIDERS
-        .into_iter()
+    order
+        .iter()
+        .copied()
         .find(|provider| !entries_of(entries, provider.as_str()).is_empty())
         .map(ModelMenuTabId::Provider)
         .unwrap_or(ModelMenuTabId::Favorites)
@@ -433,6 +485,7 @@ pub fn model_menu_search_enabled(
             .filter(|entry| is_favorite_entry(entry, favorites))
             .count(),
         ModelMenuTabId::Provider(provider) => entries_of(entries, provider.as_str()).len(),
+        ModelMenuTabId::Agent(_) => 0,
     };
     count > MODEL_MENU_SEARCH_THRESHOLD
 }

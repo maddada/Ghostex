@@ -1079,9 +1079,13 @@ impl GhostexGpuiApp {
         }
         hide_sidebar_menu_hosts(0, menu.window, cx);
         Some(
-            deferred(layers.child(panels))
-                .with_priority(20)
-                .into_any_element(),
+            deferred(
+                layers
+                    .child(panels)
+                    .child(crate::app::element::page_cover()),
+            )
+            .with_priority(20)
+            .into_any_element(),
         )
     }
 
