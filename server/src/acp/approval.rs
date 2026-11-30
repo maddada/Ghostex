@@ -718,6 +718,13 @@ const LAUNCH_RUNTIME_KEYS: &[&str] = &[
     crate::session_chat_mode_restart::RESTART_KEY,
 ];
 
+/// The launch setting that names the Hermes profile a session starts on
+/// (`acp::hermes::resolve_hermes_profile_for_launch`).
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// A caller that is not one of the user's own devices may not name a profile in a command (`hermes -p <profile>` is not on any list of `agent_command_widens_reach`), so it may not name one beside the command either: a create from such a caller drops this key and an update keeps the stored value. A Hermes chat in a bot's project still starts on that bot's profile, which comes from the project's marks (`bot_projects::bot_agent_config`).
+const SESSION_BOT_PROFILE_KEY: &str = "botProfile";
+
 fn value_has_non_empty_text(val: Option<&Value>) -> bool {
     val.and_then(Value::as_str)
         .is_some_and(|s| !s.trim().is_empty())
@@ -845,6 +852,9 @@ pub fn guard_create_session_params(
                 launch.remove("agentLaunchPlan");
             }
             launch.remove("startupText");
+            // Which Hermes profile a session runs on comes from its project's bot marks or
+            // from the saved agent's command, never from the request (`SESSION_BOT_PROFILE_KEY`).
+            launch.remove(SESSION_BOT_PROFILE_KEY);
         }
     }
     // From any caller: launch settings name their command as `agentCommand`, the key the checks
@@ -1138,6 +1148,11 @@ pub fn guard_update_session_params(
         // An update replaces the stored launch settings, so what says which agent the session
         // is stays when the request leaves it out: its icon and its command.
         if !is_user_device {
+            // The Hermes profile stays as stored, whatever the request says.
+            match stored_launch.and_then(|m| m.get(SESSION_BOT_PROFILE_KEY)) {
+                Some(stored) => launch.insert(SESSION_BOT_PROFILE_KEY.to_string(), stored.clone()),
+                None => launch.remove(SESSION_BOT_PROFILE_KEY),
+            };
             for key in ["icon", "agentCommand"] {
                 if !value_has_non_empty_text(launch.get(key)) {
                     match stored_launch.and_then(|m| m.get(key)) {
