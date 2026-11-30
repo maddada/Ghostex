@@ -120,6 +120,14 @@ pub(crate) struct IdleCompactionSettings {
     min_tokens: [u64; 3],
 }
 
+/// The settings keys of every agent's own Compact chats above, Claude Code's first.
+pub(crate) const OWN_SIZE_SETTINGS: [&str; 4] = [
+    super::claude_idle_compaction::OWN_IDLE_COMPACT_MIN_TOKENS_SETTING,
+    "antigravityIdleCompactAbove",
+    "opencodeIdleCompactAbove",
+    "grokIdleCompactAbove",
+];
+
 /// An agent's own Compact chats above from a settings file's value: `None` for Inherit, a missing
 /// key or anything that is not a size, which all follow the shared setting.
 ///

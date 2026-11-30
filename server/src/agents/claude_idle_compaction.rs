@@ -146,7 +146,8 @@ pub(crate) fn offer_compact_before_sending_enabled() -> bool {
 /// `/api/readClaudeCompaction`: the values as Settings shows them, for the phone's Settings >
 /// Chat, which changes them on a computer through `updateSettingsPatch` like any settings write
 /// (apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx). It also carries
-/// `antigravityIdleCompaction`, `opencodeIdleCompaction` and `grokIdleCompaction`.
+/// `antigravityIdleCompaction`, `opencodeIdleCompaction` and `grokIdleCompaction`, and each
+/// agent's own Compact chats above.
 pub(crate) fn read_endpoint_value() -> Value {
     let compaction = ClaudeCompaction::read();
     let mut value = json!({
@@ -163,6 +164,17 @@ pub(crate) fn read_endpoint_value() -> Value {
     );
     for (key, on) in others.switches() {
         value[key] = json!(on);
+    }
+    // Each agent's own Compact chats above, under its settings key: a size, or "inherit" for the
+    // shared one (CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs). A computer whose
+    // Ghostex predates them returns none, and the phone shows no per-agent size for it.
+    let settings =
+        crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None));
+    for key in super::idle_compaction::OWN_SIZE_SETTINGS {
+        value[key] = json!(
+            super::idle_compaction::own_min_tokens(settings.as_ref(), key)
+                .map_or_else(|| "inherit".to_string(), |tokens| tokens.to_string())
+        );
     }
     value
 }
