@@ -72,9 +72,37 @@ fn open_session(
     state: &Arc<Mutex<MuseState>>,
     cwd: &str,
     resume_id: Option<&str>,
+    fork_from: Option<&str>,
     model: Option<&str>,
     approval_mode: Option<&str>,
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
+    if let Some(source) = fork_from.filter(|id| mirror::is_safe_session_id(id)) {
+        let params = json!({
+            "sessionId": source,
+            "commandId": wire.command_id(),
+            "excludeItems": true,
+        });
+        match wire.request("session/fork", params, wire::MSP_STARTUP_TIMEOUT) {
+            Ok(result) => {
+                let forked = result
+                    .pointer("/session/sessionId")
+                    .and_then(Value::as_str)
+                    .filter(|id| mirror::is_safe_session_id(id))
+                    .map(str::to_string);
+                if let Some(id) = forked {
+                    if let Some(session) = result.get("session") {
+                        lock(state).apply_session(session);
+                    }
+                    mirror::copy_for_fork(source, &id);
+                    return Ok((id, true));
+                }
+                eprintln!("[Native] Muse Code forked {source} without a new id; starting a new conversation...");
+            }
+            Err(err) => {
+                eprintln!("[Native] Muse Code could not fork {source} ({err}); starting a new conversation...");
+            }
+        }
+    }
     if let Some(id) = resume_id.filter(|id| mirror::is_safe_session_id(id)) {
         let params = json!({
             "sessionId": id,
@@ -86,7 +114,7 @@ fn open_session(
                 if let Some(session) = result.get("session") {
                     lock(state).apply_session(session);
                 }
-                return Ok(id.to_string());
+                return Ok((id.to_string(), true));
             }
             Err(err) => {
                 eprintln!("[Native] Muse Code could not reopen {id} ({err}); starting a new conversation...");
@@ -111,7 +139,7 @@ fn open_session(
     session
         .get("sessionId")
         .and_then(Value::as_str)
-        .map(str::to_string)
+        .map(|id| (id.to_string(), false))
         .ok_or_else(|| "Muse Code started a session without an id.".to_string())
 }
 
@@ -279,20 +307,23 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
     spawn_event_loop(wire.clone(), state.clone(), activity.clone());
 
     let approval_mode = msp_approval_mode(initial_level, parsed.read_only);
-    let resume_id = parsed
+    let source_id = parsed
         .resume_session_id
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty() && !parsed.fork_session);
-    let session_id = match open_session(
+        .filter(|s| !s.is_empty());
+    let resume_id = source_id.filter(|_| !parsed.fork_session);
+    let fork_from = source_id.filter(|_| parsed.fork_session);
+    let (session_id, carried_over) = match open_session(
         &wire,
         &state,
         &cwd,
         resume_id,
+        fork_from,
         parsed.model.as_deref(),
         approval_mode,
     ) {
-        Ok(id) => id,
+        Ok(opened) => opened,
         Err(err) => {
             eprintln!("Muse Code could not start a session: {err}");
             super::host::report_driver_startup_error(
@@ -308,7 +339,7 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
     };
     lock(&state).transcript_path = Some(mirror::mirror_path(&session_id));
-    if resume_id == Some(session_id.as_str()) {
+    if carried_over {
         if let Some(mode) = approval_mode {
             set_approval_mode(&wire, &session_id, mode);
         }
@@ -334,7 +365,7 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
     ) {
         lock(&state).apply_model_list(&models);
     }
-    if resume_id == Some(session_id.as_str()) && parsed.model.is_some() {
+    if carried_over && parsed.model.is_some() {
         if let Err(err) = apply_model_and_effort(&wire, &state, parsed.model.as_deref(), None) {
             eprintln!("[Native] Warning: could not apply the Muse Code model: {err}");
         }

@@ -605,6 +605,27 @@ pub(crate) fn build_agent_fork_plan(
                     &profile,
                 )
             }),
+        // Muse Code copies the conversation itself (MSP `session/fork`, `driver_muse`).
+        (Some("muse"), Some(command)) if is_acp_source => exact_reference
+            .clone()
+            .filter(|id| crate::acp::driver_muse::mirror::is_safe_session_id(id))
+            .map(|reference| {
+                acp_fork_family = Some("muse".to_string());
+                acp_fork_reference = Some(reference.clone());
+                let profile = build_fork_profile("muse");
+                crate::acp::spec::build_acp_host_launch_command_with_profile(
+                    "muse",
+                    Some(command),
+                    Some(&reference),
+                    source_acp_level,
+                    &[],
+                    acp_model.as_deref(),
+                    acp_effort.as_deref(),
+                    true,
+                    source_read_only,
+                    &profile,
+                )
+            }),
         (Some("codex"), Some(command)) => exact_reference
             .as_deref()
             .and_then(normalize_codex_session_id)

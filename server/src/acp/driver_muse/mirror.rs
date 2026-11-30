@@ -49,6 +49,53 @@ fn append_row(path: &Path, row: &SessionChatMessage) {
     }
 }
 
+/// A fork's chat starts as a copy of its source's rows, because MSP `session/fork` copies every
+/// completed turn. A turn the source was still running is left out, as Muse Code leaves it out.
+pub(super) fn copy_for_fork(source_id: &str, fork_id: &str) {
+    let target = mirror_path(fork_id);
+    if target.exists() {
+        return;
+    }
+    let Ok(text) = fs::read_to_string(mirror_path(source_id)) else {
+        return;
+    };
+    let mut lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let last_lifecycle = lines.iter().rposition(|line| {
+        serde_json::from_str::<Value>(line)
+            .ok()
+            .is_some_and(|v| v.get("museLifecycle").is_some())
+    });
+    if let Some(at) = last_lifecycle {
+        let lifecycle = serde_json::from_str::<Value>(lines[at]).unwrap_or(Value::Null);
+        if lifecycle
+            .pointer("/museLifecycle/state")
+            .and_then(Value::as_str)
+            == Some("working")
+        {
+            let user_row = lifecycle
+                .pointer("/museLifecycle/turnId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            lines.truncate(at);
+            lines.retain(|line| {
+                serde_json::from_str::<Value>(line)
+                    .ok()
+                    .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
+                    .is_none_or(|id| id != user_row)
+            });
+        }
+    }
+    if let Some(parent) = target.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    let _ = fs::write(target, out);
+}
+
 /// A turn started or ended; `user_row` is the id of the turn's first user row.
 pub(super) fn append_lifecycle(path: &Path, state: &str, user_row: &str, timestamp: i64) {
     append_line(

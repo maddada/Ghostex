@@ -140,7 +140,7 @@ pub fn session_supports_fork(state: &crate::state::ChatState) -> bool {
     crate::composer::side_chat::agent_family(state).is_none_or(|agent| {
         matches!(
             agent.as_str(),
-            "codex" | "claude" | "pi" | "empryo" | "copilot" | "grok"
+            "codex" | "claude" | "pi" | "empryo" | "copilot" | "grok" | "muse"
         )
     })
 }
