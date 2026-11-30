@@ -448,7 +448,12 @@ pub fn model_menu_projection(
         "emptyText": rows_json
             .is_empty()
             .then(|| model_menu_empty_text(tab.clone().unwrap_or(ModelMenuTabId::Favorites), query)),
-        "traits": traits.iter().map(|row| row.to_json()).collect::<Vec<_>>(),
+        // A "Start with" tab starts another agent on its own settings, so the footer of the agent
+        // the chat runs now would change nothing there.
+        "traits": match &open {
+            OpenTab::Start(_) => Vec::new(),
+            OpenTab::Models { .. } => traits.iter().map(|row| row.to_json()).collect::<Vec<_>>(),
+        },
         "pill": model_menu_pill_labels(
             &entries,
             context.provider.map(|provider| provider.as_str()),
