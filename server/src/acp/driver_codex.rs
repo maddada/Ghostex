@@ -385,8 +385,6 @@ fn codex_error_text(err: &Value) -> Option<String> {
     }
 }
 
-/// Codex's refusal to resume or fork an archived thread ("session <id> is archived", or its
-/// advice to run `codex unarchive`).
 /// Whether `err` is Codex's answer to a request it does not know: its own "Invalid request:
 /// unknown variant `<method>`" at the start of the message (codex-cli 0.172.0 answers that for
 /// any method it has not got), or the standard "Method not found" as the whole message. Not a
@@ -400,6 +398,8 @@ fn codex_lacks_method(err: &str, method: &str) -> bool {
             .eq_ignore_ascii_case("method not found")
 }
 
+/// Codex's refusal to resume or fork an archived thread ("session <id> is archived", or its
+/// advice to run `codex unarchive`).
 fn codex_thread_is_archived_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
     if lower.contains("codex unarchive") {
