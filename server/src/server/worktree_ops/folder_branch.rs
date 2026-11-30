@@ -13,6 +13,7 @@ so the bar always says the branch the folder is really on. Before it does:
 - uncommitted changes ask first: switch and take them along (git carries them, or refuses on a clash
   with its own reason), start a new worktree from that branch, or cancel (Q3522).
 Idle sessions of the project are not asked: they find the new branch on their next turn.
+Since 2026-11-30 "working in the folder" is read by checkout across every project (`working_in_checkout` below), and the switch is `git switch` (`run_switch`).
 SEE-ALSO: packages/gx-chat-core/src/menus/draft_worktree.rs (`folder_branch_menu`, the prompt),
 apps/desktop/src/app/native_chat/draft_project_picker.rs, apps/mobile/app/src/chat/native/composer/WorktreeTray.tsx.
 */
@@ -119,7 +120,7 @@ pub(crate) fn recent_branches(path: &str, branches: &Value, current: Option<&str
 
 /// Uncommitted changes to tracked files in `path` (new untracked files ride along harmlessly and
 /// are not counted).
-fn changed_files(path: &str) -> usize {
+pub(super) fn changed_files(path: &str) -> usize {
     crate::worktree_sessions::run_worktree_git(
         path,
         &["status", "--porcelain", "--untracked-files=no"],
@@ -134,39 +135,160 @@ fn changed_files(path: &str) -> usize {
     .unwrap_or(0)
 }
 
-/// The title of another session of the project that is working right now, if any.
-fn working_session(state: &AppState, project_id: &str, session_id: &str) -> Option<String> {
+/// Who is working in a checkout right now.
+pub(super) enum Working {
+    /// The chat that asks.
+    Own,
+    /// Another chat, by its title.
+    Other(String),
+}
+
+/// BLOCKING. Whether a chat is working in the checkout `folder` is in, the asking chat first.
+///
+/// CDXC:Git 2026-11-30 WHY:
+/// A branch switch changes the files of the whole checkout, so the guard is about the checkout, not a project or a folder path: with `shop` and `shop/docs` both added as projects, a switch from the `shop/docs` chat moved the checkout under a working `shop` chat (review of PR #934). Every project's chats are looked at and each one's folder is resolved to its checkout (`session_branch_change::checkout_root`). The new chat's switch used to block on any working chat of the project, also one in a worktree of its own that the switch never touches; it uses this check too.
+pub(super) fn working_in_checkout(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    folder: &str,
+) -> Option<Working> {
+    let checkout = crate::session_branch_change::checkout_root(folder)?;
     let db = open_gxserver_database(&state.paths).ok()?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let sessions = repository.list_sessions(Some(project_id)).ok()?;
+    let projects = repository.list_projects().ok()?;
+    let sessions = repository.list_sessions(None).ok()?;
     let now = now_iso();
-    sessions
-        .iter()
-        .filter(|session| session.get("sessionId").and_then(Value::as_str) != Some(session_id))
-        .find(|session| crate::presentation::presentation_activity(session, &now) == "working")
-        .map(|session| {
-            session
-                .get("title")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-                .unwrap_or("Another session")
-                .to_string()
+    let text = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mut other = None;
+    for session in &sessions {
+        if crate::presentation::presentation_activity(session, &now) != "working" {
+            continue;
+        }
+        let owner = text(session, "projectId");
+        let project = projects
+            .iter()
+            .find(|project| text(project, "projectId") == owner);
+        let same_checkout = crate::session_git_status::effective_session_git_cwd(session, project)
+            .and_then(|cwd| crate::session_branch_change::checkout_root(&cwd))
+            .is_some_and(|root| root == checkout);
+        if !same_checkout {
+            continue;
+        }
+        if owner == project_id && text(session, "sessionId") == session_id {
+            return Some(Working::Own);
+        }
+        if other.is_none() {
+            let title = text(session, "title");
+            other = Some(if title.is_empty() {
+                "Another chat".to_string()
+            } else {
+                title
+            });
+        }
+    }
+    other.map(Working::Other)
+}
+
+/// The same check off the async workers.
+pub(super) async fn working_now(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    folder: &str,
+) -> Option<Working> {
+    let (state, project_id, session_id, folder) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+        folder.to_string(),
+    );
+    tokio::task::spawn_blocking(move || {
+        working_in_checkout(&state, &project_id, &session_id, &folder)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Runs the switch and says how it went: `{state: "done", branch}` only when the folder's HEAD
+/// is on the asked branch afterwards, else `{state: "failed", branch, message}` with git's reason.
+pub(super) async fn run_switch(
+    projects: &[Value],
+    folder: &str,
+    switch: &FolderSwitch,
+) -> std::result::Result<Value, ProjectWorktreeOperationError> {
+    let local = switch.local_name();
+    // A remote row whose local branch does not exist yet is switched to by its full name
+    // (`git switch --track origin/docs`), so a branch two remotes have can be picked. When the
+    // local branch is there after all (the list was a moment old), the pick lands on it.
+    let track = switch.remote && !switch.create && {
+        let (path, name) = (folder.to_string(), format!("refs/heads/{local}"));
+        !tokio::task::spawn_blocking(move || {
+            crate::worktree_sessions::worktree_git_succeeds(
+                &path,
+                &["show-ref", "--verify", "--quiet", &name],
+                crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
+            )
         })
+        .await
+        .unwrap_or(false)
+    };
+    let (action, branch) = if switch.create {
+        ("switchNewBranch", local.clone())
+    } else if track {
+        ("switchTrackBranch", switch.name.clone())
+    } else {
+        ("switchBranch", local.clone())
+    };
+    let mut params = Map::new();
+    params.insert("branch".to_string(), json!(branch));
+    let result = run_project_git_action(projects, action, folder, params).await?;
+    let failed =
+        |message: String| json!({ "state": "failed", "branch": switch.name, "message": message });
+    if exit_code(&result) != 0 {
+        return Ok(failed(operation_failure_message(
+            &result,
+            "Could not switch the branch.",
+        )));
+    }
+    let path = folder.to_string();
+    let on = tokio::task::spawn_blocking(move || crate::session_branch_change::head_branch(&path))
+        .await
+        .ok()
+        .flatten();
+    Ok(if on.as_deref() == Some(local.as_str()) {
+        json!({ "state": "done", "branch": local })
+    } else {
+        failed(format!("Git did not move this folder onto {local}."))
+    })
 }
 
 /// What `folderBranch` asks: `{name, remote?, create?, force?}`.
-struct FolderSwitch {
-    name: String,
-    remote: bool,
-    create: bool,
-    force: bool,
+pub(super) struct FolderSwitch {
+    pub(super) name: String,
+    pub(super) remote: bool,
+    pub(super) create: bool,
+    pub(super) force: bool,
 }
 
 impl FolderSwitch {
-    fn read(value: &Value) -> std::result::Result<Self, DomainStateError> {
+    pub(super) fn read(value: &Value) -> std::result::Result<Self, DomainStateError> {
         let flag = |key: &str| value.get(key).and_then(Value::as_bool) == Some(true);
-        let name = normalize_project_worktree_git_ref(value.get("name"), "folderBranch.name")?;
+        let name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| crate::typed_operations::is_git_branch_name(name))
+            .ok_or_else(|| DomainStateError::bad_request("That is not a branch name Git accepts."))?
+            .to_string();
         Ok(Self {
             name,
             remote: flag("remote"),
@@ -177,7 +299,7 @@ impl FolderSwitch {
 
     /// The local branch a pick lands on: a remote `origin/x` checks out as `x`, which git makes
     /// track it.
-    fn local_name(&self) -> String {
+    pub(super) fn local_name(&self) -> String {
         if self.remote {
             self.name
                 .split_once('/')
@@ -204,8 +326,15 @@ pub(crate) async fn switch_folder_branch(
     context_params.insert("projectId".to_string(), json!(project_id));
     let context = resolve_project_worktree_operation_context(state, &context_params)?;
     let path = context.source_path.clone();
-    let outcome = if let Some(title) = working_session(state, &project_id, &session_id) {
+    let blocked = |working: Working| {
+        let title = match working {
+            Working::Own => "This chat".to_string(),
+            Working::Other(title) => title,
+        };
         json!({ "state": "blocked", "branch": switch.name, "session": title })
+    };
+    let outcome = if let Some(working) = working_now(state, &project_id, &session_id, &path).await {
+        blocked(working)
     } else {
         let changes = if switch.create || switch.force {
             0
@@ -217,24 +346,11 @@ pub(crate) async fn switch_folder_branch(
         };
         if changes > 0 {
             json!({ "state": "confirm", "branch": switch.name, "changes": changes })
+        // Looked at again right before git runs: a chat may have started its turn meanwhile.
+        } else if let Some(working) = working_now(state, &project_id, &session_id, &path).await {
+            blocked(working)
         } else {
-            let mut params = Map::new();
-            params.insert("branch".to_string(), json!(switch.local_name()));
-            let action = if switch.create {
-                "checkoutNewBranch"
-            } else {
-                "checkout"
-            };
-            let result = run_project_git_action(&context.projects, action, &path, params).await?;
-            if exit_code(&result) == 0 {
-                json!({ "state": "done", "branch": switch.local_name() })
-            } else {
-                json!({
-                    "state": "failed",
-                    "branch": switch.name,
-                    "message": operation_failure_message(&result, "Could not switch the branch."),
-                })
-            }
+            run_switch(&context.projects, &path, &switch).await?
         }
     };
     let mut answer = super::read_tray(state, project, session).await?;
@@ -259,10 +375,18 @@ pub(crate) async fn switch_session_folder_back(
         code: "invalidState",
         message,
     };
-    if let Some(title) = working_session(state, project_id, session_id) {
-        return Err(refused(format!(
-            "{title} is working in this folder. Switch back once it finishes."
-        )));
+    match working_now(state, project_id, session_id, folder).await {
+        Some(Working::Own) => {
+            return Err(refused(
+                "This chat's agent is working. Switch back once it finishes.".to_string(),
+            ));
+        }
+        Some(Working::Other(title)) => {
+            return Err(refused(format!(
+                "{title} is working in this folder. Switch back once it finishes."
+            )));
+        }
+        None => {}
     }
     let path = folder.to_string();
     let changes = tokio::task::spawn_blocking(move || changed_files(&path))
@@ -280,7 +404,7 @@ pub(crate) async fn switch_session_folder_back(
         .map_err(|_| refused("Could not find this chat's project.".to_string()))?;
     let mut params = Map::new();
     params.insert("branch".to_string(), json!(branch));
-    let result = run_project_git_action(&context.projects, "checkout", folder, params)
+    let result = run_project_git_action(&context.projects, "switchBranch", folder, params)
         .await
         .map_err(|_| refused("Could not switch the branch.".to_string()))?;
     if exit_code(&result) == 0 {

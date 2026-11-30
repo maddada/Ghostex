@@ -157,7 +157,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // CDXC:Chief 2026-11-24 DECISION: Main Hub is always on (cannot be turned off), so GBots no longer has `requiresExtension: chief`.
     J::Obj(&[
         ("appWide", J::Bool(true)),
-        ("description", J::Str("Your own team of bots under Ghostex AI, each with its own instructions and memory, running on your Claude Code or Codex.")),
+        ("description", J::Str("Your own team of bots under Ghostex AI, each with its own instructions and memory, running on any agent you have turned on.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("gbots")),
         ("placement", J::Str("feature")),
@@ -299,7 +299,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKey", J::Str("voiceAgentHidden")),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Voice agent")),
-        ("settingKeys", J::Arr(&[J::Str("voiceAgentProvider"), J::Str("voiceAgentXaiKey"), J::Str("voiceAgentOpenaiKey"), J::Str("voiceAgentXaiVoice"), J::Str("voiceAgentOpenaiVoice"), J::Str("voiceAgentSpeed"), J::Str("voiceAgentLanguage"), J::Str("voiceAgentCallMode"), J::Str("voiceAgentWaitForReply"), J::Str("voiceAgentTurnWords"), J::Str("voiceAgentMemory")])),
+        ("settingKeys", J::Arr(&[J::Str("voiceAgentProvider"), J::Str("voiceAgentXaiKey"), J::Str("voiceAgentOpenaiKey"), J::Str("voiceAgentXaiVoice"), J::Str("voiceAgentOpenaiVoice"), J::Str("voiceAgentSpeed"), J::Str("voiceAgentLanguage"), J::Str("voiceAgentCallMode"), J::Str("voiceAgentWaitForReply"), J::Str("voiceAgentTurnWords"), J::Str("voiceAgentReadQuestions"), J::Str("voiceAgentReadDiffs"), J::Str("voiceAgentReadCommands"), J::Str("voiceAgentReadCode"), J::Str("voiceAgentReadPaths"), J::Str("voiceAgentReadLongAnswers"), J::Str("voiceAgentMemory")])),
         ("settingsPages", J::Arr(&[J::Str("voiceAgent")])),
         ("hotkeys", J::Arr(&[J::Str("toggleVoiceAgent"), J::Str("voiceCallAboutSession"), J::Str("holdToTalk")])),
     ]),

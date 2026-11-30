@@ -161,6 +161,9 @@ impl FlyoutPlace<'_> {
                         .blur_radius(px(22.0)),
                     ])
                     .child(super::terminal_agent_bar_popup_bounds_probe(bounds))
+                    .when(host.is_none(), |this| {
+                        this.child(crate::app::element::page_cover())
+                    })
                     .when_some(host.clone(), |this, host| {
                         this.opacity(0.0).child(host_probe(
                             FrostedHostKind::TerminalBarFlyout,

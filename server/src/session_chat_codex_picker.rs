@@ -1491,9 +1491,13 @@ pub(crate) async fn handle_select_session_chat_model_http(
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
     let is_user_device = caller.is_user_device();
-    let defer = params.get("defer").and_then(Value::as_bool) == Some(true);
     let project_id = read_trimmed(&params, "projectId");
     let session_id = read_trimmed(&params, "sessionId");
+    // A pick sent while a new chat switches agent is queued like a deferred one, so it waits out
+    // the switch there (`session_chat_model_selection::hold_for_agent_switch`) instead of reaching
+    // the agent being left.
+    let defer = params.get("defer").and_then(Value::as_bool) == Some(true)
+        || crate::agents::draft_agent_switch_in_progress(&project_id, &session_id);
     // Validate options and enforce user-device gating BEFORE either deferred enqueue or immediate
     // execution so an agent (`Principal::Session`) cannot queue or apply an ACP approval level
     // raise via either `--mode` or `--permissions`, and invalid options fail right away instead of
@@ -1644,9 +1648,15 @@ fn persist_session_chat_model_resume(
     let agent = crate::acp::session_acp_family(&target.session)
         .or_else(|| crate::session_chat_follower::session_chat_agent_for_session(&target.session))
         .unwrap_or_default();
-    if crate::agent_model_pins::pin_family(&agent).is_none() || model.is_empty() {
+    let Some(family) = crate::agent_model_pins::pin_family(&agent) else {
+        return Ok(());
+    };
+    if model.is_empty() {
         return Ok(());
     }
+    // Hermes' `/model`, Pi's `/model` and OMP's `/switch` change one session, and the picker and
+    // the guide say their picks never change a default (gx-chat-core `model_picker_scope_reason`).
+    let session_only = session_only || matches!(family, "hermes-agent" | "pi" | "omp");
     // CDXC:AgentProviders 2026-10-07: a pick saved as the default is what new sessions start on;
     // a pick for this session alone is never remembered as the default.
     let pin = crate::agent_model_pins::ModelPin {
@@ -1779,8 +1789,14 @@ pub(crate) async fn select_session_chat_model(
             ));
         }
         if model_change {
-            crate::acp::channel::set_model(&target.project_id, &target.session_id, &model, &effort)
-                .await?;
+            crate::acp::channel::set_model(
+                &target.project_id,
+                &target.session_id,
+                acp_agent.as_deref().unwrap_or_default(),
+                &model,
+                &effort,
+            )
+            .await?;
             if agent.as_deref() == Some("opencode") && !session_only && !model.is_empty() {
                 if let Some((provider, name)) = model
                     .split_once('/')

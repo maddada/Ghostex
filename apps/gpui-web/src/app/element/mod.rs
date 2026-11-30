@@ -14,3 +14,9 @@ pub(crate) fn work_area_frame_sidebar_card_marker(
 ) -> impl gpui::IntoElement {
     gpui::Empty
 }
+
+/// The desktop's page cover marker (element/page_cover.rs); the browser has no native pages to step
+/// aside, so it marks nothing.
+pub(crate) fn page_cover() -> impl gpui::IntoElement {
+    gpui::Empty
+}

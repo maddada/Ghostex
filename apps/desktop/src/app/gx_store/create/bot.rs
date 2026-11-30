@@ -187,8 +187,9 @@ impl GhostexGpuiApp {
 
 impl GhostexGpuiApp {
     /// Makes a GBot (`/api/gbots` op `create`). Its row arrives under Chief of Staff through the
-    /// presentation like any added project, so nothing waits on the answer but a failure, which
-    /// shows as a toast with gxserver's sentence.
+    /// presentation like any added project. The New GBot dialog closes once gxserver made it; a
+    /// refusal shows in the dialog with gxserver's sentence (a toast only when the dialog is gone).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn gx_store_create_gbot(
         &mut self,
         name: String,
@@ -196,6 +197,7 @@ impl GhostexGpuiApp {
         instructions: String,
         agent: String,
         preset: Option<String>,
+        reply: crate::app::window::NewGbotCreateReply,
         cx: &mut gpui::Context<Self>,
     ) {
         let mut params = json!({
@@ -234,16 +236,26 @@ impl GhostexGpuiApp {
                     Err(message) => Err(super::super::GxRpcError::transport("/api/gbots", message)),
                 };
             }
-            if let Err(error) = created {
-                let _ = this.update(cx, |this, cx| {
-                    this.gx_store_create_toast(
-                        "warning",
-                        "GBot not created",
-                        Some(&error.message),
-                        cx,
-                    );
-                });
-            }
+            let _ = this.update(cx, |this, cx| match created {
+                Ok(_) => {
+                    if reply.finish(Ok(()), cx) {
+                        this.release_native_app_modal_window(
+                            crate::app::model::GpuiAppModalKind::NewGbot,
+                            cx,
+                        );
+                    }
+                }
+                Err(error) => {
+                    if !reply.finish(Err(error.message.clone()), cx) {
+                        this.gx_store_create_toast(
+                            "warning",
+                            "GBot not created",
+                            Some(&error.message),
+                            cx,
+                        );
+                    }
+                }
+            });
         })
         .detach();
     }

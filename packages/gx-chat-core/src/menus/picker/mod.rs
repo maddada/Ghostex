@@ -7,6 +7,7 @@
 //! `selectForkBranch`.
 
 pub mod actions;
+pub mod agent_tabs;
 pub mod agents;
 pub mod document;
 pub mod favorites;

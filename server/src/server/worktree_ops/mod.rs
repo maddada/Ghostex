@@ -10,6 +10,7 @@ pub mod multi_repo;
 pub mod projects;
 pub mod pull_box_branch;
 pub mod rename;
+pub mod session_branch;
 pub mod sessions;
 
 pub(crate) use chosen_branch::*;

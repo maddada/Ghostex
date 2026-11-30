@@ -7,6 +7,7 @@
 //! - A GBot API chat takes input only from you (`api_chat_refused`), checked before everything else.
 //! - Secret references are read only for you (`owner_secret_refused`), and a tracker's key or
 //!   sign-in is set only by you (`tracker_sign_in_refused`).
+//! - What the voice agent reads out is changed only by you (`voice_read_out_refused`).
 //! - Chief turned off, and coordinators managing only their own threads.
 //! - What still asks here: `/api/updateTailcatState` turning Easy Connect on or letting a device in,
 //!   when an agent's session token does it. Pairing and Collab ask in their own handlers. Steering
@@ -94,6 +95,13 @@ pub(crate) fn gate(
             endpoint_path,
             request_id,
             TRACKER_SIGN_IN_ONLY_YOU,
+        ));
+    }
+    if voice_read_out_refused(caller, endpoint_path, body) {
+        return Some(forbidden(
+            endpoint_path,
+            request_id,
+            crate::settings_agent_writable::READ_OUT_NOT_CHANGED,
         ));
     }
     // Guests and extensions keep their own endpoint allow-lists, checked at the auth gate; agents
@@ -829,6 +837,19 @@ User, asked who may change a workspace's Jira sign-in (Q138): "Treat it as a sec
 fn tracker_sign_in_refused(caller: &Principal, endpoint_path: &str) -> bool {
     matches!(endpoint_path, "/api/setLinearApiKey" | "/api/setJiraSignIn")
         && (!caller.has(security::Capability::OwnerSecrets)
+            || (matches!(caller, Principal::LocalAgent)
+                && crate::audit::token_file_names_session()))
+}
+
+/// Whether this caller may not change the read-out settings through `/api/setVoiceAgentSettings`
+/// (its `readOut`); the route's other settings (voice, speed, call mode, language, turn words) stay
+/// open to every caller that reaches it.
+///
+/// CDXC:VoiceMode 2026-11-30 SEE-ALSO: the decision that only the user changes the six read-out settings is at `VOICE_READ_OUT_SETTINGS` in packages/settings-catalog/src/help/mod.rs, which keeps them from `ghostex settings set` and `updateSettingsPatch`. This route is how the phone's Settings › Voice saves them (voice_agent/settings_http.rs), so it applies the same rule: your own devices (the desktop app, the web build, a paired phone, your own terminal outside Ghostex) may, and an agent's session token, a call with the token file that names the session it comes from (the `ghostex` CLI inside one does), another computer's agents, extensions and guests may not.
+fn voice_read_out_refused(caller: &Principal, endpoint_path: &str, body: &Value) -> bool {
+    endpoint_path == "/api/setVoiceAgentSettings"
+        && read_domain_rpc_params(body).is_ok_and(|params| params.contains_key("readOut"))
+        && (!caller.is_owner_device()
             || (matches!(caller, Principal::LocalAgent)
                 && crate::audit::token_file_names_session()))
 }

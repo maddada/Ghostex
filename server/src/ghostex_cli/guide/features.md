@@ -295,9 +295,11 @@ view from the strip.
   project when no project is open), using your last-used agent for that project in
   your default view (Chat or Terminal). In Chat View, the setup bar above the
   message box lets you change the project (Option+O), computer (Option+M),
-  folder or worktree or Cloud Box (Option+W), branch or box (Option+B), agent
-  (Option+A), and model and effort (Option+P), or toggle **No project** (moves
-  the draft to No project) and **Coordinator** before sending the first message.
+  folder or worktree or Cloud Box (Option+W) and branch or box (Option+B), or
+  toggle **No project** (moves the draft to No project) and **Coordinator**
+  before sending the first message. The agent, model and effort are picked from
+  the model pill at the bottom left of the message box (Option+P, or Option+A),
+  which has a tab for each agent.
   Cmd+Shift+T opens a new
   terminal, Cmd+T always opens a new browser tab, Cmd+Ctrl+Shift+F forks the
   focused session, and Cmd+D splits (from a session in a sidebar folder, the new
@@ -448,12 +450,15 @@ view from the strip.
   the runtime starts quietly a few seconds after Ghostex opens, so pages open
   fast. When an app update brings a new version of the runtime, an installed
   runtime updates by itself in the background after Ghostex opens (web views
-  show Updating web runtime until it is done). Settings > Integrations >
-  Embedded browser (Chromium runtime (CEF))
+  show Updating web runtime until it is done). Settings > Browser > Web
+  runtime (Chromium runtime (CEF))
   installs, reinstalls or uninstalls it; the Install button on the first view
   that needs it does the same. Uninstall while the runtime is running removes
   it the next time Ghostex starts (Keep installed undoes that until then); on
-  Windows a Reinstall while it runs is done at the next start too.
+  Windows a Reinstall while it runs is done at the next start too. If the
+  runtime does not start, the view says why: Retry downloads a clean copy and
+  starts it, Details shows the exact reason, and a notice without Retry
+  (Browser features unavailable) says what to do and needs Ghostex restarted.
   Annotate the current page
   with Agentation (the pen) in the Browser toolbar; GitHub pages disallow that tool.
   Each element, text or area you pick is captured as a picture along with
@@ -861,8 +866,8 @@ next to the bell, in both the Unified and the Project layout) immediately
 starts a one-click chat draft in the open session's project (or No project when
 no session is open), using that project's remembered agent. Before you send the
 first message, the setup bar above the message box lets you change the project,
-computer, worktree, agent, or model, or toggle **No project** and
-**Coordinator** (an untouched draft is removed when you leave it). A project's
+computer or worktree, or toggle **No project** and **Coordinator**, and the model
+pill at the bottom left picks the agent and model (an untouched draft is removed when you leave it). A project's
 "+" and the "+" on a project in the filter open that project's agent menu
 (New Coordinator…, its agents, Cloud Box where offered, and Terminal). When a
 project sheet opens to pick where a new session starts, **New Chat** is its
@@ -878,9 +883,10 @@ in the sidebar that slides in while the sidebar is hidden. Click it (or press
 Cmd+N) to start a one-click chat draft with your last-used agent in the active
 project (or No project when no project is open). Before you send the first
 message, the setup bar above the message box lets you switch the project
-(Option+O), computer (Option+M), folder or worktree or Cloud Box (Option+W),
-branch or box (Option+B), agent (Option+A), and model (Option+P), or toggle
-**No project** and **Coordinator** in place while keeping what you typed. Once
+(Option+O), computer (Option+M), folder or worktree or Cloud Box (Option+W) and
+branch or box (Option+B), or toggle **No project** and **Coordinator** in place
+while keeping what you typed; the model pill at the bottom left (Option+P, or
+Option+A) switches the agent and model. Once
 a message is sent the setup bar is gone and the chat stays in its project. To
 open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
 (☰) or a project header's chat menu.
@@ -2564,11 +2570,23 @@ by the project and the computer's icon and name (every computer goes by its own
 name, the one you're on too, or Cloud Box): the Cloud Box, the worktree, the
 branch with its lines changed, uncommitted files, commits ahead and behind, the
 pull request, the folder, the agent and its account, and the terminal backend
-(zmx, tmux or zellij). Click it for the same details, where clicking a value
-copies it and the Folder row has Copy path and Open folder. When the strip is
-crowded, the other pills drop their labels first, then this pill shortens its
-texts and then drops the project. A new chat shows its worktree tray instead, and the phone does not show
-this pill yet.
+(zmx, tmux or zellij). Click the project half for the same details, where
+clicking a value copies it and the Folder row has Copy path and Open folder.
+Click the branch half (it ends in a small arrow) to switch the chat's folder to
+another branch: it opens the list a new chat's bar opens, with Recent, Local and
+Remote branches, a search, and "Create <name> from <current branch>" for a name
+no branch has. The folder stays put while this chat's agent or another chat is
+working in it (also a chat of another project whose folder is inside the same
+checkout), and when it has uncommitted changes Ghostex asks first (Switch
+and take them, or Cancel); a card above the chat box says which, and shows
+git's own reason when git refuses. The branch on the pill follows the folder
+within a second or two, also after a `git switch` in a terminal. A folder that
+is on no branch (a detached HEAD) reads "No branch" there, and the list brings
+it back onto one. When the strip
+is crowded, the other pills drop their labels first, then this pill shortens its
+texts and then drops the project. A new chat shows its worktree tray instead.
+The phone has the same pill: tap the branch half for the list, and the project
+half (or hold either half) for the details.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
@@ -3691,8 +3709,13 @@ after it the reasoning level, for example "Opus 5.5 High". Claude's Opus 5.5
 comes with a 1M or a 200K context window: picking it from another model always
 starts on 1M, and the pill only names the window when it is 200K
 ("Opus 5.5 High · 200K"). Click it to open the model picker: a row of agent tabs
-with a starred Favorites tab first (only agents that are turned on in Settings >
-Agents and installed on this computer get a tab, plus the chat's own agent),
+with a starred Favorites tab first, in the order of Settings > Agents (only agents
+that are turned on there and installed on this computer get a tab, plus the
+chat's own agent; the row scrolls sideways when they do not all fit). In a new
+chat, before the first message, every agent you can start gets its own tab, a
+second Claude such as Claude (work) too, and picking there starts the chat with
+that agent; an agent whose models Ghostex can't list has one **Start with**
+row and starts on its own default model,
 a **+** at the row's right end that opens Settings > Agents (on the phone, the
 computer's Agent CLIs) to install or turn on more, the models of the chosen tab (starred ones
 first, in alphabetical order, then the rest in their usual order),
@@ -4525,7 +4548,11 @@ folders and temporary-folder exclusions (an extra folder is left out when it is 
 the secret folders, does not exist, or is named through a link the chat could change). A gbot API chat keeps its own two profiles
 (read-only, or its folder and the network) whatever the file says. Ghostex's list of
 secret folders applies on every one of these levels: a config file cannot take a folder
-off it. This is about the sandbox
+off it. Where a chat may write your home folder (a No project chat that is not
+read-only, a gbot chat on the full profile, or a Codex config of yours that makes the
+home folder writable), that list is a guard, not a wall: a file the chat leaves in your
+home folder can run later outside the sandbox, when the next chat or terminal starts.
+This is about the sandbox
 setting only: MCP servers a project's config defines still start as Codex starts them,
 outside the sandbox, once Codex trusts the project.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
@@ -5622,7 +5649,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   crosses no hard limit). Each card waits a minute for you first, so at your
   desk you answer it yourself. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
-  off the screen, always wait for you. A read-only thread (a coordinator's helper
+  off the screen, always wait for you. In a chat that is not Native, Autopilot
+  approves a card only while the agent's terminal shows a permission prompt for
+  that same request; otherwise it waits for you. A read-only thread (a coordinator's helper
   started with `--read-only`) never waits on Autopilot and stays read-only:
   what only reads (opening a file, searching, fetching a page) is approved, a
   request to stop planning ("Ready to code?") gets **No, keep planning** with a
@@ -5948,7 +5977,10 @@ Setting: `botAutomationsHidden` (on by default, which keeps the feed hidden).
 
 GBots (beta) are your own team of bots, led by Ghostex AI. Each GBot
 has a name, a role, standing instructions, an icon and a colour, and a memory
-it keeps in every chat; its chats run on your own Claude Code or Codex. Turn
+it keeps in every chat; its chats run on any agent you have turned on in
+Settings > Agents (Claude Code, Codex, OpenCode, Pi, Cursor CLI, Copilot,
+Antigravity, Kiro CLI, a custom agent and the rest, terminal or Native), and each
+GBot can run on a different one. Turn
 them on in Settings > Extensions, on the Experimental tab (for a connected
 computer, pick it at the top of that page first): they are off by
 default, and turning them on asks for your approval (Touch
@@ -5972,8 +6004,24 @@ you turn them back on.
   model it runs on, how much it may do without asking), Instructions,
   Department, Memory, Routines, Computer and Bot API, each described below. A
   new GBot starts at Ask; a Codex GBot starts at Full permissions, because Codex's
-  sandbox below Full permissions can't reach Ghostex, and Codex still keeps it out of your
-  secret folders. Only you can let a GBot do more.
+  sandbox below Full permissions can't reach Ghostex. Only Codex at Full permissions is
+  kept out of your secret folders. Only you can let a GBot do more, and moving a GBot to
+  another agent starts it again at that agent's own level, with the agent's default model.
+  Allow edits edits without asking only on Claude Code and Codex; elsewhere the agent may
+  still ask. Full permissions stops an agent asking only where Ghostex has a switch for it;
+  an agent whose command in Settings > Agents already runs without asking can only run a
+  GBot at Full permissions. Claude (cloud) can't run a GBot, and on Windows a GBot runs only
+  on agents whose screen Ghostex can read (Claude Code, Codex, OpenCode, Pi, Cursor CLI,
+  Copilot, Antigravity, Grok Build, Hermes and a few more). On an agent whose screen Ghostex
+  can't read (Amp, Kiro, custom agents and others), a GBot chat's first message, and any
+  message that would be the first after the agent starts again or that finds it not running
+  (or another program in front of it), waits in a card in the chat box: start the agent again
+  if needed (Full Reload, or Sleep and Wake), then press Start once it is ready. Ghostex types it once the agent has been running
+  for a few seconds. Whatever agent it runs on, every
+  chat starts by reading its brief with `ghostex gbots brief` (its name, instructions
+  and memory), and its folder's CLAUDE.md and AGENTS.md hold the same brief for agents
+  that read them. Turning off Computer use takes the screen tools away from Claude
+  Code and Codex only; on other agents it asks the GBot not to use them.
 - **Adding a GBot**: press + on the GBots heading, ask Ghostex AI for one, or run
   `ghostex gbots create --name <name> --title <role>` (add `--soul-file
   <file>` for its instructions, `--agent <id>` for what it runs on, `--icon`
@@ -6481,6 +6529,36 @@ older Ghostex still shows a "Last conversation" card with Continue and Start
 fresh when a call starts. The summary is written by a small text model of the same
 provider, with the same key, right after a conversation ends.
 
+What it reads out is set in Settings > Voice Agent > Read-out. By default it
+reads questions and their options whole, in plain words (code, paths, commands
+and links inside them still summarized), and summarizes diffs, commands, code,
+file paths and long answers instead of reading them out. Questions and options
+can be set to Whole, Summarize or Omit; Diffs, Commands, Code, File paths and
+Long answers to Summarize or Omit. Where two settings meet, the stricter one
+wins: Omit beats Summarize, and Summarize beats Whole. With Diffs or Commands
+set to Omit, Ghostex doesn't send an approval's change or command to the voice
+provider: the agent says the approval's content is hidden by your setting.
+Where that approval can be answered by voice, you can still approve or deny it
+without hearing it; some approvals can only be answered in the terminal. Its
+choices keep only what answering them does ("Allow once", "Allow and don't ask
+again", "Allow for this session", "Deny"; a choice that approves every request
+of the session or switches to auto mode says so); one Ghostex can't tell apart
+is offered by its number. An approval whose tool doesn't say whether it runs a
+command or changes files is hidden as soon as either is set to Omit. Notes
+from an earlier conversation are used for Continue, for recalling it and for
+the next summary only if every kind you set to Omit now was also omitted while
+they were made; otherwise they are left out, and on Continue or a recall the
+agent says so. For questions, code, file paths and long answers, Omit only
+tells the agent not to say them: the provider still gets the text they are in.
+With Questions and options set to Omit the agent says that a question waits
+and you answer by the option's number or in the app. When a session's agent
+writes a command or a diff into its own chat message, that text can still
+reach the provider: when you have that message read to you, and in a call
+about that session, which starts with its latest messages. Whole exists only
+for questions and options. Long questions and options can be shortened. What
+a session waits on, as the agent lists it, can carry a question's words in
+full.
+
 It needs an API key: pick xAI Grok Voice (the default) or OpenAI GPT Realtime
 in Settings > Voice Agent, pick a voice, and paste the provider's key there
 (xAI keys come from console.x.ai, OpenAI keys from platform.openai.com). The
@@ -6569,6 +6647,16 @@ with the same voice at the same speed and in the same mode. Once a call
 recalled the last conversation, it shows "Remembering last conversation" with
 Forget (a computer with an older Ghostex still offers the "Last conversation"
 card with Continue, Start fresh and Forget).
+With a phone app version that has waiting music (it comes with a new app version, not with an
+update of Ghostex on the computer or an over-the-air update of the app), a live voice call from
+the phone plays quiet waiting music while the agent works: once the agent has first spoken in the
+call, it starts when the agent has been thinking or running a tool for 1.5 s without a break,
+fades out as soon as the agent speaks or you talk, and stops when the call ends. It plays in the
+call's own audio and never plays in recorded-turn calls, Dictate or Read aloud. Its settings
+are in the phone's Settings > Voice under Calls on this phone and are kept on that phone, not on
+the computer: a Waiting music switch (off until you turn it on), its own volume from 0 to 100 %
+(30 % by default), and a choice of pieces, each with a short preview that also works while the
+switch is off. Calls from the desktop have no waiting music.
 
 The voice agent is a built-in extension, on by default; its settings are
 Settings > Voice Agent, under App in the Settings sidebar right below Dictation.
@@ -6581,7 +6669,7 @@ Voice Agent leaves the sidebar. Dictate keeps working: Settings > Dictation
 still shows the key its engine needs and Past recordings. Turn it back on and everything returns, with your voice
 settings as you left them.
 
-Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`; the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
+Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; these six are changed in Settings > Voice Agent or in the phone's Settings > Voice, which also works for a computer that runs only gxserver, and not with `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
 
 ## Remote machines, web, and mobile
 
@@ -7358,7 +7446,11 @@ agents, a connection from either side is enough.
   Accounts and Remote pages, folders, the glass picture or video, the
   interface scale and zoom, the microphone, automatic folder trust and the
   sync switches. Keyboard shortcuts come along to a computer of the same
-  system. Import settings opens the file and shows how many settings will
+  system. What the voice agent reads out (the six Read-out settings) comes
+  along too, and only your own import changes it: Import settings in the
+  Settings window, or `ghostex settings import` from a terminal outside
+  Ghostex. An import an agent runs in its session leaves those six as they are
+  and says so. Import settings opens the file and shows how many settings will
   change (Show lists which) before anything is saved; Cancel is the default.
   Settings an older Ghostex doesn't have and values it can't use are skipped
   and counted, and a file that isn't a Ghostex settings export is refused.
@@ -8143,7 +8235,8 @@ the folder's branch, and clicking it switches the folder to another branch
 right away: Recent (the branches the folder was on lately), Local and Remote (a
 remote branch with no local copy yet, which becomes a local branch tracking
 it), with a search; typing a name no branch has offers "Create <name> from
-<current branch>". If another session of the project is working right then, the
+<current branch>". If another chat is working in that folder right then (also
+one of another project whose folder is inside the same checkout), the
 folder stays put and the line under the bar offers New worktree from that
 branch instead. If the folder has uncommitted changes it asks first: Switch and
 take them (git carries them along, or says why it can't), New worktree from that
@@ -8151,9 +8244,10 @@ branch, or Cancel. Idle sessions of the project simply find the new branch on
 their next turn. When you open a chat whose folder is now on another branch than
 the one its last turn ended on (something else switched it), a "Branch changed"
 card above the chat box names both, with Switch back to check the old branch out
-again (refused while another session of the project is working or the folder has
+again (refused while a chat is working in that folder or the folder has
 uncommitted changes) and a close button; closed, it stays away until the folder
-moves to yet another branch. With a worktree picked, sending the first message
+moves to yet another branch. It does not show for a switch you made from that
+chat's own branch pill; it does show when an agent switched the folder. With a worktree picked, sending the first message
 creates it (Add Worktree's folder and setup command) and starts the chat there;
 the sidebar shows the chat under its project, with the worktree's branch on its row. The
 branch is named for you from the message: `spx-123-fix-copy-link` when it names
@@ -8888,8 +8982,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   any time with its x. SpaceO is macOS only: on Windows and Linux its rows
   are hidden. Ask agents to use SpaceO; they read `ghostex spaceo guide` to
   drive a Mac app on its hidden display.
-  The Embedded browser section holds the Chromium runtime (CEF); agents control
-  Ghostex's browser panes with `ghostex browser` (`ghostex browser --help`).
+  The Embedded browser section points to Settings > Browser, which holds the
+  Chromium runtime (CEF); agents control Ghostex's browser panes with
+  `ghostex browser` (`ghostex browser --help`).
   Commands: `ghostex spaceo guide`, `spaceo doctor`.
 - OpenCode Browse (websites in your own browser) lets agents use your real,
   signed-in Chrome (or Edge, Brave, Arc, Helium, Vivaldi, Opera, Chromium, or

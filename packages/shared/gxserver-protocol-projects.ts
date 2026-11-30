@@ -219,6 +219,9 @@ export type GxserverGitAction =
   | 'status'
   | 'statusPorcelain'
   | 'statusPorcelainZ'
+  | 'switchBranch'
+  | 'switchNewBranch'
+  | 'switchTrackBranch'
   | 'upstreamCounts'
   | 'verifyRef';
 export type GxserverWorktreeAction =

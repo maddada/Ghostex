@@ -89,8 +89,20 @@ pub(crate) fn refused_keys_for_caller(
 /// controls change them: what the refusal names instead.
 const EDITED_ON_PAGE: &[(&str, &str, &str)] = &[("remoteMachines", "Remote machines", "Remote")];
 
+/// What a refused change of the read-out settings answers, on this route and on the voice settings
+/// route (server/security_gates.rs): what was not done and where it is done, and nothing about who
+/// asked, since a check knows a caller only by what the request carries.
+pub(crate) const READ_OUT_NOT_CHANGED: &str = "What the voice agent reads out wasn't changed. Change it in Settings > Voice Agent, or in Settings > Voice on your phone.";
+
 /// The refusal's words: what can't be changed and where the user changes it.
 pub(crate) fn refusal_message(keys: &[String]) -> String {
+    if !keys.is_empty()
+        && keys.iter().all(|key| {
+            ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS.contains(&key.as_str())
+        })
+    {
+        return READ_OUT_NOT_CHANGED.to_string();
+    }
     use ghostex_settings_catalog::folder_trust::{
         TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING, TRUST_PROJECT_FOLDERS_SETTING, TURN_ON_REFUSAL,
     };

@@ -1,6 +1,7 @@
 //! The branch a chat last ran on, and the card above its chat box when the folder has moved to
-//! another branch since: the `branchChange` key of every chat frame (`{ lastBranch, currentBranch }`,
-//! or `{}` for no card), its Switch back and its close.
+//! another branch since: the `branchChange` key of every chat frame (`{ lastBranch, currentBranch }`
+//! while the card shows), its Switch back and its close. The same key says which branch the chat's
+//! folder is on now (`folderBranch`, `null` off a branch), which the chat's branch chip shows.
 //!
 //! CDXC:Git 2026-11-28 DECISION:
 //! User (Q5385, from the chat features comparison, design picked on the conversation page: "Card
@@ -13,7 +14,18 @@
 //! moves again or the next turn ends; Switch back checks the old branch out in the session's own
 //! folder, refused while another session of the project is working or the folder has uncommitted
 //! changes. Clients from before it ignore the key.
+//!
+//! CDXC:Git 2026-11-30 DECISION:
+//! User (issue #876, from a customer: "after a `git switch` made outside Ghostex, the chip kept
+//! showing the old branch until I reopened the view"; the design the user chose: "The chip follows
+//! gxserver's branch watch, so it updates when the branch changes outside Ghostex"): every frame's
+//! `branchChange` carries `folderBranch`, and the branch watch (`start_branch_watch`) reads the
+//! HEAD file of every open chat's folder once a second (one small file, no git process) and sends
+//! the chat a frame when the branch moved. So the chip, and the Branch changed card, follow a
+//! switch made in a terminal within a second or two. `folderBranch` rides inside
+//! `branchChange` so clients from before it read the value as they did: no `lastBranch`, no card.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/composer_cards.rs (the card),
+//! packages/gx-chat-core/src/extras/where_pill.rs (the chip), server/src/server/worktree_ops/session_branch.rs (the chip's switch),
 //! apps/desktop/src/app/native_chat/composer_cards.rs, apps/mobile/app/src/chat/native/cards/ComposerCards.tsx,
 //! server/src/server/worktree_ops/folder_branch.rs (`switch_session_folder_back`).
 
@@ -82,10 +94,18 @@ impl LastTurnBranch {
     }
 }
 
-/// Each session's record, by `project\u{1f}session`, so a frame never reads the database: loaded
-/// on a session's first frame and replaced on every write.
-fn records() -> &'static Mutex<HashMap<String, Option<LastTurnBranch>>> {
-    static RECORDS: OnceLock<Mutex<HashMap<String, Option<LastTurnBranch>>>> = OnceLock::new();
+/// What gxserver keeps about one chat between frames.
+#[derive(Clone, Default)]
+struct Watched {
+    record: Option<LastTurnBranch>,
+    /// The chat's folder, read with the record.
+    folder: Option<String>,
+}
+
+/// Each session's record and folder, by `project\u{1f}session`, so a frame never reads the
+/// database: loaded on a session's first frame and replaced on every write.
+fn records() -> &'static Mutex<HashMap<String, Watched>> {
+    static RECORDS: OnceLock<Mutex<HashMap<String, Watched>>> = OnceLock::new();
     RECORDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -93,9 +113,22 @@ fn record_key(project_id: &str, session_id: &str) -> String {
     format!("{project_id}\u{1f}{session_id}")
 }
 
-fn remember(project_id: &str, session_id: &str, record: Option<LastTurnBranch>) {
+/// Keeps `record` and the chat's `folder` (the one known before when `None`).
+fn remember(
+    project_id: &str,
+    session_id: &str,
+    record: Option<LastTurnBranch>,
+    folder: Option<String>,
+) {
     if let Ok(mut records) = records().lock() {
-        records.insert(record_key(project_id, session_id), record);
+        let watched = records
+            .entry(record_key(project_id, session_id))
+            .or_default();
+        if let Some(folder) = folder.or_else(|| record.as_ref().map(|record| record.folder.clone()))
+        {
+            watched.folder = Some(folder);
+        }
+        watched.record = record;
     }
 }
 
@@ -120,9 +153,28 @@ fn git_dir(folder: &str) -> Option<PathBuf> {
     None
 }
 
+/// The checkout `folder` is in: the nearest folder above it (or itself) that holds `.git`, a
+/// repository's own folder or one of its worktrees. Two chats share a checkout, and so a branch
+/// and its files, exactly when this is the same for both (`shop` and `shop/docs` do; a worktree and
+/// its repository do not). Symbolic links are followed, so one folder reached two ways is one.
+pub(crate) fn checkout_root(folder: &str) -> Option<PathBuf> {
+    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| PathBuf::from(folder));
+    folder
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
+/// The chat was removed: gxserver keeps nothing about it.
+pub(crate) fn forget(project_id: &str, session_id: &str) {
+    if let Ok(mut records) = records().lock() {
+        records.remove(&record_key(project_id, session_id));
+    }
+}
+
 /// The branch checked out in `folder`, read from its HEAD file; `None` off a branch (a detached
 /// HEAD) or outside a repository.
-fn head_branch(folder: &str) -> Option<String> {
+pub(crate) fn head_branch(folder: &str) -> Option<String> {
     let head = std::fs::read_to_string(git_dir(folder)?.join("HEAD")).ok()?;
     head.trim()
         .strip_prefix("ref: refs/heads/")
@@ -149,24 +201,112 @@ pub(crate) fn insert_branch_change(
         .lock()
         .ok()
         .and_then(|records| records.get(&key).cloned());
-    let record = cached.unwrap_or_else(|| {
+    let watched = cached.unwrap_or_else(|| {
         let paths = crate::paths::get_gxserver_paths(None);
-        let record = open_gxserver_database(&paths).ok().and_then(|db| {
-            DomainRepository::new(&db, "")
-                .get_session(project_id, session_id)
-                .ok()
-                .flatten()
-                .and_then(|session| LastTurnBranch::of(&session))
-        });
-        remember(project_id, session_id, record.clone());
-        record
+        let (record, folder) = open_gxserver_database(&paths)
+            .ok()
+            .and_then(|db| {
+                let repository = DomainRepository::new(&db, "");
+                let session = repository
+                    .get_session(project_id, session_id)
+                    .ok()
+                    .flatten()?;
+                Some((
+                    LastTurnBranch::of(&session),
+                    session_folder(&repository, &session),
+                ))
+            })
+            .unwrap_or_default();
+        remember(project_id, session_id, record.clone(), folder.clone());
+        Watched { record, folder }
     });
-    frame.insert(
-        "branchChange".to_string(),
-        record
-            .as_ref()
-            .map_or_else(|| json!({}), LastTurnBranch::frame_value),
-    );
+    let mut value = watched
+        .record
+        .as_ref()
+        .map_or_else(|| json!({}), LastTurnBranch::frame_value);
+    value["folderBranch"] = json!(watched.folder.as_deref().and_then(head_branch));
+    frame.insert("branchChange".to_string(), value);
+}
+
+/// The branch the chat's folder is on now (`Some(None)` off a branch), or `None` before the chat's
+/// first frame learned its folder.
+fn watched_folder_branch(project_id: &str, session_id: &str) -> Option<Option<String>> {
+    let folder = records().lock().ok().and_then(|records| {
+        records
+            .get(&record_key(project_id, session_id))?
+            .folder
+            .clone()
+    })?;
+    Some(head_branch(&folder))
+}
+
+/// How often the folder of each open chat is checked for a branch move.
+const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// BLOCKING. The open chats (`project/session`, the followers' own keys) whose folder moved to
+/// another branch since the pass before.
+fn moved_chats(
+    open: &[String],
+    seen: &Mutex<HashMap<String, Option<String>>>,
+) -> Vec<(String, String)> {
+    let Ok(mut seen) = seen.lock() else {
+        return Vec::new();
+    };
+    seen.retain(|key, _| open.contains(key));
+    let mut moved = Vec::new();
+    for key in open {
+        let Some((project_id, session_id)) = key.split_once('/') else {
+            continue;
+        };
+        let Some(branch) = watched_folder_branch(project_id, session_id) else {
+            continue;
+        };
+        if seen
+            .insert(key.clone(), branch.clone())
+            .is_some_and(|before| before != branch)
+        {
+            moved.push((project_id.to_string(), session_id.to_string()));
+        }
+    }
+    moved
+}
+
+/// The branch watch: once a second, every chat a client has open has its folder's HEAD file read
+/// (one small file, no git process), and a chat whose folder moved to another branch is sent a
+/// frame with its new `branchChange`. A chat nobody has open is not read.
+pub(crate) fn start_branch_watch(state: std::sync::Arc<AppState>) {
+    let seen = std::sync::Arc::new(Mutex::new(HashMap::new()));
+    let mut shutdown = state.shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        let mut clock = crate::ticks::steady_interval(WATCH_TICK);
+        loop {
+            tokio::select! {
+                _ = shutdown.recv() => break,
+                _ = clock.tick() => {}
+            }
+            let open: Vec<String> = state
+                .session_chat_followers
+                .lock()
+                .map(|followers| {
+                    followers
+                        .iter()
+                        .filter(|(_, entry)| entry.subscribers > 0)
+                        .map(|(key, _)| key.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if open.is_empty() {
+                continue;
+            }
+            let seen = seen.clone();
+            let moved = tokio::task::spawn_blocking(move || moved_chats(&open, &seen))
+                .await
+                .unwrap_or_default();
+            for (project_id, session_id) in moved {
+                crate::server::republish_session_chat(&state, &project_id, &session_id);
+            }
+        }
+    });
 }
 
 /// Whether an activity change ended a turn, quietly or with its finished dot.
@@ -217,15 +357,37 @@ fn record_turn_end(state: &AppState, project_id: &str, session_id: &str) -> bool
             dismissed_on: None,
         })
     });
+    let folder = session_folder(&repository, &session);
     if previous == next {
-        remember(project_id, session_id, next);
+        remember(project_id, session_id, next, folder);
         return false;
     }
     if write(&repository, &session, next.as_ref()).is_err() {
         return false;
     }
-    remember(project_id, session_id, next);
+    remember(project_id, session_id, next, folder);
     true
+}
+
+/// BLOCKING. The user switched this chat's folder from its branch chip
+/// (server/src/server/worktree_ops/session_branch.rs): the move is their own, so the Branch changed
+/// card stays away from this chat while the folder is on the branch they picked, as if they had
+/// closed it there.
+pub(crate) fn note_switched(state: &AppState, project_id: &str, session_id: &str) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
+        return;
+    };
+    let Some(mut record) = LastTurnBranch::of(&session) else {
+        return;
+    };
+    record.dismissed_on = head_branch(&record.folder);
+    if write(&repository, &session, Some(&record)).is_ok() {
+        remember(project_id, session_id, Some(record), None);
+    }
 }
 
 fn write(
@@ -288,7 +450,7 @@ pub(crate) async fn answer_dismiss(
             open_gxserver_database(&state.paths).map_err(|error| invalid(error.to_string()))?;
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
         write(&repository, &session, Some(&record))?;
-        remember(&project_id, &session_id, Some(record));
+        remember(&project_id, &session_id, Some(record), None);
         Ok::<_, DomainStateError>((project_id, session_id))
     })
     .await

@@ -677,9 +677,6 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
-                if self.native_docs_browser_area_covered() {
-                    return div().size_full().into_any_element();
-                }
                 return self.render_native_docs_browser_area(cx).unwrap_or_else(|| {
                     notice("files-view/t-refresh-2.svg", "Loading file".to_string())
                 });

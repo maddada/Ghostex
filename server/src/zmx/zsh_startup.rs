@@ -19,12 +19,13 @@ function _ghostex_start_agent() {{
   builtin unfunction _ghostex_start_agent
   precmd_functions+=(_ghostex_session_bin_first)
   (( ! ${{+functions[p10k]}} )) || p10k clear-instant-prompt
-  builtin eval {}
+  {{ builtin eval {} }} always {{ builtin unset {} }}
   return 0
 }}
 precmd_functions=(_ghostex_start_agent "${{precmd_functions[@]}}")
 "#,
         shell_quote(startup),
+        super::foreground_job::AGENT_LAUNCH_MARK,
     );
     exec_with_zshenv(shell_path, &zshenv)
 }
