@@ -269,7 +269,7 @@ pub fn model_menu_projection(
         .unwrap_or_else(|| model_menu_opening_tab(&entries, context.provider));
     let search_enabled = model_menu_search_enabled(&entries, tab, favorites);
     let query = search_query(&entries, tab, view, favorites);
-    let traits = model_menu_traits(
+    let mut traits = model_menu_traits(
         &entries,
         &context.descriptors,
         context.provider.map(|provider| provider.as_str()),
@@ -280,6 +280,15 @@ pub fn model_menu_projection(
             .and_then(Value::as_str),
         catalog,
     );
+    // CDXC:SessionChat 2026-11-29 WHY:
+    // The Fast button's note says the agent keeps Fast for new sessions, which is what Codex's
+    // `/fast` does in a terminal (it saves to `~/.codex/config.toml`). A Native chat sends the
+    // tier with each message and saves nothing, so the note would be false there and is left out.
+    if context.raw.get("nonCliMode").and_then(Value::as_bool) == Some(true) {
+        for fast in traits.iter_mut().filter(|entry| entry.id == "fastMode") {
+            fast.hint = None;
+        }
+    }
     let current = ModelMenuCurrent {
         provider: context
             .provider

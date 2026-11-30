@@ -316,7 +316,30 @@ case " $* " in *" nest "*) codex exec inner ;; esac
         path
     }
 
-    /// Runs `codex <args>` with PATH made of the given folders, the way a session's shell finds it.
+    /// The system tools the wrappers call, linked into a folder of their own.
+    ///
+    /// CDXC:AgentProviders 2026-11-30 WHY:
+    /// The tests' PATH ended in `/usr/bin:/bin`, where a computer's real `codex` can live. On such a computer the wrappers ran past the stand-ins into it: `wrappers_with_no_real_codex_behind_them_stop` found a Codex after all, and `codex_run_inside_codex_still_finds_the_real_codex` ran `codex exec inner` on the signed-in account, a real request to the model (seen on 2026-11-30). The PATH now ends in this folder, which holds only the tools the scripts use, so no test can reach a `codex` it did not write.
+    fn system_tools(root: &Path) -> PathBuf {
+        let tools = root.join("system-tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        for tool in ["dirname", "grep", "head", "wc"] {
+            let link = tools.join(tool);
+            if link.exists() {
+                continue;
+            }
+            let real = ["/usr/bin", "/bin"]
+                .iter()
+                .map(|dir| Path::new(dir).join(tool))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| panic!("no {tool} in /usr/bin or /bin"));
+            std::os::unix::fs::symlink(real, link).unwrap();
+        }
+        tools
+    }
+
+    /// Runs `codex <args>` with PATH made of the given folders and the tools the wrappers call
+    /// (`system_tools`), the way a session's shell finds it.
     fn run_codex(
         root: &Path,
         path_dirs: &[PathBuf],
@@ -329,7 +352,7 @@ case " $* " in *" nest "*) codex exec inner ;; esac
             .iter()
             .map(|dir| dir.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
-        path.push("/usr/bin:/bin".to_string());
+        path.push(system_tools(root).to_string_lossy().into_owned());
         let output = std::process::Command::new("/bin/sh")
             .arg("-c")
             .arg("codex \"$@\"")

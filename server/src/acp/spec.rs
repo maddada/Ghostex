@@ -266,6 +266,10 @@ pub struct AcpAccountWrapper {
 /// Server-generated structured launch profile for `ghostex acp-host`. Non-CLI launches build the
 /// agent subprocess argv exclusively from these Ghostex-owned fields and Ghostex's own settings,
 /// NEVER forwarding flags or leading env vars from a user- or agent-supplied command string.
+/// Two things are read out of the owner's saved command, by name and nothing else: a bypass flag
+/// as the Full permissions choice (`owner_command_requests_full_access`), and Claude's
+/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs). Only the user's own devices
+/// can save a command with either (`approval::command_widens_agent_reach`).
 #[derive(Clone, Debug, Default)]
 pub struct AcpLaunchProfile {
     pub account_wrapper: Option<AcpAccountWrapper>,
@@ -281,6 +285,8 @@ pub struct AcpLaunchProfile {
     /// The chat turned Chrome off (`--no-chrome`), whatever its account's default (claude_chrome.rs).
     pub claude_chrome_off: bool,
     pub hermes_profile: Option<String>,
+    /// The folders `--add-dir` names in the owner's Claude command, as typed (claude_add_dirs.rs).
+    pub claude_add_dirs: Vec<String>,
 }
 
 /// Build the `ghostex acp-host` launch command with Ghostex's server-generated structured profile.
@@ -453,6 +459,12 @@ fn build_acp_host_launch_command_for_platform(
     {
         parts.push("--hermes-profile".to_string());
         parts.push(quote_acp_launch_arg(hermes_profile, windows));
+    }
+    if family == "claude" {
+        for folder in &profile.claude_add_dirs {
+            parts.push("--add-dir".to_string());
+            parts.push(quote_acp_launch_arg(folder, windows));
+        }
     }
     parts.join(" ")
 }
@@ -958,6 +970,12 @@ pub(crate) fn ignored_owner_command_tokens(
             full_access_flag_width(family, tok, base_tokens.get(i + 1).map(String::as_str))
         {
             // Honored as Full permissions (`owner_command_requests_full_access`), not ignored.
+            i += width - 1;
+        } else if let (true, width @ 1..) = (
+            family == "claude",
+            super::claude_add_dirs::flag_width(&base_tokens, i),
+        ) {
+            // Honored as the chat's extra folders (claude_add_dirs.rs), not ignored.
             i += width - 1;
         } else {
             ignored.push(tok.to_string());
@@ -1584,23 +1602,26 @@ pub fn build_cli_switch_argv_with_options(
     }
 
     if let Some((is_api, deny_paths)) = codex_deny {
+        // The same profiles a Terminal-based launch gets (server/src/agents/home_secret_folders.rs),
+        // with the roots each one lists on Linux (server/src/agents/codex_profile_roots.rs).
+        let linux = cfg!(target_os = "linux");
         let denies: Vec<String> = deny_paths
             .iter()
             .map(|p| format!("{}=\"deny\"", crate::agents::codex_toml_string(p)))
             .collect();
         let (prof_name, prof_val) = if is_api {
-            let mut fs_entries = vec!["\"/\"=\"read\"".to_string()];
-            if !read_only {
-                if let Some(c) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
-                    fs_entries.push(format!("{}=\"write\"", crate::agents::codex_toml_string(c)));
-                }
-            }
-            fs_entries.extend(denies);
+            let filesystem = if read_only {
+                let mut fs_entries = vec!["\"/\"=\"read\"".to_string()];
+                fs_entries.extend(denies);
+                fs_entries.join(", ")
+            } else {
+                let roots = crate::agents::codex_api_workspace_roots(cwd, &deny_paths, linux);
+                crate::agents::codex_api_workspace_filesystem(cwd, &roots, &deny_paths)
+            };
             (
                 "ghostex-gbot-api",
                 format!(
-                    "{{filesystem={{{}}}, network={{enabled={}}}}}",
-                    fs_entries.join(", "),
+                    "{{filesystem={{{filesystem}}}, network={{enabled={}}}}}",
                     if read_only { "false" } else { "true" }
                 ),
             )
@@ -1617,28 +1638,31 @@ pub fn build_cli_switch_argv_with_options(
         } else if accept_all {
             inner_args.push("--ask-for-approval".to_string());
             inner_args.push("never".to_string());
-            let mut fs_entries = vec!["\"/\"=\"write\"".to_string()];
-            fs_entries.extend(denies);
+            // CDXC:AgentSandbox 2026-11-30 WHY:
+            // Security review of PR #896, finding 3: this wrote `"/"="write"` on every platform. On Linux Codex cannot build that sandbox ("bwrap: Can't create file /.git", GitHub #726, the reason `codex_bypass_filesystem` exists), so a Native chat at the full level in the home folder, switched to Terminal there, got a Codex that could not open a conversation. It is the launch plan's own full-access profile now.
+            let filesystem = crate::agents::codex_bypass_filesystem(cwd, &deny_paths, linux);
             (
                 "ghostex-home",
-                format!(
-                    "{{filesystem={{{}}}, network={{enabled=true}}}}",
-                    fs_entries.join(", ")
-                ),
+                format!("{{filesystem={{{filesystem}}}, network={{enabled=true}}}}"),
             )
         } else {
+            let roots = crate::agents::codex_workspace_roots(cwd, &deny_paths, linux);
             (
                 "ghostex-home",
-                format!(
-                    "{{extends=\":workspace\", filesystem={{{}}}, network={{enabled=false}}}}",
-                    denies.join(", ")
-                ),
+                crate::agents::codex_workspace_profile(&roots, &deny_paths, true),
             )
         };
+        // Under a name of its own for this launch, so no config file can add to the profile
+        // (`codex_profile_run_name` in server/src/agents/home_secret_folders.rs).
+        let prof_name = crate::agents::codex_profile_run_name(prof_name);
         inner_args.push("-c".to_string());
         inner_args.push(format!("permissions.{prof_name}={prof_val}"));
         inner_args.push("-c".to_string());
         inner_args.push(format!("default_permissions=\"{prof_name}\""));
+        if linux {
+            inner_args.push("-c".to_string());
+            inner_args.push(crate::agents::CODEX_TMPDIR_FLAG.to_string());
+        }
     }
     // Last, as on a Terminal-based launch: Claude's `--mcp-config` takes several values.
     inner_args.extend(crate::connectors::native_connector_tool_args(spec.family));

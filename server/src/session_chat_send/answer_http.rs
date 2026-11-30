@@ -775,6 +775,22 @@ async fn answer_session_chat_prompt(
         };
     }
     if kind == "restartAgent" {
+        // CDXC:Security 2026-11-30 WHY:
+        // Security review of PR #893, finding 4: closing one of a Native host's notices
+        // (`dismissAgentNote`) takes it off every client of the chat, and a session may answer its
+        // own chat's prompts unasked, so the chat's own agent could have closed "Auto-review
+        // denied a command" before the person saw it. Only one of the person's own devices closes
+        // these; a session's request is answered as done and changes nothing.
+        if params.get("actionId").and_then(Value::as_str)
+            == Some(crate::session_chat_agent_restart::ACTION_DISMISS_AGENT_NOTE)
+            && !caller.is_some_and(crate::security::Principal::is_user_device)
+        {
+            return routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({ "queued": false })),
+            );
+        }
         return match crate::session_chat_agent_restart::restart(state, &params).await {
             Ok(()) => routed_json(
                 Some(endpoint_path),
@@ -1450,49 +1466,17 @@ async fn answer_session_chat_prompt(
                     &crate::session_chat_send::build_codex_ask_answer_keys(&questions, &selections),
                 ),
                 Some("antigravity") => {
-                    let screen =
-                        crate::session_chat_send::capture_session_terminal_text(&target.zmx_name)
-                            .await;
-                    // CDXC:SessionChat 2026-11-29 WHY: The answer is digits typed into the question panel, and Antigravity's permission panel reads the same digits ("1" is "Yes, run command"). A command line holding `Question 1/1:` and `esc Skip` passed the old check, which looked for both anywhere on the screen, so the question's first option approved the command (the security review of #866). An answer is refused while a permission panel is on screen, and the question panel must be the live one at the bottom.
-                    if screen.as_deref().is_some_and(|screen_text| {
-                        crate::session_chat_antigravity_permission::detect_antigravity_permission_picker(
-                            screen_text,
-                        )
-                        .is_some()
-                    }) {
-                        return domain_error_response(
-                            endpoint_path,
-                            request_id,
-                            DomainStateError {
-                                code: crate::session_chat_send::ANSWER_IN_TERMINAL,
-                                message: "Antigravity is asking for permission on its screen, so the answer to its question was not sent. Answer both in the terminal."
-                                    .to_string(),
-                            },
-                        );
-                    }
-                    let on_screen = screen.as_deref().is_some_and(|screen_text| {
-                        crate::session_chat_send::antigravity_question_panel_at_start(
-                            &questions,
-                            screen_text,
-                        )
-                    });
-                    if !on_screen {
-                        return domain_error_response(
-                            endpoint_path,
-                            request_id,
-                            DomainStateError {
-                                code: crate::session_chat_send::ANSWER_IN_TERMINAL,
-                                message: "Antigravity's question is not on screen at its first question, so the answer was not sent. Answer it in the terminal."
-                                    .to_string(),
-                            },
-                        );
-                    }
-                    crate::session_chat_send::build_ask_answer_steps(
-                        &crate::session_chat_send::build_antigravity_ask_answer_keys(
-                            &questions,
-                            &selections,
-                        ),
+                    if let Err(error) = crate::session_chat_send::answer_antigravity_question(
+                        &target,
+                        &questions,
+                        &selections,
                     )
+                    .await
+                    {
+                        crate::session_chat_send::refresh_card_after_refusal(state, &target);
+                        return domain_error_response(endpoint_path, request_id, error);
+                    }
+                    Vec::new()
                 }
                 Some("copilot") => {
                     let keys =
@@ -1869,6 +1853,27 @@ async fn answer_session_chat_prompt(
                 Ok(pick) => pick,
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
+            // A row of Antigravity's permission panel goes through a guard of its own, bound to
+            // the panel the pick was made on (antigravity_row_answer.rs).
+            let antigravity_row =
+                (crate::session_chat_options::session_chat_option_agent(agent.as_deref())
+                    == Some(crate::session_chat_options::SessionChatOptionAgent::Antigravity))
+                .then(|| {
+                    crate::session_chat_send::antigravity_row_pick_on_screen(
+                        screen.as_deref(),
+                        choice_index,
+                        verified.as_ref(),
+                    )
+                })
+                .flatten()
+                .transpose();
+            let antigravity_row = match antigravity_row {
+                Ok(pick) => pick,
+                Err(error) => {
+                    crate::session_chat_send::refresh_card_after_refusal(state, &target);
+                    return domain_error_response(endpoint_path, request_id, error);
+                }
+            };
             let Some(answer_key) = answer_key else {
                 return domain_error_response(
                     endpoint_path,
@@ -1889,6 +1894,14 @@ async fn answer_session_chat_prompt(
                 ]
             } else if let Some(pick) = omp_row {
                 vec![crate::session_chat_send::SessionChatSendStep::GuardOmpApprovalRow(pick)]
+            } else if let Some(pick) = antigravity_row {
+                if let Err(error) =
+                    crate::session_chat_send::answer_antigravity_row(&target, pick).await
+                {
+                    crate::session_chat_send::refresh_card_after_refusal(state, &target);
+                    return domain_error_response(endpoint_path, request_id, error);
+                }
+                Vec::new()
             } else {
                 crate::session_chat_send::build_terminal_picker_answer_steps(&answer_key)
             }

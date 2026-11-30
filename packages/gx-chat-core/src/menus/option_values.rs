@@ -185,7 +185,10 @@ fn is_tracked_value(descriptor: &OptionDescriptor, value: &str) -> bool {
         return if descriptor.id == "fastMode" {
             value == "on" || value == "off"
         } else {
-            descriptor.id == "mode" && (value == "plan" || value == "default")
+            matches!(
+                descriptor.id.as_str(),
+                "mode" | crate::menus::option_menu::NATIVE_PLAN_MODE_ID
+            ) && (value == "plan" || value == "default")
         };
     }
     descriptor
@@ -436,6 +439,8 @@ pub struct DetectedOptions {
     /// Codex's permission mode.
     pub permissions: Option<DetectedChoice>,
     pub fast: Option<bool>,
+    /// Whether a Native Codex chat is in Plan mode (its `mode` is the approval level).
+    pub plan: Option<bool>,
     pub detected_at: String,
 }
 
@@ -460,6 +465,7 @@ impl DetectedOptions {
             mode: choice("mode"),
             permissions: choice("permissions"),
             fast: object.get("fast").and_then(Value::as_bool),
+            plan: object.get("plan").and_then(Value::as_bool),
             detected_at: object
                 .get("detectedAt")
                 .and_then(Value::as_str)
@@ -693,6 +699,17 @@ pub fn apply_detected_options(
         if offered {
             apply(&mut next, CODEX_PERMISSIONS_ID, permissions);
         }
+    }
+    if let Some(plan) = detected.plan {
+        apply(
+            &mut next,
+            crate::menus::option_menu::NATIVE_PLAN_MODE_ID,
+            &DetectedChoice {
+                value: if plan { "plan" } else { "default" }.to_string(),
+                label: if plan { "Plan" } else { "Default" }.to_string(),
+                source: None,
+            },
+        );
     }
     if detected.fast.is_some() || codex_terminal_model {
         let on = detected.fast == Some(true);

@@ -4,6 +4,7 @@ mod command;
 mod delivery;
 mod item;
 mod playbook;
+mod read_grants;
 mod setup;
 mod sleep_threads;
 mod status;
@@ -13,4 +14,5 @@ mod usage_room;
 pub(super) use command::{
     asking_conversation, create_coordinator_from, run, target_coordinator as target_session,
 };
+pub(crate) use read_grants::hand_body_file;
 pub(crate) use threads::{created_or_late, LateStart};

@@ -308,6 +308,9 @@ fn autopilot_widening(before: &AutopilotConfig, after: &AutopilotConfig) -> Opti
     if after.read_only_leave_plan && !before.read_only_leave_plan {
         changes.push("Autopilot may take read-only threads out of plan mode".to_string());
     }
+    if before.leave_flagged_removals && !after.leave_flagged_removals {
+        changes.push("Autopilot may answer removals Claude flagged as dangerous".to_string());
+    }
     let limits = |config: &AutopilotConfig| {
         serde_json::to_value(&config.limits)
             .ok()
