@@ -457,8 +457,8 @@ view from the strip.
   it the next time Ghostex starts (Keep installed undoes that until then); on
   Windows a Reinstall while it runs is done at the next start too. If the
   runtime does not start, the view says why: Retry downloads a clean copy and
-  starts it, and a notice without Retry (Browser features unavailable) says
-  what to do and needs Ghostex restarted.
+  starts it, Details shows the exact reason, and a notice without Retry
+  (Browser features unavailable) says what to do and needs Ghostex restarted.
   Annotate the current page
   with Agentation (the pen) in the Browser toolbar; GitHub pages disallow that tool.
   Each element, text or area you pick is captured as a picture along with

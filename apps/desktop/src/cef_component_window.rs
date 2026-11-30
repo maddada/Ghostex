@@ -378,9 +378,9 @@ impl GhostexGpuiApp {
                 );
                 self.start_cef_component_install(cx);
             }
-            Err(message) => {
+            Err(problem) => {
                 self.open_cef_component_window(
-                    CefComponentWindowState::Failed(message),
+                    CefComponentWindowState::Failed(problem.detail),
                     expected_cef_component_version(),
                     cx,
                 );
@@ -594,6 +594,50 @@ impl GhostexGpuiApp {
                 window.refresh();
             });
         }
+    }
+}
+
+/// Why a runtime on disk cannot be started: what kind of problem it is (which picks the plain
+/// sentence the web views show, app/helpers/web_runtime.rs) and the exact reason, shown only
+/// behind Details.
+#[derive(Debug)]
+pub(crate) struct CefRuntimeProblem {
+    #[allow(dead_code)]
+    // read by the app's web views, not by the ghostex-gpui-cef-bootstrap binary
+    pub(crate) kind: CefRuntimeProblemKind,
+    pub(crate) detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CefRuntimeProblemKind {
+    /// A file the runtime needs is gone, or the files failed their signature check: a clean
+    /// download fixes it.
+    FilesUnusable,
+    /// Anything else.
+    Other,
+}
+
+impl CefRuntimeProblem {
+    fn files_unusable(detail: String) -> Self {
+        Self {
+            kind: CefRuntimeProblemKind::FilesUnusable,
+            detail,
+        }
+    }
+}
+
+impl From<String> for CefRuntimeProblem {
+    fn from(detail: String) -> Self {
+        Self {
+            kind: CefRuntimeProblemKind::Other,
+            detail,
+        }
+    }
+}
+
+impl From<CefRuntimeProblem> for String {
+    fn from(problem: CefRuntimeProblem) -> Self {
+        problem.detail
     }
 }
 
@@ -841,11 +885,19 @@ pub(crate) fn older_cef_component_installed() -> bool {
             .is_some()
 }
 
-pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, String> {
+pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, CefRuntimeProblem> {
     #[cfg(target_os = "linux")]
     {
         let (source, skipped) = linux_cef_runtime_source_for_process();
-        return linux_cef_runtime_readiness(source, &skipped, component_cef_runtime_readiness);
+        // The skipped folders are added to the reason as text; its kind is the component's.
+        let mut kind = CefRuntimeProblemKind::Other;
+        let readiness = linux_cef_runtime_readiness(source, &skipped, || {
+            component_cef_runtime_readiness().map_err(|problem| {
+                kind = problem.kind;
+                problem.detail
+            })
+        });
+        return readiness.map_err(|detail| CefRuntimeProblem { kind, detail });
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -862,7 +914,7 @@ pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, St
 }
 
 /// Whether the sealed CEF component is installed and verified, or still has to be downloaded.
-fn component_cef_runtime_readiness() -> Result<CefRuntimeReadiness, String> {
+fn component_cef_runtime_readiness() -> Result<CefRuntimeReadiness, CefRuntimeProblem> {
     let store = on_demand_component_store()?
         .ok_or_else(|| "The sealed CEF component manifest is unavailable.".to_string())?;
     let component = store.component(CEF_COMPONENT).ok_or_else(|| {
@@ -873,7 +925,8 @@ fn component_cef_runtime_readiness() -> Result<CefRuntimeReadiness, String> {
         return Err(format!(
             "The sealed CEF component version {} does not match this app's required version {expected_version}.",
             component.component_version
-        ));
+        )
+        .into());
     }
     let installed = store.query_current(CEF_COMPONENT)?;
     if !installed.installed {
@@ -914,7 +967,7 @@ fn install_and_verify_cef_component(
         });
     };
     let installed = store.install(CEF_COMPONENT, &mut report_progress)?;
-    verify_cef_runtime_dir(&installed.path)
+    verify_cef_runtime_dir(&installed.path).map_err(String::from)
 }
 
 /// Installs the CEF component for the app's Install / Reinstall (web views and Plugins). A plain
@@ -947,7 +1000,7 @@ pub(crate) fn install_and_verify_cef_component_phases(
         let _ = progress_tx.unbounded_send(progress.phase);
     };
     let installed = store.install(CEF_COMPONENT, &mut report_progress)?;
-    verify_cef_runtime_dir(&installed.path)
+    verify_cef_runtime_dir(&installed.path).map_err(String::from)
 }
 
 /// Removes the component store's copy of the CEF component. A runtime bundled next to the app
@@ -1136,27 +1189,27 @@ fn verify_cef_runtime_files(runtime_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), String> {
+fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
     #[cfg(target_os = "linux")]
-    verify_cef_runtime_files(runtime_dir)?;
+    verify_cef_runtime_files(runtime_dir).map_err(CefRuntimeProblem::files_unusable)?;
     #[cfg(target_os = "macos")]
     let library_path = runtime_dir.join(CEF_FRAMEWORK_EXECUTABLE_RELATIVE_PATH);
     #[cfg(target_os = "windows")]
     let library_path = runtime_dir.join("libcef.dll");
     #[cfg(not(target_os = "linux"))]
     if !library_path.is_file() {
-        return Err(format!(
+        return Err(CefRuntimeProblem::files_unusable(format!(
             "The verified CEF component is missing its runtime library at {}.",
             library_path.display()
-        ));
+        )));
     }
     #[cfg(target_os = "windows")]
     for required in [runtime_dir.join("icudtl.dat"), runtime_dir.join("locales")] {
         if !required.exists() {
-            return Err(format!(
+            return Err(CefRuntimeProblem::files_unusable(format!(
                 "The verified CEF component is missing a required runtime resource at {}.",
                 required.display()
-            ));
+            )));
         }
     }
     #[cfg(target_os = "macos")]
@@ -1171,7 +1224,7 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), String> {
         .map_err(|error| format!("Could not verify the downloaded CEF signature: {error}"))?;
     #[cfg(target_os = "macos")]
     if !verification.status.success() {
-        return Err("The downloaded CEF component failed macOS code-signature verification. Retry to download a clean copy.".to_string());
+        return Err(CefRuntimeProblem::files_unusable("The downloaded CEF component failed macOS code-signature verification. Retry to download a clean copy.".to_string()));
     }
 
     #[cfg(target_os = "macos")]
@@ -1186,7 +1239,8 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), String> {
             "The downloaded CEF component is signed by a different Developer ID team (app: {}, CEF: {}).",
             app_team.as_deref().unwrap_or("ad hoc"),
             cef_team.as_deref().unwrap_or("ad hoc")
-        ));
+        )
+        .into());
     }
     Ok(())
 }

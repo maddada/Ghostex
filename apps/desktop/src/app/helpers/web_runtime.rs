@@ -46,10 +46,11 @@ pub(crate) fn cef_init_unavailable_notice() -> String {
     }
 }
 
-/// What the web views say when installing the runtime failed: the two causes a person can act on
-/// in plain words (no connection; on Windows, files another process still holds open, which read
-/// as "Access is denied. (os error 5)"), anything else as the installer reported it. The log keeps
-/// the raw error (`gpui.cefRuntime.installFailed`).
+/// What the web views say when installing the runtime failed, in plain words: the two causes a
+/// person can act on (no connection; on Windows, files another process still holds open, which
+/// read as "Access is denied. (os error 5)"), otherwise that it could not be installed. The
+/// installer's own message goes behind Details (`set_web_runtime_failure`), and the log keeps it
+/// (`gpui.cefRuntime.installFailed`).
 pub(crate) fn web_runtime_install_failure_notice(error: &str) -> String {
     if crate::component_store::is_no_connection_failure(error) {
         return "Ghostex could not reach the download for the web runtime. Check the internet connection, then press Retry.".to_string();
@@ -61,7 +62,26 @@ pub(crate) fn web_runtime_install_failure_notice(error: &str) -> String {
     if in_use {
         return "Windows is still using the web runtime's files, so they could not be replaced. Restart Ghostex, then press Retry.".to_string();
     }
-    error.to_string()
+    "The web runtime could not be installed. Press Retry to try again.".to_string()
+}
+
+/// What the web views say when the runtime on disk did not start, by the kind of problem its
+/// check found (cef_component_window.rs).
+///
+/// CDXC:CefRuntime 2026-11-30 WHY:
+/// GitHub #889: the card showed the check's own sentence, "The verified CEF component is missing its runtime library at C:\…\libcef.dll": internal words and a raw path, against the card wording rule (CDXC decision 2026-11-03: plain sentences, raw output only behind Details). The card now says what happened and what Retry does, and the exact reason opens with Details.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) fn web_runtime_start_failure_notice(
+    kind: crate::cef_component_window::CefRuntimeProblemKind,
+) -> String {
+    use crate::cef_component_window::CefRuntimeProblemKind;
+    match kind {
+        CefRuntimeProblemKind::FilesUnusable => {
+            "Some of the web runtime's files are missing or damaged. Press Retry to download a clean copy."
+        }
+        CefRuntimeProblemKind::Other => "The web runtime could not start. Press Retry to try again.",
+    }
+    .to_string()
 }
 
 static WEB_RUNTIME_STATE: Mutex<WebRuntimeState> = Mutex::new(WebRuntimeState::NotInstalled);
@@ -99,6 +119,35 @@ pub(crate) fn set_web_runtime_state(state: WebRuntimeState) {
     if let Ok(mut current) = WEB_RUNTIME_STATE.lock() {
         *current = state;
     }
+    // The exact reason belongs to the failure it came with (`set_web_runtime_failure`).
+    if let Ok(mut details) = WEB_RUNTIME_FAILURE_DETAILS.lock() {
+        *details = None;
+    }
+    WEB_RUNTIME_DETAILS_SHOWN.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The exact reason behind the failure the web views show, and whether Details has it open.
+static WEB_RUNTIME_FAILURE_DETAILS: Mutex<Option<String>> = Mutex::new(None);
+static WEB_RUNTIME_DETAILS_SHOWN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// A failed install or start: `notice` is what the web views say, `details` the exact reason
+/// their Details button opens.
+pub(crate) fn set_web_runtime_failure(notice: String, details: String) {
+    set_web_runtime_state(WebRuntimeState::Failed(notice));
+    if let Ok(mut current) = WEB_RUNTIME_FAILURE_DETAILS.lock() {
+        *current = Some(details);
+    }
+}
+
+/// Whether Details has the exact reason open.
+pub(crate) fn web_runtime_details_shown() -> bool {
+    WEB_RUNTIME_DETAILS_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The card's Details / Hide details button.
+pub(crate) fn toggle_web_runtime_details() {
+    WEB_RUNTIME_DETAILS_SHOWN.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// True when a browser area can be created: the runtime is on disk (it starts on first use) or
@@ -123,6 +172,9 @@ pub(crate) struct WebRuntimePrompt {
     pub(crate) title: Option<String>,
     pub(crate) message: String,
     pub(crate) action: Option<WebRuntimePromptAction>,
+    /// `Some` while the failure has an exact reason to show: whether Details has it open (it is
+    /// then the second paragraph of `message`).
+    pub(crate) details_shown: Option<bool>,
 }
 
 /// The prompt for `subject` ("The Browser", "This file", an extension's name), or `None` while the
@@ -139,6 +191,7 @@ pub(crate) fn web_runtime_install_prompt(subject: &str) -> Option<WebRuntimeProm
                     .unwrap_or_else(|| "an".to_string())
             ),
             action: Some(WebRuntimePromptAction::Install),
+            details_shown: None,
         }),
         WebRuntimeState::Installing(phase) => Some(WebRuntimePrompt {
             title: Some(
@@ -151,16 +204,29 @@ pub(crate) fn web_runtime_install_prompt(subject: &str) -> Option<WebRuntimeProm
             ),
             message: web_runtime_install_phase_label(phase).to_string(),
             action: None,
+            details_shown: None,
         }),
-        WebRuntimeState::Failed(message) => Some(WebRuntimePrompt {
-            title: Some("The web runtime needs another try".to_string()),
-            message,
-            action: Some(WebRuntimePromptAction::Retry),
-        }),
+        WebRuntimeState::Failed(message) => {
+            let details = WEB_RUNTIME_FAILURE_DETAILS
+                .lock()
+                .ok()
+                .and_then(|details| details.clone());
+            let shown = web_runtime_details_shown();
+            Some(WebRuntimePrompt {
+                title: Some("The web runtime needs another try".to_string()),
+                message: match &details {
+                    Some(details) if shown => format!("{message}\n\n{details}"),
+                    _ => message,
+                },
+                action: Some(WebRuntimePromptAction::Retry),
+                details_shown: details.map(|_| shown),
+            })
+        }
         WebRuntimeState::Unavailable(message) => Some(WebRuntimePrompt {
             title: Some("Browser features unavailable".to_string()),
             message,
             action: None,
+            details_shown: None,
         }),
     }
 }

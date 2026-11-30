@@ -62,7 +62,7 @@ impl GhostexGpuiApp {
                         set_web_runtime_state(WebRuntimeState::NotInstalled);
                         this.refresh_web_runtime_views(cx);
                     }
-                    Err(message) => this.fail_web_runtime_start(message, cx),
+                    Err(problem) => this.fail_web_runtime_start(problem, cx),
                 });
             })
             .detach();
@@ -73,7 +73,14 @@ impl GhostexGpuiApp {
 
     /// Verification or `cef::initialize` failed: the web views show the failure notice (and Retry
     /// only when initialization can still be retried in this process).
-    pub(crate) fn fail_web_runtime_start(&mut self, message: String, cx: &mut gpui::Context<Self>) {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub(crate) fn fail_web_runtime_start(
+        &mut self,
+        problem: impl Into<cef_component_window::CefRuntimeProblem>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let problem = problem.into();
+        let message = problem.detail;
         self.cef_runtime_requested = false;
         let permanent = cef::init_permanently_failed();
         // Kept in both logs, with the file this process loaded and the folder it was pointed at:
@@ -118,7 +125,7 @@ impl GhostexGpuiApp {
                 cx,
             );
         } else {
-            set_web_runtime_state(WebRuntimeState::Failed(message));
+            set_web_runtime_failure(web_runtime_start_failure_notice(problem.kind), message);
             self.refresh_web_runtime_views(cx);
         }
     }
@@ -226,7 +233,6 @@ impl GhostexGpuiApp {
                         }),
                     );
                 }
-                let result = result.map_err(|error| web_runtime_install_failure_notice(&error));
                 match result {
                     Ok(()) if started => {}
                     Ok(()) => {
@@ -239,11 +245,12 @@ impl GhostexGpuiApp {
                         set_web_runtime_state(WebRuntimeState::Installed);
                         this.resume_web_views_after_install(cx);
                     }
-                    Err(message) if started => {
-                        this.plugin_settings_action_errors.insert("cef", message);
+                    Err(error) if started => {
+                        this.plugin_settings_action_errors
+                            .insert("cef", web_runtime_install_failure_notice(&error));
                     }
-                    Err(message) => {
-                        set_web_runtime_state(WebRuntimeState::Failed(message));
+                    Err(error) => {
+                        set_web_runtime_failure(web_runtime_install_failure_notice(&error), error);
                     }
                 }
                 this.refresh_web_runtime_views(cx);
