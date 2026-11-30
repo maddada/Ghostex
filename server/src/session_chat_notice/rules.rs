@@ -21,16 +21,17 @@ pub(super) const OPEN_TERMINAL: NoticeActionSpec = NoticeActionSpec {
     send: None,
 };
 
-/// Sign in on a terminal chat's sign-in menu (Codex's, Antigravity's): Enter picks the menu's first
-/// row, the browser sign-in, in the agent's own terminal.
+/// Sign in on Antigravity's terminal sign-in menu: gxserver writes Enter, which picks the menu's
+/// first row (the browser sign-in) in the agent's own terminal, after reading the menu again
+/// (terminal_sign_in.rs). Classify keeps it only while the menu matches row by row.
 const TERMINAL_SIGN_IN: NoticeActionSpec = NoticeActionSpec {
-    id: "signInTerminal",
+    id: SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL,
     label: "Sign in",
-    kind: SessionChatTerminalNoticeActionKind::SendKeys,
-    send: Some("\r"),
+    kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+    send: None,
 };
 
-const TERMINAL_SIGN_IN_DETAIL_CODEX: &str = "Codex isn't signed in on the computer. Sign in opens the sign-in page in its browser, and your message goes out as soon as you're done.";
+const TERMINAL_SIGN_IN_DETAIL_CODEX: &str = "Codex isn't signed in on the computer. Sign in from Terminal view, and your message goes out as soon as you're done.";
 
 const TERMINAL_SIGN_IN_DETAIL_ANTIGRAVITY: &str = "Antigravity isn't signed in on the computer. Sign in opens Google's sign-in page in its browser, and your message goes out as soon as you're done.";
 
@@ -120,8 +121,8 @@ const CODEX_RULES: &[NoticeRule] = &[
                 scope: NoticeScope::Banner,
                 parts: &[
                     NoticePart::Text("Login expired"),
-                    NoticePart::Gap(40),
-                    NoticePart::Text("/login"),
+                    NoticePart::Gap(4),
+                    NoticePart::Text("Please run /login"),
                 ],
                 corroborators: &[],
             },
@@ -146,9 +147,8 @@ const CODEX_RULES: &[NoticeRule] = &[
         actions: &[OPEN_TERMINAL],
         quote_evidence: true,
     },
-    // A signed-out Codex opens on its sign-in menu, whose first row (Enter) is Sign in with
-    // ChatGPT: Sign in answers it, and Codex opens the browser on the computer
-    // (CDXC:AgentProviders 2026-11-30 in session_chat_agent_sign_in.rs).
+    // A signed-out Codex opens on its sign-in menu, whose first row is Sign in with ChatGPT; the
+    // card points at Terminal view, where the menu is answered.
     NoticeRule {
         kind: SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
         severity: SessionChatTerminalNoticeSeverity::Info,
@@ -167,7 +167,7 @@ const CODEX_RULES: &[NoticeRule] = &[
                 corroborators: &[],
             },
         ],
-        actions: &[TERMINAL_SIGN_IN, OPEN_TERMINAL],
+        actions: &[OPEN_TERMINAL],
         quote_evidence: true,
     },
     NoticeRule {

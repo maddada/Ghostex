@@ -5,8 +5,8 @@
 use crate::session_chat_composer::{session_composer_verdict, SessionChatComposerState};
 use crate::session_chat_notice::{
     classify_session_chat_terminal_notice, SessionChatTerminalNoticeAction,
-    SessionChatTerminalNoticeSeverity, SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
-    SESSION_CHAT_NOTICE_TRUST_PROMPT,
+    SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
+    SESSION_CHAT_NOTICE_LOGIN_EXPIRED, SESSION_CHAT_NOTICE_TRUST_PROMPT,
 };
 use crate::session_chat_send::{guarded_write_refusal, GuardRefusal, InputGuard};
 
@@ -56,7 +56,7 @@ const HELD_REASON: &str = "Finish signing in. Clear it in the terminal before se
 const AGY_HELD_REASON: &str = "Sign in to Antigravity. Clear it in the terminal before sending.";
 
 /// CDXC:AgentProviders 2026-11-30 (session_chat_agent_sign_in.rs): Antigravity's sign-in menu gets
-/// Sign in, which answers the menu with Enter (Google OAuth) in its own terminal.
+/// Sign in, which gxserver answers with Enter (Google OAuth) in its own terminal.
 #[test]
 fn antigravitys_sign_in_menu_raises_the_sign_in_card() {
     let notice =
@@ -72,7 +72,12 @@ fn antigravitys_sign_in_menu_raises_the_sign_in_card() {
     assert_eq!(
         notice.actions,
         vec![
-            SessionChatTerminalNoticeAction::send_keys("signInTerminal", "Sign in", "\r"),
+            SessionChatTerminalNoticeAction {
+                id: "signInTerminal".to_string(),
+                label: "Sign in".to_string(),
+                kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+                send: None,
+            },
             SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
         ]
     );

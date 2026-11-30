@@ -62,8 +62,8 @@ struct Wait {
     agent: &'static str,
     phase: Phase,
     /// The Native message that failed because the agent was signed out, sent once more after
-    /// the sign-in (Q213).
-    resend: Option<String>,
+    /// the sign-in (Q213). Kept across Cancel and Try again.
+    resend: Option<Sent>,
     /// When `phase` last changed.
     since: Instant,
 }
@@ -77,7 +77,8 @@ struct Book {
 
 static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
 
-/// The last message a Native chat sent, by `(projectId, sessionId)`.
+/// The last message a Native Claude or Codex chat sent, by `(projectId, sessionId)`.
+#[derive(Clone, Debug)]
 struct Sent {
     text: String,
     images: bool,
@@ -101,8 +102,22 @@ fn invalid(message: impl Into<String>) -> DomainStateError {
     }
 }
 
-/// Keeps the text of a message a Native chat just sent, so a sign-in can send it again.
-pub(crate) fn remember_sent(project_id: &str, session_id: &str, text: &str, images: bool) {
+/// Keeps the text of a message a Native Claude or Codex chat just sent, so a sign-in can send it
+/// again if that message's own turn fails because the agent is signed out. Answers to the agent's
+/// questions are not kept.
+pub(crate) fn remember_sent(
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    images: bool,
+) {
+    if !matches!(
+        crate::acp::resolve_native_family_for_session(session).as_deref(),
+        Some("claude" | "codex")
+    ) {
+        return;
+    }
     let mut sent = SENT.lock().unwrap_or_else(|e| e.into_inner());
     if sent.len() >= 512 {
         sent.retain(|_, sent| sent.at.elapsed() < RESEND_WITHIN);
@@ -127,6 +142,8 @@ fn sign_in_agent(
 ) -> Option<&'static str> {
     let family = crate::agents::session_agent_family_id(project, session)?;
     let provider = match family.as_str() {
+        // A Native chat in Antigravity's private profile signs in on its own Settings row.
+        "antigravity" if private_profile(session) => return None,
         "antigravity" => return Some("antigravity"),
         "cursor" => return Some("cursor"),
         "claude" => crate::accounts::model::Provider::Claude,
@@ -148,6 +165,17 @@ fn sign_in_agent(
     })
 }
 
+/// Whether this Native Antigravity chat runs in the private profile.
+fn private_profile(session: &Value) -> bool {
+    crate::acp::session_is_acp(session)
+        && crate::acp::antigravity_profile::used_for(
+            &crate::resume_lookup::home_dir(),
+            session
+                .pointer("/runtimeSettings/agentSessionId")
+                .and_then(Value::as_str),
+        )
+}
+
 fn agent_label(agent: &str) -> &'static str {
     crate::acp::startup_error::agent_label(agent)
 }
@@ -157,8 +185,9 @@ fn agent_label(agent: &str) -> &'static str {
 /// leaves the card to `enrich_notice` (saved accounts, hubs, other cards).
 ///
 /// It takes a Native chat's sign-in card (the host's failed start, or a turn that failed on the
-/// login) and a terminal Codex chat's "signed out" banner. Terminal Claude keeps `/login`, and the
-/// terminal sign-in menus (Codex's, Antigravity's) answer with Enter (session_chat_notice/rules.rs).
+/// login) and a terminal Codex chat's "signed out" banner while Codex's input box isn't live below
+/// it. Terminal Claude keeps `/login`, Codex's sign-in menu keeps Terminal view, and Antigravity's
+/// is answered with Enter (session_chat_notice/terminal_sign_in.rs).
 pub(crate) fn decorate(
     repository: &DomainRepository<'_>,
     project_id: &str,
@@ -175,7 +204,7 @@ pub(crate) fn decorate(
                 action.kind,
                 SessionChatTerminalNoticeActionKind::SendKeys
                     | SessionChatTerminalNoticeActionKind::OpenLink
-            )
+            ) || action.id == crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
         })
         // Antigravity's private profile signs in on its own Settings row.
         || notice.detail.as_deref() == Some(crate::acp::antigravity_profile::SIGN_IN_DETAIL)
@@ -201,7 +230,12 @@ pub(crate) fn decorate(
     let Some(agent) = sign_in_agent(repository, &project, &session) else {
         return false;
     };
-    if !native && !(agent == "codex" && notice.sign_in_error()) {
+    let codex_banner = agent == "codex"
+        && notice.sign_in_error()
+        && notice.screen_tail.as_deref().is_some_and(|screen| {
+            !crate::session_chat_notice::codex_input_box_below_signed_out_banner(screen)
+        });
+    if !native && !codex_banner {
         return false;
     }
     let held = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
@@ -300,6 +334,37 @@ fn word_card(
     }));
 }
 
+/// Takes the sign-in page's address off a chat read for anyone but this computer's own app: the
+/// page finishes only in this computer's browser.
+pub(crate) fn drop_link(result: &mut Map<String, Value>) {
+    if let Some(sign_in) = result
+        .get_mut("terminalNotice")
+        .and_then(|notice| notice.get_mut("signIn"))
+        .and_then(Value::as_object_mut)
+    {
+        sign_in.remove("url");
+    }
+}
+
+/// [`drop_link`] for a chat frame on an event socket that isn't this computer's own app.
+pub(crate) fn frame_without_link(
+    event: crate::events::EventPayload,
+) -> crate::events::EventPayload {
+    let has_link = event
+        .get("terminalNotice")
+        .and_then(|notice| notice.get("signIn"))
+        .and_then(|sign_in| sign_in.get("url"))
+        .is_some_and(|url| !url.is_null());
+    if !has_link {
+        return event;
+    }
+    let mut value = (*event).clone();
+    if let Some(frame) = value.as_object_mut() {
+        drop_link(frame);
+    }
+    value.into()
+}
+
 /// The project and session rows of a card's chat, and its sign-in agent.
 fn read_chat(
     state: &AppState,
@@ -318,6 +383,22 @@ fn read_chat(
         .ok_or_else(|| invalid("This chat signs in from Settings > Accounts, not from here."))
 }
 
+/// Whether the chat shows its sign-in card right now: a sign-in it waits on or that didn't finish,
+/// or a signed-out card this module words.
+fn shows_card(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    let ours = book()
+        .waits
+        .get(&key(project_id, session_id))
+        .is_some_and(|wait| match wait.phase {
+            Phase::Waiting { .. } => true,
+            Phase::DidntFinish(_) => wait.since.elapsed() <= ENDED_SHOWN_FOR,
+        });
+    ours || crate::session_chat_options::cached_session_chat_terminal_notice(
+        state, project_id, session_id,
+    )
+    .is_some_and(|notice| notice.sign_in.is_some())
+}
+
 /// Sign in and Try again on the card.
 pub(crate) async fn start(
     state: &AppState,
@@ -326,31 +407,49 @@ pub(crate) async fn start(
     let target =
         crate::session_chat_send::resolve_session_chat_send_target(state, params, ACTION_SIGN_IN)?;
     let (project_id, session_id) = (target.project_id.clone(), target.session_id.clone());
+    // Only a chat that shows its sign-in card right now signs in from here.
+    if !shows_card(state, &project_id, &session_id) {
+        return Err(invalid("This chat isn't asking you to sign in."));
+    }
+    let native = crate::acp::session_is_acp(&target.session);
     let owned = state.clone();
     let (pid, sid) = (project_id.clone(), session_id.clone());
-    let agent = tokio::task::spawn_blocking(move || read_chat(&owned, &pid, &sid))
-        .await
-        .map_err(|error| invalid(error.to_string()))??;
-    // A Native turn that failed on the login: its message goes out once more after the sign-in.
-    // A failed start never sent its message, which is still held in the queue.
-    let resend = crate::acp::startup_error::get(&project_id, &session_id)
-        .is_none()
+    let (agent, turn_signed_out) = tokio::task::spawn_blocking(move || {
+        let agent = read_chat(&owned, &pid, &sid)?;
+        // The chat's last Native turn ended because the agent is signed out.
+        let turn_signed_out = native
+            && matches!(agent, "claude" | "codex")
+            && crate::acp::startup_error::get(&pid, &sid).is_none()
+            && crate::acp::channel::channel_state(&pid, &sid).is_some_and(|state| {
+                state
+                    .get("authError")
+                    .and_then(Value::as_str)
+                    .is_some_and(|error| !error.trim().is_empty())
+            });
+        Ok::<_, DomainStateError>((agent, turn_signed_out))
+    })
+    .await
+    .map_err(|error| invalid(error.to_string()))??;
+    // A Native Claude or Codex turn that failed on the login: its message goes out once more after
+    // the sign-in. A failed start never sent its message, which is still held in the queue.
+    let resend = turn_signed_out
         .then(|| {
             SENT.lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .remove(&key(&project_id, &session_id))
+                .get(&key(&project_id, &session_id))
+                .cloned()
         })
         .flatten()
-        .filter(|sent| !sent.images && sent.at.elapsed() < RESEND_WITHIN)
-        .map(|sent| sent.text);
-    // A second click while the browser is open changes nothing.
+        .filter(|sent| !sent.images && sent.at.elapsed() < RESEND_WITHIN);
     {
         let mut book = book();
-        if let Some(wait) = book.waits.get_mut(&key(&project_id, &session_id)) {
-            if matches!(wait.phase, Phase::Waiting { .. }) {
-                return Ok(());
-            }
+        let earlier = book.waits.get(&key(&project_id, &session_id));
+        // A second click while the browser is open changes nothing.
+        if earlier.is_some_and(|wait| matches!(wait.phase, Phase::Waiting { .. })) {
+            return Ok(());
         }
+        // Try again after Cancel keeps the message the first Sign in held.
+        let resend = resend.or_else(|| earlier.and_then(|wait| wait.resend.clone()));
         book.waits.insert(
             key(&project_id, &session_id),
             Wait {
@@ -440,6 +539,48 @@ pub(crate) async fn cancel(
     if let Some(agent) = stop {
         crate::agent_sign_in::chat_stop(agent);
     }
+    crate::session_chat_options::forget_session_chat_options(
+        state,
+        &target.project_id,
+        &target.session_id,
+    );
+    Ok(())
+}
+
+/// Sign in on a terminal chat's sign-in card (Antigravity's menu): Enter on the agent's own
+/// sign-in menu, whose first row opens the browser sign-in on the computer. The menu is read now
+/// and again at the front of the send queue, right before the Enter is written.
+pub(crate) async fn sign_in_in_terminal(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let target = crate::session_chat_send::resolve_session_chat_send_target(
+        state,
+        params,
+        crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL,
+    )?;
+    let agent_id = crate::session_chat_follower::session_chat_agent_for_session(&target.session);
+    let agent = crate::session_chat_options::session_chat_option_agent(agent_id.as_deref())
+        .filter(|_| !crate::acp::session_is_acp(&target.session));
+    let gone = || invalid("The sign-in menu isn't showing any more. Look at the chat again.");
+    let (Some(agent), Some(agent_id)) = (agent, agent_id) else {
+        return Err(gone());
+    };
+    let screen = crate::session_chat_send::capture_session_terminal_text(&target.zmx_name).await;
+    if !screen.as_deref().is_some_and(|screen| {
+        crate::session_chat_notice::terminal_sign_in_menu_showing(agent, screen)
+    }) {
+        return Err(gone());
+    }
+    crate::session_chat_send::enqueue_session_chat_send(
+        &target.project_id,
+        &target.session_id,
+        &target.zmx_name,
+        "session-chat-terminal-sign-in",
+        vec![
+            crate::session_chat_send::SessionChatSendStep::GuardTerminalSignIn { agent: agent_id },
+        ],
+    );
     crate::session_chat_options::forget_session_chat_options(
         state,
         &target.project_id,
@@ -579,20 +720,62 @@ fn watch(state: &AppState, agent: &'static str) {
     });
 }
 
+/// Whether the chat is still running (not put to sleep or closed while it waited).
+fn chat_running(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    let mut params = Map::new();
+    params.insert("projectId".to_string(), json!(project_id));
+    params.insert("sessionId".to_string(), json!(session_id));
+    crate::session_chat_send::resolve_session_chat_send_target(state, &params, ACTION_SIGN_IN)
+        .is_ok_and(|target| target.session["lifecycleState"].as_str() == Some("running"))
+}
+
 /// The agent says it is signed in: the chat restarts (its failed start forgotten), and a Native
-/// message that failed on the login goes out once more, after anything already held.
+/// message that failed on the login goes out once more, after anything already held. A chat put
+/// to sleep or closed while it waited stays that way, and a message older than an hour stays
+/// unsent.
 async fn finish(
     state: &AppState,
     project_id: &str,
     session_id: &str,
     agent: &'static str,
-    resend: Option<String>,
+    resend: Option<Sent>,
 ) {
     crate::acp::startup_error::clear(project_id, session_id);
+    if !chat_running(state, project_id, session_id) {
+        crate::session_chat_options::forget_session_chat_options(state, project_id, session_id);
+        crate::session_chat_send_diagnostics::record_send_recovery(
+            state,
+            "sessionChatAgentSignInLeftAsleep",
+            project_id,
+            session_id,
+            &format!(
+                "{} is signed in; the chat was put to sleep or closed, so it was left that way.",
+                agent_label(agent)
+            ),
+            &[],
+        );
+        return;
+    }
     let restarted = crate::session_chat_queue_runtime::cycle_session(state, project_id, session_id)
         .await
         .is_ok();
-    if let Some(text) = resend.filter(|_| restarted) {
+    let resend = resend.filter(|sent| {
+        restarted
+            && sent.at.elapsed() < RESEND_WITHIN
+            && chat_running(state, project_id, session_id)
+    });
+    if let Some(sent) = resend {
+        // Sent once: the kept copy goes, unless a newer message replaced it meanwhile.
+        {
+            let mut kept = SENT.lock().unwrap_or_else(|e| e.into_inner());
+            if kept
+                .get(&key(project_id, session_id))
+                .is_some_and(|kept| kept.at == sent.at)
+            {
+                kept.remove(&key(project_id, session_id));
+            }
+        }
+        let text = sent.text;
         let owned = state.clone();
         let (pid, sid) = (project_id.to_string(), session_id.to_string());
         let queued = tokio::task::spawn_blocking(move || {

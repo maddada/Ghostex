@@ -826,6 +826,29 @@ pub(super) async fn run_session_chat_send_worker(
                         break;
                     }
                 }
+                SessionChatSendStep::GuardTerminalSignIn { agent } => {
+                    if let Err(error) = write_omp_approval_keys(
+                        &project_id,
+                        &session_id,
+                        &zmx_name,
+                        &source,
+                        |screen| {
+                            crate::session_chat_options::session_chat_option_agent(Some(&agent))
+                                .is_some_and(|agent| {
+                                    crate::session_chat_notice::terminal_sign_in_menu_showing(
+                                        agent, screen,
+                                    )
+                                })
+                                .then(|| "\r".to_string())
+                                .ok_or_else(|| TERMINAL_SIGN_IN_GONE.to_string())
+                        },
+                    )
+                    .await
+                    {
+                        outcome = Err(error);
+                        break;
+                    }
+                }
                 SessionChatSendStep::CloseUnwatchedCodexTranscriptPager => {
                     if let Err(error) = crate::session_chat_codex_pager::close_unwatched_pager(
                         &project_id,

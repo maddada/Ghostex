@@ -417,12 +417,15 @@ the follower's resolve-poll keeps looking. epoch/seq mirror the live follower
 stream when one exists so clients can order this read against frames.
 */
 /// `owner_view` is false for a reader who cannot answer secret requests (a Collab guest).
+/// `sign_in_link` is true only for this computer's own app, the one reader that gets a chat's
+/// sign-in page address.
 pub(crate) async fn handle_read_session_chat_http(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
     body: &Value,
     owner_view: bool,
+    sign_in_link: bool,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
@@ -1189,6 +1192,9 @@ pub(crate) async fn handle_read_session_chat_http(
             result.insert("terminalNotice".to_string(), notice.to_value());
         }
         result.insert("screenProbed".to_string(), json!(true));
+    }
+    if !sign_in_link {
+        crate::session_chat_agent_sign_in::drop_link(&mut result);
     }
     let stored_prompt = stored_prompt
         .as_deref()

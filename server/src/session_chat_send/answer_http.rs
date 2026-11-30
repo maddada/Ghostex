@@ -787,47 +787,40 @@ async fn answer_session_chat_prompt(
         };
     }
     if kind == "restartAgent" {
+        let action_id = params.get("actionId").and_then(Value::as_str);
         // CDXC:Security 2026-11-30 WHY:
-        // Security review of PR #893, finding 4: closing one of a Native host's notices
-        // (`dismissAgentNote`) takes it off every client of the chat, and a session may answer its
-        // own chat's prompts unasked, so the chat's own agent could have closed "Auto-review
-        // denied a command" before the person saw it. Only one of the person's own devices closes
-        // these; a session's request is answered as done and changes nothing.
-        if params.get("actionId").and_then(Value::as_str)
-            == Some(crate::session_chat_agent_restart::ACTION_DISMISS_AGENT_NOTE)
-            && !caller.is_some_and(crate::security::Principal::is_user_device)
-        {
-            return routed_json(
-                Some(endpoint_path),
-                StatusCode::OK,
-                rpc_success(request_id, json!({ "queued": false })),
-            );
-        }
-        // CDXC:Security 2026-11-30 WHY:
-        // Delta review of PR #885: "I've verified, continue" on Antigravity's "Verify your Google account" card sends "Continue" as the user's own message, and a session's token could send it for any chat, around the sender marks (session_chat_send/sender_mark.rs). Only one of the person's own devices presses it (session_chat_antigravity_turn_error.rs).
-        if params.get("actionId").and_then(Value::as_str)
-            == Some(crate::session_chat_antigravity_turn_error::ACTION_CONTINUE)
-            && !caller.is_some_and(crate::security::Principal::is_user_device)
-        {
-            return domain_error_response(
-                endpoint_path,
-                request_id,
-                DomainStateError {
-                    code: "forbidden",
-                    message: "Only you can press this, on one of your own devices.".to_string(),
-                },
-            );
-        }
-        // CDXC:Security 2026-11-30 WHY:
-        // Sign in on a chat's sign-in card opens the agent's sign-in in the computer's browser, and its finish sends the user's failed message again (session_chat_agent_sign_in.rs). A session's token could press it on its own chat; only one of the person's own devices presses Sign in or Cancel.
-        if matches!(
-            params.get("actionId").and_then(Value::as_str),
+        // These buttons are the person's own: only they press them, at this computer's app, the
+        // `ghostex` CLI in their own terminal, or a paired phone (`is_users_own_caller`); an
+        // agent, in a Ghostex pane or on another computer, can't.
+        // - Close on a Native host's notice (`dismissAgentNote`) takes it off every client of the
+        //   chat, so the chat's own agent can't close "Auto-review denied a command" before the
+        //   person saw it; anyone else's request is answered as done and changes nothing.
+        // - "I've verified, continue" on Antigravity's "Verify your Google account" card sends
+        //   "Continue" as the person's own message (session_chat_antigravity_turn_error.rs).
+        // - Sign in and Cancel on a chat's sign-in card open or stop the agent's sign-in in this
+        //   computer's browser, and its finish restarts the chat (session_chat_agent_sign_in.rs).
+        //   Sign in on a terminal sign-in card answers the agent's sign-in menu with Enter.
+        // - Reconnect and Sign in on a saved account's card (session_chat_account_sign_in.rs).
+        let persons_own = matches!(
+            action_id,
             Some(
-                crate::session_chat_agent_sign_in::ACTION_SIGN_IN
+                crate::session_chat_agent_restart::ACTION_DISMISS_AGENT_NOTE
+                    | crate::session_chat_antigravity_turn_error::ACTION_CONTINUE
+                    | crate::session_chat_agent_sign_in::ACTION_SIGN_IN
                     | crate::session_chat_agent_sign_in::ACTION_CANCEL
+                    | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
+                    | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
+                    | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN
             )
-        ) && !caller.is_some_and(crate::security::Principal::is_user_device)
-        {
+        );
+        if persons_own && !caller.is_some_and(crate::security::Principal::is_users_own_caller) {
+            if action_id == Some(crate::session_chat_agent_restart::ACTION_DISMISS_AGENT_NOTE) {
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(request_id, json!({ "queued": false })),
+                );
+            }
             return domain_error_response(
                 endpoint_path,
                 request_id,

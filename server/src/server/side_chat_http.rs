@@ -129,6 +129,7 @@ async fn read_messages(
         Uuid::new_v4().to_string(),
         &body,
         true,
+        false,
     )
     .await;
     let ok = routed.response.status().is_success();

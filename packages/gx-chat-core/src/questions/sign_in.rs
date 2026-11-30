@@ -61,7 +61,9 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool) {
         }
         return;
     }
-    if waiting {
+    // The sign-in page returns to the computer that opened it: only that computer's own app shows
+    // its link.
+    if waiting && !remote {
         if let Some(url) = text("url") {
             object.insert("signInLink".to_string(), Value::from(url));
         }

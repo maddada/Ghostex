@@ -4326,9 +4326,9 @@ didn't open). Once the agent is signed in, the chat restarts by itself and your
 held message goes out; a Native Claude Code or Codex message that failed
 because the agent was signed out is sent once more. If you cancel, the sign-in
 fails, or the browser stays open for 15 minutes, the card says **Sign-in didn't
-finish** with **Try again**. A Terminal-based chat showing Codex's or
-Antigravity's own sign-in menu gets **Sign in** too, which picks the browser
-sign-in in that menu.
+finish** with **Try again**. A Terminal-based chat showing Antigravity's own
+sign-in menu gets **Sign in** too, which picks the browser sign-in in that
+menu; Codex's sign-in menu is answered in Terminal view.
 Reconnecting a Codex account works while that account's sessions keep running.
 When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and
