@@ -128,23 +128,37 @@ fn running_build(app: &std::path::Path) -> Option<String> {
 }
 
 /// Windows: `-ProcessId` Ghostex's pid, `-App` the folder it runs from (Velopack's `current`),
-/// `-Kept` the kept folder, `-Log`. gxserver runs from inside `current` and outlives the app, so
-/// the folder can't be renamed while it runs: it is asked to stop the way a newer app would stop
-/// it, and ended if it doesn't. The relaunched app starts its own gxserver.
+/// `-Kept` the kept folder, `-Log`. Windows renames a folder whose programs still run, so the move
+/// aside works while gxserver and the other helpers of the version being left are still up; they
+/// are then stopped before the kept version starts, which starts its own.
+///
+/// CDXC:Release 2026-11-30 WHY:
+/// The script waited only for Ghostex itself. After the swap the folder moved aside still held GhostexEditor.exe and gxserver.exe: the editor helper of the version gone back from kept running with nobody using it, Windows would not delete a running program's file, and the leftover folder made the next Go back fail to move the app aside. What still runs from the moved folder is now stopped before the kept version starts, found by the path of its program and never by its name, so nothing outside it is touched. Windows goes on reporting the path a program was started from after its folder is renamed, so both the app's path and the moved folder's are looked at; nothing of the kept version runs yet at that point. The session hosts (resources\native\wmx.exe) are the exception: each one holds a session's terminal and its running agent, so they keep running, their folder stays until they end, and a later Go back removes it and moves the app aside under a new name.
 #[cfg(target_os = "windows")]
 const SWAP_SCRIPT: &str = r#"
 param([int]$ProcessId, [string]$App, [string]$Kept, [string]$Log)
 function Note($text) { Add-Content -LiteralPath $Log -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $text) }
+$sep = [IO.Path]::DirectorySeparatorChar
+function RunningFrom($folder) {
+  $inside = $folder.TrimEnd($sep) + $sep
+  @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) })
+}
+function LeftOver($folder) {
+  $sessionHost = $folder.TrimEnd($sep) + $sep + 'resources' + $sep + 'native' + $sep + 'wmx.exe'
+  @(RunningFrom $folder | Where-Object { -not $_.Path.Equals($sessionHost, [StringComparison]::OrdinalIgnoreCase) })
+}
 Note "going back: $Kept -> $App"
 try { Wait-Process -Id $ProcessId -Timeout 180 -ErrorAction Stop } catch { if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { Note 'Ghostex did not quit; nothing changed'; exit 1 } }
+$asideName = (Split-Path -Leaf $App) + '.going-back-from'
+Get-ChildItem -LiteralPath (Split-Path -Parent $App) -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name.StartsWith($asideName, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 $aside = "$App.going-back-from"
-if (Test-Path -LiteralPath $aside) { Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue }
+for ($n = 2; Test-Path -LiteralPath $aside; $n++) { $aside = "$App.going-back-from-$n" }
 $moved = $false
 for ($i = 0; $i -lt 40 -and -not $moved; $i++) {
   try { Rename-Item -LiteralPath $App -NewName (Split-Path -Leaf $aside) -ErrorAction Stop; $moved = $true }
   catch {
     if ($i -eq 10) {
-      Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($App + '\', [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Note "stopping $($_.Name) ($($_.Id))"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+      RunningFrom $App | ForEach-Object { Note "stopping $($_.Name) ($($_.Id))"; Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue }
     }
     Start-Sleep -Milliseconds 500
   }
@@ -153,9 +167,16 @@ if (-not $moved) { Note 'could not move the running app aside; nothing changed';
 try { Move-Item -LiteralPath $Kept -Destination $App -ErrorAction Stop }
 catch { Note "could not put the kept app in place ($_); putting the running one back"; Rename-Item -LiteralPath $aside -NewName (Split-Path -Leaf $App); Start-Process -FilePath (Join-Path $App 'Ghostex.exe'); exit 1 }
 Remove-Item -LiteralPath (Join-Path (Split-Path -Parent $Kept) 'kept.json') -Force -ErrorAction SilentlyContinue
+function OldVersion { @(LeftOver $App) + @(LeftOver $aside) }
+OldVersion | ForEach-Object { Note "stopping $($_.Name) ($($_.Id)), left running by the version gone back from"; Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue }
+for ($i = 0; $i -lt 40 -and (OldVersion).Count -gt 0; $i++) { Start-Sleep -Milliseconds 250 }
 Note "went back; starting $App"
 Start-Process -FilePath (Join-Path $App 'Ghostex.exe')
-Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $aside); $i++) {
+  Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
+  if (Test-Path -LiteralPath $aside) { Start-Sleep -Milliseconds 500 }
+}
+if (Test-Path -LiteralPath $aside) { Note "kept $aside for now: a program still runs from it (session hosts keep their sessions)" }
 "#;
 
 /// CDXC:Release 2026-11-30 WHY:
