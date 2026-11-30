@@ -723,8 +723,8 @@ pub(crate) fn git_branch_name_problem(name: &str, creating: bool) -> Option<&'st
 /// (the two variation selectors and the zero-width joiner): what two names are compared by to
 /// tell whether they read the same.
 ///
-/// CDXC:Git 2026-11-30 DECISION:
-/// Review of PR #946, finding 2 (decided for the user by their coordinator: "close it"): after a symbol or an emoji a selector or a joiner may draw nothing, so a name with a fire emoji and the same name with U+FE0F after it, or an arrow with one, read alike. Names are compared in this form. Create is refused when it equals another branch's, and of two branches that read alike only one is listed, the one without the extra characters (`keep_one_of_look_alikes` in server/worktree_ops/session_branch.rs).
+/// CDXC:Git 2026-11-30 WHY:
+/// Review of PR #946, finding 2 (the coordinator chose to close it): after a symbol or an emoji a selector or a joiner may draw nothing, so a name with a fire emoji and the same name with U+FE0F after it, or an arrow with one, read alike. Names are compared in this form. Create is refused when it equals another branch's, and of two branches that read alike only one is listed, the one without the extra characters (`keep_one_of_look_alikes` in server/worktree_ops/session_branch.rs).
 pub(crate) fn branch_name_skeleton(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization as _;
     // One spelling for an accented letter too: `é` as one character and as `e` plus a combining
@@ -742,8 +742,8 @@ pub(crate) fn branch_name_skeleton(name: &str) -> String {
 /// or Greek letter that draws like a Latin one in it: `main` with a Cyrillic `а`, `docs` with a
 /// Greek `ο`, `e2e` with two Cyrillic `е`.
 ///
-/// CDXC:Git 2026-11-30 DECISION:
-/// Review of PR #946, round 2, and of PR #948 (decided for the user by their coordinator: "hide, and refuse in Create, a name whose part mixes Latin letters with Cyrillic or Greek look-alike letters, same treatment as the selector/joiner twins", then "judge mixed alphabets per name part (between slashes and dashes), not per run of letters, so `е2е-tests`, `і18n`, `k8ѕ`, `m_а_in` are caught; `add-русский-locale` still passes"): such a name reads exactly like another one and no compare form catches it. It is left out of the branch lists and refused in Create; a branch that already has such a name can still be switched to by name and by Switch back. A part is one of these when it has a look-alike letter, every letter in it is Latin or a look-alike (so the whole part reads as Latin), and it has a Latin letter or a digit beside them. So a part with a real Cyrillic or Greek word in it passes (`русский` has letters Latin has no twin for), and so does a word written wholly in one of those alphabets with no digit. Plain-ASCII look-alikes (`rnain`) and ones that depend on the font (a Latin alpha, a dotless i, Armenian letters) are not judged: that is where the user's coordinator drew the line.
+/// CDXC:Git 2026-11-30 WHY:
+/// Review of PR #946, round 2, and of PR #948 (the coordinator chose: "hide, and refuse in Create, a name whose part mixes Latin letters with Cyrillic or Greek look-alike letters, same treatment as the selector/joiner twins", then "judge mixed alphabets per name part (between slashes and dashes), not per run of letters, so `е2е-tests`, `і18n`, `k8ѕ`, `m_а_in` are caught; `add-русский-locale` still passes"): such a name reads exactly like another one and no compare form catches it. It is left out of the branch lists and refused in Create; a branch that already has such a name can still be switched to by name and by Switch back. A part is one of these when it has a look-alike letter, every letter in it is Latin or a look-alike (so the whole part reads as Latin), and it has a Latin letter or a digit beside them. So a part with a real Cyrillic or Greek word in it passes (`русский` has letters Latin has no twin for), and so does a word written wholly in one of those alphabets with no digit. Plain-ASCII look-alikes (`rnain`) and ones that depend on the font (a Latin alpha, a dotless i, Armenian letters) are not judged: the coordinator chose to stop there.
 pub(crate) fn mixes_look_alike_letters(name: &str) -> bool {
     use unicode_normalization::UnicodeNormalization as _;
     fn reads_as_latin(name: &str) -> bool {

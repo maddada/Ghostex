@@ -280,7 +280,7 @@ pub(super) async fn run_switch(
     } else {
         false
     };
-    // A new branch must not read like one that is there (CDXC:Git 2026-11-30 DECISION on
+    // A new branch must not read like one that is there (CDXC:Git 2026-11-30 WHY on
     // `typed_operations::branch_name_skeleton`). "Too close", not "reads the same": the compare
     // form also joins names that look a little different (`v3` and `v³`).
     if switch.create {
