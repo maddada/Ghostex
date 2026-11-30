@@ -59,6 +59,14 @@ pub fn read_agent_hook_status(
         } else {
             Vec::new()
         };
+    // After the repair, so a stale hook of a Native agent is still repaired.
+    if params
+        .get(super::native_mode::IGNORE_SESSION_MODE_PARAM)
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        super::native_mode::apply_native_session_mode(paths, &mut rows);
+    }
     let mut result = Map::new();
     result.insert("agents".to_string(), Value::Array(rows));
     if !auto_upgraded_paths.is_empty() {

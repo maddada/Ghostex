@@ -299,6 +299,7 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
         "tsc",
         "node ",
         "python",
+        "python3",
         "mkdir",
         "touch",
         "cp ",
@@ -306,9 +307,8 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
         "rm ",
         "sleep",
     ];
-    let command = text.trim_start();
     if (tool.is_empty() || tool == "bash" || tool == "shell" || tool == "exec")
-        && safe_commands.iter().any(|safe| command.starts_with(safe))
+        && super::autopilot_safe_command::every_part_safe(&text, &safe_commands)
     {
         return Class::Safe;
     }
@@ -718,7 +718,17 @@ pub(super) fn decide_prompt(
     project_path: Option<&str>,
     now: i64,
 ) -> Option<PromptDecision> {
-    let stored = crate::agents::session_chat_prompt_setting(session);
+    // A Native chat's approval is judged from the request its host waits on, not the row's copy
+    // (acp/waiting_request.rs).
+    // A host that gave no answer leaves the chat as it is: it may be waiting on a card.
+    let Ok(stored) = crate::acp::waiting_request::decision_prompt_setting(&key.0, &key.1, session)
+    else {
+        return Some(PromptDecision {
+            rule: "",
+            saw: String::new(),
+            act: PromptAct::Wait,
+        });
+    };
     let read_only_thread = crate::coordinators::is_read_only_thread(
         session.get("runtimeSettings").and_then(Value::as_object),
     );

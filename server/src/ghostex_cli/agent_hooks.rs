@@ -236,6 +236,7 @@ fn print_rows_of(result: &Value, shown: &[&String]) {
             "missing" => "missing",
             "updateRequired" => "needs update",
             "cliMissing" => "no CLI",
+            "notRequired" => "not needed",
             other => other,
         };
         println!(

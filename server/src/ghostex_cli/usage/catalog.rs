@@ -545,7 +545,7 @@ pub fn usage() -> String {
         format_help_command("send-key <selector> <key>", "Send enter, ctrl-c, escape, tab, or arrow keys"),
         format_help_command("send-message <selector> <text>", "Type text and Enter into an existing session"),
         format_help_command("read-text <selector> [--lines n | --all] [--visible] [--json]", "Read the last 40 terminal lines by id or quoted title"),
-        format_help_command("search-agent-prompts [--query text] [--agents a,b] [--project path] [--group-by-day] [--limit n] [--offset n] --json", "Search every prompt this machine has sent to an agent (the GUI behind gx f)"),
+        format_help_command("search-agent-prompts [--query text] [--agents a,b] [--known-agents a,b] [--project path] [--group-by-day] [--limit n] [--offset n] --json", "Search every prompt this machine has sent to an agent (the GUI behind gx f); Muse Code prompts are included only when --known-agents names muse, the agents the caller can show"),
         format_help_command("read-agent-prompt-text --key <key> --json", "Read one prompt's full text by the key a search row reported"),
         format_help_command("toggle-agent-prompt-favorite --key <key> [--favorite true|false] --json", "Star or unstar a prompt; shares gx f's favorites file"),
         format_help_command("resolve-agent-prompt-launch --key <key> [--action resume|fork] [--fork-agent id] --json", "Resolve whether opening a prompt focuses a live session or runs a command"),

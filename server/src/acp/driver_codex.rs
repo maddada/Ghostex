@@ -121,6 +121,22 @@ impl CodexTransport {
     }
 
     fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        self.call_with_code(method, params, timeout)
+            .map_err(|err| err.message)
+    }
+
+    /// `call`, keeping the JSON-RPC error code Codex answered with (`None` when the request got
+    /// no answer at all).
+    fn call_with_code(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, CodexRpcError> {
+        let no_answer = |message: String| CodexRpcError {
+            code: None,
+            message,
+        };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.pending
@@ -144,7 +160,7 @@ impl CodexTransport {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .remove(&id);
-            return Err(err);
+            return Err(no_answer(err));
         }
         match rx.recv_timeout(timeout) {
             Ok(resp) => {
@@ -153,20 +169,23 @@ impl CodexTransport {
                         .get("message")
                         .and_then(Value::as_str)
                         .unwrap_or("Codex RPC failed");
-                    Err(message.to_string())
+                    Err(CodexRpcError {
+                        code: error.get("code").and_then(Value::as_i64),
+                        message: message.to_string(),
+                    })
                 } else {
                     Ok(resp.get("result").cloned().unwrap_or(Value::Null))
                 }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(format!(
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(no_answer(format!(
                 "Codex app-server exited before answering `{method}`."
-            )),
+            ))),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.pending
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .remove(&id);
-                Err(format!("Codex RPC `{method}` timed out."))
+                Err(no_answer(format!("Codex RPC `{method}` timed out.")))
             }
         }
     }
@@ -385,6 +404,47 @@ fn codex_error_text(err: &Value) -> Option<String> {
     }
 }
 
+/// A JSON-RPC error answer from Codex.
+struct CodexRpcError {
+    /// The error's `code`; `None` when Codex did not answer (it exited, or the request timed out).
+    code: Option<i64>,
+    message: String,
+}
+
+/// Whether `err` is Codex's answer to a request it does not know: code -32600 (invalid request)
+/// or -32601 (method not found), with its own "Invalid request: unknown variant `<method>`" at
+/// the start of the message (codex-cli 0.172.0 answers that for any method it has not got), or
+/// the standard "Method not found" as the whole message. Codex's config errors carry -32603 and
+/// quote the file, so neither the code nor a line of the file holding either text is taken for
+/// an old Codex.
+fn codex_lacks_method(err: &CodexRpcError, method: &str) -> bool {
+    let text = err.message.trim();
+    matches!(err.code, Some(-32600 | -32601))
+        && (text.starts_with(&format!("Invalid request: unknown variant `{method}`"))
+            || text
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case("method not found"))
+}
+
+/// Whether what Codex printed before it exited is its refusal of `--stdio`, the argument every
+/// release before 0.136.0 lacks: a line that starts with the argument parser's own
+/// "error: unexpected argument '--stdio'". Codex quotes config lines on stderr after a timestamp
+/// or a `1 | ` margin, so a config file holding the text does not match.
+fn codex_refused_stdio(stderr_head: &str) -> bool {
+    stderr_head
+        .lines()
+        .any(|line| line.starts_with("error: unexpected argument '--stdio'"))
+}
+
+/// The failed-start message of a Codex too old for this chat; the card for it offers Update Codex
+/// (`startup_error::CODEX_TOO_OLD_TAIL`).
+fn codex_too_old_message(why: &str) -> String {
+    format!(
+        "The Codex installed here is too old {why}, so the chat was not started. {}",
+        super::startup_error::CODEX_TOO_OLD_TAIL
+    )
+}
+
 /// Codex's refusal to resume or fork an archived thread ("session <id> is archived", or its
 /// advice to run `codex unarchive`).
 fn codex_thread_is_archived_error(err: &str) -> bool {
@@ -507,6 +567,11 @@ struct CodexState {
     /// True when a mid-turn upgrade needs a different Ghostex deny profile; applied deterministically
     /// at the next turn boundary (by restarting `app-server` and resuming the thread).
     pending_profile_reload: bool,
+    /// The profile of the user's own (by name) a chat may not run on, and the sentence the card's
+    /// Details show: a thread opened on it showed a writable folder that cannot be kept in place
+    /// (`keep_default::keep_reply_roots`), or Codex ran no command on it and still opened a thread
+    /// that can write. The chat starts read-only while Codex's config names that profile.
+    keep_blocked: Option<(String, String)>,
     /// Non-empty when restarting/resuming `app-server` under the new approval profile failed
     /// (fail-closed: refuses new turns and surfaces a visible error notice instead of running looser).
     fatal_error: Option<String>,
@@ -572,6 +637,7 @@ impl CodexState {
             deny_mode,
             active_profile,
             pending_profile_reload: false,
+            keep_blocked: None,
             fatal_error: None,
             developer_instructions,
             cwd,
@@ -961,7 +1027,7 @@ impl CodexSpawnConfig {
 fn read_codex_own_sandbox(
     transport: &CodexTransport,
     cwd: &str,
-) -> (keep_default::CodexOwnSandbox, Option<String>) {
+) -> (KeepDefaultPick, Option<String>) {
     let read = transport
         .call(
             "config/read",
@@ -974,18 +1040,93 @@ fn read_codex_own_sandbox(
                 .map(|requirements| (config, requirements))
         });
     match read {
-        Ok((config, requirements)) => (
-            keep_default::codex_own_sandbox(&config, &requirements, std::path::Path::new(cwd)),
-            None,
-        ),
+        Ok((config, requirements)) => {
+            let folder = std::path::Path::new(cwd);
+            (
+                KeepDefaultPick {
+                    sandbox: keep_default::codex_own_sandbox(&config, &requirements, folder),
+                    workspace: keep_default::codex_workspace_extras(&config, &requirements, folder),
+                },
+                None,
+            )
+        }
         Err(err) => {
             let err = shown_codex_error(&err);
             eprintln!(
                 "[Codex Native] Could not read Codex's config for this folder ({err}); starting read-only."
             );
-            (keep_default::CodexOwnSandbox::ReadOnly, Some(err))
+            (
+                KeepDefaultPick {
+                    sandbox: keep_default::CodexOwnSandbox::ReadOnly,
+                    workspace: crate::agents::CodexWorkspaceExtras::default(),
+                },
+                Some(err),
+            )
         }
     }
+}
+
+/// The folders a chat on `ghostex-keep` holds in place, with the folders looked at for that: one
+/// command run on the extended profile (`parent`) itself, in Codex's own sandbox
+/// (`keep_default::keep_profile_held` says why).
+fn read_keep_held(
+    transport: &CodexTransport,
+    cwd: &str,
+    parent: &str,
+    deny_paths: &[String],
+) -> Result<(Vec<String>, Vec<std::path::PathBuf>), KeepUnheld> {
+    // `/bin/sh` and its own words only, with a fixed environment: the profile this runs on has no
+    // deny list yet, so nothing the chat could have left behind may run here.
+    let answer = transport
+        .call(
+            "command/exec",
+            json!({
+                "command": ["/bin/sh", "-c", keep_default::KEEP_MOUNTS_SCRIPT],
+                "cwd": cwd,
+                "permissionProfile": parent,
+                "timeoutMs": 10_000,
+                "env": {
+                    "PATH": "/usr/bin:/bin",
+                    "LD_PRELOAD": "",
+                    "LD_LIBRARY_PATH": "",
+                    "ENV": "",
+                    "BASH_ENV": "",
+                },
+            }),
+            CODEX_RPC_TIMEOUT,
+        )
+        .map_err(|err| KeepUnheld::Unread(shown_codex_error(&err)))?;
+    keep_default::keep_profile_held(
+        answer
+            .get("stdout")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        std::path::Path::new(cwd),
+        crate::accounts::launch::home().ok().as_deref(),
+        deny_paths,
+    )
+    .map_err(|reason| {
+        KeepUnheld::Unfit(format!(
+            "The Codex profile {parent} was not used for this chat: {reason}."
+        ))
+    })
+}
+
+/// Why the folders of a chat on `ghostex-keep` are not known.
+enum KeepUnheld {
+    /// Codex ran no command on the profile: the thread's own answer decides what follows.
+    Unread(String),
+    /// The profile cannot be run with the deny list in force: the chat starts read-only. Holds
+    /// the sentence the card's Details show.
+    Unfit(String),
+}
+
+/// What a Keep default chat reads from Codex's own config for its folder: the sandbox, and what
+/// `[sandbox_workspace_write]` adds when that is the workspace level.
+#[derive(Clone, PartialEq, Eq)]
+struct KeepDefaultPick {
+    sandbox: keep_default::CodexOwnSandbox,
+    workspace: crate::agents::CodexWorkspaceExtras,
 }
 
 /// Codex's error text as a card or the host's terminal may show it: its first line, without
@@ -1156,9 +1297,6 @@ fn spawn_and_init_codex(
     process_gen: &Arc<AtomicU64>,
     my_gen: u64,
 ) -> Result<CodexProcess, String> {
-    // The profile this start's thread opens on gets a name of its own, made here and first sent in
-    // the request that opens the thread (`keep_default::thread_profile_config`).
-    let profile_suffix = keep_default::fresh_profile_suffix();
     let mut command = Command::new(&cfg.prog);
     command
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
@@ -1174,7 +1312,7 @@ fn spawn_and_init_codex(
         .args(
             deny_profiles
                 .is_some()
-                .then_some(["-c", keep_default::LAUNCH_DEFAULT_FLAG])
+                .then(|| keep_default::deny_launch_flags(cfg!(target_os = "linux")))
                 .into_iter()
                 .flatten(),
         )
@@ -1214,10 +1352,13 @@ fn spawn_and_init_codex(
 
     // The first lines Codex prints on stderr, kept for a start that fails before `initialize`.
     let stderr_head: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    // Closed when Codex's stderr ends, so a start that fails can wait for the last lines.
+    let (stderr_done_tx, stderr_done) = mpsc::channel::<()>();
     if let Some(stderr) = stderr {
         let t_err = transport.clone();
         let head = stderr_head.clone();
         thread::spawn(move || {
+            let _done = stderr_done_tx;
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {
                 let trimmed = line.trim();
@@ -1227,6 +1368,8 @@ fn spawn_and_init_codex(
                 }
             }
         });
+    } else {
+        drop(stderr_done_tx);
     }
 
     spawn_codex_stdout_reader(
@@ -1260,7 +1403,15 @@ fn spawn_and_init_codex(
         state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
         let exited = child.try_wait().ok().flatten();
         stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+        // Codex has stopped; its last stderr lines may still be on their way.
+        let _ = stderr_done.recv_timeout(Duration::from_secs(2));
         let said = super::startup_error::stderr_head_text(&stderr_head);
+        // CDXC:AgentProviders 2026-11-30 WHY:
+        // Review of PR #904: every Codex release before 0.136.0 refuses `--stdio` and exits before `initialize`, so the "Codex needs an update" card (keyed on `CODEX_TOO_OLD_TAIL`) was never reached on a real old Codex; those chats showed "Codex couldn't start". Such a start now ends with the too-old message, which only picks the card: the start has already failed. `--stdio` stays on the command line: the host only runs a Codex that takes it (0.136.0 and newer), and the profile check after the thread opens relies on what those releases report.
+        if codex_refused_stdio(&said) {
+            eprintln!("[Codex Native] This Codex is too old for the chat: {said}");
+            return Err(codex_too_old_message("for this chat"));
+        }
         return Err(startup_failure_message(&err, exited, &said));
     }
     let _ = transport.notify("initialized", json!({}));
@@ -1395,26 +1546,96 @@ fn spawn_and_init_codex(
             keep_sandbox.as_ref().and_then(|(_, failed)| failed.clone()),
             &now_iso_rfc3339(),
         );
-    let keep_sandbox = keep_sandbox.map(|(sandbox, _)| sandbox);
-    // The profile the thread opens on, and its table when it is not one of the written ones (a
-    // Keep default chat whose own Codex setting is a profile of the user's).
-    let (effective_profile, own_table) = match keep_sandbox.as_ref() {
-        Some(sandbox) => {
-            let (plain, table) = keep_default::keep_default_thread_config(
-                sandbox,
-                deny_mode == CodexDenyMode::GbotApi,
-                deny_profiles
-                    .as_ref()
-                    .map_or(&[][..], |profiles| profiles.deny_paths.as_slice()),
+    // What Codex's config asks for, as read (compared again once the thread is open), and what
+    // the chat runs on, which is read-only when a profile of the user's own cannot be run with
+    // the deny list in force.
+    let keep_sandbox = keep_sandbox.map(|(pick, _)| pick);
+    let mut keep_pick = keep_sandbox.clone();
+    let keep_api = deny_mode == CodexDenyMode::GbotApi;
+    let keep_deny_paths = deny_profiles
+        .as_ref()
+        .map_or(&[][..], |profiles| profiles.deny_paths.as_slice());
+    // The folders a chat on `ghostex-keep` holds in place, and the folders looked at for that
+    // (driver_codex_keep_default.rs, `keep_profile_held`).
+    let mut keep_held: Vec<String> = Vec::new();
+    let mut keep_candidates: Vec<std::path::PathBuf> = Vec::new();
+    let mut keep_unread: Option<String> = None;
+    let keep_parent = match keep_sandbox.as_ref().map(|pick| &pick.sandbox) {
+        Some(keep_default::CodexOwnSandbox::Custom(parent)) if !keep_api => Some(parent.clone()),
+        _ => None,
+    };
+    {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        if s.keep_blocked
+            .as_ref()
+            .is_some_and(|(parent, _)| Some(parent) != keep_parent.as_ref())
+        {
+            s.keep_blocked = None;
+        }
+    }
+    if let (Some(parent), true) = (keep_parent.as_deref(), cfg!(target_os = "linux")) {
+        let blocked = state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keep_blocked
+            .as_ref()
+            .map(|(_, sentence)| sentence.clone());
+        let read = match blocked {
+            Some(sentence) => Err(KeepUnheld::Unfit(sentence)),
+            None => read_keep_held(&transport, &cfg.cwd, parent, keep_deny_paths),
+        };
+        match read {
+            Ok((held, candidates)) => {
+                keep_held = held;
+                keep_candidates = candidates;
+            }
+            // Codex ran no command on the profile. A profile Codex cannot load fails the open
+            // below as it does in Codex, and a thread that comes back read-only needs nothing
+            // held; any other answer starts the chat again read-only.
+            Err(KeepUnheld::Unread(why)) => keep_unread = Some(why),
+            Err(KeepUnheld::Unfit(sentence)) => {
+                eprintln!("[Codex Native] The chat starts read-only. {sentence}");
+                state
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .notices
+                    .set_sandbox_unreadable(Some(sentence), &now_iso_rfc3339());
+                if let Some(pick) = keep_pick.as_mut() {
+                    pick.sandbox = keep_default::CodexOwnSandbox::ReadOnly;
+                }
+            }
+        }
+    }
+    // The profile the thread opens on, and its table when it is not one of the written ones: a
+    // Keep default chat whose own Codex setting is a profile of the user's, or the workspace level
+    // with what the user's `[sandbox_workspace_write]` adds (`codex_workspace_extras`).
+    let mut keep_workspace_roots: Option<crate::agents::CodexProfileRoots> = None;
+    let (effective_profile, own_table) = match keep_pick.as_ref() {
+        Some(pick) => {
+            let (plain, mut table) = keep_default::keep_default_thread_config(
+                &pick.sandbox,
+                keep_api,
+                keep_deny_paths,
+                &keep_held,
             );
+            if plain == "ghostex-ws" && pick.workspace != Default::default() {
+                let roots = crate::agents::codex_workspace_roots_with(
+                    Some(&cfg.cwd),
+                    keep_deny_paths,
+                    cfg!(target_os = "linux"),
+                    &pick.workspace,
+                );
+                table = crate::agents::codex_profile_table(
+                    &crate::agents::codex_workspace_profile(&roots, keep_deny_paths, true),
+                );
+                keep_workspace_roots = Some(roots);
+            }
             (Some(plain), table)
         }
         None => (profile, None),
     };
-    let live_profile_name =
-        effective_profile.map(|plain| keep_default::profile_name(plain, &profile_suffix));
-    let thread_config = match (effective_profile, live_profile_name.as_deref()) {
-        (Some(plain), Some(name)) => {
+    let profile_table = match effective_profile {
+        Some(plain) => {
             let table = own_table.or_else(|| {
                 deny_profiles
                     .as_ref()
@@ -1429,9 +1650,21 @@ fn spawn_and_init_codex(
                     "Ghostex could not write the sandbox profile {plain} for this chat, so it was not started."
                 ));
             };
-            Some(keep_default::thread_profile_config(name, table))
+            Some((plain, table))
         }
-        _ => None,
+        None => None,
+    };
+    // Every request that opens a thread defines the profile under a name made for that request
+    // alone (`keep_default::thread_profile_config`): the retry after an unarchive and the new
+    // thread after a resume that found no saved one each get their own. The thread runs on the
+    // name of the last request sent, the one that was answered.
+    let sent_profile_name: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    let thread_config = || -> Option<Value> {
+        let (plain, table) = profile_table.as_ref()?;
+        let name = keep_default::profile_name(plain, &keep_default::fresh_profile_suffix());
+        let config = keep_default::thread_profile_config(&name, table.clone());
+        *sent_profile_name.borrow_mut() = Some(name);
+        Some(config)
     };
     let (init_approval, init_reviewer, _) = codex_turn_policies(approval_level, read_only, &roots);
     let init_sandbox_mode = match approval_level {
@@ -1449,8 +1682,8 @@ fn spawn_and_init_codex(
             start_params.insert("approvalPolicy".to_string(), init_approval.clone());
             start_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
         }
-        if let Some(config) = thread_config.as_ref() {
-            start_params.insert("config".to_string(), config.clone());
+        if let Some(config) = thread_config() {
+            start_params.insert("config".to_string(), config);
         } else if !keep_cli_default {
             start_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
         }
@@ -1475,26 +1708,28 @@ fn spawn_and_init_codex(
         } else {
             "thread/resume"
         };
-        let mut req_params = Map::new();
-        req_params.insert("threadId".to_string(), json!(resume_id));
-        req_params.insert("cwd".to_string(), json!(cfg.cwd));
-        // We never read `thread.turns` from this reply (the transcript comes from the rollout
-        // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
-        req_params.insert("excludeTurns".to_string(), json!(true));
-        if !keep_cli_default {
-            req_params.insert("approvalPolicy".to_string(), init_approval.clone());
-            req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
-        }
-        if let Some(config) = thread_config.as_ref() {
-            req_params.insert("config".to_string(), config.clone());
-        } else if !keep_cli_default {
-            req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
-        }
-        if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
-            req_params.insert("developerInstructions".to_string(), json!(instr));
-        }
-        let req_params = Value::Object(req_params);
-        let first = match transport.call(method, req_params.clone(), CODEX_RPC_TIMEOUT) {
+        let resume_params = || -> Value {
+            let mut req_params = Map::new();
+            req_params.insert("threadId".to_string(), json!(resume_id));
+            req_params.insert("cwd".to_string(), json!(cfg.cwd));
+            // We never read `thread.turns` from this reply (the transcript comes from the rollout
+            // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
+            req_params.insert("excludeTurns".to_string(), json!(true));
+            if !keep_cli_default {
+                req_params.insert("approvalPolicy".to_string(), init_approval.clone());
+                req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
+            }
+            if let Some(config) = thread_config() {
+                req_params.insert("config".to_string(), config);
+            } else if !keep_cli_default {
+                req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
+            }
+            if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
+                req_params.insert("developerInstructions".to_string(), json!(instr));
+            }
+            Value::Object(req_params)
+        };
+        let first = match transport.call(method, resume_params(), CODEX_RPC_TIMEOUT) {
             // A thread archived in Codex (`codex archive`, or the Codex app) refuses resume and
             // fork until it is unarchived; the user asked to continue it, so unarchive and retry
             // once.
@@ -1504,7 +1739,7 @@ fn spawn_and_init_codex(
                     json!({ "threadId": resume_id }),
                     CODEX_RPC_TIMEOUT,
                 ) {
-                    Ok(_) => transport.call(method, req_params, CODEX_RPC_TIMEOUT),
+                    Ok(_) => transport.call(method, resume_params(), CODEX_RPC_TIMEOUT),
                     Err(_) => Err(err),
                 }
             }
@@ -1536,6 +1771,99 @@ fn spawn_and_init_codex(
         }
     };
 
+    let live_profile_name = sent_profile_name.into_inner();
+    // CDXC:AgentSandbox 2026-11-30 WHY:
+    // Review of PR #904: the reply's sandbox shape alone does not say which profile the thread runs on (a `readOnly` reply fits every profile, and the denied folders are not in it). So the reply's `activePermissionProfile.id` must be the name of the answered request, the profile the request defined. Every release from 0.136.0 reports it on `thread/start`, `thread/resume` and `thread/fork` (measured on 0.136.0 to 0.172.0; a resume in a fresh app-server reports the new request's name), and only those take `--stdio`, so a reply without it is not an old Codex: it is a Codex that opened the thread on its own sandbox instead, which an administrator's limit does (`allowed_sandbox_modes = ["read-only"]` makes 0.140.0 to 0.172.0 open a writable profile's thread plain read-only and name no profile). Both a missing and a different name are refused; a missing one says the computer's Codex settings do not allow the level, without Update Codex, which cannot help.
+    if let Some(name) = live_profile_name.as_deref() {
+        let refusal = match thread_res
+            .pointer("/activePermissionProfile/id")
+            .and_then(Value::as_str)
+        {
+            Some(reported) if reported == name => None,
+            Some(reported) => {
+                eprintln!(
+                    "[Codex Native] The thread was refused: it runs on the profile {reported}, not on {name}, the one its request defined."
+                );
+                Some(
+                    "Codex opened this chat on a different sandbox profile than the one Ghostex asked for, so it was not started. A config file may be choosing the profile: check the .codex/config.toml files in this folder, then try again.".to_string(),
+                )
+            }
+            None => {
+                eprintln!(
+                    "[Codex Native] The thread was refused: Codex did not open it on the profile {name}; it named no profile (a managed limit such as allowed_sandbox_modes does this). Codex reported: {}",
+                    thread_res
+                        .get("sandbox")
+                        .map(Value::to_string)
+                        .unwrap_or_else(|| "no sandbox".to_string())
+                );
+                // Every level a Native chat can pick is writable, so the way that works is a chat
+                // on Keep default, which follows Codex's own settings (measured under
+                // `allowed_sandbox_modes = ["read-only"]`: it starts read-only).
+                Some(if keep_sandbox.is_some() {
+                    "Codex's settings on this computer don't allow the access this folder's Codex config asks for, so the chat was not started. Ask whoever manages Codex here, then try again.".to_string()
+                } else {
+                    "Codex's settings on this computer don't allow this level, so the chat was not started. Start a new chat on Keep default instead.".to_string()
+                })
+            }
+        };
+        if let Some(refusal) = refusal {
+            process_gen.fetch_add(1, Ordering::AcqRel);
+            *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+            stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+            return Err(refusal);
+        }
+    }
+
+    // A thread on `ghostex-keep`: the folders it was asked to hold must be in force, and its other
+    // writable folders must be ones that stay where they are (`keep_default::keep_reply_roots`).
+    let mut keep_block_now: Option<(String, String)> = None;
+    if let (Some(keep_default::KEEP_CUSTOM_PROFILE), Some(parent), true) = (
+        effective_profile,
+        keep_parent.as_deref(),
+        cfg!(target_os = "linux"),
+    ) {
+        let read_only =
+            thread_res.pointer("/sandbox/type").and_then(Value::as_str) == Some("readOnly");
+        let roots = match keep_unread.as_ref() {
+            Some(_) if read_only => keep_default::KeepReplyRoots::AsAsked,
+            Some(why) => keep_default::KeepReplyRoots::ReadOnly(format!(
+                "Ghostex could not read which folders the Codex profile {parent} lets commands write ({why})."
+            )),
+            None => match keep_default::keep_reply_roots(&thread_res, &keep_held, &keep_candidates) {
+                keep_default::KeepReplyRoots::ReadOnly(reason) => {
+                    keep_default::KeepReplyRoots::ReadOnly(format!(
+                        "The Codex profile {parent} cannot be run with your secret folders kept closed: {reason}."
+                    ))
+                }
+                other => other,
+            },
+        };
+        match roots {
+            keep_default::KeepReplyRoots::AsAsked => {}
+            keep_default::KeepReplyRoots::NotApplied(what) => {
+                eprintln!(
+                    "[Codex Native] The thread opened on ghostex-keep was refused ({what}); Codex reported: {}",
+                    thread_res
+                        .get("sandbox")
+                        .map(Value::to_string)
+                        .unwrap_or_else(|| "none".to_string())
+                );
+                process_gen.fetch_add(1, Ordering::AcqRel);
+                *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                return Err(format!(
+                    "Codex opened this chat without a folder Ghostex asked it to keep in place ({what}), so it was not started. Try again."
+                ));
+            }
+            keep_default::KeepReplyRoots::ReadOnly(sentence) => {
+                eprintln!("[Codex Native] The chat starts again read-only: {sentence}");
+                keep_block_now = Some((parent.to_string(), sentence));
+            }
+        }
+    }
+
     // The thread must show exactly what the profile it was opened on gives (`check_thread_reply`):
     // a config file that adds to that profile is refused here.
     if let Some(plain) = effective_profile {
@@ -1546,11 +1874,17 @@ fn spawn_and_init_codex(
                 .unwrap_or_else(|| "none".to_string())
         };
         let no_roots = crate::agents::CodexProfileRoots::default();
-        let roots = deny_profiles
-            .iter()
-            .flat_map(|profiles| profiles.roots.iter())
-            .find(|(name, _)| *name == plain)
-            .map_or(&no_roots, |(_, roots)| roots);
+        let roots = keep_workspace_roots
+            .as_ref()
+            .filter(|_| plain == "ghostex-ws")
+            .or_else(|| {
+                deny_profiles
+                    .iter()
+                    .flat_map(|profiles| profiles.roots.iter())
+                    .find(|(name, _)| *name == plain)
+                    .map(|(_, roots)| roots)
+            })
+            .unwrap_or(&no_roots);
         match keep_default::check_thread_reply(
             plain,
             &thread_res,
@@ -1582,7 +1916,7 @@ fn spawn_and_init_codex(
     // The second look: no config file may hold a table under the name the thread was opened on
     // (`keep_default::profile_named_in_files`).
     if let Some(name) = live_profile_name.as_deref() {
-        match transport.call(
+        match transport.call_with_code(
             "config/read",
             json!({ "cwd": cfg.cwd, "includeLayers": false }),
             CODEX_RPC_TIMEOUT,
@@ -1601,10 +1935,25 @@ fn spawn_and_init_codex(
                     );
                 }
             }
-            // No answer is no look: with the default Codex was started on, the config that just
-            // opened a thread reads again, so a failure here is not an ordinary one.
+            // No answer is no look, so the thread is not used either way. A Codex that does not
+            // know the request is an old one, and the card says so
+            // (`startup_error::CODEX_TOO_OLD_TAIL`).
+            Err(err) if codex_lacks_method(&err, "config/read") => {
+                eprintln!(
+                    "[Codex Native] The thread was refused: this Codex has no config/read, so its config files could not be compared with the thread's sandbox profile."
+                );
+                process_gen.fetch_add(1, Ordering::AcqRel);
+                *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                return Err(codex_too_old_message(
+                    "for Ghostex to check this chat's sandbox settings",
+                ));
+            }
+            // With the default Codex was started on, the config that just opened a thread reads
+            // again, so any other failure is not an ordinary one.
             Err(err) => {
-                let err = shown_codex_error(&err);
+                let err = shown_codex_error(&err.message);
                 eprintln!(
                     "[Codex Native] The thread was refused: Codex's config files could not be compared with its sandbox profile ({err})."
                 );
@@ -1701,6 +2050,13 @@ fn spawn_and_init_codex(
                 .unwrap_or_else(|p| p.into_inner())
                 .pending_profile_reload = true;
         }
+    }
+    // A profile of the user's own that cannot be run with the deny list in force: the chat starts
+    // again read-only before a turn runs (`keep_blocked`).
+    if let Some(blocked) = keep_block_now {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.keep_blocked = Some(blocked);
+        s.pending_profile_reload = true;
     }
 
     if fork_session && thread_id.is_none() {

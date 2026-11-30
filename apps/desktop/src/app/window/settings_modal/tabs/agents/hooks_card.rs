@@ -14,7 +14,7 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
 use super::AgentsTab;
 use super::icons;
-use super::model::{HookStatus, any_hook_removable, hook_agent_id};
+use super::model::{any_hook_removable, hook_agent_id};
 
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Div, InteractiveElement as _,
@@ -38,13 +38,7 @@ impl AgentsTab {
         let (status, loading) = if remote {
             (self.remote_hook_status(), self.remote_hooks_loading)
         } else {
-            (
-                self.store
-                    .read(cx)
-                    .host_payload("agentHookStatus")
-                    .map(HookStatus::parse),
-                self.hook_status_loading,
-            )
+            (self.local_hook_status(cx), self.hook_status_loading)
         };
         let mut on_hooks: Vec<String> = if remote {
             status
