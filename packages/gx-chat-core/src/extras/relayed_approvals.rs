@@ -368,7 +368,10 @@ fn body_and_cut(card: &Value) -> (CardBody, Vec<crate::questions::approval_text:
                     (
                         "Permission".to_string(),
                         crate::questions::notice_tone::approval_title(
-                            Some(text(card, "agent")).filter(|agent| !agent.is_empty()),
+                            crate::extras::welcome::welcome_agent_name(
+                                Some(text(card, "agent")).filter(|agent| !agent.is_empty()),
+                            )
+                            .as_deref(),
                             tool,
                         ),
                         tool.clone(),
