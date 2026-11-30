@@ -4,10 +4,10 @@
 //! few seconds and then leaves. A thread's "Approved from <coordinator>" does the same.
 //!
 //! CDXC:SessionChat 2026-11-20 DECISION:
-//! User, of an "✓ Approved" bar between the dock and the chat box: "I don't like this 'approved' thingy. pls let's not show multiple bars like this above the dock chat box; the dock/dock bar should be the only one there." On the design page they picked "A. Settles in its row, then gone" (Q4243): an approval that still needs them is a dock row with Yes / Always / No, and once answered the row shows Approved for about 3 seconds and disappears, with no record kept in the chat; a thread's "Approved from <coordinator>" line gets the same treatment. This supersedes the 2026-11-08 "Approved" / "Denied" line in questions/pending_approval.rs, which stayed until the next prompt. The answers, the dimmed busy state and the refusal stay the card's (`questions::actions`), so keyboard answers and the composer's hold are unchanged; only where it is drawn moved. A notice this cannot turn into buttons keeps its card.
+//! User, of an "✓ Approved" bar between the dock and the chat box: "I don't like this 'approved' thingy. pls let's not show multiple bars like this above the dock chat box; the dock/dock bar should be the only one there." On the design page they picked "A. Settles in its row, then gone" (Q4243): an approval that still needs them is a dock row with the agent's answers as its buttons (the words on them follow the 2026-11-30 DECISION on `short_label`, which replaces the Yes / Always / No wording picked here), and once answered the row shows Approved for about 3 seconds and disappears, with no record kept in the chat; a thread's "Approved from <coordinator>" line gets the same treatment. This supersedes the 2026-11-08 "Approved" / "Denied" line in questions/pending_approval.rs, which stayed until the next prompt. The answers, the dimmed busy state and the refusal stay the card's (`questions::actions`), so keyboard answers and the composer's hold are unchanged; only where it is drawn moved. A notice this cannot turn into buttons keeps its card.
 //!
 //! CDXC:SessionChat 2026-11-20 WHY:
-//! A security review of the first version found an approval could wait undrawn and read as less than it grants. So: a row exists only where it is drawn (no row while a question card takes the dock's place; the dock never stays collapsed over one; the desktop draws the card while the chat box is maximized); the row shows the whole command (a Codex command runs from its `$ ` line to the end of the dialog's body) with "Show N more lines" and the agent's warning; a button says "Yes" or "No" only for exactly Yes, Allow, "Yes, proceed" or No, every other answer keeps the agent's words, and the settled row says "Approved" or "Denied" only for those, otherwise the words picked, which supersedes the Yes / Always / No wording above; and a new row's answers wait 400 ms before taking a click (the renderers).
+//! A security review of the first version found an approval could wait undrawn and read as less than it grants. So: a row exists only where it is drawn (no row while a question card takes the dock's place; the dock never stays collapsed over one; the desktop draws the card while the chat box is maximized); the row shows the whole command (a Codex command runs from its `$ ` line to the end of the dialog's body) with "Show N more lines" and the agent's warning; a button shortens only an exact Yes, "Yes, proceed" or No and every other answer keeps the agent's words (`short_label`), and the settled row says "Approved" or "Denied" only for exactly Yes, Allow, "Yes, proceed", No or Deny, otherwise the words picked; and a new row's answers wait 400 ms before taking a click (the renderers).
 //! SEE-ALSO: extras/relayed_approvals.rs (`choices`, `body`: the same answers a coordinator's relayed card sends), apps/desktop/src/app/native_chat/work_cards.rs and apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the rows), native_chat/composer.rs and apps/mobile/app/src/chat/native/cards/NativeChatCards.tsx (`approvalInDock` hides the card).
 
 use serde_json::{json, Value};
@@ -104,12 +104,15 @@ fn open_card(state: &ChatState) -> Option<Value> {
     None
 }
 
-/// A button's word: "Yes" only for exactly Yes, Allow or "Yes, proceed", "No" only for exactly No;
-/// every other answer keeps the agent's own words, so a lasting or scoped choice ("Yes, and don't
-/// ask again for …") always says what it grants.
+/// A button's word: "Yes" only for exactly Yes or "Yes, proceed", "No" only for exactly No; every
+/// other answer keeps the agent's own words ("Allow" stays "Allow"), so a lasting or scoped choice
+/// ("Yes, and don't ask again for …") always says what it grants.
+///
+/// CDXC:SessionChat 2026-11-30 DECISION:
+/// User, of a Native Muse Code approval row whose Allow button read "Yes": "Make this say Allow not yes", then "Ship it" on the before/after page for Muse Code, Claude and Codex. An answer the agent names Allow keeps the word Allow on its button, like the agent's own word, on the desktop, the web build and the phone; this replaces the 2026-11-20 Yes / Always / No wording, which shortened Allow to Yes.
 fn short_label(label: &str) -> String {
     match label.trim().to_lowercase().as_str() {
-        "yes" | "allow" | "yes, proceed" => "Yes".to_string(),
+        "yes" | "yes, proceed" => "Yes".to_string(),
         "no" => "No".to_string(),
         _ => label.to_string(),
     }
