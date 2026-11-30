@@ -854,8 +854,6 @@ struct CodexSpawnConfig {
     record_target: Option<super::child_lifetime::ChildRecordTarget>,
     /// Set for a chat that runs on Ghostex's deny profiles: what decides its list.
     deny: Option<CodexDenyChat>,
-    /// The profile the app-server starts on (Codex refuses to start with profiles and no default).
-    launch_profile: Option<&'static str>,
 }
 
 /// A chat on Ghostex's deny profiles, as `codex_deny_paths_for_session` takes it.
@@ -932,25 +930,11 @@ impl CodexDenyProfiles {
         }
     }
 
-    /// The `-c` flags that define the profiles for one start of the app-server, under the names
-    /// `keep_default::profile_name` gives them for `suffix`, with `launch_profile` as the default.
-    fn flags(&self, launch_profile: Option<&'static str>, suffix: &str) -> Vec<String> {
-        let mut flags = Vec::new();
-        for (name, body) in &self.defs {
-            flags.push("-c".to_string());
-            flags.push(format!(
-                "permissions.{}={body}",
-                keep_default::profile_name(name, suffix)
-            ));
-        }
-        if let Some(name) = launch_profile {
-            flags.push("-c".to_string());
-            flags.push(format!(
-                "default_permissions=\"{}\"",
-                keep_default::profile_name(name, suffix)
-            ));
-        }
-        flags
+    /// The profile `plain` as the JSON table a thread open carries
+    /// (`keep_default::thread_profile_config`).
+    fn table(&self, plain: &str) -> Option<Value> {
+        let (_, body) = self.defs.iter().find(|(name, _)| *name == plain)?;
+        crate::agents::codex_profile_table(body)
     }
 }
 
@@ -1172,7 +1156,8 @@ fn spawn_and_init_codex(
     process_gen: &Arc<AtomicU64>,
     my_gen: u64,
 ) -> Result<CodexProcess, String> {
-    // Ghostex's profiles get new names for every start of the app-server (driver_codex_keep_default.rs).
+    // The profile this start's thread opens on gets a name of its own, made here and first sent in
+    // the request that opens the thread (`keep_default::thread_profile_config`).
     let profile_suffix = keep_default::fresh_profile_suffix();
     let mut command = Command::new(&cfg.prog);
     command
@@ -1188,9 +1173,10 @@ fn spawn_and_init_codex(
         .args(&cfg.argv)
         .args(
             deny_profiles
-                .as_ref()
-                .map(|profiles| profiles.flags(cfg.launch_profile, &profile_suffix))
-                .unwrap_or_default(),
+                .is_some()
+                .then_some(["-c", keep_default::LAUNCH_DEFAULT_FLAG])
+                .into_iter()
+                .flatten(),
         )
         .current_dir(&cfg.cwd)
         .stdin(Stdio::piped())
@@ -1410,24 +1396,42 @@ fn spawn_and_init_codex(
             &now_iso_rfc3339(),
         );
     let keep_sandbox = keep_sandbox.map(|(sandbox, _)| sandbox);
-    let (effective_profile, thread_config) = match keep_sandbox.as_ref() {
+    // The profile the thread opens on, and its table when it is not one of the written ones (a
+    // Keep default chat whose own Codex setting is a profile of the user's).
+    let (effective_profile, own_table) = match keep_sandbox.as_ref() {
         Some(sandbox) => {
-            let (name, config) = keep_default::keep_default_thread_config(
+            let (plain, table) = keep_default::keep_default_thread_config(
                 sandbox,
                 deny_mode == CodexDenyMode::GbotApi,
                 deny_profiles
                     .as_ref()
                     .map_or(&[][..], |profiles| profiles.deny_paths.as_slice()),
-                &profile_suffix,
             );
-            (Some(name), Some(config))
+            (Some(plain), table)
         }
-        None => (
-            profile,
-            profile.map(|prof| {
-                json!({ "default_permissions": keep_default::profile_name(prof, &profile_suffix) })
-            }),
-        ),
+        None => (profile, None),
+    };
+    let live_profile_name =
+        effective_profile.map(|plain| keep_default::profile_name(plain, &profile_suffix));
+    let thread_config = match (effective_profile, live_profile_name.as_deref()) {
+        (Some(plain), Some(name)) => {
+            let table = own_table.or_else(|| {
+                deny_profiles
+                    .as_ref()
+                    .and_then(|profiles| profiles.table(plain))
+            });
+            let Some(table) = table else {
+                process_gen.fetch_add(1, Ordering::AcqRel);
+                *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                return Err(format!(
+                    "Ghostex could not write the sandbox profile {plain} for this chat, so it was not started."
+                ));
+            };
+            Some(keep_default::thread_profile_config(name, table))
+        }
+        _ => None,
     };
     let (init_approval, init_reviewer, _) = codex_turn_policies(approval_level, read_only, &roots);
     let init_sandbox_mode = match approval_level {
@@ -1571,6 +1575,45 @@ fn spawn_and_init_codex(
                 stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
                 return Err(format!(
                     "Codex opened this chat with more access than Ghostex asked for ({extra}), so it was not started. A config file may be adding to Ghostex's sandbox profile: check the .codex/config.toml files in this folder, then try again."
+                ));
+            }
+        }
+    }
+    // The second look: no config file may hold a table under the name the thread was opened on
+    // (`keep_default::profile_named_in_files`).
+    if let Some(name) = live_profile_name.as_deref() {
+        match transport.call(
+            "config/read",
+            json!({ "cwd": cfg.cwd, "includeLayers": false }),
+            CODEX_RPC_TIMEOUT,
+        ) {
+            Ok(config) => {
+                if let Some(keys) = keep_default::profile_named_in_files(&config, name) {
+                    eprintln!(
+                        "[Codex Native] The thread was refused: Codex's config files add to its sandbox profile ({keys})."
+                    );
+                    process_gen.fetch_add(1, Ordering::AcqRel);
+                    *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                    state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+                    stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                    return Err(
+                        "A Codex config file adds to the sandbox profile Ghostex wrote for this chat, so it was not started. Check the .codex/config.toml files in this folder and in your home folder, then try again.".to_string(),
+                    );
+                }
+            }
+            // No answer is no look: with the default Codex was started on, the config that just
+            // opened a thread reads again, so a failure here is not an ordinary one.
+            Err(err) => {
+                let err = shown_codex_error(&err);
+                eprintln!(
+                    "[Codex Native] The thread was refused: Codex's config files could not be compared with its sandbox profile ({err})."
+                );
+                process_gen.fetch_add(1, Ordering::AcqRel);
+                *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                return Err(format!(
+                    "Ghostex could not check Codex's config files against this chat's sandbox profile ({err}), so it was not started. Try again."
                 ));
             }
         }
@@ -3101,15 +3144,14 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     });
     let (deny_mode, init_profile, deny_chat) = match deny_chat {
         Some((mode, chat)) => {
-            // CDXC:AgentSandbox 2026-11-28 WHY:
-            // 12.5.0 smoke on Linux: a Native Chat Codex in No project (it runs in the home folder)
-            // never started: `codex app-server` (codex-cli 0.172.0) exits at once with "config
-            // defines `[permissions]` profiles but does not set `default_permissions`" when the
-            // profiles come without one, before any request can name the profile. The same
-            // failure on macOS (checked with 0.172.0); a project folder has no profiles, so it
-            // started. The starting profile is now the launch default too (`CodexDenyProfiles::flags`
-            // adds it with the profiles); `thread/start`, `thread/resume` and each turn still pick
-            // the profile they need.
+            // CDXC:AgentSandbox 2026-11-30 WHY:
+            // 12.5.0 smoke on Linux (2026-11-28): `codex app-server` (codex-cli 0.172.0, macOS too)
+            // exits at once with "config defines `[permissions]` profiles but does not set
+            // `default_permissions`" when profiles come on its command line without a default, so
+            // the starting profile was the launch default as well. Since the profiles moved into
+            // the thread open (`keep_default::thread_profile_config`) the command line carries no
+            // profile, only a built-in default (`keep_default::LAUNCH_DEFAULT_FLAG`);
+            // `thread/start`, `thread/resume` and `thread/fork` define and pick the profile.
             let prof = desired_codex_profile(mode, initial_approval_level, parsed.read_only);
             (mode, prof, Some(chat))
         }
@@ -3127,7 +3169,6 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         spool_session_id,
         record_target: record_target.clone(),
         deny: deny_chat,
-        launch_profile: init_profile,
     };
 
     let file_instructions = parsed
