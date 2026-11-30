@@ -64,6 +64,9 @@ const PROTECTED_PLACES: [&[&str]; 14] = [
 /// Folders protected in the home folder only, where they hold a login, settings for every
 /// project, or the scripts Ghostex runs for an agent; inside a project the same names hold build
 /// settings and drawings like any other file.
+///
+/// CDXC:Autopilot 2026-12-01 DECISION:
+/// User (Q307, "Protect .cargo, .docker and .kube inside projects too?"): "Home only". `.cargo`, `.docker` and `.kube` are protected in the home folder and nowhere else: an agent may edit a project's own `.cargo/config.toml`, `.docker/` or `.kube/` like any other project file. Do not move these names to the list that is protected wherever it lies.
 const HOME_FOLDERS: [&str; 5] = [".cargo", ".docker", ".kube", ".ghostex", ".ghostexterm"];
 
 /// Files of the same kinds, by name wherever they lie: shell startup files, git's and package
