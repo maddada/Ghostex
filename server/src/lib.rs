@@ -127,6 +127,7 @@ pub mod session_auto_sleep;
 pub(crate) mod session_branch_change;
 pub mod session_chat;
 pub(crate) mod session_chat_account_sign_in;
+pub(crate) mod session_chat_agent_sign_in;
 pub mod session_chat_agent_fleet;
 pub(crate) mod session_chat_agent_gone_activity;
 pub(crate) mod session_chat_agent_gone_prompt;

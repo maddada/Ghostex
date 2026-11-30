@@ -57,6 +57,7 @@ pub(super) async fn route_chat_http(
                 request_id,
                 &body_json,
                 owner_view,
+                caller.is_this_computers_app(),
             )
             .await;
             if cut {

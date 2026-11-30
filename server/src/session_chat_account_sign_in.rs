@@ -1,7 +1,7 @@
 //! CDXC:AgentProviders 2026-10-26 DECISION:
 //! User: "i'm seeing this appear on a thread because my account was logged out. please add a button to allow me to login there!" The sign-in error card (Claude's "Login expired · Please run /login", Codex's failed token refresh) offers a sign-in button, labeled Sign in again since the user picked the simpler card text on 2026-11-03 (Q1102; it was Reconnect, the label Settings > Accounts gives the same sign-in). On a session that runs on a saved account it runs that account's Settings sign-in (accounts/setup.rs: `ghostex account-login claude --account N`, or `xswap login N`) in the background, so the browser opens on the computer, and once the login is saved it restarts the session on its own conversation the way Switch account does: the card goes away and nothing is retyped. Other sessions on that account showing the same card restart with it. A Claude session on its own login (a plain `claude`) gets Sign in as `/login` typed into the agent, whose sign-in screens the chat already shows as a card; Codex has no /login, so a Codex session on its own login keeps Terminal view only.
 //! WHY: Typing /login into a session on a saved account would sign in its shared session profile only, leaving claude-swap's saved login (which every later start of the account reads) as broken as before, and could sign in a different account into that slot.
-//! SEE-ALSO: session_chat_agent_restart.rs (the `restartAgent` answer carries `reconnectAccount`), accounts/login_expired.rs (the account shows Needs sign-in until then), packages/gx-chat-core/src/questions/terminal_prompts.rs (click only, never a shortcut).
+//! SEE-ALSO: session_chat_agent_sign_in.rs (the card of a chat on the computer's own login), session_chat_agent_restart.rs (the `restartAgent` answer carries `reconnectAccount`), accounts/login_expired.rs (the account shows Needs sign-in until then), packages/gx-chat-core/src/questions/terminal_prompts.rs (click only, never a shortcut).
 
 use std::{
     collections::HashMap,
@@ -50,7 +50,7 @@ fn invalid(message: impl Into<String>) -> DomainStateError {
 }
 
 /// The saved account a session runs on, or `None` for a session on its own login.
-fn session_account(
+pub(crate) fn session_account(
     db: &rusqlite::Connection,
     provider: Provider,
     session: &Value,
@@ -103,6 +103,10 @@ pub(crate) fn enrich_notice(
     session_id: &str,
     notice: &mut SessionChatTerminalNotice,
 ) {
+    // A chat on the computer's own login signs its agent in from the card itself.
+    if crate::session_chat_agent_sign_in::decorate(repository, project_id, session_id, notice) {
+        return;
+    }
     if !notice.sign_in_error() && !notice.account_disabled() {
         return;
     }

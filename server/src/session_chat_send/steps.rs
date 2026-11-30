@@ -7,6 +7,12 @@ pub const OMP_APPROVAL_CHANGED: &str =
 /// Why an OMP approval guard typed nothing: the screen could not be read at the guard.
 pub const OMP_APPROVAL_UNREAD: &str =
     "Ghostex couldn't read OMP's terminal. Answer it in the terminal.";
+/// Why Sign in on a terminal sign-in card typed nothing: the sign-in menu was gone.
+pub const TERMINAL_SIGN_IN_GONE: &str =
+    "The sign-in menu changed before Sign in arrived. Look at the chat again.";
+/// Why Sign in on a terminal sign-in card typed nothing: the screen could not be read.
+pub const TERMINAL_SIGN_IN_UNREAD: &str =
+    "Ghostex couldn't read the agent's terminal. Sign in from Terminal view.";
 /// Why a key passed on to an OMP session's screen (`GuardOmpTerminalKey`) typed nothing: the
 /// screen showed OMP's tool approval, which is answered in the terminal.
 pub const OMP_APPROVAL_TAKES_NO_KEYS: &str =
@@ -100,6 +106,12 @@ pub enum SessionChatSendStep {
     /// and type nothing (`OMP_APPROVAL_TAKES_NO_KEYS` for an approval). An approval can come up
     /// between the key's admission and this step.
     GuardOmpTerminalKey(String),
+    /// Sign in on a terminal chat's sign-in card: read the screen and write Enter only while it
+    /// still ends on the agent's sign-in menu with its first row selected
+    /// (`terminal_sign_in_menu_showing`); otherwise stop the job and type nothing.
+    GuardTerminalSignIn {
+        agent: String,
+    },
     /// Move any existing agent-TUI composer draft into Saved Prompts before
     /// chat takes ownership of the input line. The prompt-editor handshake
     /// answers only after the CLI has durably stashed and cleared that draft.

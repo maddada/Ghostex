@@ -61,9 +61,7 @@ fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
 /// dropped its session token (`env -u GHOSTEX_SESSION_TOKEN …`, Fable's re-check), as
 /// autopilot_http.rs `is_user` reads it.
 fn caller_is_user(caller: &crate::security::Principal) -> bool {
-    caller.is_owner_device()
-        && !(matches!(caller, crate::security::Principal::LocalAgent)
-            && crate::audit::token_file_names_session())
+    caller.is_users_own_caller()
 }
 
 /// Safe, non-secret target identifier for security-log entries (never includes keys or inputs).

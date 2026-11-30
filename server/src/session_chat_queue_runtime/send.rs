@@ -1139,6 +1139,14 @@ async fn send_session_chat_message_locked(
             .await
         {
             Ok(_) => {
+                // The message a sign-in failure ate goes out once more after the chat's sign-in.
+                crate::session_chat_agent_sign_in::remember_sent(
+                    &target.session,
+                    &target.project_id,
+                    &target.session_id,
+                    text,
+                    !image_paths.is_empty(),
+                );
                 crate::session_chat_send::clear_session_chat_interrupt(
                     state,
                     &target,

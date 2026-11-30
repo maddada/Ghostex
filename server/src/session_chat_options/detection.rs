@@ -309,14 +309,12 @@ fn acp_terminal_notice(
                 crate::session_chat_notice::SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
                 SessionChatTerminalNoticeSeverity::Error,
                 SessionChatTerminalNoticeSource::Watchdog,
-                format!("Sign in to {agent_label} again"),
+                crate::acp::startup_error::signed_out_title(agent_label),
             )
-            .with_detail(format!(
-                "{agent_label}'s login expired. Sign in again, or switch this chat to another account."
-            ))
+            .with_detail(crate::acp::startup_error::signed_out_detail(agent_label))
             .with_details(Some(err.to_string()))
             .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
+                "Terminal view",
             )])
             .with_input_blocking(false),
         );
@@ -370,8 +368,8 @@ fn acp_terminal_notice(
             {
                 (
                     crate::session_chat_notice::SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
-                    format!("Sign in to {agent_label} again"),
-                    format!("{agent_label}'s login expired. Sign in again, or switch this chat to another account."),
+                    crate::acp::startup_error::signed_out_title(agent_label),
+                    crate::acp::startup_error::signed_out_detail(agent_label),
                 )
             } else {
                 (

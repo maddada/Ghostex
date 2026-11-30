@@ -25,6 +25,9 @@ use crate::server::AppState;
 const STATUS_LIMIT: Duration = Duration::from_secs(12);
 /// How long a sign-in waits for the browser before it is stopped.
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(15 * 60);
+/// How long a finished sign-in's result stays readable, so the panel and every chat waiting on it
+/// all see how it ended.
+const FINISHED_REPORTED_FOR: Duration = Duration::from_secs(2 * 60);
 /// How long a status read that asks the agent's server (`agy models`) is reused before the panel
 /// may run it again, and the longest wait between two of the sign-in watcher's checks.
 const ACCOUNT_CHECK_FRESH_FOR: Duration = Duration::from_secs(30);
@@ -101,6 +104,11 @@ struct SignIn {
     url: Option<String>,
     /// Set once the login command exited: whether it said it succeeded.
     finished: Option<bool>,
+    /// When it finished: its result is reported to every status read for
+    /// [`FINISHED_REPORTED_FOR`], then forgotten.
+    finished_at: Option<Instant>,
+    /// The login was stopped because the browser sign-in stayed open past [`SIGN_IN_LIMIT`].
+    timed_out: bool,
 }
 
 static SIGN_INS: LazyLock<Mutex<HashMap<String, SignIn>>> = LazyLock::new(Default::default);
@@ -365,8 +373,16 @@ fn reading(home: &Path, agent_id: &str, now: bool) -> Reading {
 /// started here is running, `signingIn` with the page it opened, and `needsUpdate` with the update
 /// instruction when the CLI is too old for Ghostex (`update_needed`). `now` reads the CLI even
 /// when the last read is recent (Check again).
+///
+/// This is setup's answer: with a Claude or Codex account saved in Settings > Accounts it says
+/// signed in without reading the CLI (`has_saved_account`). A chat on the computer's own login
+/// asks [`chat_progress`], which always reads the CLI.
 fn status(state: &AppState, home: &Path, agent_id: &str, now: bool) -> Value {
-    let saved_account = has_saved_account(state, agent_id);
+    status_reading(home, agent_id, now, has_saved_account(state, agent_id))
+}
+
+/// [`status`], with `saved_account` saying whether to answer signed in without reading the CLI.
+fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -> Value {
     let Reading {
         signed_in,
         needs_update,
@@ -390,6 +406,8 @@ fn status(state: &AppState, home: &Path, agent_id: &str, now: bool) -> Value {
                     let _ = killer.kill();
                 }
                 sign_in.finished = Some(false);
+                sign_in.finished_at = Some(Instant::now());
+                sign_in.timed_out = true;
             }
         }
         sign_ins
@@ -411,15 +429,25 @@ fn status(state: &AppState, home: &Path, agent_id: &str, now: bool) -> Value {
             "needsUpdate": needs_update,
         });
     }
-    let failed = {
+    let (failed, timed_out) = {
         let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
-        // A finished sign-in is reported once, then forgotten.
-        match sign_ins.get(agent_id).and_then(|sign_in| sign_in.finished) {
-            Some(_) => {
-                sign_ins.remove(agent_id);
-                signed_in != Some(true)
-            }
-            None => false,
+        // A finished sign-in is reported to every read for a while, then forgotten. One that
+        // succeeded is forgotten as soon as a read says signed in, so a sign-out right after it
+        // reads as signed out, not as a failed sign-in.
+        if sign_ins.get(agent_id).is_some_and(|sign_in| {
+            sign_in
+                .finished_at
+                .is_some_and(|at| at.elapsed() > FINISHED_REPORTED_FOR)
+                || (sign_in.finished == Some(true) && signed_in == Some(true))
+        }) {
+            sign_ins.remove(agent_id);
+        }
+        match sign_ins
+            .get(agent_id)
+            .and_then(|sign_in| (sign_in.finished == Some(false)).then_some(sign_in.timed_out))
+        {
+            Some(timed_out) => (signed_in != Some(true), timed_out),
+            None => (false, false),
         }
     };
     json!({
@@ -428,8 +456,61 @@ fn status(state: &AppState, home: &Path, agent_id: &str, now: bool) -> Value {
         "signingIn": running.is_some() && signed_in != Some(true),
         "signInUrl": running.flatten(),
         "signInFailed": failed,
+        "signInTimedOut": failed && timed_out,
         "needsUpdate": needs_update,
     })
+}
+
+/// Where the agent's own sign-in stands, for a chat's sign-in card (session_chat_agent_sign_in.rs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ChatSignIn {
+    /// The CLI says it is signed in.
+    SignedIn,
+    /// The login runs; the page it printed, when it printed one.
+    Running { url: Option<String> },
+    /// The login ended still signed out: stopped at the time limit, or it failed or was closed.
+    Ended { timed_out: bool },
+    /// No login runs and the CLI is not signed in (or can't tell).
+    Idle,
+}
+
+/// Starts the agent's own browser sign-in for a chat. An agy too old for Ghostex is not signed in
+/// to: the error is the update instruction.
+pub(crate) fn chat_start(home: &Path, agent_id: &str) -> Result<(), String> {
+    if let Some(message) = reading(home, agent_id, false).needs_update {
+        return Err(message);
+    }
+    start(home, agent_id).map_err(|error| error.message)
+}
+
+/// Stops the agent's sign-in started here, if one runs.
+pub(crate) fn chat_stop(agent_id: &str) {
+    stop(agent_id);
+}
+
+/// The agent's sign-in as a chat waits on it. Reads the CLI on the computer's own login, never the
+/// saved-account shortcut setup uses; agy's read is reused as [`reading`] says.
+pub(crate) fn chat_progress(home: &Path, agent_id: &str) -> ChatSignIn {
+    let status = status_reading(home, agent_id, false, false);
+    if status["signedIn"] == true {
+        ChatSignIn::SignedIn
+    } else if status["signingIn"] == true {
+        ChatSignIn::Running {
+            url: status["signInUrl"].as_str().map(str::to_string),
+        }
+    } else if status["signInFailed"] == true {
+        ChatSignIn::Ended {
+            timed_out: status["signInTimedOut"] == true,
+        }
+    } else {
+        ChatSignIn::Idle
+    }
+}
+
+/// Whether the agent's CLI says it is signed in now, without starting anything; `None` when it
+/// can't tell. agy's read is reused as [`reading`] says.
+pub(crate) fn chat_signed_in(home: &Path, agent_id: &str) -> Option<bool> {
+    reading(home, agent_id, false).signed_in
 }
 
 /// WHY: a computer with a Claude or Codex account saved in Settings > Accounts starts sessions on
@@ -604,6 +685,8 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
             killer: Some(child.clone_killer()),
             url: None,
             finished: None,
+            finished_at: None,
+            timed_out: false,
         },
     );
     let id = agent_id.to_string();
@@ -625,7 +708,7 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
                 confirm_menu = None;
                 let _ = std::io::Write::write_all(&mut writer, b"\r");
             }
-            if let Some(url) = sign_in_url(&terminal.text()) {
+            if let Some(url) = sign_in_url(&reader_id, &terminal.text()) {
                 if let Some(sign_in) = SIGN_INS
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -665,6 +748,14 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
                 return;
             }
             if started.elapsed() > SIGN_IN_LIMIT {
+                if let Some(sign_in) = SIGN_INS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&watched_id)
+                    .filter(|sign_in| sign_in.id == sign_in_id)
+                {
+                    sign_in.timed_out = true;
+                }
                 let _ = watched_killer.kill();
                 return;
             }
@@ -703,6 +794,7 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
             Some(sign_in) => {
                 sign_in.killer = None;
                 sign_in.finished = Some(succeeded);
+                sign_in.finished_at = Some(Instant::now());
                 true
             }
             None => false,
@@ -737,7 +829,16 @@ fn stop(agent_id: &str) {
 }
 
 /// The first sign-in page the login printed, on a host that belongs to the agent's maker.
-fn sign_in_url(output: &str) -> Option<String> {
+fn sign_in_url(agent_id: &str, output: &str) -> Option<String> {
+    // Each agent's own sign-in page only: an agent may print other makers' links first (agy
+    // starts the MCP servers of the user's own config).
+    let google = is_antigravity(agent_id);
+    let hosts: &[&str] = match agent_id {
+        "claude" => &["claude.com", "claude.ai", "anthropic.com"],
+        "codex" => &["openai.com", "chatgpt.com"],
+        "cursor" => &["cursor.com"],
+        _ => &[],
+    };
     output.split_whitespace().find_map(|word| {
         let start = word.find("https://")?;
         let candidate = word[start..].trim_end_matches(['\'', '"', '>', ')', '.']);
@@ -745,23 +846,15 @@ fn sign_in_url(output: &str) -> Option<String> {
         let host = url.host_str()?;
         // Google's sign-in page (Antigravity) is long enough to wrap in the terminal: only a
         // whole one, which ends with its `state`, is offered.
-        if host == "accounts.google.com" {
-            return url
-                .query_pairs()
-                .any(|(key, _)| key == "state")
-                .then(|| candidate.to_string());
+        if google {
+            return (host == "accounts.google.com"
+                && url.query_pairs().any(|(key, _)| key == "state"))
+            .then(|| candidate.to_string());
         }
-        [
-            "claude.com",
-            "claude.ai",
-            "anthropic.com",
-            "openai.com",
-            "chatgpt.com",
-            "cursor.com",
-        ]
-        .iter()
-        .any(|maker| host == *maker || host.ends_with(&format!(".{maker}")))
-        .then(|| candidate.to_string())
+        hosts
+            .iter()
+            .any(|maker| host == *maker || host.ends_with(&format!(".{maker}")))
+            .then(|| candidate.to_string())
     })
 }
 

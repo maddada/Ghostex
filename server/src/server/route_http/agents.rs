@@ -278,11 +278,20 @@ pub(super) async fn route_agents_http(
                 )))
             });
             match result {
-                Ok(result) => routed_json(
-                    Some(endpoint.path),
-                    StatusCode::OK,
-                    rpc_success(request_id, result),
-                ),
+                Ok(mut result) => {
+                    // The sign-in page finishes only in this computer's browser, so only this
+                    // computer's own app gets its address.
+                    if !caller.is_this_computers_app() {
+                        if let Some(url) = result.get_mut("signInUrl") {
+                            *url = Value::Null;
+                        }
+                    }
+                    routed_json(
+                        Some(endpoint.path),
+                        StatusCode::OK,
+                        rpc_success(request_id, result),
+                    )
+                }
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
             }
         }

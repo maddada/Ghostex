@@ -50,6 +50,32 @@ pub(crate) async fn with_caller<F: Future>(caller: Caller, future: F) -> F::Outp
         .await
 }
 
+/// The request's caller and the approval spent on it, for a task the request starts: a spawned
+/// task does not inherit them, so it runs inside [`within`] with what this returned.
+pub(crate) fn current() -> Option<(Caller, Option<super::ApprovalRef>)> {
+    let caller = CALLER.try_with(Clone::clone).ok()?;
+    Some((caller, request_approval()))
+}
+
+/// Runs `future` with the caller and approval [`current`] took from the request that started it;
+/// `None` runs it as it is.
+pub(crate) async fn within<F: Future>(
+    scope: Option<(Caller, Option<super::ApprovalRef>)>,
+    future: F,
+) -> F::Output {
+    match scope {
+        Some((caller, approval)) => {
+            CALLER
+                .scope(
+                    caller,
+                    APPROVAL.scope(std::cell::RefCell::new(approval), future),
+                )
+                .await
+        }
+        None => future.await,
+    }
+}
+
 /// The approvals gate spent `approval` on the request being served (security_gates.rs).
 pub(crate) fn note_approval(approval: super::ApprovalRef) {
     let _ = APPROVAL.try_with(|slot| *slot.borrow_mut() = Some(approval));

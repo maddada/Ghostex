@@ -385,6 +385,12 @@ impl NativeChatView {
             }
             body.push(rows.into_any_element());
         }
+        // The sign-in page of a chat whose agent is signing in on this computer, for when the
+        // browser didn't open (gx-chat-core questions/sign_in.rs; never on the phone).
+        let sign_in_link = text(notice, "signInLink");
+        if !collapsed && !sign_in_link.is_empty() {
+            body.push(self.sign_in_link_row(sign_in_link, p, cx));
+        }
         // CDXC:AgentProviders 2026-11-14 DECISION in server/src/carry_on_compaction.rs (GitHub #608,
         // Q3238): a card Ghostex makes itself can carry checkboxes (Compact first; one per thread
         // on the stopped-threads card, Q68) with an (i) whose quick tooltip says why; a click sends
@@ -816,6 +822,13 @@ impl NativeChatView {
                         &text(&snapshot["approvalPending"], "sending"),
                         p,
                     )]
+                } else if let Some(note) = notice["signInNote"].as_str() {
+                    // "Waiting for the browser…" while the agent's sign-in runs.
+                    vec![super::tone_card::pending_answer_note(
+                        "notice-sign-in-wait",
+                        note,
+                        p,
+                    )]
                 } else {
                     Vec::new()
                 },
@@ -1059,4 +1072,70 @@ fn notice_action_menu_rows(notice: &Value, snapshot: &Value) -> Vec<Value> {
             }
         })
         .collect()
+}
+
+impl NativeChatView {
+    /// The sign-in page's link with Open and Copy, under a waiting sign-in card.
+    fn sign_in_link_row(
+        &self,
+        url: String,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open_url = url.clone();
+        let copy_url = url.clone();
+        div()
+            .id("notice-sign-in-link")
+            .flex()
+            .items_center()
+            .gap(px(8.0 * p.scale))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .font_family(crate::app::native_chat::fonts::CHAT_MONO)
+                    .text_size(px(12.0 * p.scale))
+                    .line_height(px(17.0 * p.scale))
+                    .text_color(p.card_muted)
+                    .child(url),
+            )
+            .child(
+                self.tone_button(
+                    "notice-sign-in-open",
+                    "Open",
+                    Some("titlebar/external-link.svg"),
+                    ToneButton::Secondary,
+                    None,
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.invoke(
+                        json!({"type":"openMarkdownLink","href":open_url.clone(),"external":true}),
+                        cx,
+                    )
+                })),
+            )
+            .child(
+                self.tone_button(
+                    "notice-sign-in-copy",
+                    "Copy",
+                    Some("titlebar/copy.svg"),
+                    ToneButton::Secondary,
+                    None,
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    crate::app::helpers::gpui_copy_to_clipboard(
+                        gpui::ClipboardItem::new_string(copy_url.clone()),
+                        cx,
+                    );
+                })),
+            )
+            .into_any_element()
+    }
 }
