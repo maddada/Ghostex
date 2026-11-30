@@ -971,6 +971,9 @@ icon to hide that computer's sessions in that project (every section, Pinned
 included); click it again to show them. A hidden computer's icon is dimmed, and
 carries a status dot while one of the sessions it hides needs you. The choice is
 kept per project and computer across restarts. This is desktop only for now.
+No project is one group for every computer too, with no computer icons on its
+header: its chats from every computer are listed together (one Pinned section),
+each showing its computer's icon, and its New Chat starts on this computer.
 To leave out computers that aren't connected, turn on Hide sessions and
 projects from computers that aren't connected (Settings > Sidebar & Sessions >
 Power User Flags, `sidebarHideDisconnectedMachines`, off by default): such a computer's

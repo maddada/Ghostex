@@ -731,7 +731,7 @@ impl<'a> SidebarMenus<'a> {
     ) -> Option<session::SessionGroupMoves> {
         // Move to project's list stands on its own: a No project row offers it even where Move to
         // Group has nothing to offer.
-        let projects = self.no_project_moves(current);
+        let projects = self.no_project_moves(current, row);
         let only_projects = |projects: Vec<(String, String)>| {
             (!projects.is_empty()).then(|| session::SessionGroupMoves {
                 project_list_id: current.core.group_id.clone(),
@@ -768,10 +768,15 @@ impl<'a> SidebarMenus<'a> {
         })
     }
 
-    /// Where Move to project can take a chat of `current`: the projects of the same computer in
-    /// the list, without No project, Ghostex AI (the home), bots, GBots and worktrees, as that
+    /// Where Move to project can take a chat of `current`: the projects of the chat's own computer
+    /// in the list, without No project, Ghostex AI (the home), bots, GBots and worktrees, as that
     /// computer's own project ids. Empty unless `current` is a No project.
-    fn no_project_moves(&self, current: &GroupView) -> Vec<(String, String)> {
+    ///
+    /// CDXC:Projects 2026-12-01 WHY: the one No project group (merged.rs `is_one_no_project_entry`)
+    /// lists every computer's chats under this computer's group, so the computer is the row's, not
+    /// the group's; a project the list merged from several computers is offered by its copy on that
+    /// computer (`SidebarView::project_copies`).
+    fn no_project_moves(&self, current: &GroupView, row: &SessionRow) -> Vec<(String, String)> {
         let is_no_project = current
             .core
             .project_context
@@ -780,19 +785,27 @@ impl<'a> SidebarMenus<'a> {
         if !is_no_project {
             return Vec::new();
         }
-        let machine_of = |group: &GroupView| {
+        let machine_of = |group: &GroupView| -> String {
             group
                 .core
                 .remote_machine
                 .as_ref()
-                .map(|remote| remote.machine_id.clone())
+                .map_or(LOCAL_MACHINE_ID, |remote| remote.machine_id.as_str())
+                .to_string()
         };
-        let machine = machine_of(current);
+        let machine = row.key.as_ref().map_or_else(
+            || machine_of(current),
+            |key| {
+                key.machine
+                    .remote_id()
+                    .unwrap_or(LOCAL_MACHINE_ID)
+                    .to_string()
+            },
+        );
         let mut projects: Vec<(String, String)> = self
             .view
             .groups
             .iter()
-            .filter(|group| machine_of(group) == machine)
             .filter_map(|group| {
                 let project = group.core.project_context.as_ref()?;
                 let own = !project.is_no_project
@@ -800,12 +813,24 @@ impl<'a> SidebarMenus<'a> {
                     && project.bot_profile.is_none()
                     && project.gbot.is_none()
                     && project.worktree.is_none();
-                // A connected computer's project is named by its id on that computer.
-                let project_id = match &group.core.remote_machine {
-                    Some(remote) => remote.project_id.clone()?,
-                    None => project.project_id.clone(),
+                if !own {
+                    return None;
+                }
+                let project_id = if machine_of(group) == machine {
+                    // A connected computer's project is named by its id on that computer.
+                    match &group.core.remote_machine {
+                        Some(remote) => remote.project_id.clone()?,
+                        None => project.project_id.clone(),
+                    }
+                } else {
+                    self.view
+                        .project_copies(&group.core.group_id)?
+                        .iter()
+                        .find(|copy| copy.machine_id == machine)?
+                        .project_id
+                        .clone()
                 };
-                own.then(|| (project_id, group.core.title.clone()))
+                Some((project_id, group.core.title.clone()))
             })
             .collect();
         projects.dedup_by(|a, b| a.0 == b.0);
