@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::link;
 use super::store::{self, BotComputer, RemoteChat};
-use crate::coordinators::{coordinator_launcher_family, now_iso};
+use crate::coordinators::now_iso;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 
@@ -154,11 +154,7 @@ pub(crate) fn start_on_computer(
     }
     let local_rows = bot_agent_rows(repository)?;
     check_agent(&local_rows, &bot.agent_id)?;
-    let family = local_rows
-        .iter()
-        .find(|row| row.get("agentId").and_then(Value::as_str) == Some(bot.agent_id.as_str()))
-        .and_then(coordinator_launcher_family)
-        .unwrap_or("claude");
+    let family = super::super::session::bot_agent_family(&local_rows, &bot.agent_id);
     // The agent as that computer launches it.
     let hud = link::call(
         &peer,
@@ -268,7 +264,7 @@ pub(crate) fn start_on_computer(
         "/api/queueSessionChatPrompt",
         json!({
             "projectId": project_id, "sessionId": session_id,
-            "text": super::super::session::first_message(bot, family, task),
+            "text": super::super::session::first_message(bot, family.as_deref(), task),
             "startupSend": true, "sendRequestId": uuid::Uuid::new_v4().to_string(),
         }),
     );

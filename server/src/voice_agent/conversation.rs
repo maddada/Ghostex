@@ -853,6 +853,18 @@ impl Conversation {
                 label,
                 outcome,
             } => {
+                // The recall ran in a task of its own: its notes go on only if the read-out
+                // settings saved now still allow the memory they were read from (memory.rs,
+                // `recalled_still_allowed`).
+                let mut outcome = outcome;
+                let mut recalled = None;
+                if name == "recall_last_conversation" && outcome.ok {
+                    let remembered = self.memory.take_recalled(&call_id);
+                    match memory::recalled_still_allowed(&self.state.paths, remembered) {
+                        Ok(remembered) => recalled = Some(remembered),
+                        Err(refused) => outcome = super::tools::failure(refused),
+                    }
+                }
                 let mut finished = json!({
                     "type": "tool",
                     "phase": "finished",
@@ -914,8 +926,8 @@ impl Conversation {
                     self.confirm = OpenConfirm::from_frame(&frame);
                     self.to_client(frame);
                 }
-                if name == "recall_last_conversation" && outcome.ok {
-                    self.memory_recalled();
+                if let Some(remembered) = recalled {
+                    self.memory_recalled(remembered);
                 }
                 self.provider_send(json!({
                     "type": "conversation.item.create",
@@ -1494,14 +1506,22 @@ impl Conversation {
     }
 
     /// Continue: adds the remembered conversation as a `[Ghostex memory]` message (the way
-    /// announcements go in) and asks for a reply, which recaps it in a sentence.
+    /// announcements go in) and asks for a reply, which recaps it in a sentence. Notes the
+    /// read-out settings keep from the provider now are not added: the message says they are not
+    /// used, and the clients are told nothing was continued (memory.rs, `notes_allowed`).
     async fn continue_memory(&mut self) -> Result<(), Ended> {
         let Some(remembered) = memory::read(&self.state.paths) else {
             self.to_client(json!({"type": "memory", "state": "none"}));
             return Ok(());
         };
+        let allowed = memory::notes_allowed(&self.state.paths, &remembered);
         if !self.call_log.continued() {
-            self.call_log.set_continued(true);
+            let text = if allowed {
+                self.call_log.continue_with(remembered.read_out_omitted);
+                memory::continue_message(&remembered)
+            } else {
+                memory::withheld_message()
+            };
             self.last_talk = Instant::now();
             if self.response_active {
                 self.provider_send(json!({"type": "response.cancel"}))
@@ -1510,24 +1530,25 @@ impl Conversation {
             self.stop_playback(false).await?;
             self.provider_send(json!({
                 "type": "conversation.item.create",
-                "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": memory::continue_message(&remembered)}]},
+                "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
             }))
             .await?;
             self.create_response_now().await?;
         }
-        self.to_client(
-            json!({"type": "memory", "state": "continued", "memory": remembered.to_client()}),
-        );
+        if self.call_log.continued() {
+            self.to_client(
+                json!({"type": "memory", "state": "continued", "memory": remembered.to_client()}),
+            );
+        } else {
+            self.to_client(json!({"type": "memory", "state": "none"}));
+        }
         Ok(())
     }
 
     /// The agent fetched the remembered conversation itself ("pick up where we left off"): the
-    /// clients show it as continued, and this call's summary carries it forward.
-    fn memory_recalled(&mut self) {
-        let Some(remembered) = memory::read(&self.state.paths) else {
-            return;
-        };
-        self.call_log.set_continued(true);
+    /// clients show `remembered` as continued, and this call's summary carries it forward.
+    fn memory_recalled(&mut self, remembered: memory::Memory) {
+        self.call_log.continue_with(remembered.read_out_omitted);
         self.to_client(
             json!({"type": "memory", "state": "continued", "memory": remembered.to_client()}),
         );
@@ -1661,11 +1682,13 @@ impl Conversation {
         }
         let mut update = self.session_update.clone();
         // The new scope's instructions keep the call's language and, while the call waits for the
-        // turn words, what the model is told about them (as the call started, socket.rs).
+        // turn words, what the model is told about them (as the call started, socket.rs), and the
+        // read-out settings as they are now.
         let mut instructions = prompt::instructions(self.focus.as_ref(), self.call_language.code);
         if self.wait_for_reply {
             instructions.push_str(&turn_word_instructions(&self.call_language.turn_words));
         }
+        instructions.push_str(&super::read_out::ReadOut::read(&self.state.paths).instructions());
         update["session"]["instructions"] = json!(instructions);
         update["session"]["tools"] = tools::definitions(self.focus.as_ref());
         self.session_update = update.clone();
@@ -1972,8 +1995,8 @@ impl Conversation {
         let tx = self.tx.clone();
         let memory = self.memory.clone();
         tokio::spawn(async move {
-            let outcome =
-                super::approvals::run_in_call(state, memory, name.clone(), args, tx.clone()).await;
+            let run = super::approvals::run_in_call(state, memory, name.clone(), args, tx.clone());
+            let outcome = super::tools::with_call_id(call_id.clone(), run).await;
             let _ = tx.send(Input::ToolDone {
                 call_id,
                 name,
