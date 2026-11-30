@@ -171,44 +171,70 @@ pub(crate) fn configured_effort(model: &str) -> Option<String> {
 }
 
 type RecordedSelection = (Option<String>, Option<String>);
-type RecordedSelections =
-    std::collections::HashMap<PathBuf, ((u64, Option<SystemTime>), RecordedSelection)>;
 
-static RECORDED: Mutex<Option<RecordedSelections>> = Mutex::new(None);
+/// What one transcript recorded up to `parsed_to`, and the file as it was then.
+#[derive(Clone)]
+struct RecordedTranscript {
+    version: (u64, Option<SystemTime>),
+    parsed_to: u64,
+    selection: RecordedSelection,
+}
+
+static RECORDED: Mutex<Option<std::collections::HashMap<PathBuf, RecordedTranscript>>> =
+    Mutex::new(None);
 
 /// The model and effort a Command Code transcript last recorded: `model_change` and
-/// `effort_change` entries, and the `model` and `effort` each reply carries. The file is read
-/// again only when it changed: the chat asks for every reading of the session's options, and a
-/// model pick asks many times a second while it waits for Command Code to record it.
+/// `effort_change` entries, and the `model` and `effort` each reply carries. The chat asks for
+/// every reading of the session's options, and a model pick asks many times a second while it
+/// waits for Command Code to record it, so an unchanged file is not read, and a file that grew is
+/// read from where the last reading ended (Command Code only appends once the file exists).
 pub(crate) fn transcript_model_and_effort(path: &Path) -> RecordedSelection {
     let Ok(version) = std::fs::metadata(path).map(|meta| (meta.len(), meta.modified().ok())) else {
         return (None, None);
     };
-    if let Ok(cache) = RECORDED.lock() {
-        if let Some((seen, selection)) = cache.as_ref().and_then(|cache| cache.get(path)) {
-            if *seen == version {
-                return selection.clone();
-            }
-        }
+    let cached = RECORDED
+        .lock()
+        .ok()
+        .and_then(|cache| cache.as_ref()?.get(path).cloned());
+    if let Some(cached) = cached.as_ref().filter(|cached| cached.version == version) {
+        return cached.selection.clone();
     }
-    let selection = read_transcript_model_and_effort(path);
+    let (start, mut selection) = match cached {
+        Some(cached) if cached.version.0 < version.0 => (cached.parsed_to, cached.selection),
+        _ => (0, (None, None)),
+    };
+    let parsed_to = fold_transcript_records(path, start, &mut selection).unwrap_or(start);
     if let Ok(mut cache) = RECORDED.lock() {
         let cache = cache.get_or_insert_with(Default::default);
         if cache.len() >= 256 {
             cache.clear();
         }
-        cache.insert(path.to_path_buf(), (version, selection.clone()));
+        cache.insert(
+            path.to_path_buf(),
+            RecordedTranscript {
+                version,
+                parsed_to,
+                selection: selection.clone(),
+            },
+        );
     }
     selection
 }
 
-fn read_transcript_model_and_effort(path: &Path) -> RecordedSelection {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return (None, None);
-    };
-    let mut model = None;
-    let mut effort = None;
-    for record in text
+/// Folds the complete lines of `path` from byte `start` into `selection`; answers where the last
+/// complete line ended.
+fn fold_transcript_records(
+    path: &Path,
+    start: u64,
+    selection: &mut RecordedSelection,
+) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let complete = bytes.iter().rposition(|byte| *byte == b'\n')? + 1;
+    for record in String::from_utf8_lossy(&bytes[..complete])
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
     {
@@ -220,16 +246,16 @@ fn read_transcript_model_and_effort(path: &Path) -> RecordedSelection {
                 .map(str::to_string)
         };
         match record.get("type").and_then(Value::as_str) {
-            Some("model_change") => model = text("model").or(model),
-            Some("effort_change") => effort = text("effort").or(effort),
+            Some("model_change") => selection.0 = text("model").or(selection.0.take()),
+            Some("effort_change") => selection.1 = text("effort").or(selection.1.take()),
             Some("message") => {
-                model = text("model").or(model);
-                effort = text("effort").or(effort);
+                selection.0 = text("model").or(selection.0.take());
+                selection.1 = text("effort").or(selection.1.take());
             }
             _ => {}
         }
     }
-    (model, effort)
+    Some(start + complete as u64)
 }
 
 /// The stored reading of a Command Code session: the lineup, and the model and effort in effect.
