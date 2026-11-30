@@ -321,7 +321,7 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
         Class::Limit(_) | Class::Left(..) if refused_limit(config, class).is_some() => {
             let limit = refused_limit(config, class);
             let what = limit.map_or("", Limit::words);
-            // The two write limits have no switch (autopilot_write_reach.rs).
+            // A change to a protected file has no switch (autopilot_write_reach.rs).
             if limit.is_some_and(Limit::has_switch) {
                 Verdict::Decline(
                     format!("It asked for {what}, a hard limit you haven't allowed."),

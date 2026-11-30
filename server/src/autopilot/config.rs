@@ -67,6 +67,9 @@ pub struct HardLimits {
     pub merge: bool,
     pub delete_outside_project: bool,
     pub post_publicly: bool,
+    /// Changing files outside the project (server/src/server/autopilot_write_reach.rs). Newer
+    /// than the other six: a client that doesn't know it never sends it, and it stays off.
+    pub write_outside_project: bool,
 }
 
 /// The old two-choice supervisor setting, kept so a file, a phone or a desktop from before

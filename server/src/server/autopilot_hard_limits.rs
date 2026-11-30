@@ -5,7 +5,7 @@
 //! The limits were tests on the command's text (`git push`, `gh pr merge`), so a second space, a quoted word, a backslash and a new line, or an option between the words (`git -C dir push`) passed them, on every chat type, with every limit off (the security review of #924). A command is now read into its commands and words (autopilot_limit_words.rs) and each limit is tested on the words: the program by its name wherever it stands in a command (after `sudo`, `env`, `xargs`, a path), its own options skipped, inside `&&`, `;` and `|` chains, `$(…)`, backticks, brackets, a shell's `-c` text and heredocs. The old text tests still run on the text as written, so whatever they declined is still declined; the limits known by one name (`release:`, `webhook`) and the sign-in words are tested on the words joined by one space as well. The text is also split a second time with its quotes dropped and nothing else understood, for a shell with other rules (PowerShell, cmd) and for what a comment hides. Every limit a command crosses counts, not only the first: `gh pr merge 5; git push origin main` with merging allowed still pushes to main. What cannot be read to its end, or names the git or gh command to run by a variable, an alias or a placeholder, is left for the user instead of approved.
 //! A reader cannot see what a script, another interpreter (`python -c`), a variable set earlier or text decoded at run time will run; only a sandbox holds those.
 //!
-//! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes, which have no switch).
+//! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes).
 
 use super::autopilot_command_phrases::asks;
 use super::autopilot_limit_words::{program, read, Command, Word};
@@ -22,7 +22,7 @@ pub(super) enum Limit {
     PushBranch,
     PostPublicly,
     DeleteOutside,
-    /// A file change outside the project (autopilot_write_reach.rs). It has no switch.
+    /// A file change outside the project (autopilot_write_reach.rs).
     WriteOutside,
     /// A file change in a protected place. It has no switch.
     WriteProtected,
@@ -40,9 +40,10 @@ impl Limit {
         Self::WriteProtected,
     ];
 
-    /// Whether the user can allow it with a switch under Hard limits.
+    /// Whether the user can allow it with a switch under Hard limits. A change to a protected
+    /// file has none.
     pub(super) fn has_switch(self) -> bool {
-        !matches!(self, Self::WriteOutside | Self::WriteProtected)
+        self != Self::WriteProtected
     }
 
     fn allowed(self, limits: &HardLimits) -> bool {
@@ -53,7 +54,8 @@ impl Limit {
             Self::Merge => limits.merge,
             Self::DeleteOutside => limits.delete_outside_project,
             Self::PostPublicly => limits.post_publicly,
-            Self::WriteOutside | Self::WriteProtected => false,
+            Self::WriteOutside => limits.write_outside_project,
+            Self::WriteProtected => false,
         }
     }
 

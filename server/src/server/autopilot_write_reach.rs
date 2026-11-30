@@ -1,5 +1,9 @@
 //! Where a file change that an approval asks for lands: inside the project, outside it, or in a
-//! protected place. Autopilot approves the first and never the other two.
+//! protected place. Autopilot approves the first, the second only with its hard limit's switch
+//! on, and never the third.
+//!
+//! CDXC:Autopilot 2026-11-30 DECISION:
+//! User (Q292, "Add a switch"): a switch for "file changes outside the project" with the same shape as the six other hard limits, off until turned on, and none for protected files. User (Q293, "Keep approving"): shell commands that write outside the project stay approved on All but limits and do not count as the limit.
 //!
 //! CDXC:Autopilot 2026-11-30 WHY:
 //! Autopilot counted Write, Edit, MultiEdit and NotebookEdit as safe whatever the path, so on Safe steps and on All but limits it approved a write outside the project, to `~/.bashrc` and to the project's `.git/config` (the security review of #924, round 2, finding 4), though Safe steps promises edits inside the project and Claude itself marks those requests as outside or sensitive. A file change is now judged by what it reaches, not by its tool: every path the card names, and the same path with its links followed, must stay in the project or the temporary folder, and outside the protected places (what a shell or git runs later by itself, keys and logins, an agent's or an editor's own settings). A card that names no path cannot be judged and waits for the user. A shell command is held to the protected places too, by the files its redirects write and the ones a file command is given (`>> ~/.bashrc`, `tee`, `cp hook .git/hooks/`), since Safe steps lists `cp`, `mv`, `mkdir` and `touch`; a shell write elsewhere outside the project is no safe step but stays allowed on All but limits, where builds, caches and scratch files land outside the project all the time and a script's writes cannot be seen anyway.

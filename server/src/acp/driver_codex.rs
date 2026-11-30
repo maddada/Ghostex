@@ -2311,6 +2311,22 @@ fn apply_codex_approval_level(
 /// Extract every mutated path (including `kind.move_path` / `kind.movePath`) from a Codex
 /// `fileChange` `changes` payload. Never falls back to `grantRoot`, so `grantRoot` can never mask
 /// the actual changed file paths during `Auto-edits` evaluation.
+/// What a file-change approval's card shows: every file the edit changes, one a line.
+///
+/// CDXC:NativeApprovals 2026-11-30 DECISION:
+/// User (Q294, "List every file"): "Codex edit cards list every file the edit changes." The card named only the first file of a patch, so a person, and Autopilot, which judges an edit by the paths its card names (server/src/server/autopilot_write_reach.rs), saw `src/a.rs` on a patch that also changed a file outside the project.
+fn codex_file_change_summary(locations: &[Value], reason: Option<&str>) -> String {
+    let paths: Vec<&str> = locations
+        .iter()
+        .filter_map(|location| location.get("path").and_then(Value::as_str))
+        .collect();
+    if paths.is_empty() {
+        reason.unwrap_or("file changes").to_string()
+    } else {
+        paths.join("\n")
+    }
+}
+
 fn extract_codex_change_locations(changes: &Value) -> Vec<Value> {
     let mut locations = Vec::new();
     let push_path = |locs: &mut Vec<Value>, raw: &str| {
@@ -2857,13 +2873,10 @@ fn spawn_codex_stdout_reader(
                                 Some(c) if !c.is_null() => json!({ "changes": c }),
                                 _ => json!({}),
                             };
-                            let summary = locations
-                                .first()
-                                .and_then(|l| l.get("path"))
-                                .and_then(Value::as_str)
-                                .or_else(|| params.get("reason").and_then(Value::as_str))
-                                .unwrap_or("file changes")
-                                .to_string();
+                            let summary = codex_file_change_summary(
+                                &locations,
+                                params.get("reason").and_then(Value::as_str),
+                            );
                             let synthetic = json!({
                                 "toolCall": {
                                     "name": "Edit",
@@ -2883,7 +2896,7 @@ fn spawn_codex_stdout_reader(
                                     println!(
                                         "\r\n[Codex Native] Auto-approved ({}): Edit ({})",
                                         level.label(),
-                                        summary
+                                        summary.replace('\n', ", ")
                                     );
                                     let _ = std::io::stdout().flush();
                                     let _ = t_out.respond(rpc_id, json!({ "decision": "accept" }));
