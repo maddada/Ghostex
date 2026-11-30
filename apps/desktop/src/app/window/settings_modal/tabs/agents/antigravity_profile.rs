@@ -2,7 +2,7 @@
 //! account row with its Sign in and Sign out.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
-//! User, on the mockup page for the agent GUI picks (Q5525 option A, Q5535): "A switch, with the account under it", off until turned on. gxserver owns what the switch does and the profile's own Google sign-in (server/src/acp/antigravity_profile.rs); this file draws the two rows and asks gxserver for the sign-in's state through `/api/agentSignIn` as `antigravity-profile`. The account row says whether the profile is signed in, not as whom: agy does not tell an ACP client the account's address.
+//! User, on the mockup page for the agent GUI picks (Q5525 option A, Q5535): "A switch, with the account under it", off until turned on. gxserver owns what the switch does (server/src/acp/antigravity_profile.rs); this file draws the two rows and asks gxserver for the sign-in's state through `/api/agentSignIn` as `antigravity-profile`. The account row says whether the profile is signed in, not as whom: agy does not tell an ACP client the account's address. The sign-in it shows is this computer's Antigravity sign-in, which the profile shares (the real run and the user's "Fix the wording", Q275, in that file).
 //! SEE-ALSO: packages/settings-catalog/src/pages/agents.rs (`antigravityPrivateProfile`, the row's words for Settings search and the Help files).
 
 use super::super::super::fields::{
@@ -22,7 +22,7 @@ const SIGN_IN_AGENT: &str = "antigravity-profile";
 /// How often the row asks again while a sign-in is open in the browser.
 const WATCH_EVERY: Duration = Duration::from_secs(3);
 
-const DESCRIPTION: &str = "Native Antigravity chats start in a profile of its own: its own Google sign-in, and only your skills and AGENTS.md. Google and Antigravity variables from your environment and your own Antigravity agents, plugins, hooks and MCP servers are left out. Terminal-based chats and chats started before keep using your own Antigravity. Commands the agent runs see your config folders through links; a new one they create stays in the profile.";
+const DESCRIPTION: &str = "Native Antigravity chats start in a profile of their own, with its own chats and settings and only your skills and AGENTS.md. It uses this computer's Antigravity sign-in. Google and Antigravity variables from your environment and your own Antigravity agents, plugins, hooks and MCP servers are left out. Terminal-based chats and chats started before keep using your own Antigravity. Commands the agent runs see your config folders through links; a new one they create stays in the profile.";
 
 /// What the Profile account row knows.
 #[derive(Clone, Debug, Default)]
@@ -119,7 +119,7 @@ impl AgentsTab {
         let spec = RowSpec::new("Profile account")
             .readout(short)
             .description(format!(
-                "{state} The profile has a Google sign-in of its own. Ghostex shows whether it is signed in, not which account. Sign out here signs only the profile out. It leaves that Google sign-in in this computer's keyring, where it stays until you remove it with Antigravity itself or in your keyring app."
+                "{state} The profile uses this computer's Antigravity sign-in, the same one as your own Antigravity. Ghostex shows whether it is signed in, not which account. To sign out or switch account, use Antigravity itself or the Antigravity entry in Settings > Accounts."
             ))
             .dependent();
         let call = |operation: &'static str| -> PageAction<Self> {

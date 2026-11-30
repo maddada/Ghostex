@@ -2708,17 +2708,17 @@ and press **I've verified, continue**, which sends "Continue" for you. Nothing
 is sent until you press it.
 **Private profile** (Settings > Agents > Antigravity, shown while Session mode
 is Native, off by default, Linux computers only for now) starts new Native
-Antigravity chats in a profile of its own: its own Google sign-in, and only your
-skills and AGENTS.md (the same files as your own Antigravity's, so a skill saved
-in a profile chat is saved for both). Google and Antigravity variables from your environment
-(such as GEMINI_API_KEY) and your own Antigravity agents, plugins, hooks and MCP
-servers are left out. Turn the switch on, then press **Sign in** on the
-**Profile account** row under it and finish in the browser; the row says
-whether the profile is signed in, not which account. **Sign out** on the same
-row signs only the profile out; if you signed it in with the Google account your
-own Antigravity uses, signing that one out elsewhere signs the profile out too.
-Sign out leaves that Google sign-in in this computer's keyring, where it stays
-until you remove it with Antigravity itself or in your keyring app.
+Antigravity chats in a profile of their own, with its own chats and settings and
+only your skills and AGENTS.md (the same files as your own Antigravity's, so a
+skill saved in a profile chat is saved for both). The profile uses this
+computer's Antigravity sign-in, the same Google account as your own Antigravity:
+Antigravity keeps one sign-in per computer. Google and Antigravity variables
+from your environment (such as GEMINI_API_KEY) and your own Antigravity agents,
+plugins, hooks and MCP servers are left out. Turn the switch on; the
+**Profile account** row under it says whether Antigravity is signed in on this
+computer, not which account. If it is not, press **Sign in** there and finish in
+the browser, which signs in your own Antigravity too. To sign out or switch
+account, use Antigravity itself or the Antigravity entry in Settings > Accounts.
 It is a starting point for new Native chats, not a lock: Terminal-based
 Antigravity chats and chats started before you turned it on keep using your own
 Antigravity, and a chat keeps the profile it was started in. Commands the agent

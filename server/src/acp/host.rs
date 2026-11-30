@@ -2911,7 +2911,7 @@ pub fn run(args: &[String]) -> i32 {
         Err(err) => {
             eprintln!("Native session open failed: {err}");
             let is_auth = super::startup_error::looks_like_auth_error(&err);
-            // The private profile has a sign-in of its own, in Settings: the card says so
+            // A profile chat's sign-in card points at the profile's row in Settings
             // (startup_error.rs reads the sentence the message starts with).
             let err = if private_profile && is_auth {
                 format!("{}\n{err}", super::antigravity_profile::SIGN_IN_DETAIL)

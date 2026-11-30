@@ -76,7 +76,7 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
             status_asks_account: false,
         },
         // CDXC:Onboarding 2026-11-21 DECISION: User: Antigravity is "one of the fully supported options in the onboarding". `agy` has no status or login command: `agy models` lists the models only when signed in ("Please sign in to view available models" otherwise, exit 1; agy 1.5.13), and a plain `agy` signs in: it asks for a login method (Enter picks Google OAuth), opens the browser on accounts.google.com, and then goes on into the agent.
-        // The private profile's own sign-in (acp/antigravity_profile.rs): the same agy and the same
+        // The private profile's sign-in row (acp/antigravity_profile.rs): the same agy and the same
         // commands, run with the profile's config folder (`profile_command`).
         "antigravity" | crate::acp::antigravity_profile::SIGN_IN_AGENT => SignInCommands {
             executable: "agy",
@@ -267,7 +267,7 @@ fn profile_answer(operation: Option<&str>) -> Option<Result<Value, DomainStateEr
 }
 
 /// CDXC:Security 2026-11-30 WHY:
-/// What the private profile's sign-in and sign-in check change about the agy they run: agy gets the profile's config folder (where it keeps which Google account is its own) and none of the inherited Google or agy variables (acp/antigravity_profile.rs `environment`). They are agy's own interactive sign-in and `agy models`, which take no `--gemini-dir`: for those seconds agy reads the user's own `.gemini` (its MCP servers start, as at every agy start), and no turn runs. The token itself goes into the system keyring under the Google account, which the user's own agy shares when it is signed in with the same account; that is why the profile is refused where agy would use a token file instead, and why its sign-out is not agy's. Only a sign-in makes the profile's folders (`prepare`); the check never does, and answers "not signed in" without running agy while the profile's agy has no config folder yet. `None` for every other agent; `Some(Err)` when the folders cannot be made, and then nothing is run.
+/// What the private profile's sign-in and sign-in check change about the agy they run: agy gets the profile's config folder (where it keeps which Google account is its own) and none of the inherited Google or agy variables (acp/antigravity_profile.rs `environment`). They are agy's own interactive sign-in and `agy models`, which take no `--gemini-dir`: for those seconds agy reads the user's own `.gemini` (its MCP servers start, as at every agy start), and no turn runs. The token itself is the one keyring entry every agy on this computer shares (the 2026-11-30 note in acp/antigravity_profile.rs), so a sign-in here signs the user's own agy in too; that is why the profile is refused where agy would use a token file instead, and why its sign-out is not agy's. Only a sign-in makes the profile's folders (`prepare`); the check never does, and asks the user's own agy while the profile's agy has no config folder yet. `None` for every other agent; `Some(Err)` when the folders cannot be made, and then nothing is run.
 fn profile_environment(
     home: &Path,
     agent_id: &str,
@@ -456,11 +456,13 @@ fn has_saved_account(state: &AppState, agent_id: &str) -> bool {
 /// What the CLI's own status command says, `None` when it cannot say (not installed, no status
 /// command, too slow, or output it cannot read).
 pub(crate) fn read_signed_in(home: &Path, agent_id: &str) -> Option<bool> {
-    // The private profile before its first sign-in: no account, and nothing to run or make.
+    // The private profile before anything made its config folder: the check makes no folder, and
+    // the profile uses this computer's Antigravity sign-in, so the answer is the user's own agy's
+    // (the 2026-11-30 note in acp/antigravity_profile.rs).
     if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT
         && !crate::acp::antigravity_profile::has_config_folder(home)
     {
-        return Some(false);
+        return read_signed_in(home, "antigravity");
     }
     let commands = commands(agent_id)?;
     let executable = crate::accounts::helpers::probe_executable(home, commands.executable)?;
