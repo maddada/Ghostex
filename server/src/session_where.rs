@@ -135,7 +135,12 @@ fn read_where(
     let parent_name = parent.as_ref().and_then(|parent| text(parent, "/name"));
     let git = folder.as_deref().and_then(|folder| {
         let mut git = crate::session_details::read_changes(folder)?;
-        let counts = read_counts(folder);
+        // The kept answer may be from before a `git switch` (it is handed out while a new one is
+        // read): the branch is the HEAD file's, which costs one small read.
+        if let Some(branch) = crate::session_branch_change::head_branch(folder) {
+            git["branch"] = json!(branch);
+        }
+        let counts = read_counts(folder, git["branch"].as_str().unwrap_or_default());
         if let (Some(git), Some(counts)) = (git.as_object_mut(), counts.as_object()) {
             git.extend(counts.clone());
         }
@@ -161,6 +166,10 @@ fn read_where(
                 .map(|name| name.to_string_lossy().to_string()),
             "parentProject": parent_name,
         })),
+        // The branch chip opens a branch picker (`/api/sessionBranch`,
+        // server/worktree_ops/session_branch.rs); a client only offers it when this says so, so
+        // a gxserver from before it keeps a chip that only shows.
+        "branchSwitch": git.is_some() && crate::server::session_branch::session_can_switch_branch(&session),
         "git": git,
         "agent": agent,
         "account": account_text(&environment["account"], hide_emails),
@@ -227,13 +236,14 @@ fn counts_cache() -> &'static Mutex<HashMap<String, Counts>> {
 
 /// `{upstream, ahead, behind, changedFiles}` for the checkout at `cwd`: commits ahead of and behind
 /// its upstream (`null` without one), and the files `git status` lists. Blocking; reused for
-/// [`COUNTS_FRESH_FOR`].
-fn read_counts(cwd: &str) -> Value {
+/// [`COUNTS_FRESH_FOR`] while the folder stays on `branch`, whose upstream the counts are against.
+fn read_counts(cwd: &str, branch: &str) -> Value {
     let now = Instant::now();
+    let key = format!("{cwd}\u{1f}{branch}");
     if let Some(cached) = counts_cache()
         .lock()
         .ok()
-        .and_then(|cache| cache.get(cwd).cloned())
+        .and_then(|cache| cache.get(&key).cloned())
         .filter(|cached| now.duration_since(cached.at) < COUNTS_FRESH_FOR)
     {
         return cached.value;
@@ -280,7 +290,7 @@ fn read_counts(cwd: &str) -> Value {
             cache.clear();
         }
         cache.insert(
-            cwd.to_string(),
+            key,
             Counts {
                 at: now,
                 value: value.clone(),

@@ -1493,9 +1493,13 @@ pub(crate) async fn handle_select_session_chat_model_http(
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
     let is_user_device = caller.is_user_device();
-    let defer = params.get("defer").and_then(Value::as_bool) == Some(true);
     let project_id = read_trimmed(&params, "projectId");
     let session_id = read_trimmed(&params, "sessionId");
+    // A pick sent while a new chat switches agent is queued like a deferred one, so it waits out
+    // the switch there (`session_chat_model_selection::hold_for_agent_switch`) instead of reaching
+    // the agent being left.
+    let defer = params.get("defer").and_then(Value::as_bool) == Some(true)
+        || crate::agents::draft_agent_switch_in_progress(&project_id, &session_id);
     // Validate options and enforce user-device gating BEFORE either deferred enqueue or immediate
     // execution so an agent (`Principal::Session`) cannot queue or apply an ACP approval level
     // raise via either `--mode` or `--permissions`, and invalid options fail right away instead of

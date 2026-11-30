@@ -315,6 +315,19 @@ fn format_changes(cwd: &str, snapshot: &GitChangesSnapshot) -> Value {
     })
 }
 
+/// Whether the kept answer for `cwd` names another branch than the folder's HEAD file does now.
+///
+/// CDXC:Git 2026-11-30 WHY:
+/// Issue #876: after a `git switch` in a terminal the chat's branch chip kept the old branch. On Linux nothing watches the folder, so an answer was reused for [`GIT_FRESH_FOR`] whatever HEAD said, and the where pill's read right after the switch got the old branch back. HEAD is one small file, so the reuse checks it first.
+fn branch_moved(cwd: &str) -> bool {
+    let Some(Some(kept)) = git_cache().peek(&cwd.to_string()) else {
+        return false;
+    };
+    resolve_git_dirs(Path::new(cwd))
+        .and_then(|(git_dir, _)| read_head_branch_fast(&git_dir))
+        .is_some_and(|branch| branch != kept.branch)
+}
+
 /// Non-blocking progressive Changes lookup for `/api/readSessionDetails { progressive: true }`.
 /// Returns `SectionLoad::Ready(Some(value))` when cached (or seeded from Sidebar V2),
 /// `SectionLoad::Ready(None)` outside a git repo, or `SectionLoad::Pending` while a deduplicated
@@ -339,7 +352,7 @@ pub(super) fn read_changes_progressive(cwd: &str) -> SectionLoad<Option<Value>> 
 /// blocks on `gh pr view`.
 pub(crate) fn read_changes(cwd: &str) -> Option<Value> {
     seed_from_sidebar_cache(cwd);
-    let dirty = folder_watch_dirty(cwd);
+    let dirty = folder_watch_dirty(cwd) || branch_moved(cwd);
     let cwd_owned = cwd.to_string();
     let snapshot = git_cache().get_or_wait(
         cwd.to_string(),

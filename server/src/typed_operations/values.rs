@@ -655,6 +655,53 @@ pub(crate) fn is_allowed_git_ref(value: &str) -> bool {
         && !value.ends_with('/')
 }
 
+/// Longest branch name a switch takes.
+const MAX_GIT_BRANCH_NAME_BYTES: usize = 200;
+
+/// Whether `name` is a branch name by git's own rules (`git check-ref-format --branch`), so a
+/// branch such as `feat/#123-hash`, `user@thing` or one with accented letters can be switched to.
+/// It is passed to git as one argument, never through a shell, so the rule only has to keep git
+/// from reading it as something else: no leading dash (an option), no `refs/` prefix or `HEAD` (a
+/// ref that is not a branch), and none of the characters and sequences git refuses in a ref.
+///
+/// CDXC:Git 2026-11-30 WHY:
+/// The stricter `is_allowed_git_ref` (ASCII letters, digits and `._/-`) hid such branches from the chat's branch list and refused them when typed (review of PR #934). It stays as it is for every other Git action.
+pub(crate) fn is_git_branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_GIT_BRANCH_NAME_BYTES
+        && name != "@"
+        && name != "HEAD"
+        && !name.starts_with('-')
+        && !name.starts_with('/')
+        && !name.starts_with("refs/")
+        && !name.ends_with('/')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("//")
+        && !name.contains("@{")
+        && !name.chars().any(|ch| {
+            ch.is_control()
+                || ch.is_whitespace()
+                || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
+        && name
+            .split('/')
+            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+pub(crate) fn normalize_git_branch_name(
+    input: Option<&Value>,
+    field: &str,
+) -> Result<String, TypedOperationError> {
+    let value = normalize_required_text(input, field)?;
+    if !is_git_branch_name(&value) {
+        return Err(TypedOperationError::bad_request(format!(
+            "{field} is not a branch name Git accepts."
+        )));
+    }
+    Ok(value)
+}
+
 pub(crate) fn normalize_git_remote_name(
     input: Option<&Value>,
 ) -> Result<String, TypedOperationError> {

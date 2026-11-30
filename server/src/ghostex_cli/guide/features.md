@@ -2567,11 +2567,23 @@ by the project and the computer's icon and name (every computer goes by its own
 name, the one you're on too, or Cloud Box): the Cloud Box, the worktree, the
 branch with its lines changed, uncommitted files, commits ahead and behind, the
 pull request, the folder, the agent and its account, and the terminal backend
-(zmx, tmux or zellij). Click it for the same details, where clicking a value
-copies it and the Folder row has Copy path and Open folder. When the strip is
-crowded, the other pills drop their labels first, then this pill shortens its
-texts and then drops the project. A new chat shows its worktree tray instead, and the phone does not show
-this pill yet.
+(zmx, tmux or zellij). Click the project half for the same details, where
+clicking a value copies it and the Folder row has Copy path and Open folder.
+Click the branch half (it ends in a small arrow) to switch the chat's folder to
+another branch: it opens the list a new chat's bar opens, with Recent, Local and
+Remote branches, a search, and "Create <name> from <current branch>" for a name
+no branch has. The folder stays put while this chat's agent or another chat is
+working in it (also a chat of another project whose folder is inside the same
+checkout), and when it has uncommitted changes Ghostex asks first (Switch
+and take them, or Cancel); a card above the chat box says which, and shows
+git's own reason when git refuses. The branch on the pill follows the folder
+within a second or two, also after a `git switch` in a terminal. A folder that
+is on no branch (a detached HEAD) reads "No branch" there, and the list brings
+it back onto one. When the strip
+is crowded, the other pills drop their labels first, then this pill shortens its
+texts and then drops the project. A new chat shows its worktree tray instead.
+The phone has the same pill: tap the branch half for the list, and the project
+half (or hold either half) for the details.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
@@ -6643,7 +6655,7 @@ Voice Agent leaves the sidebar. Dictate keeps working: Settings > Dictation
 still shows the key its engine needs and Past recordings. Turn it back on and everything returns, with your voice
 settings as you left them.
 
-Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; only you change these six, in Settings > Voice Agent or in the phone's Settings > Voice, never an agent or `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
+Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; these six are changed in Settings > Voice Agent or in the phone's Settings > Voice, which also works for a computer that runs only gxserver, and not with `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
 
 ## Remote machines, web, and mobile
 
@@ -8205,7 +8217,8 @@ the folder's branch, and clicking it switches the folder to another branch
 right away: Recent (the branches the folder was on lately), Local and Remote (a
 remote branch with no local copy yet, which becomes a local branch tracking
 it), with a search; typing a name no branch has offers "Create <name> from
-<current branch>". If another session of the project is working right then, the
+<current branch>". If another chat is working in that folder right then (also
+one of another project whose folder is inside the same checkout), the
 folder stays put and the line under the bar offers New worktree from that
 branch instead. If the folder has uncommitted changes it asks first: Switch and
 take them (git carries them along, or says why it can't), New worktree from that
@@ -8213,9 +8226,10 @@ branch, or Cancel. Idle sessions of the project simply find the new branch on
 their next turn. When you open a chat whose folder is now on another branch than
 the one its last turn ended on (something else switched it), a "Branch changed"
 card above the chat box names both, with Switch back to check the old branch out
-again (refused while another session of the project is working or the folder has
+again (refused while a chat is working in that folder or the folder has
 uncommitted changes) and a close button; closed, it stays away until the folder
-moves to yet another branch. With a worktree picked, sending the first message
+moves to yet another branch. It does not show for a switch you made from that
+chat's own branch pill; it does show when an agent switched the folder. With a worktree picked, sending the first message
 creates it (Add Worktree's folder and setup command) and starts the chat there;
 the sidebar shows the chat under its project, with the worktree's branch on its row. The
 branch is named for you from the message: `spx-123-fix-copy-link` when it names
