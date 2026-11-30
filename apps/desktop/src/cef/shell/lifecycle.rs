@@ -385,6 +385,11 @@ wrap_app! {
                     "disable-features",
                     "SpareRendererForSitePerProcess",
                 );
+                /*
+                CDXC:Browser 2026-11-30 WHY:
+                Chromium draws a page's one-tap sign-in (the Federated Credential Management API, which sign-in pages such as Trello's use for Google One Tap) on a Chrome browser window. Every Ghostex page is an embedded (Alloy-style) view with no such window, so CEF 158 has nowhere to put the account chooser (GitHub issues 870 and 871). With the feature off on every OS a page is not offered the API at all and uses its ordinary sign-in button, whose window opens as a sign-in popup (sign_in_popup.rs). Keep it off until embedded pages can show that chooser.
+                */
+                append_chromium_feature(command_line, "disable-features", "FedCm");
             }
         }
     }

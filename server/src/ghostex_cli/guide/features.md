@@ -6484,6 +6484,36 @@ older Ghostex still shows a "Last conversation" card with Continue and Start
 fresh when a call starts. The summary is written by a small text model of the same
 provider, with the same key, right after a conversation ends.
 
+What it reads out is set in Settings > Voice Agent > Read-out. By default it
+reads questions and their options whole, in plain words (code, paths, commands
+and links inside them still summarized), and summarizes diffs, commands, code,
+file paths and long answers instead of reading them out. Questions and options
+can be set to Whole, Summarize or Omit; Diffs, Commands, Code, File paths and
+Long answers to Summarize or Omit. Where two settings meet, the stricter one
+wins: Omit beats Summarize, and Summarize beats Whole. With Diffs or Commands
+set to Omit, Ghostex doesn't send an approval's change or command to the voice
+provider: the agent says the approval's content is hidden by your setting.
+Where that approval can be answered by voice, you can still approve or deny it
+without hearing it; some approvals can only be answered in the terminal. Its
+choices keep only what answering them does ("Allow once", "Allow and don't ask
+again", "Allow for this session", "Deny"; a choice that approves every request
+of the session or switches to auto mode says so); one Ghostex can't tell apart
+is offered by its number. An approval whose tool doesn't say whether it runs a
+command or changes files is hidden as soon as either is set to Omit. Notes
+from an earlier conversation are used for Continue, for recalling it and for
+the next summary only if every kind you set to Omit now was also omitted while
+they were made; otherwise they are left out, and on Continue or a recall the
+agent says so. For questions, code, file paths and long answers, Omit only
+tells the agent not to say them: the provider still gets the text they are in.
+With Questions and options set to Omit the agent says that a question waits
+and you answer by the option's number or in the app. When a session's agent
+writes a command or a diff into its own chat message, that text can still
+reach the provider: when you have that message read to you, and in a call
+about that session, which starts with its latest messages. Whole exists only
+for questions and options. Long questions and options can be shortened. What
+a session waits on, as the agent lists it, can carry a question's words in
+full.
+
 It needs an API key: pick xAI Grok Voice (the default) or OpenAI GPT Realtime
 in Settings > Voice Agent, pick a voice, and paste the provider's key there
 (xAI keys come from console.x.ai, OpenAI keys from platform.openai.com). The
@@ -6594,7 +6624,7 @@ Voice Agent leaves the sidebar. Dictate keeps working: Settings > Dictation
 still shows the key its engine needs and Past recordings. Turn it back on and everything returns, with your voice
 settings as you left them.
 
-Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`; the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
+Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
 
 ## Remote machines, web, and mobile
 

@@ -11,6 +11,33 @@ const MAX_INLINE_REASON: usize = 220;
 /// How many closed notices one host remembers.
 const MAX_CLOSED: usize = 32;
 
+/// Why a Keep default chat started read-only instead of on the level Codex's config asks for.
+pub(super) enum ReadOnlyStart {
+    /// Codex could not report its sandbox settings; holds Codex's error.
+    Unreadable(String),
+    /// A permission profile of the user's own could not be used; holds the reason.
+    ProfileNotUsed(String),
+}
+
+impl ReadOnlyStart {
+    /// The card's sentences and the text behind its Details.
+    ///
+    /// CDXC:AgentSandbox 2026-11-30 DECISION:
+    /// User (W58 Q269, on the card for a chat that starts read-only because Ghostex could not use the user's own Codex permission profile): "Use the new wording". That card used the sentence written for a failed read, "Codex could not report its sandbox settings", which is not what happened there. The failed read keeps its own sentence.
+    fn card_text(&self) -> (&'static str, &str) {
+        match self {
+            Self::Unreadable(error) => (
+                "Codex could not report its sandbox settings, so this chat can read files but not change them. Pick a level on the Mode button to change that.",
+                error,
+            ),
+            Self::ProfileNotUsed(why) => (
+                "Ghostex could not use your Codex permission profile for this chat, so it can read files but not change them. Pick a level on the Mode button to change that.",
+                why,
+            ),
+        }
+    }
+}
+
 struct McpFailure {
     error: String,
     needs_sign_in: bool,
@@ -27,8 +54,8 @@ pub(super) struct CodexNotices {
     hook_stop: Option<(String, String)>,
     denials: Vec<(String, String)>,
     denials_at: Option<String>,
-    /// Why Codex could not report its sandbox settings, and when (`set_sandbox_unreadable`).
-    sandbox_unreadable: Option<(String, String)>,
+    /// Why the chat started read-only, and when (`set_read_only_start`).
+    read_only_start: Option<(ReadOnlyStart, String)>,
     /// The notices the person closed, by the time each was first seen (`close`).
     closed: Vec<String>,
 }
@@ -55,7 +82,7 @@ impl CodexNotices {
                 self.mcp_failed_at.as_deref(),
                 self.hook_stop.as_ref().map(|(_, at)| at.as_str()),
                 self.denials_at.as_deref(),
-                self.sandbox_unreadable.as_ref().map(|(_, at)| at.as_str()),
+                self.read_only_start.as_ref().map(|(_, at)| at.as_str()),
             ]
             .contains(&Some(time))
                 || self.closed.iter().any(|closed| closed == time)
@@ -192,24 +219,32 @@ impl CodexNotices {
         }
     }
 
-    /// A Keep default chat's read of Codex's config or managed limits failed (`Some`, with Codex's
-    /// error), so the chat started read-only; `None` once a read works or a level was picked.
+    /// Why a Keep default chat started read-only (`Some`), or `None` once it starts on the level
+    /// Codex's config asks for or a level was picked.
     ///
     /// CDXC:AgentSandbox 2026-11-30 WHY:
-    /// Security review of PR #877: a failed read starts the chat on the read-only profile, which is the safe side, but the only sign was a line in the host's terminal: the person saw a chat that could not write, with no reason. The card says what happened and where to change it (the Mode button). It keeps the time of the first failure, so dismissing it holds through restarts.
-    pub(super) fn set_sandbox_unreadable(&mut self, failed: Option<String>, now: &str) {
+    /// Security review of PR #877: a failed read starts the chat on the read-only profile, which is the safe side, but the only sign was a line in the host's terminal: the person saw a chat that could not write, with no reason. The card says what happened and where to change it (the Mode button). It keeps the time of the first start with the same cause, so dismissing it holds through restarts; the host sets it once per start, after both causes are known.
+    pub(super) fn set_read_only_start(&mut self, cause: Option<ReadOnlyStart>, now: &str) {
         // CDXC:AgentSandbox 2026-11-30 WHY:
         // Security review of PR #890, finding 3: Codex's error for a config it cannot parse goes on to quote the line of the file, which can hold a token, and the text went into the chat's state and to every client of the chat. Only its first line is kept, cut to the length a card's own sentence may have.
-        let failed = failed.map(|error| {
-            let first = error.lines().next().unwrap_or_default().trim();
+        let first_line = |text: String| {
+            let first = text.lines().next().unwrap_or_default().trim();
             match first.char_indices().nth(MAX_INLINE_REASON) {
                 Some((cut, _)) => format!("{}...", &first[..cut]),
                 None => first.to_string(),
             }
+        };
+        let cause = cause.map(|cause| match cause {
+            ReadOnlyStart::Unreadable(error) => ReadOnlyStart::Unreadable(first_line(error)),
+            ReadOnlyStart::ProfileNotUsed(why) => ReadOnlyStart::ProfileNotUsed(first_line(why)),
         });
-        self.sandbox_unreadable = match (failed, self.sandbox_unreadable.take()) {
-            (Some(error), Some((_, since))) => Some((error, since)),
-            (Some(error), None) => Some((error, self.own_time(now))),
+        self.read_only_start = match (cause, self.read_only_start.take()) {
+            (Some(cause), Some((before, since)))
+                if std::mem::discriminant(&cause) == std::mem::discriminant(&before) =>
+            {
+                Some((cause, since))
+            }
+            (Some(cause), _) => Some((cause, self.own_time(now))),
             (None, _) => None,
         };
     }
@@ -312,12 +347,13 @@ impl CodexNotices {
                 "detectedAt": at,
             }));
         }
-        if let Some((error, at)) = self.sandbox_unreadable.as_ref() {
+        if let Some((cause, at)) = self.read_only_start.as_ref() {
+            let (detail, details) = cause.card_text();
             notices.push(json!({
                 "severity": "warning",
                 "title": "Chat started read-only",
-                "detail": "Codex could not report its sandbox settings, so this chat can read files but not change them. Pick a level on the Mode button to change that.",
-                "details": error,
+                "detail": detail,
+                "details": details,
                 "detectedAt": at,
             }));
         }

@@ -28,7 +28,7 @@ pub(in crate::app::native_chat::option_menu) struct ModelMenuState {
     /// The model row the cursor last rested on, which the Reasoning button follows while the cursor is on the footer.
     pub(super) last_row: Option<String>,
     /// When Left or Right last hit an end, which plays the Reasoning button's shake.
-    pub(super) shake_at: Option<std::time::Instant>,
+    pub(super) shake_at: Option<web_time::Instant>,
     /// The search field a list longer than six models shows (`searchEnabled`); its text is the
     /// core's `modelMenuView` query.
     pub(super) search: Entity<InputState>,

@@ -15357,6 +15357,142 @@
       "agentWritable": false
     },
     {
+      "key": "voiceAgentReadQuestions",
+      "title": "Questions and options",
+      "subtitle": "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.",
+      "tab": "voiceAgent",
+      "tabTitle": "Voice Agent",
+      "section": "readOut",
+      "sectionTitle": "Read-out",
+      "type": "enum",
+      "default": "whole",
+      "options": [
+        {
+          "label": "Whole",
+          "value": "whole"
+        },
+        {
+          "label": "Summarize",
+          "value": "summarize"
+        },
+        {
+          "label": "Omit",
+          "value": "omit"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "voiceAgentReadDiffs",
+      "title": "Diffs",
+      "subtitle": "Summarize: the agent says in a few words what an approval would change. Omit: Ghostex doesn't send an approval's change to the voice provider, and the agent says it is hidden. Where the approval can be answered by voice, you can still approve or deny it without hearing it; some approvals can only be answered in the terminal. Chat text still reaches the provider and can contain the change: a session's own messages, which the agent reads when you ask and, in a call about one session, at its start.",
+      "tab": "voiceAgent",
+      "tabTitle": "Voice Agent",
+      "section": "readOut",
+      "sectionTitle": "Read-out",
+      "type": "enum",
+      "default": "summarize",
+      "options": [
+        {
+          "label": "Summarize",
+          "value": "summarize"
+        },
+        {
+          "label": "Omit",
+          "value": "omit"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "voiceAgentReadCommands",
+      "title": "Commands",
+      "subtitle": "Summarize: the agent says in a few words what an approval's command does. Omit: Ghostex doesn't send an approval's command to the voice provider, and the agent says it is hidden. Where the approval can be answered by voice, you can still approve or deny it without hearing it; some approvals can only be answered in the terminal. Chat text still reaches the provider and can contain the command: a session's own messages, which the agent reads when you ask and, in a call about one session, at its start.",
+      "tab": "voiceAgent",
+      "tabTitle": "Voice Agent",
+      "section": "readOut",
+      "sectionTitle": "Read-out",
+      "type": "enum",
+      "default": "summarize",
+      "options": [
+        {
+          "label": "Summarize",
+          "value": "summarize"
+        },
+        {
+          "label": "Omit",
+          "value": "omit"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "voiceAgentReadCode",
+      "title": "Code",
+      "subtitle": "Summarize: the agent describes code in a few words and never reads it out. Omit: it only says there is code. The provider still gets the text the code is in.",
+      "tab": "voiceAgent",
+      "tabTitle": "Voice Agent",
+      "section": "readOut",
+      "sectionTitle": "Read-out",
+      "type": "enum",
+      "default": "summarize",
+      "options": [
+        {
+          "label": "Summarize",
+          "value": "summarize"
+        },
+        {
+          "label": "Omit",
+          "value": "omit"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "voiceAgentReadPaths",
+      "title": "File paths",
+      "subtitle": "Summarize: the agent names files and folders in a few words and never reads a path out. Omit: it leaves them out. The provider still gets the text the paths are in.",
+      "tab": "voiceAgent",
+      "tabTitle": "Voice Agent",
+      "section": "readOut",
+      "sectionTitle": "Read-out",
+      "type": "enum",
+      "default": "summarize",
+      "options": [
+        {
+          "label": "Summarize",
+          "value": "summarize"
+        },
+        {
+          "label": "Omit",
+          "value": "omit"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "voiceAgentReadLongAnswers",
+      "title": "Long answers",
+      "subtitle": "Summarize: the agent retells a long message in its own words. Omit: it only says the message is long, and you read it in the app. The provider still gets the message.",
+      "tab": "voiceAgent",
+      "tabTitle": "Voice Agent",
+      "section": "readOut",
+      "sectionTitle": "Read-out",
+      "type": "enum",
+      "default": "summarize",
+      "options": [
+        {
+          "label": "Summarize",
+          "value": "summarize"
+        },
+        {
+          "label": "Omit",
+          "value": "omit"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "voiceAgentMemory",
       "title": "Last conversation",
       "subtitle": "A short summary of your last voice conversation, kept on this computer until the next conversation replaces it. Say \"pick up where we left off\" in a call to carry on from it. Forget deletes it.",
