@@ -1214,9 +1214,7 @@ pub(crate) async fn run_provider_model_picker_job(
         "command-code" => {
             async {
                 driver.drive_commandcode(&plan).await?;
-                driver
-                    .drive_options(&plan, SessionChatOptionAgent::CommandCode)
-                    .await
+                driver.drive_commandcode_mode(&plan).await
             }
             .await
         }

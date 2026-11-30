@@ -25,6 +25,21 @@ fn command_taken(screen: &str) -> bool {
     session_chat_composer_input("command-code", screen).is_some_and(|input| input.is_empty())
 }
 
+/// The mode Command Code's screen shows, once its input box is ready.
+fn commandcode_mode(screen: &str) -> Option<String> {
+    if detect_session_chat_composer_readiness(Some("command-code"), screen, None).state
+        != SessionChatComposerState::Ready
+    {
+        return None;
+    }
+    crate::session_chat_options::detect_session_chat_selection(
+        SessionChatOptionAgent::CommandCode,
+        screen,
+    )?
+    .mode
+    .map(|mode| mode.value)
+}
+
 /// How many rows of `screen` hold `notice`. A notice answers the command just run only when there
 /// are more of them than before it: an earlier command's notice can still be on screen.
 fn notice_rows(screen: &str, notice: &str) -> usize {
@@ -130,6 +145,61 @@ impl PickerDriver<'_> {
                 "Command Code's {model} has no {} reasoning effort.",
                 plan.effort
             )));
+        }
+        Ok(())
+    }
+
+    /// Runs `/mode <mode>` and waits for the screen to show that mode.
+    async fn commandcode_mode_command(&self, mode: &str) -> Result<(), DomainStateError> {
+        self.composer_ready("command-code").await?;
+        self.run_commandcode_command(&format!("/mode {mode}"))
+            .await?;
+        self.wait_for("mode change", |screen| {
+            (command_taken(screen) && commandcode_mode(screen).as_deref() == Some(mode))
+                .then_some(())
+        })
+        .await
+        .map_err(|_| {
+            unsupported_selection(format!("Command Code did not switch to its {mode} mode."))
+        })
+    }
+
+    /// CDXC:SessionChat 2026-11-30 WHY:
+    /// Command Code's Shift+Tab walks default → accept edits → plan → bypass, so reaching a mode by pressing it passed through the ones in between: Plan to Default went through Bypass, and Default to Plan through Accept edits, each live for a moment (and a mode change answers a permission prompt that is waiting). `/mode <name>` (in Command Code since 1.0.0) jumps straight to Default, Plan or Accept edits and changes nothing else. It refuses Bypass, which Command Code takes from Shift+Tab alone; Bypass is one press after Plan, so the pick goes to Plan first and presses once, with the input box ready so the press cannot answer a prompt. A Command Code that does not take `/mode` leaves the pick refused; the modes are never walked.
+    /// SEE-ALSO: `mode_needs_owner` in session_chat_model_selection.rs (who may pick Accept edits and Bypass).
+    pub(super) async fn drive_commandcode_mode(
+        &self,
+        plan: &CodexPickerPlan,
+    ) -> Result<(), DomainStateError> {
+        let Some(target) = plan.options.mode.as_deref() else {
+            return Ok(());
+        };
+        let screen = self
+            .option_screen(SessionChatOptionAgent::CommandCode)
+            .await?;
+        let current = commandcode_mode(&screen)
+            .ok_or_else(|| state_unreadable("Ghostex could not read the agent's current mode."))?;
+        if current == target {
+            return Ok(());
+        }
+        if target != "bypass" {
+            return self.commandcode_mode_command(target).await;
+        }
+        if current != "plan" {
+            self.commandcode_mode_command("plan").await?;
+        }
+        self.composer_ready("command-code").await?;
+        self.write(crate::session_chat_send::SESSION_CHAT_SHIFT_TAB)
+            .await?;
+        let reached = self
+            .wait_for("mode change", |screen| {
+                commandcode_mode(screen).filter(|mode| mode != "plan")
+            })
+            .await?;
+        if reached != "bypass" {
+            return Err(unsupported_selection(
+                "Command Code does not offer Bypass in this session.",
+            ));
         }
         Ok(())
     }

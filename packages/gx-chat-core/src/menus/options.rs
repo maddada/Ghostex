@@ -207,7 +207,11 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     let queued_controls = state.session.non_cli_mode
         || matches!(
             catalog.as_ref().map(|catalog| catalog.model_icon.as_str()),
-            Some("codex") | Some("claude") | Some("opencode") | Some("antigravity-cli")
+            Some("codex")
+                | Some("claude")
+                | Some("opencode")
+                | Some("antigravity-cli")
+                | Some("command-code")
         );
     let can_send_key = menus.can_send_key;
     let draft_agents = DraftAgent::list(state.session.available_agents.as_ref());
