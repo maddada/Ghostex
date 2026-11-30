@@ -138,14 +138,15 @@ fn message_sender(
     let (project, session_id) = sender.session()?;
     let session = repository.get_session(project, session_id).ok().flatten()?;
     let agent_id = session_text(&session, "agentId");
-    let agent_name =
-        crate::chief::chief_agent_rows(&repository.list_projects().unwrap_or_default())
-            .iter()
-            .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
-            .and_then(|row| row.get("label").or_else(|| row.get("name")))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| agent_id.clone());
+    let agent_name = super::session::bot_agent_rows_from_projects(
+        &repository.list_projects().unwrap_or_default(),
+    )
+    .iter()
+    .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
+    .and_then(|row| row.get("label").or_else(|| row.get("name")))
+    .and_then(Value::as_str)
+    .map(str::to_string)
+    .unwrap_or_else(|| agent_id.clone());
     Some(MessageSender {
         agent_name,
         title: session_text(&session, "title"),

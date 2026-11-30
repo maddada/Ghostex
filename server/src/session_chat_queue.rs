@@ -447,6 +447,9 @@ pub struct SessionChatQueueDelivery {
     /// The hold was a running Native agent that must finish its current reply first: waits
     /// without spending the missing-input-box budget.
     pub held_for_busy: bool,
+    /// The hold was the send's guard finding only a shell in the agent's terminal: the row says
+    /// the agent isn't running instead of that its input box is hidden.
+    pub held_agent_not_running: bool,
     pub error_message: Option<String>,
     pub snapshot: SessionChatQueueSnapshot,
 }
@@ -736,7 +739,32 @@ pub async fn deliver_session_chat_queued_prompt(
 ) -> Result<SessionChatQueueDelivery, DomainStateError> {
     let (text, images) = {
         let db = open_gxserver_database(paths).map_err(internal_error)?;
-        require_session(&db, server_id, project_id, session_id)?;
+        let session = DomainRepository::new(&db, server_id)
+            .get_session(project_id, session_id)?
+            .ok_or_else(|| DomainStateError::not_found("The session no longer exists."))?;
+        // A GBot chat's message into a freshly started agent Ghostex can't watch waits for the
+        // user's Start instead (CDXC:GBots 2026-11-30 in gbots/user_start.rs).
+        if hold_when_composer_missing
+            && with_write_tx(&db, |db| {
+                let handed = crate::gbots::hand_startup_send_to_user(
+                    db, &session, project_id, session_id, prompt_id,
+                )?;
+                if handed {
+                    bump_queue_version(db, project_id, session_id)?;
+                }
+                Ok(handed)
+            })?
+        {
+            return Ok(SessionChatQueueDelivery {
+                sent: false,
+                held: true,
+                held_for_prompt: false,
+                held_for_busy: false,
+                held_agent_not_running: false,
+                error_message: None,
+                snapshot: read_snapshot(&db, project_id, session_id)?,
+            });
+        }
         claim_prompt(&db, project_id, session_id, prompt_id)?
     };
     let claimed = ClaimedDelivery {
@@ -913,6 +941,7 @@ impl ClaimedDelivery {
                 ))
             })?;
         if outcome.is_ok() {
+            crate::gbots::forget_user_started(project_id, session_id);
             crate::session_chat_queue_attachments::mark_delivered(paths, prompt_id);
             crate::session_chat_queue_attachments::sweep(paths, &db);
         }
@@ -921,11 +950,39 @@ impl ClaimedDelivery {
                 project_id, session_id, prompt_id, reason,
             );
         }
+        let not_in_front = outcome
+            .as_ref()
+            .err()
+            .filter(|_| held)
+            .and_then(crate::session_chat_send::refused_not_in_front);
+        let held_agent_not_running = not_in_front.is_some();
+        // In a GBot chat Ghostex can't watch, a message that found its agent not running, or
+        // another program in front of it, waits for the user's Start, so restarting the agent
+        // never sends it on its own (gbots/user_start.rs).
+        let mut snapshot = snapshot;
+        if let (Some(front), true) = (not_in_front, hold_when_composer_missing) {
+            let session = DomainRepository::new(&db, server_id).get_session(project_id, session_id);
+            if let Ok(Some(session)) = session {
+                let handed = with_write_tx(&db, |db| {
+                    let handed = crate::gbots::hand_waiting_row_to_user(
+                        db, &session, project_id, session_id, prompt_id, front,
+                    )?;
+                    if handed {
+                        bump_queue_version(db, project_id, session_id)?;
+                    }
+                    Ok(handed)
+                });
+                if handed.unwrap_or(false) {
+                    snapshot = read_snapshot(&db, project_id, session_id)?;
+                }
+            }
+        }
         Ok(SessionChatQueueDelivery {
             sent: error_message.is_none() && !held,
             held,
             held_for_prompt,
             held_for_busy,
+            held_agent_not_running,
             error_message,
             snapshot,
         })

@@ -1,6 +1,7 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Mutex, OnceLock},
+    time::Instant,
 };
 
 use crate::domain::DomainStateError;
@@ -8,8 +9,14 @@ use crate::domain::DomainStateError;
 type SessionKey = (String, String);
 static SWITCHES: OnceLock<Mutex<HashSet<SessionKey>>> = OnceLock::new();
 
+static SWITCH_ENDS: OnceLock<Mutex<HashMap<SessionKey, Instant>>> = OnceLock::new();
+
 fn switches() -> &'static Mutex<HashSet<SessionKey>> {
     SWITCHES.get_or_init(Default::default)
+}
+
+fn switch_ends() -> &'static Mutex<HashMap<SessionKey, Instant>> {
+    SWITCH_ENDS.get_or_init(Default::default)
 }
 
 /// CDXC:Drafts 2026-09-16 WHY:
@@ -45,6 +52,10 @@ impl Drop for DraftAgentSwitch {
     fn drop(&mut self) {
         // The presentation probe caches the old process for two seconds.
         crate::zmx::invalidate_zmx_process_identity_cache();
+        switch_ends()
+            .lock()
+            .unwrap()
+            .insert(self.0.clone(), Instant::now());
         switches().lock().unwrap().remove(&self.0);
     }
 }
@@ -54,4 +65,20 @@ pub(crate) fn draft_agent_switch_in_progress(project_id: &str, session_id: &str)
         .lock()
         .unwrap()
         .contains(&(project_id.to_string(), session_id.to_string()))
+}
+
+/// Whether a screen reading taken at `taken_at` is from before this draft's agent switch: always
+/// while the switch runs, and afterwards when it was taken before the switch ended.
+pub(crate) fn screen_reading_predates_agent_switch(
+    project_id: &str,
+    session_id: &str,
+    taken_at: Instant,
+) -> bool {
+    let key = (project_id.to_string(), session_id.to_string());
+    switches().lock().unwrap().contains(&key)
+        || switch_ends()
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|ended| taken_at <= *ended)
 }

@@ -10,6 +10,7 @@
 //! CDXC:VoiceMode 2026-10-20 WHY:
 //! The summary is made from gxserver's own captions after the call, not by the voice model before hang-up: it works the same after Hang up, the idle hang-up, a dropped provider connection or a restart (the pending file waits on disk), costs a fraction of a cent instead of voice-rate audio tokens, and xAI documents no silent text reply.
 //! CDXC:VoiceMode 2026-11-26 SEE-ALSO: the card is no longer offered at the start of a call; that DECISION, which supersedes the card part above, is on `offered_at_start`.
+//! CDXC:VoiceMode 2026-11-28 WHY: notes can carry an approval's diff or command a call heard while it was summarized. So each call records which of the two were kept from the provider for all of it (`readOutOmitted`, read_out.rs `Omitted`): a kind counts as kept back only while it was omitted when the call started, whenever a line was recorded, and at every read that built approval content for the provider during the call (`ReadOut::for_provider`, which also catches content built just before the setting changed). Continue, recall and the next summary use earlier notes only while every kind kept from the provider now was kept from it when they were made (`ReadOut::allows_notes`); otherwise the agent says they are not used. Notes from before these settings count as made with nothing kept back.
 
 use std::fs;
 use std::io::Write as _;
@@ -22,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::provider::Provider;
+use super::read_out::{Omitted, ReadOut, Shown};
 use super::{keys, registry};
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
@@ -79,6 +81,9 @@ pub(super) struct Memory {
     pub(super) gist: String,
     pub(super) ended_at: chrono::DateTime<chrono::Utc>,
     pub(super) provider: String,
+    /// What was kept from the provider while the notes' calls ran.
+    #[serde(default)]
+    pub(super) read_out_omitted: Omitted,
 }
 
 impl Memory {
@@ -110,6 +115,9 @@ struct Pending {
     continued: bool,
     user_turns: u64,
     lines: Vec<LogLine>,
+    /// What was kept from the provider for the whole call so far.
+    #[serde(default)]
+    read_out_omitted: Omitted,
 }
 
 /// The running call's transcript, mirrored to its pending file as it grows so a crash or restart
@@ -119,18 +127,28 @@ pub(super) struct CallLog {
     path: Option<PathBuf>,
     pending: Pending,
     chars: usize,
+    /// Where the read-out settings are read each time a line is recorded.
+    paths: Option<GxserverPaths>,
+    /// The counts of `ReadOut::for_provider` when the call started.
+    shown_at_start: Shown,
 }
 
 impl CallLog {
     pub(super) fn new(paths: &GxserverPaths, conversation_id: &str, provider: Provider) -> Self {
+        // Counted first: content built for the provider between the two reads counts against
+        // this call.
+        let shown_at_start = Shown::now(paths);
         Self {
             path: Some(pending_dir(paths).join(format!("{conversation_id}.json"))),
             pending: Pending {
                 conversation_id: conversation_id.to_string(),
                 provider: provider.id().to_string(),
+                read_out_omitted: ReadOut::read(paths).omitted(),
                 ..Pending::default()
             },
             chars: 0,
+            paths: Some(paths.clone()),
+            shown_at_start,
         }
     }
 
@@ -143,6 +161,15 @@ impl CallLog {
             self.pending.continued = continued;
             self.save();
         }
+    }
+
+    /// Marks the call as continuing notes recorded with `notes`, the kinds those notes kept back
+    /// from the provider. The call then keeps back only what the notes kept back too: the notes
+    /// reach the provider without a recorded line, so no later line's settings may vouch for them.
+    pub(super) fn continue_with(&mut self, notes: Omitted) {
+        self.pending.read_out_omitted = self.pending.read_out_omitted.and(notes);
+        self.pending.continued = true;
+        self.save();
     }
 
     /// Records a frame sent to the client: final captions, finished tool calls and announcements.
@@ -183,6 +210,12 @@ impl CallLog {
         if text.is_empty() {
             return;
         }
+        if let Some(paths) = &self.paths {
+            self.pending.read_out_omitted = self
+                .pending
+                .read_out_omitted
+                .and(ReadOut::read(paths).omitted());
+        }
         if who == "User" {
             self.pending.user_turns += 1;
         }
@@ -202,6 +235,12 @@ impl CallLog {
         let Some(path) = &self.path else { return };
         if self.pending.user_turns == 0 {
             return;
+        }
+        if let Some(paths) = &self.paths {
+            self.pending.read_out_omitted = self
+                .pending
+                .read_out_omitted
+                .unless_shown_since(paths, self.shown_at_start);
         }
         self.pending.updated_at = Some(chrono::Utc::now());
         if let Ok(bytes) = serde_json::to_vec(&self.pending) {
@@ -320,19 +359,53 @@ pub(super) fn continue_message(memory: &Memory) -> String {
     )
 }
 
+/// Why earlier notes are not used (memory.rs's 2026-11-28 WHY at the top).
+const WITHHELD_NOTES: &str = "The notes from the previous voice conversation are not used: they were made before the user's read-out setting kept diffs or commands from you.";
+
+/// Whether `memory`'s notes may go to the provider under the read-out settings saved now.
+pub(super) fn notes_allowed(paths: &GxserverPaths, memory: &Memory) -> bool {
+    ReadOut::read(paths).allows_notes(memory.read_out_omitted)
+}
+
+/// The message Continue adds when the notes may not go to the provider (`notes_allowed`).
+pub(super) fn withheld_message() -> String {
+    format!("{MEMORY_PREFIX} The user wants to continue your previous voice conversation. {WITHHELD_NOTES} Tell the user so in one short sentence, then wait for the user.")
+}
+
 /// The `recall_last_conversation` tool ("pick up where we left off"): the same notes Continue
-/// hands over.
-pub(super) fn recall(paths: &GxserverPaths) -> Result<Value, String> {
+/// hands over, with the memory they come from (`recalled_still_allowed` checks it again).
+pub(super) fn recall(paths: &GxserverPaths) -> Result<(Value, Memory), String> {
     let memory = read(paths).ok_or_else(|| {
         "Nothing is remembered from a previous voice conversation, so there is nothing to pick up."
             .to_string()
     })?;
-    Ok(json!({
+    if !notes_allowed(paths, &memory) {
+        return Err(format!("{WITHHELD_NOTES} Tell the user so."));
+    }
+    let output = json!({
         "ok": true,
         "ended": ago(memory.ended_at),
         "notes": memory.summary,
         "reminder": "Say in one short sentence where things stood. Sessions may have changed since then, so check with your tools before saying what a session is doing now.",
-    }))
+    });
+    Ok((output, memory))
+}
+
+/// `remembered`, the memory a `recall_last_conversation` result was made from, if its notes may
+/// still go to the provider: the tool runs in a task of its own, so the read-out settings can
+/// change before the conversation hands its result on. Checked again there against what was
+/// kept from the provider while those notes were made, never against a memory read later.
+pub(super) fn recalled_still_allowed(
+    paths: &GxserverPaths,
+    remembered: Option<Memory>,
+) -> Result<Memory, String> {
+    let memory = remembered.ok_or_else(|| {
+        "The notes from the previous voice conversation could not be matched to this result. Call recall_last_conversation again.".to_string()
+    })?;
+    if !notes_allowed(paths, &memory) {
+        return Err(format!("{WITHHELD_NOTES} Tell the user so."));
+    }
+    Ok(memory)
 }
 
 /// The call ended: makes its summary in the background. A call where the user said nothing keeps
@@ -419,41 +492,22 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
             return;
         }
     };
-    let previous = pending
-        .continued
-        .then(|| read(&state.paths))
-        .flatten()
-        .map(|memory| memory.summary);
-    let messages = summary_messages(&pending, previous.as_deref());
-    let mut attempt = 0;
-    let outcome = loop {
-        let request_messages = messages.clone();
-        let request_key = key.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            request_summary(provider, &request_key, request_messages)
-        })
-        .await
-        .unwrap_or_else(|error| Err(Failure::Fail(error.to_string())));
-        match result {
-            Ok(summary) => break Ok(summary),
-            Err(Failure::Retry(_)) if attempt < RETRY_DELAYS.len() => {
-                tokio::time::sleep(RETRY_DELAYS[attempt]).await;
-                attempt += 1;
-            }
-            Err(failure) => break Err(failure),
-        }
-    };
+    let outcome = attempts(&state.paths, &pending, move |messages| {
+        request_summary(provider, &key, messages)
+    })
+    .await;
     if FORGET_GENERATION.load(Ordering::SeqCst) != generation {
         let _ = fs::remove_file(&path);
         return;
     }
     match outcome {
-        Ok((gist, summary)) => {
+        Ok(((gist, summary), read_out_omitted)) => {
             let memory = Memory {
                 summary,
                 gist,
                 ended_at: pending.updated_at.unwrap_or_else(chrono::Utc::now),
                 provider: provider.id().to_string(),
+                read_out_omitted,
             };
             match serde_json::to_vec_pretty(&memory)
                 .map_err(|error| error.to_string())
@@ -473,6 +527,58 @@ async fn summarize(state: Arc<AppState>, path: PathBuf) {
             fail(message);
             let _ = fs::remove_file(&path);
         }
+    }
+}
+
+/// Asks `request` for the summary of `pending`, again after each failure worth retrying. Each
+/// attempt builds its request from what the read-out settings allow at that moment, so settings
+/// changed while a retry waited decide what the next attempt sends. Answers the summary and what
+/// its notes keep back.
+async fn attempts<R>(
+    paths: &GxserverPaths,
+    pending: &Pending,
+    request: R,
+) -> Result<((String, String), Omitted), Failure>
+where
+    R: Fn(Value) -> Result<(String, String), Failure> + Clone + Send + 'static,
+{
+    let mut attempt = 0;
+    loop {
+        let (previous, read_out_omitted) = carried_notes(
+            pending.continued,
+            pending.read_out_omitted,
+            read(paths),
+            ReadOut::read(paths),
+        );
+        let messages = summary_messages(pending, previous.as_deref());
+        let request = request.clone();
+        let result = tokio::task::spawn_blocking(move || request(messages))
+            .await
+            .unwrap_or_else(|error| Err(Failure::Fail(error.to_string())));
+        match result {
+            Ok(summary) => return Ok((summary, read_out_omitted)),
+            Err(Failure::Retry(_)) if attempt < RETRY_DELAYS.len() => {
+                tokio::time::sleep(RETRY_DELAYS[attempt]).await;
+                attempt += 1;
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+}
+
+/// The earlier notes a call's summary carries forward, and what was kept from the provider for
+/// the notes it makes: the call's own record `call`, and the earlier notes' record too when they
+/// are carried. Notes go only to a call that `continued` them and only while `read_out` allows
+/// them (`ReadOut::allows_notes`).
+pub(super) fn carried_notes(
+    continued: bool,
+    call: Omitted,
+    previous: Option<Memory>,
+    read_out: ReadOut,
+) -> (Option<String>, Omitted) {
+    match previous.filter(|memory| continued && read_out.allows_notes(memory.read_out_omitted)) {
+        Some(memory) => (Some(memory.summary), call.and(memory.read_out_omitted)),
+        None => (None, call),
     }
 }
 
