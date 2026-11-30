@@ -56,19 +56,40 @@ pub fn welcome_agent_name(agent_label: Option<&str>) -> Option<String> {
     Some(title_case_words(&replace_separators(normalized)))
 }
 
-/// The name a chat shows for its agent: an Any ACP agent goes by the name its Native host
-/// publishes with its models (the one saved in Settings or by `ghostex acp-agents add`), every
-/// other agent by `welcome_agent_name`.
+/// The name a chat shows for its agent: an Any ACP agent goes by its saved name (the one saved in
+/// Settings or by `ghostex acp-agents add`), every other agent by `welcome_agent_name`. A new chat
+/// reads it from its own agent list, which has it before the agent starts; otherwise it is the
+/// name the agent's Native host publishes with its models.
 pub fn chat_agent_name(
     state: &crate::state::ChatState,
     agent_label: Option<&str>,
 ) -> Option<String> {
+    let named = |name: &str| Some(js_trim(name).to_string()).filter(|name| !name.is_empty());
     agent_label
         .map(js_trim)
         .filter(|label| ghostex_gx_protocol::session_chat_agents::is_local_acp_agent_label(label))
-        .and_then(|label| state.menus.model_catalog.agents.get(label))
-        .map(|agent| js_trim(&agent.name).to_string())
-        .filter(|name| !name.is_empty())
+        .and_then(|label| {
+            crate::menus::option_menus::DraftAgent::list(state.session.available_agents.as_ref())
+                .unwrap_or_default()
+                .into_iter()
+                // `acp-<id>`, or a Settings agent `custom-<id>`, which runs as `acp-<id>`.
+                .find(|agent| {
+                    let id = agent.agent_id.trim().to_ascii_lowercase();
+                    id == label
+                        || id
+                            .strip_prefix("custom-")
+                            .is_some_and(|rest| label.strip_prefix("acp-") == Some(rest))
+                })
+                .and_then(|agent| named(&agent.name))
+                .or_else(|| {
+                    state
+                        .menus
+                        .model_catalog
+                        .agents
+                        .get(label)
+                        .and_then(|agent| named(&agent.name))
+                })
+        })
         .or_else(|| welcome_agent_name(agent_label))
 }
 
