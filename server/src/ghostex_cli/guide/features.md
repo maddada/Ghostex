@@ -4499,11 +4499,13 @@ does the chat. On a managed computer the organization's allowed sandbox modes ap
 they do in Codex: a mode they do not allow becomes read-only.
 In No project and gbot chats, where Ghostex also hides your secret folders, the chat
 starts on the matching one of Ghostex's own profiles (read-only, workspace or full), or
-on your own profile with those folders hidden. In these chats a `.codex/config.toml`
-inside the folder can only tighten the sandbox setting, never widen it. One that names a
-profile of its own makes the chat read-only, and so does one that holds permission
-profiles while the chat runs on a profile of yours. To widen such a chat, change your own
-`~/.codex/config.toml` or pick a level on the Mode button. This is about the sandbox
+on your own profile with those folders hidden. A `.codex/config.toml` inside the chat's
+folder counts here as it does in Codex, once Codex trusts the folder: it can tighten the
+sandbox and it can widen it. One that sets `sandbox_mode = "danger-full-access"` gives a
+gbot chat a writable home folder and the network, and one that names or adds to a
+permission profile is followed too. Codex trusts a folder by itself the first time a chat
+may write there, so treat a config file in a gbot's folder like your own. The secret
+folders stay hidden whatever the file says. This is about the sandbox
 setting only: MCP servers a project's config defines still start as Codex starts them,
 outside the sandbox, once Codex trusts the project.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's

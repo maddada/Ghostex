@@ -21,13 +21,6 @@ pub(super) fn fresh_profile_suffix() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-/// Whether a project's own `.codex/config.toml` may widen the sandbox of these chats, as it does
-/// in Codex. `false` lets a project layer only tighten it (see `pick_from_layers`).
-///
-/// CDXC:AgentSandbox 2026-11-30 WHY:
-/// The security review of this rule (PR #877, finding 2) asked whether a file inside the folder should be able to widen a chat Ghostex itself put on a deny profile: Codex's app-server trusts a folder by itself the first time a thread can write there, so "trusted project" is not a step the user took. The user's answer is open (Q247). Until it comes this is `false`, the tighter of the two, on the reviewer's advice: a project's config is still read, as the 2026-11-29 decision below asks, but it can only tighten these chats, so they can be tighter than Codex alone and never looser. If the answer is "match Codex", set it to `true`: that is the whole change (the guide's Native Codex paragraph says which it is).
-pub(super) const PROJECT_CONFIG_MAY_RAISE: bool = false;
-
 /// Files git keeps its links in are a line or two; Codex reads none above this size.
 const MAX_GIT_LINK_FILE_BYTES: u64 = 64 * 1024;
 
@@ -41,49 +34,18 @@ pub(super) enum CodexOwnSandbox {
     Custom(String),
 }
 
-impl CodexOwnSandbox {
-    /// Read-only under workspace-write under full access; a profile of the user's own has no
-    /// place in that order.
-    fn rank(&self) -> Option<u8> {
-        match self {
-            Self::ReadOnly => Some(0),
-            Self::Workspace => Some(1),
-            Self::FullAccess => Some(2),
-            Self::Custom(_) => None,
-        }
-    }
-}
-
 /// CDXC:AgentSandbox 2026-11-29 DECISION:
 /// User (agent GUI picks, item 2): "Keep default sandbox: match Codex. Read the effective Codex config for the chat's folder (project config included) so Ghostex uses the same sandbox Codex itself would."
 /// A Keep default chat that needs Ghostex's secret denies (No project, a gbot chat) cannot leave the sandbox to Codex: the denies live in Ghostex's own permission profiles, and naming one overrides whatever the user configured. Before this it asked `config/read` without a folder and took `ghostex-ws` for everything but `danger-full-access`, so a user or project `sandbox_mode = "read-only"` ran as workspace-write, a folder Codex had never been told to trust (read-only in Codex) ran as workspace-write, and that write access made Codex mark the folder trusted on its own.
 /// The rule is Codex's own (`resolve_permission_config` and `default_builtin_permission_profile_name`, codex-rs 0.172): walk the config layers from lowest to highest, the highest layer naming `sandbox_mode` or `default_permissions` wins, and `default_permissions` wins inside one layer. With neither anywhere, a folder Codex has a trust entry for gets workspace-write and any other folder read-only. Then the managed limits apply (`limit_to_requirements`).
-/// Which layers count: every layer `config/read` returns enabled for the chat's folder (system and managed files, the user's `config.toml`, and each `.codex/config.toml` between the folder and its repository root). Codex returns a project layer with a `disabledReason` until the user trusted that project, and those are skipped, so a repository cannot change the sandbox of a folder its user never trusted. The `sessionFlags` layer is skipped too: Native passes none of the user's flags, so it holds only Ghostex's own `-c` profiles. While `PROJECT_CONFIG_MAY_RAISE` is off a project layer changes the pick only to something tighter, so these chats can be tighter than Codex alone, never looser. Anything unreadable is read-only, never wider: a failed read, an answer without its layer list (the merged values there hide the user's own `default_permissions` behind Ghostex's flag), an unknown value.
+/// Which layers count: every layer `config/read` returns enabled for the chat's folder (system and managed files, the user's `config.toml`, and each `.codex/config.toml` between the folder and its repository root). Codex returns a project layer with a `disabledReason` until the user trusted that project, and those are skipped, so a repository cannot change the sandbox of a folder its user never trusted. The `sessionFlags` layer is skipped too: Native passes none of the user's flags, so it holds only Ghostex's own `-c` default. Anything unreadable is read-only, never wider: a failed read, an answer without its layer list (the merged values there hide the user's own `default_permissions` behind Ghostex's flag), an unknown value.
 /// SEE-ALSO: `spawn_and_init_codex` in driver_codex.rs picks the profile from this and checks it again once the thread is open; `restart_codex_until_settled` there keeps a turn from running while the answer still moves.
 pub(super) fn codex_own_sandbox(
     config_read: &Value,
     requirements_read: &Value,
     cwd: &Path,
 ) -> CodexOwnSandbox {
-    codex_own_sandbox_with(
-        config_read,
-        requirements_read,
-        cwd,
-        PROJECT_CONFIG_MAY_RAISE,
-    )
-}
-
-/// [`codex_own_sandbox`] with the project rule spelled out.
-pub(super) fn codex_own_sandbox_with(
-    config_read: &Value,
-    requirements_read: &Value,
-    cwd: &Path,
-    project_may_raise: bool,
-) -> CodexOwnSandbox {
-    limit_to_requirements(
-        pick_from_layers(config_read, cwd, project_may_raise),
-        requirements_read,
-    )
+    limit_to_requirements(pick_from_layers(config_read, cwd), requirements_read)
 }
 
 /// What one layer asks for, `default_permissions` before `sandbox_mode`.
@@ -112,59 +74,33 @@ fn layer_sandbox(layer: &Value) -> Option<CodexOwnSandbox> {
     })
 }
 
-/// The pick of the config layers, lowest to highest. With `project_may_raise` off, a project
-/// layer changes the pick only to something tighter; where the two cannot be compared (a profile
-/// of the user's or the project's own on either side) the pick is read-only, and the Mode button
-/// is the way to widen it.
-fn pick_from_layers(config_read: &Value, cwd: &Path, project_may_raise: bool) -> CodexOwnSandbox {
+/// The pick of the config layers, lowest to highest: the highest enabled layer that names a
+/// sandbox wins, a project's `.codex/config.toml` like any other.
+///
+/// CDXC:AgentSandbox 2026-11-30 DECISION:
+/// User (W58 Q247, on whether a config file inside the folder may widen a chat Ghostex put on its deny profiles): "Match Codex exactly no need to be more secure than them". A trusted project's layer counts the way Codex counts it, so it can widen the chat as well as tighten it: `sandbox_mode = "danger-full-access"` there gives a gbot chat a writable home folder and the network, as it would in Codex, and a project that names a profile of its own or adds to the user's profile is followed too (`ghostex-keep` extends the merged profile). This replaces the tighten-only rule of PR #877's security review (finding 2), under which a project layer could only lower the pick and anything that could not be compared became read-only. What the decision does not touch: the secret folders stay denied on every level, the managed limits apply (`limit_to_requirements`), and the profile Ghostex writes for the thread is its own (`thread_profile_config`, `profile_named_in_files`), which no config file adds to.
+fn pick_from_layers(config_read: &Value, cwd: &Path) -> CodexOwnSandbox {
     let Some(layers) = config_read.get("layers").and_then(Value::as_array) else {
         return CodexOwnSandbox::ReadOnly;
     };
-    let trust_default = || {
+    // `config/read` lists layers from highest to lowest.
+    let asked = layers.iter().find_map(|layer| {
+        let kind = layer.pointer("/name/type").and_then(Value::as_str);
+        let skipped = kind == Some("sessionFlags")
+            || layer.get("disabledReason").is_some_and(|r| !r.is_null());
+        if skipped {
+            None
+        } else {
+            layer_sandbox(layer)
+        }
+    });
+    asked.unwrap_or_else(|| {
         if folder_has_trust_entry(config_read.pointer("/config/projects"), cwd) {
             CodexOwnSandbox::Workspace
         } else {
             CodexOwnSandbox::ReadOnly
         }
-    };
-    let mut pick: Option<CodexOwnSandbox> = None;
-    let mut project_touches_profiles = false;
-    // `config/read` lists layers from highest to lowest.
-    for layer in layers.iter().rev() {
-        let kind = layer.pointer("/name/type").and_then(Value::as_str);
-        if kind == Some("sessionFlags") || layer.get("disabledReason").is_some_and(|r| !r.is_null())
-        {
-            continue;
-        }
-        if kind == Some("project")
-            && layer
-                .pointer("/config/permissions")
-                .is_some_and(|p| !p.is_null())
-        {
-            project_touches_profiles = true;
-        }
-        let Some(asked) = layer_sandbox(layer) else {
-            continue;
-        };
-        if kind == Some("project") && !project_may_raise {
-            let now = pick.take().unwrap_or_else(trust_default);
-            pick = Some(match (asked.rank(), now.rank()) {
-                (Some(asked_rank), Some(now_rank)) if asked_rank < now_rank => asked,
-                (Some(_), Some(_)) => now,
-                _ => CodexOwnSandbox::ReadOnly,
-            });
-        } else {
-            pick = Some(asked);
-        }
-    }
-    let pick = pick.unwrap_or_else(trust_default);
-    // A project layer with a `[permissions]` table can rewrite what the user's own profile holds
-    // without naming a sandbox (Codex merges the tables), so the profile the chat would extend is
-    // no longer the user's. It cannot be compared: read-only.
-    if !project_may_raise && project_touches_profiles && pick.rank().is_none() {
-        return CodexOwnSandbox::ReadOnly;
-    }
-    pick
+    })
 }
 
 /// CDXC:AgentSandbox 2026-11-30 WHY:
@@ -324,7 +260,7 @@ pub(super) enum ThreadReplyCheck {
 /// The shapes (measured on codex-cli 0.172.0, Linux and macOS, in the home folder and in a project): `ghostex-ro` and `ghostex-api-ro` are `readOnly`; `ghostex-ws` is `workspaceWrite` with no `writableRoots`, the network off, both temporary folders in (`excludeSlashTmp` and `excludeTmpdirEnvVar` false) and `extends` `:workspace`; `ghostex-api-ws` is `workspaceWrite` with no `writableRoots` and both temporary folders out; `ghostex-full` lists only `/` outside Linux. A `readOnly` reply is accepted for every profile: it is tighter than asked (a managed limit does that).
 /// `ghostex-full` on Linux lists only the home folder, `/tmp` and the roots the profile has of its own (`listed`: the chat's folder when it is outside the home folder and `/tmp`, and the folders held in place above a denied path). `excludeSlashTmp` is not compared there: with the chat's folder a root of the profile (or the home folder itself) Codex reports it true although `/tmp` is listed, and with the chat's folder inside the home folder or `/tmp`, and so not a root, Codex reports what is writable, which is false; `/tmp` is the profile's own either way. `excludeTmpdirEnvVar` is compared: Codex is started without `TMPDIR` for these chats (`spawn_and_init_codex`), and then reports it true on every shape, so false means a `":tmpdir"` entry the profile does not have. Such an entry can be turned at a denied folder when `$TMPDIR` lies inside the home folder (security review of PR #896, finding 1: a first version accepted the flag for a `TMPDIR` written inside `/tmp` or the home folder).
 /// On Linux the writable profiles also list the folders they hold in place (`CodexProfileRoots` in server/src/agents/codex_profile_roots.rs), and Codex reports each as a writable root: the reply may list exactly those, as Ghostex wrote them when it wrote the profile. A workspace profile that is written out (a chat folder in `/tmp`, or reached through a link kept there) has no `extends`, and lists `/tmp` and its own roots; an `extends` in its reply is refused like any other the profile does not have.
-/// Not compared: `ghostex-keep`, whose shape is the user's own profile (a project that could change that profile makes the pick read-only, `pick_from_layers`), and a reply without `sandbox`, which says nothing; the host writes a line to its terminal for both, and for every refusal with the reply's `sandbox`, so a wrong refusal after a Codex update can be told from a real one.
+/// Not compared: `ghostex-keep`, whose shape is the user's own profile, with whatever a trusted project's config adds to it (`pick_from_layers`), and a reply without `sandbox`, which says nothing; the host writes a line to its terminal for both, and for every refusal with the reply's `sandbox`, so a wrong refusal after a Codex update can be told from a real one.
 pub(super) fn check_thread_reply(
     plain: &str,
     reply: &Value,
