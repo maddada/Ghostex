@@ -52,7 +52,10 @@ impl Drop for DraftAgentSwitch {
     fn drop(&mut self) {
         // The presentation probe caches the old process for two seconds.
         crate::zmx::invalidate_zmx_process_identity_cache();
-        switch_ends().lock().unwrap().insert(self.0.clone(), Instant::now());
+        switch_ends()
+            .lock()
+            .unwrap()
+            .insert(self.0.clone(), Instant::now());
         switches().lock().unwrap().remove(&self.0);
     }
 }
