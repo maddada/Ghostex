@@ -600,14 +600,15 @@ impl CefBrowser {
         );
     }
 
-    /// Takes the page's view off screen while something GPUI draws covers it, and puts it back
-    /// after (`app/element/page_cover.rs`; the picture standing in for it is GPUI's). Unlike
-    /// `set_visible(false)` the page is neither blurred nor counted as hidden: it stays the page
-    /// on screen, only out of the way.
+    /// Whether the page's view is off screen for a cover (`set_covered`).
     pub fn is_covered(&self) -> bool {
         self.covered.get()
     }
 
+    /// Takes the page's view off screen while something GPUI draws covers it, and puts it back
+    /// after (`app/element/page_cover.rs`; the picture standing in for it is GPUI's). Unlike
+    /// `set_visible(false)` the page is neither blurred nor counted as hidden: it stays the page
+    /// on screen, only out of the way.
     pub fn set_covered(&self, covered: bool) {
         if self.covered.get() == covered {
             return;

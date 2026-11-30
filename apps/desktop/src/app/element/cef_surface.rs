@@ -465,7 +465,7 @@ impl CefSurface {
                 .set_motion_hidden(true, std::time::Duration::ZERO);
         }
         if !visible {
-            self.picture.borrow_mut().forget();
+            self.picture.borrow_mut().page_hidden();
         }
         if visible {
             self.hidden_since = None;
