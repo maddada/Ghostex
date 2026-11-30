@@ -63,15 +63,16 @@ impl GuardRefusal {
 const AGENT_NOT_RUNNING: &str =
     "The agent isn't running in its terminal, so nothing was typed. Your message goes out once it starts.";
 
-/// Whether the terminal of an agent whose input box Ghostex can't read has only a shell in front
-/// (or can't be read), so a message typed now would be run by the shell.
+/// Whether the terminal of an agent whose input box Ghostex can't read has only a shell at its
+/// prompt in front (or can't be read), so a message typed now would be run by the shell.
 ///
 /// CDXC:SessionChat 2026-11-30 WHY: GBots on every agent (PR #918 review): for an agent with no
 /// input-box reader (Amp, Kiro, Droid, custom agents and the rest) the screen says nothing, so a
 /// message was typed whatever held the terminal. When the agent program had exited or never
 /// started, the shell ran the message line by line, backticks and all. The terminal knows which
 /// process is in front (zmx/foreground_job.rs), so the write waits for something other than a
-/// shell there. A read that fails refuses too; the queue tries again. Windows can't read it, so
+/// shell at its prompt there (a shell running a script, as a custom agent may be, counts as the
+/// agent). A read that fails refuses too; the queue tries again. Windows can't read it, so
 /// GBots there run only on agents with a reader (gbots/session.rs `bot_agent_rows_from_projects`).
 fn shell_in_front(agent: Option<&str>, zmx_name: &str) -> bool {
     let Some(agent) = agent else {
@@ -82,7 +83,7 @@ fn shell_in_front(agent: Option<&str>, zmx_name: &str) -> bool {
     }
     #[cfg(unix)]
     {
-        crate::zmx::zmx_session_runs_foreground_command(zmx_name) != Some(true)
+        crate::zmx::zmx_session_shell_prompt_in_front(zmx_name) != Some(false)
     }
     #[cfg(not(unix))]
     {

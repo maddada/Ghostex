@@ -41,6 +41,33 @@ pub(crate) fn zmx_session_runs_foreground_command(zmx_name: &str) -> Option<bool
     }
 }
 
+/// `Some(true)` when the session's terminal has only shells at their prompt in front: shells with
+/// no script or command to run (`zsh`, `-bash`, `bash --login`, not `bash ./agent.sh` or
+/// `sh -c …`), so text typed now goes to a shell. `Some(false)` when anything else is in front,
+/// `None` when it can't be read. Read by a chat send before it types (CDXC:SessionChat 2026-11-30
+/// in session_chat_send/guarded_write.rs).
+pub(crate) fn zmx_session_shell_prompt_in_front(zmx_name: &str) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        let commands = foreground_commands(zmx_name)?;
+        if commands.is_empty() {
+            return None;
+        }
+        Some(commands.iter().all(|command| {
+            is_shell_command(command)
+                && command
+                    .split_whitespace()
+                    .skip(1)
+                    .all(|word| word.starts_with('-'))
+        }))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = zmx_name;
+        None
+    }
+}
+
 /// The command lines of the session's processes that are in their terminal's foreground group.
 #[cfg(unix)]
 fn foreground_commands(zmx_name: &str) -> Option<Vec<String>> {
