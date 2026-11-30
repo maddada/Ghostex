@@ -573,6 +573,11 @@ pub fn preview_tray(
         "recentBranches".to_string(),
         answer.get("recentBranches").cloned().unwrap_or(Value::Null),
     );
+    // This folder's branches by git's own naming rules (`menus/folder_branch.rs` `menu`).
+    value.insert(
+        "folderBranches".to_string(),
+        answer.get("folderBranches").cloned().unwrap_or(Value::Null),
+    );
     value.insert("folderPrompt".to_string(), Value::Null);
     value.insert("worktrees".to_string(), Value::Array(worktree_list));
     value.insert("worktreeKey".to_string(), json!(worktree_key));
@@ -688,6 +693,11 @@ pub fn tray(state: &ChatState) -> Option<Value> {
     value.insert(
         "recentBranches".to_string(),
         answer.get("recentBranches").cloned().unwrap_or(Value::Null),
+    );
+    // This folder's branches by git's own naming rules (`menus/folder_branch.rs` `menu`).
+    value.insert(
+        "folderBranches".to_string(),
+        answer.get("folderBranches").cloned().unwrap_or(Value::Null),
     );
     value.insert(
         "folderPrompt".to_string(),

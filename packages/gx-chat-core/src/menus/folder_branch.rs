@@ -57,7 +57,15 @@ pub fn menu(tray: &Value) -> Vec<Value> {
             .cloned()
             .unwrap_or_default()
     };
-    let branches = list("branches");
+    // gxserver lists This folder's branches by git's own naming rules in `folderBranches`
+    // (`café`, emoji names); `branches`, which the base branch menu shares, holds ASCII names
+    // only, and is all an older gxserver or the chat's branch chip answer carries.
+    let folder_branches = list("folderBranches");
+    let branches = if folder_branches.is_empty() {
+        list("branches")
+    } else {
+        folder_branches
+    };
     let current = tray.get("currentBranch").and_then(Value::as_str);
     let default = tray.get("defaultBranch").and_then(Value::as_str);
     let local: Vec<&str> = branches

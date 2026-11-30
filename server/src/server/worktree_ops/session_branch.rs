@@ -60,7 +60,7 @@ async fn switch(
 
 /// The folder's branches, local and remote, by git's own naming rules (a branch such as
 /// `feat/#123-hash` is listed), in the shape `listBranches` answers.
-fn list_branches(folder: &str) -> Value {
+pub(super) fn list_branches(folder: &str) -> Value {
     crate::worktree_sessions::run_worktree_git(
         folder,
         &[
@@ -74,7 +74,7 @@ fn list_branches(folder: &str) -> Value {
     .map(|stdout| {
         Value::Array(crate::typed_operations::parse_git_branch_list_with(
             &stdout,
-            crate::typed_operations::is_git_branch_name,
+            crate::typed_operations::is_listed_git_branch_name,
         ))
     })
     .unwrap_or_else(|| Value::Array(Vec::new()))

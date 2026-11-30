@@ -682,9 +682,9 @@ pub(crate) fn is_git_branch_name(name: &str) -> bool {
         && !name.chars().any(|ch| {
             ch.is_control()
                 || ch.is_whitespace()
-                || is_invisible_char(ch)
                 || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
         })
+        && !has_stray_invisible_char(name)
         && name
             .split('/')
             .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
@@ -696,6 +696,72 @@ pub(crate) fn is_git_branch_name(name: &str) -> bool {
 ///
 /// CDXC:Git 2026-11-30 WHY:
 /// Git takes these in a branch name, so Create with a zero-width space after `main` made a second branch that reads exactly `main` in every list (review of PR #934). A name carrying one is refused, and a branch that already has one is left out of the chat's branch list, where it could not be told from its twin. Accents written as a letter and a combining mark are not in here: they draw.
+///
+/// Two of them are part of how emoji are written, and there they are taken: the variation selector
+/// right after an emoji (`❤️`, `⚠️`, `🛠️` carry U+FE0F) and the zero-width joiner between two
+/// emoji (`👨‍💻`, `🏳️‍🌈`). After plain letters either one is still refused, which is where a
+/// twin name would hide it (review of PR #943: `fix/❤️-heart` and `dev/👨‍💻-coder` were hidden).
+fn has_stray_invisible_char(name: &str) -> bool {
+    let chars: Vec<char> = name.chars().collect();
+    let emoji_at = |index: Option<usize>| {
+        index
+            .and_then(|index| chars.get(index))
+            .is_some_and(|ch| is_emoji_char(*ch))
+    };
+    chars.iter().enumerate().any(|(index, ch)| {
+        if !is_invisible_char(*ch) {
+            return false;
+        }
+        let before = index.checked_sub(1);
+        match ch {
+            '\u{FE0E}' | '\u{FE0F}' => !emoji_at(before),
+            '\u{200D}' => {
+                // The emoji before the joiner may carry its own selector (`🏳️‍🌈`).
+                let selected = before.is_some_and(|before| {
+                    matches!(chars[before], '\u{FE0E}' | '\u{FE0F}')
+                        && emoji_at(before.checked_sub(1))
+                });
+                !((emoji_at(before) || selected) && emoji_at(Some(index + 1)))
+            }
+            _ => true,
+        }
+    })
+}
+
+/// A character of the blocks emoji come from: the symbol and pictograph blocks, the dingbats, the
+/// arrows and shapes that have an emoji form, and the few lone ones (`©`, `®`, `‼`, `™`). Wide on
+/// purpose: it only decides where a selector or a joiner may sit.
+fn is_emoji_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00A9}'
+            | '\u{00AE}'
+            | '\u{203C}'
+            | '\u{2049}'
+            | '\u{2122}'
+            | '\u{2139}'
+            | '\u{2190}'..='\u{21FF}'
+            | '\u{2300}'..='\u{23FF}'
+            | '\u{24C2}'
+            | '\u{25A0}'..='\u{27BF}'
+            | '\u{2900}'..='\u{297F}'
+            | '\u{2B00}'..='\u{2BFF}'
+            | '\u{3030}'
+            | '\u{303D}'
+            | '\u{3297}'
+            | '\u{3299}'
+            | '\u{1F000}'..='\u{1FAFF}'
+    )
+}
+
+/// Whether a branch belongs in a branch list: a name [`is_git_branch_name`] takes, with no part
+/// that starts with a dash. A remote branch such as `origin/-f` or `origin/--detach` exists when
+/// the remote took it, but its local name would start with a dash, which git refuses, so the row
+/// could never be picked (review of PR #943).
+pub(crate) fn is_listed_git_branch_name(name: &str) -> bool {
+    is_git_branch_name(name) && !name.split('/').any(|part| part.starts_with('-'))
+}
+
 fn is_invisible_char(ch: char) -> bool {
     matches!(
         ch,
@@ -730,7 +796,7 @@ pub(crate) fn normalize_git_branch_name(
     let value = normalize_required_text(input, field)?;
     if !is_git_branch_name(&value) {
         return Err(TypedOperationError::bad_request(format!(
-            "{field} is not a branch name Git accepts."
+            "{field} is not a branch name Ghostex takes."
         )));
     }
     Ok(value)

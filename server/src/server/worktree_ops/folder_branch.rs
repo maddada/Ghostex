@@ -218,6 +218,37 @@ pub(super) async fn working_now(
     .flatten()
 }
 
+/// What a name Ghostex does not take reads on a card: the name may well be a branch git has (one
+/// with a character that draws nothing after plain letters), so it does not say git refused it.
+pub(super) const NAME_NOT_TAKEN: &str =
+    "Ghostex can't use this branch name: it has a character it does not take. Switch to it in a terminal instead.";
+
+/// git's own reason for a refused switch, without its `hint:` lines: they tell a terminal user
+/// which option or setting to try ("See 'git help check-ref-format'", "Disable this message
+/// with ..."), which is no use on a card (review of PR #943).
+pub(super) fn git_refusal(result: &Value, fallback: &str) -> String {
+    let reason = operation_failure_message(result, fallback);
+    let kept: Vec<&str> = reason
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("hint:"))
+        .collect();
+    let kept = kept.join("\n").trim().to_string();
+    if kept.is_empty() {
+        fallback.to_string()
+    } else {
+        kept
+    }
+}
+
+/// BLOCKING. Whether `reference` (`refs/heads/x`, `refs/remotes/origin/x`) exists in `folder`.
+fn ref_exists(folder: &str, reference: &str) -> bool {
+    crate::worktree_sessions::worktree_git_succeeds(
+        folder,
+        &["show-ref", "--verify", "--quiet", reference],
+        crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
+    )
+}
+
 /// Runs the switch and says how it went: `{state: "done", branch}` only when the folder's HEAD
 /// is on the asked branch afterwards, else `{state: "failed", branch, message}` with git's reason.
 pub(super) async fn run_switch(
@@ -226,20 +257,33 @@ pub(super) async fn run_switch(
     switch: &FolderSwitch,
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let local = switch.local_name();
+    let failed =
+        |message: String| json!({ "state": "failed", "branch": switch.name, "message": message });
     // A remote row whose local branch does not exist yet is switched to by its full name
     // (`git switch --track origin/docs`), so a branch two remotes have can be picked. When the
-    // local branch is there after all (the list was a moment old), the pick lands on it.
-    let track = switch.remote && !switch.create && {
-        let (path, name) = (folder.to_string(), format!("refs/heads/{local}"));
-        !tokio::task::spawn_blocking(move || {
-            crate::worktree_sessions::worktree_git_succeeds(
-                &path,
-                &["show-ref", "--verify", "--quiet", &name],
-                crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
-            )
+    // local branch is there after all (the list was a moment old), the pick lands on it. A remote
+    // row must name a branch of a remote: `--track` on a local branch's name would make a new
+    // branch tracking that local one (review of PR #943).
+    let track = if switch.remote && !switch.create {
+        let (path, remote, name) = (
+            folder.to_string(),
+            format!("refs/remotes/{}", switch.name),
+            format!("refs/heads/{local}"),
+        );
+        let (on_remote, has_local) = tokio::task::spawn_blocking(move || {
+            (ref_exists(&path, &remote), ref_exists(&path, &name))
         })
         .await
-        .unwrap_or(false)
+        .unwrap_or((false, false));
+        if !on_remote {
+            return Ok(failed(format!(
+                "{} is not a branch on a remote of this folder.",
+                switch.name
+            )));
+        }
+        !has_local
+    } else {
+        false
     };
     let (action, branch) = if switch.create {
         ("switchNewBranch", local.clone())
@@ -251,13 +295,8 @@ pub(super) async fn run_switch(
     let mut params = Map::new();
     params.insert("branch".to_string(), json!(branch));
     let result = run_project_git_action(projects, action, folder, params).await?;
-    let failed =
-        |message: String| json!({ "state": "failed", "branch": switch.name, "message": message });
     if exit_code(&result) != 0 {
-        return Ok(failed(operation_failure_message(
-            &result,
-            "Could not switch the branch.",
-        )));
+        return Ok(failed(git_refusal(&result, "Could not switch the branch.")));
     }
     let path = folder.to_string();
     let on = tokio::task::spawn_blocking(move || crate::session_branch_change::head_branch(&path))
@@ -287,7 +326,7 @@ impl FolderSwitch {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|name| crate::typed_operations::is_git_branch_name(name))
-            .ok_or_else(|| DomainStateError::bad_request("That is not a branch name Git accepts."))?
+            .ok_or_else(|| DomainStateError::bad_request(NAME_NOT_TAKEN))?
             .to_string();
         Ok(Self {
             name,
@@ -402,17 +441,36 @@ pub(crate) async fn switch_session_folder_back(
     context_params.insert("projectId".to_string(), json!(project_id));
     let context = resolve_project_worktree_operation_context(state, &context_params)
         .map_err(|_| refused("Could not find this chat's project.".to_string()))?;
+    // Said here, with what to do: a refusal from the Git action below reads "branch is not a
+    // branch name Ghostex takes.", and a card that only said "Could not switch the branch." left
+    // the user with nothing (review of PR #943).
+    if !crate::typed_operations::is_git_branch_name(branch) {
+        return Err(refused(NAME_NOT_TAKEN.to_string()));
+    }
     let mut params = Map::new();
     params.insert("branch".to_string(), json!(branch));
     let result = run_project_git_action(&context.projects, "switchBranch", folder, params)
         .await
-        .map_err(|_| refused("Could not switch the branch.".to_string()))?;
+        .map_err(|error| {
+            // The refusal's own first line, which names no path.
+            let message = match error {
+                ProjectWorktreeOperationError::Domain(error) => error.message,
+                ProjectWorktreeOperationError::Typed(error) => error.message,
+                ProjectWorktreeOperationError::ProjectPath(_) => String::new(),
+            };
+            let line = message.lines().next().unwrap_or_default().trim();
+            refused(if line.is_empty() {
+                "Ghostex could not run the switch in this chat's folder.".to_string()
+            } else {
+                line.to_string()
+            })
+        })?;
     if exit_code(&result) == 0 {
         Ok(())
     } else {
-        Err(refused(operation_failure_message(
+        Err(refused(git_refusal(
             &result,
-            "Could not switch the branch.",
+            "Git could not switch back, and gave no reason.",
         )))
     }
 }
