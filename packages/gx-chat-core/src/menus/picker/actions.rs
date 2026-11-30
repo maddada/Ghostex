@@ -106,10 +106,46 @@ fn model_menu_pick_action(
     let Some(key) = action.param("key").and_then(Value::as_str) else {
         return Vec::new();
     };
+    // A new chat's "Start with <agent>" row (CDXC:Drafts 2026-11-30 in `picker::agent_tabs`).
+    if let Some(agent_id) = key.strip_prefix(crate::menus::picker::agent_tabs::START_ROW_KEY_PREFIX)
+    {
+        if !menu
+            .agent_tabs
+            .iter()
+            .any(|agent| agent.agent_id == agent_id)
+        {
+            return Vec::new();
+        }
+        state.pickers.model_menu_view = Default::default();
+        if Some(agent_id) == menu.draft_agent_id.as_deref() {
+            return Vec::new();
+        }
+        return crate::menus::actions::switch_draft_agent_with(state, agent_id, None, None);
+    }
     let rows = state.pickers.model_menu_rows(&menu);
     let Some(row) = rows.into_iter().find(|row| row.key == key) else {
         return Vec::new();
     };
+    // A model on another agent's tab of a new chat starts that agent with it, even when it is of
+    // the family the chat runs now (Claude (work) next to Claude).
+    let entries = crate::menus::picker::model_menu::model_menu_entries(&state.pickers.catalogs);
+    let tab_agent = match menu.open_tab(&state.pickers.model_menu_view, &entries) {
+        crate::menus::picker::agent_tabs::OpenTab::Models {
+            agent: Some(agent), ..
+        } if Some(agent.agent_id.as_str()) != menu.draft_agent_id.as_deref() => {
+            Some(agent.agent_id.clone())
+        }
+        _ => None,
+    };
+    if let Some(agent_id) = tab_agent {
+        let model = crate::menus::picker::model_menu::model_menu_pick_value(&row.entry, None);
+        let effort = action
+            .param("effort")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+        return switch_draft_to(state, context, &agent_id, row.entry.provider, model, effort);
+    }
     // `modelMenuEffortFor` needs the other agent's option catalog, which is family e1's. Until
     // it is wired the hand-off starts the model on no effort, which is what an agent without one
     // already gets.
@@ -170,54 +206,17 @@ fn model_menu_pick_action(
             // same `availableAgents.find(...)` before it dispatched `switchDraftAgent`, and the
             // core already holds the list.
             if state.session.available_agents.is_some() {
-                state.pickers.model_menu_view = Default::default();
-                let agent_id = crate::menus::option_menus::DraftAgent::list(
-                    state.session.available_agents.as_ref(),
-                )
-                .and_then(|agents| {
-                    agents
-                        .iter()
-                        .find(|agent| {
-                            crate::menus::picker::model_picker::model_picker_provider(
-                                agent.icon.as_deref(),
-                            ) == Some(provider)
-                        })
-                        .map(|agent| agent.agent_id.clone())
-                });
-                // The launch carries a model only for Claude, Codex and Pi (whose lineup values are
-                // its own `provider/id` and thinking levels), and Empryo, which gxserver types into
-                // it once it is up; the other CLIs start on their own default.
-                let launchable = matches!(
-                    provider,
-                    crate::menus::picker::model_picker::ModelPickerProvider::Claude
-                        | crate::menus::picker::model_picker::ModelPickerProvider::Codex
-                        | crate::menus::picker::model_picker::ModelPickerProvider::Pi
-                        | crate::menus::picker::model_picker::ModelPickerProvider::Empryo
-                );
-                let carry =
-                    |value: &str| (launchable && !value.is_empty()).then(|| value.to_string());
+                // The family's first agent in the list (a favorite names no agent).
+                let agent_id = menu
+                    .agent_tabs
+                    .iter()
+                    .find(|agent| agent.provider == Some(provider))
+                    .map(|agent| agent.agent_id.clone());
                 let Some(agent_id) = agent_id else {
+                    state.pickers.model_menu_view = Default::default();
                     return Vec::new();
                 };
-                let effects = crate::menus::actions::switch_draft_agent_with(
-                    state,
-                    &agent_id,
-                    carry(&model),
-                    carry(&effort),
-                );
-                // OpenCode takes its model once it runs (`settle::deliver_draft_handoff_model`).
-                if provider == crate::menus::picker::model_picker::ModelPickerProvider::OpenCode
-                    && !model.is_empty()
-                    && state.menus.draft_agent_switch.is_some()
-                {
-                    state.pickers.draft_handoff_model = Some(crate::state::DraftHandoffModel {
-                        provider,
-                        selection: ModelPickerSelection { model, effort },
-                        until_ms: context.now_millis()
-                            + crate::menus::picker::settle::DRAFT_HANDOFF_MODEL_MS,
-                    });
-                }
-                return effects;
+                return switch_draft_to(state, context, &agent_id, provider, model, effort);
             }
             vec![Effect::HostAction {
                 action: "handoffToModel".to_string(),
@@ -229,6 +228,48 @@ fn model_menu_pick_action(
             }]
         }
     }
+}
+
+/// Switches a new chat to `agent_id`, started on `model` where its launch can carry one.
+fn switch_draft_to(
+    state: &mut ChatState,
+    context: &ChatContext,
+    agent_id: &str,
+    provider: crate::menus::picker::model_picker::ModelPickerProvider,
+    model: String,
+    effort: String,
+) -> Vec<Effect> {
+    use crate::menus::picker::model_picker::ModelPickerProvider;
+    state.pickers.model_menu_view = Default::default();
+    // The launch carries a model only for Claude, Codex and Pi (whose lineup values are its own
+    // `provider/id` and thinking levels), and Empryo, which gxserver types into it once it is up;
+    // the other CLIs start on their own default.
+    let launchable = matches!(
+        provider,
+        ModelPickerProvider::Claude
+            | ModelPickerProvider::Codex
+            | ModelPickerProvider::Pi
+            | ModelPickerProvider::Empryo
+    );
+    let carry = |value: &str| (launchable && !value.is_empty()).then(|| value.to_string());
+    let effects = crate::menus::actions::switch_draft_agent_with(
+        state,
+        agent_id,
+        carry(&model),
+        carry(&effort),
+    );
+    // OpenCode takes its model once it runs (`settle::deliver_draft_handoff_model`).
+    if provider == ModelPickerProvider::OpenCode
+        && !model.is_empty()
+        && state.menus.draft_agent_switch.is_some()
+    {
+        state.pickers.draft_handoff_model = Some(crate::state::DraftHandoffModel {
+            provider,
+            selection: ModelPickerSelection { model, effort },
+            until_ms: context.now_millis() + crate::menus::picker::settle::DRAFT_HANDOFF_MODEL_MS,
+        });
+    }
+    effects
 }
 
 /// `modelMenuTrait`: a footer button becomes a `selectOption` on the descriptor it names, except

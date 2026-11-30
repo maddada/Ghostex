@@ -1,7 +1,7 @@
 use super::super::window::ChatOptionMenuPanel;
 use super::style::{
-    BAR_HEIGHT, BUTTON_GAP, ERROR_HEIGHT, HINTS_HEIGHT, ITEM_RADIUS, LIST_HEIGHT, Palette, ROW_GAP,
-    SEARCH_HEIGHT, TRAIT_ROW_HEIGHT, button_lines,
+    BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, ERROR_HEIGHT, HINTS_HEIGHT, ITEM_RADIUS, LIST_HEIGHT,
+    Palette, ROW_GAP, SEARCH_HEIGHT, TRAIT_ROW_HEIGHT, button_lines,
 };
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::appearance::ChatAppearance;
@@ -36,14 +36,14 @@ fn agent_logo(icon: &str, appearance: &ChatAppearance) -> gpui::Svg {
 
 impl ChatOptionMenuPanel {
     fn render_model_tabs(
-        &self,
+        &mut self,
         view: &Value,
         appearance: &ChatAppearance,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
-        let mut bar = div()
+        let bar = div()
             .flex_shrink_0()
             .h(px(BAR_HEIGHT * scale))
             .px(px(4.0 * scale))
@@ -52,7 +52,65 @@ impl ChatOptionMenuPanel {
             .flex()
             .items_center()
             .gap(px(ROW_GAP * scale));
-        for (index, tab) in view["tabs"].as_array().into_iter().flatten().enumerate() {
+        // CDXC:Drafts 2026-11-30 DECISION: User: "If too many agents to fit the we need to make the list of agents scrollable". The tabs scroll sideways (the wheel too) while the "+" stays at the right end, and the open tab is brought into view when it changes (Tab and Shift+Tab walk past the edge). The tabs and their order come from the core (`picker::agent_tabs`).
+        let tabs = view["tabs"].as_array().cloned().unwrap_or_default();
+        let open_tab = tabs
+            .iter()
+            .position(|tab| tab["active"] == true)
+            // Its place too, so a reorder in Settings > Agents brings it into view again.
+            .map(|index| {
+                (
+                    index,
+                    format!("{index}:{}", tabs[index]["id"].as_str().unwrap_or_default()),
+                )
+            });
+        // Every tab is 32px with a 2px gap, so the offset that shows the open tab is worked out
+        // here, on the first frame too: `ScrollHandle::scroll_to_item` waits for a frame that has
+        // laid the tabs out, which a re-placed card does not draw again by itself.
+        let strip_width = (CARD_WIDTH
+            - 2.0
+            - 8.0
+            - if view["addAgent"] == true {
+                32.0 + ROW_GAP
+            } else {
+                0.0
+            })
+            * scale;
+        let tab_scroll = match self.model_menu.as_mut() {
+            Some(state) => {
+                if let Some((index, id)) = open_tab
+                    && state.tab_in_view.as_deref() != Some(id.as_str())
+                {
+                    let left = index as f32 * (32.0 + ROW_GAP) * scale;
+                    let right = left + 32.0 * scale;
+                    let shown = -state.tab_scroll.offset().x.as_f32();
+                    let start = if left < shown {
+                        left
+                    } else if right > shown + strip_width {
+                        right - strip_width
+                    } else {
+                        shown
+                    };
+                    state
+                        .tab_scroll
+                        .set_offset(gpui::point(px(-start.max(0.0)), px(0.0)));
+                    state.tab_in_view = Some(id);
+                }
+                state.tab_scroll.clone()
+            }
+            None => gpui::ScrollHandle::new(),
+        };
+        let mut strip = div()
+            .id("model-menu-tab-strip")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(ROW_GAP * scale))
+            .overflow_x_scroll()
+            .track_scroll(&tab_scroll);
+        for (index, tab) in tabs.iter().enumerate() {
             let active = tab["active"] == true;
             let id = tab["id"].clone();
             let name = tab["name"].as_str().unwrap_or_default().to_owned();
@@ -72,9 +130,10 @@ impl ChatOptionMenuPanel {
                     .size(px(15.0 * scale))
                     .text_color(if active { palette.text } else { palette.muted }),
             };
-            bar = bar.child(
+            strip = strip.child(
                 div()
                     .id(("model-menu-tab", index))
+                    .flex_shrink_0()
                     .role(gpui::Role::Tab)
                     .aria_label(name)
                     .relative()
@@ -131,13 +190,15 @@ impl ChatOptionMenuPanel {
         }
         // The "+" at the row's right end: Settings > Agents, where more agents are installed or
         // turned on (CDXC:AgentLauncher 2026-11-21 in gx-chat-core menus/picker/projection.rs).
+        let mut bar = bar.child(strip);
         if view["addAgent"] == true {
             let hover = palette.ink(0.06);
-            bar = bar.child(div().flex_1()).child(
+            bar = bar.child(
                 div()
                     .id("model-menu-add-agent")
                     .role(gpui::Role::Button)
                     .aria_label("Add agents")
+                    .flex_shrink_0()
                     .size(px(32.0 * scale))
                     .rounded(px(ITEM_RADIUS * scale))
                     .flex()
@@ -182,6 +243,8 @@ impl ChatOptionMenuPanel {
             .map(str::to_owned);
         let selected = row["selected"] == true;
         let favorite = row["favorite"] == true;
+        // A "Start with <agent>" row starts an agent on its own model, so it has nothing to star.
+        let starrable = row["start"] != true;
         let key = row["key"].clone();
         let name = div()
             .flex_shrink_0()
@@ -308,38 +371,41 @@ impl ChatOptionMenuPanel {
                         }),
                 )
             })
-            .child(
-                div()
-                    .id(("model-menu-star", index))
-                    .role(gpui::Role::Button)
-                    .aria_label(if favorite { "Remove star" } else { "Star" })
-                    .flex_shrink_0()
-                    .size(px(22.0 * scale))
-                    .rounded(px(ITEM_RADIUS * scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .hover(move |style| style.bg(star_hover))
-                    .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |panel, _, _, cx| {
-                        cx.stop_propagation();
-                        panel.model_menu_send(json!({"type":"modelMenuFavorite","key":key}), cx);
-                    }))
-                    .child(
-                        svg()
-                            .path(if favorite {
-                                "titlebar/star-filled.svg"
-                            } else {
-                                "titlebar/star.svg"
-                            })
-                            .size(px(13.0 * scale))
-                            .text_color(if favorite {
-                                palette.star
-                            } else {
-                                palette.muted
-                            }),
-                    ),
-            );
+            .when(starrable, |item| {
+                item.child(
+                    div()
+                        .id(("model-menu-star", index))
+                        .role(gpui::Role::Button)
+                        .aria_label(if favorite { "Remove star" } else { "Star" })
+                        .flex_shrink_0()
+                        .size(px(22.0 * scale))
+                        .rounded(px(ITEM_RADIUS * scale))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(move |style| style.bg(star_hover))
+                        .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |panel, _, _, cx| {
+                            cx.stop_propagation();
+                            panel
+                                .model_menu_send(json!({"type":"modelMenuFavorite","key":key}), cx);
+                        }))
+                        .child(
+                            svg()
+                                .path(if favorite {
+                                    "titlebar/star-filled.svg"
+                                } else {
+                                    "titlebar/star.svg"
+                                })
+                                .size(px(13.0 * scale))
+                                .text_color(if favorite {
+                                    palette.star
+                                } else {
+                                    palette.muted
+                                }),
+                        ),
+                )
+            });
         // The list measures one item for all of them, so the gap between rows is each item's own padding.
         div().pb(px(ROW_GAP * scale)).child(item).into_any_element()
     }
@@ -816,6 +882,7 @@ impl ChatOptionMenuPanel {
             .track_scroll(&scroll)
             .into_any_element()
         };
+        let tab_bar = self.render_model_tabs(&view, &appearance, &palette, cx);
         div()
             .id("chat-model-menu")
             .key_context(super::keys::KEY_CONTEXT)
@@ -833,7 +900,7 @@ impl ChatOptionMenuPanel {
             .font_family(appearance.font.clone())
             .text_color(palette.text)
             .text_size(px(13.0 * scale))
-            .child(self.render_model_tabs(&view, &appearance, &palette, cx))
+            .child(tab_bar)
             .when(view["searchEnabled"] == true, |card| {
                 card.child(
                     div()
