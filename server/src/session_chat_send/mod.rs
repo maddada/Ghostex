@@ -58,6 +58,8 @@ mod composer_repaint;
 pub(crate) use composer_repaint::claude_composer_needs_redraw;
 
 mod answer_http;
+mod antigravity_question_answer;
+mod antigravity_row_answer;
 mod ask_answer_keys;
 mod busy_input_wait;
 pub(crate) mod claude_queue_pull;
@@ -85,6 +87,12 @@ mod with_next;
 mod worker;
 
 pub(crate) use answer_http::*;
+pub(crate) use antigravity_question_answer::answer_antigravity_question;
+pub use antigravity_question_answer::{antigravity_question_key_refusal, AntigravityQuestionCheck};
+use antigravity_row_answer::write_antigravity_row_key;
+pub(crate) use antigravity_row_answer::{
+    answer_antigravity_row, antigravity_row_pick_on_screen, refresh_card_after_refusal,
+};
 pub use ask_answer_keys::*;
 pub use busy_input_wait::*;
 pub(crate) use claude_queue_pull::*;

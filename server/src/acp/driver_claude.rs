@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -21,9 +21,14 @@ use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
 use super::approval::{
-    canonicalize_writable_roots, evaluate_permission, AcpApprovalLevel, AcpPermissionOption,
-    PermissionDecision,
+    canonicalize_writable_roots, classify_tool_call, evaluate_permission, AcpApprovalLevel,
+    AcpPermissionOption, PermissionDecision, ToolCategory,
 };
+use super::claude_flagged::{
+    decide as decide_claude_ask, read_stays_inside, ClaudeAsk, ClaudeAskDecision, ClaudeFlag,
+    ShellFacts,
+};
+use super::claude_removal::scan as scan_removal;
 use super::host::{
     append_bounded, end_live_segment, exec_interactive_cli, now_iso_rfc3339, now_ms,
     GxserverEndpoint, HostArgs, PendingPermission, SpoolWriter, TerminationSignalGuard,
@@ -34,7 +39,12 @@ use super::spec::{
     validated_ghostex_prompt_file, AcpAgentSpec,
 };
 
+/// How long the chat's Native host trusts gxserver's last answer on what it was handed to read.
+const HANDED_READS_CACHE: Duration = Duration::from_secs(5);
 const CLAUDE_CTRL_TIMEOUT: Duration = Duration::from_secs(30);
+/// `get_settings` reads files already in Claude's memory; a Claude too busy to answer in this
+/// time leaves the rules unknown, which asks more, never less.
+const CLAUDE_SETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
 /// `initialize` waits longer than other control requests: on a loaded computer Claude Code can
 /// take about a minute to boot (plugins, MCP servers, hooks) before it answers. A Claude that
 /// exits answers at once (the reader drops pending requests), so this only stretches a slow boot.
@@ -325,6 +335,13 @@ struct ClaudeState {
     last_event_at_ms: i64,
     child_pid: u32,
     child_exited: bool,
+    /// This chat's own channel to gxserver, for asking what its coordinator handed it to read.
+    gxserver: Option<GxserverEndpoint>,
+    /// Whether a Claude ask rule for shell commands is in force (`refresh_claude_ask_rules`);
+    /// `None` until Claude says, and when it does not.
+    shell_ask_rules: Option<bool>,
+    /// Claude left `get_settings` unanswered until its time ran out.
+    ask_rules_unanswered: bool,
     /// Row a rewind resumed Claude at, kept for every restart until the next turn finishes.
     resume_session_at: Option<String>,
     /// Id of the empty conversation a rewind to the first prompt started, until its first turn.
@@ -390,6 +407,9 @@ impl ClaudeState {
             last_event_at_ms: now_ms(),
             child_pid: 0,
             child_exited: false,
+            gxserver: None,
+            shell_ask_rules: None,
+            ask_rules_unanswered: false,
             resume_session_at: None,
             fresh_session_id: None,
         }
@@ -731,6 +751,53 @@ fn claude_tool_kind(tool_name: &str) -> &'static str {
     }
 }
 
+/// Whether a read Claude flagged for being outside the project names only files Ghostex itself
+/// gave this chat: its attachment folders, and what the chat's coordinator handed it.
+///
+/// A handed path is compared as gxserver stored it, already resolved when it was handed: a
+/// folder that has since moved, or been replaced by a link to another place, simply stops
+/// matching, because the read is resolved through that link and lands elsewhere. `cache` keeps
+/// gxserver's answer for a few seconds, so a run of reads asks once.
+fn handed_read(
+    input: &Value,
+    cwd: &Path,
+    endpoint: Option<&GxserverEndpoint>,
+    cache: &mut Option<(Instant, Vec<(PathBuf, bool)>)>,
+) -> bool {
+    let mut folders = super::allowed_acp_image_dirs(&crate::paths::get_gxserver_paths(None));
+    if read_stays_inside(input, cwd, &folders, &[]) {
+        return true;
+    }
+    let Some(endpoint) = endpoint else {
+        return false;
+    };
+    let attachments = folders.len();
+    let mut check = |grants: &[(PathBuf, bool)]| {
+        folders.truncate(attachments);
+        let mut files = Vec::new();
+        for (path, is_folder) in grants {
+            if *is_folder {
+                folders.push(path.clone());
+            } else {
+                files.push(path.clone());
+            }
+        }
+        read_stays_inside(input, cwd, &folders, &files)
+    };
+    if let Some((at, grants)) = cache.as_ref() {
+        if at.elapsed() < HANDED_READS_CACHE {
+            // A miss on an answer more than a second old asks again: a brief may just have come.
+            if check(grants) || at.elapsed() < Duration::from_secs(1) {
+                return check(grants);
+            }
+        }
+    }
+    let grants = endpoint.read_grants("claude");
+    let handed = check(&grants);
+    *cache = Some((Instant::now(), grants));
+    handed
+}
+
 fn claude_tool_summary(tool_name: &str, input: &Value) -> String {
     if tool_name == "ExitPlanMode" {
         return "Approve plan and start implementing".to_string();
@@ -936,6 +1003,55 @@ fn apply_claude_approval_level(
     }
 }
 
+/// Asks Claude which ask rules are in force and keeps whether one is for shell commands.
+///
+/// At Full permissions Ghostex approves what Claude's bypass mode would run, and bypass mode
+/// still asks when one of the user's ask rules matches. Inside a compound command Claude sends
+/// that request without naming the rule (acp/claude_removal.rs), so Ghostex has to know whether
+/// there are such rules at all. `get_settings` answers with the rules of every settings file and
+/// flag merged (Claude Code 2.1.332); an older Claude Code that does not know the request leaves
+/// this `None`. Never called from the output reader: it waits for that thread to deliver the
+/// answer.
+fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeState>) {
+    // A Claude that let the request run out once is not asked again: each turn would start that
+    // much later. One that refuses it answers at once and costs nothing.
+    if state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .ask_rules_unanswered
+    {
+        return;
+    }
+    let asked = Instant::now();
+    let answer = transport.control_request(
+        json!({ "subtype": "get_settings" }),
+        CLAUDE_SETTINGS_TIMEOUT,
+    );
+    if answer.is_err() && asked.elapsed() >= CLAUDE_SETTINGS_TIMEOUT {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.ask_rules_unanswered = true;
+        s.shell_ask_rules = None;
+        return;
+    }
+    let rules = answer.ok().and_then(|response| {
+        response.get("effective").map(|effective| {
+            effective
+                .pointer("/permissions/ask")
+                .and_then(Value::as_array)
+                .is_some_and(|rules| {
+                    rules
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|rule| rule.trim_start().starts_with("Bash"))
+                })
+        })
+    });
+    state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .shell_ask_rules = rules;
+}
+
 fn cancel_all_pending_claude(transport: &ClaudeTransport, state: &Mutex<ClaudeState>) {
     let drained: Vec<PendingClaudeRequest> = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -1025,6 +1141,21 @@ fn spawn_and_init_claude(
     } else if explicit_approval_level.is_some() {
         argv.push("--permission-mode".to_string());
         argv.push("default".to_string());
+    }
+    // The extra folders of the owner's own command (claude_add_dirs.rs), one flag each so the
+    // next flag ends its list.
+    let home = crate::resume_lookup::home_dir();
+    let (add_dirs, skipped_add_dirs) = super::claude_add_dirs::resolve(
+        &parsed.profile.claude_add_dirs,
+        Path::new(cwd),
+        home.is_absolute().then_some(home.as_path()),
+    );
+    for folder in &skipped_add_dirs {
+        println!("\r\n[Claude Native] Skipped --add-dir {folder}: not a folder on this computer, or the whole computer or home folder.");
+    }
+    for folder in add_dirs {
+        argv.push("--add-dir".to_string());
+        argv.push(folder.to_string_lossy().into_owned());
     }
     // Synthesize Ghostex's own `--settings` JSON strictly from server-generated fields (never
     // from untrusted command strings, never containing hooks, command helpers, or allow rules).
@@ -1129,6 +1260,12 @@ fn spawn_and_init_claude(
         let st_out = state.clone();
         let act_out = activity.clone();
         let mode_lock_out = mode_sync_lock.clone();
+        let grants_out = state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .gxserver
+            .clone();
+        let mut grants_cache: Option<(Instant, Vec<(PathBuf, bool)>)> = None;
         let gen_out = process_gen.clone();
         thread::spawn(move || {
             let _exit_guard = ClaudeExitGuard {
@@ -1230,9 +1367,16 @@ fn spawn_and_init_claude(
 
                                 let mut reason = None;
                                 if !is_question && !is_plan_exit {
-                                    let (level, roots, cwd) = {
+                                    let (level, roots, cwd, native_bypass, shell_ask_rules) = {
                                         let s = st_out.lock().unwrap_or_else(|p| p.into_inner());
-                                        (s.approval_level, s.writable_roots.clone(), s.cwd.clone())
+                                        (
+                                            s.approval_level,
+                                            s.writable_roots.clone(),
+                                            s.cwd.clone(),
+                                            claude_native_mode_to_approval_level(&s.native_mode)
+                                                == AcpApprovalLevel::FullAccess,
+                                            s.shell_ask_rules,
+                                        )
                                     };
                                     let synthetic =
                                         synthetic_acp_params_for_claude(&tool_name, &input);
@@ -1248,10 +1392,58 @@ fn spawn_and_init_claude(
                                             kind: "reject_once".to_string(),
                                         },
                                     ];
-                                    match evaluate_permission(
-                                        level, &synthetic, &opts, &roots, &cwd,
+                                    let level_approves = matches!(
+                                        evaluate_permission(level, &synthetic, &opts, &roots, &cwd,),
+                                        PermissionDecision::AutoApprove { .. }
+                                    );
+                                    // What Claude itself flagged is asked or refused whatever
+                                    // the level approves (claude_flagged.rs).
+                                    let is_read =
+                                        classify_tool_call(&synthetic) == ToolCategory::ReadOnly;
+                                    let ask = ClaudeAsk::from_request(req);
+                                    // A tool that runs a command; Ghostex's own reading of the
+                                    // command is for a POSIX shell (claude_removal.rs).
+                                    let command = input
+                                        .get("command")
+                                        .and_then(Value::as_str)
+                                        .filter(|_| !is_read);
+                                    let flag = ask.flag(command.is_some());
+                                    let shell =
+                                        command.filter(|_| tool_name == "Bash").map(|command| {
+                                            let home = crate::resume_lookup::home_dir();
+                                            ShellFacts {
+                                                removal: scan_removal(
+                                                    command,
+                                                    &cwd,
+                                                    home.is_absolute().then_some(home.as_path()),
+                                                ),
+                                                ask_rules: shell_ask_rules,
+                                            }
+                                        });
+                                    // A file Ghostex itself gave this chat is read without
+                                    // a card: one the user attached, or what its coordinator
+                                    // handed it with its brief. Looked up per flagged read: the
+                                    // folders appear with the first attachment, and a brief can
+                                    // come with any message.
+                                    let ghostex_file = is_read
+                                        && flag == ClaudeFlag::OutsideFolders
+                                        && handed_read(
+                                            &input,
+                                            &cwd,
+                                            grants_out.as_ref(),
+                                            &mut grants_cache,
+                                        );
+                                    match decide_claude_ask(
+                                        level,
+                                        native_bypass,
+                                        flag,
+                                        &ask,
+                                        is_read,
+                                        ghostex_file,
+                                        level_approves,
+                                        shell.as_ref(),
                                     ) {
-                                        PermissionDecision::AutoApprove { .. } => {
+                                        ClaudeAskDecision::Approve => {
                                             println!(
                                                 "\r\n[Claude Native] Auto-approved ({}): {} ({})",
                                                 level.label(),
@@ -1266,8 +1458,24 @@ fn spawn_and_init_claude(
                                             );
                                             return;
                                         }
-                                        PermissionDecision::AskUser { reason: r } => {
-                                            reason = r;
+                                        ClaudeAskDecision::Refuse { message } => {
+                                            println!(
+                                                "\r\n[Claude Native] Refused ({}), stopped by Claude's safety check: {} ({})",
+                                                level.label(),
+                                                tool_name,
+                                                summary
+                                            );
+                                            let _ = std::io::stdout().flush();
+                                            let _ = t_out.control_respond_deny(
+                                                &req_id,
+                                                &message,
+                                                false,
+                                                tool_use_id.as_deref(),
+                                            );
+                                            return;
+                                        }
+                                        ClaudeAskDecision::Ask { note } => {
+                                            reason = note;
                                         }
                                     }
                                 }
@@ -1324,6 +1532,7 @@ fn spawn_and_init_claude(
                                 }));
                             }
                         }
+                        "rate_limit_event" => super::live_rate_limits::claude_event(&msg),
                         "system" => {
                             let subtype = msg.get("subtype").and_then(Value::as_str);
                             if subtype == Some("init") {
@@ -1953,6 +2162,8 @@ fn spawn_and_init_claude(
         );
     }
 
+    refresh_claude_ask_rules(&transport, state);
+
     // 2. Sync approval level. When Ghostex enforces an explicit level (or `--read-only`), Claude
     // started in `"plan"` or `"default"` and we apply `target_level` (e.g. `set_permission_mode:
     // "auto"`). Under Keep default (`explicit_approval_level == None`), Claude resolved its own
@@ -2121,6 +2332,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let cwd = cwd_path.to_string_lossy().to_string();
     let writable_roots = canonicalize_writable_roots(&cwd_path, &parsed.writable_roots);
     let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
+    if let Some(ep) = endpoint.as_ref() {
+        super::live_rate_limits::install(ep);
+    }
     let spool_session_id = endpoint
         .as_ref()
         .map(|ep| ep.session_id.clone())
@@ -2140,6 +2354,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         parsed.model.clone(),
         parsed.effort.clone(),
     )));
+    state.lock().unwrap_or_else(|p| p.into_inner()).gxserver = endpoint.clone();
     let mode_sync_lock = Arc::new(Mutex::new(()));
     if !parsed.fork_session {
         if let Some(resume_id) = parsed
@@ -2888,6 +3103,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.active_turn_user_msg = Some(user_msg.clone());
                     }
+                    // The user's rules can change between turns (a settings file edited).
+                    refresh_claude_ask_rules(&proc.transport, &state);
                     activity.sync();
                     println!("\r\n[Claude Native] Turn started...");
                     let _ = std::io::stdout().flush();

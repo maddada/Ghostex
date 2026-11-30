@@ -6,8 +6,8 @@ use gpui::Window;
 /// Called from the workspace window's bounds observer and once when it opens, which records the
 /// starting position.
 ///
-/// CDXC:AppModal 2026-10-04 DECISION:
-/// User: "I just moved the window while maximize was enabled in the gpui chat view composer and the maximize window stayed in its place even though i moved the app around ... Do same for other similar cases in the app." Every window drawn over a workspace window moves with it. macOS already does this for windows attached with `addChildWindow:`. A Windows owned window keeps its screen position when its owner moves, so every window whose owner chain reaches the moved workspace window is shifted by the same distance: GPUI owns each popup by the window that was active when it opened (the maximized composer and the chat's other dialogs and menus, the app modals and, through them, their corner X, the toasts, the Docs drawer, the floating sidebar panel, the hidden New Thread picker). The windows Ghostex Capture detaches from their owner stay where they are.
+/// CDXC:AppModal 2026-11-29 DECISION:
+/// User: "settings floating window for ex can stay in it's place when i move the main window". On Windows the Settings window, and the menus and dialogs it owns, stay where they are when the main window moves; Settings keeps the main window as its owner, so it still stays above it. Every other window drawn over a workspace window still moves with it, as the user asked on 2026-10-04 ("I just moved the window while maximize was enabled in the gpui chat view composer and the maximize window stayed in its place even though i moved the app around ... Do same for other similar cases in the app."): a Windows owned window keeps its screen position when its owner moves, so every window whose owner chain reaches the moved workspace window without passing Settings is shifted by the same distance. GPUI owns each popup by the window that was active when it opened: the maximized composer and the chat's other dialogs and menus, the other app modals and, through them, their corner X, the toasts, the Docs drawer, the floating sidebar panel, the hidden New Thread picker. The windows Ghostex Capture detaches from their owner stay where they are. On macOS (`addChildWindow:` moves the child with its parent) and Linux (the X11 transients below) Settings still moves with the main window; those halves come with the in-window dialogs step.
 /// CDXC:AppModal 2026-10-04 WHY:
 /// The shift runs from a task, outside the app update, the way GPUI's own `Window::resize` does: each shifted window's GPUI state takes its new origin from WM_MOVE without being drawn again, which a moved callback arriving during an update would refuse. The Windows move loop runs foreground tasks on its timer, so the windows follow during the drag, not only once it ends. A minimized window's parked frame is not a move, so restoring it moves nothing.
 #[cfg(target_os = "windows")]
@@ -274,14 +274,15 @@ mod x11 {
 }
 
 /// Moves every top-level window of this thread whose owner chain reaches `owner` by `(dx, dy)`
-/// physical pixels, keeping its size, stacking and activation.
+/// physical pixels, keeping its size, stacking and activation. The Settings window and the
+/// windows it owns stay put (CDXC:AppModal 2026-11-29 DECISION above).
 #[cfg(target_os = "windows")]
 fn shift_owned_windows(owner: isize, dx: i32, dy: i32) {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumThreadWindows, GW_OWNER, GetWindow, GetWindowRect, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
-        SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+        EnumThreadWindows, GW_OWNER, GetWindow, GetWindowRect, GetWindowTextW, SWP_NOACTIVATE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
     };
 
     unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
@@ -290,10 +291,24 @@ fn shift_owned_windows(owner: isize, dx: i32, dy: i32) {
         windows.push(hwnd);
         1
     }
+    // The Settings window is told apart by the title it gets on Windows (`window_title`).
+    let settings_title: Vec<u16> = crate::app::model::GpuiAppModalKind::Settings
+        .window_title()
+        .encode_utf16()
+        .collect();
+    let is_settings = |hwnd: HWND| {
+        let mut title = [0u16; 64];
+        // SAFETY: the buffer outlives the call and its length is passed with it.
+        let length = unsafe { GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32) };
+        usize::try_from(length).is_ok_and(|length| title[..length] == settings_title[..])
+    };
     let owner = owner as HWND;
-    let owned_by_owner = |mut hwnd: HWND| {
+    let follows_owner = |mut hwnd: HWND| {
         // Owner chains are short (a menu, its modal, the workspace window); the bound guards a cycle.
         for _ in 0..8 {
+            if is_settings(hwnd) {
+                return false;
+            }
             // SAFETY: GetWindow only reads the window's owner.
             hwnd = unsafe { GetWindow(hwnd, GW_OWNER) };
             if hwnd.is_null() {
@@ -315,7 +330,7 @@ fn shift_owned_windows(owner: isize, dx: i32, dy: i32) {
         )
     };
     for hwnd in windows {
-        if hwnd == owner || !owned_by_owner(hwnd) {
+        if hwnd == owner || !follows_owner(hwnd) {
             continue;
         }
         let mut rect = RECT {

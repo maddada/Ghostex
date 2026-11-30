@@ -45,8 +45,13 @@ const INLINE_BUDGET_BYTES: u64 = 8 * 1024 * 1024;
 /// still missing one come without it, and the next call carries on from there, so a first visit
 /// to a large catalog answers within the client's wait instead of failing it.
 const PREVIEWS_TIME_BUDGET: Duration = Duration::from_secs(6);
-/// A `.partial-*` file younger than this may be a download in progress and is left alone.
-const PARTIAL_GRACE: Duration = Duration::from_secs(10 * 60);
+/// How long the catalog itself may take. With `PREVIEWS_TIME_BUDGET` after it, a list call answers
+/// inside the 15 seconds a client waits even when the host hangs.
+const CATALOG_TIMEOUT: Duration = Duration::from_secs(8);
+/// A file in the pictures folder younger than this is left alone by the cleanup: a download in
+/// progress (`.partial-*`), or a picture a call was just handed (`ensure_file` marks it as used),
+/// which another call's fresh catalog may no longer name.
+const IN_USE_GRACE: Duration = Duration::from_secs(10 * 60);
 
 /// Why the catalog or one of its files is not here.
 #[derive(Debug)]
@@ -336,7 +341,7 @@ fn fetch_catalog_bytes(address: &str) -> Result<Vec<u8>, FetchError> {
     let bytes = fetch_bytes(
         address,
         CATALOG_LIMIT_BYTES,
-        Duration::from_secs(30),
+        CATALOG_TIMEOUT,
         "the community themes",
     )?;
     if bytes.len() as u64 > CATALOG_LIMIT_BYTES {
@@ -502,7 +507,9 @@ fn kept_path(theme: &CommunityTheme, file: &ThemeFile, kind: FileKind) -> PathBu
 
 /// Removes every kept picture `catalog` does not name: a theme that left it, a picture or artwork
 /// that was replaced. Called when a catalog was fetched, never for a kept copy. A link is removed
-/// as a link; a download in progress (a young `.partial-*` file) is left alone.
+/// as a link. A file written or handed out in the last `IN_USE_GRACE` is left for a later fetch:
+/// a download in progress, or a picture another call, still on the catalog before this one, is
+/// about to read (an Apply copying its artwork, a card whose path was just answered).
 fn remove_unlisted_files(catalog: &Catalog) {
     let listed: HashSet<String> = catalog
         .themes
@@ -531,8 +538,8 @@ fn remove_unlisted_files(catalog: &Catalog) {
             .modified()
             .ok()
             .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-            .is_none_or(|age| age < PARTIAL_GRACE);
-        if name.starts_with(".partial-") && young {
+            .is_none_or(|age| age < IN_USE_GRACE);
+        if young {
             continue;
         }
         let _ = std::fs::remove_file(entry.path());
@@ -596,12 +603,29 @@ fn read_kept(path: &Path, file: &ThemeFile) -> Option<Vec<u8>> {
     matches_catalog(&bytes, file).then_some(bytes)
 }
 
+/// Marks kept file `path` as just handed out (its modified time, at most once a minute), so the
+/// cleanup after another call's fresh catalog leaves it alone for `IN_USE_GRACE`.
+fn mark_in_use(path: &Path) {
+    let recent = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age < Duration::from_secs(60));
+    if !recent {
+        if let Ok(file) = std::fs::File::options().write(true).open(path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
+    }
+}
+
 /// The kept file of `theme`'s picture or artwork and its bytes, downloading it first when it is
-/// not here or no longer the catalog's. Blocking: run it off the async runtime.
+/// not here or no longer the catalog's; `until` caps the download (a list's picture budget).
+/// Blocking: run it off the async runtime.
 pub(crate) fn ensure_file(
     catalog_url: &str,
     theme: &CommunityTheme,
     kind: FileKind,
+    until: Option<Instant>,
 ) -> Result<(PathBuf, Vec<u8>), FetchError> {
     let named = format!("{} {}", theme.name, kind.noun());
     let refused = |why: &str| FetchError::Refused(format!("The {named} was refused: {why}."));
@@ -613,6 +637,7 @@ pub(crate) fn ensure_file(
     }
     let path = kept_path(theme, file, kind);
     if let Some(bytes) = read_kept(&path, file) {
+        mark_in_use(&path);
         return Ok((path, bytes));
     }
     // Whatever sits there is not the catalog's file (a link, another size, other bytes).
@@ -624,6 +649,19 @@ pub(crate) fn ensure_file(
         FileKind::Preview => 20,
         FileKind::Artwork => 120,
     });
+    // A caller with a deadline (a list's picture budget) gives the download what is left of it.
+    let timeout = match until {
+        Some(until) => {
+            let left = until.saturating_duration_since(Instant::now());
+            if left < Duration::from_millis(200) {
+                return Err(FetchError::Unavailable(format!(
+                    "There was no time left to load the {named}."
+                )));
+            }
+            timeout.min(left)
+        }
+        None => timeout,
+    };
     // One byte past the size the catalog names is enough to know the file is not the one.
     let bytes = fetch_bytes(&address, file.size_bytes, timeout, &format!("the {named}"))?;
     if !matches_catalog(&bytes, file) {
@@ -656,7 +694,8 @@ pub(crate) struct Picture {
 /// Every theme's card picture, checked, downloading only the ones that are missing or changed, a
 /// few at a time; `None` where one could not be had. A picture GitHub does not have costs that
 /// theme its picture; after one request that never connected, or once `PREVIEWS_TIME_BUDGET` is
-/// spent, the pictures not here yet are not tried (the next call carries on). Bytes are
+/// spent, the pictures not here yet are not tried (the next call carries on) and a download
+/// under way gets only what is left of it, so a host that hangs can't hold the call. Bytes are
 /// kept only with `inline`, up to `INLINE_BUDGET_BYTES` for the call. Blocking: run it off the
 /// async runtime.
 pub(crate) fn ensure_previews(catalog: &Catalog, inline: bool) -> Vec<Option<Picture>> {
@@ -676,7 +715,7 @@ pub(crate) fn ensure_previews(catalog: &Catalog, inline: bool) -> Vec<Option<Pic
                         if no_downloads && !is_kept(theme, FileKind::Preview) {
                             return None;
                         }
-                        match ensure_file(&catalog.url, theme, FileKind::Preview) {
+                        match ensure_file(&catalog.url, theme, FileKind::Preview, Some(deadline)) {
                             Ok((path, bytes)) => {
                                 let size = bytes.len() as u64;
                                 let fits = budget

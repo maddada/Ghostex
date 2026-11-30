@@ -423,6 +423,42 @@ fn acp_terminal_notice(
         );
     }
 
+    // What the Native host kept from the agent's own notifications (driver_codex_notices.rs),
+    // the first one it lists.
+    if let Some(note) = acp_state
+        .and_then(|s| s.get("notices"))
+        .and_then(Value::as_array)
+        .and_then(|notices| notices.first())
+    {
+        let text = |key: &str| {
+            note.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        };
+        if let Some(title) = text("title") {
+            let severity = match text("severity") {
+                Some("warning") => SessionChatTerminalNoticeSeverity::Warning,
+                _ => SessionChatTerminalNoticeSeverity::Info,
+            };
+            let mut notice = SessionChatTerminalNotice::new(
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_NOTE,
+                severity,
+                SessionChatTerminalNoticeSource::Watchdog,
+                title,
+            )
+            .with_details(text("details").map(str::to_string))
+            .with_input_blocking(false);
+            if let Some(detail) = text("detail") {
+                notice = notice.with_detail(detail);
+            }
+            if let Some(at) = text("detectedAt") {
+                notice.detected_at = at.to_string();
+            }
+            return Some(notice);
+        }
+    }
+
     let family = acp_state
         .and_then(|s| s.get("family"))
         .and_then(Value::as_str)
@@ -906,11 +942,34 @@ pub fn detect_session_chat_terminal_state(
                 None,
             )
         };
+        // The limits the agent reported during its turns (accounts/live_usage.rs), where a
+        // Terminal chat's statusline puts them.
+        let (claude_status, codex_status) =
+            match crate::accounts::live_usage::session_status(project_id, session_id) {
+                Some((reported, status)) if reported == "claude" && family == "claude" => {
+                    (Some(status), None)
+                }
+                Some((reported, status)) if reported == "codex" && family == "codex" => {
+                    (None, Some(status))
+                }
+                _ => (None, None),
+            };
+        // Fast mode and Plan mode as the Native Codex host holds them (it sends both with every
+        // turn); a host from before it reported them leaves both unknown.
+        let codex_flag = |key: &str| {
+            (family == "codex")
+                .then(|| acp_state.get(key).and_then(Value::as_bool))
+                .flatten()
+        };
         let selection = SessionChatDetectedSelection {
             model,
             effort,
             mode,
+            fast: codex_flag("fastMode"),
+            plan: codex_flag("planMode"),
             context_usage: context_usage.or(transcript_context_usage),
+            claude_status,
+            codex_status,
             hermes_status: hermes_sel.and_then(|sel| sel.hermes_status),
             pi_status,
             model_catalog,
