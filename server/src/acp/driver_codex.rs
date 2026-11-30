@@ -387,12 +387,17 @@ fn codex_error_text(err: &Value) -> Option<String> {
 
 /// Codex's refusal to resume or fork an archived thread ("session <id> is archived", or its
 /// advice to run `codex unarchive`).
-/// Whether `err` is Codex's answer to a request it does not know: its own "unknown variant
-/// `<method>`" (codex-cli 0.172.0 answers that for any method it has not got), or the standard
-/// "Method not found".
+/// Whether `err` is Codex's answer to a request it does not know: its own "Invalid request:
+/// unknown variant `<method>`" at the start of the message (codex-cli 0.172.0 answers that for
+/// any method it has not got), or the standard "Method not found" as the whole message. Not a
+/// match anywhere in the text: Codex's config errors quote the file, and a line of it holding
+/// either text is not an old Codex.
 fn codex_lacks_method(err: &str, method: &str) -> bool {
-    err.contains(&format!("unknown variant `{method}`"))
-        || err.to_ascii_lowercase().contains("method not found")
+    let err = err.trim();
+    err.starts_with(&format!("Invalid request: unknown variant `{method}`"))
+        || err
+            .trim_end_matches('.')
+            .eq_ignore_ascii_case("method not found")
 }
 
 fn codex_thread_is_archived_error(err: &str) -> bool {
