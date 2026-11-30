@@ -23,6 +23,7 @@ const AGENTS: &[(&str, &str, &str)] = &[
     ("codebuddy", "codebuddy", "CodeBuddy"),
     ("qoder", "qoder", "Qoder"),
     ("kiro", "kiro", "Kiro CLI"),
+    ("fx", "fx", "fx"),
     ("omp", "omp", "OMP"),
     ("muse", "muse", "Muse Code"),
     ("kimi", "kimi", "Kimi Code"),
@@ -72,6 +73,7 @@ fn secondary_labels(icon: &str) -> &'static [&'static str] {
         "hermes-agent" => &["hermes", "hermes agent"],
         "kimi" => &["kimi", "kimi code"],
         "kiro" => &["kiro", "kiro cli", "kiro-cli"],
+        "fx" => &["fx"],
         "muse" => &["muse", "muse code", "muse-code"],
         "omp" => &["omp"],
         "openclaude" => &["open claude", "openclaude"],
@@ -92,6 +94,11 @@ pub(crate) fn resolve_agent_icon(agent: Option<&str>) -> Option<&'static str> {
     }
     if normalized.is_empty() {
         return None;
+    }
+    // A Settings "Any ACP agent" (icon `acp`) or a saved ACP command (`acp-<id>`): the robot
+    // (CDXC:AgentProviders 2026-11-29 in sidebar_menu/agent_logos.rs).
+    if normalized == "acp" || ghostex_gx_protocol::is_local_acp_agent_label(&normalized) {
+        return Some("acp");
     }
     AGENTS
         .iter()

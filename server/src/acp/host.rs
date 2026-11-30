@@ -251,6 +251,16 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                     profile.hermes_profile = Some(raw.to_string());
                 }
             }
+            "--kiro-agent" => {
+                i += 1;
+                if let Some(raw) = args
+                    .get(i)
+                    .map(|s| s.trim())
+                    .filter(|s| super::family_options::is_valid_kiro_agent_name(s))
+                {
+                    profile.kiro_agent = Some(raw.to_string());
+                }
+            }
             "--add-dir" => {
                 i += 1;
                 if let Some(folder) = args.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()) {
@@ -1220,8 +1230,22 @@ impl HostState {
             .as_deref()
             .and_then(|id| transcript_path_for_session(&self.family, id))
             .map(|p| p.to_string_lossy().to_string());
+        let model_catalog = if super::family_options::uses_config_option_catalog(&self.family) {
+            super::family_options::model_catalog_json(
+                &self.family,
+                spec_for_family(&self.family)
+                    .map(|spec| spec.display_name)
+                    .unwrap_or(self.family.as_str()),
+                &self.available_models,
+                &self.config_options,
+                self.current_model.as_deref(),
+            )
+        } else {
+            None
+        };
         json!({
             "family": self.family,
+            "modelCatalog": model_catalog,
             "nativeSessionId": self.native_session_id,
             "working": self.working,
             "model": self.current_model,
@@ -1457,6 +1481,30 @@ fn apply_session_metadata(state: &mut HostState, result: &Value) {
 
 fn apply_config_options(state: &mut HostState, configs: &Value, overwrite_model: bool) {
     state.config_options = configs.clone();
+    if super::family_options::uses_config_option_catalog(&state.family) {
+        let parsed = super::family_options::config_state(&state.family, configs);
+        if let Some(model) = parsed.current_model {
+            if overwrite_model || state.current_model.is_none() {
+                state.current_model = Some(model);
+            }
+        }
+        if !parsed.available_models.is_empty() {
+            state.available_models = if state.family == "fx" {
+                Value::Array(super::family_options::fx_merge_models(
+                    &state.available_models,
+                    parsed.available_models,
+                ))
+            } else {
+                Value::Array(parsed.available_models)
+            };
+        }
+        if let Some(effort) = parsed.current_effort {
+            state.current_effort = Some(effort);
+        } else if parsed.has_effort {
+            state.current_effort = None;
+        }
+        return;
+    }
     if state.family == "omp" {
         let parsed = super::omp_elicitation::parse_config_options(configs);
         if let Some(model) = parsed.current_model {
@@ -1491,6 +1539,25 @@ fn apply_config_options(state: &mut HostState, configs: &Value, overwrite_model:
             state.current_model = Some(m);
         }
     }
+}
+
+/// Puts fx on `target` (`<backend>:<model>`): the backend first, then the model
+/// (`family_options::fx_model_writes`). Returns the last write's result.
+fn fx_set_model(
+    transport: &AcpTransport,
+    sid: &str,
+    configs: &Value,
+    target: &str,
+) -> Result<Value, String> {
+    let mut last = Value::Null;
+    for (config_id, value) in super::family_options::fx_model_writes(configs, target) {
+        last = transport.call(
+            "session/set_config_option",
+            json!({ "sessionId": sid, "configId": config_id, "value": value }),
+            ACP_RPC_TIMEOUT,
+        )?;
+    }
+    Ok(last)
 }
 
 fn find_effort_config_option_id(config_options: &Value) -> Option<String> {
@@ -1949,6 +2016,46 @@ fn apply_approval_level_and_sync_native_mode_locked(
     state: &Mutex<HostState>,
     target_level: AcpApprovalLevel,
 ) -> Result<(), String> {
+    let family_sync = {
+        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+        super::family_options::level_sync(
+            &s.family,
+            target_level,
+            &s.config_options,
+            &s.available_modes,
+        )
+        .map(|sync| (sync, s.native_session_id.clone()))
+    };
+    if let Some((sync, sid)) = family_sync {
+        let sync = sync?;
+        if let (Some((config_id, value)), Some(sid)) = (sync.write.as_ref(), sid) {
+            let result = transport.call(
+                "session/set_config_option",
+                json!({ "sessionId": sid, "configId": config_id, "value": value }),
+                ACP_RPC_TIMEOUT,
+            )?;
+            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(options) = result.get("configOptions") {
+                apply_config_options(&mut s, options, false);
+                // The answer still shows the old value: the agent did not take the level.
+                if let Some(current) = super::family_options::select_current(options, config_id)
+                    .filter(|current| current != value)
+                {
+                    return Err(format!(
+                        "The agent stayed on {current} instead of switching to {value}."
+                    ));
+                }
+            }
+        }
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.in_flight_target_level = None;
+        s.approval_level = target_level;
+        s.native_auto_active = sync.native_auto;
+        if sync.mode_id.is_some() {
+            s.current_mode = sync.mode_id;
+        }
+        return Ok(());
+    }
     let (sid, current_mode, was_auto_or_bypass, target_mode, is_auto_target) = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         let auto_id = find_advertised_auto_mode_id(&s.available_modes);
@@ -2331,6 +2438,20 @@ pub fn run(args: &[String]) -> i32 {
         writable_roots,
     )));
     let mode_sync_lock = Arc::new(Mutex::new(()));
+    // Ghostex's own transcript for agents without one (acp_mirror.rs), opened as soon as the
+    // conversation id is known: before `session/load` replays a resumed one.
+    let uses_mirror = super::acp_mirror::uses_ghostex_mirror(spec.family);
+    let mirror: Arc<Mutex<Option<super::acp_mirror::AcpMirror>>> = Arc::new(Mutex::new(
+        parsed
+            .resume_session_id
+            .as_deref()
+            .filter(|_| uses_mirror)
+            .and_then(super::acp_mirror::AcpMirror::open)
+            .map(|mut m| {
+                m.set_replaying(true);
+                m
+            }),
+    ));
     let activity =
         ActivityReporter::start(endpoint.clone(), state.clone(), spec.family.to_string());
     let shutting_down = Arc::new(AtomicBool::new(false));
@@ -2408,6 +2529,7 @@ pub fn run(args: &[String]) -> i32 {
         let st_out = state.clone();
         let mode_lock_out = mode_sync_lock.clone();
         let act_out = activity.clone();
+        let mirror_out = mirror.clone();
         thread::spawn(move || {
             let _exit_guard = ReaderExitGuard(st_out.clone());
             let reader = BufReader::new(stdout);
@@ -2465,13 +2587,23 @@ pub fn run(args: &[String]) -> i32 {
                                 } else {
                                     level
                                 };
-                                match evaluate_permission(
+                                let family_asks = super::family_options::always_ask_user(
+                                    &st_out.lock().unwrap_or_else(|p| p.into_inner()).family,
                                     eval_level,
-                                    &params,
-                                    &perm.options,
-                                    &roots,
-                                    &session_cwd,
-                                ) {
+                                );
+                                match if family_asks {
+                                    PermissionDecision::AskUser {
+                                        reason: Some(super::FX_HELD_BACK_ASK_REASON.to_string()),
+                                    }
+                                } else {
+                                    evaluate_permission(
+                                        eval_level,
+                                        &params,
+                                        &perm.options,
+                                        &roots,
+                                        &session_cwd,
+                                    )
+                                } {
                                     PermissionDecision::AutoApprove { option_id } => {
                                         println!(
                                             "\r\n[Native] Auto-approved ({}): {} ({})",
@@ -2639,6 +2771,13 @@ pub fn run(args: &[String]) -> i32 {
                         return;
                     }
                     if let Some(update) = msg.pointer("/params/update") {
+                        if let Some(m) = mirror_out
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .as_mut()
+                        {
+                            m.on_update(update);
+                        }
                         let kind = update
                             .get("sessionUpdate")
                             .and_then(Value::as_str)
@@ -2869,12 +3008,19 @@ pub fn run(args: &[String]) -> i32 {
         .is_some_and(|v| !v.is_null() && v.as_bool() != Some(false));
 
     // 2. Open or resume conversation.
+    let session_meta = super::family_options::session_meta(spec.family);
+    let with_meta = |mut params: Value| {
+        if let (Some(meta), Some(obj)) = (session_meta.as_ref(), params.as_object_mut()) {
+            obj.insert("_meta".to_string(), meta.clone());
+        }
+        params
+    };
     let session_result = if let Some(resume_id) = parsed.resume_session_id.as_deref() {
-        let load_params = json!({
+        let load_params = with_meta(json!({
             "sessionId": resume_id,
             "cwd": cwd,
             "mcpServers": [],
-        });
+        }));
         let attach_id = |mut res: Value| {
             if res.get("sessionId").is_none() {
                 if let Some(obj) = res.as_object_mut() {
@@ -2901,10 +3047,13 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         transport.call(
             "session/new",
-            json!({ "cwd": cwd, "mcpServers": [] }),
+            with_meta(json!({ "cwd": cwd, "mcpServers": [] })),
             ACP_RPC_TIMEOUT,
         )
     };
+    if let Some(m) = mirror.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+        m.set_replaying(false);
+    }
 
     let session_result = match session_result {
         Ok(res) => res,
@@ -2942,6 +3091,69 @@ pub fn run(args: &[String]) -> i32 {
         (s.native_session_id.clone(), has_plan)
     };
 
+    if let Some(sid) = native_session_id.as_deref() {
+        let mut m = mirror.lock().unwrap_or_else(|p| p.into_inner());
+        if uses_mirror && m.is_none() {
+            *m = super::acp_mirror::AcpMirror::open(sid);
+        }
+    }
+    let set_config = |config_id: &str, value: &str| -> Result<Value, String> {
+        let sid = native_session_id
+            .as_deref()
+            .ok_or_else(|| "Native session not initialized yet.".to_string())?;
+        transport.call(
+            "session/set_config_option",
+            json!({ "sessionId": sid, "configId": config_id, "value": value }),
+            ACP_RPC_TIMEOUT,
+        )
+    };
+    if spec.family == "fx" && native_session_id.is_some() {
+        let configs = state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .config_options
+            .clone();
+        let (models, last_configs) =
+            super::family_options::fx_probe_backends(&configs, &set_config);
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(options) = last_configs {
+            apply_config_options(&mut s, &options, true);
+        }
+        if !models.is_empty() {
+            s.available_models = Value::Array(models);
+        }
+    }
+    if let Some(agent) = parsed
+        .profile
+        .kiro_agent
+        .as_deref()
+        .filter(|_| spec.family == "kiro")
+    {
+        let write = {
+            let s = state.lock().unwrap_or_else(|p| p.into_inner());
+            super::family_options::kiro_agent_write(&s.config_options, agent)
+        };
+        if let Some((config_id, value)) = write {
+            match set_config(&config_id, &value) {
+                Ok(result) => {
+                    if let Some(options) = result.get("configOptions") {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        apply_config_options(&mut s, options, true);
+                    }
+                }
+                Err(err) => {
+                    eprintln!("[Native] Warning: could not start Kiro agent {agent}: {err}")
+                }
+            }
+        }
+    }
+    let family_default_level = if initial_explicit_level.is_none() && !parsed.read_only {
+        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+        super::family_options::keep_default_level(spec.family, &s.config_options)
+    } else {
+        None
+    };
+
     if parsed.read_only && has_plan_mode {
         if let Some(sid) = native_session_id.as_deref() {
             if transport
@@ -2958,7 +3170,7 @@ pub fn run(args: &[String]) -> i32 {
                 s.native_auto_active = false;
             }
         }
-    } else if let Some(target_level) = initial_explicit_level {
+    } else if let Some(target_level) = initial_explicit_level.or(family_default_level) {
         if let Err(err) = apply_approval_level_and_sync_native_mode(
             &transport,
             &state,
@@ -3014,6 +3226,8 @@ pub fn run(args: &[String]) -> i32 {
                 let model_cfg_id = super::omp_elicitation::find_model_config_id(&configs);
                 let set_res = if already_same {
                     Ok(Value::Null)
+                } else if spec.family == "fx" {
+                    fx_set_model(&transport, sid, &configs, &target_id)
                 } else if let Some(cfg_id) = model_cfg_id {
                     transport.call(
                         "session/set_config_option",
@@ -3028,13 +3242,27 @@ pub fn run(args: &[String]) -> i32 {
                     )
                 };
                 if let Ok(res) = set_res {
-                    let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(updated_configs) = res.get("configOptions") {
-                        apply_config_options(&mut s, updated_configs, true);
-                    }
-                    s.current_model = Some(target_id);
-                    if let Some(eff) = resolved_effort {
-                        s.current_effort = Some(eff);
+                    let level = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        if let Some(updated_configs) = res.get("configOptions") {
+                            apply_config_options(&mut s, updated_configs, true);
+                        }
+                        s.current_model = Some(target_id);
+                        if let Some(eff) = resolved_effort {
+                            s.current_effort = Some(eff);
+                        }
+                        s.approval_level
+                    };
+                    // A backend switch may reset fx's mode: write the level again.
+                    if spec.family == "fx" && !already_same {
+                        if let Err(err) = apply_approval_level_and_sync_native_mode(
+                            &transport,
+                            &state,
+                            &mode_sync_lock,
+                            level,
+                        ) {
+                            eprintln!("[Native] Warning: could not keep fx's mode after its backend changed: {err}");
+                        }
                     }
                 }
             }
@@ -3094,7 +3322,13 @@ pub fn run(args: &[String]) -> i32 {
         spec.display_name,
         native_session_id.as_deref().unwrap_or("pending")
     );
-    println!("Use Chat View to talk with this agent, or switch to Terminal to open Terminal mode.");
+    if super::family_options::supports_terminal_switch(spec.family) {
+        println!(
+            "Use Chat View to talk with this agent, or switch to Terminal to open Terminal mode."
+        );
+    } else {
+        println!("Use Chat View to talk with this agent.");
+    }
     let _ = std::io::stdout().flush();
 
     activity.sync();
@@ -3111,8 +3345,11 @@ pub fn run(args: &[String]) -> i32 {
         "model",
         "mode",
         "state",
-        "switch_to_cli",
     ];
+    let supports_terminal_switch = super::family_options::supports_terminal_switch(spec.family);
+    if supports_terminal_switch {
+        caps.push("switch_to_cli");
+    }
     if spec.supports_mid_turn_prompt {
         caps.push("mid_turn_send");
     }
@@ -3376,6 +3613,14 @@ pub fn run(args: &[String]) -> i32 {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_string();
+                    let kiro_agent = params
+                        .get("agent")
+                        .and_then(Value::as_str)
+                        .filter(|a| {
+                            spec.family == "kiro"
+                                && super::family_options::is_valid_kiro_agent_name(a)
+                        })
+                        .map(str::to_string);
                     let (sid, avail, configs, existing_model) = {
                         let s = state.lock().unwrap_or_else(|p| p.into_inner());
                         (
@@ -3423,8 +3668,12 @@ pub fn run(args: &[String]) -> i32 {
                     let t_model = transport.clone();
                     let st_model = state.clone();
                     let ep_model = ep.clone();
+                    let mode_lock_model = mode_sync_lock.clone();
                     let cmd_id = id.to_string();
                     thread::spawn(move || {
+                        // An fx backend or a Kiro agent switch may reset the agent's own mode, so
+                        // the level is written again after one (family_options.rs `level_sync`).
+                        let mut level_may_reset = false;
                         if let Some((target_id, resolved_effort)) = target_model {
                             let same_model = existing_model
                                 .as_deref()
@@ -3432,7 +3681,9 @@ pub fn run(args: &[String]) -> i32 {
                             if !same_model {
                                 let model_cfg_id =
                                     super::omp_elicitation::find_model_config_id(&configs);
-                                let call_res = if let Some(cfg_id) = model_cfg_id {
+                                let call_res = if spec.family == "fx" {
+                                    fx_set_model(&t_model, &sid, &configs, &target_id)
+                                } else if let Some(cfg_id) = model_cfg_id {
                                     t_model.call(
                                         "session/set_config_option",
                                         json!({
@@ -3451,6 +3702,7 @@ pub fn run(args: &[String]) -> i32 {
                                 };
                                 match call_res {
                                     Ok(resp) => {
+                                        level_may_reset |= spec.family == "fx";
                                         if let Some(opts) = resp.get("configOptions") {
                                             let mut s =
                                                 st_model.lock().unwrap_or_else(|p| p.into_inner());
@@ -3503,6 +3755,47 @@ pub fn run(args: &[String]) -> i32 {
                                     .lock()
                                     .unwrap_or_else(|p| p.into_inner())
                                     .current_effort = Some(effort);
+                            }
+                        }
+                        if let Some(agent) = kiro_agent.as_deref() {
+                            let write = {
+                                let s = st_model.lock().unwrap_or_else(|p| p.into_inner());
+                                super::family_options::kiro_agent_write(&s.config_options, agent)
+                            };
+                            if let Some((cfg_id, value)) = write {
+                                match t_model.call(
+                                    "session/set_config_option",
+                                    json!({ "sessionId": sid, "configId": cfg_id, "value": value }),
+                                    ACP_RPC_TIMEOUT,
+                                ) {
+                                    Ok(resp) => {
+                                        level_may_reset = true;
+                                        if let Some(opts) = resp.get("configOptions") {
+                                            let mut s =
+                                                st_model.lock().unwrap_or_else(|p| p.into_inner());
+                                            apply_config_options(&mut s, opts, false);
+                                        }
+                                    }
+                                    Err(err) => {
+                                        ep_model.ack(&cmd_id, false, Value::Null, Some(&err));
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                        if level_may_reset {
+                            let level = st_model
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .approval_level;
+                            if let Err(err) = apply_approval_level_and_sync_native_mode(
+                                &t_model,
+                                &st_model,
+                                &mode_lock_model,
+                                level,
+                            ) {
+                                ep_model.ack(&cmd_id, false, Value::Null, Some(&err));
+                                return;
                             }
                         }
                         let snap = st_model
@@ -3721,6 +4014,9 @@ pub fn run(args: &[String]) -> i32 {
                             continue;
                         }
                     };
+                    if let Some(m) = mirror.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+                        m.user_prompt(&text, images.len());
+                    }
                     if is_mid_turn {
                         println!("\r\n[Native] Delivered mid-turn message...");
                     } else {
@@ -3745,6 +4041,7 @@ pub fn run(args: &[String]) -> i32 {
                     let turn_family = spec.family;
                     let turn_sid = sid.clone();
                     let turn_prompt_text = text.clone();
+                    let mirror_turn = mirror.clone();
                     thread::spawn(move || {
                         let res = t_turn.finish_call(
                             rpc_id,
@@ -3796,6 +4093,15 @@ pub fn run(args: &[String]) -> i32 {
                             let cancel_body = entry.cancel_response();
                             let _ = t_turn.respond_to_agent(entry.perm.rpc_id, cancel_body);
                         }
+                        if is_current_turn {
+                            if let Some(m) = mirror_turn
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .as_mut()
+                            {
+                                m.end_turn(was_cancelled, res.as_ref().err().map(String::as_str));
+                            }
+                        }
                         if is_current_turn
                             && !was_cancelled
                             && turn_prompt_text.trim_start().starts_with('/')
@@ -3825,6 +4131,14 @@ pub fn run(args: &[String]) -> i32 {
                             act_turn.sync();
                         }
                     });
+                }
+                "switch_to_cli" if !supports_terminal_switch => {
+                    ep.ack(
+                        id,
+                        false,
+                        Value::Null,
+                        Some(&format!("{} runs only in Chat View.", spec.display_name)),
+                    );
                 }
                 "switch_to_cli" => {
                     let interrupt = params

@@ -47,6 +47,13 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
     if path == "/api/agentCliMaintenance" {
         return agents::rpc(params);
     }
+    // The Check button of an "Any ACP agent" form (`agents-editor-acp-checked`).
+    if path == "/api/checkAcpCommand" {
+        return Ok(json!({
+            "ok": true, "name": "my-agent", "models": 2, "modes": ["Ask", "Code"],
+            "message": "my-agent 0.0.14 works: 2 models, modes Ask, Code.",
+        }));
+    }
     remote::rpc(path, params)
 }
 

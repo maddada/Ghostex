@@ -11057,6 +11057,10 @@
           "value": "Kiro CLI"
         },
         {
+          "label": "fx",
+          "value": "fx"
+        },
+        {
           "label": "OMP",
           "value": "OMP"
         },

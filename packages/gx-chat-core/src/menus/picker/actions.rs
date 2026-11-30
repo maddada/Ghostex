@@ -23,7 +23,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::ModelMenuView => model_menu_view(state, action, context),
         ActionKind::ModelMenuFavorite => model_menu_favorite(state, action),
         ActionKind::ModelMenuPick => model_menu_pick_action(state, action, context),
-        ActionKind::ModelMenuTrait => model_menu_trait(state, action),
+        ActionKind::ModelMenuTrait => model_menu_trait(state, action, context),
         ActionKind::ModelMenuRefresh => crate::menus::picker::refresh::refresh(state, action),
         ActionKind::SelectForkBranch => vec![Effect::HostAction {
             action: "selectForkBranch".to_string(),
@@ -60,6 +60,7 @@ fn model_menu_view(
         Some(Value::Null) => {
             state.pickers.model_menu_view.tab = None;
             state.pickers.model_menu_view.legacy_open = false;
+            state.pickers.model_menu_view.side_list_open = None;
             effects.push(Effect::ReadStorage {
                 key: model_favorites_key(),
             });
@@ -76,6 +77,7 @@ fn model_menu_view(
             let tab = Some(ModelMenuTabId::from_wire(tab));
             if state.pickers.model_menu_view.tab != tab {
                 state.pickers.model_menu_view.legacy_open = false;
+                state.pickers.model_menu_view.side_list_open = None;
             }
             state.pickers.model_menu_view.tab = tab;
         }
@@ -124,6 +126,18 @@ fn model_menu_pick_action(
     let Some(key) = action.param("key").and_then(Value::as_str) else {
         return Vec::new();
     };
+    // A backend's row lists its models under it, for a client that has no side list.
+    if let Some(id) =
+        key.strip_prefix(crate::menus::picker::model_menu::MODEL_MENU_SIDE_LIST_PREFIX)
+    {
+        let view = &mut state.pickers.model_menu_view;
+        view.side_list_open = if view.side_list_open.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_string())
+        };
+        return Vec::new();
+    }
     // A new chat's "Start with <agent>" row (CDXC:Drafts 2026-11-30 in `picker::agent_tabs`).
     if let Some(agent_id) = key.strip_prefix(crate::menus::picker::agent_tabs::START_ROW_KEY_PREFIX)
     {
@@ -251,7 +265,7 @@ fn model_menu_pick_action(
 
 /// Switches a new chat to `agent_id`, started on `model`.
 ///
-/// CDXC:Drafts 2026-11-30 WHY: The model rides the switch itself for every agent whose launch takes one (gxserver's `launch_plan.rs` `apply_requested_agent_model`), so it reaches the new agent only and stays this chat's choice. Sending it once the chat read the session as the new agent raced the old agent's Native host, which stays connected about 0.3 s after the switch answers: a Cursor model reached Claude and was saved as Cursor's default. Only OpenCode (gxserver refuses its launch model outside a coordinator) and dsh (no launch model) still wait for the new agent to run (`settle::deliver_draft_handoff_model`).
+/// CDXC:Drafts 2026-11-30 WHY: The model rides the switch itself for every agent whose launch takes one (gxserver's `launch_plan.rs` `apply_requested_agent_model`), so it reaches the new agent only and stays this chat's choice. Sending it once the chat read the session as the new agent raced the old agent's Native host, which stays connected about 0.3 s after the switch answers: a Cursor model reached Claude and was saved as Cursor's default. Only OpenCode (gxserver refuses its launch model outside a coordinator), and dsh, Kiro and fx (their launches take no model, so gxserver refuses one) still wait for the new agent to run (`settle::deliver_draft_handoff_model`).
 fn switch_draft_to(
     state: &mut ChatState,
     context: &ChatContext,
@@ -264,7 +278,10 @@ fn switch_draft_to(
     state.pickers.model_menu_view = Default::default();
     let launch_model = !matches!(
         provider,
-        ModelPickerProvider::OpenCode | ModelPickerProvider::Dsh
+        ModelPickerProvider::OpenCode
+            | ModelPickerProvider::Dsh
+            | ModelPickerProvider::Kiro
+            | ModelPickerProvider::Fx
     );
     // Cursor keeps the effort inside its model ids and refuses a launch effort.
     let launch_effort = launch_model && provider != ModelPickerProvider::Cursor;
@@ -286,9 +303,68 @@ fn switch_draft_to(
     effects
 }
 
+/// A model clicked in a backend's side list (the desktop's, sent as a `modelMenuTrait`) is a model
+/// pick: it is found among the backend's rows and picked like one (`model_menu_pick_action`), so
+/// on another agent's tab it starts or hands over to that agent instead of changing the model of
+/// the agent the chat runs.
+fn side_list_pick(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+    side_list: &str,
+) -> Vec<Effect> {
+    let Some(menu) = state.pickers.model_menu_context.clone() else {
+        return Vec::new();
+    };
+    let Some(value) = action.param("value").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let open = std::mem::replace(
+        &mut state.pickers.model_menu_view.side_list_open,
+        Some(side_list.to_string()),
+    );
+    let key = state
+        .pickers
+        .model_menu_rows(&menu)
+        .into_iter()
+        .find(|row| {
+            row.side_list.is_none()
+                && row.entry.value == value
+                && row
+                    .entry
+                    .side_list
+                    .as_ref()
+                    .is_some_and(|list| list.id == side_list)
+        })
+        .map(|row| row.key);
+    let Some(key) = key else {
+        state.pickers.model_menu_view.side_list_open = open;
+        return Vec::new();
+    };
+    let mut pick = UserAction::new(ActionKind::ModelMenuPick);
+    pick.params.insert("key".into(), json!(key));
+    for name in ["effort", "secondary"] {
+        if let Some(param) = action.param(name) {
+            pick.params.insert(name.into(), param.clone());
+        }
+    }
+    // The pick looks its row up among the open backend's rows; the view goes back afterwards
+    // unless the pick reset it.
+    let effects = model_menu_pick_action(state, &pick, context);
+    let view = &mut state.pickers.model_menu_view;
+    if view.side_list_open.as_deref() == Some(side_list) {
+        view.side_list_open = open;
+    }
+    effects
+}
+
 /// `modelMenuTrait`: a footer button becomes a `selectOption` on the descriptor it names, except
 /// the context window, which picks a model variant.
-fn model_menu_trait(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
+fn model_menu_trait(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+) -> Vec<Effect> {
     let Some(menu) = state.pickers.model_menu_context.as_ref() else {
         return Vec::new();
     };
@@ -296,6 +372,11 @@ fn model_menu_trait(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         .param("id")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if let Some(side_list) =
+        id.strip_prefix(crate::menus::picker::model_menu::MODEL_MENU_SIDE_LIST_PREFIX)
+    {
+        return side_list_pick(state, action, context, side_list);
+    }
     let descriptor_id = if id == "context" {
         json!(menu.model_id)
     } else {

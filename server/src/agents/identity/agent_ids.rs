@@ -20,6 +20,7 @@ pub(crate) fn normalize_agent_id(value: Option<&str>) -> Option<String> {
         "droid" | "factory" | "factory droid" => "droid",
         "grok" | "grok build" => "grok",
         "kiro" | "kiro cli" | "kiro-cli" => "kiro",
+        "fx" => "fx",
         "hermes" | "hermes agent" | "hermes-agent" => "hermes-agent",
         "codebuddy" | "code buddy" => "codebuddy",
         "qoder" | "qodercli" => "qoder",
@@ -138,11 +139,22 @@ pub(crate) fn launch_agent_mismatch(session: &Value, incoming_agent_id: Option<&
 }
 
 pub(crate) fn session_launch_agent_provider_id(session: &Value) -> Option<String> {
-    normalize_agent_id(
+    let icon = normalize_agent_id(
         object_field(session, "launchSettings")
             .get("icon")
             .and_then(Value::as_str),
-    )
+    );
+    // A Settings "Any ACP agent" (icon `acp`) runs as its own local family (`acp-<id>`), which is
+    // the agent its Native host reports.
+    if icon.as_deref() == Some("acp") {
+        if let Some(family) = locked_session_agent_id(session)
+            .as_deref()
+            .and_then(crate::acp::local_command::family_for_custom_agent)
+        {
+            return Some(family);
+        }
+    }
+    icon
 }
 
 pub(crate) fn align_observed_identity_with_launch_profile(

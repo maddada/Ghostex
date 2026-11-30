@@ -12,7 +12,7 @@ use crate::menus::option_catalog::{session_option_catalog, SessionOptionCatalog}
 use crate::menus::picker::agent_tabs::{self, ModelMenuAgentTab, OpenTab};
 use crate::menus::picker::model_menu::{
     model_menu_empty_text, model_menu_entries, model_menu_legacy_count, model_menu_pick_value,
-    model_menu_rows, model_menu_search_enabled, ModelMenuCatalogs, ModelMenuCurrent,
+    model_menu_rows_with_side_list, model_menu_search_enabled, ModelMenuCatalogs, ModelMenuCurrent,
     ModelMenuEffort, ModelMenuEntries, ModelMenuRow, ModelMenuTabId, ModelMenuView,
     MODEL_MENU_FAVORITES_TAB, MODEL_MENU_SEARCH_PLACEHOLDER,
 };
@@ -368,13 +368,14 @@ pub fn model_menu_projection(
             let other_agent = agent.is_some_and(|agent| {
                 Some(agent.agent_id.as_str()) != context.draft_agent_id.as_deref()
             });
-            model_menu_rows(
+            model_menu_rows_with_side_list(
                 &entries,
                 tab.clone(),
                 query,
                 favorites,
                 &current,
                 view.legacy_open,
+                view.side_list_open.as_deref(),
             )
             .into_iter()
             .map(|mut row| {
@@ -540,7 +541,7 @@ pub fn model_menu_visible_rows(
     let Some(tab) = context.open_tab(view, &entries).models_tab() else {
         return Vec::new();
     };
-    model_menu_rows(
+    model_menu_rows_with_side_list(
         &entries,
         tab.clone(),
         search_query(&entries, tab, view, favorites),
@@ -552,5 +553,6 @@ pub fn model_menu_visible_rows(
             model: context.model_value.clone(),
         },
         view.legacy_open,
+        view.side_list_open.as_deref(),
     )
 }

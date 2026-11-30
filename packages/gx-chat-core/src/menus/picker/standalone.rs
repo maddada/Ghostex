@@ -38,6 +38,7 @@ pub fn standalone_view(tab: Option<&str>, query: &str, legacy_open: bool) -> Mod
         query: query.to_string(),
         legacy_open,
         refreshing: None,
+        side_list_open: None,
     }
 }
 
@@ -51,6 +52,7 @@ fn catalogs(catalog: &AgentModelCatalog, providers: &[ModelPickerProvider]) -> M
         let Some(lineup) = session_option_catalog(catalog, Some(provider.as_str())) else {
             continue;
         };
+        let catalog_groups = lineup.model.choice_groups.as_deref();
         catalogs.insert(
             provider.as_str().to_string(),
             ModelMenuCatalog {
@@ -65,6 +67,11 @@ fn catalogs(catalog: &AgentModelCatalog, providers: &[ModelPickerProvider]) -> M
                         description: choice.description.clone(),
                         legacy: choice.group.as_deref()
                             == Some(crate::menus::catalog::LEGACY_GROUP_ID),
+                        side_list: crate::menus::picker::model_menu::side_list_of(
+                            provider,
+                            choice,
+                            catalog_groups,
+                        ),
                     })
                     .collect(),
                 agent_name: None,
