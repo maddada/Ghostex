@@ -527,6 +527,11 @@ async fn decide(
     let reload = params.get("reload").and_then(Value::as_bool) == Some(true);
     let approve = params.get("approve").and_then(Value::as_bool) == Some(true);
     let decline = text(params, "decline");
+    if approve && decline.is_some() {
+        return Err(DomainStateError::bad_request(
+            "Give one answer: --approve or --decline, not both.",
+        ));
+    }
     if approve || decline.is_some() {
         return decide_flagged(state, caller, &key, text(params, "check"), approve, decline).await;
     }

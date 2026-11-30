@@ -986,6 +986,22 @@ async fn answer_session_chat_prompt(
                     return domain_error_response(endpoint_path, request_id, error);
                 }
                 let tool_use_id = params.get("toolUseId").and_then(Value::as_str);
+                // CDXC:Autopilot 2026-11-30 WHY: the host answers whichever open request the id names, but the card every check reads (the flagged-removal gate, Autopilot's rules, the supervisor's check) is the one showing. So an answer that names a request is taken only for the request whose card is showing, from every caller; one for a request behind it waits until its own card shows.
+                if let Some(named) = tool_use_id.map(str::trim).filter(|id| !id.is_empty()) {
+                    let showing = crate::agents::session_chat_prompt_setting(&target.session)
+                        .as_deref()
+                        .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+                        .and_then(|prompt| match prompt {
+                            crate::session_chat::SessionChatInteractivePrompt::Approval {
+                                tool_use_id,
+                                ..
+                            } => tool_use_id,
+                            _ => None,
+                        });
+                    if showing.is_some_and(|showing| showing != named) {
+                        return domain_error_response(endpoint_path, request_id, prompt_changed());
+                    }
+                }
                 return match crate::acp::channel::answer_permission(
                     &target.project_id,
                     &target.session_id,

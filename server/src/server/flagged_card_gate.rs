@@ -120,3 +120,76 @@ fn flagged_card_open(state: &AppState, project_id: &str, session_id: &str) -> bo
             })
     })
 }
+
+/// CDXC:Autopilot 2026-11-30 WHY: Autopilot's supervisor is the one session whose word approves a flagged removal, so what reaches it is only gxserver's own wakes (they go as the owner, `autopilot_judge::internal_rpc`) and the user's own devices, the way a GBot API chat is closed (`api_chat_refused` in security_gates.rs). Any other caller (another agent's session token, the token file sent from inside a session, another computer, an extension, a Collab guest) may read it but not message it, queue for it, type into it, rename or change it. The supervisor's own calls about itself still go through.
+const SUPERVISOR_ONLY_YOU: &str = "Autopilot's supervisor takes messages only from Ghostex and the user. Don't send it anything, change it or rename it; tell the user instead.";
+
+/// Why this caller may not send this request to Autopilot's supervisor's session, or `None`.
+pub(super) fn supervisor_refusal(
+    state: &AppState,
+    caller: &Principal,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+) -> Option<&'static str> {
+    // Reading it is open, as for every session.
+    if [
+        "/api/read",
+        "/api/list",
+        "/api/find",
+        "/api/count",
+        "/api/export",
+    ]
+    .iter()
+    .any(|prefix| endpoint_path.starts_with(prefix))
+    {
+        return None;
+    }
+    let names = |value: Option<&Value>, session_id: &str| match value {
+        Some(Value::String(named)) => named.trim() == session_id,
+        Some(Value::Array(list)) => list.iter().any(|item| {
+            item.as_str()
+                .is_some_and(|named| named.trim() == session_id)
+        }),
+        _ => false,
+    };
+    let fields = [
+        "sessionId",
+        "sessionIds",
+        "threadSessionId",
+        "targetSessionId",
+    ];
+    if !fields.iter().any(|field| params.contains_key(*field)) {
+        return None;
+    }
+    let (supervisor_project, supervisor_session) =
+        super::autopilot_judge::supervisor_key(&state.paths)?;
+    let project = params
+        .get("projectId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let named = (project.is_empty() || project == supervisor_project)
+        && fields
+            .iter()
+            .any(|field| names(params.get(*field), &supervisor_session));
+    if !named || super::autopilot_http::is_user(caller, crate::audit::token_file_names_session()) {
+        return None;
+    }
+    if matches!(
+        caller,
+        Principal::Session { project_id, session_id, .. }
+            if *project_id == supervisor_project && *session_id == supervisor_session
+    ) {
+        return None;
+    }
+    crate::audit::record(
+        crate::audit::Action::new(
+            "autopilot.supervisorInput",
+            "Send to or change Autopilot's supervisor",
+        )
+        .target(format!("{supervisor_project}:{supervisor_session}")),
+        crate::audit::Actor::from(caller),
+        crate::audit::Outcome::Refused(SUPERVISOR_ONLY_YOU.to_string()),
+        None,
+    );
+    Some(SUPERVISOR_ONLY_YOU)
+}

@@ -590,13 +590,58 @@ fn short(text: &str, max: usize) -> String {
     }
 }
 
-/// The home folder or the top of the disk: a flagged removal run there is never handed over.
-fn is_home_or_root(folder: &str) -> bool {
-    let trimmed = |path: &str| path.trim().trim_end_matches(['/', '\\']).to_string();
-    let folder = trimmed(folder);
-    folder.is_empty()
-        || folder == "~"
-        || folder == trimmed(&crate::resume_lookup::home_dir().to_string_lossy())
+/// A path as the computer sees it: `~` expanded, links followed when it exists, else `.`, `..`
+/// and doubled slashes folded by hand.
+fn resolved_path(path: &str) -> std::path::PathBuf {
+    let home = crate::resume_lookup::home_dir();
+    let path = path.trim();
+    let expanded = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            home.join(rest.trim_start_matches('/'))
+        }
+        _ => std::path::PathBuf::from(path),
+    };
+    if let Ok(real) = std::fs::canonicalize(&expanded) {
+        return real;
+    }
+    let mut folded = std::path::PathBuf::new();
+    for part in expanded.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                folded.pop();
+            }
+            other => folded.push(other.as_os_str()),
+        }
+    }
+    folded
+}
+
+/// The home folder, or a folder above it (the top of the disk included).
+fn is_home_or_above(path: &std::path::Path) -> bool {
+    let home = resolved_path(&crate::resume_lookup::home_dir().to_string_lossy());
+    path.as_os_str().is_empty() || home.starts_with(path)
+}
+
+/// Whether a removal Claude flagged must wait for the user instead of going to the supervisor:
+/// the chat runs in the home folder or above it, or the path Claude's warning names (at its end,
+/// "…critical path: X", "…working directory or its ancestor: X") is the home folder, above it, or
+/// outside the project.
+fn flagged_stays_with_user(folder: &str, project_path: Option<&str>, warning: &str) -> bool {
+    if folder.trim().is_empty() || is_home_or_above(&resolved_path(folder)) {
+        return true;
+    }
+    let named = warning
+        .rsplit_once(": ")
+        .map(|(_, path)| path.trim())
+        .filter(|path| path.starts_with('/') || path.starts_with('~'));
+    named.is_some_and(|named| {
+        let named = resolved_path(named);
+        is_home_or_above(&named)
+            || project_path
+                .filter(|project| !project.trim().is_empty())
+                .is_some_and(|project| !named.starts_with(resolved_path(project)))
+    })
 }
 
 /// The card's id when the session's waiting card is a removal Claude flagged as dangerous that
@@ -949,9 +994,12 @@ pub(super) fn decide_prompt(
                     // approve waits for the user, or for the supervisor's check below
                     // (autopilot/config.rs `flagged_removals`); one it declines anyway stays
                     // declined.
+                    // Only "All but limits" hands one to the supervisor: a removal Claude's own
+                    // check calls dangerous is no safe step.
                     Verdict::Approve
                         if flagged
-                            && config.flagged_removals() == FlaggedRemovals::LeaveForMe =>
+                            && (config.flagged_removals() == FlaggedRemovals::LeaveForMe
+                                || config.tier != Tier::Everything) =>
                     {
                         Verdict::Leave(
                             "Claude's safety check called this removal dangerous, so it waits for you."
@@ -989,16 +1037,16 @@ pub(super) fn decide_prompt(
                             .or(project_path)
                             .unwrap_or("(unknown)")
                             .to_string();
-                        if is_home_or_root(&folder) {
+                        let warning = reason.clone().unwrap_or_default();
+                        if flagged_stays_with_user(&folder, project_path, &warning) {
                             return decision(
                                 "flagged-removal",
                                 saw,
                                 PromptAct::Leave {
-                                    note: "Claude's safety check called this removal dangerous, and it runs in your home folder, so it waits for you.".to_string(),
+                                    note: "Claude's safety check called this removal dangerous, and it reaches your home folder or outside the project, so it waits for you.".to_string(),
                                 },
                             );
                         }
-                        let warning = reason.clone().unwrap_or_default();
                         let approve = json!({
                             "kind": "approval",
                             "approvalSend": "1",

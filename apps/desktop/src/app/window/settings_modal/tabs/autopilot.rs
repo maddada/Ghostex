@@ -421,8 +421,9 @@ impl AutopilotTab {
             ));
         }
         // CDXC:Autopilot 2026-11-30 in server/src/autopilot/config.rs (`flagged_removals`, Q248).
-        // An older gxserver sends no `flaggedRemovals`, so the row stays hidden there.
-        if permission != "wait" {
+        // Only All but limits hands these to the supervisor, so the row shows only there. An older
+        // gxserver sends no `flaggedRemovals`, so the row stays hidden there.
+        if permission == "all" {
             if let Some(flagged) = config["flaggedRemovals"].as_str() {
                 let flagged = flagged.to_string();
                 rows.push(select_field(

@@ -53,6 +53,13 @@ pub(crate) fn gate(
             }
         }
     }
+    if let Ok(params) = read_domain_rpc_params(body) {
+        if let Some(message) =
+            super::flagged_card_gate::supervisor_refusal(state, caller, endpoint_path, &params)
+        {
+            return Some(forbidden(endpoint_path, request_id, message));
+        }
+    }
     // Defense-in-depth: enforce accept-all default gating before the early return for
     // Guest/Extension/Anonymous so future allow-list changes cannot accidentally bypass it.
     if let Ok(params) = read_domain_rpc_params(body) {

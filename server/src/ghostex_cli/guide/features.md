@@ -5601,8 +5601,8 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   the plan with **Yes, manually approve edits** (or auto-accept edits on **All
   but limits** when Claude offers it, never auto mode) and judges the thread's
   edits and commands like any other session's.
-- **Removals Claude flags as dangerous** (shown while Autopilot answers
-  permission prompts): a command like `rm -rf .` that Claude's own safety check
+- **Removals Claude flags as dangerous** (shown on All but limits; on Safe
+  steps these always wait for you): a command like `rm -rf .` that Claude's own safety check
   stops is never approved by Autopilot's rules. **Leave for me** (the default)
   leaves the card for you. **Approve dangerous commands after checking with
   supervisor model** hands it, after the card's minute, to the supervisor with
@@ -5612,7 +5612,8 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   named files, not a wildcard or the whole folder). If the supervisor can't
   answer within 10 minutes (at its limit, failing, or Autopilot turned off), the
   card waits for you. Hard limits and commands too long to read whole are still
-  settled first, as above. Only you (from your computer or phone) or the
+  settled first, as above, and one that reaches your home folder or outside
+  the project waits for you. Only you (from your computer or phone) or the
   supervisor can approve one of these cards; other agents can decline it but
   not approve it. Only you can turn the supervisor option on; anyone can turn
   it off. Also `ghostex autopilot flagged-removals leave|supervisor`.
