@@ -266,6 +266,7 @@ pub(super) fn emit_state_frame(
                 &mut frame,
                 &config.project_id,
                 &config.session_id,
+                true,
             );
             crate::session_needs_you::insert_needs_you(
                 &mut frame,
@@ -397,6 +398,7 @@ pub(super) fn emit_snapshot_frame(
                 &mut frame,
                 &config.project_id,
                 &config.session_id,
+                true,
             );
             crate::session_needs_you::insert_needs_you(
                 &mut frame,

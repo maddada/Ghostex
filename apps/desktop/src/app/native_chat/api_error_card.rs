@@ -84,6 +84,7 @@ impl NativeChatView {
         let look = ToneLook {
             hue: base.hue,
             icon: format!("titlebar/{}.svg", text(card, "icon")),
+            icon_on_title: false,
         };
         let status = &card["status"];
         let mut label = text(status, "label");

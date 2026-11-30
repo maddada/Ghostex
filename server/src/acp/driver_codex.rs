@@ -121,6 +121,22 @@ impl CodexTransport {
     }
 
     fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        self.call_with_code(method, params, timeout)
+            .map_err(|err| err.message)
+    }
+
+    /// `call`, keeping the JSON-RPC error code Codex answered with (`None` when the request got
+    /// no answer at all).
+    fn call_with_code(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, CodexRpcError> {
+        let no_answer = |message: String| CodexRpcError {
+            code: None,
+            message,
+        };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.pending
@@ -144,7 +160,7 @@ impl CodexTransport {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .remove(&id);
-            return Err(err);
+            return Err(no_answer(err));
         }
         match rx.recv_timeout(timeout) {
             Ok(resp) => {
@@ -153,20 +169,23 @@ impl CodexTransport {
                         .get("message")
                         .and_then(Value::as_str)
                         .unwrap_or("Codex RPC failed");
-                    Err(message.to_string())
+                    Err(CodexRpcError {
+                        code: error.get("code").and_then(Value::as_i64),
+                        message: message.to_string(),
+                    })
                 } else {
                     Ok(resp.get("result").cloned().unwrap_or(Value::Null))
                 }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(format!(
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(no_answer(format!(
                 "Codex app-server exited before answering `{method}`."
-            )),
+            ))),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.pending
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .remove(&id);
-                Err(format!("Codex RPC `{method}` timed out."))
+                Err(no_answer(format!("Codex RPC `{method}` timed out.")))
             }
         }
     }
@@ -385,17 +404,45 @@ fn codex_error_text(err: &Value) -> Option<String> {
     }
 }
 
-/// Whether `err` is Codex's answer to a request it does not know: its own "Invalid request:
-/// unknown variant `<method>`" at the start of the message (codex-cli 0.172.0 answers that for
-/// any method it has not got), or the standard "Method not found" as the whole message. Not a
-/// match anywhere in the text: Codex's config errors quote the file, and a line of it holding
-/// either text is not an old Codex.
-fn codex_lacks_method(err: &str, method: &str) -> bool {
-    let err = err.trim();
-    err.starts_with(&format!("Invalid request: unknown variant `{method}`"))
-        || err
-            .trim_end_matches('.')
-            .eq_ignore_ascii_case("method not found")
+/// A JSON-RPC error answer from Codex.
+struct CodexRpcError {
+    /// The error's `code`; `None` when Codex did not answer (it exited, or the request timed out).
+    code: Option<i64>,
+    message: String,
+}
+
+/// Whether `err` is Codex's answer to a request it does not know: code -32600 (invalid request)
+/// or -32601 (method not found), with its own "Invalid request: unknown variant `<method>`" at
+/// the start of the message (codex-cli 0.172.0 answers that for any method it has not got), or
+/// the standard "Method not found" as the whole message. Codex's config errors carry -32603 and
+/// quote the file, so neither the code nor a line of the file holding either text is taken for
+/// an old Codex.
+fn codex_lacks_method(err: &CodexRpcError, method: &str) -> bool {
+    let text = err.message.trim();
+    matches!(err.code, Some(-32600 | -32601))
+        && (text.starts_with(&format!("Invalid request: unknown variant `{method}`"))
+            || text
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case("method not found"))
+}
+
+/// Whether what Codex printed before it exited is its refusal of `--stdio`, the argument every
+/// release before 0.136.0 lacks: a line that starts with the argument parser's own
+/// "error: unexpected argument '--stdio'". Codex quotes config lines on stderr after a timestamp
+/// or a `1 | ` margin, so a config file holding the text does not match.
+fn codex_refused_stdio(stderr_head: &str) -> bool {
+    stderr_head
+        .lines()
+        .any(|line| line.starts_with("error: unexpected argument '--stdio'"))
+}
+
+/// The failed-start message of a Codex too old for this chat; the card for it offers Update Codex
+/// (`startup_error::CODEX_TOO_OLD_TAIL`).
+fn codex_too_old_message(why: &str) -> String {
+    format!(
+        "The Codex installed here is too old {why}, so the chat was not started. {}",
+        super::startup_error::CODEX_TOO_OLD_TAIL
+    )
 }
 
 /// Codex's refusal to resume or fork an archived thread ("session <id> is archived", or its
@@ -1305,10 +1352,13 @@ fn spawn_and_init_codex(
 
     // The first lines Codex prints on stderr, kept for a start that fails before `initialize`.
     let stderr_head: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    // Closed when Codex's stderr ends, so a start that fails can wait for the last lines.
+    let (stderr_done_tx, stderr_done) = mpsc::channel::<()>();
     if let Some(stderr) = stderr {
         let t_err = transport.clone();
         let head = stderr_head.clone();
         thread::spawn(move || {
+            let _done = stderr_done_tx;
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {
                 let trimmed = line.trim();
@@ -1318,6 +1368,8 @@ fn spawn_and_init_codex(
                 }
             }
         });
+    } else {
+        drop(stderr_done_tx);
     }
 
     spawn_codex_stdout_reader(
@@ -1351,7 +1403,15 @@ fn spawn_and_init_codex(
         state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
         let exited = child.try_wait().ok().flatten();
         stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+        // Codex has stopped; its last stderr lines may still be on their way.
+        let _ = stderr_done.recv_timeout(Duration::from_secs(2));
         let said = super::startup_error::stderr_head_text(&stderr_head);
+        // CDXC:AgentProviders 2026-11-30 WHY:
+        // Review of PR #904: every Codex release before 0.136.0 refuses `--stdio` and exits before `initialize`, so the "Codex needs an update" card (keyed on `CODEX_TOO_OLD_TAIL`) was never reached on a real old Codex; those chats showed "Codex couldn't start". Such a start now ends with the too-old message, which only picks the card: the start has already failed. `--stdio` stays on the command line: the host only runs a Codex that takes it (0.136.0 and newer), and the profile check after the thread opens relies on what those releases report.
+        if codex_refused_stdio(&said) {
+            eprintln!("[Codex Native] This Codex is too old for the chat: {said}");
+            return Err(codex_too_old_message("for this chat"));
+        }
         return Err(startup_failure_message(&err, exited, &said));
     }
     let _ = transport.notify("initialized", json!({}));
@@ -1711,6 +1771,50 @@ fn spawn_and_init_codex(
         }
     };
 
+    let live_profile_name = sent_profile_name.into_inner();
+    // CDXC:AgentSandbox 2026-11-30 WHY:
+    // Review of PR #904: the reply's sandbox shape alone does not say which profile the thread runs on (a `readOnly` reply fits every profile, and the denied folders are not in it). So the reply's `activePermissionProfile.id` must be the name of the answered request, the profile the request defined. Every release from 0.136.0 reports it on `thread/start`, `thread/resume` and `thread/fork` (measured on 0.136.0 to 0.172.0; a resume in a fresh app-server reports the new request's name), and only those take `--stdio`, so a reply without it is not an old Codex: it is a Codex that opened the thread on its own sandbox instead, which an administrator's limit does (`allowed_sandbox_modes = ["read-only"]` makes 0.140.0 to 0.172.0 open a writable profile's thread plain read-only and name no profile). Both a missing and a different name are refused; a missing one says the computer's Codex settings do not allow the level, without Update Codex, which cannot help.
+    if let Some(name) = live_profile_name.as_deref() {
+        let refusal = match thread_res
+            .pointer("/activePermissionProfile/id")
+            .and_then(Value::as_str)
+        {
+            Some(reported) if reported == name => None,
+            Some(reported) => {
+                eprintln!(
+                    "[Codex Native] The thread was refused: it runs on the profile {reported}, not on {name}, the one its request defined."
+                );
+                Some(
+                    "Codex opened this chat on a different sandbox profile than the one Ghostex asked for, so it was not started. A config file may be choosing the profile: check the .codex/config.toml files in this folder, then try again.".to_string(),
+                )
+            }
+            None => {
+                eprintln!(
+                    "[Codex Native] The thread was refused: Codex did not open it on the profile {name}; it named no profile (a managed limit such as allowed_sandbox_modes does this). Codex reported: {}",
+                    thread_res
+                        .get("sandbox")
+                        .map(Value::to_string)
+                        .unwrap_or_else(|| "no sandbox".to_string())
+                );
+                // Every level a Native chat can pick is writable, so the way that works is a chat
+                // on Keep default, which follows Codex's own settings (measured under
+                // `allowed_sandbox_modes = ["read-only"]`: it starts read-only).
+                Some(if keep_sandbox.is_some() {
+                    "Codex's settings on this computer don't allow the access this folder's Codex config asks for, so the chat was not started. Ask whoever manages Codex here, then try again.".to_string()
+                } else {
+                    "Codex's settings on this computer don't allow this level, so the chat was not started. Start a new chat on Keep default instead.".to_string()
+                })
+            }
+        };
+        if let Some(refusal) = refusal {
+            process_gen.fetch_add(1, Ordering::AcqRel);
+            *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+            stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+            return Err(refusal);
+        }
+    }
+
     // A thread on `ghostex-keep`: the folders it was asked to hold must be in force, and its other
     // writable folders must be ones that stay where they are (`keep_default::keep_reply_roots`).
     let mut keep_block_now: Option<(String, String)> = None;
@@ -1811,9 +1915,8 @@ fn spawn_and_init_codex(
     }
     // The second look: no config file may hold a table under the name the thread was opened on
     // (`keep_default::profile_named_in_files`).
-    let live_profile_name = sent_profile_name.into_inner();
     if let Some(name) = live_profile_name.as_deref() {
-        match transport.call(
+        match transport.call_with_code(
             "config/read",
             json!({ "cwd": cfg.cwd, "includeLayers": false }),
             CODEX_RPC_TIMEOUT,
@@ -1843,15 +1946,14 @@ fn spawn_and_init_codex(
                 *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
                 stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
-                return Err(format!(
-                    "The Codex installed here is too old for Ghostex to check this chat's sandbox settings, so the chat was not started. {}",
-                    super::startup_error::CODEX_TOO_OLD_TAIL
+                return Err(codex_too_old_message(
+                    "for Ghostex to check this chat's sandbox settings",
                 ));
             }
             // With the default Codex was started on, the config that just opened a thread reads
             // again, so any other failure is not an ordinary one.
             Err(err) => {
-                let err = shown_codex_error(&err);
+                let err = shown_codex_error(&err.message);
                 eprintln!(
                     "[Codex Native] The thread was refused: Codex's config files could not be compared with its sandbox profile ({err})."
                 );
