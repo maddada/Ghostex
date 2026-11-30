@@ -70,10 +70,7 @@ fn configured_agent_family_id(configured: &Map<String, Value>) -> Option<String>
         return Some(normalized);
     }
     let icon = read_text_from_map(configured, "icon")?;
-    default_agent_icon_to_id(&icon)
-        .map(str::to_string)
-        .or_else(|| normalize_agent_id(Some(&icon)))
-        .map(|family| family.trim().to_ascii_lowercase())
+    agent_icon_family(&icon).map(|family| family.trim().to_ascii_lowercase())
 }
 
 fn configured_is_hidden(configured: &Map<String, Value>) -> bool {

@@ -291,24 +291,30 @@ pub fn command_widens_agent_reach(cmd: &str) -> bool {
 
 /// True when a save by a caller other than the user's own devices would change a row's icon to
 /// or from Claude, Codex, Kiro or OpenClaude. `current` is the row's icon before the save and
-/// `next` the one it would have after it.
+/// `next` the one it would have after it. Which CLI an icon means is read as a start reads it
+/// (`agents::agent_icon_family`), so `kiro-cli` and `claude code` are Kiro's and Claude's; and
+/// such an icon is kept as it is written, because other parts of Ghostex know only the plain
+/// name: `claude` saved as `claude code` is a change.
 ///
 /// CDXC:Security 2026-11-30 WHY:
 /// A row's icon is how Ghostex reads which CLI a custom row is, and one of the things that say which list its command is held to (`agent_command_widens_reach`). So the icon of a row of one of the four CLIs is the user's to change: with a new icon in the same request, a command of the icon's CLI would be judged as that CLI's row, and with a new icon alone Ghostex would stop adding the CLI's own words to a command that still runs it, or start adding them to another program. Both save gates ask this whether or not the command changes. A row that does not exist yet has no icon to change.
 /// SEE-ALSO: server/src/sidebar_hud/mutations.rs (the sidebar save), server/src/server/security_gates.rs (a project's agent list).
 pub fn agent_row_icon_change_refused(current: Option<&str>, next: Option<&str>) -> bool {
-    let icon = |icon: Option<&str>| {
-        icon.map(|icon| icon.trim().to_ascii_lowercase())
-            .filter(|icon| !icon.is_empty())
-    };
+    fn icon(icon: Option<&str>) -> Option<&str> {
+        icon.map(str::trim).filter(|icon| !icon.is_empty())
+    }
     let (current, next) = (icon(current), icon(next));
-    let names_cli = |icon: &Option<String>| {
-        matches!(
-            icon.as_deref(),
-            Some("claude" | "codex" | "kiro" | "openclaude")
-        )
-    };
-    current != next && (names_cli(&current) || names_cli(&next))
+    let names_cli = |icon: Option<&str>| icon.is_some_and(|icon| hint_names_cli(icon).is_some());
+    current != next && (names_cli(current) || names_cli(next))
+}
+
+/// Which of Claude, Codex, Kiro and OpenClaude a row's id or icon names, in any spelling a start
+/// reads as that CLI (`agents::agent_icon_family`).
+fn hint_names_cli(hint: &str) -> Option<&'static str> {
+    let family = crate::agents::agent_icon_family(hint)?;
+    ["claude", "codex", "kiro", "openclaude"]
+        .into_iter()
+        .find(|cli| *cli == family)
 }
 
 /// Where a command named by a caller other than the user's own devices is going.
@@ -378,7 +384,7 @@ pub fn agent_command_widens_reach(
         hints
             .iter()
             .flatten()
-            .any(|hint| hint.trim().eq_ignore_ascii_case(family))
+            .any(|hint| hint_names_cli(hint) == Some(family))
     };
     let named = |binaries: &[&str]| names.iter().any(|name| binaries.contains(&name.as_str()));
     let is_claude = hinted("claude") || named(&["claude"]) || program == "cswap";
