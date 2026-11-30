@@ -378,9 +378,9 @@ impl GhostexGpuiApp {
                 );
                 self.start_cef_component_install(cx);
             }
-            Err(message) => {
+            Err(problem) => {
                 self.open_cef_component_window(
-                    CefComponentWindowState::Failed(message),
+                    CefComponentWindowState::Failed(problem.detail),
                     expected_cef_component_version(),
                     cx,
                 );
@@ -597,6 +597,50 @@ impl GhostexGpuiApp {
     }
 }
 
+/// Why a runtime on disk cannot be started: what kind of problem it is (which picks the plain
+/// sentence the web views show, app/helpers/web_runtime.rs) and the exact reason, shown only
+/// behind Details.
+#[derive(Debug)]
+pub(crate) struct CefRuntimeProblem {
+    #[allow(dead_code)]
+    // read by the app's web views, not by the ghostex-gpui-cef-bootstrap binary
+    pub(crate) kind: CefRuntimeProblemKind,
+    pub(crate) detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CefRuntimeProblemKind {
+    /// A file the runtime needs is gone, or the files failed their signature check: a clean
+    /// download fixes it.
+    FilesUnusable,
+    /// Anything else.
+    Other,
+}
+
+impl CefRuntimeProblem {
+    fn files_unusable(detail: String) -> Self {
+        Self {
+            kind: CefRuntimeProblemKind::FilesUnusable,
+            detail,
+        }
+    }
+}
+
+impl From<String> for CefRuntimeProblem {
+    fn from(detail: String) -> Self {
+        Self {
+            kind: CefRuntimeProblemKind::Other,
+            detail,
+        }
+    }
+}
+
+impl From<CefRuntimeProblem> for String {
+    fn from(problem: CefRuntimeProblem) -> Self {
+        problem.detail
+    }
+}
+
 pub(crate) enum CefRuntimeReadiness {
     Ready,
     InstallRequired {
@@ -618,7 +662,7 @@ pub(crate) fn configure_cef_framework_path_for_process() -> bool {
     #[cfg(not(target_os = "linux"))]
     let runtime_dir = bundled_cef_runtime_dir()
         .or_else(|| {
-            let configured = env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from)?;
+            let configured = configured_cef_runtime_dir()?;
             verify_cef_runtime_dir(&configured).ok()?;
             Some(configured)
         })
@@ -639,6 +683,173 @@ pub(crate) fn configure_cef_framework_path_for_process() -> bool {
         }
     }
     found
+}
+
+/// The folder `GHOSTEX_CEF_DIR` names, unless it is another Ghostex version's runtime.
+///
+/// CDXC:CefRuntime 2026-11-30 WHY:
+/// GitHub #889: Ghostex writes the runtime folder it chose into `GHOSTEX_CEF_DIR` for its helper processes, and on Windows the updater it starts, and the Ghostex that updater starts, inherit it. After an update that sealed a new CEF, the new app found the previous version's folder there, loaded its libcef.dll and showed "does not support CEF <new>" on the web views; Retry and Reinstall started the same folder again, so the card came back until Ghostex was quit and opened by hand. A folder the component store installed says what it holds in its marker, so one that is not this build's CEF is skipped and reported, and the store's current version decides (which also lets the launch-time update of an older runtime run, app/cef_deferred_startup.rs). A folder without a marker (one a developer points the variable at) is used as before. SEE-ALSO: `clear_cef_runtime_folder_for_next_launch` below, which stops handing the folder on.
+#[cfg(not(target_os = "linux"))]
+fn configured_cef_runtime_dir() -> Option<PathBuf> {
+    let configured = env::var_os(CEF_RUNTIME_DIR_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)?;
+    let Some(marker) = component_store::read_install_marker(&configured) else {
+        return Some(configured);
+    };
+    let expected = expected_cef_component_version();
+    if marker.name == CEF_COMPONENT && marker.version == expected {
+        return Some(configured);
+    }
+    static REPORTED: std::sync::Once = std::sync::Once::new();
+    REPORTED.call_once(|| {
+        crate::support_logs::append_always(
+            crate::support_logs::GpuiSupportLog::HostLifecycle,
+            "gpui.cefRuntime.inheritedFolderSkipped",
+            serde_json::json!({
+                "folder": cef_runtime_folder_log_name(&configured),
+                "holds": format!("{} {}", marker.name, marker.version),
+                "needs": expected,
+            }),
+        );
+    });
+    None
+}
+
+/// Takes this version's runtime folder out of what the next Ghostex inherits: `GHOSTEX_CEF_DIR`,
+/// and the folder's entry on `PATH` (cef/windows.rs puts it there). `command` is the program that
+/// starts it; `None` changes this process's own environment, for a starter Ghostex cannot hand a
+/// command to (the Windows updater), and returns what to put back with
+/// `restore_cef_runtime_folder` when that start fails.
+///
+/// CDXC:CefRuntime 2026-11-30 WHY:
+/// GitHub #889: the Ghostex an update or Go back starts next can be a build that still trusts an inherited folder (12.6.0 and earlier), and it needs its own CEF, not this one's. The Linux relaunch already drops it (linux_updater.rs `prepare_relaunch_environment`).
+#[cfg(target_os = "windows")]
+pub(crate) fn clear_cef_runtime_folder_for_next_launch(
+    command: Option<&mut std::process::Command>,
+) -> Option<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    let runtime_dir = env::var_os(CEF_RUNTIME_DIR_ENV)?;
+    let path = env::var_os("PATH");
+    let kept_path = path.as_ref().and_then(|path| {
+        env::join_paths(env::split_paths(path).filter(|entry| entry.as_os_str() != runtime_dir))
+            .ok()
+    });
+    match command {
+        Some(command) => {
+            command.env_remove(CEF_RUNTIME_DIR_ENV);
+            if let Some(kept_path) = kept_path {
+                command.env("PATH", kept_path);
+            }
+        }
+        // SAFETY: called on the main thread right before Ghostex quits for the update; Windows
+        // serialises environment reads and writes itself.
+        None => unsafe {
+            env::remove_var(CEF_RUNTIME_DIR_ENV);
+            if let Some(kept_path) = kept_path {
+                env::set_var("PATH", kept_path);
+            }
+        },
+    }
+    Some((runtime_dir, path))
+}
+
+/// Puts back what `clear_cef_runtime_folder_for_next_launch(None)` took out, when Ghostex keeps
+/// running after all.
+#[cfg(target_os = "windows")]
+pub(crate) fn restore_cef_runtime_folder(
+    previous: Option<(std::ffi::OsString, Option<std::ffi::OsString>)>,
+) {
+    let Some((runtime_dir, path)) = previous else {
+        return;
+    };
+    // SAFETY: as in `clear_cef_runtime_folder_for_next_launch`.
+    unsafe {
+        env::set_var(CEF_RUNTIME_DIR_ENV, runtime_dir);
+        if let Some(path) = path {
+            env::set_var("PATH", path);
+        }
+    }
+}
+
+/// A runtime folder's name for the log, which drops every value that looks like a path: the
+/// version folder and platform of a component the store installed ("158.0.6-… windows-x64"),
+/// otherwise the folder's own name. Never the user's folders above it.
+#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
+pub(crate) fn cef_runtime_folder_log_name(runtime_dir: &Path) -> String {
+    let name = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    let own = name(runtime_dir).unwrap_or_else(|| "unknown".to_string());
+    match runtime_dir.parent().and_then(name) {
+        Some(version) if component_store::read_install_marker(runtime_dir).is_some() => {
+            format!("{version} {own}")
+        }
+        _ => own,
+    }
+}
+
+/// Whether `path` is inside the runtime folder this process is pointed at. The loader reports a
+/// path its own way (letter case, a `\\?\` prefix), so both are compared as the file system has
+/// them.
+#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
+pub(crate) fn path_is_in_cef_runtime_folder(path: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    env::var_os(CEF_RUNTIME_DIR_ENV)
+        .map(PathBuf::from)
+        .is_some_and(|folder| real(path).starts_with(real(&folder)))
+}
+
+/// An install or start error as the log can keep it. The log drops any text with a path in it or
+/// longer than 120 characters, which is every error that names a file: the runtime folder and the
+/// component store are cut down to their names, a download address to its file name, and a long
+/// error keeps its start and its end.
+///
+/// CDXC:CefRuntime 2026-11-30 WHY:
+/// GitHub #889: the first Windows run of the new log lines printed "[redacted]" for the error and both folders, which left nothing to diagnose from.
+#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
+pub(crate) fn cef_runtime_log_text(text: &str) -> String {
+    let mut text = text.to_string();
+    let folders = [
+        env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from),
+        component_store::component_store_root().ok(),
+    ];
+    for folder in folders.into_iter().flatten() {
+        let shown = folder.display().to_string();
+        if shown.is_empty() {
+            continue;
+        }
+        text = text
+            .replace(&format!("{shown}{}", std::path::MAIN_SEPARATOR), "")
+            .replace(&shown, &cef_runtime_folder_log_name(&folder));
+    }
+    let text = text
+        .split(' ')
+        .map(|word| match word.strip_prefix("https://") {
+            Some(address) => address.rsplit('/').next().unwrap_or(address),
+            None => word,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    // Both ends: the start says what failed, the end carries the system's error code.
+    let letters: Vec<char> = text.chars().collect();
+    if letters.len() <= 120 {
+        return text;
+    }
+    letters[..72]
+        .iter()
+        .chain(std::iter::once(&'…'))
+        .chain(&letters[letters.len() - 47..])
+        .collect()
+}
+
+/// Whether the runtime this process is pointed at is the component Ghostex downloaded, which it
+/// can download again: not one carried beside the app, and not a folder a developer named.
+#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
+pub(crate) fn cef_runtime_is_downloaded_component() -> bool {
+    env::var_os(CEF_RUNTIME_DIR_ENV)
+        .map(PathBuf::from)
+        .is_some_and(|runtime_dir| component_store::read_install_marker(&runtime_dir).is_some())
 }
 
 /// The component store's current CEF, when it is installed and is the version this build needs.
@@ -674,11 +885,19 @@ pub(crate) fn older_cef_component_installed() -> bool {
             .is_some()
 }
 
-pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, String> {
+pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, CefRuntimeProblem> {
     #[cfg(target_os = "linux")]
     {
         let (source, skipped) = linux_cef_runtime_source_for_process();
-        return linux_cef_runtime_readiness(source, &skipped, component_cef_runtime_readiness);
+        // The skipped folders are added to the reason as text; its kind is the component's.
+        let mut kind = CefRuntimeProblemKind::Other;
+        let readiness = linux_cef_runtime_readiness(source, &skipped, || {
+            component_cef_runtime_readiness().map_err(|problem| {
+                kind = problem.kind;
+                problem.detail
+            })
+        });
+        return readiness.map_err(|detail| CefRuntimeProblem { kind, detail });
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -686,7 +905,7 @@ pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, St
             verify_cef_runtime_dir(&runtime_dir)?;
             return Ok(CefRuntimeReadiness::Ready);
         }
-        if let Some(runtime_dir) = env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from) {
+        if let Some(runtime_dir) = configured_cef_runtime_dir() {
             verify_cef_runtime_dir(&runtime_dir)?;
             return Ok(CefRuntimeReadiness::Ready);
         }
@@ -695,7 +914,7 @@ pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, St
 }
 
 /// Whether the sealed CEF component is installed and verified, or still has to be downloaded.
-fn component_cef_runtime_readiness() -> Result<CefRuntimeReadiness, String> {
+fn component_cef_runtime_readiness() -> Result<CefRuntimeReadiness, CefRuntimeProblem> {
     let store = on_demand_component_store()?
         .ok_or_else(|| "The sealed CEF component manifest is unavailable.".to_string())?;
     let component = store.component(CEF_COMPONENT).ok_or_else(|| {
@@ -706,7 +925,8 @@ fn component_cef_runtime_readiness() -> Result<CefRuntimeReadiness, String> {
         return Err(format!(
             "The sealed CEF component version {} does not match this app's required version {expected_version}.",
             component.component_version
-        ));
+        )
+        .into());
     }
     let installed = store.query_current(CEF_COMPONENT)?;
     if !installed.installed {
@@ -747,7 +967,7 @@ fn install_and_verify_cef_component(
         });
     };
     let installed = store.install(CEF_COMPONENT, &mut report_progress)?;
-    verify_cef_runtime_dir(&installed.path)
+    verify_cef_runtime_dir(&installed.path).map_err(String::from)
 }
 
 /// Installs the CEF component for the app's Install / Reinstall (web views and Plugins). A plain
@@ -780,7 +1000,7 @@ pub(crate) fn install_and_verify_cef_component_phases(
         let _ = progress_tx.unbounded_send(progress.phase);
     };
     let installed = store.install(CEF_COMPONENT, &mut report_progress)?;
-    verify_cef_runtime_dir(&installed.path)
+    verify_cef_runtime_dir(&installed.path).map_err(String::from)
 }
 
 /// Removes the component store's copy of the CEF component. A runtime bundled next to the app
@@ -969,27 +1189,27 @@ fn verify_cef_runtime_files(runtime_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), String> {
+fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
     #[cfg(target_os = "linux")]
-    verify_cef_runtime_files(runtime_dir)?;
+    verify_cef_runtime_files(runtime_dir).map_err(CefRuntimeProblem::files_unusable)?;
     #[cfg(target_os = "macos")]
     let library_path = runtime_dir.join(CEF_FRAMEWORK_EXECUTABLE_RELATIVE_PATH);
     #[cfg(target_os = "windows")]
     let library_path = runtime_dir.join("libcef.dll");
     #[cfg(not(target_os = "linux"))]
     if !library_path.is_file() {
-        return Err(format!(
+        return Err(CefRuntimeProblem::files_unusable(format!(
             "The verified CEF component is missing its runtime library at {}.",
             library_path.display()
-        ));
+        )));
     }
     #[cfg(target_os = "windows")]
     for required in [runtime_dir.join("icudtl.dat"), runtime_dir.join("locales")] {
         if !required.exists() {
-            return Err(format!(
+            return Err(CefRuntimeProblem::files_unusable(format!(
                 "The verified CEF component is missing a required runtime resource at {}.",
                 required.display()
-            ));
+            )));
         }
     }
     #[cfg(target_os = "macos")]
@@ -1004,7 +1224,7 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), String> {
         .map_err(|error| format!("Could not verify the downloaded CEF signature: {error}"))?;
     #[cfg(target_os = "macos")]
     if !verification.status.success() {
-        return Err("The downloaded CEF component failed macOS code-signature verification. Retry to download a clean copy.".to_string());
+        return Err(CefRuntimeProblem::files_unusable("The downloaded CEF component failed macOS code-signature verification. Retry to download a clean copy.".to_string()));
     }
 
     #[cfg(target_os = "macos")]
@@ -1019,7 +1239,8 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), String> {
             "The downloaded CEF component is signed by a different Developer ID team (app: {}, CEF: {}).",
             app_team.as_deref().unwrap_or("ad hoc"),
             cef_team.as_deref().unwrap_or("ad hoc")
-        ));
+        )
+        .into());
     }
     Ok(())
 }
