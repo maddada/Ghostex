@@ -7622,8 +7622,7 @@ deletes the file after 24 hours. This works for every agent Ghostex runs
 (Claude, Codex, OpenCode and the rest), in the chat on the computer and on the
 phone, and covers a sudo password too. The card closes on its own when the
 agent stops waiting (10 minutes unless it asked for longer). Once saved, its
-lock turns green and Close at its bottom right puts it away on all your
-devices. While a card is
+lock turns green and Got it puts the card away on all your devices. While a card is
 open the chat box still works: typing goes to the card until you click into the
 chat box, and from then on to the chat. If something you send from the chat box
 looks like a key or password, Ghostex warns you inside the box and sends it only

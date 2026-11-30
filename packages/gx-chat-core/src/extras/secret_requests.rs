@@ -10,7 +10,7 @@
 //! SEE-ALSO: apps/desktop/src/app/native_chat/secret_request.rs (desktop and web), apps/mobile/app/src/chat/native/cards/SecretRequestCard.tsx (phone), server/src/secret_requests/ (the store and the CLI's wait).
 //!
 //! CDXC:Secrets 2026-11-30 DECISION:
-//! User: "When saving the key successfully, please make it show a green lock icon, and have a button to close this card on bottom right." A saved card (`saved`) draws its lock in the chat's success green, on the icon only, and gets a Close button at its bottom right (`dismissible`, `closeLabel`). Close sends `answerSecretRequest` with `{ type: "dismiss" }`; gxserver marks the request dismissed and leaves it out of every chat's `secretRequests`, so it stays closed on reload and on the user's other devices while the waiting CLI can still collect its file. The button shows only when gxserver says the row can be closed (`dismissible`), so an older gxserver keeps today's card.
+//! User: "When saving the key successfully, please make it show a green lock icon, and have a button to close this card on bottom right." Then, on the Live page with pictures: "Make the close button say "Got it". Make the lock's green like the green we have for done icons in the chat transcript. Make the close button not on it's own row please. Make the lock icon vertically sligned with the title of the card pls". A saved card (`saved`) draws its lock, icon only, in the green of the transcript's done check badge (`badge.fill` in visual/single-line-card.json), and "Got it" (`closeLabel`, shown when `dismissible`) sits at the right of its title row; every secret card's lock sits level with its title. Got it sends `answerSecretRequest` with `{ type: "dismiss" }`; gxserver marks the request dismissed and leaves it out of every chat's `secretRequests`, so it stays closed on reload and on the user's other devices while the waiting CLI can still collect its file. The button shows only when gxserver says the row can be closed, so an older gxserver keeps today's card.
 
 use serde_json::{json, Value};
 
@@ -48,7 +48,7 @@ pub fn receive(state: &mut ChatState, requests: Value) {
 
 /// The cards, oldest first: `[{ id, label, reason, placeholder, status, open, saved, dismissible,
 /// busy, error, note, closedLabel, closeLabel }]`. Answered cards linger briefly so a second
-/// client sees them close; a saved one closes for good on its Close.
+/// client sees them close; a saved one closes for good on its Got it.
 pub fn project(state: &ChatState) -> Value {
     let panels = &state.extras.panels;
     let rows = state
@@ -92,7 +92,7 @@ pub fn project(state: &ChatState) -> Value {
                 "open": open,
                 "saved": saved,
                 "dismissible": saved && row.get("dismissible") == Some(&Value::Bool(true)),
-                "closeLabel": "Close",
+                "closeLabel": "Got it",
                 "busy": busy,
                 "error": panels.secret_request_errors.get(id).cloned().unwrap_or_default(),
                 "note": PRIVACY_NOTE,
@@ -107,7 +107,7 @@ pub fn project(state: &ChatState) -> Value {
 }
 
 /// Save (`{ requestId, secret }`), Decline (`{ requestId, decline: true }`) or, once saved,
-/// Close (`{ requestId, dismiss: true }`) of one card. An empty Save does nothing; the renderer
+/// Got it (`{ requestId, dismiss: true }`) of one card. An empty Save does nothing; the renderer
 /// keeps its Save button off until the field has text.
 pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Option<Effect> {
     let id = action

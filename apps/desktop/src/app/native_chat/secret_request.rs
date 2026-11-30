@@ -310,19 +310,20 @@ impl NativeChatView {
         let id = text(card, "id");
         let mut look = ToneLook {
             icon: "titlebar/lock.svg".to_string(),
+            icon_on_title: true,
             ..tone_look("approval", p)
         };
         let label = text(card, "label");
         if card["open"] != true {
-            // CDXC:Secrets 2026-11-30 DECISION (packages/gx-chat-core/src/extras/secret_requests.rs): a saved card's lock is the success green, and it closes with its Close button.
+            // CDXC:Secrets 2026-11-30 DECISION (packages/gx-chat-core/src/extras/secret_requests.rs): a saved card's lock wears the done check's green, and "Got it" in its header row closes it.
             if card["saved"] == true {
-                look.hue = Some(p.success());
+                look.hue = Some(super::cards::SINGLE_LINE_CARD.check_green(p));
             }
             let busy = card["busy"] == true;
-            let mut footer_end = Vec::new();
+            let mut trailing = Vec::new();
             if card["dismissible"] == true {
                 let close_id = id.clone();
-                footer_end.push(
+                trailing.push(
                     self.tone_button(
                         gpui::SharedString::from(format!("secret-request-close:{id}")),
                         &text(card, "closeLabel"),
@@ -345,11 +346,11 @@ impl NativeChatView {
                     look,
                     title: label,
                     detail: text(card, "closedLabel"),
-                    trailing: Vec::new(),
+                    trailing,
                     body: Vec::new(),
                     footer_start: Vec::new(),
                     footer_note: None,
-                    footer_end,
+                    footer_end: Vec::new(),
                 },
                 None,
                 None,
