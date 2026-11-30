@@ -113,13 +113,18 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
     // CDXC:Security 2026-11-21 (server/src/server/autopilot_http.rs `is_user`): without its
     // session's `gxs_` token the CLI uses the token file, which gxserver takes as you. Under a
     // Ghostex session pane that is an agent that dropped its token, so turning on the reset switch,
-    // or Autopilot itself, is refused here as clear-command refuses it (clear_command.rs).
+    // or Autopilot itself, is refused here as clear-command refuses it (clear_command.rs). So is
+    // every other verb that lets Autopilot do more (`read-only-plan on`, `flagged-removals
+    // supervisor`), the same set /api/autopilot keeps for the user (`lets_autopilot_do_more`).
     let turns_on = matches!(
         (
             words.first().map(|word| word.as_str()),
             words.get(1).map(|word| word.as_str())
         ),
-        (Some("on"), _) | (Some("limit-resets"), Some("on"))
+        (Some("on"), _)
+            | (Some("limit-resets"), Some("on"))
+            | (Some("read-only-plan"), Some("on"))
+            | (Some("flagged-removals"), Some("supervisor"))
     );
     let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
         .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
