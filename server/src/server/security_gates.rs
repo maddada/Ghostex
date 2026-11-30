@@ -69,6 +69,13 @@ pub(crate) fn gate(
             "A session's token can post events only for its own session.",
         ));
     }
+    if other_session_rename_refused(caller, endpoint_path, body) {
+        return Some(forbidden(
+            endpoint_path,
+            request_id,
+            "A session's token renames another session by its title only.",
+        ));
+    }
     // Before the early return below, so no caller kind slips past it.
     if tracker_sign_in_refused(caller, endpoint_path) {
         return Some(forbidden(
@@ -391,6 +398,51 @@ fn other_session_event_refused(caller: &Principal, endpoint_path: &str, body: &V
     let named = |key: &str| params.get(key).and_then(Value::as_str).map(str::trim);
     named("projectId") != Some(own_project.as_str())
         || named("sessionId") != Some(own_session.as_str())
+}
+
+/// Whether `caller` is a session's token and `params` name a session other than its own.
+pub(crate) fn session_token_names_another_session(
+    caller: &Principal,
+    params: &Map<String, Value>,
+) -> bool {
+    let Principal::Session {
+        project_id: own_project,
+        session_id: own_session,
+        ..
+    } = caller
+    else {
+        return false;
+    };
+    let named = |key: &str| params.get(key).and_then(Value::as_str).map(str::trim);
+    named("projectId") != Some(own_project.as_str())
+        || named("sessionId") != Some(own_session.as_str())
+}
+
+/// The fields of `/api/requestSessionRename` that say which agent and conversation the renamed
+/// session is, beside its title.
+const RENAME_IDENTITY_FIELDS: &[&str] = &["agentName", "agentSessionId", "agentSessionPath"];
+
+/// Whether a session's token asks `/api/requestSessionRename` to rename another session and
+/// sends more than a title.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// A rename request may carry the agent and the conversation of the session it renames, which the route stores for a session that is not a Native chat. Renaming another session is something a session's token does (a coordinator names its threads), so the title is taken; which agent and conversation another session is, is not that token's to say, the same as on the event routes above. Such a request is refused, as those are, and the route marks a title-only one so it never makes a terminal an agent's session (`agents::RENAME_TITLE_ONLY_KEY`). A session's token on its own session, the token file and the user's devices send these fields as before (a phone's rename does).
+/// SEE-ALSO: server/src/agents/fork.rs (`request_session_rename`), server/src/server/route_http/agents.rs (sets the mark).
+fn other_session_rename_refused(caller: &Principal, endpoint_path: &str, body: &Value) -> bool {
+    if endpoint_path != "/api/requestSessionRename" {
+        return false;
+    }
+    let Ok(params) = read_domain_rpc_params(body) else {
+        return false;
+    };
+    session_token_names_another_session(caller, &params)
+        && RENAME_IDENTITY_FIELDS.iter().any(|field| {
+            params.get(*field).is_some_and(|value| match value {
+                Value::Null => false,
+                Value::String(text) => !text.trim().is_empty(),
+                _ => true,
+            })
+        })
 }
 
 fn requests_mode_change(params: &Map<String, Value>) -> bool {
