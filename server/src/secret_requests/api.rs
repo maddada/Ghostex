@@ -4,7 +4,10 @@
 
 use std::{
     hash::{Hash, Hasher},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -87,12 +90,21 @@ fn status_text(status: SecretRequestStatus) -> Value {
 
 /// Adds `secretRequests` (the session's open and just-answered requests, never a value) to a chat
 /// frame or read result. Always present, so an empty list clears a card on every client.
+///
+/// `owner_view` is false for a reader who cannot answer (a Collab guest): their rows never say
+/// `dismissible`, so no client draws a "Got it" that would be refused.
 pub(crate) fn insert_secret_requests(
     frame: &mut Map<String, Value>,
     project_id: &str,
     session_id: &str,
+    owner_view: bool,
 ) {
-    let views = store::list_for_session(project_id, session_id);
+    let mut views = store::list_for_session(project_id, session_id);
+    if !owner_view {
+        for view in &mut views {
+            view.dismissible = false;
+        }
+    }
     frame.insert(
         "secretRequests".to_string(),
         serde_json::to_value(views).unwrap_or_else(|_| json!([])),
@@ -123,22 +135,27 @@ fn republish(state: &AppState, project_id: &str, session_id: &str) {
     crate::server::republish_session_chat(state, project_id, session_id);
 }
 
-/// Closes the card when the request times out or its CLI stops asking, without waiting for some
-/// other frame to carry the change.
+/// Tells every client when the request's card changes (it times out, its CLI stops asking, it is
+/// answered) and once more when gxserver drops it, without waiting for some other frame.
+///
+/// CDXC:Secrets 2026-11-30 WHY:
+/// The review of #913 found a saved card nobody collected stayed on every screen after gxserver dropped it at the request's deadline: this watch stopped 35 seconds after the card closed, so no frame said it was gone, and Got it answered "no longer exists". It now follows the request until it leaves the session's list.
 fn watch(state: Arc<AppState>, id: String, project_id: String, session_id: String) {
     tokio::spawn(async move {
+        let mut last = Some(SecretRequestStatus::Pending);
         loop {
             tokio::time::sleep(WATCH_EVERY).await;
-            let still_open = store::list_for_session(&project_id, &session_id)
-                .iter()
-                .any(|view| view.id == id && view.status == SecretRequestStatus::Pending);
-            if !still_open {
+            let now = store::list_for_session(&project_id, &session_id)
+                .into_iter()
+                .find(|view| view.id == id)
+                .map(|view| view.status);
+            if now != last {
                 republish(&state, &project_id, &session_id);
-                // One more pass after the answered card's linger, so it leaves every client.
-                tokio::time::sleep(Duration::from_secs(35)).await;
-                republish(&state, &project_id, &session_id);
+            }
+            if now.is_none() {
                 return;
             }
+            last = now;
         }
     });
 }
@@ -190,7 +207,17 @@ async fn wait(
         .unwrap_or(MAX_WAIT)
         .min(MAX_WAIT);
     let waiting_id = id.clone();
-    let outcome = tokio::task::spawn_blocking(move || store::wait(&waiting_id, wait_for))
+    // Dropped with this call, also when the HTTP connection goes away mid-wait.
+    struct CallerWaiting(Arc<AtomicBool>);
+    impl Drop for CallerWaiting {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+            store::wake_waiters();
+        }
+    }
+    let still_waiting = CallerWaiting(Arc::new(AtomicBool::new(true)));
+    let waiting = still_waiting.0.clone();
+    let outcome = tokio::task::spawn_blocking(move || store::wait(&waiting_id, wait_for, &waiting))
         .await
         .map_err(|_| DomainStateError::corrupt_state("The secret request stopped unexpectedly."))?
         .map_err(request_error)?;
@@ -277,8 +304,12 @@ async fn answer(
             }
             decline => decline,
         };
-        store::answer(&paths, &answer_project, &answer_session, &answer_id, reply)
-            .map_err(request_error)
+        let dismiss = matches!(reply, SecretAnswer::Dismiss);
+        match store::answer(&paths, &answer_project, &answer_session, &answer_id, reply) {
+            // Already gone (dropped at its deadline): the card only needs the frame that removes it.
+            Err(SecretRequestError::NotFound) if dismiss => Ok(()),
+            result => result.map_err(request_error),
+        }
     })
     .await
     .map_err(|_| DomainStateError::corrupt_state("The secret request stopped unexpectedly."))??;

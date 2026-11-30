@@ -420,7 +420,8 @@ pub struct ChatSideState {
     pub side_chat_of: Option<Value>,
     /// The secret requests an agent of this session made with `ghostex secret request`
     /// (`[{ id, label, reason, placeholder?, status, createdAtMs, expiresAtMs,
-    /// acceptsReference }]`, server/src/secret_requests/), never a value; the private cards above
+    /// acceptsReference, dismissible? }]`, server/src/secret_requests/; `dismissible` marks a
+    /// saved card its reader may close), never a value; the private cards above
     /// its composer. gxserver writes it on every frame. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_requests: Option<Value>,

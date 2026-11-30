@@ -28,21 +28,20 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// A frame's `secretRequests`: kept as sent, and a card that is no longer open forgets its last
-/// refusal.
+/// A frame's `secretRequests`: kept as sent. A card keeps its last refusal while it stays open or
+/// stays saved (a refused Got it), and forgets it once it moves on or closes otherwise.
 pub fn receive(state: &mut ChatState, requests: Value) {
-    let open: Vec<String> = requests
-        .as_array()
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .filter(|row| text(row, "status") == "pending")
-        .map(|row| text(row, "id").to_string())
-        .collect();
-    state
-        .extras
-        .panels
-        .secret_request_errors
-        .retain(|id, _| open.contains(id));
+    let status_of = |rows: Option<&Value>, id: &str| -> String {
+        rows.and_then(Value::as_array)
+            .and_then(|rows| rows.iter().find(|row| text(row, "id") == id))
+            .map(|row| text(row, "status").to_string())
+            .unwrap_or_default()
+    };
+    let previous = state.session.secret_requests.take();
+    state.extras.panels.secret_request_errors.retain(|id, _| {
+        let now = status_of(Some(&requests), id);
+        matches!(now.as_str(), "pending" | "saved") && now == status_of(previous.as_ref(), id)
+    });
     state.session.secret_requests = Some(requests);
 }
 

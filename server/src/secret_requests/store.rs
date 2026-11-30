@@ -8,7 +8,10 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Condvar, LazyLock, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Condvar, LazyLock, Mutex, MutexGuard,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -367,11 +370,27 @@ pub(crate) fn answer(
 }
 
 /// Waits up to `max_wait` for an answer and counts as the CLI still being there. A saved
-/// request is handed over once: the next wait finds it gone.
-pub(crate) fn wait(id: &str, max_wait: Duration) -> Result<WaitOutcome, SecretRequestError> {
+/// request's file goes to every wait for 30 seconds after the first one gets it, then the request
+/// is dropped; `caller_waiting` going false (the HTTP call that asked is gone) returns without
+/// handing anything over.
+///
+/// CDXC:Secrets 2026-11-30 WHY:
+/// The review of #913 found a secret saved right after the agent's CLI was killed went to nobody: the dead CLI's last wait was still parked here, took the file's path when the save woke it and sent it to a closed connection, so the agent's next wait got "saved" with no file. A wait now hands over only while its caller is still waiting, and the path stays on the request, so a CLI that retries after a dropped connection gets it again.
+pub(crate) fn wait(
+    id: &str,
+    max_wait: Duration,
+    caller_waiting: &AtomicBool,
+) -> Result<WaitOutcome, SecretRequestError> {
     let deadline = std::time::Instant::now() + max_wait;
     let mut guard = registry();
     loop {
+        let pending = WaitOutcome {
+            status: SecretRequestStatus::Pending,
+            file: None,
+        };
+        if !caller_waiting.load(Ordering::SeqCst) {
+            return Ok(pending);
+        }
         let now = now_ms();
         settle(&mut guard, now);
         let request = guard
@@ -380,22 +399,21 @@ pub(crate) fn wait(id: &str, max_wait: Duration) -> Result<WaitOutcome, SecretRe
             .ok_or(SecretRequestError::NotFound)?;
         request.last_heard_ms = now;
         if request.status != SecretRequestStatus::Pending {
-            let outcome = WaitOutcome {
-                status: request.status,
-                file: request.file.take(),
-            };
-            if outcome.status == SecretRequestStatus::Saved {
-                // Collected: it now only lingers so other clients see the card close.
-                request.expires_at_ms = now;
+            if request.status == SecretRequestStatus::Saved {
+                // Collected: it now only lingers so other clients see the card close, and a CLI
+                // that lost this reply can ask again.
+                request.expires_at_ms = request
+                    .expires_at_ms
+                    .min(now + ANSWERED_LINGER.as_millis() as i64);
             }
-            return Ok(outcome);
+            return Ok(WaitOutcome {
+                status: request.status,
+                file: request.file.clone(),
+            });
         }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            return Ok(WaitOutcome {
-                status: SecretRequestStatus::Pending,
-                file: None,
-            });
+            return Ok(pending);
         }
         let until_expiry = Duration::from_millis((request.expires_at_ms - now).max(0) as u64);
         let (next, _) = REGISTRY
@@ -404,6 +422,11 @@ pub(crate) fn wait(id: &str, max_wait: Duration) -> Result<WaitOutcome, SecretRe
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard = next;
     }
+}
+
+/// Wakes every parked [`wait`], so one whose caller went away returns.
+pub(crate) fn wake_waiters() {
+    REGISTRY.1.notify_all();
 }
 
 /// The CLI gave up (Ctrl+C); the card closes.

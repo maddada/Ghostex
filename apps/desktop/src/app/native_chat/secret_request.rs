@@ -341,13 +341,26 @@ impl NativeChatView {
                     .into_any_element(),
                 );
             }
+            // A refused Got it says why, as an open card's refused Save does.
+            let error = text(card, "error");
+            let body = if error.is_empty() {
+                Vec::new()
+            } else {
+                vec![
+                    div()
+                        .text_size(px(12.5 * p.scale))
+                        .text_color(gpui::rgb(0xef9999))
+                        .child(error)
+                        .into_any_element(),
+                ]
+            };
             return self.tone_card(
                 ToneCardParts {
                     look,
                     title: label,
                     detail: text(card, "closedLabel"),
                     trailing,
-                    body: Vec::new(),
+                    body,
                     footer_start: Vec::new(),
                     footer_note: None,
                     footer_end: Vec::new(),
