@@ -128,6 +128,7 @@ async fn read_messages(
         "/api/readSessionChat".to_string(),
         Uuid::new_v4().to_string(),
         &body,
+        true,
     )
     .await;
     let ok = routed.response.status().is_success();
