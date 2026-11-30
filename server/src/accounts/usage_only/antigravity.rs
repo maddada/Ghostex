@@ -130,8 +130,8 @@ pub(crate) fn read(
 }
 
 /// Settings > Accounts' Switch account on the Antigravity entry: agy's own sign-out over ACP (the
-/// `logout` its `initialize` offers), then agy's own sign-in (`agy acp --login`, agent_sign_in.rs). Ghostex
-/// never switches on its own.
+/// `logout` its `initialize` offers), then agy's own browser sign-in (a plain `agy`,
+/// agent_sign_in.rs `Login::Browser`). Ghostex never switches on its own.
 ///
 /// CDXC:AgentProviders 2026-11-29 DECISION:
 /// User (Q188, option A): several Antigravity accounts means switching the one account agy is
@@ -164,9 +164,9 @@ pub(crate) fn switch_account(
     let home = crate::resume_lookup::home_dir();
     let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
         .ok_or_else(|| DomainStateError::bad_request(NOT_INSTALLED))?;
-    // An agy too old to sign in again is refused before it is signed out (the security review of
-    // PR #953, item 6).
-    crate::agent_sign_in::antigravity_ready_to_sign_in(&home)
+    // An agy too old to sign in again, or one the sign-in can't find, is refused before it is
+    // signed out (the security review of PR #953, item 6).
+    crate::agent_sign_in::antigravity_browser_sign_in_ready(&home)
         .map_err(DomainStateError::bad_request)?;
     if sign_out {
         // No usage read runs while agy signs out: it would start agy against a sign-in that is

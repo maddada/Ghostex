@@ -283,7 +283,13 @@ pub(super) async fn route_agents_http(
                     // code go only to callers the server counts as the user's own
                     // (`is_users_own_caller`; Q216 in gx-chat-core questions/sign_in.rs).
                     if !caller.is_users_own_caller() {
-                        for field in ["signInUrl", "signInId", "signInError", "codeFailure"] {
+                        for field in [
+                            "signInUrl",
+                            "signInId",
+                            "signInError",
+                            "codeFailure",
+                            "codeRefused",
+                        ] {
                             if let Some(value) = result.get_mut(field) {
                                 *value = Value::Null;
                             }

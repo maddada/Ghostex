@@ -390,8 +390,9 @@ impl NativeChatView {
         }
         // The sign-in page of a chat whose agent is signing in on this computer, and the box for
         // the code that page ends on (gx-chat-core questions/sign_in.rs).
+        // Only a web page opens from here.
         let sign_in_link = text(notice, "signInLink");
-        if !collapsed && !sign_in_link.is_empty() {
+        if !collapsed && sign_in_link.starts_with("https://") {
             body.push(self.sign_in_link_row(sign_in_link, p, cx));
         }
         if !collapsed && notice["signInCode"].is_object() {

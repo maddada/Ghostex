@@ -62,7 +62,8 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
     let computer = text("computerName");
     let agent = text("agent").unwrap_or_default();
     let agent_id = text("agentId");
-    let url = text("url");
+    // Only a web page: the card's link and auto-open never take another kind of address.
+    let url = text("url").filter(|url| url.starts_with("https://"));
     let sign_in_id = text("signInId");
     let waiting = state == "waiting";
     // Only a gxserver that knows the code box says `takesCode`; an older one keeps today's card.

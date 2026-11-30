@@ -135,6 +135,8 @@ struct SignIn {
     /// This sign-in's own number: the threads of a cancelled one see a new sign-in for the same
     /// agent as not theirs.
     id: u64,
+    /// The id its page and code box carry ([`new_public_sign_in_id`]).
+    public_id: String,
     started: Instant,
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
     /// The sign-in page the CLI printed, for when the browser did not open.
@@ -237,17 +239,13 @@ static SIGN_INS: LazyLock<Mutex<HashMap<String, SignIn>>> = LazyLock::new(Defaul
 
 static NEXT_SIGN_IN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// When this gxserver started, in a sign-in's public id, so a card from before a restart never
-/// names a sign-in of this run.
-static SIGN_IN_RUN: LazyLock<u128> = LazyLock::new(|| {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos())
-});
-
-/// The id a sign-in's page and code box carry (`signInId`).
-fn public_sign_in_id(id: u64) -> String {
-    format!("{:x}-{id}", *SIGN_IN_RUN)
+/// A new sign-in's public id (`signInId`), the one its page and code box carry: 16 random bytes in
+/// hex, so no id says anything about another.
+fn new_public_sign_in_id() -> String {
+    use rand::Rng;
+    let mut random = [0_u8; 16];
+    rand::rng().fill_bytes(&mut random);
+    hex::encode(random)
 }
 
 /// Held while an agent's status is read from its CLI, so two status calls at once for that
@@ -340,7 +338,7 @@ pub(crate) fn dispatch(
 /// agy's own browser sign-in (a plain `agy`, [`Login::Browser`]), for Settings > Accounts' Sign in
 /// and Switch Google account on the Antigravity entry (accounts/usage_only/antigravity.rs).
 pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
-    antigravity_ready_to_sign_in(home)?;
+    antigravity_browser_sign_in_ready(home)?;
     // Switch Google account has just signed agy out: a kept "signed in" from before would let the
     // next status read take the new sign-in for finished and stop it (the re-review of PR #953).
     READINGS
@@ -348,6 +346,20 @@ pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
         .unwrap_or_else(|e| e.into_inner())
         .remove("antigravity");
     start(home, "antigravity", Login::Browser).map_err(|error| error.message)
+}
+
+/// What [`start_antigravity_sign_in`] needs, checked before Switch Google account signs agy out so
+/// a sign-in that can't start never leaves agy signed out: an agy new enough, found where the
+/// sign-in looks for it. A running sign-in that takes a code (a chat card's or setup's) is stopped
+/// here, before the sign-out, since the plain agy sign-in replaces it.
+pub(crate) fn antigravity_browser_sign_in_ready(home: &Path) -> Result<(), String> {
+    antigravity_ready_to_sign_in(home)?;
+    let commands = commands("antigravity").ok_or("Ghostex can't sign in to Antigravity here.")?;
+    crate::accounts::helpers::probe_executable(home, commands.executable)
+        .ok_or_else(|| format!("{} isn't installed yet.", commands.executable))?;
+    let (_, _, takes_code) = login_command("antigravity", &commands, Login::Browser);
+    reuse_or_stop_running("antigravity", takes_code);
+    Ok(())
 }
 
 /// Whether this computer's agy can take a sign-in: the update instruction when it is too old.
@@ -575,7 +587,13 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         let running = sign_ins
             .get(agent_id)
             .filter(|sign_in| sign_in.finished.is_none())
-            .map(|sign_in| (sign_in.url.clone(), sign_in.code_sent, sign_in.id));
+            .map(|sign_in| {
+                (
+                    sign_in.url.clone(),
+                    sign_in.code_sent,
+                    sign_in.public_id.clone(),
+                )
+            });
         (running, takes_code)
     };
     // agy signed in some other way (a terminal) while this login waits for its code: the login is
@@ -625,7 +643,7 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
     };
     let signing_in = running.is_some() && signed_in != Some(true);
     let (url, code_sent, sign_in_id) = match running {
-        Some((url, code_sent, id)) => (url, code_sent, Some(public_sign_in_id(id))),
+        Some((url, code_sent, id)) => (url, code_sent, Some(id)),
         None => (None, false, None),
     };
     // Every field after `needsUpdate` is newer than the 11.2.1 phones, which read none of them.
@@ -711,7 +729,7 @@ pub(crate) fn send_code(
             return Err(error);
         }
     }
-    let code = code_from_paste(code);
+    let code = code_from_paste(agent_id, code);
     if code.is_empty() {
         return Err(bad("Paste the code from the sign-in page."));
     }
@@ -729,7 +747,7 @@ pub(crate) fn send_code(
             .get_mut(agent_id)
             .filter(|sign_in| sign_in.finished.is_none())
             .ok_or_else(|| bad("This sign-in has stopped. Start it again."))?;
-        if public_sign_in_id(sign_in.id) != sign_in_id.trim() {
+        if sign_in.public_id != sign_in_id.trim() {
             return Err(bad(
                 "This code is for an earlier sign-in. Paste the code from the newest sign-in page.",
             ));
@@ -772,17 +790,26 @@ pub(crate) fn send_code(
     Ok(())
 }
 
-/// The code in what was pasted: the text itself, or the `code` parameter of a pasted page address
-/// (the page the sign-in ended on).
-fn code_from_paste(pasted: &str) -> String {
+/// The code in what was pasted: the text itself, or what a pasted page address (the page the
+/// sign-in ended on) holds: its `code` parameter, and for Claude Code `code#state`, the form its
+/// login reads when both are there.
+fn code_from_paste(agent_id: &str, pasted: &str) -> String {
     let pasted = pasted.trim();
-    if pasted.starts_with("http://") || pasted.starts_with("https://") {
-        if let Some(code) = url::Url::parse(pasted).ok().and_then(|url| {
-            url.query_pairs()
-                .find(|(key, _)| key == "code")
-                .map(|(_, value)| value.trim().to_string())
-        }) {
-            return code;
+    let lower = pasted.get(..8).unwrap_or(pasted).to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        if let Ok(url) = url::Url::parse(pasted) {
+            let parameter = |name: &str| {
+                url.query_pairs()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+            };
+            if let Some(code) = parameter("code") {
+                return match parameter("state") {
+                    Some(state) if agent_id == "claude" => format!("{code}#{state}"),
+                    _ => code,
+                };
+            }
         }
     }
     pasted.to_string()
@@ -931,31 +958,57 @@ fn output_within(mut command: std::process::Command, limit: Duration) -> Option<
     Some((status.success(), text))
 }
 
+/// What `login` runs for the agent: whether it is plain agy, its arguments, and whether it takes
+/// the page's code. Plain agy for [`Login::Browser`] (the private profile's `login` is plain agy
+/// already).
+fn login_command(
+    agent_id: &str,
+    commands: &SignInCommands,
+    login: Login,
+) -> (bool, &'static [&'static str], bool) {
+    let plain_agy =
+        is_antigravity(agent_id) && (login == Login::Browser || commands.login.is_empty());
+    if plain_agy {
+        (true, &[], false)
+    } else {
+        (false, commands.login, commands.takes_code)
+    }
+}
+
+/// Whether a sign-in of the same kind (taking a code or not) already runs for the agent, so a
+/// start reuses it. One of the other kind is stopped, so the start runs the one asked for.
+fn reuse_or_stop_running(agent_id: &str, takes_code: bool) -> bool {
+    let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
+    match sign_ins
+        .get(agent_id)
+        .filter(|sign_in| sign_in.finished.is_none())
+    {
+        Some(sign_in) if sign_in.takes_code == takes_code => true,
+        Some(_) => {
+            if let Some(mut killer) = sign_ins
+                .remove(agent_id)
+                .and_then(|mut sign_in| sign_in.killer.take())
+            {
+                let _ = killer.kill();
+            }
+            false
+        }
+        None => false,
+    }
+}
+
 /// Runs the CLI's own login command in a terminal of its own; its printed sign-in page is kept
-/// for the client that asked, which opens it. One per
-/// agent at a time; a second start while one runs changes nothing.
+/// for the client that asked, which opens it. One per agent at a time: a start while one of the
+/// same kind runs changes nothing, and one of the other kind is replaced.
 fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateError> {
     let commands =
         commands(agent_id).ok_or_else(|| bad("Ghostex can't sign in to this agent from here."))?;
-    {
-        let sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
-        if sign_ins
-            .get(agent_id)
-            .is_some_and(|sign_in| sign_in.finished.is_none())
-        {
-            return Ok(());
-        }
-    }
     let executable = crate::accounts::helpers::probe_executable(home, commands.executable)
         .ok_or_else(|| bad(format!("{} isn't installed yet.", commands.executable)))?;
-    // Plain agy for [`Login::Browser`] (the private profile's `login` is plain agy already).
-    let plain_agy =
-        is_antigravity(agent_id) && (login == Login::Browser || commands.login.is_empty());
-    let (arguments, takes_code): (&[&str], bool) = if plain_agy {
-        (&[], false)
-    } else {
-        (commands.login, commands.takes_code)
-    };
+    let (plain_agy, arguments, takes_code) = login_command(agent_id, &commands, login);
+    if reuse_or_stop_running(agent_id, takes_code) {
+        return Ok(());
+    }
     let mut command = CommandBuilder::new(executable);
     command.args(arguments);
     command.cwd(home);
@@ -1012,6 +1065,7 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
         agent_id.to_string(),
         SignIn {
             id: sign_in_id,
+            public_id: new_public_sign_in_id(),
             started: Instant::now(),
             killer: Some(child.clone_killer()),
             url: None,
@@ -1030,6 +1084,10 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
     std::thread::spawn(move || {
         let mut terminal = LoginTerminal::new();
         let mut bytes = [0; 4096];
+        // The screen as it was before the latest output, and its lines once the code went in:
+        // only lines that appear after the code are read for why it failed.
+        let mut last_screen = String::new();
+        let mut lines_before_code: Option<std::collections::HashSet<String>> = None;
         while let Ok(n) = reader.read(&mut bytes) {
             if n == 0 {
                 break;
@@ -1048,6 +1106,7 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
                 let _ = input.write_all(b"\r");
             }
             let url = sign_in_url(&reader_id, &screen);
+            let screen_before = std::mem::replace(&mut last_screen, screen.clone());
             let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
             let Some(sign_in) = sign_ins
                 .get_mut(&reader_id)
@@ -1066,9 +1125,15 @@ fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateErr
                     sign_in.url = Some(url);
                 }
             }
-            // After the code, only which of Ghostex's fixed reasons the screen gives is kept.
+            // After the code, only which of Ghostex's fixed reasons the new lines give is kept.
             if sign_in.code_sent {
-                if let Some(failure) = classify(&screen) {
+                let before = lines_before_code
+                    .get_or_insert_with(|| screen_before.lines().map(str::to_string).collect());
+                let after_code: Vec<&str> = screen
+                    .lines()
+                    .filter(|line| !before.contains(*line))
+                    .collect();
+                if let Some(failure) = classify(&after_code.join("\n")) {
                     sign_in.failure = Some(failure);
                 }
             }
