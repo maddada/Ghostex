@@ -24,8 +24,9 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-/// The longest code the box takes, as gxserver's `agent_sign_in::CODE_LIMIT`.
-const CODE_LIMIT: usize = 2048;
+/// The longest paste the box takes. A pasted page address can be longer than the code gxserver
+/// takes out of it (`agent_sign_in::CODE_LIMIT`), and gxserver says when a code is too long.
+const CODE_LIMIT: usize = 8192;
 
 /// A pasted sign-in code on its way to gxserver. Its `Debug` never prints it.
 #[derive(Clone)]
@@ -71,10 +72,14 @@ pub(crate) struct SignInState {
     pub(crate) next_poll: Option<Instant>,
     /// The agent's sign-in page ends on a code to paste back (gxserver's `takesCode`).
     pub(crate) takes_code: bool,
+    /// The running sign-in, which its code is for (gxserver's `signInId`).
+    pub(crate) sign_in_id: Option<String>,
     /// A code was sent and the agent is checking it.
     pub(crate) code_sent: bool,
     /// The last sign-in ended because its code was refused.
     pub(crate) code_refused: bool,
+    /// Why the last sign-in ended after its code, in gxserver's fixed words (`signInError`).
+    pub(crate) sign_in_error: Option<String>,
     /// A code is on its way to gxserver.
     pub(crate) code_sending: bool,
     /// Why gxserver refused the last code before the agent saw it.
@@ -172,9 +177,18 @@ impl GpuiOnboardingWindow {
                     .and_then(Value::as_str)
                     .map(str::to_string);
                 let flag = |key: &str| answer.get(key).and_then(Value::as_bool) == Some(true);
+                let word = |key: &str| answer.get(key).and_then(Value::as_str).map(str::to_string);
                 state.takes_code = flag("takesCode");
                 state.code_sent = flag("codeSent");
                 state.code_refused = flag("codeRefused");
+                state.sign_in_error = word("signInError");
+                let sign_in_id = word("signInId");
+                // A new sign-in: the box and its refusal were for the one before.
+                if sign_in_id != state.sign_in_id {
+                    state.sign_in_id = sign_in_id;
+                    state.code_error = None;
+                    self.sign_in_code.0 = None;
+                }
             }
             None => {
                 state.signed_in = None;
@@ -194,7 +208,7 @@ impl GpuiOnboardingWindow {
             && state.agent_id.starts_with("antigravity"))
         .then(|| state.url.clone())
         .flatten()
-        .filter(|url| state.opened_url.as_ref() != Some(url));
+        .filter(|url| url.starts_with("https://") && state.opened_url.as_ref() != Some(url));
         if let Some(url) = open {
             self.sign_in.opened_url = Some(url.clone());
             self.send(OnboardingCommand::OpenExternalUrl(url), cx);
@@ -233,6 +247,7 @@ impl GpuiOnboardingWindow {
         }
         self.sign_in.failed = false;
         self.sign_in.code_refused = false;
+        self.sign_in.sign_in_error = None;
         self.sign_in.code_error = None;
         self.sign_in.signing_in = true;
         self.sign_in.started_here = true;
@@ -281,6 +296,9 @@ impl GpuiOnboardingWindow {
         if state.agent_id.is_empty() || state.code_sending || state.code_sent {
             return;
         }
+        let Some(sign_in_id) = state.sign_in_id.clone() else {
+            return;
+        };
         let Some((input, _)) = &self.sign_in_code.0 else {
             return;
         };
@@ -295,6 +313,7 @@ impl GpuiOnboardingWindow {
         self.send(
             OnboardingCommand::AgentSignInCode {
                 agent_id: self.sign_in.agent_id.clone(),
+                sign_in_id,
                 code: SignInCode(code),
             },
             cx,
@@ -339,11 +358,13 @@ impl GpuiOnboardingWindow {
         }
         let chosen = self.chosen_agent();
         let state = self.sign_in.clone();
-        // The box shows while a sign-in that takes a code waits for one.
+        // The box shows while a sign-in that takes a code waits for one, once its page is out.
         let code_box = chosen.is_some()
             && state.signing_in
             && state.takes_code
             && !state.code_sent
+            && state.url.is_some()
+            && state.sign_in_id.is_some()
             && state.needs_update.is_none();
         let code_row = if code_box {
             Some(self.render_sign_in_code_row(s, window, cx))
@@ -387,7 +408,7 @@ impl GpuiOnboardingWindow {
             ),
             Some((agent_id, name)) if state.signing_in => {
                 let mut actions = Vec::new();
-                if let Some(url) = state.url.clone() {
+                if let Some(url) = state.url.clone().filter(|url| url.starts_with("https://")) {
                     actions.push(
                         self.control(
                             s,
@@ -421,6 +442,8 @@ impl GpuiOnboardingWindow {
                 icon(s, "lock", 18.0, 1.6, hex(0xffc46b)).into_any_element(),
                 if state.code_refused {
                     format!("That code didn't work, so {name} is still signed out. Try again, and paste the code from the new page.")
+                } else if let Some(error) = state.sign_in_error.clone() {
+                    error
                 } else if state.failed {
                     format!("The sign-in to {name} didn't finish. Try again, so your first message goes through.")
                 } else {
@@ -432,7 +455,7 @@ impl GpuiOnboardingWindow {
                         cta(
                             s,
                             "sign-in-start",
-                            if state.failed || state.code_refused {
+                            if state.failed || state.code_refused || state.sign_in_error.is_some() {
                                 "Try again"
                             } else {
                                 "Sign in"

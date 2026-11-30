@@ -494,8 +494,16 @@ impl GhostexGpuiApp {
                 .detach();
             }
             // The code crosses once in this request and is kept nowhere (window/onboarding/sign_in.rs).
-            OnboardingCommand::AgentSignInCode { agent_id, code } => {
-                let params = serde_json::json!({ "agentId": agent_id, "code": code.as_str() });
+            OnboardingCommand::AgentSignInCode {
+                agent_id,
+                sign_in_id,
+                code,
+            } => {
+                let params = serde_json::json!({
+                    "agentId": agent_id,
+                    "signInId": sign_in_id,
+                    "code": code.as_str(),
+                });
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |this, cx| {
                     let answer = background

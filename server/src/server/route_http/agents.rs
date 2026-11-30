@@ -279,11 +279,14 @@ pub(super) async fn route_agents_http(
             });
             match result {
                 Ok(mut result) => {
-                    // The sign-in page's address goes to the user's own apps and paired phones
-                    // only (Q216 in gx-chat-core questions/sign_in.rs).
+                    // The sign-in page's address, the id its code answers and what became of the
+                    // code go only to callers the server counts as the user's own
+                    // (`is_users_own_caller`; Q216 in gx-chat-core questions/sign_in.rs).
                     if !caller.is_users_own_caller() {
-                        if let Some(url) = result.get_mut("signInUrl") {
-                            *url = Value::Null;
+                        for field in ["signInUrl", "signInId", "signInError", "codeFailure"] {
+                            if let Some(value) = result.get_mut(field) {
+                                *value = Value::Null;
+                            }
                         }
                     }
                     routed_json(
@@ -295,7 +298,7 @@ pub(super) async fn route_agents_http(
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
             }
         }
-        // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it") and Q216 ("On the phone"): the code an agent's sign-in page shows is pasted into the sign-in card (or setup) and goes into that agent's running login here. Only the user's own devices send it: this computer's app, the token file outside a Ghostex pane, and the owner's paired phones (`is_users_own_caller`), never an agent, another computer, an extension or a Collab guest. The check and the write run on the request task; the security log gets the agent and the outcome, never the code (agent_sign_in.rs `send_code`).
+        // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it") and Q216 ("On the phone"): the code an agent's sign-in page shows is pasted into the sign-in card (or setup) and goes into that agent's running login here. Only callers the server counts as the user's own send it (`is_users_own_caller`): this computer's app, the token file outside a Ghostex pane, the owner's paired phones, and the owner's other desktop over an SSH tunnel (which hides the box itself). Agent sessions, connected computers' agents, extensions and Collab guests are refused. Antigravity's private profile takes it only from the user on this computer, as `/api/agentSignIn` does. The check and the write run on the request task; the security log gets the agent and the outcome, never the code (agent_sign_in.rs `send_code`).
         "/api/agentSignInCode" => {
             let params = match read_domain_rpc_params(&body_json) {
                 Ok(params) => params,
@@ -309,13 +312,24 @@ pub(super) async fn route_agents_http(
                 .chars()
                 .take(64)
                 .collect();
-            if let Some(error) = accounts_http::refuse_unless_user(
-                &caller,
-                "agentSignIn.code",
-                "Send a sign-in code to an agent CLI",
-                "Only the user can finish an agent CLI's sign-in, in Ghostex on their computer or paired phone.",
-                agent.clone(),
-            ) {
+            let refused = if agent == crate::acp::antigravity_profile::SIGN_IN_AGENT {
+                accounts_http::refuse_unless_user_here(
+                    &caller,
+                    "agentSignIn.code",
+                    "Send a sign-in code to an agent CLI",
+                    "Only the user can finish the private Antigravity profile's sign-in, in Settings on the computer it runs on.",
+                    agent.clone(),
+                )
+            } else {
+                accounts_http::refuse_unless_user(
+                    &caller,
+                    "agentSignIn.code",
+                    "Send a sign-in code to an agent CLI",
+                    "Only the user can finish an agent CLI's sign-in, in Ghostex on their computer or paired phone.",
+                    agent.clone(),
+                )
+            };
+            if let Some(error) = refused {
                 return Ok(domain_error_response(endpoint.path, request_id, error));
             }
             if agent.is_empty() {
@@ -326,7 +340,8 @@ pub(super) async fn route_agents_http(
                 ));
             }
             let code = params.get("code").and_then(Value::as_str).unwrap_or("");
-            let sent = crate::agent_sign_in::send_code(&agent, code);
+            let sign_in_id = params.get("signInId").and_then(Value::as_str).unwrap_or("");
+            let sent = crate::agent_sign_in::send_code(&agent, sign_in_id, code);
             crate::audit::record(
                 crate::audit::Action::new(
                     "agentSignIn.code".to_string(),

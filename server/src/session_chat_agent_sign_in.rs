@@ -15,7 +15,7 @@ use std::{
 
 use serde_json::{json, Map, Value};
 
-use crate::agent_sign_in::ChatSignIn;
+use crate::agent_sign_in::{ChatSignIn, CodeFailure};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 use crate::session_chat_notice::{
@@ -46,18 +46,20 @@ enum Ended {
     Cancelled,
     TimeLimit,
     Failed,
-    /// The login ended after its code: the code was refused. Its last line (the code taken out),
-    /// for Details.
-    CodeRefused(Option<String>),
+    /// The login ended after its code, still signed out: why, as one of Ghostex's fixed reasons.
+    CodeFailed(CodeFailure),
     /// The sign-in could not start: why, in Ghostex's words (not installed, too old).
     Refused(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
-    /// The login runs: the page it printed, and whether its code went in and is being checked.
+    /// The login runs: which one, the page it printed, whether it takes that page's code, and
+    /// whether its code went in and is being checked.
     Waiting {
+        sign_in_id: Option<String>,
         url: Option<String>,
+        takes_code: bool,
         checking: bool,
     },
     DidntFinish(Ended),
@@ -315,7 +317,12 @@ fn word_card(
         send: None,
     };
     let terminal_view = SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view");
-    let takes_code = crate::agent_sign_in::takes_code(agent);
+    // What the running sign-in takes; before one runs, what the agent's chat sign-in would.
+    let takes_code = match &phase {
+        Some(Phase::Waiting { takes_code, .. }) => *takes_code,
+        _ => crate::agent_sign_in::takes_code(agent),
+    };
+    let mut sign_in_id = None;
     let (state, url) = match phase {
         None => {
             if never_started {
@@ -341,7 +348,12 @@ fn word_card(
             notice.actions = vec![action(ACTION_CANCEL, "Cancel")];
             ("checking", None)
         }
-        Some(Phase::Waiting { url, .. }) => {
+        Some(Phase::Waiting {
+            url,
+            sign_in_id: id,
+            ..
+        }) => {
+            sign_in_id = id;
             notice.severity = SessionChatTerminalNoticeSeverity::Warning;
             notice.title = "Finish signing in".to_string();
             // Clients older than the code box (11.2.1 phones) show these words with no box, so
@@ -356,19 +368,23 @@ fn word_card(
             notice.actions = vec![action(ACTION_CANCEL, "Cancel")];
             ("waiting", url)
         }
-        Some(Phase::DidntFinish(Ended::CodeRefused(last_line))) => {
+        Some(Phase::DidntFinish(Ended::CodeFailed(CodeFailure::Refused))) => {
             notice.severity = SessionChatTerminalNoticeSeverity::Error;
             notice.title = "That code didn't work".to_string();
             notice.detail = Some(format!(
                 "{label} is still signed out because the code wasn't accepted. Try again, and paste the code from the new page."
             ));
-            // The login's own last line, its echo of the code already taken out
-            // (agent_sign_in.rs `last_line`).
-            if last_line.is_some() {
-                notice.details = last_line;
-            }
             notice.actions = vec![action(ACTION_SIGN_IN, "Try again"), terminal_view];
             ("wrongCode", None)
+        }
+        Some(Phase::DidntFinish(Ended::CodeFailed(CodeFailure::Offline))) => {
+            notice.severity = SessionChatTerminalNoticeSeverity::Error;
+            notice.title = "Sign-in couldn't connect".to_string();
+            notice.detail = Some(format!(
+                "{label} couldn't reach its sign-in server to check the code. Check the internet connection on {computer}, then try again."
+            ));
+            notice.actions = vec![action(ACTION_SIGN_IN, "Try again"), terminal_view];
+            ("didntFinish", None)
         }
         Some(Phase::DidntFinish(ended)) => {
             notice.severity = SessionChatTerminalNoticeSeverity::Error;
@@ -377,20 +393,22 @@ fn word_card(
                 Ended::Refused(why) => why,
                 Ended::Cancelled => format!("{label} is still signed out because the sign-in was cancelled. Try again when you're ready."),
                 Ended::TimeLimit => format!("{label} is still signed out because the browser sign-in was open for 15 minutes. Try again when you're ready."),
-                Ended::Failed | Ended::CodeRefused(_) => format!("{label} is still signed out because its sign-in stopped with an error. Try again when you're ready."),
+                Ended::Failed | Ended::CodeFailed(_) => format!("{label} is still signed out because its sign-in stopped with an error. Try again when you're ready."),
             });
             notice.actions = vec![action(ACTION_SIGN_IN, "Try again"), terminal_view];
             ("didntFinish", None)
         }
     };
-    // `agentId` and `takesCode` are newer than the 11.2.1 phones, which read neither: the code box
-    // shows only where the chat core knows them (gx-chat-core questions/sign_in.rs).
+    // `agentId`, `takesCode` and `signInId` are newer than the 11.2.1 phones, which read none of
+    // them: the code box shows only where the chat core knows them (gx-chat-core
+    // questions/sign_in.rs), and only for the sign-in `signInId` names.
     notice.sign_in = Some(json!({
         "agent": label,
         "agentId": agent,
         "state": state,
         "computerName": computer,
         "url": url,
+        "signInId": sign_in_id,
         "takesCode": takes_code,
         "held": held,
     }));
@@ -405,9 +423,10 @@ fn capitalized(words: &str) -> String {
     }
 }
 
-/// Takes the sign-in page's address off a chat read for anyone but the user's own apps and paired
-/// phones (Q216 in gx-chat-core questions/sign_in.rs): whoever finishes the page picks the account
-/// the computer's agent signs in with.
+/// Takes the sign-in page's address, and the id its code box answers, off a chat read for callers
+/// the server doesn't count as the user's own (`Principal::is_users_own_caller`; Q216 in
+/// gx-chat-core questions/sign_in.rs): whoever finishes the page picks the account the computer's
+/// agent signs in with.
 pub(crate) fn drop_link(result: &mut Map<String, Value>) {
     if let Some(sign_in) = result
         .get_mut("terminalNotice")
@@ -415,18 +434,22 @@ pub(crate) fn drop_link(result: &mut Map<String, Value>) {
         .and_then(Value::as_object_mut)
     {
         sign_in.remove("url");
+        sign_in.remove("signInId");
     }
 }
 
-/// [`drop_link`] for a chat frame on an event socket that isn't the user's own app or phone.
+/// [`drop_link`] for a chat frame on an event socket without the sign-in link.
 pub(crate) fn frame_without_link(
     event: crate::events::EventPayload,
 ) -> crate::events::EventPayload {
     let has_link = event
         .get("terminalNotice")
         .and_then(|notice| notice.get("signIn"))
-        .and_then(|sign_in| sign_in.get("url"))
-        .is_some_and(|url| !url.is_null());
+        .is_some_and(|sign_in| {
+            ["url", "signInId"]
+                .iter()
+                .any(|field| sign_in.get(field).is_some_and(|value| !value.is_null()))
+        });
     if !has_link {
         return event;
     }
@@ -523,7 +546,9 @@ pub(crate) async fn start(
             Wait {
                 agent,
                 phase: Phase::Waiting {
+                    sign_in_id: None,
                     url: None,
+                    takes_code: crate::agent_sign_in::takes_code(agent),
                     checking: false,
                 },
                 since: Instant::now(),
@@ -712,25 +737,30 @@ fn watch(state: &AppState, agent: &'static str) {
                 continue;
             };
             let outcome = match progress {
-                ChatSignIn::Running { url, checking } => {
+                ChatSignIn::Running {
+                    sign_in_id,
+                    url,
+                    takes_code,
+                    checking,
+                } => {
+                    let now = Phase::Waiting {
+                        sign_in_id,
+                        url,
+                        takes_code,
+                        checking,
+                    };
                     let changed = {
                         let mut book = book();
                         let mut changed = Vec::new();
                         for ((pid, sid), wait) in book.waits.iter_mut() {
-                            if wait.agent != agent {
+                            if wait.agent != agent
+                                || !matches!(wait.phase, Phase::Waiting { .. })
+                                || wait.phase == now
+                            {
                                 continue;
                             }
-                            if let Phase::Waiting {
-                                url: kept,
-                                checking: kept_checking,
-                            } = &mut wait.phase
-                            {
-                                if *kept != url || *kept_checking != checking {
-                                    kept.clone_from(&url);
-                                    *kept_checking = checking;
-                                    changed.push((pid.clone(), sid.clone()));
-                                }
-                            }
+                            wait.phase = now.clone();
+                            changed.push((pid.clone(), sid.clone()));
                         }
                         changed
                     };
@@ -746,10 +776,9 @@ fn watch(state: &AppState, agent: &'static str) {
                     timed_out: true, ..
                 } => Some(Ended::TimeLimit),
                 ChatSignIn::Ended {
-                    code_refused: true,
-                    detail,
+                    code_failure: Some(failure),
                     ..
-                } => Some(Ended::CodeRefused(detail)),
+                } => Some(Ended::CodeFailed(failure)),
                 ChatSignIn::Ended { .. } => Some(Ended::Failed),
                 // No sign-in runs any more and none landed: stopped elsewhere (setup's Cancel).
                 ChatSignIn::Idle => Some(Ended::Cancelled),
@@ -795,11 +824,7 @@ fn watch(state: &AppState, agent: &'static str) {
                             &format!(
                                 "{}'s sign-in did not finish: {}",
                                 agent_label(agent),
-                                match ended {
-                                    // Never its last line: only that the code was refused.
-                                    Ended::CodeRefused(_) => "the code was refused".to_string(),
-                                    ended => format!("{ended:?}"),
-                                }
+                                format!("{ended:?}")
                             ),
                             &[],
                         );

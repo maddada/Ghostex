@@ -12,11 +12,14 @@
 //! Q216 ("On the phone"), which replaces Q212's "the phone gets no link": Antigravity's and Claude
 //! Code's sign-in pages end on a code to paste back, on whatever device opened them, so the owner's
 //! paired phones get Open sign-in page and their own code box and sign in by themselves. gxserver
-//! sends the page's address only to the user's own apps and paired phones, never to Collab guests,
-//! other computers or agents (server/src/session_chat_agent_sign_in.rs `drop_link`). Codex keeps the
-//! old phone card ("Sign in on <computer>", no link): its page returns to the computer
+//! sends the page's address and its sign-in id only to callers it counts as the user's own
+//! (server/src/session_chat_agent_sign_in.rs `drop_link`): it refuses Collab guests, agent sessions
+//! and connected computers' agents. The owner's other desktop over an SSH tunnel counts as the
+//! user's own there, and only this card hides the link and the box from it (`remote`). Codex keeps
+//! the old phone card ("Sign in on <computer>", no link): its page returns to the computer
 //! (`localhost`). Q215 ("Build it"): the desktop's card has the same box under the link. The code
-//! goes only to `agentSignInCode`; it is never kept in a draft, in storage or in the document.
+//! goes only to `agentSignInCode`, for the sign-in whose page the card shows (`signInId`); it is
+//! never kept in a draft, in storage or in the document.
 
 use serde_json::{json, Map, Value};
 
@@ -37,7 +40,7 @@ const CHECKING_NOTE: &str = "Checking…";
 /// What the card's code box shows while its code is on its way, and when it was refused.
 pub struct CodeBox<'a> {
     pub sending: bool,
-    /// The refusal of the last code sent, with the sign-in page it was for.
+    /// The refusal of the last code sent, with the sign-in it was for (`signInId`).
     pub error: Option<&'a (String, String)>,
 }
 
@@ -60,6 +63,7 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
     let agent = text("agent").unwrap_or_default();
     let agent_id = text("agentId");
     let url = text("url");
+    let sign_in_id = text("signInId");
     let waiting = state == "waiting";
     // Only a gxserver that knows the code box says `takesCode`; an older one keeps today's card.
     let takes_code = sign_in.get("takesCode") == Some(&Value::Bool(true)) && agent_id.is_some();
@@ -70,8 +74,10 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
         "the chat continues"
     };
     // The box: on the computer's own app, and on the owner's phone, which gxserver sends the page
-    // to (Q216). Another computer's app can't send a code to this one.
-    let code_box = waiting && takes_code && (touch || !remote);
+    // to (Q216), once the page is out; its code goes to that sign-in only (`signInId`). The owner's
+    // other desktop (`remote`) gets neither from this card.
+    let code_box =
+        waiting && takes_code && (touch || !remote) && url.is_some() && sign_in_id.is_some();
     if waiting {
         let note = if code_box {
             WAITING_FOR_CODE_NOTE
@@ -104,14 +110,16 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
             object.insert("signInLink".to_string(), Value::from(url));
         }
         let page = url.clone().unwrap_or_default();
+        let for_sign_in = sign_in_id.clone().unwrap_or_default();
         let error = code
             .error
-            .filter(|(for_page, _)| *for_page == page)
+            .filter(|(for_id, _)| *for_id == for_sign_in)
             .map(|(_, message)| message.clone());
         object.insert(
             "signInCode".to_string(),
             json!({
                 "agentId": agent_id,
+                "signInId": for_sign_in,
                 "page": page,
                 "sending": code.sending,
                 "error": error,
@@ -176,8 +184,8 @@ fn relabel_sign_in(object: &mut Map<String, Value>, label: &str) {
 }
 
 /// `signInCode`: Finish sign-in under the code box. The code goes out in this one call and is
-/// kept nowhere else; `page` is the sign-in page it was for, so a refusal shows only on that
-/// page's card.
+/// kept nowhere else; `signInId` is the sign-in it was for, which gxserver must still be running,
+/// so a refusal shows only on that sign-in's card.
 pub fn send_code(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let text = |key: &str| {
         action
@@ -187,25 +195,31 @@ pub fn send_code(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
             .unwrap_or_default()
             .to_string()
     };
-    let (agent_id, code, page) = (text("agentId"), text("code"), text("page"));
-    if agent_id.is_empty() || state.questions.sign_in_code_request.is_some() {
+    let (agent_id, code, sign_in_id) = (text("agentId"), text("code"), text("signInId"));
+    if agent_id.is_empty()
+        || sign_in_id.is_empty()
+        || state.questions.sign_in_code_request.is_some()
+    {
         return Vec::new();
     }
     if code.is_empty() {
-        state.questions.sign_in_code_error =
-            Some((page, "Paste the code from the sign-in page.".to_string()));
+        state.questions.sign_in_code_error = Some((
+            sign_in_id,
+            "Paste the code from the sign-in page.".to_string(),
+        ));
         state.core.request_render();
         return Vec::new();
     }
     let request_id = state.core.allocate_request_id();
     state.questions.sign_in_code_request = Some(request_id);
-    state.questions.sign_in_code_page = page;
     state.questions.sign_in_code_error = None;
     state.core.request_render();
+    let params = json!({ "agentId": agent_id, "signInId": sign_in_id, "code": code });
+    state.questions.sign_in_code_for = sign_in_id;
     vec![Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::AgentSignInCode,
-        params: Box::new(json!({ "agentId": agent_id, "code": code })),
+        params: Box::new(params),
     }]
 }
 
@@ -220,9 +234,9 @@ pub fn rpc_settled(
         return None;
     }
     state.questions.sign_in_code_request = None;
-    let page = std::mem::take(&mut state.questions.sign_in_code_page);
+    let sign_in_id = std::mem::take(&mut state.questions.sign_in_code_for);
     if let RpcOutcome::Err { message, .. } = outcome {
-        state.questions.sign_in_code_error = Some((page, message.clone()));
+        state.questions.sign_in_code_error = Some((sign_in_id, message.clone()));
         state.core.claim_refusal();
     }
     state.core.request_render();

@@ -642,6 +642,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         },
                         "signInFailed": false,
                         "takesCode": agent_id != "codex",
+                        "signInId": state.signing_in.then_some("demo-1"),
                     })
                 };
                 if operation == "start" {

@@ -35,9 +35,29 @@ const ACCOUNT_CHECK_FRESH_FOR: Duration = Duration::from_secs(30);
 /// after these waits [`ACCOUNT_CHECK_FRESH_FOR`].
 const WATCH_BACKOFF: [u64; 3] = [5, 10, 20];
 
-/// The longest code (or pasted page address) a login takes: Google's codes are about 80
-/// characters and Claude's about 100; a whole page address stays well under this.
-const CODE_LIMIT: usize = 2048;
+/// The longest code a login takes, in bytes: Google's codes are about 80 characters and Claude's
+/// about 100. A terminal line ends at 1024 bytes in canonical mode (macOS), so the line written
+/// stays under it.
+const CODE_LIMIT: usize = 1000;
+
+/// The menu a plain `agy` shows first; Enter picks its first choice, Google OAuth.
+const AGY_LOGIN_MENU: &str = "Select login method";
+
+/// Which login a sign-in runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Login {
+    /// The agent's own login, which takes the page's code when it ends on one ([`send_code`]):
+    /// `agy acp --login` for Antigravity. A chat's sign-in card and first-run setup run this.
+    WithCode,
+    /// Antigravity's plain `agy`, as before the code box: Enter on its login menu, the browser opens
+    /// on this computer, and agy goes on into the agent once signed in (the watcher stops it). It
+    /// takes no code from Ghostex.
+    ///
+    /// CDXC:AgentProviders 2026-12-01 DECISION: Settings > Accounts' Sign in and Switch Google
+    /// account on the Antigravity entry, and Settings > Agents' private-profile Sign in, keep the
+    /// plain `agy` they ran before the code box until the user decides on a box there (Q219).
+    Browser,
+}
 
 /// The agents whose CLI can say whether it is signed in, with the executable, its status
 /// arguments and its login arguments.
@@ -81,13 +101,20 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
         },
         // CDXC:Onboarding 2026-11-21 DECISION: User: Antigravity is "one of the fully supported options in the onboarding". `agy` has no status command: `agy models` lists the models only when signed in ("Please sign in to view available models" otherwise, exit 1; agy 1.5.13).
         // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it"), after the user's real try: "not work. needs me enter code for antigravity but no input box there". Google's sign-in for agy ends on `antigravity.google/oauth-callback`, a page that shows a code to paste back into agy; nothing returns to this computer by itself. So the sign-in runs `agy acp --login` (agy's own "Log in with Google interactively, then exit (ACP terminal auth)", agy 1.5.20): it prints the link on one line, opens no browser, reads one line (the code, or the whole address of the last page) and exits, failing with "couldn't log in: …" on a refused code. It replaces a plain `agy`, whose menu needed an Enter, whose screen broke the link into indented rows Ghostex could not read, and which never exited after a refused code. `--cli_dir_name ghostex-acp` puts its log beside the Native chat's; the sign-in itself is the one every agy on this computer shares (the system keyring).
-        // The private profile's sign-in row (acp/antigravity_profile.rs): the same agy and the same
-        // commands, run with the profile's config folder (`profile_command`).
-        "antigravity" | crate::acp::antigravity_profile::SIGN_IN_AGENT => SignInCommands {
+        "antigravity" => SignInCommands {
             executable: "agy",
             status: &["models"],
             login: &["acp", "--login", "--cli_dir_name", "ghostex-acp"],
             takes_code: true,
+            status_asks_account: true,
+        },
+        // The private profile's sign-in row (acp/antigravity_profile.rs): the same agy, run with the
+        // profile's config folder (`profile_environment`), always as [`Login::Browser`].
+        crate::acp::antigravity_profile::SIGN_IN_AGENT => SignInCommands {
+            executable: "agy",
+            status: &["models"],
+            login: &[],
+            takes_code: false,
             status_asks_account: true,
         },
         _ => return None,
@@ -121,19 +148,107 @@ struct SignIn {
     timed_out: bool,
     /// The login terminal's input, while the login runs.
     input: Option<LoginInput>,
+    /// This sign-in's login takes the page's code ([`Login::WithCode`] of an agent that can).
+    takes_code: bool,
     /// The code went to the login: one per sign-in, since the link that made it is spent.
     code_sent: bool,
-    /// The code itself, in memory only while this entry lives, so its echo on the login's screen
-    /// is taken out of [`SignIn::last_line`].
-    code: Option<String>,
-    /// The login's last line once a code went in, without the code: what a refused code's
-    /// Details show.
-    last_line: Option<String>,
+    /// What the login's screen said after the code, as one of Ghostex's fixed reasons.
+    failure: Option<CodeFailure>,
+}
+
+/// Why a login that was given a code ended still signed out, from phrases agy and Claude Code
+/// print. Only the reason is kept, never the login's own words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CodeFailure {
+    /// The code was wrong, spent or from an older page.
+    Refused,
+    /// The login could not reach its sign-in server.
+    Offline,
+    /// Anything else.
+    Other,
+}
+
+impl CodeFailure {
+    /// The sentence a card or setup shows for it.
+    pub(crate) fn sentence(self) -> &'static str {
+        match self {
+            Self::Refused => {
+                "That code wasn't accepted. Try again, and paste the code from the new page."
+            }
+            Self::Offline => {
+                "The sign-in couldn't reach its server to check the code. Check the internet connection, then try again."
+            }
+            Self::Other => "The sign-in stopped after the code went in. Try again.",
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+            Self::Offline => "offline",
+            Self::Other => "other",
+        }
+    }
+
+    fn from_str(value: &str) -> Option<Self> {
+        match value {
+            "refused" => Some(Self::Refused),
+            "offline" => Some(Self::Offline),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
+}
+
+/// The fixed reason a login's screen gives after its code, if it gives one.
+fn classify(screen: &str) -> Option<CodeFailure> {
+    let lower = screen.to_ascii_lowercase();
+    const OFFLINE: &[&str] = &[
+        "no such host",
+        "dial tcp",
+        "connection refused",
+        "network is unreachable",
+        "i/o timeout",
+        "enotfound",
+        "econnrefused",
+        "econnreset",
+        "etimedout",
+        "getaddrinfo",
+    ];
+    const REFUSED: &[&str] = &[
+        "invalid_grant",
+        "invalid code",
+        "invalid authorization code",
+        "status code 400",
+        "token exchange failed",
+    ];
+    if OFFLINE.iter().any(|phrase| lower.contains(phrase)) {
+        Some(CodeFailure::Offline)
+    } else if REFUSED.iter().any(|phrase| lower.contains(phrase)) {
+        Some(CodeFailure::Refused)
+    } else if lower.contains("couldn't log in") || lower.contains("login failed") {
+        Some(CodeFailure::Other)
+    } else {
+        None
+    }
 }
 
 static SIGN_INS: LazyLock<Mutex<HashMap<String, SignIn>>> = LazyLock::new(Default::default);
 
 static NEXT_SIGN_IN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// When this gxserver started, in a sign-in's public id, so a card from before a restart never
+/// names a sign-in of this run.
+static SIGN_IN_RUN: LazyLock<u128> = LazyLock::new(|| {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos())
+});
+
+/// The id a sign-in's page and code box carry (`signInId`).
+fn public_sign_in_id(id: u64) -> String {
+    format!("{:x}-{id}", *SIGN_IN_RUN)
+}
 
 /// Held while an agent's status is read from its CLI, so two status calls at once for that
 /// agent (or one and its sign-in watcher) run it once: the second reuses the reading the first made.
@@ -191,7 +306,13 @@ pub(crate) fn dispatch(
         Some("start") => {
             // An agy older than 1.5.1 is not signed in to: the answer says to update it instead.
             if reading(&home, &agent_id, false).needs_update.is_none() {
-                start(&home, &agent_id)?;
+                // Setup's Sign in takes the code; the private profile's row keeps plain agy.
+                let login = if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT {
+                    Login::Browser
+                } else {
+                    Login::WithCode
+                };
+                start(&home, &agent_id, login)?;
             }
             Ok(status(state, &home, &agent_id, false))
         }
@@ -216,8 +337,8 @@ pub(crate) fn dispatch(
     }
 }
 
-/// agy's own sign-in (`agy acp --login`), for Settings > Accounts' Switch account on the
-/// Antigravity entry after agy signed out (accounts/usage_only/antigravity.rs).
+/// agy's own browser sign-in (a plain `agy`, [`Login::Browser`]), for Settings > Accounts' Sign in
+/// and Switch Google account on the Antigravity entry (accounts/usage_only/antigravity.rs).
 pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
     antigravity_ready_to_sign_in(home)?;
     // Switch Google account has just signed agy out: a kept "signed in" from before would let the
@@ -226,7 +347,7 @@ pub(crate) fn start_antigravity_sign_in(home: &Path) -> Result<(), String> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove("antigravity");
-    start(home, "antigravity").map_err(|error| error.message)
+    start(home, "antigravity", Login::Browser).map_err(|error| error.message)
 }
 
 /// Whether this computer's agy can take a sign-in: the update instruction when it is too old.
@@ -433,24 +554,30 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
     if needs_update.is_some() {
         stop(agent_id);
     }
-    let running = {
+    let (running, takes_code) = {
         let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sign_in) = sign_ins.get_mut(agent_id) {
             if sign_in.finished.is_none() && sign_in.started.elapsed() > SIGN_IN_LIMIT {
                 if let Some(mut killer) = sign_in.killer.take() {
                     let _ = killer.kill();
                 }
+                sign_in.input = None;
                 sign_in.finished = Some(false);
                 sign_in.finished_at = Some(Instant::now());
                 sign_in.timed_out = true;
             }
         }
-        sign_ins
+        // A sign-in started here says whether it takes a code (Settings' runs plain agy, which
+        // doesn't); with none, what the agent's own login would.
+        let takes_code = sign_ins
+            .get(agent_id)
+            .map_or_else(|| takes_code(agent_id), |sign_in| sign_in.takes_code);
+        let running = sign_ins
             .get(agent_id)
             .filter(|sign_in| sign_in.finished.is_none())
-            .map(|sign_in| (sign_in.url.clone(), sign_in.code_sent))
+            .map(|sign_in| (sign_in.url.clone(), sign_in.code_sent, sign_in.id));
+        (running, takes_code)
     };
-    let takes_code = takes_code(agent_id);
     // agy signed in some other way (a terminal) while this login waits for its code: the login is
     // done with.
     if signed_in == Some(true)
@@ -468,7 +595,7 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
             "takesCode": takes_code,
         });
     }
-    let (failed, timed_out, code_refused, error_line) = {
+    let (failed, timed_out, code_failure) = {
         let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
         // A finished sign-in is reported to every read for a while, then forgotten. One that
         // succeeded is forgotten as soon as a read says signed in, so a sign-out right after it
@@ -487,22 +614,22 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         {
             Some(sign_in) => {
                 let failed = signed_in != Some(true);
-                // A login that exited after its code, and not at the time limit: the code was
-                // refused.
-                let refused = failed && sign_in.code_sent && !sign_in.timed_out;
-                (
-                    failed,
-                    sign_in.timed_out,
-                    refused,
-                    refused.then(|| sign_in.last_line.clone()).flatten(),
-                )
+                // A login that exited after its code, and not at the time limit: why, as one of
+                // Ghostex's fixed reasons.
+                let code_failure = (failed && sign_in.code_sent && !sign_in.timed_out)
+                    .then(|| sign_in.failure.unwrap_or(CodeFailure::Other));
+                (failed, sign_in.timed_out, code_failure)
             }
-            None => (false, false, false, None),
+            None => (false, false, None),
         }
     };
     let signing_in = running.is_some() && signed_in != Some(true);
-    let (url, code_sent) = running.unwrap_or((None, false));
+    let (url, code_sent, sign_in_id) = match running {
+        Some((url, code_sent, id)) => (url, code_sent, Some(public_sign_in_id(id))),
+        None => (None, false, None),
+    };
     // Every field after `needsUpdate` is newer than the 11.2.1 phones, which read none of them.
+    // `signInError` is one of [`CodeFailure`]'s fixed sentences, never the login's own words.
     json!({
         "agentId": agent_id,
         "signedIn": signed_in,
@@ -512,9 +639,11 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         "signInTimedOut": failed && timed_out,
         "needsUpdate": needs_update,
         "takesCode": takes_code,
+        "signInId": signing_in.then_some(sign_in_id).flatten(),
         "codeSent": signing_in && code_sent,
-        "codeRefused": code_refused,
-        "signInError": error_line,
+        "codeRefused": code_failure == Some(CodeFailure::Refused),
+        "codeFailure": code_failure.map(CodeFailure::as_str),
+        "signInError": code_failure.map(CodeFailure::sentence),
     })
 }
 
@@ -523,15 +652,19 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
 pub(crate) enum ChatSignIn {
     /// The CLI says it is signed in.
     SignedIn,
-    /// The login runs; the page it printed, when it printed one, and whether its code went in
-    /// and is being checked.
-    Running { url: Option<String>, checking: bool },
+    /// The login runs: which one (`sign_in_id`), the page it printed when it printed one, whether
+    /// it takes the page's code, and whether its code went in and is being checked.
+    Running {
+        sign_in_id: Option<String>,
+        url: Option<String>,
+        takes_code: bool,
+        checking: bool,
+    },
     /// The login ended still signed out: stopped at the time limit, or it failed or was closed.
-    /// `code_refused`: it ended after its code, with its last line (the code taken out).
+    /// `code_failure`: it ended after its code, and why.
     Ended {
         timed_out: bool,
-        code_refused: bool,
-        detail: Option<String>,
+        code_failure: Option<CodeFailure>,
     },
     /// No login runs and the CLI is not signed in (or can't tell).
     Idle,
@@ -543,7 +676,7 @@ pub(crate) fn chat_start(home: &Path, agent_id: &str) -> Result<(), String> {
     if let Some(message) = reading(home, agent_id, false).needs_update {
         return Err(message);
     }
-    start(home, agent_id).map_err(|error| error.message)
+    start(home, agent_id, Login::WithCode).map_err(|error| error.message)
 }
 
 /// Stops the agent's sign-in started here, if one runs.
@@ -558,23 +691,37 @@ pub(crate) fn status_after_code(state: &AppState, agent_id: &str) -> Value {
 }
 
 /// `/api/agentSignInCode`: types `code` (what the agent's sign-in page showed) into the agent's
-/// running login and presses Enter, once per sign-in. One line of plain text only: anything with a
-/// control character (a second line, Escape) would be keys the login reads as more than its code.
+/// running login `sign_in_id` and presses Enter, once per sign-in. One line of plain text only:
+/// anything with a control character (a second line, Escape) would be keys the login reads as more
+/// than its code. A pasted page address gives its `code` parameter.
 ///
 /// CDXC:Security 2026-12-01 WHY: the code goes from the request straight into the login's terminal
-/// and is kept in memory only to take its echo out of the login's last line ([`last_line`]). It is
-/// never written to a log, the security log, a chat frame, Details, a draft or saved storage: the
-/// route records only that a code was sent, and the clients keep it in the box until it is sent.
-pub(crate) fn send_code(agent_id: &str, code: &str) -> Result<(), DomainStateError> {
-    if !takes_code(agent_id) {
-        return Err(bad("This agent's sign-in doesn't take a code."));
+/// and is not kept. It is never written to a log, the security log, a chat frame, Details, a draft
+/// or saved storage: the route records only that a code was sent, the clients keep it in the box
+/// until it is sent, and a refusal is told with a fixed sentence ([`CodeFailure`]). It goes only to
+/// the sign-in it was shown for, while its page is out and within the time limit.
+pub(crate) fn send_code(
+    agent_id: &str,
+    sign_in_id: &str,
+    code: &str,
+) -> Result<(), DomainStateError> {
+    // The private profile takes a code only where it could start (`profile_answer`).
+    if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT {
+        if let Some(Err(error)) = profile_answer(Some("start")) {
+            return Err(error);
+        }
     }
-    let code = code.trim();
+    let code = code_from_paste(code);
     if code.is_empty() {
         return Err(bad("Paste the code from the sign-in page."));
     }
-    if code.len() > CODE_LIMIT || code.chars().any(char::is_control) {
+    if code.chars().any(char::is_control) {
         return Err(bad("Paste only the code from the sign-in page."));
+    }
+    if code.len() > CODE_LIMIT {
+        return Err(bad(
+            "That's longer than a sign-in code. Paste only the code from the sign-in page.",
+        ));
     }
     let input = {
         let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
@@ -582,6 +729,22 @@ pub(crate) fn send_code(agent_id: &str, code: &str) -> Result<(), DomainStateErr
             .get_mut(agent_id)
             .filter(|sign_in| sign_in.finished.is_none())
             .ok_or_else(|| bad("This sign-in has stopped. Start it again."))?;
+        if public_sign_in_id(sign_in.id) != sign_in_id.trim() {
+            return Err(bad(
+                "This code is for an earlier sign-in. Paste the code from the newest sign-in page.",
+            ));
+        }
+        if !sign_in.takes_code {
+            return Err(bad("This sign-in doesn't take a code."));
+        }
+        if sign_in.timed_out || sign_in.started.elapsed() > SIGN_IN_LIMIT {
+            return Err(bad("This sign-in ran out of time. Start it again."));
+        }
+        if sign_in.url.is_none() {
+            return Err(bad(
+                "The sign-in page isn't ready yet. Open it, then paste its code.",
+            ));
+        }
         if sign_in.code_sent {
             return Err(bad(
                 "This sign-in already has its code. Start again for a new one.",
@@ -592,10 +755,8 @@ pub(crate) fn send_code(agent_id: &str, code: &str) -> Result<(), DomainStateErr
             .clone()
             .ok_or_else(|| bad("This sign-in has stopped. Start it again."))?;
         sign_in.code_sent = true;
-        sign_in.code = Some(code.to_string());
         input
     };
-    let code = code.to_string();
     // The code, then Enter on its own a moment later: a full-screen login (Claude Code) takes a
     // burst with Enter in it as a paste and would not submit it.
     std::thread::spawn(move || {
@@ -611,23 +772,20 @@ pub(crate) fn send_code(agent_id: &str, code: &str) -> Result<(), DomainStateErr
     Ok(())
 }
 
-/// The last line of a login's screen, without the code it was given: a line holding the code (its
-/// echo) is skipped, and the code is taken out of any other.
-fn last_line(screen: &str, code: Option<&str>) -> Option<String> {
-    let code = code.filter(|code| !code.is_empty());
-    screen
-        .lines()
-        .rev()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .find(|line| code.is_none_or(|code| !line.contains(code)))
-        .map(|line| {
-            let line = match code {
-                Some(code) => line.replace(code, "…"),
-                None => line.to_string(),
-            };
-            line.chars().take(300).collect()
-        })
+/// The code in what was pasted: the text itself, or the `code` parameter of a pasted page address
+/// (the page the sign-in ended on).
+fn code_from_paste(pasted: &str) -> String {
+    let pasted = pasted.trim();
+    if pasted.starts_with("http://") || pasted.starts_with("https://") {
+        if let Some(code) = url::Url::parse(pasted).ok().and_then(|url| {
+            url.query_pairs()
+                .find(|(key, _)| key == "code")
+                .map(|(_, value)| value.trim().to_string())
+        }) {
+            return code;
+        }
+    }
+    pasted.to_string()
 }
 
 /// The agent's sign-in as a chat waits on it. Reads the CLI on the computer's own login, never the
@@ -638,14 +796,17 @@ pub(crate) fn chat_progress(home: &Path, agent_id: &str) -> ChatSignIn {
         ChatSignIn::SignedIn
     } else if status["signingIn"] == true {
         ChatSignIn::Running {
+            sign_in_id: status["signInId"].as_str().map(str::to_string),
             url: status["signInUrl"].as_str().map(str::to_string),
+            takes_code: status["takesCode"] == true,
             checking: status["codeSent"] == true,
         }
     } else if status["signInFailed"] == true {
         ChatSignIn::Ended {
             timed_out: status["signInTimedOut"] == true,
-            code_refused: status["codeRefused"] == true,
-            detail: status["signInError"].as_str().map(str::to_string),
+            code_failure: status["codeFailure"]
+                .as_str()
+                .and_then(CodeFailure::from_str),
         }
     } else {
         ChatSignIn::Idle
@@ -773,7 +934,7 @@ fn output_within(mut command: std::process::Command, limit: Duration) -> Option<
 /// Runs the CLI's own login command in a terminal of its own; its printed sign-in page is kept
 /// for the client that asked, which opens it. One per
 /// agent at a time; a second start while one runs changes nothing.
-fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
+fn start(home: &Path, agent_id: &str, login: Login) -> Result<(), DomainStateError> {
     let commands =
         commands(agent_id).ok_or_else(|| bad("Ghostex can't sign in to this agent from here."))?;
     {
@@ -787,13 +948,36 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
     }
     let executable = crate::accounts::helpers::probe_executable(home, commands.executable)
         .ok_or_else(|| bad(format!("{} isn't installed yet.", commands.executable)))?;
+    // Plain agy for [`Login::Browser`] (the private profile's `login` is plain agy already).
+    let plain_agy =
+        is_antigravity(agent_id) && (login == Login::Browser || commands.login.is_empty());
+    let (arguments, takes_code): (&[&str], bool) = if plain_agy {
+        (&[], false)
+    } else {
+        (commands.login, commands.takes_code)
+    };
     let mut command = CommandBuilder::new(executable);
-    command.args(commands.login);
+    command.args(arguments);
     command.cwd(home);
     command.env("TERM", "xterm-256color");
     command.env_remove("CLAUDE_CONFIG_DIR");
     command.env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
     command.env_remove("CODEX_HOME");
+    // agy as the usage reader runs it (accounts/usage_only/antigravity.rs `acp_logout`): no
+    // background self-update, and on a Mac the PATH the user's tools are found on.
+    if is_antigravity(agent_id) {
+        let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
+        command.env(key, value);
+        if cfg!(target_os = "macos") {
+            command.env(
+                "PATH",
+                crate::agent_hooks::probing::normalize_gxserver_process_path(
+                    std::env::var("PATH").ok().as_deref(),
+                    home,
+                ),
+            );
+        }
+    }
     if let Some(profile) = profile_environment(home, agent_id, true) {
         let (dropped, (key, value)) = profile.map_err(bad)?;
         for name in dropped {
@@ -835,13 +1019,14 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
             finished_at: None,
             timed_out: false,
             input: Some(input.clone()),
+            takes_code,
             code_sent: false,
-            code: None,
-            last_line: None,
+            failure: None,
         },
     );
     let id = agent_id.to_string();
     let reader_id = id.clone();
+    let mut confirm_menu = plain_agy.then_some(AGY_LOGIN_MENU);
     std::thread::spawn(move || {
         let mut terminal = LoginTerminal::new();
         let mut bytes = [0; 4096];
@@ -856,6 +1041,12 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
                 let _ = input.write_all(&replies);
             }
             let screen = terminal.text();
+            // Plain agy's login menu: Enter on its first choice, Google OAuth.
+            if confirm_menu.is_some_and(|menu| screen.contains(menu)) {
+                confirm_menu = None;
+                let mut input = input.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = input.write_all(b"\r");
+            }
             let url = sign_in_url(&reader_id, &screen);
             let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
             let Some(sign_in) = sign_ins
@@ -875,10 +1066,11 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
                     sign_in.url = Some(url);
                 }
             }
-            // After the code, the screen's last line is what a refused code's Details show, with
-            // the echoed code taken out.
+            // After the code, only which of Ghostex's fixed reasons the screen gives is kept.
             if sign_in.code_sent {
-                sign_in.last_line = last_line(&screen, sign_in.code.as_deref());
+                if let Some(failure) = classify(&screen) {
+                    sign_in.failure = Some(failure);
+                }
             }
         }
     });
@@ -911,6 +1103,7 @@ fn start(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
                     .filter(|sign_in| sign_in.id == sign_in_id)
                 {
                     sign_in.timed_out = true;
+                    sign_in.input = None;
                 }
                 let _ = watched_killer.kill();
                 return;

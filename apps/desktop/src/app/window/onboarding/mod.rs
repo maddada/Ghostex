@@ -159,9 +159,11 @@ pub(crate) enum OnboardingCommand {
         agent_id: String,
         operation: &'static str,
     },
-    /// `/api/agentSignInCode`: the code the agent's sign-in page showed, for its running login.
+    /// `/api/agentSignInCode`: the code the agent's sign-in page showed, for its running login
+    /// `sign_in_id`.
     AgentSignInCode {
         agent_id: String,
+        sign_in_id: String,
         code: sign_in::SignInCode,
     },
     /// Run in terminal beside a failed agent install: a Main Hub terminal with its command typed in

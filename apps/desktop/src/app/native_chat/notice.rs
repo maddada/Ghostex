@@ -1154,10 +1154,11 @@ impl NativeChatView {
 /// within a few seconds.
 const SIGN_IN_OPEN_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// The longest code the box takes, as gxserver's `agent_sign_in::CODE_LIMIT`.
-const SIGN_IN_CODE_LIMIT: usize = 2048;
+/// The longest paste the box takes. A pasted page address can be longer than the code gxserver
+/// takes out of it (`agent_sign_in::CODE_LIMIT`), and gxserver says when a code is too long.
+const SIGN_IN_CODE_LIMIT: usize = 8192;
 
-/// The sign-in card's code box: its field, for the page it was made for, and when this view's
+/// The sign-in card's code box: its field, for the sign-in it was made for, and when this view's
 /// Sign in started a sign-in, so the page it brings opens once.
 #[derive(Default)]
 pub(super) struct SignInCodeBox {
@@ -1188,12 +1189,13 @@ impl NativeChatView {
         use gpui::AppContext as _;
         use gpui_component::input::{Input, InputEvent, InputState};
         let page = text(code, "page");
+        let sign_in_id = text(code, "signInId");
         let sending = code["sending"] == true;
         if self
             .sign_in_code
             .field
             .as_ref()
-            .is_none_or(|(for_page, _, _)| *for_page != page)
+            .is_none_or(|(for_sign_in, _, _)| *for_sign_in != sign_in_id)
         {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
@@ -1211,12 +1213,12 @@ impl NativeChatView {
                     _ => {}
                 },
             );
-            self.sign_in_code.field = Some((page.clone(), input, subscription));
+            self.sign_in_code.field = Some((sign_in_id, input, subscription));
         }
         // Sign in on this card started the sign-in: open the page it brings once, since
-        // `agy acp --login` opens no browser of its own.
+        // `agy acp --login` opens no browser of its own. Only a web page opens.
         if code["autoOpen"] == true
-            && !page.is_empty()
+            && page.starts_with("https://")
             && self.sign_in_code.opened_page.as_deref() != Some(page.as_str())
             && self
                 .sign_in_code
@@ -1303,7 +1305,7 @@ impl NativeChatView {
         let action = json!({
             "type": "signInCode",
             "agentId": code["agentId"].clone(),
-            "page": code["page"].clone(),
+            "signInId": code["signInId"].clone(),
             "code": value,
         });
         input.update(cx, |input, cx| input.set_value("", window, cx));
