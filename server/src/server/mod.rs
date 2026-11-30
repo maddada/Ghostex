@@ -148,6 +148,7 @@ mod coordinator_resolve;
 mod coordinator_runtime;
 mod empty_session_cleanup_runtime;
 mod flagged_card_gate;
+pub(crate) use flagged_card_gate::native_answer_refusal;
 mod foreground;
 mod fork_bring_back_http;
 mod http_dispatch;
@@ -181,9 +182,7 @@ mod session_stall_runtime;
 mod sessions_list_stream;
 mod stall_watch;
 pub(crate) use crate::collab_shim::http::{handle_collab_http, COLLAB_ENDPOINTS};
-pub(crate) use autopilot_http::{
-    handle_autopilot_http, is_user as caller_is_user, AUTOPILOT_ENDPOINTS,
-};
+pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;
 pub(crate) use http_dispatch::{blocking_section, request_client_address};

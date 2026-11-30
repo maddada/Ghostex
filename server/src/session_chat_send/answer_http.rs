@@ -9,9 +9,6 @@ explicit answer action, so the directory scan cost is paid once per answer.
 */
 pub(crate) const SESSION_CHAT_PROMPT_SCAN_LIMIT: usize = 60;
 
-/// A Native chat's host that doesn't say what it waits on, answered by anyone but the user.
-const HOST_SILENT_USER_ONLY: &str = "Only the user can answer this card now: the chat didn't say what it is waiting on, so the answer can't be checked. Tell the user it is there; never answer it for them.";
-
 pub(crate) fn transcript_pending_question_prompt(
     session: &Value,
 ) -> Option<crate::session_chat::SessionChatInteractivePrompt> {
@@ -1006,7 +1003,7 @@ async fn answer_session_chat_prompt(
                     .map(str::trim)
                     .filter(|id| !id.is_empty())
                     .map(str::to_string);
-                // CDXC:Autopilot 2026-11-30 WHY: the host answers whichever open request the id names, or with no id the first approval it holds, even one behind a question, but every check (the flagged-removal gate, Autopilot's rules, the supervisor's check) judges the request the host waits on first. So an approval answer is taken only for that front request, from every caller: the front's own id goes to the host whether or not the caller named one, an id for another request is refused, and so is any answer while a question or nothing is in front. When the host doesn't say what it waits on, only the user's answer is tried. The host is asked, not the row's copy, which the chat can clear (acp/waiting_request.rs).
+                // CDXC:Autopilot 2026-11-30 WHY: the host answers whichever open request the id names, or with no id the first approval it holds, even one behind a question, but every check (the flagged-removal gate, Autopilot's rules, the supervisor's check) judges the request the host waits on first. So an approval answer is taken only for that front request, from every caller: the front's own id goes to the host whether or not the caller named one, an id for another request is refused, and so is any answer while a question or nothing is in front. The request in front can change between the gate's read and this one (two Allows sent a few milliseconds apart), so who may answer it is decided again on this read (`native_answer_refusal` in server/flagged_card_gate.rs). The host is asked, not the row's copy, which the chat can clear (acp/waiting_request.rs).
                 let (project_id, session_id) =
                     (target.project_id.clone(), target.session_id.clone());
                 let front = tokio::task::spawn_blocking(move || {
@@ -1014,42 +1011,48 @@ async fn answer_session_chat_prompt(
                 })
                 .await
                 .unwrap_or(crate::acp::waiting_request::HostRequest::NoAnswer);
+                let declines = matches!(decision, "deny" | "escape");
+                let refused = |front| {
+                    crate::server::native_answer_refusal(
+                        caller,
+                        front,
+                        declines,
+                        &target.project_id,
+                        &target.session_id,
+                    )
+                    .map(|message| DomainStateError {
+                        code: "forbidden",
+                        message: message.to_string(),
+                    })
+                };
                 let tool_use_id = match front {
                     crate::acp::waiting_request::HostRequest::Waiting(
-                        crate::session_chat::SessionChatInteractivePrompt::Approval {
-                            tool_use_id: front,
+                        prompt @ crate::session_chat::SessionChatInteractivePrompt::Approval {
                             ..
                         },
-                    ) => match (front, named) {
-                        (Some(front), Some(named)) if front != named => {
-                            return domain_error_response(
-                                endpoint_path,
-                                request_id,
-                                prompt_changed(),
-                            );
+                    ) => {
+                        if let Some(error) = refused(Some(&prompt)) {
+                            return domain_error_response(endpoint_path, request_id, error);
                         }
-                        (Some(front), _) => Some(front),
-                        (None, named) => named,
-                    },
+                        match (prompt.tool_use_id().map(str::to_string), named) {
+                            (Some(front), Some(named)) if front != named => {
+                                return domain_error_response(
+                                    endpoint_path,
+                                    request_id,
+                                    prompt_changed(),
+                                );
+                            }
+                            (Some(front), _) => Some(front),
+                            (None, named) => named,
+                        }
+                    }
                     crate::acp::waiting_request::HostRequest::Waiting(_)
                     | crate::acp::waiting_request::HostRequest::Nothing => {
                         return domain_error_response(endpoint_path, request_id, prompt_changed());
                     }
                     crate::acp::waiting_request::HostRequest::NoAnswer => {
-                        if !caller.is_some_and(|caller| {
-                            crate::server::caller_is_user(
-                                caller,
-                                crate::audit::token_file_names_session(),
-                            )
-                        }) {
-                            return domain_error_response(
-                                endpoint_path,
-                                request_id,
-                                DomainStateError {
-                                    code: "forbidden",
-                                    message: HOST_SILENT_USER_ONLY.to_string(),
-                                },
-                            );
+                        if let Some(error) = refused(None) {
+                            return domain_error_response(endpoint_path, request_id, error);
                         }
                         named
                     }

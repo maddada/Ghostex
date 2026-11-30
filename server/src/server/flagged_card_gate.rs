@@ -62,6 +62,48 @@ pub(super) fn refusal(
     Some(message)
 }
 
+/// A Native chat's host that doesn't say what it waits on, answered by anyone but the user.
+const HOST_SILENT_USER_ONLY: &str = "Only the user can answer this card now: the chat didn't say what it is waiting on, so the answer can't be checked. Tell the user it is there; never answer it for them.";
+
+/// Why the answer route may not send this caller's approval answer to the request a Native chat's
+/// host waits on first, read just before the answer goes (`None` when the host gave no answer),
+/// or `None` when it may. The user always may. gxserver itself (`caller` is `None`: Autopilot and
+/// the supervisor's `decide`, which judged the request first) may answer a flagged removal but not
+/// a silent host; anyone else may only decline a flagged removal.
+pub(crate) fn native_answer_refusal(
+    caller: Option<&Principal>,
+    front: Option<&crate::session_chat_interactive::SessionChatInteractivePrompt>,
+    declines: bool,
+    project_id: &str,
+    session_id: &str,
+) -> Option<&'static str> {
+    if caller.is_some_and(|caller| {
+        super::autopilot_http::is_user(caller, crate::audit::token_file_names_session())
+    }) {
+        return None;
+    }
+    let message = match front {
+        None => HOST_SILENT_USER_ONLY,
+        Some(prompt) if caller.is_some() && !declines && is_flagged(prompt) => {
+            FLAGGED_CARD_ONLY_YOU
+        }
+        Some(_) => return None,
+    };
+    if let Some(caller) = caller {
+        crate::audit::record(
+            crate::audit::Action::new(
+                "autopilot.flaggedRemoval",
+                "Approve a removal Claude flagged as dangerous",
+            )
+            .target(format!("{project_id}:{session_id}")),
+            crate::audit::Actor::from(caller),
+            crate::audit::Outcome::Refused(message.to_string()),
+            None,
+        );
+    }
+    Some(message)
+}
+
 /// An approval answer that can only deny or interrupt, read the way the answer route reads it
 /// (session_chat_send/answer_http.rs): an explicit `deny`, or no `decision` and no `optionId` with
 /// an empty, missing or Escape `approvalSend`.
