@@ -852,31 +852,98 @@ struct CodexSpawnConfig {
     cwd: String,
     spool_session_id: String,
     record_target: Option<super::child_lifetime::ChildRecordTarget>,
-    /// The paths Ghostex's deny profiles hide in this session (empty without a deny profile).
-    deny_paths: Vec<String>,
-    /// Ghostex's permission profiles for this session: plain name and inline TOML body. Empty
-    /// without a deny profile.
-    profile_defs: Vec<(&'static str, String)>,
+    /// Set for a chat that runs on Ghostex's deny profiles: what decides its list.
+    deny: Option<CodexDenyChat>,
     /// The profile the app-server starts on (Codex refuses to start with profiles and no default).
     launch_profile: Option<&'static str>,
 }
 
-impl CodexSpawnConfig {
-    /// The `-c` flags that define Ghostex's profiles for one start of the app-server, under the
-    /// names `keep_default::profile_name` gives them for `suffix`.
-    fn profile_flags(&self, suffix: &str) -> Vec<String> {
+/// A chat on Ghostex's deny profiles, as `codex_deny_paths_for_session` takes it.
+struct CodexDenyChat {
+    gbot_chat: bool,
+    gbot_api_chat: bool,
+}
+
+/// Ghostex's permission profiles as one start of Codex gets them.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security review of PR #900, finding 2: the profiles were written once, when the session's host started, and every later start of Codex by that host (a level change, a crash, a settle restart) reused them. The deny list on Linux holds the paths that exist when it is read, so a folder made after the host started stayed open for as long as the host lived, which can be days. Each start of Codex reads the list and the disk again (`CodexSpawnConfig::deny_profiles`), and the reply of the thread it opens is checked against the roots of that same reading.
+struct CodexDenyProfiles {
+    /// The paths the profiles hide.
+    deny_paths: Vec<String>,
+    /// Plain name and inline TOML body of each profile.
+    defs: Vec<(&'static str, String)>,
+    /// The roots each writable profile lists besides its fixed entries: what a thread open's
+    /// reply may show for it.
+    roots: Vec<(&'static str, crate::agents::CodexProfileRoots)>,
+}
+
+impl CodexDenyProfiles {
+    fn read(cwd: &str, is_api: bool, deny_paths: Vec<String>) -> Self {
+        let linux = cfg!(target_os = "linux");
+        let denies: Vec<String> = deny_paths
+            .iter()
+            .map(|p| format!("{}=\"deny\"", crate::agents::codex_toml_string(p)))
+            .collect();
+        let mut ro_entries = vec!["\"/\"=\"read\"".to_string()];
+        ro_entries.extend(denies.iter().cloned());
+        let read_only = format!(
+            "{{filesystem={{{}}}, network={{enabled=false}}}}",
+            ro_entries.join(", ")
+        );
+        // The folders each writable profile lists so they stay in place, and the chat's folder
+        // where it needs an entry (server/src/agents/codex_profile_roots.rs).
+        let (defs, roots) = if is_api {
+            let api_roots = crate::agents::codex_api_workspace_roots(Some(cwd), &deny_paths, linux);
+            let filesystem =
+                crate::agents::codex_api_workspace_filesystem(Some(cwd), &api_roots, &deny_paths);
+            (
+                vec![
+                    ("ghostex-api-ro", read_only),
+                    (
+                        "ghostex-api-ws",
+                        format!("{{filesystem={{{filesystem}}}, network={{enabled=true}}}}"),
+                    ),
+                ],
+                vec![("ghostex-api-ws", api_roots)],
+            )
+        } else {
+            let full_roots = crate::agents::codex_full_roots(Some(cwd), &deny_paths, linux);
+            let full_fs =
+                crate::agents::codex_bypass_filesystem_for(&full_roots, &deny_paths, linux);
+            let ws_roots = crate::agents::codex_workspace_roots(Some(cwd), &deny_paths, linux);
+            let ws_profile = crate::agents::codex_workspace_profile(&ws_roots, &deny_paths, true);
+            (
+                vec![
+                    ("ghostex-ro", read_only),
+                    ("ghostex-ws", ws_profile),
+                    (
+                        "ghostex-full",
+                        format!("{{filesystem={{{full_fs}}}, network={{enabled=true}}}}"),
+                    ),
+                ],
+                vec![("ghostex-ws", ws_roots), ("ghostex-full", full_roots)],
+            )
+        };
+        Self {
+            deny_paths,
+            defs,
+            roots,
+        }
+    }
+
+    /// The `-c` flags that define the profiles for one start of the app-server, under the names
+    /// `keep_default::profile_name` gives them for `suffix`, with `launch_profile` as the default.
+    fn flags(&self, launch_profile: Option<&'static str>, suffix: &str) -> Vec<String> {
         let mut flags = Vec::new();
-        for (name, body) in &self.profile_defs {
+        for (name, body) in &self.defs {
             flags.push("-c".to_string());
             flags.push(format!(
                 "permissions.{}={body}",
                 keep_default::profile_name(name, suffix)
             ));
         }
-        if let Some(name) = self
-            .launch_profile
-            .filter(|_| !self.profile_defs.is_empty())
-        {
+        if let Some(name) = launch_profile {
             flags.push("-c".to_string());
             flags.push(format!(
                 "default_permissions=\"{}\"",
@@ -884,6 +951,23 @@ impl CodexSpawnConfig {
             ));
         }
         flags
+    }
+}
+
+impl CodexSpawnConfig {
+    /// The deny profiles for a start of Codex now: the list and the disk as they are at this
+    /// moment. `None` for a chat that has none.
+    fn deny_profiles(&self) -> Option<CodexDenyProfiles> {
+        let chat = self.deny.as_ref()?;
+        let (is_api, deny_paths) = crate::agents::codex_deny_paths_for_session(
+            Some(&self.cwd),
+            chat.gbot_chat,
+            chat.gbot_api_chat,
+        )
+        // The list was emptied in Settings since the host started: the chat keeps its profiles,
+        // which the host's requests name, with nothing denied.
+        .unwrap_or((chat.gbot_api_chat, Vec::new()));
+        Some(CodexDenyProfiles::read(&self.cwd, is_api, deny_paths))
     }
 }
 
@@ -1096,12 +1180,18 @@ fn spawn_and_init_codex(
         .envs(cfg.acp_envs.iter().cloned());
     // CDXC:AgentSandbox 2026-11-30 WHY:
     // Security review of PR #896, finding 1: Codex resolves a profile's `":tmpdir"` entry from the `TMPDIR` it runs with, each time it builds a command's sandbox. A `TMPDIR` inside the home folder is a path the chat's own commands can rename or re-link, and one that then led into a denied folder opened it (measured, codex-cli 0.172.0; inside `/tmp` it stayed closed). On Linux a chat on a deny profile therefore starts Codex without `TMPDIR`: the entry names nothing, temporary files go to `/tmp`, and Codex reports `excludeTmpdirEnvVar` true on every shape of the full-access profile, so the reply check compares that flag strictly (`check_thread_reply`).
-    if cfg!(target_os = "linux") && !cfg.profile_defs.is_empty() {
+    let deny_profiles = cfg.deny_profiles();
+    if cfg!(target_os = "linux") && deny_profiles.is_some() {
         command.env_remove("TMPDIR");
     }
     let mut child = super::child_lifetime::end_with_host(&mut command)
         .args(&cfg.argv)
-        .args(cfg.profile_flags(&profile_suffix))
+        .args(
+            deny_profiles
+                .as_ref()
+                .map(|profiles| profiles.flags(cfg.launch_profile, &profile_suffix))
+                .unwrap_or_default(),
+        )
         .current_dir(&cfg.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1325,7 +1415,9 @@ fn spawn_and_init_codex(
             let (name, config) = keep_default::keep_default_thread_config(
                 sandbox,
                 deny_mode == CodexDenyMode::GbotApi,
-                &cfg.deny_paths,
+                deny_profiles
+                    .as_ref()
+                    .map_or(&[][..], |profiles| profiles.deny_paths.as_slice()),
                 &profile_suffix,
             );
             (Some(name), Some(config))
@@ -1449,11 +1541,16 @@ fn spawn_and_init_codex(
                 .map(Value::to_string)
                 .unwrap_or_else(|| "none".to_string())
         };
-        let chat_root = crate::agents::codex_full_chat_root(Some(&cfg.cwd));
+        let no_roots = crate::agents::CodexProfileRoots::default();
+        let roots = deny_profiles
+            .iter()
+            .flat_map(|profiles| profiles.roots.iter())
+            .find(|(name, _)| *name == plain)
+            .map_or(&no_roots, |(_, roots)| roots);
         match keep_default::check_thread_reply(
             plain,
             &thread_res,
-            chat_root.as_deref().map(std::path::Path::new),
+            roots,
             crate::accounts::launch::home().ok().as_deref(),
         ) {
             keep_default::ThreadReplyCheck::AsAsked => {}
@@ -2982,88 +3079,41 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     } else {
         parsed.approval_level.unwrap_or(AcpApprovalLevel::Ask)
     };
-    let mut session_deny_paths: Vec<String> = Vec::new();
-    // Ghostex's permission profiles for this session, by their plain names; each start of the
-    // app-server gives them names of its own (`CodexSpawnConfig::profile_defs`).
-    let mut profile_defs: Vec<(&'static str, String)> = Vec::new();
-    let (deny_mode, init_profile) = if let Some((is_api, deny_paths)) =
-        crate::agents::codex_deny_paths_for_session(
-            Some(&cwd),
-            parsed.profile.gbot_chat,
-            parsed.profile.gbot_api_chat,
-        ) {
-        session_deny_paths = deny_paths.clone();
-        let denies: Vec<String> = deny_paths
-            .iter()
-            .map(|p| format!("{}=\"deny\"", crate::agents::codex_toml_string(p)))
-            .collect();
-        let mode = if is_api {
-            let mut ro_entries = vec!["\"/\"=\"read\"".to_string()];
-            ro_entries.extend(denies.iter().cloned());
-            let mut ws_entries = vec!["\"/\"=\"read\"".to_string()];
-            if !cwd.trim().is_empty() {
-                ws_entries.push(format!(
-                    "{}=\"write\"",
-                    crate::agents::codex_toml_string(&cwd)
-                ));
-            }
-            ws_entries.extend(denies.iter().cloned());
-            profile_defs.push((
-                "ghostex-api-ro",
-                format!(
-                    "{{filesystem={{{}}}, network={{enabled=false}}}}",
-                    ro_entries.join(", ")
-                ),
-            ));
-            profile_defs.push((
-                "ghostex-api-ws",
-                format!(
-                    "{{filesystem={{{}}}, network={{enabled=true}}}}",
-                    ws_entries.join(", ")
-                ),
-            ));
-            CodexDenyMode::GbotApi
-        } else {
-            let mut ro_entries = vec!["\"/\"=\"read\"".to_string()];
-            ro_entries.extend(denies.iter().cloned());
-            let full_fs = crate::agents::codex_bypass_filesystem(
-                Some(&cwd),
-                &deny_paths,
-                cfg!(target_os = "linux"),
-            );
-            profile_defs.push((
-                "ghostex-ro",
-                format!(
-                    "{{filesystem={{{}}}, network={{enabled=false}}}}",
-                    ro_entries.join(", ")
-                ),
-            ));
-            profile_defs.push((
-                "ghostex-ws",
-                format!(
-                    "{{extends=\":workspace\", filesystem={{{}}}, network={{enabled=false}}}}",
-                    denies.join(", ")
-                ),
-            ));
-            profile_defs.push((
-                "ghostex-full",
-                format!("{{filesystem={{{full_fs}}}, network={{enabled=true}}}}"),
-            ));
-            CodexDenyMode::HomeOrGbot
-        };
-        let prof = desired_codex_profile(mode, initial_approval_level, parsed.read_only);
-        // CDXC:AgentSandbox 2026-11-28 WHY:
-        // 12.5.0 smoke on Linux: a Native Chat Codex in No project (it runs in the home folder)
-        // never started: `codex app-server` (codex-cli 0.172.0) exits at once with "config
-        // defines `[permissions]` profiles but does not set `default_permissions`" when the
-        // profiles above come without one, before any request can name the profile. The same
-        // failure on macOS (checked with 0.172.0); a project folder has no profiles, so it
-        // started. The starting profile is now the launch default too (`profile_flags` adds it
-        // with the profiles); `thread/start`, `thread/resume` and each turn still pick the
-        // profile they need.
-        (mode, prof)
-    } else {
-        (CodexDenyMode::None, None)
+    // Whether the chat runs on Ghostex's deny profiles. The profiles themselves are written at
+    // each start of Codex (`CodexSpawnConfig::deny_profiles`).
+    let deny_chat = crate::agents::codex_deny_paths_for_session(
+        Some(&cwd),
+        parsed.profile.gbot_chat,
+        parsed.profile.gbot_api_chat,
+    )
+    .map(|(is_api, _)| {
+        (
+            if is_api {
+                CodexDenyMode::GbotApi
+            } else {
+                CodexDenyMode::HomeOrGbot
+            },
+            CodexDenyChat {
+                gbot_chat: parsed.profile.gbot_chat,
+                gbot_api_chat: parsed.profile.gbot_api_chat,
+            },
+        )
+    });
+    let (deny_mode, init_profile, deny_chat) = match deny_chat {
+        Some((mode, chat)) => {
+            // CDXC:AgentSandbox 2026-11-28 WHY:
+            // 12.5.0 smoke on Linux: a Native Chat Codex in No project (it runs in the home folder)
+            // never started: `codex app-server` (codex-cli 0.172.0) exits at once with "config
+            // defines `[permissions]` profiles but does not set `default_permissions`" when the
+            // profiles come without one, before any request can name the profile. The same
+            // failure on macOS (checked with 0.172.0); a project folder has no profiles, so it
+            // started. The starting profile is now the launch default too (`CodexDenyProfiles::flags`
+            // adds it with the profiles); `thread/start`, `thread/resume` and each turn still pick
+            // the profile they need.
+            let prof = desired_codex_profile(mode, initial_approval_level, parsed.read_only);
+            (mode, prof, Some(chat))
+        }
+        None => (CodexDenyMode::None, None, None),
     };
 
     let record_target = endpoint
@@ -3076,8 +3126,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         cwd: cwd.clone(),
         spool_session_id,
         record_target: record_target.clone(),
-        deny_paths: session_deny_paths,
-        profile_defs,
+        deny: deny_chat,
         launch_profile: init_profile,
     };
 

@@ -322,12 +322,13 @@ pub(super) enum ThreadReplyCheck {
 /// Security reviews of PR #890 (finding 2) and PR #893 (finding 1): the random profile names keep a config file from adding to Ghostex's profiles only while the names are unknown, and they are not secret (the app-server's command line, Codex's saved thread after the first reply). Codex says what the thread got in its reply to `thread/start`, `thread/resume` and `thread/fork`, so every thread open is compared with the exact shape its profile gives, for Keep default chats and chats with a picked level alike, and a thread that shows anything more is not used (`spawn_and_init_codex` stops the app-server and the start fails with the reason).
 /// Exact, not "no wider": a first version accepted any writable root under the chat's folder or a temporary folder, on the thought that those are writable anyway. A root is a path, and the agent decides what a path under a folder it can write points at: a root planted there and later made a link to the home folder made the home writable and uncovered the denied folders under it. So no extra root is accepted at all, and a reported root is compared as Codex wrote it, never by what it points at now (security re-review of PR #893, finding A: a second version resolved the reported root first, so a planted root that was a link to the home folder or `/tmp` at that moment passed as that folder).
 /// The shapes (measured on codex-cli 0.172.0, Linux and macOS, in the home folder and in a project): `ghostex-ro` and `ghostex-api-ro` are `readOnly`; `ghostex-ws` is `workspaceWrite` with no `writableRoots`, the network off, both temporary folders in (`excludeSlashTmp` and `excludeTmpdirEnvVar` false) and `extends` `:workspace`; `ghostex-api-ws` is `workspaceWrite` with no `writableRoots` and both temporary folders out; `ghostex-full` lists only `/` outside Linux. A `readOnly` reply is accepted for every profile: it is tighter than asked (a managed limit does that).
-/// `ghostex-full` on Linux lists only the home folder, `/tmp` and the root the profile has for the chat's folder (`chat_root`, from `codex_full_chat_root`; none for a folder inside the home folder or `/tmp`). `excludeSlashTmp` is not compared there: with the chat's folder a root of the profile (or the home folder itself) Codex reports it true although `/tmp` is listed, and with the chat's folder inside the home folder or `/tmp`, and so not a root, Codex reports what is writable, which is false; `/tmp` is the profile's own either way. `excludeTmpdirEnvVar` is compared: Codex is started without `TMPDIR` for these chats (`spawn_and_init_codex`), and then reports it true on every shape, so false means a `":tmpdir"` entry the profile does not have. Such an entry can be turned at a denied folder when `$TMPDIR` lies inside the home folder (security review of PR #896, finding 1: a first version accepted the flag for a `TMPDIR` written inside `/tmp` or the home folder).
+/// `ghostex-full` on Linux lists only the home folder, `/tmp` and the roots the profile has of its own (`listed`: the chat's folder when it is outside the home folder and `/tmp`, and the folders held in place above a denied path). `excludeSlashTmp` is not compared there: with the chat's folder a root of the profile (or the home folder itself) Codex reports it true although `/tmp` is listed, and with the chat's folder inside the home folder or `/tmp`, and so not a root, Codex reports what is writable, which is false; `/tmp` is the profile's own either way. `excludeTmpdirEnvVar` is compared: Codex is started without `TMPDIR` for these chats (`spawn_and_init_codex`), and then reports it true on every shape, so false means a `":tmpdir"` entry the profile does not have. Such an entry can be turned at a denied folder when `$TMPDIR` lies inside the home folder (security review of PR #896, finding 1: a first version accepted the flag for a `TMPDIR` written inside `/tmp` or the home folder).
+/// On Linux the writable profiles also list the folders they hold in place (`CodexProfileRoots` in server/src/agents/codex_profile_roots.rs), and Codex reports each as a writable root: the reply may list exactly those, as Ghostex wrote them when it wrote the profile. A workspace profile that is written out (a chat folder in `/tmp`, or reached through a link kept there) has no `extends`, and lists `/tmp` and its own roots; an `extends` in its reply is refused like any other the profile does not have.
 /// Not compared: `ghostex-keep`, whose shape is the user's own profile (a project that could change that profile makes the pick read-only, `pick_from_layers`), and a reply without `sandbox`, which says nothing; the host writes a line to its terminal for both, and for every refusal with the reply's `sandbox`, so a wrong refusal after a Codex update can be told from a real one.
 pub(super) fn check_thread_reply(
     plain: &str,
     reply: &Value,
-    chat_root: Option<&Path>,
+    listed: &crate::agents::CodexProfileRoots,
     home: Option<&Path>,
 ) -> ThreadReplyCheck {
     use ThreadReplyCheck::{AsAsked, NotChecked, Wider};
@@ -342,6 +343,9 @@ pub(super) fn check_thread_reply(
             always.extend(folder.canonicalize().ok());
         }
     }
+    // What the profile lists itself, by the real paths Ghostex wrote
+    // (server/src/agents/codex_profile_roots.rs).
+    let own: Vec<PathBuf> = listed.listed().map(PathBuf::from).collect();
     // (may write, may use the network, both temporary-folder flags, `extends`, the roots it may list)
     let (may_write, may_use_network, excludes_tmp, extends, roots): (
         bool,
@@ -351,11 +355,18 @@ pub(super) fn check_thread_reply(
         Vec<PathBuf>,
     ) = match plain {
         "ghostex-ro" | "ghostex-api-ro" => (false, false, false, None, Vec::new()),
-        "ghostex-ws" => (true, false, false, Some(":workspace"), Vec::new()),
-        "ghostex-api-ws" => (true, true, true, None, Vec::new()),
+        // Written out: `/tmp` is an entry of the profile, and Codex lists it.
+        "ghostex-ws" if listed.written_out => {
+            let mut roots = own;
+            roots.push(PathBuf::from("/tmp"));
+            roots.extend(Path::new("/tmp").canonicalize().ok());
+            (true, false, false, None, roots)
+        }
+        "ghostex-ws" => (true, false, false, Some(":workspace"), own),
+        "ghostex-api-ws" => (true, true, true, None, own),
         "ghostex-full" if linux => {
             let mut roots = always.clone();
-            roots.extend(chat_root.map(Path::to_path_buf));
+            roots.extend(own);
             (true, true, true, None, roots)
         }
         "ghostex-full" => (true, true, true, None, vec![PathBuf::from("/")]),
