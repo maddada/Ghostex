@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::braces::expand_braces;
-use super::folders::{is_folder, Cwd};
+use super::folders::Cwd;
 pub(super) use super::names::KEYWORDS;
 pub(in crate::server) use super::names::{assignment, program};
 use super::names::{is_command_flag, is_shell, runs_its_flag, runs_what_it_reads};
@@ -316,6 +316,8 @@ pub(super) struct Reader<'a> {
     pub(super) blocks: Vec<usize>,
     /// A redirect since the last command ended takes its input from a file.
     pub(super) reads_file: bool,
+    /// An `exec` gave the shell another input: the commands after it read that.
+    pub(super) input_moved: bool,
     /// The variables of the `for` whose `do` comes next.
     pub(super) looping: Vec<String>,
     /// The command that is ending.
@@ -370,6 +372,7 @@ impl<'a> Reader<'a> {
             tests: false,
             blocks: Vec::new(),
             reads_file: false,
+            input_moved: false,
             looping: Vec::new(),
             here: Place::default(),
             unseen: Vec::new(),
@@ -462,8 +465,14 @@ impl<'a> Reader<'a> {
                     let list = assignment(&text)
                         .filter(|(_, _, value)| value.is_empty())
                         .map(|(name, _, _)| name.to_string());
-                    // `name() { … }` runs its commands later, wherever it is called.
-                    if word.started && list.is_none() && self.peek(1) == Some(')') {
+                    // `name() { … }` runs its commands later, wherever it is called. Brackets
+                    // with nothing in them are a function's, wherever they stand: after the
+                    // name, after a space (`f () { … }`), with a space inside (`f ( )`).
+                    let mut inside = 1;
+                    while matches!(self.peek(inside), Some(' ' | '\t')) {
+                        inside += 1;
+                    }
+                    if list.is_none() && self.peek(inside) == Some(')') {
                         self.repeats = true;
                         // A function is not followed: the command waits.
                         self.whole = false;
@@ -573,7 +582,9 @@ impl<'a> Reader<'a> {
                 }
                 // `~name`, `~+`, `~-`: another user's home folder, or one the shell remembers.
                 // Only `~` alone is the home folder the rules know.
-                '~' if !word.started
+                // The shell reads it at the start of a word and right after a `=` or a `:`
+                // (`X=~name/x`, `PATH=a:~+`).
+                '~' if (!word.started || matches!(word.chars.last(), Some(('=' | ':', false))))
                     && self.peek(1).is_some_and(|next| {
                         !matches!(
                             next,
@@ -611,6 +622,10 @@ impl<'a> Reader<'a> {
                         .all(|word| KEYWORDS.contains(&word.text.as_str()));
                 if leads {
                     self.block(&built.text(), words.is_empty());
+                }
+                // Looking for its braces is work only where it holds one.
+                if built.chars.contains(&('{', false)) {
+                    self.shared.spend(built.chars.len());
                 }
                 let (texts, more) = expand_braces(&built.chars);
                 self.shell_on_line |= texts.iter().any(|text| is_shell(text));
@@ -777,8 +792,18 @@ impl<'a> Reader<'a> {
         }
         // A shell or an interpreter that runs what it reads, fed by a pipe or from a file: the
         // program it runs is not in the command line, so the command waits.
-        let fed_a_program = !piped.is_empty() || std::mem::take(&mut self.reads_file);
+        let from_file = std::mem::take(&mut self.reads_file);
+        let fed_a_program = !piped.is_empty() || from_file || self.input_moved;
         if fed_a_program && (sourced || runs_what_it_reads(&words[head.at.min(words.len())..])) {
+            self.whole = false;
+            self.shared.unread(Unread::Shell);
+        }
+        // `exec < file` hands the file to every command after it.
+        let execs = words[..(head.at + 1).min(words.len())]
+            .iter()
+            .any(|word| word.text == "exec");
+        if execs && from_file {
+            self.input_moved = true;
             self.whole = false;
             self.shared.unread(Unread::Shell);
         }
@@ -798,7 +823,18 @@ impl<'a> Reader<'a> {
             let mut texts = piped;
             self.piped_plain = (texts.is_empty() || self.piped_plain) && prints;
             if !self.piped_full {
-                texts.extend(words.iter().map(|word| word.text.clone()));
+                if matches!(name.as_str(), "echo" | "printf") {
+                    // What it prints is its words in one line: a phrase in them stays whole.
+                    texts.push(
+                        words[(head.at + 1).min(words.len())..]
+                            .iter()
+                            .map(|word| word.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    );
+                } else {
+                    texts.extend(words.iter().map(|word| word.text.clone()));
+                }
             }
             if texts.len() > MAX_PIPED {
                 // Too long a pipeline to carry along: it is not read whole, and no more of
@@ -832,7 +868,8 @@ impl<'a> Reader<'a> {
             let lower = word.text.to_ascii_lowercase();
             let option = lower.starts_with('-');
             let runs = shell && after_flag && !option;
-            if shell && is_command_flag(&lower) {
+            // PowerShell reads its `-Command` however it is cased or shortened.
+            if shell && (is_command_flag(&word.text) || (power_shell && is_command_flag(&lower))) {
                 after_flag = true;
             }
             // PowerShell takes a command that cannot be read: base64 after `-EncodedCommand`,
@@ -900,13 +937,19 @@ impl<'a> Reader<'a> {
             .unwrap_or_default();
         // The text opens with a `cd` to a folder that is there: it does not fail, so what
         // follows its `&&` runs as surely as what follows a `;` (`cd /project && W=sub; …`).
-        let mut surely_moves = false;
         match mover.as_str() {
             "cd" | "pushd" | "chdir" | "set-location" => {
-                let folder = words[own.unwrap_or_default() + 1..]
+                let given = &words[own.unwrap_or_default() + 1..];
+                let folder = given
                     .iter()
                     .find(|word| word.text == "-" || !word.text.starts_with('-'));
+                // An option that is not one of its own makes it fail, or mean something else.
+                let odd = given.iter().any(|word| {
+                    word.text.starts_with('-')
+                        && !matches!(word.text.as_str(), "-" | "--" | "-L" | "-P" | "-e" | "-@")
+                });
                 let entered = match folder {
+                    _ if odd => Cwd::unknown(),
                     // With `CDPATH` set, a folder's name does not say where it lies.
                     Some(_) if self.assigned.contains_key("CDPATH") => Cwd::unknown(),
                     None if mover == "pushd" => Cwd::unknown(),
@@ -914,15 +957,9 @@ impl<'a> Reader<'a> {
                     Some(folder) if folder.text == "-" || folder.expands => Cwd::unknown(),
                     Some(folder) => self.cwd.enter(&folder.text),
                 };
-                surely_moves = mover == "cd"
-                    && self.depth == 0
-                    && self.out.is_empty()
-                    && self.scope.is_empty()
-                    && self.here.alone
-                    && folder.is_some_and(|folder| !folder.expands && is_folder(&folder.text));
-                self.cwd = if surely_moves {
-                    entered
-                } else if self.repeats && !self.scope.is_empty() {
+                // A `cd` is never taken as sure to run: it may fail (a folder that cannot be
+                // entered, an option it does not know), so what follows its `&&` may not run.
+                self.cwd = if self.repeats && !self.scope.is_empty() {
                     // In a loop or a function it may run any number of times, from anywhere.
                     Cwd::unknown()
                 } else {
@@ -944,11 +981,7 @@ impl<'a> Reader<'a> {
             quoted: self.quoted,
             cwd,
         });
-        self.link(if surely_moves && ends == Ends::And {
-            Ends::List
-        } else {
-            ends
-        });
+        self.link(ends);
         cases
     }
 
@@ -1099,7 +1132,7 @@ impl<'a> Reader<'a> {
             }
             return;
         }
-        self.reads_file |= op == "<";
+        self.reads_file |= op == "<" || op == "<>";
         *next = match op.as_str() {
             "<<" => Next::Heredoc { strip: false },
             "<<-" => Next::Heredoc { strip: true },

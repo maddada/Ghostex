@@ -94,7 +94,7 @@ impl Unread {
             Self::Gh => "Write the gh command out with its number, name or address written out instead of the variable.",
             Self::Web => "Use one address written out and plain options, with no variable where the address, the method or the data is.",
             Self::Path => "Write the whole path out.",
-            Self::Option => "Use its common options with the values written out, or do that step in a command of its own.",
+            Self::Option => "Use its common options, and put -- before a word that starts with a variable or a *.",
             Self::Script => "Use a plain script with the values written out, or change the file with an edit.",
             Self::Xargs => "Run that program with its words written out.",
             Self::Protected => "Read it with cat, grep or ls; a change there is the user's to make.",
@@ -111,6 +111,8 @@ pub(in crate::server) struct Unreads {
     reasons: u32,
     /// A `source`, a `.` or an `eval` stands before a variable: none after it is known.
     sourced: bool,
+    /// A variable is set after an `&&` or an `||` and used after that chain ends.
+    chained: bool,
 }
 
 impl Unreads {
@@ -121,10 +123,15 @@ impl Unreads {
     pub(in crate::server) fn join(&mut self, other: Self) {
         self.reasons |= other.reasons;
         self.sourced |= other.sourced;
+        self.chained |= other.chained;
     }
 
     pub(in crate::server) fn sourced(&mut self) {
         self.sourced = true;
+    }
+
+    pub(in crate::server) fn chained(&mut self) {
+        self.chained = true;
     }
 
     pub(in crate::server) fn is_empty(self) -> bool {
@@ -170,6 +177,9 @@ impl Unreads {
         }
         if self.sourced && variable {
             text.push_str(" A source, a . or an eval earlier in the line makes every variable after it unknown: run it in a command of its own, or write the values out.");
+        }
+        if self.chained && variable {
+            text.push_str(" A variable set after an && may not be set when the command before it fails: set it at the start of the line, or after a ; instead.");
         }
         text
     }

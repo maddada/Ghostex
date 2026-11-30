@@ -118,7 +118,12 @@ pub(super) fn protected(path: &str) -> bool {
 
 fn placed(path: &str, records: bool) -> bool {
     // The computer's own settings: the startup files of every shell, who may do what.
-    if path.starts_with("/etc/") || path.starts_with("/private/etc/") {
+    // The folder itself too: an archive unpacked into it, a file copied there.
+    let etc = |root: &str| {
+        path.strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    if etc("/etc") || etc("/private/etc") {
         return true;
     }
     let parts: Vec<&str> = path
@@ -719,6 +724,19 @@ fn spec(name: &str) -> Option<Spec> {
     }
 }
 
+/// Whether a path names one of the streams a command may write without writing a file. The
+/// name must be one of these as written: anything else under `/dev` is a path like any other
+/// (`/dev/../etc/hosts` is a file in `/etc`).
+fn is_stream(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "/dev/null" | "/dev/zero" | "/dev/stdout" | "/dev/stderr" | "/dev/tty"
+    ) || lower
+        .strip_prefix("/dev/fd/")
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The files one shell command writes, as far as its words say: what its redirects name, and
 /// what its program writes when it is one whose options are listed here ([`spec`]): the last
 /// word of a copy and the folder after its `-t`, every word of `tee` or `mv`, `sort -o`, `dd`'s
@@ -746,6 +764,9 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
         while let Some(word) = after.get(at) {
             let text = word.text.as_str();
             at += 1;
+            // A word that starts with something the shell fills in (a variable, a `*`) may be
+            // an option: which file is written is then untold. After `--` it is a file.
+            writes.unsure |= !only_operands && word.starts_open;
             if only_operands || !(text.starts_with('-') && text.len() > 1) {
                 operands.push(word);
                 continue;
@@ -806,8 +827,18 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
             });
         }
     } else {
+        // A word the shell fills in may be any option of these.
+        // (`curl` and `wget` have their words read with their addresses, github.rs.)
+        writes.unsure |= writes_files(&name)
+            && !matches!(name.as_str(), "curl" | "wget")
+            && after
+                .iter()
+                .take_while(|word| word.text != "--")
+                .any(|word| word.starts_open);
         match name.as_str() {
             "dd" => {
+                // Every word of `dd` is `name=value`: one the shell fills in may be `of=`.
+                writes.unsure |= after.iter().any(|word| word.unknown);
                 writes.unsure |= after.iter().any(|word| !plain(&word));
                 writes.files.extend(after.iter().filter_map(|word| {
                     word.text.strip_prefix("of=").map(|path| Written {
@@ -827,9 +858,9 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
             _ => {}
         }
     }
-    writes.files.retain(|file| {
-        !file.path.is_empty() && !file.path.to_ascii_lowercase().starts_with("/dev/")
-    });
+    writes
+        .files
+        .retain(|file| !file.path.is_empty() && !is_stream(file.path));
     writes
 }
 
@@ -897,7 +928,11 @@ fn unpacked<'a>(after: &'a [Word], writes: &mut Writes<'a>) {
                         after.get(at - 1)
                     }
                 }
-                "directory" => folders.extend(value),
+                "directory" => {
+                    // A second folder is entered from the first, which this does not follow.
+                    writes.unsure |= !folders.is_empty();
+                    folders.extend(value)
+                }
                 "exclude" | "strip-components" => {}
                 _ => writes.unsure = true,
             }
@@ -927,7 +962,10 @@ fn unpacked<'a>(after: &'a [Word], writes: &mut Writes<'a>) {
                             Some(word)
                         }
                     }
-                    'C' => folders.extend(value),
+                    'C' => {
+                        writes.unsure |= !folders.is_empty();
+                        folders.extend(value)
+                    }
                     _ => {}
                 }
                 break;
@@ -983,6 +1021,9 @@ fn downloaded<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
     for (at, word) in after.iter().enumerate() {
         let text = word.text.as_str();
         let value = after.get(at + 1);
+        // A folder the files are saved under is joined to their names, which this does not
+        // follow.
+        writes.unsure |= text.starts_with("--output-dir");
         if let Some((option, value)) = text.split_once('=') {
             if DOWNLOAD_FILES.contains(&option) {
                 writes.files.push(Written {

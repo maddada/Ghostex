@@ -56,8 +56,9 @@ fn options(wrapper: &str) -> Options {
                 &["--unset", "--chdir", "--split-string", "--argv0"],
             ),
             "sudo" => (
-                "AbEeHiKklnPSsVv",
-                "CDghpRrTtUu",
+                // Not `-e` (it edits the files it is given) nor `-R` (another root folder).
+                "AbEHiKklnPSsVv",
+                "CDghprTtUu",
                 "",
                 &[
                     "--login",
@@ -76,7 +77,6 @@ fn options(wrapper: &str) -> Options {
                     "--host",
                     "--prompt",
                     "--chdir",
-                    "--chroot",
                     "--role",
                     "--type",
                     "--close-from",
@@ -88,12 +88,13 @@ fn options(wrapper: &str) -> Options {
             "doas" => ("nsL", "Cu", "", &[], &[]),
             "command" => ("pvV", "", "", &[], &[]),
             "exec" => ("cl", "a", "", &[], &[]),
+            // Not `-o` or `--output`: the file its report is written to.
             "time" => (
                 "pv",
-                "fo",
+                "f",
                 "",
-                &["--portability", "--verbose", "--append"],
-                &["--format", "--output"],
+                &["--portability", "--verbose"],
+                &["--format"],
             ),
             "nice" => ("0123456789", "n", "", &[], &["--adjustment"]),
             "ionice" => ("t", "cnpPu", "", &[], &["--class", "--classdata", "--pid"]),

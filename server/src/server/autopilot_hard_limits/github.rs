@@ -483,6 +483,9 @@ pub(super) fn web_call(name: &str, after: &[Word], runs: bool, found: &mut Found
         if raw.len() < 2 || !raw.starts_with('-') {
             // A word the shell may split may turn into any option.
             unknown |= word.unknown && word.splits;
+            // A word that starts with something the shell fills in may be an option
+            // (`"$CFG"` holding `-K file`), and one it may split may be several.
+            unknown |= word.starts_open || word.splits;
             addresses.push((word.text.clone(), word.unknown));
             continue;
         }
@@ -541,11 +544,8 @@ pub(super) fn web_call(name: &str, after: &[Word], runs: bool, found: &mut Found
     }
     // An option this does not know may write a file, name another address or read more
     // options from a file; more than one address is more than this follows; and a word that
-    // starts with a variable may turn into an option when it does not stand alone.
-    let starts_open = after
-        .iter()
-        .any(|word| !word.raw.starts_with('-') && word.unknown && word.starts_open);
-    if runs && (unknown || addresses.len() != 1 || (starts_open && after.len() > 1 && sends)) {
+    // starts with a variable may be an option.
+    if runs && (unknown || addresses.len() != 1) {
         found.wait(true, Unread::Web);
     }
     let method_open = method.as_ref().is_some_and(|(_, open)| *open);

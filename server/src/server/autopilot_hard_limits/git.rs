@@ -247,6 +247,48 @@ pub(super) const GIT_RUNS_BY_END: [&str; 21] = [
     ".update",
 ];
 
+/// git settings that run nothing and name no file, which `-c` may set: every other one is not
+/// followed (`init.templateDir` copies hooks in, `core.fsmonitor` runs a program).
+pub(super) fn git_setting_plain(name: &str) -> bool {
+    const NAMES: [&str; 31] = [
+        "core.quotepath",
+        "core.commitgraph",
+        "core.untrackedcache",
+        "core.preloadindex",
+        "core.autocrlf",
+        "core.safecrlf",
+        "core.abbrev",
+        "core.filemode",
+        "core.longpaths",
+        "core.precomposeunicode",
+        "core.ignorecase",
+        "core.symlinks",
+        "commit.gpgsign",
+        "tag.gpgsign",
+        "gc.auto",
+        "fetch.prune",
+        "pull.rebase",
+        "pull.ff",
+        "merge.ff",
+        "merge.conflictstyle",
+        "init.defaultbranch",
+        "protocol.file.allow",
+        "rebase.autostash",
+        "rebase.autosquash",
+        "diff.renames",
+        "diff.noprefix",
+        "diff.mnemonicprefix",
+        "status.short",
+        "push.default",
+        "push.autosetupremote",
+        "log.showsignature",
+    ];
+    NAMES.contains(&name)
+        || ["color.", "advice.", "user.", "column.", "i18n."]
+            .iter()
+            .any(|start| name.starts_with(start))
+}
+
 pub(super) fn git_setting_runs(name: &str) -> bool {
     GIT_RUNS_BY_START
         .iter()
@@ -307,13 +349,23 @@ pub(super) fn git(
                             .text
                             .split_once('=')
                             .unwrap_or((&setting.text, "true"));
-                        open |= setting.expands || (git_setting_runs(name) && !runs_nothing(value));
+                        // Only a setting known to run nothing and write nowhere is passed
+                        // by: a setting that names a command with a value that runs none
+                        // (`core.pager=cat`), or one of the plain ones.
+                        let plain = if git_setting_runs(name) {
+                            runs_nothing(value)
+                        } else {
+                            git_setting_plain(name)
+                        };
+                        open |= setting.expands || !plain;
                     }
                 }
             }
+            // Another repository or work folder than the one the command runs in: where it
+            // writes and what it throws away is not followed.
             "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--attr-source" => {
+                open = true;
                 if !text.contains('=') {
-                    open |= words.get(at).is_none_or(|value| value.splits);
                     at += 1;
                 }
             }
@@ -418,20 +470,93 @@ pub(super) fn git_sub(
             None => found.wait(true, Unread::Git),
         }
     }
-    // `git bundle create file`: the file it writes stands as a word of its own.
-    let bundle = (name == "bundle" && rest.first().is_some_and(|word| word.text == "create"))
-        .then(|| rest.get(1))
-        .flatten();
-    if let Some(file) = bundle {
-        match cwd.place(&file.raw).filter(|_| !file.unknown) {
-            Some(places) => {
-                for place in places {
-                    if found.reach(&place, project_path) == Reach::Protected {
-                        found.limits.add(Limit::WriteProtected);
+    // Commands and options that run a program the words name, or one kept elsewhere: not
+    // followed. A long option counts however it is shortened.
+    let long = |word: &Word, full: &str| {
+        let option = word.text.split('=').next().unwrap_or(&word.text);
+        option.len() >= 4 && full.starts_with(option)
+    };
+    let has_long = |names: &[&str]| {
+        rest.iter()
+            .any(|word| names.iter().any(|full| long(word, full)))
+    };
+    let first = rest
+        .iter()
+        .find(|word| !word.text.starts_with('-'))
+        .map(|word| word.text.as_str());
+    let runs_program = match name {
+        "filter-branch" | "difftool" | "mergetool" | "instaweb" | "daemon" | "send-email"
+        | "request-pull" => true,
+        "bisect" => first == Some("run"),
+        "submodule" => rest.iter().any(|word| word.text == "foreach"),
+        "rebase" => {
+            rest.iter()
+                .any(|word| word.text.starts_with("-x") || word.text.starts_with("-i"))
+                || has_long(&["--exec", "--interactive"])
+        }
+        "clone" => {
+            rest.iter()
+                .any(|word| word.text.starts_with("-u") || word.text.starts_with("-c"))
+                || has_long(&[
+                    "--upload-pack",
+                    "--template",
+                    "--separate-git-dir",
+                    "--config",
+                ])
+        }
+        "init" => has_long(&["--template", "--separate-git-dir"]),
+        "fetch" | "pull" | "ls-remote" => has_long(&["--upload-pack"]),
+        "archive" => has_long(&["--exec", "--remote"]),
+        "grep" => {
+            rest.iter().any(|word| word.raw.starts_with("-O"))
+                || has_long(&["--open-files-in-pager"])
+        }
+        _ => has_long(&["--ext-diff"]),
+    };
+    found.wait(runs_program || has_long(&["--receive-pack"]), Unread::Git);
+    // Commands that write where their words say: a new repository or work folder, a bundle,
+    // patches, an archive, files checked out under a prefix. Every plain word, and what
+    // follows an option's `=`, is a place they may write, as is the folder they run in.
+    if matches!(
+        name,
+        "clone"
+            | "init"
+            | "worktree"
+            | "submodule"
+            | "bundle"
+            | "format-patch"
+            | "archive"
+            | "checkout-index"
+            | "merge-file"
+            | "fast-export"
+    ) {
+        let mut named: Vec<(&str, bool)> = Vec::new();
+        if matches!(name, "clone" | "init") {
+            named.push((".", false));
+        }
+        for word in rest {
+            match word.raw.split_once('=') {
+                Some((option, value)) if option.starts_with('-') => {
+                    named.push((value, word.unknown))
+                }
+                _ if word.raw.starts_with('-') => {
+                    // An option the shell fills in may name a place too.
+                    found.wait(word.unknown, Unread::Git);
+                }
+                _ => named.push((word.raw.as_str(), word.unknown)),
+            }
+        }
+        for (path, unknown) in named {
+            match cwd.place(path).filter(|_| !unknown) {
+                Some(places) => {
+                    for place in places {
+                        if found.reach(&place, project_path) == Reach::Protected {
+                            found.limits.add(Limit::WriteProtected);
+                        }
                     }
                 }
+                None => found.wait(true, Unread::Git),
             }
-            None => found.wait(true, Unread::Git),
         }
     }
     let prints = GIT_PRINTS.contains(&name);

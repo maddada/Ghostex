@@ -138,6 +138,7 @@ impl<'a> Reader<'a> {
             match c {
                 ')' if depth == 0 && self.peek(1) == Some(')') => {
                     self.at += 2;
+                    self.shared.spend(self.at - start);
                     return true;
                 }
                 ')' if depth == 0 => break,
@@ -157,7 +158,9 @@ impl<'a> Reader<'a> {
                 _ => self.at += 1,
             }
         }
-        // Not arithmetic: read again as brackets, without what was read out of it.
+        // Not arithmetic: read again as brackets, without what was read out of it. What was
+        // looked at counts as work all the same.
+        self.shared.spend(self.at.saturating_sub(start));
         self.at = start;
         self.out.truncate(found);
         false
@@ -166,10 +169,12 @@ impl<'a> Reader<'a> {
     /// Whether the next of `)`, `;`, a new line and `(` on from here is a `)`: the words up to
     /// it are `case` patterns.
     pub(super) fn pattern_ahead(&self) -> bool {
-        self.chars[self.at + 1..]
+        let rest = &self.chars[self.at + 1..];
+        let found = rest
             .iter()
-            .find(|c| matches!(c, ')' | ';' | '\n' | '('))
-            == Some(&')')
+            .position(|c| matches!(c, ')' | ';' | '\n' | '('));
+        self.shared.spend(found.unwrap_or(rest.len()));
+        found.is_some_and(|at| rest[at] == ')')
     }
 
     /// The commands inside `$(…)` or `<(…)`, the opening already passed. A `cd` in it ends

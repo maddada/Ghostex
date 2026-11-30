@@ -131,6 +131,10 @@ pub(super) struct Found {
     /// How many paths had their links followed. Each costs a look at the disk, so past
     /// [`MAX_FOLLOWED`] the rest are not judged and the command waits.
     pub(super) followed: usize,
+    /// The work the rules have done on this approval's words, in characters looked at, and how
+    /// much the text allows: past it the command is not read ([`Found::spend`]).
+    pub(super) spent: usize,
+    pub(super) allowed: usize,
 }
 
 /// How many paths of one approval have their links followed.
@@ -145,6 +149,17 @@ impl Found {
             return Reach::Inside;
         }
         reach(path, project_path)
+    }
+
+    /// Counts `work` characters looked at by a rule. False once the text's allowance is used
+    /// up: the command is then not read, and the rule stops.
+    pub(super) fn spend(&mut self, work: usize) -> bool {
+        self.spent = self.spent.saturating_add(work);
+        if self.spent > self.allowed {
+            self.wait(true, Unread::Long);
+            return false;
+        }
+        true
     }
 
     /// The command is not read for certain when `when` holds, for this reason.
@@ -216,7 +231,10 @@ pub(in crate::server) fn asked(
     });
     let project = project.as_deref().filter(|path| !path.is_empty());
     let mut reading = read(text);
-    let mut found = Found::default();
+    let mut found = Found {
+        allowed: 128 * text.len() + 16384,
+        ..Found::default()
+    };
     // What a file change reaches (autopilot_write_reach.rs): the paths an edit's card names,
     // and the files a shell command that runs writes.
     let mut no_path = false;
@@ -230,9 +248,11 @@ pub(in crate::server) fn asked(
         // A card that shows only the tool's own name names no file.
         let named = named_paths(text).filter(|_| !text.trim().eq_ignore_ascii_case(tool));
         match named {
+            // More files than Autopilot follows the links of: the rest would go unjudged.
+            Some(paths) if paths.len() > MAX_FOLLOWED => no_path = true,
             Some(paths) => {
                 for path in &paths {
-                    match reach(path, project_path) {
+                    match found.reach(path, project_path) {
                         Reach::Inside => {}
                         Reach::Outside => found.limits.add(outside),
                         Reach::Protected => found.limits.add(Limit::WriteProtected),
@@ -255,6 +275,13 @@ pub(in crate::server) fn asked(
         // An option of a file program that is not one the reader knows: what it writes cannot
         // be told.
         found.wait(writes.unsure, Unread::Option);
+        // `rsync --delete` removes what its source does not hold from where it copies to.
+        let removes = command.words.get(command.program).is_some_and(|word| {
+            named_program(word) == "rsync"
+                && command.words[command.program + 1..]
+                    .iter()
+                    .any(|word| word.text.starts_with("--del"))
+        });
         for file in writes.files {
             written += usize::from(!linker);
             // A path the shell fills in, or a relative one after a `cd` to a folder the text
@@ -269,7 +296,12 @@ pub(in crate::server) fn asked(
             for place in places {
                 match found.reach(&place, project_path) {
                     Reach::Inside => {}
-                    Reach::Outside => writes_outside = true,
+                    Reach::Outside => {
+                        writes_outside = true;
+                        if removes {
+                            found.limits.add(Limit::DeleteOutside);
+                        }
+                    }
                     Reach::Protected => found.limits.add(Limit::WriteProtected),
                 }
             }
@@ -330,7 +362,7 @@ pub(in crate::server) fn asked(
             found.limits.add(Limit::PostPublicly);
         }
     }
-    found.git_env = contains_any(text, &["git_config", "git_exec_path"]);
+    found.git_env = sets_git_variable(text);
     for command in reading.commands.iter().chain(loose.iter().flatten()) {
         word_limits(command, project, project_path, &mut found);
     }
@@ -599,7 +631,7 @@ pub(super) fn outside_as_written(word: &str, project: Option<&str>) -> bool {
     if word.starts_with('~')
         || word.starts_with("$home")
         || word.starts_with("$env:userprofile")
-        || word.starts_with("..")
+        || word.split('/').any(|part| part == "..")
     {
         return true;
     }
@@ -610,6 +642,52 @@ pub(super) fn outside_as_written(word: &str, project: Option<&str>) -> bool {
         && !word.starts_with("/tmp")
         && !word.starts_with("/private/tmp")
         && project.is_none_or(|project| !word.starts_with(project))
+}
+
+/// Whether the text (lowercased) sets one of git's own variables other than the few that
+/// change nothing git runs or writes: `GIT_CONFIG_*` can hold an alias, `GIT_DIR` and
+/// `GIT_WORK_TREE` move what it works on, `GIT_TEMPLATE_DIR` copies hooks in, `GIT_TRACE`
+/// names a file, `GIT_SSH_COMMAND` a program.
+fn sets_git_variable(text: &str) -> bool {
+    const PLAIN: [&str; 10] = [
+        "git_terminal_prompt",
+        "git_optional_locks",
+        "git_author_name",
+        "git_author_email",
+        "git_author_date",
+        "git_committer_name",
+        "git_committer_email",
+        "git_committer_date",
+        "git_merge_autoedit",
+        "git_lfs_skip_smudge",
+    ];
+    // A pager or an editor that is nothing but `cat`, `true` or `:`.
+    const QUIET: [&str; 8] = [
+        "git_pager=cat ",
+        "git_pager= ",
+        "git_editor=true ",
+        "git_editor=: ",
+        "git_sequence_editor=true ",
+        "git_sequence_editor=: ",
+        "git_pager=cat;",
+        "git_editor=true;",
+    ];
+    let bytes = text.as_bytes();
+    text.match_indices("git_").any(|(at, _)| {
+        // The start of a name, not the middle of one.
+        if at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_') {
+            return false;
+        }
+        let name: String = text[at..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        let rest = &text[at + name.len()..];
+        if !rest.starts_with('=') && !rest.starts_with("+=") {
+            return false;
+        }
+        !PLAIN.contains(&name.as_str()) && !QUIET.iter().any(|quiet| text[at..].starts_with(quiet))
+    })
 }
 
 /// A path a delete command is given that lies outside the project: the home folder, a path with

@@ -41,33 +41,32 @@ pub(super) fn expand_braces(chars: &[(char, bool)]) -> (Vec<String>, bool) {
     (done, unknown)
 }
 
-/// The first `{…,…}` of a word: where it opens and closes, and its commas.
+/// The first `{…,…}` of a word: where it opens and closes, and its commas. One pass over the
+/// word, whatever is left open in it.
 fn brace_group(item: &[(char, bool)]) -> Option<(usize, usize, Vec<usize>)> {
-    for open in 0..item.len() {
-        if item[open] != ('{', false) {
-            continue;
-        }
-        let mut depth = 1;
-        let mut commas = Vec::new();
-        for (offset, entry) in item[open + 1..].iter().enumerate() {
-            let at = open + 1 + offset;
-            match entry {
-                ('{', false) => depth += 1,
-                ('}', false) => {
-                    depth -= 1;
-                    if depth == 0 {
-                        if !commas.is_empty() {
-                            return Some((open, at, commas));
-                        }
-                        break;
+    // The braces open here, each with the commas that stand right inside it.
+    let mut open: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut first: Option<(usize, usize, Vec<usize>)> = None;
+    for (at, entry) in item.iter().enumerate() {
+        match entry {
+            ('{', false) => open.push((at, Vec::new())),
+            ('}', false) => {
+                if let Some((start, commas)) = open.pop() {
+                    let earlier = first.as_ref().is_none_or(|(found, _, _)| start < *found);
+                    if !commas.is_empty() && earlier {
+                        first = Some((start, at, commas));
                     }
                 }
-                (',', false) if depth == 1 => commas.push(at),
-                _ => {}
             }
+            (',', false) => {
+                if let Some((_, commas)) = open.last_mut() {
+                    commas.push(at);
+                }
+            }
+            _ => {}
         }
     }
-    None
+    first
 }
 
 fn has_brace_range(item: &[(char, bool)]) -> bool {

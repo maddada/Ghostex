@@ -60,6 +60,13 @@ impl Shared {
         self.why.set(all);
     }
 
+    /// A variable was set where the command before it may have failed.
+    pub(super) fn chained(&self) {
+        let mut all = self.why.get();
+        all.chained();
+        self.why.set(all);
+    }
+
     pub(super) fn why(&self) -> Unreads {
         self.why.get()
     }
@@ -297,11 +304,15 @@ impl<'a> Reader<'a> {
     /// before this point ([`Place`]), and nothing that may set any variable ran since.
     pub(super) fn holds(&self, place: &Place) -> bool {
         let same_chain = place.chain == self.chain && !self.chain_or && !self.chain_pipe;
-        place.at <= self.at
+        let before = place.at <= self.at
             && !place.apart
             && self.scope.starts_with(&place.scope)
-            && (place.alone || same_chain)
-            && self.at < self.facts.unseen_from
+            && self.at < self.facts.unseen_from;
+        // Set after an `&&` or an `||` and used past the end of that chain: it may not be set.
+        if before && !(place.alone || same_chain) {
+            self.shared.chained();
+        }
+        before && (place.alone || same_chain)
     }
 
     /// `$HOME` is the home folder here: the text leaves it alone.

@@ -46,17 +46,17 @@ pub(super) fn runs_its_flag(word: &str) -> bool {
 }
 
 /// A shell's flag after which its words are its command: `-c`, alone or among other letters
-/// (`-lc`, `-ce`, `-xec`), `--command`, and PowerShell's `-Command` however it is shortened.
-/// Takes the word lowercased.
-pub(super) fn is_command_flag(lower: &str) -> bool {
-    let lower = lower.to_ascii_lowercase();
+/// (`-lc`, `-ce`, `-xec`), `--command`, and PowerShell's `-Command` shortened to three letters
+/// or more. The letters are read as written: `-C` is another option (`noclobber`).
+pub(super) fn is_command_flag(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
     lower == "--command"
-        || (lower.len() >= 3 && "-command".starts_with(&lower))
-        || (lower.starts_with('-')
-            && !lower.starts_with("--")
-            && lower.len() >= 2
-            && lower[1..].chars().all(|c| c.is_ascii_alphabetic())
-            && lower.contains('c'))
+        || (lower.len() >= 4 && "-command".starts_with(&lower))
+        || (text.starts_with('-')
+            && !text.starts_with("--")
+            && text.len() >= 2
+            && text[1..].chars().all(|c| c.is_ascii_alphabetic())
+            && text.contains('c'))
 }
 
 /// The program a word names: its last path part, without `.exe` however it is cased.
@@ -86,9 +86,11 @@ const INTERPRETERS: [&str; 12] = [
     "osascript",
 ];
 
-/// Whether a command whose program stands at `words[0]` is a shell or an interpreter that takes
-/// the program to run from what it is given to read: no `-c` or `-e` with the code, no file
-/// named to run (`bash`, `sh -s`, `python3 -`).
+/// Whether a command whose program stands at `words[0]` is a shell or an interpreter that may
+/// take the program to run from what it is given to read. It does not only when its words are
+/// a shape read in full: its code after a flag for code, or a file named to run, with nothing
+/// before either but options known to take no value. Anything else may read its program
+/// (`bash`, `sh -s`, `sh -C`, `bash -o errexit`, `python3 -`, `python3 -W ignore`).
 pub(super) fn runs_what_it_reads(words: &[super::reader::Word]) -> bool {
     let Some(first) = words.first() else {
         return false;
@@ -98,17 +100,96 @@ pub(super) fn runs_what_it_reads(words: &[super::reader::Word]) -> bool {
     if !shell && !INTERPRETERS.contains(&name.as_str()) {
         return false;
     }
-    let after = &words[1..];
-    let coded = after.iter().any(|word| {
-        let text = word.text.to_ascii_lowercase();
-        is_command_flag(&text) || matches!(text.as_str(), "-e" | "-p" | "--eval" | "--print" | "-m")
-    });
-    let from_input = shell && after.iter().any(|word| word.text == "-s");
-    let named = after
-        .iter()
-        .any(|word| !word.text.starts_with('-') || word.text.len() == 1 && !shell);
-    let dash = after.iter().any(|word| word.text == "-");
-    !coded && (from_input || dash || !named)
+    !input_is_data(&name, shell, &words[1..])
+}
+
+/// Whether the words after a shell or an interpreter name its program, so what it reads is
+/// only data to that program.
+fn input_is_data(name: &str, shell: bool, after: &[super::reader::Word]) -> bool {
+    let letters = |text: &str, known: &str| {
+        text.len() >= 2 && !text.starts_with("--") && text[1..].chars().all(|c| known.contains(c))
+    };
+    for (at, word) in after.iter().enumerate() {
+        // A word the shell fills in may be any option.
+        if word.expands {
+            return false;
+        }
+        let text = word.text.as_str();
+        let code_follows = after.get(at + 1).is_some();
+        if !text.starts_with('-') {
+            // A file to run, or a command of its own (`bun run`, `deno task`).
+            return true;
+        }
+        if text == "-" {
+            return false;
+        }
+        let lower = text.to_ascii_lowercase();
+        if matches!(name, "pwsh" | "powershell") {
+            if lower.len() >= 2 && ("-command".starts_with(&lower) || "-file".starts_with(&lower)) {
+                return code_follows;
+            }
+            if matches!(lower.as_str(), "-noprofile" | "-nologo" | "-noninteractive") {
+                continue;
+            }
+            return false;
+        }
+        if shell {
+            if matches!(
+                text,
+                "--norc" | "--noprofile" | "--login" | "--posix" | "--"
+            ) {
+                continue;
+            }
+            // `s` reads the commands from its input; a capital, or a letter with a value
+            // (`-o`), is not followed.
+            if !letters(text, "ceuxlivfabhmnp") {
+                return false;
+            }
+            if text.contains('c') {
+                return code_follows;
+            }
+            continue;
+        }
+        let coded = match name {
+            "python" | "python3" => {
+                if text == "-m" {
+                    return code_follows;
+                }
+                if !letters(text, "IuBEsSOqbc") {
+                    return false;
+                }
+                text.contains('c')
+            }
+            "perl" | "ruby" => {
+                if !letters(text, "neplawE0") {
+                    return false;
+                }
+                text.contains(['e', 'E'])
+            }
+            "node" | "bun" | "deno" | "tsx" => {
+                if !matches!(text, "-e" | "--eval" | "-p" | "--print") {
+                    return false;
+                }
+                true
+            }
+            "php" => {
+                if text != "-r" {
+                    return false;
+                }
+                true
+            }
+            _ => {
+                if text != "-e" {
+                    return false;
+                }
+                true
+            }
+        };
+        if coded {
+            return code_follows;
+        }
+    }
+    false
 }
 
 /// Names the shell sets by itself, or that change how it reads: never taken as known, whatever

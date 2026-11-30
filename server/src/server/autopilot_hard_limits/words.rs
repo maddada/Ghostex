@@ -271,7 +271,8 @@ pub(super) fn word_limits(
     // `xargs` hands the program words the text does not show: only a program that can do
     // nothing but read and print may take them.
     if command.fed {
-        found.wait(!READERS.contains(&name), Unread::Xargs);
+        // Not `rg` either: `--pre` among the words it is handed names a program to run.
+        found.wait(!READERS.contains(&name) || name == "rg", Unread::Xargs);
     }
     // A program this has no rule for, given a word that names a protected place: whether it
     // reads the file or writes it cannot be told.
@@ -283,11 +284,18 @@ pub(super) fn word_limits(
         || writes_files(name);
     if known {
         // `rg --pre` names a program to run on every file.
+        // `rg --pre` and `--hostname-bin` name a program to run; a word the shell fills in
+        // may be either.
         found.wait(
             name == "rg"
                 && words[at + 1..]
                     .iter()
-                    .any(|word| word.text.starts_with("--pre")),
+                    .take_while(|word| word.text != "--")
+                    .any(|word| {
+                        word.text.starts_with("--pre")
+                            || word.text.starts_with("--hostname-bin")
+                            || word.starts_open
+                    }),
             Unread::Option,
         );
         return;
@@ -296,18 +304,28 @@ pub(super) fn word_limits(
         // What follows an option's `=`, or a letter of it, may be the path too.
         let named: Vec<&str> = match word.raw.split_once('=') {
             Some((option, value)) if option.starts_with('-') => vec![value],
-            _ if word.raw.starts_with('-') && !word.raw.starts_with("--") => word
-                .raw
-                .char_indices()
-                .skip(2)
-                .map(|(at, _)| &word.raw[at..])
-                .collect(),
+            // A letter's value starts somewhere in the word's first part (`-ft.git/hooks`,
+            // `-o/etc/x`): each place it may start, and no further.
+            _ if word.raw.starts_with('-') && !word.raw.starts_with("--") => {
+                let first = word.raw.find('/').unwrap_or(word.raw.len());
+                word.raw
+                    .char_indices()
+                    .map(|(at, _)| at)
+                    .chain([word.raw.len()])
+                    .filter(|at| (2..=first).contains(at) && *at < word.raw.len())
+                    .map(|at| &word.raw[at..])
+                    .collect()
+            }
             _ if word.raw.starts_with('-') => Vec::new(),
             _ => vec![word.raw.as_str()],
         };
         for path in named {
             let places = placed(&command.cwd, path).unwrap_or_else(|| vec![path.to_string()]);
             for place in places {
+                // Every name looked at is work: a word made of thousands of them is not read.
+                if !found.spend(place.len() + 16) {
+                    return;
+                }
                 // By its name, and for a word that is a path of its own, with its links
                 // followed.
                 let follows = !word.raw.starts_with('-') && !word.unknown;

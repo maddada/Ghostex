@@ -5774,8 +5774,9 @@ when Claude itself flags a request for where it reaches (a file outside the
 project, a sensitive file), Autopilot approves it as it always did, whatever
 the switch says. A Claude chat in a terminal is held to both limits like any
 other agent. Only you can let Autopilot do more (turn on a hard limit,
-raise its level, let it answer approval cards): an agent that tries is refused
-and told to ask you.
+raise its level, let it answer approval cards or questions, or answer them
+sooner, turn its check-up on): an agent that tries is refused and told to ask
+you.
 
 **The supervisor** is an agent that wakes only for judgment calls: a question
 with no recommended choice, or a session the rules could not keep moving. It

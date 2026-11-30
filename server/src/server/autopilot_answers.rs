@@ -77,13 +77,17 @@ pub(super) struct PromptMemory {
     /// The commands in a row that Autopilot declined because it could not read them, each by
     /// its prompt; emptied when it approves one.
     rewrites: Vec<String>,
+    /// When it declined one for that, for the hour's cap: an approval does not empty this.
+    rewrite_times: Vec<i64>,
 }
 
 impl PromptMemory {
     /// Counts a command declined for not being readable.
-    fn declined_unread(&mut self, fingerprint: &str) {
+    fn declined_unread(&mut self, fingerprint: &str, now: i64) {
         if !self.rewrites.iter().any(|prompt| prompt == fingerprint) {
             self.rewrites.push(fingerprint.to_string());
+            self.rewrite_times.retain(|at| now - at < 3_600_000);
+            self.rewrite_times.push(now);
         }
     }
 
@@ -612,6 +616,9 @@ const REWRITE_MESSAGE: &str = "Ghostex: [Autopilot] I declined that command: I a
 /// waits for the user: an agent that keeps sending such commands is not getting anywhere.
 const MAX_REWRITES: usize = 3;
 
+/// And how many it declines for that in one hour, approvals between them or not.
+const MAX_REWRITES_AN_HOUR: usize = 12;
+
 /// The decline of a command that could not be read, as the act and its log line.
 fn rewrite(params: Value, why: Unreads) -> PromptAct {
     let did = format!(
@@ -634,13 +641,27 @@ fn rewrite_guard(
     fingerprint: &str,
     verdict: Verdict,
     read_only: bool,
+    now: i64,
 ) -> Verdict {
     // The prompt being judged is not counted against itself.
-    let before = memory
+    let in_a_row = memory
         .rewrites
         .iter()
         .filter(|prompt| prompt.as_str() != fingerprint)
         .count();
+    // An agent that gets an easy command approved between such declines is stopped by the
+    // hour's count instead.
+    let this_hour = memory
+        .rewrite_times
+        .iter()
+        .filter(|at| now - **at < 3_600_000)
+        .count();
+    let again = memory.rewrites.iter().any(|prompt| prompt == fingerprint);
+    let before = if this_hour >= MAX_REWRITES_AN_HOUR && !again {
+        MAX_REWRITES
+    } else {
+        in_a_row
+    };
     match verdict {
         Verdict::Rewrite(_) if before >= MAX_REWRITES && read_only => {
             Verdict::Decline(
@@ -795,23 +816,27 @@ pub(super) fn decide_prompt(
                                 false,
                             ),
                             read_only,
+                            now,
                         ),
                         waited,
                     ) {
                         Verdict::Wait => wait(),
                         Verdict::Hold(after_ms) => hold(after_ms),
                         Verdict::Rewrite(why) => {
-                            memory.declined_unread(&fingerprint);
+                            memory.declined_unread(&fingerprint, now);
                             decision("unread", saw, rewrite(body(2), why))
                         }
-                        Verdict::Approve => decision(
-                            "approval",
-                            saw,
-                            PromptAct::Answer {
-                                params: body(0),
-                                did: "Approved it (Approve).".to_string(),
-                            },
-                        ),
+                        Verdict::Approve => {
+                            memory.rewrites.clear();
+                            decision(
+                                "approval",
+                                saw,
+                                PromptAct::Answer {
+                                    params: body(0),
+                                    did: "Approved it (Approve).".to_string(),
+                                },
+                            )
+                        }
                         Verdict::Decline(note, why, did) => decision(
                             "hard-limit",
                             saw,
@@ -959,6 +984,7 @@ pub(super) fn decide_prompt(
                     &fingerprint,
                     verdict(config, class, read_only, reads_only(&tool, &text)),
                     read_only,
+                    now,
                 ) {
                     Verdict::Wait => Verdict::Wait,
                     _ if crate::acp::is_codex_network_ask(reason.as_deref()) => Verdict::Leave(
@@ -1122,7 +1148,7 @@ pub(super) fn decide_prompt(
                         }
                     }
                     Verdict::Rewrite(why) => {
-                        memory.declined_unread(&fingerprint);
+                        memory.declined_unread(&fingerprint, now);
                         decision(
                             "unread",
                             saw,
@@ -1232,6 +1258,7 @@ pub(super) fn decide_prompt(
             &fingerprint,
             verdict(config, class, read_only && !trust, reads),
             read_only && !trust,
+            now,
         ) {
             Verdict::Wait => Verdict::Wait,
             // CDXC:Autopilot 2026-11-29 WHY: A command read off a Copilot, Antigravity or Grok panel, or a Claude panel no hook named, reached Autopilot cut like the card (12 lines and 1,600 characters, 8 lines for Grok, 80 lines for Claude), started below a line output could plant, or with its start above the screen, so what it judged was not all that runs. Such an approval always waits for the user, at every level, as a hook approval whose summary was cut does.
@@ -1257,7 +1284,7 @@ pub(super) fn decide_prompt(
             Verdict::Hold(after_ms) => hold(after_ms),
             Verdict::Rewrite(why) => match no {
                 Some(index) => {
-                    memory.declined_unread(&fingerprint);
+                    memory.declined_unread(&fingerprint, now);
                     decision("unread", saw, rewrite(body(index), why))
                 }
                 None => decision(

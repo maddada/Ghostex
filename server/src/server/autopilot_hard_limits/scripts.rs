@@ -1,7 +1,12 @@
 //! Scripts handed to `sed` and `perl` as words: whether one only edits the text it reads.
 
-/// Whether a sed script only edits the text it reads: every command in it is one this knows,
-/// none runs a command (`e`, the `e` flag of `s`) or writes a file of its own (`w`, `W`).
+/// Whether a sed script only edits the text it reads. Only a small shape is read, and it must
+/// be read to its end: addresses that are lines, `$` or `/patterns/`, and the commands `s`, `y`,
+/// `p`, `d`, `D`, `P`, `n`, `N`, `h`, `H`, `g`, `G`, `x`, `=`, `l`, `z`, `q`, `Q` and braces, each
+/// followed by a `;`, a new line, a `}` or the end. Anything else is not read: a command that
+/// runs one (`e`, the `e` flag of `s`) or writes a file (`w`, `W`), text to add, a label, a file
+/// to read, a pattern whose brackets hold its own delimiter (sed versions disagree on where
+/// such a pattern ends).
 pub(super) fn sed_only_edits(script: &str) -> bool {
     let chars: Vec<char> = script.chars().collect();
     let mut at = 0;
@@ -10,6 +15,58 @@ pub(super) fn sed_only_edits(script: &str) -> bool {
         while *at < chars.len() {
             match chars[*at] {
                 '\\' => *at += 2,
+                c if c == end => {
+                    *at += 1;
+                    return true;
+                }
+                _ => *at += 1,
+            }
+        }
+        false
+    };
+    // The same for a pattern, where `[…]` holds characters as they are: false when a bracket
+    // is left open or holds the delimiter or a new line.
+    let pattern_to = |at: &mut usize, end: char| -> bool {
+        while *at < chars.len() {
+            match chars[*at] {
+                '\\' => *at += 2,
+                '[' => {
+                    *at += 1;
+                    if chars.get(*at) == Some(&'^') {
+                        *at += 1;
+                    }
+                    // A `]` right at the start is one of its characters.
+                    if chars.get(*at) == Some(&']') {
+                        *at += 1;
+                    }
+                    loop {
+                        match chars.get(*at).copied() {
+                            None | Some('\n') => return false,
+                            Some(c) if c == end => return false,
+                            Some(']') => {
+                                *at += 1;
+                                break;
+                            }
+                            // `[:alpha:]`, `[=a=]`, `[.a.]` inside the brackets.
+                            Some('[') if matches!(chars.get(*at + 1), Some(':' | '=' | '.')) => {
+                                let kind = chars[*at + 1];
+                                *at += 2;
+                                loop {
+                                    match (chars.get(*at).copied(), chars.get(*at + 1).copied()) {
+                                        (None, _) | (Some('\n'), _) => return false,
+                                        (Some(c), _) if c == end => return false,
+                                        (Some(c), Some(']')) if c == kind => {
+                                            *at += 2;
+                                            break;
+                                        }
+                                        _ => *at += 1,
+                                    }
+                                }
+                            }
+                            Some(_) => *at += 1,
+                        }
+                    }
+                }
                 c if c == end => {
                     *at += 1;
                     return true;
@@ -38,7 +95,7 @@ pub(super) fn sed_only_edits(script: &str) -> bool {
             Some('/') => {
                 *at += 1;
                 // The pattern's own flags (`/x/I`).
-                let closed = to(at, '/');
+                let closed = pattern_to(at, '/');
                 while chars
                     .get(*at)
                     .is_some_and(|c| matches!(c, 'i' | 'I' | 'm' | 'M'))
@@ -47,6 +104,8 @@ pub(super) fn sed_only_edits(script: &str) -> bool {
                 }
                 closed
             }
+            // A pattern with a delimiter of its own (`\,x,`) is not read.
+            Some('\\') => false,
             _ => true,
         }
     };
@@ -79,36 +138,61 @@ pub(super) fn sed_only_edits(script: &str) -> bool {
                 let Some(delimiter) = chars.get(at).copied() else {
                     return false;
                 };
+                // A delimiter that means something in a pattern is not read.
+                if delimiter.is_alphanumeric()
+                    || delimiter.is_whitespace()
+                    || matches!(delimiter, '\\' | '[' | ']')
+                {
+                    return false;
+                }
                 at += 1;
-                if !to(&mut at, delimiter) || !to(&mut at, delimiter) {
+                let first = if command == 's' {
+                    pattern_to(&mut at, delimiter)
+                } else {
+                    to(&mut at, delimiter)
+                };
+                if !first || !to(&mut at, delimiter) {
                     return false;
                 }
                 while let Some(flag) = chars.get(at).copied() {
                     match flag {
-                        'g' | 'p' | 'i' | 'I' | 'm' | 'M' => at += 1,
-                        flag if flag.is_ascii_digit() => at += 1,
-                        ';' | '}' | ' ' | '\n' => break,
-                        // `e` runs the result as a command, `w` writes a file.
-                        _ => return false,
+                        'g' | 'p' | 'i' | 'I' | 'm' | 'M' if command == 's' => at += 1,
+                        flag if flag.is_ascii_digit() && command == 's' => at += 1,
+                        _ => break,
                     }
                 }
             }
-            'p' | 'd' | 'D' | 'P' | 'n' | 'N' | 'h' | 'H' | 'g' | 'G' | 'x' | '=' | 'l' | 'F'
-            | 'z' | '{' | '}' => {}
-            'q' | 'Q' => {
+            'p' | 'd' | 'D' | 'P' | 'n' | 'N' | 'h' | 'H' | 'g' | 'G' | 'x' | '=' | 'z' => {}
+            '{' | '}' => continue,
+            'q' | 'Q' | 'l' => {
                 while chars.get(at).is_some_and(|c| c.is_ascii_digit()) {
                     at += 1;
                 }
             }
-            // Text to add, a label to go to, a file to read: the rest of the line.
-            'a' | 'i' | 'c' | 'b' | 't' | 'T' | ':' | 'r' | 'R' => {
-                while chars.get(at).is_some_and(|c| {
-                    *c != '\n' && (*c != ';' || matches!(command, 'a' | 'i' | 'c'))
-                }) {
-                    at += 1;
+            // Text to add or put in place of the line: every sed takes it to the end of the
+            // line, and on over a line that ends with a backslash. Nothing in it is a command.
+            'a' | 'i' | 'c' => {
+                while let Some(c) = chars.get(at).copied() {
+                    if c == '\\' {
+                        at += 2;
+                    } else if c == '\n' {
+                        break;
+                    } else {
+                        at += 1;
+                    }
                 }
+                at = at.min(chars.len());
             }
+            // `e` runs a command, `w` writes a file; a label and a file to read run to the
+            // end of a line that sed versions end at different places.
             _ => return false,
+        }
+        // The command ends here, or it is not one this reads.
+        while chars.get(at).is_some_and(|c| matches!(c, ' ' | '\t')) {
+            at += 1;
+        }
+        if !matches!(chars.get(at), None | Some(';' | '\n' | '}')) {
+            return false;
         }
     }
     true
@@ -143,79 +227,65 @@ pub(super) fn awk_only_prints(after: &[crate::server::autopilot_limit_words::Wor
         .is_none_or(|word| !word.unknown && awk_program_only_prints(&word.raw))
 }
 
+/// Whether an awk program only reads and prints. It is not parsed into statements, since where
+/// a `/` starts a pattern cannot be told for sure; it is searched instead, so that nothing a
+/// reading could get wrong decides it. Not read: `system`, `getline`, gawk's `@`, a backtick, a
+/// line carried on with a backslash; and from the first `{` on (the actions, where a `print`
+/// can stand), a `|` that is not `||`, and a `>` when the program holds a `print`. Text inside
+/// `"…"` is left out of the search only when the program holds no `/` at all, so no pattern
+/// can hold a quote that hides the rest.
 fn awk_program_only_prints(code: &str) -> bool {
-    let chars: Vec<char> = code.chars().collect();
-    let mut at = 0;
-    // Whether a `/` here starts a pattern: after an operator or at the start, not after a value.
-    let mut operand_next = true;
-    let mut printing = false;
-    let mut depth = 0i32;
-    while at < chars.len() {
-        let c = chars[at];
-        match c {
-            '"' => {
-                at += 1;
-                while at < chars.len() && chars[at] != '"' {
-                    at += if chars[at] == '\\' { 2 } else { 1 };
-                }
-                operand_next = false;
-            }
-            '/' if operand_next => {
-                at += 1;
-                while at < chars.len() && chars[at] != '/' {
-                    at += if chars[at] == '\\' { 2 } else { 1 };
-                }
-                operand_next = false;
-            }
-            '#' => {
-                while at < chars.len() && chars[at] != '\n' {
-                    at += 1;
-                }
-                continue;
-            }
-            '|' if chars.get(at + 1) == Some(&'|') => {
-                at += 1;
-                operand_next = true;
-            }
-            // A pipe to or from a command, or something of gawk's own.
-            '|' | '@' | '`' => return false,
-            // After `print`, a `>` outside brackets sends the output to a file.
-            '>' if printing && depth == 0 => return false,
-            '(' => {
-                depth += 1;
-                operand_next = true;
-            }
-            ')' => {
-                depth -= 1;
-                operand_next = false;
-            }
-            ';' | '}' | '\n' | '{' => {
-                printing = false;
-                operand_next = true;
-            }
-            c if c.is_ascii_alphabetic() || c == '_' => {
-                let start = at;
-                while at < chars.len() && (chars[at].is_ascii_alphanumeric() || chars[at] == '_') {
-                    at += 1;
-                }
-                let word: String = chars[start..at].iter().collect();
-                match word.as_str() {
-                    "system" => return false,
-                    "print" | "printf" => {
-                        printing = true;
-                        operand_next = true;
-                    }
-                    _ => operand_next = false,
-                }
-                continue;
-            }
-            c if c.is_whitespace() => {}
-            c if c.is_ascii_digit() || c == '$' => operand_next = false,
-            _ => operand_next = true,
-        }
-        at += 1;
+    if code.contains(['`', '@']) || code.contains("\\\n") || code.contains("\\\r") {
+        return false;
     }
-    true
+    let patterns = code.contains('/');
+    // What is searched: the program without its strings and comments when it holds no `/`.
+    let mut searched = String::new();
+    if patterns {
+        searched.push_str(code);
+    } else {
+        let chars: Vec<char> = code.chars().collect();
+        let mut at = 0;
+        while at < chars.len() {
+            match chars[at] {
+                '"' => {
+                    at += 1;
+                    loop {
+                        match chars.get(at) {
+                            // Left open, or over a line's end.
+                            None | Some('\n') => return false,
+                            Some('\\') => at += 2,
+                            Some('"') => break,
+                            Some(_) => at += 1,
+                        }
+                    }
+                    searched.push_str("\"\"");
+                }
+                '#' => {
+                    while at < chars.len() && chars[at] != '\n' {
+                        at += 1;
+                    }
+                    continue;
+                }
+                c => searched.push(c),
+            }
+            at += 1;
+        }
+    }
+    if searched.contains("system") || searched.contains("getline") {
+        return false;
+    }
+    // Before the first `{` stands a pattern, where nothing prints: a `>` there compares and a
+    // `|` there is part of a pattern. (A `{` inside a pattern only makes this start earlier.)
+    let action = searched.find('{').unwrap_or(searched.len());
+    let acts = &searched.as_bytes()[action..];
+    let pipes = acts.iter().enumerate().any(|(at, byte)| {
+        *byte == b'|' && acts.get(at + 1) != Some(&b'|') && (at == 0 || acts[at - 1] != b'|')
+    });
+    if pipes {
+        return false;
+    }
+    !(searched.contains("print") && acts.contains(&b'>'))
 }
 
 /// Whether every script `sed` is given only edits the text it reads ([`sed_only_edits`]), and
@@ -274,40 +344,84 @@ pub(super) fn sed_scripts_only_edit(after: &[crate::server::autopilot_limit_word
 }
 
 /// Whether the code `perl` is given with `-e` is nothing but text substitutions (`s/a/b/g`,
-/// `tr/a/b/`, several with `;` between them, none with the `e` flag that runs the replacement
-/// as code). Without `-e` it runs a script file, which is a script like any other. Words as
-/// written.
+/// `tr/a/b/`, several with `;` between them). Its options must be the few read here (`-p`, `-n`,
+/// `-l`, `-a`, `-i` with an ending, `-0`, `-w`, `-e`); a module to load, a folder to search or
+/// any other option is not read. Without `-e` it runs a script file, which is a script like any
+/// other. Words as written.
 pub(super) fn perl_code_only_substitutes(
     after: &[crate::server::autopilot_limit_words::Word],
 ) -> bool {
-    for (at, word) in after.iter().enumerate() {
+    let mut at = 0;
+    while let Some(word) = after.get(at) {
         let raw = word.raw.as_str();
-        if !raw.starts_with('-') || raw.starts_with("--") {
-            continue;
+        at += 1;
+        if !raw.starts_with('-') || raw == "-" {
+            // The script file, or the files the code reads.
+            break;
         }
-        let Some(found) = raw[1..].find(['e', 'E']) else {
-            continue;
-        };
-        let attached = &raw[1 + found + 1..];
-        let code = if attached.is_empty() {
-            match after.get(at + 1) {
-                Some(code) if !code.unknown => code.raw.as_str(),
+        if raw == "--" {
+            break;
+        }
+        if raw.starts_with("--") || word.expands {
+            return false;
+        }
+        let mut letters = raw[1..].chars().peekable();
+        let mut coded = false;
+        while let Some(letter) = letters.next() {
+            match letter {
+                'p' | 'n' | 'l' | 'a' | 'w' | '0' => {}
+                // The ending of the copy it keeps runs to the end of the word.
+                'i' => {
+                    let ending: String = letters.by_ref().collect();
+                    if !ending.is_empty()
+                        && !(ending.starts_with(['.', '~'])
+                            && ending
+                                .chars()
+                                .all(|c| c.is_alphanumeric() || ".~_-".contains(c)))
+                    {
+                        return false;
+                    }
+                }
+                'e' | 'E' if letters.peek().is_none() => coded = true,
                 _ => return false,
             }
-        } else if word.unknown {
-            return false;
-        } else {
-            attached
-        };
-        if !perl_only_substitutes(code) {
-            return false;
+        }
+        if coded {
+            match after.get(at) {
+                Some(code) if !code.unknown && perl_only_substitutes(&code.raw) => at += 1,
+                _ => return false,
+            }
         }
     }
     true
 }
 
+/// Whether Perl code is only `s`, `tr` and `y` with plain text in them. Perl runs code inside
+/// a pattern (`(?{…})`) and puts values and the results of code into both parts (`$name`,
+/// `@{[…]}`), with or without the `e` flag, so a part that holds an `@`, a backtick, a `(?{`
+/// or a `$` before anything but a digit, an `&` or the end of a group is not read.
 fn perl_only_substitutes(code: &str) -> bool {
     let chars: Vec<char> = code.chars().collect();
+    let plain = |part: &[char]| -> bool {
+        let mut at = 0;
+        while at < part.len() {
+            match part[at] {
+                '\\' => at += 1,
+                '@' | '`' => return false,
+                '(' if part.get(at + 1) == Some(&'?')
+                    && matches!(part.get(at + 2), Some('{' | '?' | 'p' | 'P' | '&' | 'R')) =>
+                {
+                    return false
+                }
+                '$' if !matches!(part.get(at + 1), None | Some('0'..='9' | '&' | ')' | '|')) => {
+                    return false
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        true
+    };
     let mut at = 0;
     loop {
         while chars
@@ -337,12 +451,17 @@ fn perl_only_substitutes(code: &str) -> bool {
         let Some(delimiter) = chars.get(at).copied() else {
             return false;
         };
-        // A bracket as the delimiter pairs with another: not read.
-        if delimiter.is_alphanumeric() || delimiter.is_whitespace() || "({[<".contains(delimiter) {
+        // A bracket as the delimiter pairs with another, a quote stops values being put in,
+        // a `?` matches once: not read.
+        if delimiter.is_alphanumeric()
+            || delimiter.is_whitespace()
+            || "({[<'\"?\\$@`".contains(delimiter)
+        {
             return false;
         }
         at += 1;
         for _ in 0..2 {
+            let start = at;
             loop {
                 match chars.get(at).copied() {
                     None => return false,
@@ -354,13 +473,27 @@ fn perl_only_substitutes(code: &str) -> bool {
                     Some(_) => at += 1,
                 }
             }
+            if !translates && !plain(&chars[start..(at - 1).min(chars.len())]) {
+                return false;
+            }
         }
         while let Some(flag) = chars.get(at).copied().filter(|c| c.is_ascii_alphabetic()) {
-            // `e` runs the replacement as code.
-            if flag == 'e' && !translates {
+            // `e` runs the replacement as code; any flag but the usual ones is not read.
+            let known = if translates {
+                "cdsr".contains(flag)
+            } else {
+                "gimsxr".contains(flag)
+            };
+            if !known {
                 return false;
             }
             at += 1;
+        }
+        // The next statement, or the end.
+        if !matches!(chars.get(at), None | Some(';'))
+            && !chars.get(at).is_some_and(|c| c.is_whitespace())
+        {
+            return false;
         }
     }
 }

@@ -89,6 +89,16 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
                 .ok_or_else(|| CliError::Other("Say off, 10, 20, 30 or 60.".to_string()))?,
             None => return Err(CliError::Other("Say off, 10, 20, 30 or 60.".to_string())),
         };
+        // Turning the check-up on is the user's, like every verb that lets Autopilot do more
+        // (the refusal below, for an agent in a session pane that dropped its token).
+        let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
+            .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
+        if minutes > 0
+            && !holds_session_token
+            && crate::agent_hooks::caller_ancestry().in_session_pane
+        {
+            return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
+        }
         let answer = call(json!({
             "op": "set",
             "patch": { "checkupMinutes": minutes },

@@ -11,8 +11,9 @@
 //!   with none); `supervisor` is the old `opusMedium` / `solHigh` (`custom` for any other pick).
 //!   Only the user's own computer or phone may turn `useLimitResets` on, change
 //!   `supervisorPick` / `supervisorFallbacks`, turn Autopilot on (`enabled`), widen its `scope`,
-//!   or let it do more (a `limits` switch on, a wider `tier`, `answerApprovals` or
-//!   `readOnlyLeavePlan` on); an agent's call is refused.
+//!   or let it do more (a `limits` switch on, a wider `tier`, `answerApprovals`,
+//!   `answerQuestions` or `readOnlyLeavePlan` on, a shorter `answerAfterMinutes`,
+//!   `checkupMinutes` on from off); an agent's call is refused.
 //! - `op: "supervisorMenu"` / `op: "supervisorPick"`: the Supervisor model and When it's at its
 //!   limit rows' pickers (autopilot_supervisor_menu.rs).
 //! - `op: "setProject"`: `projectId` and `on`; a worktree's main project is changed instead.
@@ -103,7 +104,7 @@ const SUPERVISOR_ONLY_YOU: &str = "Only the user can change the agent, model or 
 const FLAGGED_SUPERVISOR_ONLY_YOU: &str = "Only the user can turn on \"Approve dangerous commands after checking with supervisor model\", in Settings > Autopilot or with ghostex autopilot flagged-removals supervisor in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
 
 /// What Autopilot may approve without the user is the user's to widen.
-const MORE_ONLY_YOU: &str = "Only the user can let Autopilot do more: allow a hard limit, raise its level, let it answer approval cards, or let it take read-only threads out of plan mode. They change it in Settings > Autopilot, or with ghostex autopilot in their own terminal outside Ghostex. Tell the user; never change it for them.";
+const MORE_ONLY_YOU: &str = "Only the user can let Autopilot do more: allow a hard limit, raise its level, let it answer approval cards or questions, turn on its check-up, or let it take read-only threads out of plan mode. They change it in Settings > Autopilot, or with ghostex autopilot in their own terminal outside Ghostex. Tell the user; never change it for them.";
 
 /// CDXC:Autopilot 2026-11-30 DECISION:
 /// User (Q306, "Stop agents turning Autopilot on themselves?"): "Only me". Turning Autopilot on, and putting a project or a session in it (or widening which sessions the switch covers), is the user's own call only: this computer's app, the CLI outside a Ghostex pane, a paired phone of any version. An agent's session token, or an agent in a pane that dropped it, is refused on `/api/autopilot` and in `ghostex autopilot` alike, and the refusal is kept in the security log. Turning it off, or taking a project or a session out, stays open to agents. Supersedes "turning Autopilot on is open to everyone unless the limit-reset switch is on" (2026-11-21).
@@ -229,6 +230,12 @@ fn lets_autopilot_do_more(
         Some("Let Autopilot answer approval cards")
     } else if after.read_only_leave_plan && !before.read_only_leave_plan {
         Some("Let Autopilot take read-only threads out of plan mode")
+    } else if after.answer_questions && !before.answer_questions {
+        Some("Let Autopilot answer questions")
+    } else if after.answer_questions && after.answer_after_minutes < before.answer_after_minutes {
+        Some("Let Autopilot answer questions sooner")
+    } else if after.checkup_minutes > 0 && before.checkup_minutes == 0 {
+        Some("Turn on Autopilot's supervisor check-up")
     } else {
         None
     }
