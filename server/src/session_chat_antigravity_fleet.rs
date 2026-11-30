@@ -203,6 +203,32 @@ fn last_step(path: &Path) -> Option<Value> {
         })
 }
 
+/// Whether the step log's tail holds a step of the model's own (a parked swarm worker that has
+/// one has done work; one without is still waiting to start).
+fn has_worked(path: &Path) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let Ok(length) = file.metadata().map(|meta| meta.len()) else {
+        return false;
+    };
+    if file
+        .seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))
+        .is_err()
+    {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() {
+        return false;
+    }
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter(|line| line.contains("\"PLANNER_RESPONSE\""))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .any(|step| step.get("type").and_then(Value::as_str) == Some("PLANNER_RESPONSE"))
+}
+
 fn first_step(path: &Path) -> Option<Value> {
     let mut bytes = Vec::new();
     File::open(path)
@@ -291,7 +317,8 @@ fn latest_prompt_step(root_id: &str) -> Option<u64> {
 struct ChildProgress {
     /// No step for ten minutes: a leftover, not work.
     quiet: bool,
-    /// Stopped, or its last step is a reply with no tool calls.
+    /// Stopped, its last step is a reply with no tool calls, or it is a swarm worker that has
+    /// worked and is parked again (it posted its answer and waits to be woken).
     finished: bool,
     working: bool,
     started_at: i64,
@@ -311,7 +338,9 @@ fn child_progress(child: &AntigravityChild, now_ms: i64) -> ChildProgress {
     let first = log.as_deref().and_then(first_step);
     let quiet = age_seconds(log_modified.or(child.descriptor_modified))
         .is_none_or(|age| age > STALE_CHILD_SECONDS);
-    let finished = child.killed || last.as_ref().is_some_and(is_final_reply);
+    let finished = child.killed
+        || last.as_ref().is_some_and(is_final_reply)
+        || (child.parked && log.as_deref().is_some_and(has_worked));
     let working = !finished && !quiet && !child.parked;
     let descriptor_ms = child
         .descriptor_modified
@@ -414,9 +443,22 @@ pub(crate) fn read_antigravity_fleet(
     Ok((!agents.is_empty()).then(|| SessionChatAgentFleet::new(agents)))
 }
 
+/// Whether a tool call starts a helper: `invoke_subagent`, or a `swarm` call that adds a worker
+/// (`action: "add"`; a call without an action counts, a `kill` or a `list` does not).
+pub(crate) fn starts_helper(name: &str, args: &Value) -> bool {
+    match name {
+        "invoke_subagent" => true,
+        "swarm" => matches!(
+            args.get("action").and_then(Value::as_str),
+            None | Some("add")
+        ),
+        _ => false,
+    }
+}
+
 /// The lead's steps that started helpers: each `PLANNER_RESPONSE` step with an `invoke_subagent`
-/// or `swarm` call, with the name a `swarm` call gave its workers.
-fn spawn_steps(root_id: &str) -> Vec<(u64, Option<String>)> {
+/// call or a `swarm` call that adds a worker, and whether it was a swarm's.
+fn spawn_steps(root_id: &str) -> Vec<(u64, bool)> {
     let Some(path) = find_antigravity_transcript(root_id) else {
         return Vec::new();
     };
@@ -437,18 +479,16 @@ fn spawn_steps(root_id: &str) -> Vec<(u64, Option<String>)> {
             }
             let calls = step.get("tool_calls")?.as_array()?;
             let spawn = |name: &str| {
-                calls
-                    .iter()
-                    .find(|call| call.get("name").and_then(Value::as_str) == Some(name))
+                calls.iter().any(|call| {
+                    call.get("name").and_then(Value::as_str) == Some(name)
+                        && starts_helper(name, call.get("args").unwrap_or(&Value::Null))
+                })
             };
             let swarm = spawn("swarm");
-            if swarm.is_none() && spawn("invoke_subagent").is_none() {
+            if !swarm && !spawn("invoke_subagent") {
                 return None;
             }
-            let name = swarm
-                .and_then(|call| text_field(call.pointer("/args/name")))
-                .map(|name| name.trim_start_matches('@').to_string());
-            Some((step.get("step_index")?.as_u64()?, name))
+            Some((step.get("step_index")?.as_u64()?, swarm))
         })
         .collect()
 }
@@ -484,7 +524,9 @@ pub(crate) fn read_antigravity_helper_cards(
         return None;
     }
     let steps = spawn_steps(root_id);
-    let last_swarm = steps.iter().rev().find(|(_, name)| name.is_some());
+    let last_swarm = steps.iter().rev().find(|(_, swarm)| *swarm);
+    // The swarm's own name, when it was given one; a worker's name is never the swarm's.
+    let swarm_title = crate::session_chat_antigravity_swarm::swarm_title(&records_dir(root_id));
     let now_ms = chrono::Utc::now().timestamp_millis();
     // Lead step -> its helpers' rows, in spawn order.
     let mut cards: std::collections::BTreeMap<u64, Vec<(bool, i64, Value)>> = Default::default();
@@ -537,11 +579,7 @@ pub(crate) fn read_antigravity_helper_cards(
             // not of their conversation ids.
             helpers.sort_by(|a, b| natural_key(&a.2["label"]).cmp(&natural_key(&b.2["label"])));
             let swarm = helpers.iter().any(|(swarm, _, _)| *swarm);
-            let name = steps
-                .iter()
-                .find(|(at, _)| *at == step)
-                .and_then(|(_, name)| name.clone())
-                .unwrap_or_default();
+            let name = swarm_title.clone().unwrap_or_default();
             let running = helpers
                 .iter()
                 .any(|(_, _, agent)| agent["status"] == "running");
