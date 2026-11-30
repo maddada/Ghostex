@@ -89,6 +89,15 @@ impl IdleCompactAgent {
         }
     }
 
+    /// Its own Compact chats above, when it has one set.
+    fn size_setting(self) -> &'static str {
+        match self {
+            Self::Antigravity => "antigravityIdleCompactAbove",
+            Self::OpenCode => "opencodeIdleCompactAbove",
+            Self::Grok => "grokIdleCompactAbove",
+        }
+    }
+
     /// What Ghostex sends to compact its chat.
     pub(crate) fn command(self) -> &'static str {
         "/compact"
@@ -107,7 +116,21 @@ pub(crate) struct IdleCompactionSettings {
     antigravity: bool,
     opencode: bool,
     grok: bool,
-    pub(crate) min_tokens: u64,
+    /// Each agent's size, in `IdleCompactAgent::ALL`'s order: its own, or the shared one.
+    min_tokens: [u64; 3],
+}
+
+/// An agent's own Compact chats above from a settings file's value: `None` for Inherit, a missing
+/// key or anything that is not a size, which all follow the shared setting.
+///
+/// CDXC:AgentProviders 2026-11-30 DECISION:
+/// User (Q290, on Compact chats above shown in each agent's row): "it's not clear that this setting is global fam / if it's global has to be somewhere else in the same page / i think we need to do "inherit (200k)" for example by default and then you can change it for each agent if u want". So the shared size sits under Defaults on Settings > Agents, and each agent that compacts idle chats (Claude Code, Antigravity, OpenCode, Grok Build) has its own Compact chats above in its row, Inherit by default and showing the shared value. An agent's own size sets when its idle chats are compacted; offering to compact before sending and compacting before carrying a session on keep the shared size. The keys are new and optional (`claudeCodeIdleCompactAbove`, `antigravityIdleCompactAbove`, `opencodeIdleCompactAbove`, `grokIdleCompactAbove`): an older Ghostex or phone that does not know them keeps the shared size for everything.
+pub(crate) fn own_min_tokens(settings: Option<&Value>, key: &str) -> Option<u64> {
+    match settings?.get(key)? {
+        Value::String(text) => text.trim().parse::<u64>().ok(),
+        other => other.as_u64(),
+    }
+    .filter(|tokens| *tokens > 0)
 }
 
 impl IdleCompactionSettings {
@@ -135,14 +158,25 @@ impl IdleCompactionSettings {
                     _ => None,
                 },
             )
-            .unwrap_or(DEFAULT_MIN_TOKENS)
-            .max(MIN_TOKENS_FLOOR);
+            .unwrap_or(DEFAULT_MIN_TOKENS);
         Self {
             antigravity: flag(IdleCompactAgent::Antigravity),
             opencode: flag(IdleCompactAgent::OpenCode),
             grok: flag(IdleCompactAgent::Grok),
-            min_tokens,
+            min_tokens: IdleCompactAgent::ALL.map(|agent| {
+                own_min_tokens(settings, agent.size_setting())
+                    .unwrap_or(min_tokens)
+                    .max(MIN_TOKENS_FLOOR)
+            }),
         }
+    }
+
+    /// The size at and above which this agent's idle chats are compacted.
+    pub(crate) fn min_tokens(&self, agent: IdleCompactAgent) -> u64 {
+        self.min_tokens[IdleCompactAgent::ALL
+            .iter()
+            .position(|other| *other == agent)
+            .unwrap_or(0)]
     }
 
     /// This computer's settings.

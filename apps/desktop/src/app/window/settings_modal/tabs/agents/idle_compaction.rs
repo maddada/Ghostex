@@ -1,43 +1,61 @@
-//! The Context group of Antigravity's, OpenCode's and Grok's row panels in Settings > Agents:
-//! Compact idle chats. gxserver sends the agent's compact command to a long chat that has sat idle
-//! (server/src/agents/idle_compaction.rs, where the user's decision is). A custom agent that works
-//! like one of them follows that agent's switch and has no row of its own.
+//! The Context group of Antigravity's, OpenCode's and Grok Build's row panels in Settings > Agents:
+//! Compact idle chats and, while it is on, the agent's own Compact chats above. gxserver sends the
+//! agent's compact command to a long chat that has sat idle (server/src/agents/idle_compaction.rs,
+//! where the user's decisions are). A custom agent that works like one of them follows that agent's
+//! settings and has no rows of its own.
 //!
-//! CDXC:AgentProviders 2026-11-30 SEE-ALSO: the search rows in packages/settings-catalog/src/pages/agents.rs, which open the agent's panel when a search finds its row (`search_opens`).
+//! CDXC:AgentProviders 2026-11-30 DECISION:
+//! User (Q290): "it's not clear that this setting is global fam / if it's global has to be somewhere else in the same page / i think we need to do "inherit (200k)" for example by default and then you can change it for each agent if u want". The shared Compact chats above is a row of the page's Defaults card (config.rs), where the page's other every-agent choices are, and each agent that compacts idle chats (Claude Code in claude_context.rs, and the three here) has its own Compact chats above whose first choice is Inherit with the shared value beside it, "Inherit (200K)". It is hidden while that agent's Compact idle chats is off (AGENTS.md, Q3107). Supersedes the size living only in Claude Code's panel (Q3239).
+//! CDXC:AgentProviders 2026-11-30 SEE-ALSO: the search rows in packages/settings-catalog/src/pages/agents.rs, which open the agent's panel when a search finds one of its rows (`search_opens`).
 
-use super::super::super::fields::{RowSpec, toggle_field};
+use super::super::super::catalog::{module, settings_catalog};
+use super::super::super::fields::{
+    RowSpec, SELECT_WIDTH, reset_key, setting_row, settings_select, toggle_field,
+};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::AgentsTab;
 use super::model::AgentButton;
-use gpui::{AnyElement, Context};
+use gpui::{AnyElement, Context, SharedString, Window};
+use serde_json::json;
 
-/// One agent's switch.
+/// The size every agent shares (config.rs draws it under Defaults).
+pub(super) const SHARED_COMPACT_ABOVE: &str = "claudeIdleCompactAbove";
+
+/// One agent's switch and its own size.
 pub(super) struct IdleCompactionRow {
     agent_id: &'static str,
     key: &'static str,
+    size_key: &'static str,
     description: &'static str,
+    size_description: &'static str,
 }
 
 const ROWS: [IdleCompactionRow; 3] = [
     IdleCompactionRow {
         agent_id: "antigravity",
         key: "antigravityIdleCompaction",
-        description: "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above (in Claude Code's row). Auto Sleep waits for it.",
+        size_key: "antigravityIdleCompactAbove",
+        description: "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
+        size_description: "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under Defaults.",
     },
     IdleCompactionRow {
         agent_id: "opencode",
         key: "opencodeIdleCompaction",
-        description: "Ghostex compacts a long OpenCode chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above (in Claude Code's row). Auto Sleep waits for it.",
+        size_key: "opencodeIdleCompactAbove",
+        description: "Ghostex compacts a long OpenCode chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
+        size_description: "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults.",
     },
     IdleCompactionRow {
         agent_id: "grok",
         key: "grokIdleCompaction",
-        description: "Ghostex compacts a long Grok Build chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above Compact chats above (in Claude Code's row). Auto Sleep waits for it.",
+        size_key: "grokIdleCompactAbove",
+        description: "Ghostex compacts a long Grok Build chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
+        size_description: "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under Defaults.",
     },
 ];
 
-/// The switch of a built-in agent Ghostex compacts while idle.
+/// The rows of a built-in agent Ghostex compacts while idle.
 pub(super) fn row_for(agent: &AgentButton) -> Option<&'static IdleCompactionRow> {
     agent
         .is_default
@@ -45,35 +63,107 @@ pub(super) fn row_for(agent: &AgentButton) -> Option<&'static IdleCompactionRow>
         .flatten()
 }
 
-/// The agents whose switch a search found, which opens their panels to show it.
+/// The agents whose switch or size a search found, which opens their panels to show it.
 pub(super) fn search_opens(search: &TabSearch) -> Vec<&'static str> {
     let section = search.section("agentList");
     if !section.is_searching {
         return Vec::new();
     }
     ROWS.iter()
-        .filter(|row| section.visible_keys.contains(row.key))
+        .filter(|row| {
+            section.visible_keys.contains(row.key) || section.visible_keys.contains(row.size_key)
+        })
         .map(|row| row.agent_id)
         .collect()
 }
 
 impl AgentsTab {
-    /// The group's row, in the panel's own row shape (`panel_child`).
-    pub(super) fn idle_compaction_row(
+    /// The group's rows, each in the panel's own row shape (`panel_child`).
+    pub(super) fn idle_compaction_rows(
         &mut self,
         p: &SettingsPalette,
         row: &'static IdleCompactionRow,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Vec<AnyElement> {
         let values = self.store.read(cx).values();
-        toggle_field(
+        let on = values.bool(row.key);
+        let mut rows = vec![toggle_field(
             self,
             p,
             row.key,
             RowSpec::new("Compact idle chats")
                 .description(row.description)
                 .keyed(&values, row.key),
-            values.bool(row.key),
+            on,
+            cx,
+        )];
+        if on {
+            rows.push(self.agent_compact_above_row(
+                p,
+                row.agent_id,
+                row.size_key,
+                row.size_description,
+                window,
+                cx,
+            ));
+        }
+        rows
+    }
+
+    /// An agent's own Compact chats above: Inherit, named with the shared size it follows, then
+    /// the sizes. Drawn under the agent's Compact idle chats switch while that is on.
+    pub(super) fn agent_compact_above_row(
+        &mut self,
+        p: &SettingsPalette,
+        agent_id: &str,
+        size_key: &'static str,
+        description: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let values = self.store.read(cx).values();
+        let catalog = settings_catalog();
+        let shared_options =
+            catalog.options(module::SETTINGS, "CLAUDE_IDLE_COMPACT_MIN_TOKENS_OPTIONS");
+        let shared_allowed: Vec<String> = shared_options
+            .iter()
+            .map(|option| option.value.clone())
+            .collect();
+        let shared = values.choice(SHARED_COMPACT_ABOVE, &shared_allowed);
+        let shared_label = shared_options
+            .iter()
+            .find(|option| option.value == shared)
+            .map(|option| option.label.clone())
+            .unwrap_or(shared);
+        let mut options = catalog.options(module::SETTINGS, "AGENT_IDLE_COMPACT_ABOVE_OPTIONS");
+        if let Some(inherit) = options.iter_mut().find(|option| option.value == "inherit") {
+            inherit.label = format!("Inherit ({shared_label})");
+        }
+        let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+        let current = values.choice(size_key, &allowed);
+        let select = settings_select(
+            self,
+            p,
+            SharedString::from(format!("agent-compact-above-{agent_id}")),
+            &options,
+            &current,
+            Some(SELECT_WIDTH),
+            false,
+            None,
+            move |page: &mut Self, value, _window, cx| page.save(size_key, json!(value), cx),
+            window,
+            cx,
+        );
+        setting_row(
+            p,
+            SharedString::from(format!("agent-compact-above-row-{agent_id}")),
+            RowSpec::new("Compact chats above")
+                .description(description)
+                .dependent()
+                .keyed(&values, size_key),
+            Some(reset_key::<Self>(size_key)),
+            select,
             cx,
         )
     }

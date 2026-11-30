@@ -58,6 +58,9 @@ const GHOSTEX_NOTE: &str = "agentGhostexNote";
 const CLAUDE_TASK_TOOLS: &str = "sessionDetailsClaudeTaskTools";
 /// Coordinators' Codex threads run lean (server/src/agents/codex_lean.rs).
 const LEAN_CODEX_WORKERS: &str = "leanCodexWorkers";
+/// The size at and above which a chat counts as long, for every agent
+/// (server/src/agents/idle_compaction.rs).
+const COMPACT_CHATS_ABOVE: &str = super::idle_compaction::SHARED_COMPACT_ABOVE;
 /// A shadcn `Select` with this many items becomes the searchable dropdown.
 const SEARCHABLE_SELECT_ITEMS: usize = 8;
 
@@ -346,6 +349,34 @@ impl AgentsTab {
                     )
                     .keyed(&values, LEAN_CODEX_WORKERS),
                 values.bool(LEAN_CODEX_WORKERS),
+                cx,
+            ));
+        }
+        // CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs (Q290): the size every
+        // agent shares sits here, with the page's other every-agent choices; each agent's row has
+        // its own that inherits it.
+        if should_show_setting(&section, COMPACT_CHATS_ABOVE, None) {
+            let options = settings_catalog()
+                .options(module::SETTINGS, "CLAUDE_IDLE_COMPACT_MIN_TOKENS_OPTIONS");
+            let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+            let current = values.choice(COMPACT_CHATS_ABOVE, &allowed);
+            rows.push(select_field(
+                self,
+                p,
+                COMPACT_CHATS_ABOVE,
+                RowSpec::new("Compact chats above")
+                    .description(
+                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex offers to compact before sending or compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
+                    )
+                    .keyed(&values, COMPACT_CHATS_ABOVE),
+                Some(reset_key::<Self>(COMPACT_CHATS_ABOVE)),
+                &options,
+                &current,
+                None,
+                |page: &mut Self, value, _window, cx| {
+                    page.save(COMPACT_CHATS_ABOVE, json!(value), cx)
+                },
+                window,
                 cx,
             ));
         }

@@ -291,7 +291,7 @@ fn chat_qualifies(
         return None;
     }
     let tokens = context_tokens(&state.paths, repository, session, agent)
-        .filter(|tokens| *tokens >= settings.min_tokens)?;
+        .filter(|tokens| *tokens >= settings.min_tokens(agent))?;
     if agent.sends_through_terminal()
         && !crate::acp::session_is_non_cli(session)
         && !terminal_input_reads_empty(session, agent)
@@ -366,7 +366,7 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Vec<Candidat
             if sent_at(&session).is_some() {
                 if whole_pass
                     && context_tokens(&state.paths, &repository, &session, agent)
-                        .is_some_and(|tokens| tokens < settings.min_tokens)
+                        .is_some_and(|tokens| tokens < settings.min_tokens(agent))
                 {
                     crate::session_chat_compacting::SessionChatCompactingPublisher::new(state)
                         .publish_marker(&project_id, &session_id, SENT_AT_KEY, None);
@@ -392,7 +392,7 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Vec<Candidat
                     session_id,
                     agent,
                     tokens,
-                    threshold: settings.min_tokens,
+                    threshold: settings.min_tokens(agent),
                     session,
                 });
             }

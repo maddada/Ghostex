@@ -3650,8 +3650,7 @@ reports and notes that arrive while it compacts (urgent reports that need you or
 through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
-default), Compact chats above (the smallest chat it compacts and the threshold Ghostex uses before
-offering to compact or carrying a session on, 100K to 500K, 200K by default), Offer to compact long
+default), its own Compact chats above (Inherit by default), Offer to compact long
 chats before sending (on by default), Compact workers before a coordinator returns to them (on by
 default; waits for Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
 prompt cache (off by default). When Offer to compact long chats before sending is on and you press
@@ -3672,13 +3671,22 @@ Ghostex does it for them: a chat of theirs at or above Compact chats above that 
 minutes (counted from the end of its last turn) gets the agent's own compact command, once, and
 shows the compaction like one you asked for. It raises no notification and leaves the chat read or
 unread as it was. Each of the three has Compact idle chats (on by default) in its row's Context group in
-Settings > Agents; a custom agent that works like one of them follows that agent's switch. A chat
+Settings > Agents; a custom agent that works like one of them follows that agent's settings.
+Compact chats above, under Defaults on Settings > Agents, is the size at and above which a chat
+counts as long for every agent (100K to 500K, 200K by default): idle chats are compacted, and
+Ghostex offers to compact before sending or compacts before carrying a session on. Claude Code,
+Antigravity, OpenCode and Grok Build each also have their own Compact chats above in their row,
+shown while their Compact idle chats is on: Inherit (the default, shown with the shared size, as
+in Inherit (200K)) follows the shared size, and a size chosen there sets when that agent's idle
+chats are compacted. A chat
 idle for more than 30 minutes is left as it is, a Terminal-based chat with text typed in its
 terminal is not touched, and Auto Sleep and Ghostex's own idle stop of a Native chat wait for a
 chat that is about to be compacted. Copilot has no such switch: Ghostex cannot read the size of a
 Copilot chat. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
 `offerCompactBeforeSending`, `compactWorkersBeforeReturn`, `claudeOneHourPromptCache`,
-`antigravityIdleCompaction`, `opencodeIdleCompaction`, `grokIdleCompaction`.
+`antigravityIdleCompaction`, `opencodeIdleCompaction`, `grokIdleCompaction`,
+`claudeCodeIdleCompactAbove`, `antigravityIdleCompactAbove`, `opencodeIdleCompactAbove`,
+`grokIdleCompactAbove`.
 
 Files & Links: More actions > Files & Links (or its shortcut, Option+Ctrl+L
 on macOS and Ctrl+Alt+Shift+L on Windows and Linux, changeable in Settings >
