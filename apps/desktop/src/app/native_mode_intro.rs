@@ -107,6 +107,12 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        // CDXC:FocusRouting 2026-11-30 WHY (issue #792): this runs on every draw of the main
+        // window, and an agent's streaming draws it while the user works in another app. The
+        // announcement waits for a draw with Ghostex in front, which coming back to it causes.
+        if !crate::app::window_activation::may_take_keyboard(cx) {
+            return;
+        }
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         if settings
             .object()

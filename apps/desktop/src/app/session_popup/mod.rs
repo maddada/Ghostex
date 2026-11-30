@@ -480,14 +480,25 @@ impl GhostexGpuiApp {
         self.session_popup_settle(cx);
     }
 
-    /// Brings popup `id`'s window forward.
+    /// Brings popup `id`'s window forward, while Ghostex is the app the user is in.
+    ///
+    /// CDXC:FocusRouting 2026-11-30 WHY (issue #792): a focus also comes from the `ghostex`
+    /// CLI an agent runs and from the voice agent following a session, so the popup's window is
+    /// made key only while Ghostex is in front (a row click, a notification click and Quick
+    /// Access all are, or just asked for it); its tab is selected either way.
     pub(crate) fn session_popup_activate(&mut self, id: SessionPopupId, cx: &mut Context<Self>) {
         let Some(handle) = self.session_popups.get(id).map(|popup| popup.window) else {
             return;
         };
         self.session_popups.last_active = Some(id);
         cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "session popup",
+                );
+            });
         });
     }
 

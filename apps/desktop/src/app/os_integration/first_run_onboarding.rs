@@ -669,10 +669,13 @@ impl GhostexGpuiApp {
     }
 
     /// The user came back to Ghostex: what waited for them while they were in another app opens now
-    /// (the notice modal, and Connect a Device after the first reply).
+    /// (the notice modal, dialogs, the security notice, and Connect a Device after the first reply).
     pub(crate) fn release_popups_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
         self.release_app_notices_held_for_return(cx);
         self.open_app_modals_held_for_return(cx);
+        self.open_security_notice_held_for_return(cx);
+        // Held the same way: it only opens from a draw with Ghostex in front.
+        self.maybe_open_native_mode_intro(cx);
         if CONNECT_DEVICE_HELD.load(std::sync::atomic::Ordering::Relaxed) {
             self.open_queued_connect_device_after_reply(1, cx);
         }

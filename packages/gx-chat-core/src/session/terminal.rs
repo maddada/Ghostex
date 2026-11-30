@@ -481,6 +481,80 @@ pub fn terminal_stream_retired(stream: &TerminalStream, transcript: &[ChatRow]) 
     !stream.live && latest.is_some_and(|latest| latest > stream.started_at_ms)
 }
 
+/// Shortest saved text that may mark, by itself, where a stream's saved part ends; a shorter one
+/// ("Done.") repeats too easily inside a message still being written.
+const STREAM_SAVED_TEXT_MIN_CHARS: usize = 16;
+
+/// Longest first paragraph kept as a stream's match key, as gxserver cuts its label.
+const STREAM_KEY_MAX_CHARS: usize = 240;
+
+/// The stream without the text the transcript already holds: what is still being written.
+/// `None` when nothing of it is new.
+///
+/// CDXC:SessionChat 2026-11-30 WHY:
+/// Issue #792, on 12.6.0: "my coordinator keeps popping out the same text, and eventually it scrolls up automatically". The live message is the segment being written now, but a Native chat whose agent was started by a release before 12.6.0 keeps running through the update, and its host still sends every text segment of the turn as one live message, the oldest first, run together. The match key of that message is the turn's first segment, which no single saved row contains, so the bubble never retired: each time the agent went back to writing, the whole turn was drawn again under the rows that already show it, and it left again at each tool call, which moved the list under the reader. The saved rows are the transcript's to show, so the live message starts after the newest saved text it contains (and any saved text right after that one, however short), whoever sent it, and its key is read from what is left.
+pub fn unsaved_stream<'a>(
+    stream: &'a TerminalStream,
+    transcript: &[ChatRow],
+) -> Option<std::borrow::Cow<'a, TerminalStream>> {
+    let is_space = crate::session::text::is_js_space;
+    // The newest saved texts of the agent, oldest first.
+    let mut rows: Vec<&ChatRow> = transcript
+        .iter()
+        .rev()
+        .filter(|message| {
+            matches!(message.source, ChatSource::Transcript)
+                && matches!(message.role, ChatRole::Assistant)
+        })
+        .take(STREAM_MATCH_MESSAGE_ROWS)
+        .collect();
+    rows.reverse();
+    let saved: Vec<&str> = rows
+        .iter()
+        .flat_map(|message| &message.blocks)
+        .filter_map(|block| match block {
+            ChatBlock::Text { text } => Some(text.trim_matches(is_space)),
+            _ => None,
+        })
+        .filter(|text| !text.is_empty())
+        .collect();
+    let newest = saved.iter().enumerate().rev().find_map(|(index, text)| {
+        if text.chars().count() < STREAM_SAVED_TEXT_MIN_CHARS {
+            return None;
+        }
+        let at = stream.text.rfind(text)?;
+        Some((index, at + text.len()))
+    });
+    let Some((index, mut saved_end)) = newest else {
+        return Some(std::borrow::Cow::Borrowed(stream));
+    };
+    for text in &saved[index + 1..] {
+        let rest = &stream.text[saved_end..];
+        let lead = rest.len() - rest.trim_start_matches(is_space).len();
+        if rest[lead..].starts_with(text) {
+            saved_end += lead + text.len();
+        }
+    }
+    let unsaved = stream.text[saved_end..].trim_matches(is_space);
+    if unsaved.is_empty() {
+        return None;
+    }
+    let first_paragraph: String = unsaved
+        .split("\n\n")
+        .next()
+        .unwrap_or(unsaved)
+        .chars()
+        .take(STREAM_KEY_MAX_CHARS)
+        .collect();
+    Some(std::borrow::Cow::Owned(TerminalStream {
+        id: stream.id.clone(),
+        started_at_ms: stream.started_at_ms,
+        text: unsaved.to_string(),
+        key: terminal_status_text(&first_paragraph),
+        live: stream.live,
+    }))
+}
+
 /// `applyTerminalActivity`: where one activity payload lands.
 ///
 /// Exactly one of four places: dropped as a completed-tool summary or a bare shell command, the
