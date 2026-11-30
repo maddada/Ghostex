@@ -1,5 +1,5 @@
 //! Settings > Agents > Antigravity: the Private profile switch and, while it is on, the Profile
-//! account row with its Sign in and Sign out.
+//! account row with its Sign in.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
 //! User, on the mockup page for the agent GUI picks (Q5525 option A, Q5535): "A switch, with the account under it", off until turned on. gxserver owns what the switch does (server/src/acp/antigravity_profile.rs); this file draws the two rows and asks gxserver for the sign-in's state through `/api/agentSignIn` as `antigravity-profile`. The account row says whether the profile is signed in, not as whom: agy does not tell an ACP client the account's address. The sign-in it shows is this computer's Antigravity sign-in, which the profile shares (the real run and the user's "Fix the wording", Q275, in that file).
@@ -31,7 +31,7 @@ pub(super) struct ProfileAccount {
     status: Option<Value>,
     /// A question to gxserver is on its way.
     asking: bool,
-    /// Why the last Sign in or Sign out did not work.
+    /// Why the last Sign in did not work.
     error: Option<String>,
 }
 
@@ -131,7 +131,8 @@ impl AgentsTab {
             } else if signing_in {
                 vec![("Cancel", call("cancel"))]
             } else if signed_in == Some(true) {
-                vec![("Sign out", call("signOut"))]
+                // CDXC:AgentProviders 2026-11-30 DECISION: User, told that Sign out on this row cannot sign anything out (the profile uses this computer's Antigravity sign-in, and deleting the profile's own file leaves it signed in; W58 Q280): "Hide it". A signed-in row shows its state and no button; signing out is Antigravity's own, or the Antigravity entry in Settings > Accounts.
+                Vec::new()
             } else if status.is_some() {
                 vec![("Sign in", call("start"))]
             } else {
