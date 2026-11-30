@@ -381,6 +381,10 @@ pub fn model_menu_projection(
             .map(|mut row| {
                 (row.efforts, row.effort) =
                     model_menu_row_efforts(&row, context, catalog, &mut provider_catalogs);
+                if starts_cursor(context, other_agent, row.entry.provider) {
+                    row.efforts.clear();
+                    row.effort.clear();
+                }
                 if context.coordinator {
                     mark_degraded(&mut row);
                 }
@@ -460,9 +464,18 @@ pub fn model_menu_projection(
             .is_empty()
             .then(|| model_menu_empty_text(tab.clone().unwrap_or(ModelMenuTabId::Favorites), query)),
         // A "Start with" tab starts another agent on its own settings, so the footer of the agent
-        // the chat runs now would change nothing there.
+        // the chat runs now would change nothing there. Another agent's tab keeps Reasoning only,
+        // which follows the highlighted row and rides the pick: Context Window and Fast are this
+        // chat's, and a press there changed the chat being left. Cursor's tab has no levels.
         "traits": match &open {
             OpenTab::Start(_) => Vec::new(),
+            OpenTab::Models { agent: Some(agent), .. } if starts_agent => traits
+                .iter()
+                .filter(|row| {
+                    row.id == "effort" && agent.provider != Some(ModelPickerProvider::Cursor)
+                })
+                .map(|row| row.to_json())
+                .collect::<Vec<_>>(),
             OpenTab::Models { .. } => traits.iter().map(|row| row.to_json()).collect::<Vec<_>>(),
         },
         "pill": model_menu_pill_labels(
@@ -502,6 +515,18 @@ pub fn model_menu_projection(
             .and_then(|agent| context.agent_tabs.iter().find(|tab| tab.agent_id == agent))
             .map(|agent| agent.name.clone()),
     })
+}
+
+/// A new chat's pick of this row starts Cursor, whose launch takes a model but no level (it keeps
+/// the level inside its model ids), so the row offers none: a level picked there was dropped.
+fn starts_cursor(
+    context: &ModelMenuContext,
+    other_agent: bool,
+    provider: ModelPickerProvider,
+) -> bool {
+    context.draft
+        && provider == ModelPickerProvider::Cursor
+        && (other_agent || context.provider != Some(ModelPickerProvider::Cursor))
 }
 
 /// The rows the open menu currently shows, which is what a `modelMenuPick` action looks a key up

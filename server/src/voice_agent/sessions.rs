@@ -48,6 +48,23 @@ impl VoiceState {
     }
 }
 
+/// What a session waits on, in words, and the approval it is when it is one.
+#[derive(Clone, Debug)]
+pub(super) struct Waiting {
+    pub(super) text: String,
+    /// Its stored approval card, which the read-out settings may hide (`hide_approvals`).
+    pub(super) approval: Option<super::read_out::Approval>,
+}
+
+impl Waiting {
+    fn said(text: String) -> Self {
+        Self {
+            text,
+            approval: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct SessionInfo {
     pub(super) project_id: String,
@@ -57,7 +74,7 @@ pub(super) struct SessionInfo {
     pub(super) agent: String,
     pub(super) state: VoiceState,
     /// What it waits on, when it waits ("It asked which branch to use.").
-    pub(super) waiting: Option<String>,
+    pub(super) waiting: Option<Waiting>,
     pub(super) last_active_at: String,
     /// The attention event of the turn the agent's Stop hook last finished (a new id per turn);
     /// `None` while the session is not in a finished-turn attention or its agent has no hooks.
@@ -128,7 +145,7 @@ impl SessionInfo {
             value["computer"] = json!(computer.name);
         }
         if let Some(waiting) = &self.waiting {
-            value["waitingOn"] = json!(waiting);
+            value["waitingOn"] = json!(waiting.text);
         }
         if self.older_open_questions > 0 {
             value["olderOpenQuestions"] = json!(self.older_open_questions);
@@ -283,10 +300,10 @@ pub(super) fn session_info(
         // from an older gxserver has no turn and counts them all, as before.
         ThreadState::Finished if latest_questions > 0 => (
             VoiceState::WaitingOnQuestion,
-            Some(match latest_questions {
+            Some(Waiting::said(match latest_questions {
                 1 => "It has 1 open question in its chat.".to_string(),
                 count => format!("It has {count} open questions in its chat."),
-            }),
+            })),
         ),
         ThreadState::Finished => {
             older_open_questions = open_questions;
@@ -294,7 +311,10 @@ pub(super) fn session_info(
         }
         ThreadState::Sleeping => (VoiceState::Sleeping, None),
         ThreadState::Waiting => {
-            let summary = thread_prompt(session).map(|prompt| prompt.summary);
+            let summary = thread_prompt(session).map(|prompt| Waiting {
+                text: prompt.summary,
+                approval: stored_approval(session),
+            });
             if thread_needs_user_approval(session) {
                 (VoiceState::WaitingOnApproval, summary)
             } else {
@@ -476,14 +496,54 @@ pub(super) async fn list_sessions_async(state: &Arc<AppState>) -> Result<Vec<Ses
 pub(super) async fn list_everywhere_async(state: &Arc<AppState>) -> Result<SessionsRead, String> {
     let local_state = state.clone();
     let (local, elsewhere) = tokio::join!(
-        tokio::task::spawn_blocking(move || list_sessions(&local_state)),
+        tokio::task::spawn_blocking(move || {
+            list_sessions(&local_state).map(|sessions| {
+                (
+                    sessions,
+                    super::read_out::ReadOut::for_provider(&local_state.paths),
+                )
+            })
+        }),
         computers::other_computers(state),
     );
-    let local = local.map_err(|error| error.to_string())??;
+    let (local, read_out) = local.map_err(|error| error.to_string())??;
+    let mut sessions = merge(local, elsewhere.sessions);
+    hide_approvals(&mut sessions, read_out);
     Ok(SessionsRead {
-        sessions: merge(local, elsewhere.sessions),
+        sessions,
         unavailable: elsewhere.unavailable,
     })
+}
+
+/// The approval a session's stored card asks for, when its card is an approval.
+fn stored_approval(session: &Value) -> Option<super::read_out::Approval> {
+    let stored = crate::agents::session_chat_prompt_setting(session)?;
+    match crate::session_chat::parse_stored_session_chat_prompt(&stored)? {
+        crate::session_chat::SessionChatInteractivePrompt::Approval { tool, .. } => {
+            Some(super::read_out::Approval::of_tool(&tool))
+        }
+        crate::session_chat::SessionChatInteractivePrompt::Question { .. } => None,
+    }
+}
+
+/// Replaces what each session waits on with a description without content when it is an
+/// approval the read-out settings keep from the provider.
+///
+/// CDXC:VoiceMode 2026-11-28 WHY: every row the voice agent gets passes here (this computer's and
+/// the connected computers', for every tool result, briefing and the announcement watcher), so the
+/// hook summary never reaches the provider under "omit" while the coordinator's own views, which
+/// read the same summary from coordinators/state.rs, stay as they are.
+fn hide_approvals(sessions: &mut [SessionInfo], read_out: super::read_out::ReadOut) {
+    for waiting in sessions
+        .iter_mut()
+        .filter_map(|session| session.waiting.as_mut())
+    {
+        if let Some(approval) = &waiting.approval {
+            if read_out.hides(approval.content) {
+                waiting.text = approval.hidden_title();
+            }
+        }
+    }
 }
 
 /// This computer's projects, then the connected computers'.

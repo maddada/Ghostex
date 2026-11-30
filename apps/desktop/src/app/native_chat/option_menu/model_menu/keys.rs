@@ -249,7 +249,7 @@ impl ChatOptionMenuPanel {
                             menu.model_effort = Some(next);
                         });
                     }
-                    None => state.shake_at = Some(std::time::Instant::now()),
+                    None => state.shake_at = Some(web_time::Instant::now()),
                 }
             }
             _ if key.len() == 1 => {

@@ -888,11 +888,36 @@ fn mode_was_refused(error: &DomainStateError) -> bool {
         && crate::session_chat_mode_availability::is_refusal(&error.message)
 }
 
+/// How soon a pick held for a new chat's agent switch is looked at again.
+const AGENT_SWITCH_HOLD_MS: i64 = 500;
+
+/// CDXC:Drafts 2026-11-30 WHY: While a new chat switches agent (`agents::DraftAgentSwitch`, up until the new agent's launch is written), the old agent's Native host can still be connected, and a pick for the new agent would reach it. `acp::channel::set_model` tells hosts of another family apart, but not two agents of one family (OpenCode to OpenCode (work)), so a pick waits here, still queued, until the switch is over.
+fn hold_for_agent_switch(state: &AppState, project: &str, session: &str, id: &str) -> bool {
+    if !crate::agents::draft_agent_switch_in_progress(project, session) {
+        return false;
+    }
+    if let Ok(db) = open_gxserver_database(&state.paths) {
+        let _ = db.execute(
+            "UPDATE session_chat_model_selections SET retryAt = ?4 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3 AND state = 'queued'",
+            params![
+                project,
+                session,
+                id,
+                chrono::Utc::now().timestamp_millis() + AGENT_SWITCH_HOLD_MS
+            ],
+        );
+    }
+    true
+}
+
 pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
     let state = state.clone();
     Arc::new(move |project, session, pending| {
         let state = state.clone();
         Box::pin(async move {
+            if hold_for_agent_switch(&state, &project, &session, &pending.id) {
+                return;
+            }
             let claimed = open_gxserver_database(&state.paths)
                 .ok()
                 .and_then(|db| {

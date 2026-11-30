@@ -268,6 +268,9 @@ pub fn cursor_decision_visible(text: &str) -> bool {
     detect_cursor_decision(text).is_some()
 }
 
+/// The title of the card for Cursor's command approval ("Run this command?").
+pub(crate) const CURSOR_COMMAND_APPROVAL_TITLE: &str = "Cursor wants to run a command";
+
 /// The live panel as a choice card.
 pub fn detect_cursor_decision_notice(text: &str) -> Option<SessionChatTerminalNotice> {
     let decision = detect_cursor_decision(text)?;
@@ -300,7 +303,7 @@ pub fn detect_cursor_decision_notice(text: &str) -> Option<SessionChatTerminalNo
             }
             detail.push_str(&reason);
         }
-        ("Cursor wants to run a command".to_string(), detail)
+        (CURSOR_COMMAND_APPROVAL_TITLE.to_string(), detail)
     } else if question.starts_with("Switch to ") {
         let mut detail = decision.explanation.join(" ");
         if !detail.is_empty() {
