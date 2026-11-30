@@ -445,7 +445,7 @@ impl AutopilotTab {
                         ),
                     ],
                     flagged.as_str(),
-                    Some(300.0),
+                    Some(520.0),
                     |page: &mut Self, value, _, cx| {
                         page.set(json!({ "flaggedRemovals": value }), cx)
                     },
