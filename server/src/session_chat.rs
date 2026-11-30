@@ -356,6 +356,7 @@ pub enum SessionChatTranscriptAgent {
     Freebuff,
     Grok,
     Hermes,
+    Muse,
     OpenCode,
     Pi,
     Zcode,
@@ -378,6 +379,7 @@ pub fn resolve_session_chat_transcript_agent(
         "empryo" => Some(SessionChatTranscriptAgent::Empryo),
         "grok" => Some(SessionChatTranscriptAgent::Grok),
         "hermes" => Some(SessionChatTranscriptAgent::Hermes),
+        "muse" => Some(SessionChatTranscriptAgent::Muse),
         "opencode" => Some(SessionChatTranscriptAgent::OpenCode),
         "pi" => Some(SessionChatTranscriptAgent::Pi),
         "zcode" => Some(SessionChatTranscriptAgent::Zcode),
@@ -398,6 +400,7 @@ pub fn session_chat_transcript_agent_id(agent: Option<&str>) -> Option<&'static 
         SessionChatTranscriptAgent::Empryo => Some("empryo"),
         SessionChatTranscriptAgent::Grok => Some("grok"),
         SessionChatTranscriptAgent::Hermes => Some("hermes"),
+        SessionChatTranscriptAgent::Muse => Some("muse"),
         SessionChatTranscriptAgent::OpenCode => Some("opencode"),
         SessionChatTranscriptAgent::Pi => Some("pi"),
         SessionChatTranscriptAgent::Zcode => Some("zcode"),
@@ -420,6 +423,7 @@ pub fn session_chat_line_decoder(agent: SessionChatTranscriptAgent) -> SessionCh
         SessionChatTranscriptAgent::Empryo => decode_empryo_transcript_line,
         SessionChatTranscriptAgent::Grok => decode_grok_transcript_line,
         SessionChatTranscriptAgent::Hermes => decode_hermes_transcript_line,
+        SessionChatTranscriptAgent::Muse => crate::session_chat_muse::decode_line,
         SessionChatTranscriptAgent::OpenCode => crate::session_chat_opencode::decode_line,
         SessionChatTranscriptAgent::Pi => decode_pi_transcript_line,
         SessionChatTranscriptAgent::Zcode => decode_zcode_transcript_line,
@@ -441,6 +445,7 @@ pub fn session_chat_lifecycle_decoder(
         SessionChatTranscriptAgent::Empryo => Some(decode_empryo_turn_lifecycle),
         SessionChatTranscriptAgent::Grok => Some(decode_grok_turn_lifecycle),
         SessionChatTranscriptAgent::Hermes => Some(decode_hermes_turn_lifecycle),
+        SessionChatTranscriptAgent::Muse => Some(crate::session_chat_muse::decode_lifecycle),
         SessionChatTranscriptAgent::OpenCode => {
             Some(crate::session_chat_opencode::decode_lifecycle)
         }
@@ -529,6 +534,7 @@ pub fn session_chat_lineage_extractor(
         | SessionChatTranscriptAgent::Empryo
         | SessionChatTranscriptAgent::Grok
         | SessionChatTranscriptAgent::Hermes
+        | SessionChatTranscriptAgent::Muse
         | SessionChatTranscriptAgent::OpenCode
         | SessionChatTranscriptAgent::Pi
         | SessionChatTranscriptAgent::Zcode

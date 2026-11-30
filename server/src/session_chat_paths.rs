@@ -140,6 +140,11 @@ pub fn resolve_session_chat_transcript_path(
             crate::acp::acp_mirror::mirror_path(session_id).filter(|path| path.is_file())
         }
         SessionChatTranscriptAgent::OpenCode => None,
+        SessionChatTranscriptAgent::Muse => {
+            crate::acp::driver_muse::mirror::is_safe_session_id(session_id)
+                .then(|| crate::acp::driver_muse::mirror::mirror_path(session_id))
+                .filter(|path| path.is_file())
+        }
     }
 }
 

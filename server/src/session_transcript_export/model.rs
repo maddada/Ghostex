@@ -281,6 +281,11 @@ pub(super) fn parse_transcript(
             }
             SessionChatTranscriptAgent::Dsh => parse_dsh_record(&mut builder, line),
             SessionChatTranscriptAgent::OpenCode => parse_opencode_record(&mut builder, line),
+            SessionChatTranscriptAgent::Muse => {
+                if let Some(message) = crate::session_chat_muse::decode_line(line, "muse") {
+                    super::parse_hermes_pi::parse_normalized_record(&mut builder, message);
+                }
+            }
         }
     }
     builder.finish()

@@ -472,6 +472,7 @@ fn agent_label(agent: SessionChatTranscriptAgent) -> &'static str {
         SessionChatTranscriptAgent::Acp => "acp",
         SessionChatTranscriptAgent::Grok => "grok",
         SessionChatTranscriptAgent::Hermes => "hermes",
+        SessionChatTranscriptAgent::Muse => "muse",
         SessionChatTranscriptAgent::OpenCode => "opencode",
         SessionChatTranscriptAgent::Pi => "pi",
         SessionChatTranscriptAgent::Zcode => "zcode",

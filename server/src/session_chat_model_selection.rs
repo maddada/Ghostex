@@ -308,6 +308,7 @@ pub(crate) fn validate_selection(
             | "dsh"
             | "kiro"
             | "fx"
+            | "muse"
     ) || !token(model)
         || (!effort.is_empty() && !token(effort))
     {

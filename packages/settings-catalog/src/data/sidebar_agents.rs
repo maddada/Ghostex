@@ -270,6 +270,13 @@ pub const DEFAULT_SIDEBAR_AGENTS: J = J::Arr(&[
         ("name", J::Str("OMP")),
     ]),
     J::Obj(&[
+        ("agentId", J::Str("muse")),
+        ("command", J::Str("muse")),
+        ("hiddenByDefault", J::Bool(true)),
+        ("icon", J::Str("muse")),
+        ("name", J::Str("Muse Code")),
+    ]),
+    J::Obj(&[
         ("agentId", J::Str("kimi")),
         ("command", J::Str("kimi")),
         ("hiddenByDefault", J::Bool(true)),

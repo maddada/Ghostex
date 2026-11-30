@@ -22,6 +22,7 @@ pub enum ModelPickerProvider {
     Dsh,
     Kiro,
     Fx,
+    Muse,
 }
 
 impl ModelPickerProvider {
@@ -41,6 +42,7 @@ impl ModelPickerProvider {
             Self::Dsh => "dsh",
             Self::Kiro => "kiro",
             Self::Fx => "fx",
+            Self::Muse => "muse",
         }
     }
 
@@ -60,6 +62,7 @@ impl ModelPickerProvider {
             "dsh" => Some(Self::Dsh),
             "kiro" => Some(Self::Kiro),
             "fx" => Some(Self::Fx),
+            "muse" => Some(Self::Muse),
             _ => None,
         }
     }
@@ -138,7 +141,7 @@ pub const MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON: &str =
 
 /// Hermes is the other way round: `/model` without `--global` never saves a default, and the
 /// picker never sends `--global`, so every pick applies to this session alone. Pi's `/model` and
-/// `/thinking` and OMP's `/switch` are session-only the same way.
+/// `/thinking`, OMP's `/switch` and Muse Code's `session/setModel` are session-only the same way.
 pub const MODEL_PICKER_SESSION_SCOPE_ONLY_REASON: &str = "Every pick applies to this session only.";
 
 /// Why an agent's picker has one scope, for every agent without the session-only choice.
@@ -148,7 +151,8 @@ pub fn model_picker_scope_reason(provider: ModelPickerProvider) -> &'static str 
         | ModelPickerProvider::Pi
         | ModelPickerProvider::Omp
         | ModelPickerProvider::Kiro
-        | ModelPickerProvider::Fx => MODEL_PICKER_SESSION_SCOPE_ONLY_REASON,
+        | ModelPickerProvider::Fx
+        | ModelPickerProvider::Muse => MODEL_PICKER_SESSION_SCOPE_ONLY_REASON,
         _ => MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON,
     }
 }
@@ -169,6 +173,7 @@ pub fn model_picker_provider(icon: Option<&str>) -> Option<ModelPickerProvider> 
         "dsh" => Some(ModelPickerProvider::Dsh),
         "kiro" => Some(ModelPickerProvider::Kiro),
         "fx" => Some(ModelPickerProvider::Fx),
+        "muse" => Some(ModelPickerProvider::Muse),
         _ => None,
     }
 }

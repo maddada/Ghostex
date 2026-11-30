@@ -28,6 +28,7 @@ const AGENTS: &[(&str, &str, &str)] = &[
     ("kiro", "kiro", "Kiro CLI"),
     ("fx", "fx", "fx"),
     ("omp", "omp", "OMP"),
+    ("muse", "muse", "Muse Code"),
     ("kimi", "kimi", "Kimi Code"),
     ("openclaude", "openclaude", "OpenClaude"),
     ("command-code", "command-code", "Command Code"),

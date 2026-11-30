@@ -234,6 +234,13 @@ pub(super) const DEFAULT_SIDEBAR_AGENTS: &[DefaultSidebarAgent] = &[
         name: "OMP",
     },
     DefaultSidebarAgent {
+        agent_id: "muse",
+        command: "muse",
+        hidden_by_default: true,
+        icon: "muse",
+        name: "Muse Code",
+    },
+    DefaultSidebarAgent {
         agent_id: "kimi",
         command: "kimi",
         hidden_by_default: true,

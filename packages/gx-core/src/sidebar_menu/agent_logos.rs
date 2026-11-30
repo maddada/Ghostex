@@ -121,6 +121,11 @@ static LOGOS: &[(&str, &str, &str)] = &[
         include_str!("../../../core-ui/assets/kiro.svg"),
     ),
     (
+        "muse",
+        "#0082fb",
+        include_str!("../../../core-ui/assets/muse.svg"),
+    ),
+    (
         "omp",
         "#a663ed",
         include_str!("../../../core-ui/assets/omp.svg"),

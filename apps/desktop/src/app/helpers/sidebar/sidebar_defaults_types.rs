@@ -260,6 +260,11 @@ pub(crate) const GPUI_DEFAULT_SIDEBAR_AGENTS: &[GpuiDefaultSidebarAgent] = &[
         name: "OMP",
     },
     GpuiDefaultSidebarAgent {
+        agent_id: "muse",
+        icon: "muse",
+        name: "Muse Code",
+    },
+    GpuiDefaultSidebarAgent {
         agent_id: "kimi",
         icon: "kimi",
         name: "Kimi Code",
