@@ -30,44 +30,75 @@ pub(super) fn shown_card_request(
         return None;
     }
     let card_tool = normalize_session_chat_tool_name(tool);
+    // A file's path as the prompt shows it (relative to the project), which must end the card's.
+    let same_file = |path: &str| {
+        let path = path.trim();
+        !path.is_empty()
+            && !path.contains('\n')
+            && (summary == path || summary.ends_with(&format!("/{path}")))
+    };
     match &notice.permission_request {
-        // Claude Code's panel: its first line names the tool (measured: "Bash command",
-        // "Create file"); any other panel waits.
-        Some(request) => match request
-            .source
-            .split(" · ")
-            .next()
-            .unwrap_or_default()
-            .trim()
-        {
-            "Bash command" => {
-                let content = request.content.clone()?;
-                (card_tool == "bash" && same_command(summary, &content)).then_some(ShownRequest {
-                    tool: "bash",
-                    text: content,
-                })
+        // Claude Code's panel: its first line names the tool (measured on 2.1.332: "Bash command",
+        // "Create file", "Edit file"); any other panel waits.
+        Some(request) => {
+            // A line of rule characters inside what it asks could pass for the panel's own border,
+            // and a line that fills the panel may go on mid-word, so neither is read as the card's.
+            if request.content.as_deref().is_some_and(has_rule_line) || request.content_fills_a_line
+            {
+                return None;
             }
-            "Create file" => {
-                let path = request.subject.clone()?;
-                let path = path.trim();
-                (card_tool == "write"
-                    && (summary == path || summary.ends_with(&format!("/{path}"))))
-                .then(|| ShownRequest {
-                    tool: "write",
-                    text: path.to_string(),
-                })
+            match request
+                .source
+                .split(" \u{b7} ")
+                .next()
+                .unwrap_or_default()
+                .trim()
+            {
+                "Bash command" => {
+                    let content = request.content.clone()?;
+                    (card_tool == "bash" && same_command(summary, &content)).then_some(
+                        ShownRequest {
+                            tool: "bash",
+                            text: content,
+                        },
+                    )
+                }
+                "Create file" => {
+                    let path = request.subject.clone()?;
+                    (card_tool == "write" && same_file(&path)).then(|| ShownRequest {
+                        tool: "write",
+                        text: path.trim().to_string(),
+                    })
+                }
+                "Edit file" => {
+                    let path = request.subject.clone()?;
+                    (matches!(card_tool.as_str(), "edit" | "multiedit") && same_file(&path)).then(
+                        || ShownRequest {
+                            tool: "edit",
+                            text: path.trim().to_string(),
+                        },
+                    )
+                }
+                _ => None,
             }
-            _ => None,
-        },
+        }
         // Another agent's command panel names no tool: the command it shows is judged as one.
         None => {
             let command = notice.approval_command.clone()?;
-            same_command(summary, &command).then_some(ShownRequest {
+            (!has_rule_line(&command) && same_command(summary, &command)).then_some(ShownRequest {
                 tool: "",
                 text: command,
             })
         }
     }
+}
+
+/// Whether a line of `text` is made only of the box-drawing characters panels draw rules with.
+fn has_rule_line(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim();
+        !line.is_empty() && line.chars().all(|c| ('\u{2500}'..='\u{257f}').contains(&c))
+    })
 }
 
 /// The same command, apart from how the terminal wrapped and spaced it.

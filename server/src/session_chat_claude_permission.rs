@@ -22,6 +22,8 @@
 
 use serde_json::{json, Value};
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::session_chat_options::{normalize_spaces, strip_ansi_sgr};
 
 /// Content lines carried to the card: a longer command or file keeps its first and last lines,
@@ -51,6 +53,9 @@ pub struct ClaudePermissionRequest {
     pub note: Option<String>,
     /// "Do you want to proceed?", "Do you want to make this edit to new.txt?".
     pub question: String,
+    /// A line of the content fills the panel, so the line after it may go on in the middle of a
+    /// word (Claude Code cuts a word longer than the line), not after a space or a new line.
+    pub content_fills_a_line: bool,
 }
 
 impl ClaudePermissionRequest {
@@ -69,8 +74,10 @@ impl ClaudePermissionRequest {
     }
 }
 
+/// One of the panel's own rules, which Claude Code draws from the first column; the lines of a
+/// command, a file or a description sit at least one column in, so none of them reads as a rule.
 fn is_rule(line: &str, fill: char) -> bool {
-    let line = line.trim();
+    let line = line.trim_end();
     line.chars().count() >= 20 && line.chars().all(|c| c == fill)
 }
 
@@ -155,6 +162,13 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
         .filter(|line| !line.starts_with("Tip:"))
         .collect::<Vec<_>>()
         .join(" ");
+    // Measured on Claude Code 2.1.332: a line cut in the middle of a word is drawn one column
+    // short of the rule; one column more is left for a line that ends just before a long word.
+    let panel_width = UnicodeWidthStr::width(lines[header_end].as_str());
+    let content_fills_a_line = content.len() > 1
+        && content[..content.len() - 1]
+            .iter()
+            .any(|line| UnicodeWidthStr::width(line.as_str()) + 2 >= panel_width);
     let content = block(
         &content
             .iter()
@@ -190,6 +204,7 @@ pub fn detect_claude_permission_request(screen: &str) -> Option<ClaudePermission
         note_label,
         note: (!note.is_empty()).then_some(note),
         question: lines[heading].trim().to_string(),
+        content_fills_a_line,
     })
 }
 
