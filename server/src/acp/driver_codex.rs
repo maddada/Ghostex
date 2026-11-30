@@ -387,6 +387,14 @@ fn codex_error_text(err: &Value) -> Option<String> {
 
 /// Codex's refusal to resume or fork an archived thread ("session <id> is archived", or its
 /// advice to run `codex unarchive`).
+/// Whether `err` is Codex's answer to a request it does not know: its own "unknown variant
+/// `<method>`" (codex-cli 0.172.0 answers that for any method it has not got), or the standard
+/// "Method not found".
+fn codex_lacks_method(err: &str, method: &str) -> bool {
+    err.contains(&format!("unknown variant `{method}`"))
+        || err.to_ascii_lowercase().contains("method not found")
+}
+
 fn codex_thread_is_archived_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
     if lower.contains("codex unarchive") {
@@ -1156,9 +1164,6 @@ fn spawn_and_init_codex(
     process_gen: &Arc<AtomicU64>,
     my_gen: u64,
 ) -> Result<CodexProcess, String> {
-    // The profile this start's thread opens on gets a name of its own, made here and first sent in
-    // the request that opens the thread (`keep_default::thread_profile_config`).
-    let profile_suffix = keep_default::fresh_profile_suffix();
     let mut command = Command::new(&cfg.prog);
     command
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
@@ -1411,10 +1416,8 @@ fn spawn_and_init_codex(
         }
         None => (profile, None),
     };
-    let live_profile_name =
-        effective_profile.map(|plain| keep_default::profile_name(plain, &profile_suffix));
-    let thread_config = match (effective_profile, live_profile_name.as_deref()) {
-        (Some(plain), Some(name)) => {
+    let profile_table = match effective_profile {
+        Some(plain) => {
             let table = own_table.or_else(|| {
                 deny_profiles
                     .as_ref()
@@ -1429,9 +1432,21 @@ fn spawn_and_init_codex(
                     "Ghostex could not write the sandbox profile {plain} for this chat, so it was not started."
                 ));
             };
-            Some(keep_default::thread_profile_config(name, table))
+            Some((plain, table))
         }
-        _ => None,
+        None => None,
+    };
+    // Every request that opens a thread defines the profile under a name made for that request
+    // alone (`keep_default::thread_profile_config`): the retry after an unarchive and the new
+    // thread after a resume that found no saved one each get their own. The thread runs on the
+    // name of the last request sent, the one that was answered.
+    let sent_profile_name: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    let thread_config = || -> Option<Value> {
+        let (plain, table) = profile_table.as_ref()?;
+        let name = keep_default::profile_name(plain, &keep_default::fresh_profile_suffix());
+        let config = keep_default::thread_profile_config(&name, table.clone());
+        *sent_profile_name.borrow_mut() = Some(name);
+        Some(config)
     };
     let (init_approval, init_reviewer, _) = codex_turn_policies(approval_level, read_only, &roots);
     let init_sandbox_mode = match approval_level {
@@ -1449,8 +1464,8 @@ fn spawn_and_init_codex(
             start_params.insert("approvalPolicy".to_string(), init_approval.clone());
             start_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
         }
-        if let Some(config) = thread_config.as_ref() {
-            start_params.insert("config".to_string(), config.clone());
+        if let Some(config) = thread_config() {
+            start_params.insert("config".to_string(), config);
         } else if !keep_cli_default {
             start_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
         }
@@ -1475,26 +1490,28 @@ fn spawn_and_init_codex(
         } else {
             "thread/resume"
         };
-        let mut req_params = Map::new();
-        req_params.insert("threadId".to_string(), json!(resume_id));
-        req_params.insert("cwd".to_string(), json!(cfg.cwd));
-        // We never read `thread.turns` from this reply (the transcript comes from the rollout
-        // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
-        req_params.insert("excludeTurns".to_string(), json!(true));
-        if !keep_cli_default {
-            req_params.insert("approvalPolicy".to_string(), init_approval.clone());
-            req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
-        }
-        if let Some(config) = thread_config.as_ref() {
-            req_params.insert("config".to_string(), config.clone());
-        } else if !keep_cli_default {
-            req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
-        }
-        if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
-            req_params.insert("developerInstructions".to_string(), json!(instr));
-        }
-        let req_params = Value::Object(req_params);
-        let first = match transport.call(method, req_params.clone(), CODEX_RPC_TIMEOUT) {
+        let resume_params = || -> Value {
+            let mut req_params = Map::new();
+            req_params.insert("threadId".to_string(), json!(resume_id));
+            req_params.insert("cwd".to_string(), json!(cfg.cwd));
+            // We never read `thread.turns` from this reply (the transcript comes from the rollout
+            // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
+            req_params.insert("excludeTurns".to_string(), json!(true));
+            if !keep_cli_default {
+                req_params.insert("approvalPolicy".to_string(), init_approval.clone());
+                req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
+            }
+            if let Some(config) = thread_config() {
+                req_params.insert("config".to_string(), config);
+            } else if !keep_cli_default {
+                req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
+            }
+            if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
+                req_params.insert("developerInstructions".to_string(), json!(instr));
+            }
+            Value::Object(req_params)
+        };
+        let first = match transport.call(method, resume_params(), CODEX_RPC_TIMEOUT) {
             // A thread archived in Codex (`codex archive`, or the Codex app) refuses resume and
             // fork until it is unarchived; the user asked to continue it, so unarchive and retry
             // once.
@@ -1504,7 +1521,7 @@ fn spawn_and_init_codex(
                     json!({ "threadId": resume_id }),
                     CODEX_RPC_TIMEOUT,
                 ) {
-                    Ok(_) => transport.call(method, req_params, CODEX_RPC_TIMEOUT),
+                    Ok(_) => transport.call(method, resume_params(), CODEX_RPC_TIMEOUT),
                     Err(_) => Err(err),
                 }
             }
@@ -1581,6 +1598,7 @@ fn spawn_and_init_codex(
     }
     // The second look: no config file may hold a table under the name the thread was opened on
     // (`keep_default::profile_named_in_files`).
+    let live_profile_name = sent_profile_name.into_inner();
     if let Some(name) = live_profile_name.as_deref() {
         match transport.call(
             "config/read",
@@ -1601,8 +1619,24 @@ fn spawn_and_init_codex(
                     );
                 }
             }
-            // No answer is no look: with the default Codex was started on, the config that just
-            // opened a thread reads again, so a failure here is not an ordinary one.
+            // No answer is no look, so the thread is not used either way. A Codex that does not
+            // know the request is an old one, and the card says so
+            // (`startup_error::CODEX_TOO_OLD_TAIL`).
+            Err(err) if codex_lacks_method(&err, "config/read") => {
+                eprintln!(
+                    "[Codex Native] The thread was refused: this Codex has no config/read, so its config files could not be compared with the thread's sandbox profile."
+                );
+                process_gen.fetch_add(1, Ordering::AcqRel);
+                *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                return Err(format!(
+                    "The Codex installed here is too old for Ghostex to check this chat's sandbox settings, so the chat was not started. {}",
+                    super::startup_error::CODEX_TOO_OLD_TAIL
+                ));
+            }
+            // With the default Codex was started on, the config that just opened a thread reads
+            // again, so any other failure is not an ordinary one.
             Err(err) => {
                 let err = shown_codex_error(&err);
                 eprintln!(

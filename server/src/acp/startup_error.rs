@@ -354,6 +354,10 @@ pub(crate) fn agent_label(family: &str) -> &'static str {
     }
 }
 
+/// How the failed-start message of a Codex too old for Ghostex's sandbox check ends
+/// (`spawn_and_init_codex` in driver_codex.rs writes it): the card for it has a title of its own.
+pub(crate) const CODEX_TOO_OLD_TAIL: &str = "Update Codex, then try again.";
+
 pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminalNotice {
     let label = agent_label(&err.family);
     let retry_action = SessionChatTerminalNoticeAction {
@@ -373,6 +377,20 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         .with_actions(vec![
             SessionChatTerminalNoticeAction::switch_to_terminal("Switch to Terminal"),
             retry_action,
+        ])
+        .with_input_blocking(true);
+    }
+    if err.family == "codex" && err.message.ends_with(CODEX_TOO_OLD_TAIL) {
+        return SessionChatTerminalNotice::new(
+            SESSION_CHAT_NOTICE_AGENT_EXITED,
+            SessionChatTerminalNoticeSeverity::Error,
+            SessionChatTerminalNoticeSource::Watchdog,
+            "Codex needs an update".to_string(),
+        )
+        .with_detail(err.message.clone())
+        .with_actions(vec![
+            retry_action,
+            SessionChatTerminalNoticeAction::switch_to_terminal("Open Terminal"),
         ])
         .with_input_blocking(true);
     }
