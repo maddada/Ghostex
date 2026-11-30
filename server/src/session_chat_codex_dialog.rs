@@ -223,7 +223,7 @@ fn update_prompt_dialog(mut dialog: TerminalDialog) -> TerminalDialog {
     );
     dialog.title = format!("Update Codex to {latest}?");
     dialog.body = format!(
-        "This chat runs Codex {current}. Update now has Ghostex update the copy of Codex this chat runs to {latest}, with the tool that installed it, then restart Codex here on the same conversation."
+        "This chat runs Codex {current}. Update now has Ghostex update the copy of Codex this chat runs to {latest}, with the tool that installed it, then restart Codex in this chat."
     );
     dialog.footer = "Choose an option to continue.".to_string();
     dialog.actions.clear();
@@ -771,7 +771,7 @@ fn detect_codex_dialog_as_drawn(text: &str) -> Option<TerminalDialog> {
             .trim();
         match heading.replace(' ', "").as_str() {
             "DIFF" => "Git diff".to_string(),
-            "TRANSCRIPT" => "Conversation transcript".to_string(),
+            "TRANSCRIPT" => "Chat history".to_string(),
             _ => heading.to_string(),
         }
     } else {
