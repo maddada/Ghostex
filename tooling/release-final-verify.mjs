@@ -853,6 +853,13 @@ async function verify(cleanupPaths) {
         `DMG ${formatMiB(dmgBytes)} / ${formatMiB(MAX_RELEASE_DMG_BYTES)} budget`
       );
     } finally {
+      // CDXC:OsIntegration 2026-11-30 WHY: codesign and plutil on the mounted app register it with
+      // LaunchServices, and the entry outlives the mount: 33 of these checks left a "Ghostex.app" claiming
+      // the installed app's documents and ghostex:// (release_gpui_forget_mounted_app in
+      // tooling/release-gpui/common.sh). Unregister it while its path still resolves; best effort.
+      await runCommand(
+        `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u ${shellQuote(path.join(mountPoint, 'Ghostex.app'))}`
+      );
       await runCommand(`hdiutil detach ${shellQuote(mountPoint)}`);
       await rm(mountPoint, { recursive: true, force: true });
     }
