@@ -1,12 +1,34 @@
-//! CDXC:AgentProviders 2026-11-28 WHY:
-//! Command Code 1.88's `/model <id>` switches the session's model at once and `/effort <level>` sets the reasoning level directly; both also save the choice in `~/.commandcode/config.json` (`model`, `reasoningEffort[<model>]`), which is where a pick is confirmed, because `/model` prints no line of its own and the screen's `# models:` header scrolls away. An effort the model lacks is answered `◼ Unknown effort "<level>". Supported: …` and changes nothing. The command is pasted, not typed, so a typed `/` cannot open Command Code's completion list.
+//! CDXC:AgentProviders 2026-11-30 WHY:
+//! Command Code's `/model <id>` switches the session's model at once and `/effort <level>` sets the reasoning level directly (1.88 and 1.93 alike). Both also save the choice in `~/.commandcode/config.json` (`model`, `reasoningEffort[<model>]`), but that file is every session's default, not this session's model: a session keeps the model it started on while another session saves a different one. So a pick is skipped only when this session's own conversation file already records it (`model_change`, `effort_change` and each reply's `model` and `effort`), and it counts as applied when that file records it; `config.json` confirms a pick only for a session that has recorded nothing yet, because Command Code writes the file with its first reply. An unknown model is answered `Unknown model "<id>"` with Command Code's own model list opened, and an effort the model lacks `Unknown effort "<level>". Supported: …`; both change nothing. The command is pasted, not typed, so a typed `/` cannot open Command Code's completion list. This supersedes the 2026-11-28 version, which compared a pick with `config.json` alone, so picking the model another session had saved did nothing here.
 //! SEE-ALSO: server/src/session_chat_commandcode_models.rs (the lineup and the reading), packages/gx-chat-core/src/menus/option_catalog.rs (the menu).
 
 use super::*;
+use crate::session_chat_commandcode_models::{
+    configured_effort, configured_model, transcript_model_and_effort,
+};
 
-/// Whether Command Code's screen refused `level` (`◼ Unknown effort "<level>". Supported: …`).
-fn refused_effort(screen: &str, level: &str) -> bool {
-    screen.contains(&format!("Unknown effort \"{level}\""))
+/// The session's conversation file, where its own model and effort are recorded.
+pub(crate) fn plan_transcript(agent: Option<&str>, session: &Value) -> Option<std::path::PathBuf> {
+    if agent != Some("command-code") {
+        return None;
+    }
+    crate::session_chat::resolve_session_chat_transcript_path(
+        crate::session_chat::SessionChatTranscriptAgent::CommandCode,
+        crate::server::read_runtime_text(session, "agentSessionId").as_deref(),
+        crate::server::read_runtime_text(session, "agentSessionPath").as_deref(),
+    )
+}
+
+/// Whether Command Code took the pasted command: its input box is empty again. Until then the
+/// command is still being run, and what it saves is not there to read yet.
+fn command_taken(screen: &str) -> bool {
+    session_chat_composer_input("command-code", screen).is_some_and(|input| input.is_empty())
+}
+
+/// How many rows of `screen` hold `notice`. A notice answers the command just run only when there
+/// are more of them than before it: an earlier command's notice can still be on screen.
+fn notice_rows(screen: &str, notice: &str) -> usize {
+    screen.lines().filter(|line| line.contains(notice)).count()
 }
 
 impl PickerDriver<'_> {
@@ -18,43 +40,83 @@ impl PickerDriver<'_> {
         self.write(CODEX_SUBMIT).await
     }
 
+    async fn commandcode_notice_rows(&self, notice: &str) -> usize {
+        self.capture()
+            .await
+            .map_or(0, |screen| notice_rows(&screen, notice))
+    }
+
     pub(super) async fn drive_commandcode(
         &self,
         plan: &CodexPickerPlan,
     ) -> Result<(), DomainStateError> {
-        use crate::session_chat_commandcode_models::{configured_effort, configured_model};
-        if !plan.model.is_empty() && configured_model().as_deref() != Some(plan.model.as_str()) {
+        // The session's own record (`transcript_model_and_effort` reads the file only when it changed).
+        let recorded = || {
+            plan.commandcode_transcript
+                .as_deref()
+                .map(transcript_model_and_effort)
+                .unwrap_or_default()
+        };
+        let session_model = recorded().0;
+        let switch_model =
+            !plan.model.is_empty() && session_model.as_deref() != Some(plan.model.as_str());
+        if switch_model {
             self.composer_ready("command-code").await?;
+            let unknown = format!("Unknown model \"{}\"", plan.model);
+            let unknown_before = self.commandcode_notice_rows(&unknown).await;
             self.run_commandcode_command(&format!("/model {}", plan.model))
                 .await?;
-            self.wait_for("applied Command Code model", |_| {
-                (configured_model().as_deref() == Some(plan.model.as_str())).then_some(())
-            })
-            .await
-            .map_err(|_| {
-                unsupported_selection(format!(
-                    "Command Code did not switch to {}. Check that your plan offers it.",
+            let applied = self
+                .wait_for("applied Command Code model", |screen| {
+                    if notice_rows(screen, &unknown) > unknown_before {
+                        return Some(false);
+                    }
+                    let model = recorded().0.or_else(configured_model);
+                    (command_taken(screen) && model.as_deref() == Some(plan.model.as_str()))
+                        .then_some(true)
+                })
+                .await
+                .map_err(|_| {
+                    unsupported_selection(format!(
+                        "Command Code did not switch to {}. Check that your plan offers it.",
+                        plan.model
+                    ))
+                })?;
+            if !applied {
+                // Command Code opened its own model list on the unknown name; close it, so the
+                // next message reaches the input box.
+                self.write(SESSION_CHAT_INTERRUPT).await?;
+                return Err(unsupported_selection(format!(
+                    "Command Code does not know the model {}.",
                     plan.model
-                ))
-            })?;
+                )));
+            }
         }
         let model = if plan.model.is_empty() {
-            configured_model().unwrap_or_default()
+            session_model.or_else(configured_model).unwrap_or_default()
         } else {
             plan.model.clone()
         };
-        if plan.effort.is_empty() || configured_effort(&model).as_deref() == Some(&plan.effort) {
+        // A model switch also moves the session to that model's saved level, so the level is set
+        // again after one instead of trusting what the file recorded before it.
+        if plan.effort.is_empty()
+            || (!switch_model && recorded().1.as_deref() == Some(plan.effort.as_str()))
+        {
             return Ok(());
         }
         self.composer_ready("command-code").await?;
+        let unknown = format!("Unknown effort \"{}\"", plan.effort);
+        let unknown_before = self.commandcode_notice_rows(&unknown).await;
         self.run_commandcode_command(&format!("/effort {}", plan.effort))
             .await?;
         let refused = self
             .wait_for("applied Command Code effort", |screen| {
-                if refused_effort(screen, &plan.effort) {
+                if notice_rows(screen, &unknown) > unknown_before {
                     return Some(true);
                 }
-                (configured_effort(&model).as_deref() == Some(&plan.effort)).then_some(false)
+                let effort = recorded().1.or_else(|| configured_effort(&model));
+                (command_taken(screen) && effort.as_deref() == Some(plan.effort.as_str()))
+                    .then_some(false)
             })
             .await
             .map_err(|_| {

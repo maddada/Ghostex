@@ -499,6 +499,8 @@ struct CodexPickerPlan {
     hermes_provider: Option<String>,
     /// Empryo only: the session's `session.jsonl`, whose `meta.json` names the tab's model.
     empryo_session_log: Option<std::path::PathBuf>,
+    /// Command Code only: the session's conversation file, which records its own model and effort.
+    commandcode_transcript: Option<std::path::PathBuf>,
     /// The session's activity said its agent was in a turn when the pick was taken
     /// (`agent_turn_running` in session_chat_model_selection.rs).
     agent_working: bool,
@@ -1575,6 +1577,26 @@ pub(crate) async fn handle_select_session_chat_model_http(
                 }
             }
         }
+        // CDXC:Security 2026-11-30 WHY:
+        // Command Code's Shift+Tab reaches every mode in any session, whatever flags it started with, so a pick of a mode that asks less (Accept edits, Bypass) is the user's own to make, as a raised approval level of a Native chat is above. Any caller may pick Default or Plan.
+        if !is_user_device
+            && !is_acp
+            && provider == "command-code"
+            && matches!(
+                parsed_options.mode.as_deref().map(str::trim),
+                Some("accept-edits" | "bypass")
+            )
+        {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "forbidden",
+                    message: "Only your own devices can raise a session's approval level."
+                        .to_string(),
+                },
+            );
+        }
     }
     let result = if defer {
         crate::session_chat_model_selection::enqueue_for_caller(state, &params, is_user_device)
@@ -2011,6 +2033,10 @@ pub(crate) async fn select_session_chat_model(
         hermes_provider,
         empryo_session_log: empryo_picker::plan_session_log(
             state,
+            agent.as_deref(),
+            &target.session,
+        ),
+        commandcode_transcript: provider_model_picker::commandcode_picker::plan_transcript(
             agent.as_deref(),
             &target.session,
         ),

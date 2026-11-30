@@ -170,9 +170,39 @@ pub(crate) fn configured_effort(model: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+type RecordedSelection = (Option<String>, Option<String>);
+type RecordedSelections =
+    std::collections::HashMap<PathBuf, ((u64, Option<SystemTime>), RecordedSelection)>;
+
+static RECORDED: Mutex<Option<RecordedSelections>> = Mutex::new(None);
+
 /// The model and effort a Command Code transcript last recorded: `model_change` and
-/// `effort_change` entries, and the `model` and `effort` each reply carries.
-pub(crate) fn transcript_model_and_effort(path: &Path) -> (Option<String>, Option<String>) {
+/// `effort_change` entries, and the `model` and `effort` each reply carries. The file is read
+/// again only when it changed: the chat asks for every reading of the session's options, and a
+/// model pick asks many times a second while it waits for Command Code to record it.
+pub(crate) fn transcript_model_and_effort(path: &Path) -> RecordedSelection {
+    let Ok(version) = std::fs::metadata(path).map(|meta| (meta.len(), meta.modified().ok())) else {
+        return (None, None);
+    };
+    if let Ok(cache) = RECORDED.lock() {
+        if let Some((seen, selection)) = cache.as_ref().and_then(|cache| cache.get(path)) {
+            if *seen == version {
+                return selection.clone();
+            }
+        }
+    }
+    let selection = read_transcript_model_and_effort(path);
+    if let Ok(mut cache) = RECORDED.lock() {
+        let cache = cache.get_or_insert_with(Default::default);
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(path.to_path_buf(), (version, selection.clone()));
+    }
+    selection
+}
+
+fn read_transcript_model_and_effort(path: &Path) -> RecordedSelection {
     let Ok(text) = std::fs::read_to_string(path) else {
         return (None, None);
     };
