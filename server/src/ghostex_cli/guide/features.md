@@ -5515,8 +5515,9 @@ drawn with its computer icon, this computer first.
   home folder** (Settings > Agents > Home folder): `.ssh`, `.aws`, `.gnupg`,
   `.config/gh`, `.netrc`, keychains, password stores, browser profiles, agent
   logins and the like. Claude Code's file tools are held to it, but its shell
-  commands are not; Codex is held to it for everything it runs; other agents are
-  not. Ghostex AI on Codex runs without asking, because Codex's sandbox would
+  commands are not; Codex is held to it for everything it runs (on Linux, a
+  folder first made while a chat is running is kept out from that chat's next
+  start); other agents are not. Ghostex AI on Codex runs without asking, because Codex's sandbox would
   otherwise stop it reaching Ghostex; Codex still keeps it out of these folders.
 - **Several computers**: with computers combined, every computer's home is one
   Ghostex AI header with one row per computer, each named by its computer

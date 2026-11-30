@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 /// defined themselves: it extends theirs and adds Ghostex's denies.
 pub(super) const KEEP_CUSTOM_PROFILE: &str = "ghostex-keep";
 
-/// The name Codex knows one of Ghostex's profiles by for one start of the app-server.
+/// The name Codex knows one of Ghostex's profiles by for one thread open.
 ///
 /// CDXC:AgentSandbox 2026-11-30 WHY:
-/// Security review of PR #877, finding N1: Codex merges config tables across layers key by key, so a lower layer can add keys to a table a higher one defines. Ghostex's profiles had fixed names (`ghostex-ro`, `ghostex-ws`, ...), and a trusted project's `.codex/config.toml` holding `[permissions.ghostex-ro.filesystem]` with `"<home>" = "write"` made the home folder writable in a read-only chat, without naming a sandbox anywhere, in Keep default chats and in chats with a picked level alike. Each start of the app-server now defines the profiles under names ending in 122 random bits (`fresh_profile_suffix`), which are used in the launch flags and wherever a thread names its profile, so no file written beforehand can name one. The plain names stay the host's own way to tell the profiles apart. A saved thread resumes under the new names because `thread/resume` always names its profile (checked on codex-cli 0.172.0; without a name Codex refuses a thread whose saved profile no longer exists).
+/// Security review of PR #877, finding N1: Codex merges config tables across layers key by key, so a lower layer can add keys to a table a higher one defines. Ghostex's profiles had fixed names (`ghostex-ro`, `ghostex-ws`, ...), and a trusted project's `.codex/config.toml` holding `[permissions.ghostex-ro.filesystem]` with `"<home>" = "write"` made the home folder writable in a read-only chat, without naming a sandbox anywhere, in Keep default chats and in chats with a picked level alike. Each start of the app-server gives the profile its thread opens on a name ending in 122 random bits (`fresh_profile_suffix`), so no file written beforehand can name it. The name was first on Codex's command line with the profile's table; both now travel only in the request that opens the thread (`thread_profile_config`). The plain names stay the host's own way to tell the profiles apart. A saved thread resumes under the new name because `thread/resume` always defines and names its profile (checked on codex-cli 0.172.0; without a name Codex refuses a thread whose saved profile no longer exists).
 pub(super) fn profile_name(plain: &str, suffix: &str) -> String {
     format!("{plain}-{suffix}")
 }
@@ -320,18 +320,33 @@ pub(super) enum ThreadReplyCheck {
 ///
 /// CDXC:AgentSandbox 2026-11-30 WHY:
 /// Security reviews of PR #890 (finding 2) and PR #893 (finding 1): the random profile names keep a config file from adding to Ghostex's profiles only while the names are unknown, and they are not secret (the app-server's command line, Codex's saved thread after the first reply). Codex says what the thread got in its reply to `thread/start`, `thread/resume` and `thread/fork`, so every thread open is compared with the exact shape its profile gives, for Keep default chats and chats with a picked level alike, and a thread that shows anything more is not used (`spawn_and_init_codex` stops the app-server and the start fails with the reason).
-/// Exact, not "no wider": a first version accepted any writable root under the chat's folder or a temporary folder, on the thought that those are writable anyway. A root is a path, and the agent decides what a path under a folder it can write points at: a root planted there and later made a link to the home folder made the home writable and uncovered the denied folders under it. So no extra root is accepted at all.
-/// The shapes (measured on codex-cli 0.172.0, Linux and macOS, in the home folder and in a project): `ghostex-ro` and `ghostex-api-ro` are `readOnly`; `ghostex-ws` is `workspaceWrite` with no `writableRoots`, the network off, both temporary folders in (`excludeSlashTmp` and `excludeTmpdirEnvVar` false) and `extends` `:workspace`; `ghostex-api-ws` is `workspaceWrite` with no `writableRoots` and both temporary folders out; `ghostex-full` lists only the home folder, `/tmp` and the chat's folder on Linux, with both temporary-folder flags true, and only `/` elsewhere. A `readOnly` reply is accepted for every profile: it is tighter than asked (a managed limit does that).
+/// Exact, not "no wider": a first version accepted any writable root under the chat's folder or a temporary folder, on the thought that those are writable anyway. A root is a path, and the agent decides what a path under a folder it can write points at: a root planted there and later made a link to the home folder made the home writable and uncovered the denied folders under it. So no extra root is accepted at all, and a reported root is compared as Codex wrote it, never by what it points at now (security re-review of PR #893, finding A: a second version resolved the reported root first, so a planted root that was a link to the home folder or `/tmp` at that moment passed as that folder).
+/// The shapes (measured on codex-cli 0.172.0, Linux and macOS, in the home folder and in a project): `ghostex-ro` and `ghostex-api-ro` are `readOnly`; `ghostex-ws` is `workspaceWrite` with no `writableRoots`, the network off, both temporary folders in (`excludeSlashTmp` and `excludeTmpdirEnvVar` false) and `extends` `:workspace`; `ghostex-api-ws` is `workspaceWrite` with no `writableRoots` and both temporary folders out; `ghostex-full` lists only `/` outside Linux. A `readOnly` reply is accepted for every profile: it is tighter than asked (a managed limit does that).
+/// `ghostex-full` on Linux lists only the home folder, `/tmp` and the roots the profile has of its own (`listed`: the chat's folder when it is outside the home folder and `/tmp`, and the folders held in place above a denied path). `excludeSlashTmp` is not compared there: with the chat's folder a root of the profile (or the home folder itself) Codex reports it true although `/tmp` is listed, and with the chat's folder inside the home folder or `/tmp`, and so not a root, Codex reports what is writable, which is false; `/tmp` is the profile's own either way. `excludeTmpdirEnvVar` is compared: Codex is started without `TMPDIR` for these chats (`spawn_and_init_codex`), and then reports it true on every shape, so false means a `":tmpdir"` entry the profile does not have. Such an entry can be turned at a denied folder when `$TMPDIR` lies inside the home folder (security review of PR #896, finding 1: a first version accepted the flag for a `TMPDIR` written inside `/tmp` or the home folder).
+/// On Linux the writable profiles also list the folders they hold in place (`CodexProfileRoots` in server/src/agents/codex_profile_roots.rs), and Codex reports each as a writable root: the reply may list exactly those, as Ghostex wrote them when it wrote the profile. A workspace profile that is written out (a chat folder in `/tmp`, or reached through a link kept there) has no `extends`, and lists `/tmp` and its own roots; an `extends` in its reply is refused like any other the profile does not have.
 /// Not compared: `ghostex-keep`, whose shape is the user's own profile (a project that could change that profile makes the pick read-only, `pick_from_layers`), and a reply without `sandbox`, which says nothing; the host writes a line to its terminal for both, and for every refusal with the reply's `sandbox`, so a wrong refusal after a Codex update can be told from a real one.
 pub(super) fn check_thread_reply(
     plain: &str,
     reply: &Value,
-    cwd: &Path,
+    listed: &crate::agents::CodexProfileRoots,
     home: Option<&Path>,
 ) -> ThreadReplyCheck {
     use ThreadReplyCheck::{AsAsked, NotChecked, Wider};
-    // (may write, may use the network, both temporary-folder flags, `extends`, the roots it may list)
     let linux = cfg!(target_os = "linux");
+    // The two folders the Linux full profile names itself (`~`, `/tmp`), as the path they are
+    // known by and as the path they resolve to: Codex may report either. Both are Ghostex's own
+    // reading of a path the agent cannot rename.
+    let mut always: Vec<PathBuf> = Vec::new();
+    for folder in [Some(Path::new("/tmp")), home].into_iter().flatten() {
+        if !folder.as_os_str().is_empty() {
+            always.push(folder.to_path_buf());
+            always.extend(folder.canonicalize().ok());
+        }
+    }
+    // What the profile lists itself, by the real paths Ghostex wrote
+    // (server/src/agents/codex_profile_roots.rs).
+    let own: Vec<PathBuf> = listed.listed().map(PathBuf::from).collect();
+    // (may write, may use the network, both temporary-folder flags, `extends`, the roots it may list)
     let (may_write, may_use_network, excludes_tmp, extends, roots): (
         bool,
         bool,
@@ -340,11 +355,18 @@ pub(super) fn check_thread_reply(
         Vec<PathBuf>,
     ) = match plain {
         "ghostex-ro" | "ghostex-api-ro" => (false, false, false, None, Vec::new()),
-        "ghostex-ws" => (true, false, false, Some(":workspace"), Vec::new()),
-        "ghostex-api-ws" => (true, true, true, None, Vec::new()),
+        // Written out: `/tmp` is an entry of the profile, and Codex lists it.
+        "ghostex-ws" if listed.written_out => {
+            let mut roots = own;
+            roots.push(PathBuf::from("/tmp"));
+            roots.extend(Path::new("/tmp").canonicalize().ok());
+            (true, false, false, None, roots)
+        }
+        "ghostex-ws" => (true, false, false, Some(":workspace"), own),
+        "ghostex-api-ws" => (true, true, true, None, own),
         "ghostex-full" if linux => {
-            let mut roots = vec![PathBuf::from("/tmp"), cwd.to_path_buf()];
-            roots.extend(home.map(Path::to_path_buf));
+            let mut roots = always.clone();
+            roots.extend(own);
             (true, true, true, None, roots)
         }
         "ghostex-full" => (true, true, true, None, vec![PathBuf::from("/")]),
@@ -367,30 +389,24 @@ pub(super) fn check_thread_reply(
         "workspaceWrite" => return Wider("files are writable in a read-only chat".to_string()),
         other => return Wider(format!("its sandbox is {other}")),
     }
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let roots: Vec<PathBuf> = roots
-        .iter()
-        .filter(|path| !path.as_os_str().is_empty())
-        .map(|path| real(path))
-        .collect();
+    // Path against path, part by part, with nothing read from the disk for the reported side.
     let extra = sandbox
         .get("writableRoots")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .map(|root| root.as_str().unwrap_or_default())
-        .find(|root| !roots.contains(&real(Path::new(root))));
+        .find(|root| !roots.iter().any(|expected| expected == Path::new(root)));
     if let Some(root) = extra {
         return Wider(format!("{root} is writable"));
     }
-    // The flags say whether `/tmp` and `$TMPDIR` are writable; on `/`-writable full (not Linux)
-    // they add nothing and are not compared.
-    if linux || plain != "ghostex-full" {
-        for key in ["excludeSlashTmp", "excludeTmpdirEnvVar"] {
-            if excludes_tmp && flag(key) == Some(false) {
-                return Wider("the temporary folders are writable".to_string());
-            }
-        }
+    // The flags say whether `/tmp` and `$TMPDIR` are writable. On full they add nothing where `/`
+    // is writable (not Linux); on Linux `/tmp` is the profile's own, and `$TMPDIR` is not.
+    let full = plain == "ghostex-full";
+    let slash_tmp_open = flag("excludeSlashTmp") == Some(false) && !full;
+    let tmpdir_open = flag("excludeTmpdirEnvVar") == Some(false);
+    if excludes_tmp && (linux || !full) && (slash_tmp_open || tmpdir_open) {
+        return Wider("the temporary folders are writable".to_string());
     }
     if let Some(profile) = reply
         .get("activePermissionProfile")
@@ -415,36 +431,76 @@ pub(super) fn keep_default_thread_config(
     sandbox: &CodexOwnSandbox,
     api: bool,
     deny_paths: &[String],
-    suffix: &str,
-) -> (&'static str, Value) {
-    let named = |profile: &'static str| {
-        (
-            profile,
-            json!({ "default_permissions": profile_name(profile, suffix) }),
-        )
-    };
+) -> (&'static str, Option<Value>) {
     match (sandbox, api) {
-        (CodexOwnSandbox::ReadOnly | CodexOwnSandbox::Custom(_), true) => named("ghostex-api-ro"),
-        (CodexOwnSandbox::Workspace | CodexOwnSandbox::FullAccess, true) => named("ghostex-api-ws"),
-        (CodexOwnSandbox::ReadOnly, false) => named("ghostex-ro"),
-        (CodexOwnSandbox::Workspace, false) => named("ghostex-ws"),
-        (CodexOwnSandbox::FullAccess, false) => named("ghostex-full"),
+        (CodexOwnSandbox::ReadOnly | CodexOwnSandbox::Custom(_), true) => ("ghostex-api-ro", None),
+        (CodexOwnSandbox::Workspace | CodexOwnSandbox::FullAccess, true) => {
+            ("ghostex-api-ws", None)
+        }
+        (CodexOwnSandbox::ReadOnly, false) => ("ghostex-ro", None),
+        (CodexOwnSandbox::Workspace, false) => ("ghostex-ws", None),
+        (CodexOwnSandbox::FullAccess, false) => ("ghostex-full", None),
         (CodexOwnSandbox::Custom(parent), false) => {
             let filesystem: Map<String, Value> = deny_paths
                 .iter()
                 .map(|path| (path.clone(), json!("deny")))
                 .collect();
-            let name = profile_name(KEEP_CUSTOM_PROFILE, suffix);
             (
                 KEEP_CUSTOM_PROFILE,
-                json!({
-                    format!("permissions.{name}"): {
-                        "extends": parent,
-                        "filesystem": filesystem,
-                    },
-                    "default_permissions": name,
-                }),
+                Some(json!({ "extends": parent, "filesystem": filesystem })),
             )
         }
     }
+}
+
+/// The `config` of a thread open that defines the profile `table` under `name` and runs the
+/// thread on it.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security re-review of PR #896, item A: the profiles were defined on Codex's command line, under a name made for that start, and each thread open named one. Codex merges a `[permissions.<name>]` table across its config layers key by key, and an entry added under the live name for the chat's own folder does not show in the thread's reply (Codex never lists the folder a thread runs in), so `check_thread_reply` could not see it. The command line is where a name can be read while Codex starts. The table now travels in the request that opens the thread, under a name made for that request: no file can hold the name before the open, and Codex resolves a thread's profile once, when it opens (measured, codex-cli 0.172.0: the reply shows the same sandbox as with the profile on the command line, for all five profiles). `ghostex-keep` was always sent this way.
+/// SEE-ALSO: `profile_named_in_files`, the second look after the open.
+pub(super) fn thread_profile_config(name: &str, table: Value) -> Value {
+    json!({
+        format!("permissions.{name}"): table,
+        "default_permissions": name,
+    })
+}
+
+/// The one config flag Codex is started with for a chat on Ghostex's profiles: its default
+/// permission profile is Codex's built-in read-only one.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// With the profiles in the thread open, Codex's command line names none. Codex refuses to load a config that has a `[permissions]` table and no `default_permissions` (measured, codex-cli 0.172.0: `config/read` answers "config defines `[permissions]` profiles but does not set `default_permissions`"), so one table in any config file, left from an earlier start or put there, made `config/read` fail: the look after the open (`profile_named_in_files`) saw nothing, and a Keep default chat started read-only. A default on the command line keeps the config loadable whatever the files hold. It is the tightest built-in, so a thread opened without a profile of its own would be read-only; every thread the host opens for these chats defines its own.
+pub(super) const LAUNCH_DEFAULT_FLAG: &str = "default_permissions=\":read-only\"";
+
+/// What Codex's config files hold under `name`, the name a thread was just opened on: `None`
+/// when they hold nothing, else the keys they add, for the host's terminal.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// The second look at a thread open (`thread_profile_config` is the first): the profile lives only in the request, so `config/read` for the chat's folder, which shows what the files and Codex's command line say, must have no table at all under the thread's name. One that is there was merged into the profile the thread got, whatever the reply shows, so the thread is not used. Compared as a whole: any table under the name is refused, not only one with known keys.
+pub(super) fn profile_named_in_files(config_read: &Value, name: &str) -> Option<String> {
+    let table = config_read
+        .pointer("/config/permissions")
+        .and_then(|profiles| profiles.get(name))
+        .filter(|table| !table.is_null())?;
+    let mut keys: Vec<String> = Vec::new();
+    // `config/read` fills in every key Codex knows with null; only what is set is named.
+    for (key, value) in table.as_object().into_iter().flatten() {
+        match value.as_object() {
+            Some(inner) => keys.extend(
+                inner
+                    .iter()
+                    .filter(|(_, set)| !set.is_null())
+                    .map(|(inner_key, _)| format!("{key}.{inner_key}")),
+            ),
+            None if value.is_null() => {}
+            None => keys.push(key.clone()),
+        }
+    }
+    keys.truncate(6);
+    Some(if keys.is_empty() {
+        "a table".to_string()
+    } else {
+        keys.join(", ")
+    })
 }

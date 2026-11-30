@@ -44,32 +44,39 @@ impl CodexNotices {
         )
     }
 
-    /// `now`, or the next millisecond no listed notice was first seen at. A notice is told apart
-    /// by its time (the chat closes one by it, and so does `close`), and two can arise in the same
-    /// millisecond: a failed config read and the MCP failure right behind it did, and closing the
-    /// first then closed both.
+    /// `now`, or the first millisecond after it that no notice was first seen at, listed or
+    /// closed. A notice is told apart by its time (the chat closes one by it, and so does
+    /// `close`), and two can arise in the same millisecond: a failed config read and the MCP
+    /// failure right behind it did, and closing the first then closed both. The step is taken on
+    /// the time itself, so one that ends in `.999` moves into the next second.
     fn own_time(&self, now: &str) -> String {
-        let mut time = now.to_string();
-        for _ in 0..8 {
-            let taken = [
+        let taken = |time: &str| {
+            [
                 self.mcp_failed_at.as_deref(),
                 self.hook_stop.as_ref().map(|(_, at)| at.as_str()),
                 self.denials_at.as_deref(),
                 self.sandbox_unreadable.as_ref().map(|(_, at)| at.as_str()),
             ]
-            .contains(&Some(time.as_str()));
-            // `2026-11-30T10:20:30.123Z`: the three digits before the `Z`.
-            let millis = time
-                .strip_suffix('Z')
-                .and_then(|rest| rest.rsplit_once('.'))
-                .and_then(|(head, millis)| Some((head, millis.parse::<u16>().ok()?)))
-                .filter(|(_, millis)| *millis < 999);
-            match (taken, millis) {
-                (true, Some((head, millis))) => time = format!("{head}.{:03}Z", millis + 1),
-                _ => break,
+            .contains(&Some(time))
+                || self.closed.iter().any(|closed| closed == time)
+        };
+        if !taken(now) {
+            return now.to_string();
+        }
+        let Ok(mut at) = chrono::DateTime::parse_from_rfc3339(now) else {
+            return now.to_string();
+        };
+        // Four listed and `MAX_CLOSED` closed times can be taken, so one step more finds a free one.
+        for _ in 0..=(4 + MAX_CLOSED) {
+            at += chrono::Duration::milliseconds(1);
+            let time = at
+                .with_timezone(&chrono::Utc)
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            if !taken(&time) {
+                return time;
             }
         }
-        time
+        now.to_string()
     }
 
     /// Takes one notification; `true` when the listed notices changed.

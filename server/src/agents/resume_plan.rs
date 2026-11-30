@@ -1480,13 +1480,9 @@ pub(crate) fn resume_agent_family_id(
             return Some(family);
         }
     }
-    icon.and_then(|icon| {
-        default_agent_icon_to_id(&icon)
-            .map(str::to_string)
-            .or_else(|| normalize_agent_id(Some(&icon)))
-    })
-    .or_else(|| runs_empryo.then(|| "empryo".to_string()))
-    .or(Some(configured))
+    icon.and_then(|icon| agent_icon_family(&icon))
+        .or_else(|| runs_empryo.then(|| "empryo".to_string()))
+        .or(Some(configured))
 }
 
 fn is_custom_agent_id(agent_id: &str) -> bool {

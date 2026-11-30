@@ -89,7 +89,11 @@ fn profile_flag(value: &str) -> Option<ProfileFlag<'_>> {
 /// table and the `default_permissions` naming it), whatever name that run used. Every other word
 /// and its quoting stays as it was.
 fn without_ghostex_profile_flags(command: &str) -> String {
-    map_own_profile_flags(command, |_, _| None)
+    // The flag that comes with the profile on Linux (`CODEX_TMPDIR_FLAG`) goes with it.
+    map_own_profile_flags(command, |_, _| None).replace(
+        &format!(" -c {}", quote_shell_arg(super::CODEX_TMPDIR_FLAG)),
+        "",
+    )
 }
 
 /// `command` with Ghostex's profile in it under a new name for this run: a saved launch command
@@ -99,7 +103,7 @@ fn without_ghostex_profile_flags(command: &str) -> String {
 /// contents stay as saved, and so does everything else in the text.
 pub(crate) fn with_fresh_codex_profile_names(command: &str) -> String {
     let mut renamed: Vec<(String, String)> = Vec::new();
-    map_own_profile_flags(command, |flag, plain| {
+    let mut text = map_own_profile_flags(command, |flag, plain| {
         let fresh = match renamed.iter().find(|(old, _)| old == flag.name) {
             Some((_, fresh)) => fresh.clone(),
             None => {
@@ -109,7 +113,22 @@ pub(crate) fn with_fresh_codex_profile_names(command: &str) -> String {
             }
         };
         Some(format!("{}{fresh}{}", flag.before, flag.after))
-    })
+    });
+    // A restore script also prints its command, as one quoted word the walk above does not read
+    // as flags (`wrap_restored_terminal_resume_command`): the line shows the names the command
+    // now runs under, not the ones it was saved with.
+    for (old, fresh) in &renamed {
+        text = text
+            .replace(
+                &format!("permissions.{old}="),
+                &format!("permissions.{fresh}="),
+            )
+            .replace(
+                &format!("default_permissions=\"{old}\""),
+                &format!("default_permissions=\"{fresh}\""),
+            );
+    }
+    text
 }
 
 /// Walks the `-c '<value>'` flags of `command` that define or name one of Ghostex's two profiles
@@ -233,6 +252,49 @@ fn codex_paths(folders: &[String]) -> Vec<String> {
         }
     }
     paths
+}
+
+/// `folders` as the paths a Codex permission profile denies: [`codex_paths`], and on Linux only
+/// the ones that exist, each by its real path.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Codex's Linux sandbox closes a denied path with a mount, and for a path that does not exist it puts an empty file on the disk at the first part that is missing and mounts over that. Measured on codex-cli 0.172.0, on the workspace and the full level, that breaks in ways Ghostex cannot steer: with two denied paths under one folder that does not exist (`~/Library/Keychains` and `~/Library/Cookies` in a Linux home; the default list has seven under `~/Library` and three under `~/AppData`) no thread opens ("bwrap: Can't bind mount tmpfile on ~/Library"); a missing `~/.aws` stops it too ("Destination is not a file"), and so does a missing `~/.codex/auth.json` in a home whose Codex login is kept elsewhere ("Can't create file ... Read-only file system"); two sandboxes set up at once trip over each other's files ("Can't mkdir parents ... Not a directory"), and one that fails leaves its empty files behind in the home folder, under names like `.gnupg` and `.password-store`. So a path that does not exist when the chat's Codex starts is not written. What that gives up: a secret folder first made while a chat is running stays open to that chat until its Codex starts again, which reads the list anew.
+/// A path that exists is written by its real path when a link lies on the way to it: with the link kept in a writable folder (`~/.config` a link into a dotfiles folder) Codex refused to start at all ("cannot enforce sandbox deny-read path ... because it crosses writable symlink"), and the real path is the one that stays closed when the link is pointed somewhere else.
+/// macOS keeps the list as written: its sandbox matches paths and makes no mount points.
+pub(crate) fn codex_deny_paths(folders: &[String]) -> Vec<String> {
+    let paths = codex_paths(folders);
+    if !cfg!(target_os = "linux") {
+        return paths;
+    }
+    let home = crate::accounts::launch::home().ok();
+    let mut closed: Vec<String> = Vec::new();
+    for path in paths
+        .iter()
+        .filter_map(|path| linux_deny_path(path, home.as_deref()))
+    {
+        if !closed.contains(&path) {
+            closed.push(path);
+        }
+    }
+    closed
+}
+
+/// One denied path for Codex's Linux sandbox ([`codex_deny_paths`]): as written, or its real path
+/// when that differs; `None` for a path that does not exist.
+fn linux_deny_path(path: &str, home: Option<&std::path::Path>) -> Option<String> {
+    let absolute = match path.strip_prefix("~/") {
+        Some(rest) => home?.join(rest),
+        None => std::path::PathBuf::from(path),
+    };
+    if !absolute.is_absolute() {
+        return Some(path.to_string());
+    }
+    let real = absolute.canonicalize().ok()?;
+    Some(if real == absolute {
+        path.to_string()
+    } else {
+        real.to_string_lossy().into_owned()
+    })
 }
 
 /// Whether `name` matches `pattern`, where each `*` stands for any run of characters (none too).
@@ -508,7 +570,7 @@ fn with_codex_denies(command: &str, cwd: Option<&str>, folders: &[String]) -> St
             codex_bypass_filesystem(cwd, folders, cfg!(target_os = "linux"))
         )
     } else if read_only {
-        let denies: Vec<String> = codex_paths(folders)
+        let denies: Vec<String> = codex_deny_paths(folders)
             .iter()
             .map(|folder| format!("{}=\"deny\"", toml_string(folder)))
             .collect();
@@ -517,14 +579,9 @@ fn with_codex_denies(command: &str, cwd: Option<&str>, folders: &[String]) -> St
             denies.join(", ")
         )
     } else {
-        let denies: Vec<String> = codex_paths(folders)
-            .iter()
-            .map(|folder| format!("{}=\"deny\"", toml_string(folder)))
-            .collect();
-        format!(
-            "{{extends=\":workspace\", filesystem={{{}}}}}",
-            denies.join(", ")
-        )
+        let paths = codex_deny_paths(folders);
+        let roots = super::codex_workspace_roots(cwd, &paths, cfg!(target_os = "linux"));
+        super::codex_workspace_profile(&roots, &paths, false)
     };
     let base = if bypass {
         let mut base = command.trim_end().to_string();
@@ -538,10 +595,20 @@ fn with_codex_denies(command: &str, cwd: Option<&str>, folders: &[String]) -> St
     let base = without_ghostex_profile_flags(&base);
     let name = codex_profile_run_name(CODEX_PROFILE);
     format!(
-        "{base} -c {} -c {}",
+        "{base} -c {} -c {}{}",
         quote_shell_arg(&format!("permissions.{name}={profile}")),
-        quote_shell_arg(&format!("default_permissions=\"{name}\""))
+        quote_shell_arg(&format!("default_permissions=\"{name}\"")),
+        codex_tmpdir_flag()
     )
+}
+
+/// ` -c '<CODEX_TMPDIR_FLAG>'` for a launch line on Linux, nothing elsewhere.
+fn codex_tmpdir_flag() -> String {
+    if cfg!(target_os = "linux") {
+        format!(" -c {}", quote_shell_arg(super::CODEX_TMPDIR_FLAG))
+    } else {
+        String::new()
+    }
 }
 
 /// The `filesystem={...}` entries for a bypass Codex `ghostex-home` profile. Deduplicated by key
@@ -549,6 +616,17 @@ fn with_codex_denies(command: &str, cwd: Option<&str>, folders: &[String]) -> St
 /// keys.
 pub(crate) fn codex_bypass_filesystem(
     cwd: Option<&str>,
+    folders: &[String],
+    linux: bool,
+) -> String {
+    let roots = super::codex_full_roots(cwd, &codex_deny_paths(folders), linux);
+    codex_bypass_filesystem_for(&roots, folders, linux)
+}
+
+/// [`codex_bypass_filesystem`] for roots worked out beforehand (`codex_full_roots`), so the caller
+/// knows which roots the profile lists.
+pub(crate) fn codex_bypass_filesystem_for(
+    roots: &super::CodexProfileRoots,
     folders: &[String],
     linux: bool,
 ) -> String {
@@ -562,22 +640,15 @@ pub(crate) fn codex_bypass_filesystem(
     };
     if linux {
         set_entry("/".to_string(), "read");
-        set_entry("~".to_string(), "write");
+        set_entry(super::codex_home_root(), "write");
         set_entry("/tmp".to_string(), "write");
-        if let Some(cwd) = cwd.map(str::trim).filter(|cwd| !cwd.is_empty()) {
-            let normalized = cwd.trim_end_matches('/');
-            let same_as_home = crate::accounts::launch::home()
-                .ok()
-                .map(|home| home.to_string_lossy().trim_end_matches('/').to_string())
-                .is_some_and(|home| !home.is_empty() && home == normalized);
-            if !normalized.is_empty() && normalized != "/" && !same_as_home {
-                set_entry(normalized.to_string(), "write");
-            }
+        for root in roots.listed() {
+            set_entry(root.to_string(), "write");
         }
     } else {
         set_entry("/".to_string(), "write");
     }
-    for folder in codex_paths(folders) {
+    for folder in codex_deny_paths(folders) {
         set_entry(folder, "deny");
     }
     entries
@@ -585,6 +656,30 @@ pub(crate) fn codex_bypass_filesystem(
         .map(|(path, access)| format!("{}={}", toml_string(&path), toml_string(access)))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The chat's folder as the Linux full-access profile lists it, as a writable root of its own:
+/// its real path, and only when that is outside the home folder and `/tmp`. `None` when the two
+/// roots the profile always has cover it already.
+///
+/// CDXC:AgentSandbox 2026-11-30 WHY:
+/// Security re-review of PR #893, finding B: the profile's entries are paths, and Codex follows links in them each time it builds a command's sandbox. The chat's folder used to be listed as written whenever it was not the home folder itself. Inside the home folder or `/tmp` it was writable without its own entry, and the folders leading to it were the agent's to rename, so the entry could be made to name another place than the one Ghostex meant, the denied folders included. So the entry is written only for a folder that resolves outside both (nothing above it is writable then), and as the resolved path, so a link on the way to it is not part of the profile. A folder that holds the home folder or `/tmp` gets no entry either, like `/`: the folders between it and them would be the agent's to rename. A folder that cannot be resolved gets none: what its first missing part will point at is not known yet.
+/// SEE-ALSO: `check_thread_reply` in server/src/acp/driver_codex_keep_default.rs, which accepts this root and no other spelling of the chat's folder.
+pub(crate) fn codex_full_chat_root(cwd: Option<&str>) -> Option<String> {
+    use std::path::Path;
+    let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty())?;
+    let real = Path::new(cwd).canonicalize().ok()?;
+    let home = crate::accounts::launch::home().ok();
+    let covered = [home.as_deref(), Some(Path::new("/tmp"))]
+        .into_iter()
+        .flatten()
+        .any(|always| {
+            let always = always
+                .canonicalize()
+                .unwrap_or_else(|_| always.to_path_buf());
+            real.starts_with(&always) || always.starts_with(&real)
+        });
+    (!covered).then(|| real.to_string_lossy().into_owned())
 }
 
 /// Whether a Codex `command` explicitly asks for a read-only sandbox (`--sandbox read-only` / `-s read-only`).
@@ -645,21 +740,20 @@ pub(crate) fn codex_deny_paths_for_session(
                 folders.push(path);
             }
         }
-        return Some((true, codex_paths(&folders)));
+        return Some((true, codex_deny_paths(&folders)));
     }
     let at_home = cwd.is_some_and(crate::chief::is_home_folder);
     if !at_home && !gbot_chat {
         return None;
     }
     let folders = home_secret_folders();
-    if folders.is_empty() {
+    // Whether the chat gets the profiles depends on the list, not on what exists right now: a
+    // chat whose list names nothing that exists yet still gets them, with nothing denied, so the
+    // next start of its Codex can deny what has appeared since.
+    if codex_paths(&folders).is_empty() {
         return None;
     }
-    let expanded = codex_paths(&folders);
-    if expanded.is_empty() {
-        return None;
-    }
-    Some((false, expanded))
+    Some((false, codex_deny_paths(&folders)))
 }
 
 /// Format a Codex TOML string literal (used by `driver_codex` when synthesizing Ghostex-generated
@@ -767,28 +861,20 @@ pub(crate) fn with_api_chat_sandbox(
             ] {
                 base = without_flag(&base, flag);
             }
-            let mut filesystem = vec!["\"/\"=\"read\"".to_string()];
-            if let Some(cwd) = cwd.filter(|cwd| !cwd.trim().is_empty()) {
-                filesystem.push(format!("{}=\"write\"", toml_string(cwd)));
-            }
-            filesystem.extend(
-                codex_paths(&folders)
-                    .iter()
-                    .map(|folder| format!("{}=\"deny\"", toml_string(folder))),
-            );
-            let profile = format!(
-                "{{filesystem={{{}}}, network={{enabled=true}}}}",
-                filesystem.join(", ")
-            );
+            let paths = codex_deny_paths(&folders);
+            let roots = super::codex_api_workspace_roots(cwd, &paths, cfg!(target_os = "linux"));
+            let filesystem = super::codex_api_workspace_filesystem(cwd, &roots, &paths);
+            let profile = format!("{{filesystem={{{filesystem}}}, network={{enabled=true}}}}");
             // A name of its own for this launch, as for the home profile
             // (`codex_profile_run_name`); the last profile named is the one Codex runs on, so one
             // an earlier step of this run added goes.
             let base = without_ghostex_profile_flags(&base);
             let name = codex_profile_run_name(CODEX_API_PROFILE);
             Some(format!(
-                "{base} --ask-for-approval never -c {} -c {}",
+                "{base} --ask-for-approval never -c {} -c {}{}",
                 quote_shell_arg(&format!("permissions.{name}={profile}")),
-                quote_shell_arg(&format!("default_permissions=\"{name}\""))
+                quote_shell_arg(&format!("default_permissions=\"{name}\"")),
+                codex_tmpdir_flag()
             ))
         }
         _ => None,

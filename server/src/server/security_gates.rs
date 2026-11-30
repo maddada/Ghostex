@@ -150,6 +150,28 @@ fn agent_hints(agent: &Value) -> [Option<&str>; 2] {
     ]
 }
 
+/// Whether a project's agent list would change a row's icon to or from Claude, Codex, Kiro or
+/// OpenClaude (`acp::approval::agent_row_icon_change_refused`). The row's icon now is the stored
+/// one, or the built-in agent's own when the row's id is a built-in's; a row that is neither
+/// stored nor a built-in is new and has no icon to change. The id is read as a start reads it
+/// (`resolve_project_agent_config`): trimmed and without regard to case, so `Claude` is the
+/// built-in `claude`.
+fn row_icon_change_refused(agent: &Value, stored_icon: Option<&str>, stored: bool) -> bool {
+    let [id, icon] = agent_hints(agent);
+    let default_icon = id
+        .map(|id| id.trim().to_ascii_lowercase())
+        .and_then(|id| crate::sidebar_hud::default_sidebar_agent_identity(&id))
+        .map(|(_, icon)| icon);
+    if !stored && default_icon.is_none() {
+        return false;
+    }
+    let current = stored_icon
+        .filter(|icon| !icon.trim().is_empty())
+        .or(default_icon);
+    let next = icon.filter(|icon| !icon.trim().is_empty()).or(default_icon);
+    crate::acp::approval::agent_row_icon_change_refused(current, next)
+}
+
 /// A Mode change, or a Kiro agent pick (which changes what the agent may do without asking).
 fn requests_mode_change(params: &Map<String, Value>) -> bool {
     let options = params.get("options").and_then(Value::as_object);
@@ -306,7 +328,7 @@ fn accept_all_default_raise_refused(
     use crate::acp::approval::{
         accept_all_mode_change_raises, agent_command_widens_reach,
         global_accept_all_enabled_in_shared_settings, is_accept_all_auto_value,
-        is_accept_all_disabled_value, is_accept_all_enabled_value,
+        is_accept_all_disabled_value, is_accept_all_enabled_value, AgentCommandUse,
     };
     let is_elevated_mode =
         |mode: Option<&str>| is_accept_all_enabled_value(mode) || is_accept_all_auto_value(mode);
@@ -354,11 +376,16 @@ fn accept_all_default_raise_refused(
                 .is_some_and(|arr| {
                     arr.iter().any(|agent| {
                         is_elevated_mode(agent.get("acceptAllMode").and_then(Value::as_str))
+                            || row_icon_change_refused(agent, None, false)
                             || agent
                                 .get("command")
                                 .and_then(Value::as_str)
                                 .is_some_and(|cmd| {
-                                    agent_command_widens_reach(cmd, &agent_hints(agent))
+                                    agent_command_widens_reach(
+                                        cmd,
+                                        &agent_hints(agent),
+                                        AgentCommandUse::SavedRow,
+                                    )
                                 })
                     })
                 })
@@ -413,6 +440,10 @@ fn accept_all_default_raise_refused(
                     std::collections::HashMap::new();
                 let mut stored_cmds: std::collections::HashMap<String, String> =
                     std::collections::HashMap::new();
+                // Which CLI Ghostex reads a stored row as, by its icon: a row is judged as the
+                // CLI it was before the request as well as the one the request says.
+                let mut stored_icons: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::new();
                 if let Some(stored_arr) =
                     stored_project.get("customAgents").and_then(Value::as_array)
                 {
@@ -423,6 +454,9 @@ fn accept_all_default_raise_refused(
                                 .and_then(Value::as_str)
                                 .map(|s| s.trim().to_string());
                             stored_modes.insert(key.clone(), mode);
+                            if let Some(icon) = agent.get("icon").and_then(Value::as_str) {
+                                stored_icons.insert(key.clone(), icon.to_string());
+                            }
                             if let Some(cmd) = agent.get("command").and_then(Value::as_str) {
                                 stored_cmds.insert(key, cmd.to_string());
                             }
@@ -443,7 +477,11 @@ fn accept_all_default_raise_refused(
                         // enable accept-all (or could mask a disabled agent when global is on).
                         if is_elevated_mode(incoming_mode)
                             || incoming_cmd.is_some_and(|cmd| {
-                                agent_command_widens_reach(cmd, &agent_hints(agent))
+                                agent_command_widens_reach(
+                                    cmd,
+                                    &agent_hints(agent),
+                                    AgentCommandUse::SavedRow,
+                                )
                             })
                             || global_enabled
                         {
@@ -456,9 +494,20 @@ fn accept_all_default_raise_refused(
                     if accept_all_mode_change_raises(stored_mode, incoming_mode, global_enabled) {
                         return true;
                     }
+                    if row_icon_change_refused(
+                        agent,
+                        stored_icons.get(&key).map(String::as_str),
+                        stored_modes.contains_key(&key),
+                    ) {
+                        return true;
+                    }
                     if let Some(cmd) = incoming_cmd {
                         let unchanged = stored_cmds.get(&key).map(String::as_str) == Some(cmd);
-                        if !unchanged && agent_command_widens_reach(cmd, &agent_hints(agent)) {
+                        let [id, icon] = agent_hints(agent);
+                        let hints = [id, icon, stored_icons.get(&key).map(String::as_str)];
+                        if !unchanged
+                            && agent_command_widens_reach(cmd, &hints, AgentCommandUse::SavedRow)
+                        {
                             return true;
                         }
                     }
