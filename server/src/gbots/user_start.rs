@@ -60,7 +60,8 @@ pub(crate) fn note_started(project_id: &str, session_id: &str) {
     }
 }
 
-/// A message went out to the agent: the next startup send needs another Start.
+/// A message went out to the agent, or went back to the card: the next startup send needs
+/// another Start.
 pub(crate) fn forget_started(project_id: &str, session_id: &str) {
     if let Ok(mut started) = STARTED.lock() {
         started.remove(&key(project_id, session_id));
@@ -168,6 +169,7 @@ fn hand_to_user(
     if let Ok(mut handed) = HANDED.lock() {
         handed.insert(key(project_id, session_id), (text, note));
     }
+    forget_started(project_id, session_id);
     db.execute(
         "DELETE FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3",
         params![prompt_id, project_id, session_id],
