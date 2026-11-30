@@ -942,9 +942,7 @@ const NO_PROJECT_KEY: &str = "no-project:";
 /// Chat (row and header button) starts on the copy the entry is drawn as, this computer's.
 ///
 /// CDXC:Projects 2026-12-01 DECISION:
-/// User, of three "No project" groups in the sidebar, one per computer: "merge these 3 pls (No project) like we did for Ghostex AI". With computers combined, every computer's No project project (`is_no_project`) has the same key, so they are one "No project" group whose header names no computer; its chats from every computer are one list (Pinned included), each chat keeping its computer's icon on its row. Separate by machine still draws one per computer tab.
-///
-/// CDXC:Projects 2026-12-01 WHY: New Chat, from the row or the header button, starts on this computer (the entry is drawn as this computer's copy), not on the copy a chat last started in as other merged projects do (Q1353): a chat with no project has no copy to prefer, and the row and the button must agree.
+/// User, of three "No project" groups in the sidebar, one per computer: "merge these 3 pls (No project) like we did for Ghostex AI". With computers combined, every computer's No project project (`is_no_project`) has the same key, so they are one "No project" group whose header names no computer; its chats from every computer are one list (Pinned included), each chat keeping its computer's icon on its row. Separate by machine still draws one per computer tab. User (Q313 "This computer"): New Chat, from the row or the header button, starts on this computer (the entry is drawn as this computer's copy), not on the copy a chat last started in as other merged projects do (Q1353). The phone matches (apps/mobile/app/src/contract/mergedComputers.ts `keyOf`, components/sessions/drawerModel.ts `withOrigins`; Q314 "Phone too").
 fn is_one_no_project_entry(plan: &GroupPlan) -> bool {
     plan.project
         .as_ref()
