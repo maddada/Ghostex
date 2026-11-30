@@ -605,15 +605,24 @@ pub(super) async fn read_tray(
     .ok()
     .flatten()
     .map(|branch| branch.name);
-    let recent_branches = {
+    // CDXC:Worktrees 2026-11-30 WHY:
+    // This folder's branch menu lists every branch the chat's branch chip lists (`folderBranches`, by git's own naming rules: `café`, `feat/#123`, emoji names), not only the ASCII names of `branches` (review of PR #943: such branches showed on the chip and were missing here). `branches` stays as it is because New worktree's base branch menu reads it too, and a worktree is still created under the stricter rule. A chat core from before `folderBranches` reads `branches`.
+    let (folder_branches, recent_branches) = {
         let path = context.source_path.clone();
-        let branches = branches.clone();
+        let fallback = branches.clone();
         let current = current_branch.clone();
         tokio::task::spawn_blocking(move || {
-            super::folder_branch::recent_branches(&path, &branches, current.as_deref())
+            let listed = super::session_branch::list_branches(&path);
+            let listed = if listed.as_array().is_some_and(|rows| !rows.is_empty()) {
+                listed
+            } else {
+                fallback
+            };
+            let recent = super::folder_branch::recent_branches(&path, &listed, current.as_deref());
+            (listed, recent)
         })
         .await
-        .unwrap_or(Value::Array(Vec::new()))
+        .unwrap_or((branches.clone(), Value::Array(Vec::new())))
     };
     let worktrees: Vec<Value> = options
         .into_iter()
@@ -633,6 +642,7 @@ pub(super) async fn read_tray(
         "currentBranch": current_branch,
         "defaultBranch": default_branch,
         "branches": branches,
+        "folderBranches": folder_branches,
         "recentBranches": recent_branches,
         "worktrees": worktrees,
         "remembered": memory.to_value(),
