@@ -338,7 +338,11 @@ fn parse_git_worktree_list_porcelain(stdout: &str) -> Vec<Value> {
 }
 
 pub(crate) fn parse_git_branch_list(stdout: &str) -> Vec<Value> {
-    parse_git_branch_list_with(stdout, is_allowed_git_ref)
+    // No name with a part that starts with a dash (`origin/-f`), as in a chat's branch lists
+    // (`values::is_listed_git_branch_name`): one rule for every branch list.
+    parse_git_branch_list_with(stdout, |name| {
+        is_allowed_git_ref(name) && !name.split('/').any(|part| part.starts_with('-'))
+    })
 }
 
 /// [`parse_git_branch_list`] keeping the names `allowed` accepts (a chat's branch list takes every

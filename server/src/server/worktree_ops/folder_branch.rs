@@ -218,11 +218,6 @@ pub(super) async fn working_now(
     .flatten()
 }
 
-/// What a name Ghostex does not take reads on a card: the name may well be a branch git has (one
-/// with a character that draws nothing after plain letters), so it does not say git refused it.
-pub(super) const NAME_NOT_TAKEN: &str =
-    "Ghostex can't use this branch name: it has a character it does not take. Switch to it in a terminal instead.";
-
 /// git's own reason for a refused switch, without its `hint:` lines: they tell a terminal user
 /// which option or setting to try ("See 'git help check-ref-format'", "Disable this message
 /// with ..."), which is no use on a card (review of PR #943).
@@ -285,6 +280,22 @@ pub(super) async fn run_switch(
     } else {
         false
     };
+    // A new branch must not read like one that is there (CDXC:Git 2026-11-30 DECISION on
+    // `typed_operations::branch_name_skeleton`).
+    if switch.create {
+        let (path, name) = (folder.to_string(), local.clone());
+        let twin = tokio::task::spawn_blocking(move || {
+            super::session_branch::look_alike_branch(&path, &name)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(twin) = twin {
+            return Ok(failed(format!(
+                "The branch {twin} reads the same as that name. Pick another name."
+            )));
+        }
+    }
     let (action, branch) = if switch.create {
         ("switchNewBranch", local.clone())
     } else if track {
@@ -325,9 +336,12 @@ impl FolderSwitch {
             .get("name")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|name| crate::typed_operations::is_git_branch_name(name))
-            .ok_or_else(|| DomainStateError::bad_request(NAME_NOT_TAKEN))?
-            .to_string();
+            .unwrap_or_default();
+        // Each kind of name Ghostex does not take has its own sentence for the card.
+        if let Some(problem) = crate::typed_operations::git_branch_name_problem(name) {
+            return Err(DomainStateError::bad_request(problem));
+        }
+        let name = name.to_string();
         Ok(Self {
             name,
             remote: flag("remote"),
@@ -441,11 +455,10 @@ pub(crate) async fn switch_session_folder_back(
     context_params.insert("projectId".to_string(), json!(project_id));
     let context = resolve_project_worktree_operation_context(state, &context_params)
         .map_err(|_| refused("Could not find this chat's project.".to_string()))?;
-    // Said here, with what to do: a refusal from the Git action below reads "branch is not a
-    // branch name Ghostex takes.", and a card that only said "Could not switch the branch." left
-    // the user with nothing (review of PR #943).
-    if !crate::typed_operations::is_git_branch_name(branch) {
-        return Err(refused(NAME_NOT_TAKEN.to_string()));
+    // Said here, with what to do: a card that only said "Could not switch the branch." left the
+    // user with nothing (review of PR #943).
+    if let Some(problem) = crate::typed_operations::git_branch_name_problem(branch) {
+        return Err(refused(problem.to_string()));
     }
     let mut params = Map::new();
     params.insert("branch".to_string(), json!(branch));
