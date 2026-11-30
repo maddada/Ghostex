@@ -18,8 +18,8 @@ use super::icons;
 use super::model::{
     AgentButton, HookStatusItem, auto_permission_family, default_agents, hook_removable,
     inherit_value, non_cli_mode_family, permission_mode_options,
-    preferred_interface_override_options, session_mode_options, supports_accept_all,
-    supports_chat_view,
+    preferred_interface_override_options, session_mode_native, session_mode_options,
+    supports_accept_all, supports_chat_view,
 };
 use super::roster::hook_detail_icon;
 use super::select::DropdownOption;
@@ -249,6 +249,9 @@ impl AgentsTab {
         self.store.update(cx, |store, cx| {
             store.apply_patch(patch, "settings:control", cx)
         });
+        // Back on Terminal-based, the hook's real state is read again (gxserver marked it not
+        // needed while Native).
+        self.refresh_hooks_after_switch(cx);
     }
 
     fn set_default_model(&mut self, family: &str, model: String, cx: &mut Context<Self>) {
@@ -453,22 +456,14 @@ impl AgentsTab {
             if let Some(family) = non_cli_mode_family(&agent.agent_id, agent.icon.as_deref()) {
                 let current_mode = {
                     let store = self.store.read(cx);
-                    match store
-                        .value("agentSessionMode")
-                        .get(family)
-                        .and_then(Value::as_str)
-                    {
-                        Some("non-cli") => "non-cli",
-                        Some("agent-cli") => "agent-cli",
-                        _ if store
-                            .value("agentAcpMode")
-                            .get(family)
-                            .and_then(Value::as_bool)
-                            == Some(true) =>
-                        {
-                            "non-cli"
-                        }
-                        _ => "agent-cli",
+                    if session_mode_native(
+                        &store.value("agentSessionMode"),
+                        &store.value("agentAcpMode"),
+                        family,
+                    ) {
+                        "non-cli"
+                    } else {
+                        "agent-cli"
                     }
                 };
                 let control = settings_select(
@@ -607,7 +602,10 @@ impl AgentsTab {
             children.push(group_title(p, "CLI"));
             children.push(controls);
         }
-        if let Some(hook) = hook_agent.filter(|_| agent.enabled) {
+        // A Native agent's hook does not matter, so its panel says nothing about it
+        // (CDXC:AgentHooks 2026-11-30 in server/src/agent_hooks/native_mode.rs).
+        let hook_matters = self.agent_hook_matters(agent, cx);
+        if let Some(hook) = hook_agent.filter(|_| agent.enabled && hook_matters) {
             children.push(group_title(p, "Session resume hook"));
             let hook_installed = hook_status.is_some_and(|status| status.status == "installed");
             let label = if hook_installed {
