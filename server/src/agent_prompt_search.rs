@@ -601,7 +601,8 @@ fn read_agents(params: &Map<String, Value>) -> Result<Vec<Agent>, PromptSearchEr
 
 /// The agents this caller can show: every agent it names in `knownAgents`, and without that list
 /// the agents every client knows (`Agent::needs_known_agents`). Names this gxserver does not know
-/// are skipped, so a newer client works against it.
+/// are skipped, so a newer client works against it; a list that names none of its agents counts as
+/// no list.
 fn caller_agents(params: &Map<String, Value>) -> Vec<Agent> {
     let known: Option<Vec<&str>> =
         params
@@ -614,12 +615,20 @@ fn caller_agents(params: &Map<String, Value>) -> Vec<Agent> {
                     .map(str::trim)
                     .collect()
             });
+    let named: Vec<Agent> = known
+        .map(|names| {
+            ALL_AGENTS
+                .into_iter()
+                .filter(|agent| names.contains(&agent.label()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !named.is_empty() {
+        return named;
+    }
     ALL_AGENTS
         .into_iter()
-        .filter(|agent| match &known {
-            Some(names) => names.contains(&agent.label()),
-            None => !agent.needs_known_agents(),
-        })
+        .filter(|agent| !agent.needs_known_agents())
         .collect()
 }
 
@@ -1126,7 +1135,8 @@ pub fn resolve_agent_prompt_launch(
                 let Some(command) = agent.fresh_session_argv(&rec.text, accept_all) else {
                     return Err(PromptSearchError::invalid(format!(
                         "A prompt cannot be forked into {}: it takes no starting prompt. Fork it into another agent.",
-                        agent.label()
+                        crate::agents::launch_plan::default_agent_session_title_name(agent.label())
+                            .unwrap_or(agent.label())
                     )));
                 };
                 PromptLaunchPlan::Launch {

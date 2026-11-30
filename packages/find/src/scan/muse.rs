@@ -31,7 +31,7 @@ impl Scanner {
     /// User, asked whether Search by Prompt should read Muse Code's own files or the copy Ghostex keeps of each Muse Code chat (Q257): "Ghostex's copy". So Muse Code prompts come from Ghostex's copy (one chat row per line, plus a `museSession` line with the folder and model the chat started on), never from Muse Code's own session store, and only chats run in Ghostex are found.
     ///
     /// CDXC:PromptSearch 2026-11-30 WHY:
-    /// The copy's file name becomes the id `muse resume <id>` opens, and its header names the folder a result opens in, so only what the driver itself writes is taken: a name that is a Muse Code id (hex digits and dashes, as `is_safe_session_id` in server/src/acp/driver_muse/mirror.rs), a file that is not a symlink, and a folder that is absolute and exists.
+    /// The copy's file name becomes the id `muse resume <id>` opens, and its header names the folder a result opens in, so only what the driver itself writes is taken: a name that is a Muse Code id (hex digits and dashes, as `is_safe_session_id` in server/src/acp/driver_muse/mirror.rs), a file that is not a symlink, and an absolute folder. A folder that no longer exists is kept, as for the other agents, so opening the prompt says the folder is gone.
     pub(super) fn scan_muse(&mut self) {
         let Some(dir) = self.muse_chat_copy_dir.clone() else {
             return;
@@ -79,7 +79,7 @@ impl Scanner {
             let Some(v) = parse_line(line) else { continue };
             if let Some(header) = field(&v, "museSession") {
                 project = string_field(header, "cwd")
-                    .filter(|cwd| Path::new(cwd).is_absolute() && Path::new(cwd).is_dir())
+                    .filter(|cwd| Path::new(cwd).is_absolute())
                     .unwrap_or("")
                     .to_string();
                 model = string_field(header, "model").unwrap_or("").to_string();
