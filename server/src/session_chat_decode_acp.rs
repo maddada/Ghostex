@@ -2,9 +2,11 @@
 //! their own (Kiro, fx, a saved local ACP command; `acp/acp_mirror.rs`). The rows have the
 //! Freebuff mirror's shape, so its decoders read them:
 //!
-//!     {"kind":"message","role":"user"|"assistant"|"reasoning"|"system","id":…,"text":…,"turnId":…,"timestamp":…}
-//!     {"kind":"tool","id":"acp-tool:<toolCallId>","name":"Bash","input":{…},"output":…,"isError":false,"turnId":…,"timestamp":…}
-//!     {"kind":"lifecycle","state":"working"|"completed"|"interrupted","turnId":…,"timestamp":…}
+//! ```text
+//! {"kind":"message","role":"user"|"assistant"|"reasoning"|"system","id":…,"text":…,"turnId":…,"timestamp":…}
+//! {"kind":"tool","id":"acp-tool:<toolCallId>","name":"Bash","input":{…},"output":…,"isError":false,"turnId":…,"timestamp":…}
+//! {"kind":"lifecycle","state":"working"|"completed"|"interrupted","turnId":…,"timestamp":…}
+//! ```
 
 use crate::session_chat::*;
 
