@@ -132,6 +132,25 @@ pub(crate) fn remember_sent(
     );
 }
 
+/// A new message went to the chat's agent (a question's answer included), or the chat restarted:
+/// the kept message is no longer one a sign-in sends again, and a sign-in that didn't finish is
+/// over. A sign-in still waiting on the browser keeps waiting, without a message to send again.
+pub(crate) fn forget_sent(project_id: &str, session_id: &str) {
+    let chat = key(project_id, session_id);
+    SENT.lock().unwrap_or_else(|e| e.into_inner()).remove(&chat);
+    let mut book = book();
+    let ended = match book.waits.get_mut(&chat) {
+        Some(wait) => {
+            wait.resend = None;
+            matches!(wait.phase, Phase::DidntFinish(_))
+        }
+        None => false,
+    };
+    if ended {
+        book.waits.remove(&chat);
+    }
+}
+
 /// The agent whose own sign-in this chat's card can run, by its sign-in id (agent_sign_in.rs), or
 /// `None`: a chat on a saved account or a hub signs in from Settings > Accounts, and other agents
 /// have no sign-in command.
@@ -386,17 +405,8 @@ fn read_chat(
 /// Whether the chat shows its sign-in card right now: a sign-in it waits on or that didn't finish,
 /// or a signed-out card this module words.
 fn shows_card(state: &AppState, project_id: &str, session_id: &str) -> bool {
-    let ours = book()
-        .waits
-        .get(&key(project_id, session_id))
-        .is_some_and(|wait| match wait.phase {
-            Phase::Waiting { .. } => true,
-            Phase::DidntFinish(_) => wait.since.elapsed() <= ENDED_SHOWN_FOR,
-        });
-    ours || crate::session_chat_options::cached_session_chat_terminal_notice(
-        state, project_id, session_id,
-    )
-    .is_some_and(|notice| notice.sign_in.is_some())
+    crate::session_chat_options::cached_session_chat_terminal_notice(state, project_id, session_id)
+        .is_some_and(|notice| notice.sign_in.is_some())
 }
 
 /// Sign in and Try again on the card.
@@ -448,8 +458,13 @@ pub(crate) async fn start(
         if earlier.is_some_and(|wait| matches!(wait.phase, Phase::Waiting { .. })) {
             return Ok(());
         }
-        // Try again after Cancel keeps the message the first Sign in held.
-        let resend = resend.or_else(|| earlier.and_then(|wait| wait.resend.clone()));
+        // Try again after Cancel keeps the message the first Sign in held, while nothing newer
+        // went out and the chat's last turn still ended signed out (`forget_sent`).
+        let resend = resend.or_else(|| {
+            earlier
+                .filter(|_| turn_signed_out)
+                .and_then(|wait| wait.resend.clone())
+        });
         book.waits.insert(
             key(&project_id, &session_id),
             Wait {

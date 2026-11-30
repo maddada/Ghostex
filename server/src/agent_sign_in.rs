@@ -431,17 +431,20 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
     }
     let (failed, timed_out) = {
         let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
-        // A finished sign-in is reported to every read for a while, then forgotten.
+        // A finished sign-in is reported to every read for a while, then forgotten. One that
+        // succeeded is forgotten as soon as a read says signed in, so a sign-out right after it
+        // reads as signed out, not as a failed sign-in.
         if sign_ins.get(agent_id).is_some_and(|sign_in| {
             sign_in
                 .finished_at
                 .is_some_and(|at| at.elapsed() > FINISHED_REPORTED_FOR)
+                || (sign_in.finished == Some(true) && signed_in == Some(true))
         }) {
             sign_ins.remove(agent_id);
         }
         match sign_ins
             .get(agent_id)
-            .and_then(|sign_in| sign_in.finished.map(|_| sign_in.timed_out))
+            .and_then(|sign_in| (sign_in.finished == Some(false)).then_some(sign_in.timed_out))
         {
             Some(timed_out) => (signed_in != Some(true), timed_out),
             None => (false, false),

@@ -10,6 +10,9 @@ pub const OMP_APPROVAL_UNREAD: &str =
 /// Why Sign in on a terminal sign-in card typed nothing: the sign-in menu was gone.
 pub const TERMINAL_SIGN_IN_GONE: &str =
     "The sign-in menu changed before Sign in arrived. Look at the chat again.";
+/// Why Sign in on a terminal sign-in card typed nothing: the screen could not be read.
+pub const TERMINAL_SIGN_IN_UNREAD: &str =
+    "Ghostex couldn't read the agent's terminal. Sign in from Terminal view.";
 /// Why a key passed on to an OMP session's screen (`GuardOmpTerminalKey`) typed nothing: the
 /// screen showed OMP's tool approval, which is answered in the terminal.
 pub const OMP_APPROVAL_TAKES_NO_KEYS: &str =

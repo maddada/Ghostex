@@ -100,7 +100,13 @@ pub(crate) async fn handle_events(
     // The sign-in page's address goes only to this computer's own app: the main token or the
     // owner's session, from outside a Ghostex pane. Paired phones and guests don't get it.
     let sign_in_link = share_scope.is_none()
-        && matches!(authentication, Some(None))
+        && bearer_token(&headers)
+            .into_iter()
+            .chain(query_token.as_deref())
+            .any(|token| {
+                crate::auth::is_expected_gxserver_auth_token(token, &state.auth_token)
+                    || state.security.session_tokens.is_owner_session(token)
+            })
         && !headers.contains_key(crate::audit::CALLER_SESSION_HEADER);
     ws.on_upgrade(move |socket| {
         handle_event_socket_scoped(

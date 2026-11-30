@@ -827,11 +827,12 @@ pub(super) async fn run_session_chat_send_worker(
                     }
                 }
                 SessionChatSendStep::GuardTerminalSignIn { agent } => {
-                    if let Err(error) = write_omp_approval_keys(
+                    if let Err(error) = write_screen_checked_keys(
                         &project_id,
                         &session_id,
                         &zmx_name,
                         &source,
+                        TERMINAL_SIGN_IN_UNREAD,
                         |screen| {
                             crate::session_chat_options::session_chat_option_agent(Some(&agent))
                                 .is_some_and(|agent| {
@@ -1627,10 +1628,28 @@ async fn write_omp_approval_keys(
     source: &str,
     keys: impl FnOnce(&str) -> Result<String, String>,
 ) -> Result<(), SessionChatSendError> {
+    write_screen_checked_keys(
+        project_id,
+        session_id,
+        zmx_name,
+        source,
+        OMP_APPROVAL_UNREAD,
+        keys,
+    )
+    .await
+}
+
+/// [`write_omp_approval_keys`] with the words `unread` says when the screen cannot be read.
+async fn write_screen_checked_keys(
+    project_id: &str,
+    session_id: &str,
+    zmx_name: &str,
+    source: &str,
+    unread: &str,
+    keys: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<(), SessionChatSendError> {
     let Some(screen) = capture_session_terminal_text(zmx_name).await else {
-        return Err(SessionChatSendError::not_attempted(
-            OMP_APPROVAL_UNREAD.to_string(),
-        ));
+        return Err(SessionChatSendError::not_attempted(unread.to_string()));
     };
     let key = keys(&screen).map_err(SessionChatSendError::not_attempted)?;
     write_session_chat_payload(project_id, session_id, zmx_name, source, &key)

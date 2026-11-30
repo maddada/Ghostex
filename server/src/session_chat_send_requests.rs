@@ -467,12 +467,15 @@ where
                 let task_endpoint = endpoint_path.clone();
                 let task_request_id = request_id.clone();
                 let id = send_request_id.clone();
-                let attempt_task = tokio::spawn(async move {
+                // The attempt runs as the request's own caller (who asked, for the checks and the
+                // security log), which a spawned task doesn't inherit.
+                let caller = crate::audit::current_caller();
+                let attempt_task = tokio::spawn(crate::audit::within_caller(caller, async move {
                     let response = send(task_state, task_endpoint, task_request_id, body).await;
                     let (response, outcome) = name_send_in_response(response, &id).await;
                     attempt.settle(outcome);
                     response
-                });
+                }));
                 return match attempt_task.await {
                     Ok(response) => response,
                     Err(_) => with_send_request_id(
