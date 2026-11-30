@@ -143,11 +143,14 @@ fn agent_hints(agent: &Value) -> [Option<&str>; 2] {
 /// Whether a project's agent list would change a row's icon to or from Claude, Codex, Kiro or
 /// OpenClaude (`acp::approval::agent_row_icon_change_refused`). The row's icon now is the stored
 /// one, or the built-in agent's own when the row's id is a built-in's; a row that is neither
-/// stored nor a built-in is new and has no icon to change.
+/// stored nor a built-in is new and has no icon to change. The id is read as a start reads it
+/// (`resolve_project_agent_config`): trimmed and without regard to case, so `Claude` is the
+/// built-in `claude`.
 fn row_icon_change_refused(agent: &Value, stored_icon: Option<&str>, stored: bool) -> bool {
     let [id, icon] = agent_hints(agent);
     let default_icon = id
-        .and_then(|id| crate::sidebar_hud::default_sidebar_agent_identity(id.trim()))
+        .map(|id| id.trim().to_ascii_lowercase())
+        .and_then(|id| crate::sidebar_hud::default_sidebar_agent_identity(&id))
         .map(|(_, icon)| icon);
     if !stored && default_icon.is_none() {
         return false;
