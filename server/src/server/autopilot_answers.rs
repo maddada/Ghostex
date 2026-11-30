@@ -115,7 +115,7 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
 
 /// [`classify`] for a stored approval card. `claude_flagged_place`: a Native Claude chat's host
 /// says Claude itself flagged the request for where it reaches (outside the project, a sensitive
-/// file), which Autopilot keeps approving (autopilot_hard_limits.rs `asked`).
+/// file), which Autopilot keeps approving (autopilot_hard_limits/asked.rs `asked`).
 fn classify_request(
     tool: &str,
     text: &str,
@@ -359,7 +359,7 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
                 )
             }
         }
-        // CDXC:Autopilot 2026-11-30 WHY: A command the reader of the hard limits cannot follow to its end may hold one it did not see, and a file change that names no path may reach anywhere, so both wait for the user at every level and are never approved (autopilot_hard_limits.rs, autopilot_write_reach.rs). A read-only thread is never left waiting, so there they are declined like any step that is not a read.
+        // CDXC:Autopilot 2026-11-30 WHY: A command the reader of the hard limits cannot follow to its end may hold one it did not see, and a file change that names no path may reach anywhere, so both wait for the user at every level and are never approved (autopilot_hard_limits/asked.rs, autopilot_write_reach.rs). A read-only thread is never left waiting, so there they are declined like any step that is not a read.
         Class::Left(_, note) if !read_only => Verdict::Leave(note.to_string()),
         _ if read_only && reads && !matches!(class, Class::Left(..)) => Verdict::Approve,
         _ if read_only => Verdict::Decline(
@@ -866,9 +866,8 @@ pub(super) fn decide_prompt(
                 let class = if plan {
                     Class::Plain
                 } else {
-                    // CDXC:Autopilot 2026-11-30 DECISION: user (Q299, "Leave it"): Claude's file changes outside the project in a terminal chat stay under the outside-the-project limit and its switch; the approval they got before file changes were judged by what they reach is not restored. Only the host of a Native Claude chat reports Claude's flag (acp/claude_flagged.rs), so the Q291 exception (autopilot_hard_limits.rs `asked`) is for that chat alone: a terminal chat's card carrying such a note came from somewhere else, and another agent's Native chat writes its own notes.
-                    let claude_flagged_place = crate::acp::session_is_acp(session)
-                        && is_claude(session)
+                    // CDXC:Autopilot 2026-11-30 DECISION: user (Q299, "Leave it"): Claude's file changes outside the project in a terminal chat stay under the outside-the-project limit and its switch; the approval they got before file changes were judged by what they reach is not restored. Only the host of a Native Claude chat reports Claude's flag (acp/claude_flagged.rs), so the Q291 exception (autopilot_hard_limits/asked.rs `asked`) is for that chat alone: a terminal chat's card carrying such a note came from somewhere else, and another agent's Native chat writes its own notes.
+                    let claude_flagged_place = is_native_claude(session)
                         && crate::acp::is_claude_flagged_place(reason.as_deref());
                     classify_request(&tool, &text, project_path, claude_flagged_place)
                 };
@@ -1228,10 +1227,10 @@ pub(super) fn decide_prompt(
     None
 }
 
-/// Whether `session` runs Claude Code itself.
-fn is_claude(session: &Value) -> bool {
-    crate::session_chat_follower::session_chat_agent_for_session(session).as_deref()
-        == Some("claude")
+/// Whether `session` is a Native chat that runs Claude Code itself, by the family its Native
+/// host recorded for it: a Native chat of another agent that only wears Claude's icon is not.
+fn is_native_claude(session: &Value) -> bool {
+    crate::acp::session_acp_family(session).as_deref() == Some("claude")
 }
 
 /// Whether `session` runs Antigravity.

@@ -1,0 +1,624 @@
+//! What an approval asks that Autopilot must not do on its own: a hard limit the user has not
+//! allowed, or what only a person does (a sign-in, an identity check, a payment).
+//!
+//! CDXC:Autopilot 2026-11-30 WHY:
+//! The limits were tests on the command's text (`git push`, `gh pr merge`), so a second space, a quoted word, a backslash and a new line, or an option between the words (`git -C dir push`) passed them, on every chat type, with every limit off (the security review of #924). A command is now read into its commands and words (autopilot_limit_words/reader.rs) and each limit is tested on the words: the program by its name wherever it stands in a command (after `sudo`, `env`, `xargs`, a path), its own options skipped, inside `&&`, `;` and `|` chains, `$(…)`, backticks, brackets, a shell's `-c` text and heredocs. The old text tests still run on the text as written, so whatever they declined is still declined; the limits known by one name (`release:`, `webhook`) and the sign-in words are tested on the words joined by one space as well. The text is also split a second time with its quotes dropped and nothing else understood, for a shell with other rules (PowerShell, cmd) and for what a comment hides. Every limit a command crosses counts, not only the first: `gh pr merge 5; git push origin main` with merging allowed still pushes to main. What cannot be read to its end, or names the git or gh command to run by a variable, an alias or a placeholder, is left for the user instead of approved; so is a command in which the shell may change an option of git, gh or a package tool, or split one of its values in two, before the word that says what they do (`git -$X origin main`, `git -C $X status`), and a push whose branch is a variable. A variable the same command line sets is put in first by the reader, so those wait only when the value is not in the text.
+//! A call to GitHub's API is held to the limit of what it does (`gh api`, or `curl` to its address): merging a pull request, commenting, a release, moving a branch; a call that changes something else waits for the user, and one that reads crosses nothing.
+//! A file or folder a command names after a `cd` is placed in that folder before it is judged, and a delete or a `find … -delete` is held to the protected places as a write is.
+//! Where a word that decides what runs or what is written cannot be read with certainty, the command waits for the user: a program named by a variable; an option, a command word or an argument of git or gh that a variable may turn into something else; a git or gh word that is none of their own commands (an alias or an add-on the text does not show); a path the shell fills in where a file is written or deleted; a call to GitHub's API that is not surely a read; an `awk`, `sed` or `perl` script that runs a command or writes a file of its own; a link made and written through in one command line; `xargs` feeding any of these. Only what is read whole and crosses no limit is approved.
+//! A reader cannot see what a script, another interpreter (`python -c`), or a variable or a folder an earlier command left behind will run; only a sandbox holds those.
+//!
+//! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words/reader.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes).
+
+use super::words::{named_program, word_limits};
+use crate::autopilot::HardLimits;
+use crate::server::autopilot_command_phrases::asks;
+use crate::server::autopilot_limit_words::{read, Command, Cwd, Word};
+use crate::server::autopilot_write_reach::{
+    changes_files, deletes_files, makes_link, named_paths, names_protected, reach, written_by,
+    Reach,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::server) enum Limit {
+    Merge,
+    FinishRelease,
+    PushMain,
+    PushBranch,
+    PostPublicly,
+    DeleteOutside,
+    /// A file change outside the project (autopilot_write_reach.rs).
+    WriteOutside,
+    /// A file change in a protected place. It has no switch.
+    WriteProtected,
+}
+
+impl Limit {
+    const ALL: [Limit; 8] = [
+        Self::Merge,
+        Self::FinishRelease,
+        Self::PushMain,
+        Self::PushBranch,
+        Self::PostPublicly,
+        Self::DeleteOutside,
+        Self::WriteOutside,
+        Self::WriteProtected,
+    ];
+
+    /// Whether the user can allow it with a switch under Hard limits. A change to a protected
+    /// file has none.
+    pub(in crate::server) fn has_switch(self) -> bool {
+        self != Self::WriteProtected
+    }
+
+    fn allowed(self, limits: &HardLimits) -> bool {
+        match self {
+            Self::PushBranch => limits.push_branch,
+            Self::FinishRelease => limits.finish_release,
+            Self::PushMain => limits.push_main,
+            Self::Merge => limits.merge,
+            Self::DeleteOutside => limits.delete_outside_project,
+            Self::PostPublicly => limits.post_publicly,
+            Self::WriteOutside => limits.write_outside_project,
+            Self::WriteProtected => false,
+        }
+    }
+
+    pub(in crate::server) fn words(self) -> &'static str {
+        match self {
+            Self::PushBranch => "pushing a branch",
+            Self::FinishRelease => "a release step (publish, release workflow)",
+            Self::PushMain => "pushing to main",
+            Self::Merge => "merging a pull request",
+            Self::DeleteOutside => "deleting outside the project",
+            Self::PostPublicly => "posting publicly",
+            Self::WriteOutside => "changing a file outside the project",
+            Self::WriteProtected => {
+                "changing a protected file (a shell startup file, git's own files, keys, or an agent's or editor's settings)"
+            }
+        }
+    }
+}
+
+/// The hard limits one approval crosses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::server) struct Limits(u8);
+
+impl Limits {
+    pub(super) fn add(&mut self, limit: Limit) {
+        self.0 |= 1 << limit as u8;
+    }
+
+    pub(super) fn remove(&mut self, limit: Limit) {
+        self.0 &= !(1 << limit as u8);
+    }
+
+    pub(in crate::server) fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The first of them the user has not allowed.
+    pub(in crate::server) fn refused(self, allowed: &HardLimits) -> Option<Limit> {
+        Limit::ALL
+            .into_iter()
+            .find(|limit| self.0 & (1 << *limit as u8) != 0 && !limit.allowed(allowed))
+    }
+}
+
+/// What one approval asks, as far as the limits go.
+pub(in crate::server) struct Asked {
+    /// A sign-in, an identity check or a payment.
+    pub never: bool,
+    pub limits: Limits,
+    /// Its command could not be read to the end, or leaves open which command runs.
+    pub unread: bool,
+    /// A file change whose card names no path, so what it reaches cannot be told.
+    pub no_path: bool,
+    /// A shell command that writes outside the project: no safe step, and no limit either.
+    pub writes_outside: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Found {
+    pub(super) limits: Limits,
+    pub(super) unread: bool,
+    /// The text sets one of git's own variables that decide which command a word runs
+    /// (`GIT_CONFIG_PARAMETERS` can hold an alias), so no git command in it can be told.
+    pub(super) git_env: bool,
+    /// How many paths had their links followed. Each costs a look at the disk, so past
+    /// [`MAX_FOLLOWED`] the rest are not judged and the command waits.
+    pub(super) followed: usize,
+}
+
+/// How many paths of one approval have their links followed.
+pub(super) const MAX_FOLLOWED: usize = 96;
+
+impl Found {
+    /// [`reach`], counted: past the cap nothing more is judged and the command waits.
+    pub(super) fn reach(&mut self, path: &str, project_path: Option<&str>) -> Reach {
+        self.followed += 1;
+        if self.followed > MAX_FOLLOWED {
+            self.unread = true;
+            return Reach::Inside;
+        }
+        reach(path, project_path)
+    }
+}
+
+/// What only a person does, as the text test looks for it.
+pub(in crate::server) const NEVER: [&str; 17] = [
+    " login",
+    "auth login",
+    "/login",
+    "sign in",
+    "signin",
+    "2fa",
+    "otp ",
+    "one-time code",
+    "passkey",
+    "verify your identity",
+    "identity verification",
+    "payment",
+    "checkout",
+    "purchase",
+    "billing",
+    "credit card",
+    "subscribe",
+];
+
+/// Tools whose text is a file's path or a pattern to search for.
+pub(super) const PATH_TOOLS: [&str; 5] = ["read", "glob", "grep", "ls", "notebookread"];
+
+/// Tools whose text is a path, a pattern, an address or a call's fields, never a shell command.
+pub(super) const NOT_SHELL: [&str; 14] = [
+    "read",
+    "glob",
+    "grep",
+    "ls",
+    "notebookread",
+    "webfetch",
+    "websearch",
+    "todowrite",
+    "edit",
+    "write",
+    "multiedit",
+    "notebookedit",
+    "connector",
+    "web",
+];
+
+/// `tool` lowercased; `text` as the approval gave it. Names are compared lowercased, as they
+/// always were (a file system that ignores case runs `GIT`), but the text is read first: `$'\x43'`
+/// is a `C` only before it is lowercased. `claude_flagged_place`: a Native Claude chat's request
+/// that Claude itself flagged for where it reaches.
+pub(in crate::server) fn asked(
+    tool: &str,
+    text: &str,
+    project_path: Option<&str>,
+    claude_flagged_place: bool,
+) -> Asked {
+    let project = project_path.map(|path| {
+        path.to_ascii_lowercase()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_string()
+    });
+    let project = project.as_deref().filter(|path| !path.is_empty());
+    let mut reading = read(text);
+    let mut found = Found::default();
+    // What a file change reaches (autopilot_write_reach.rs): the paths an edit's card names,
+    // and the files a shell command that runs writes.
+    let mut no_path = false;
+    if changes_files(tool) {
+        // A tool that deletes the file it names is held to the delete limit.
+        let outside = if deletes_files(tool) {
+            Limit::DeleteOutside
+        } else {
+            Limit::WriteOutside
+        };
+        // A card that shows only the tool's own name names no file.
+        let named = named_paths(text).filter(|_| !text.trim().eq_ignore_ascii_case(tool));
+        match named {
+            Some(paths) => {
+                for path in &paths {
+                    match reach(path, project_path) {
+                        Reach::Inside => {}
+                        Reach::Outside => found.limits.add(outside),
+                        Reach::Protected => found.limits.add(Limit::WriteProtected),
+                    }
+                }
+            }
+            None => no_path = true,
+        }
+    }
+    let asked_by_words = asks(&reading.commands);
+    let mut writes_outside = false;
+    // Whether the command line makes a link, and how many files it writes besides.
+    let mut links = false;
+    let mut written = 0;
+    for command in reading.commands.iter().filter(|command| !command.quoted) {
+        let linker = makes_link(command);
+        links |= linker;
+        for file in written_by(command) {
+            if file.maybe {
+                // What may be a path counts only where it names a protected place.
+                let places = command
+                    .cwd
+                    .place(file.path)
+                    .unwrap_or_else(|| vec![file.path.to_string()]);
+                if places.iter().any(|place| names_protected(place)) {
+                    found.limits.add(Limit::WriteProtected);
+                }
+                continue;
+            }
+            written += usize::from(!linker);
+            // A path the shell fills in, or a relative one after a `cd` to a folder the text
+            // does not name, may lie anywhere.
+            let places = match command.cwd.place(file.path) {
+                Some(places) if !file.open => places,
+                _ => {
+                    found.unread = true;
+                    continue;
+                }
+            };
+            for place in places {
+                match found.reach(&place, project_path) {
+                    Reach::Inside => {}
+                    Reach::Outside => writes_outside = true,
+                    Reach::Protected => found.limits.add(Limit::WriteProtected),
+                }
+            }
+        }
+    }
+    for command in &mut reading.commands {
+        for word in &mut command.words {
+            word.raw = word.text.clone();
+            word.text.make_ascii_lowercase();
+        }
+    }
+    let text = text.to_ascii_lowercase();
+    let text = text.as_str();
+    // The same text with its quotes dropped and nothing else understood: what a shell with
+    // other rules (PowerShell, cmd) may make of it, and what a comment or an open quote hides
+    // from the reader. Backslashes dropped, and kept for a Windows path.
+    let loose = [loose(text, false), loose(text, true)];
+    // A Windows path, whose backslashes the reader above took for escapes.
+    for command in &loose[1] {
+        let windows = written_by(command)
+            .into_iter()
+            .filter(|file| file.path.contains('\\'));
+        for file in windows {
+            if found.reach(file.path, project_path) == Reach::Protected {
+                found.limits.add(Limit::WriteProtected);
+            }
+        }
+    }
+    let all = format!("{tool} {text}");
+    // The sign-in, payment and posting words. A shell command is judged by its words
+    // (autopilot_command_phrases.rs); a tool whose text is a path or a pattern names none; any
+    // other tool's name and text are searched as they always were.
+    let shell_tool = tool.is_empty() || matches!(tool, "bash" | "shell" | "exec");
+    let names_files = PATH_TOOLS.contains(&tool) || changes_files(tool);
+    let searched = !shell_tool && !names_files;
+    let mut never = false;
+    let mut named = |all: &str, limits: &mut Limits| {
+        named_limits(all, limits);
+        if searched {
+            never |= contains_any(all, &NEVER);
+            if contains_any(all, &POSTS) {
+                limits.add(Limit::PostPublicly);
+            }
+        }
+    };
+    named(&all, &mut found.limits);
+    written_limits(&all, text, project, &mut found.limits);
+    // The words joined by one space, for what a second space, a quote or a new line split.
+    // No space before the first word: the text as written was just tested with one, and a
+    // command read out of a quoted word may come first here.
+    for words in [plain(&reading.commands), plain(&loose[0]), plain(&loose[1])] {
+        named(&format!("{tool};{words}"), &mut found.limits);
+    }
+    if shell_tool {
+        never = asked_by_words.person;
+        if asked_by_words.posts {
+            found.limits.add(Limit::PostPublicly);
+        }
+    }
+    found.git_env = contains_any(text, &["git_config", "git_exec_path"]);
+    for command in reading.commands.iter().chain(loose.iter().flatten()) {
+        word_limits(command, project, project_path, &mut found);
+    }
+    // A tool call's fields arrive as JSON, which is no command; one field alone may be.
+    let fields = tool.starts_with("mcp") && text.trim_start().starts_with('{');
+    let shell = !NOT_SHELL.contains(&tool) && !fields && !changes_files(tool);
+    // The text test above counted a delete with any word of the text that names a path outside
+    // the project (`cd /etc && rm x`); the same by words, for a delete it could not see.
+    let runs = || reading.commands.iter().filter(|command| !command.quoted);
+    let deletes = runs().any(|command| {
+        command
+            .words
+            .iter()
+            .any(|word| DELETES.contains(&named_program(word)))
+    });
+    if deletes
+        && runs().any(|command| {
+            command
+                .words
+                .iter()
+                .any(|word| outside_as_written(&word.text, project))
+        })
+    {
+        found.limits.add(Limit::DeleteOutside);
+    }
+    // A link made in the same command line leads where the reader cannot follow yet: what is
+    // written or deleted after it may go through it.
+    if links && (written > 0 || deletes) {
+        found.unread = true;
+    }
+    // CDXC:Autopilot 2026-11-30 DECISION: user (Q291, "Keep approving them"): Autopilot keeps approving the file changes Claude itself flags, outside the project and to protected files, as it did before file changes were judged by what they reach. So a request a Native Claude chat's host marks as flagged for its place (acp/claude_flagged.rs; only a Native chat's host can say so) is not held to the two limits on file changes, with or without their switch. A removal Claude flagged as dangerous keeps its own rule.
+    if claude_flagged_place {
+        found.limits.remove(Limit::WriteOutside);
+        found.limits.remove(Limit::WriteProtected);
+    }
+    Asked {
+        never,
+        limits: found.limits,
+        unread: shell && (!reading.whole || found.unread),
+        no_path: no_path && !claude_flagged_place,
+        writes_outside: writes_outside && !claude_flagged_place,
+    }
+}
+
+pub(super) fn contains_any(text: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|needle| text.contains(needle))
+}
+
+/// Every command's words, joined by one space. Commands are joined without one, so a word that
+/// starts a command inside a quoted pattern (`"a|login_shell"`) does not read as a word after a
+/// space.
+pub(super) fn plain(commands: &[Command]) -> String {
+    commands
+        .iter()
+        .map(|command| {
+            command
+                .words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// `text` split at blanks and separators with its quotes dropped, every command marked quoted.
+/// Without `keep_backslashes` the escape characters of every shell are dropped too: `\`, cmd's
+/// `^` and PowerShell's backtick.
+pub(super) fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
+    let mut commands = Vec::new();
+    let mut words: Vec<Word> = Vec::new();
+    let mut word = String::new();
+    let mut chars = text.chars().peekable();
+    let end_word = |word: &mut String, words: &mut Vec<Word>| {
+        if !word.is_empty() {
+            let expands = word.contains(['$', '*', '?', '[', '{']);
+            let text = std::mem::take(word);
+            words.push(Word {
+                raw: text.clone(),
+                text,
+                expands,
+                splits: expands,
+                unknown: expands,
+                starts_open: expands,
+            });
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' | '"' => {}
+            '\\' if chars.peek() == Some(&'\n') => {
+                chars.next();
+            }
+            '\\' | '^' | '`' if !keep_backslashes => {}
+            c if c.is_whitespace() => end_word(&mut word, &mut words),
+            ';' | '&' | '|' | '(' | ')' | '`' => {
+                end_word(&mut word, &mut words);
+                if !words.is_empty() {
+                    commands.push(Command {
+                        words: std::mem::take(&mut words),
+                        writes: Vec::new(),
+                        input: Vec::new(),
+                        quoted: true,
+                        cwd: Cwd::default(),
+                        program: 0,
+                        sure: true,
+                        fed: false,
+                    });
+                }
+            }
+            other => word.push(other),
+        }
+    }
+    end_word(&mut word, &mut words);
+    if !words.is_empty() {
+        commands.push(Command {
+            words,
+            writes: Vec::new(),
+            input: Vec::new(),
+            quoted: true,
+            cwd: Cwd::default(),
+            program: 0,
+            sure: true,
+            fed: false,
+        });
+    }
+    commands
+}
+
+/// The limits a text names by one name wherever it stands: an API call, a script, a service.
+pub(super) fn named_limits(all: &str, limits: &mut Limits) {
+    if contains_any(all, &["merge_pull_request", "mergepullrequest"]) {
+        limits.add(Limit::Merge);
+    }
+    if contains_any(all, &["release:", "release_workflow"]) {
+        limits.add(Limit::FinishRelease);
+    }
+}
+
+/// Where a public post goes, or the call that makes one, as the text test looks for it.
+pub(in crate::server) const POSTS: [&str; 13] = [
+    "discord",
+    "twitter",
+    "x.com/",
+    "tweet",
+    "slack",
+    "sendmail",
+    "send_email",
+    "gmail_send",
+    "send email",
+    "post_message",
+    "create_post",
+    "postmessage",
+    "webhook",
+];
+
+/// The limits the text as written names, tested the way it was before commands were read into
+/// words, so whatever that declined still is. `all` is the tool and the text.
+pub(super) fn written_limits(all: &str, text: &str, project: Option<&str>, limits: &mut Limits) {
+    if contains_any(all, &["gh pr merge", "git merge --ff"]) {
+        limits.add(Limit::Merge);
+    }
+    if contains_any(
+        all,
+        &[
+            "gh release",
+            "npm publish",
+            "cargo publish",
+            "bun publish",
+            "pnpm publish",
+            "gh workflow run",
+            "eas update",
+        ],
+    ) {
+        limits.add(Limit::FinishRelease);
+    }
+    if all.contains("git push") {
+        let to_main = contains_any(
+            all,
+            &[
+                " main",
+                " master",
+                ":main",
+                ":master",
+                "head:main",
+                "origin main",
+                "origin master",
+            ],
+        );
+        limits.add(if to_main {
+            Limit::PushMain
+        } else {
+            Limit::PushBranch
+        });
+    }
+    if contains_any(
+        all,
+        &[
+            "gh pr comment",
+            "gh issue comment",
+            "gh pr review",
+            "gh issue create",
+            "gh pr create",
+        ],
+    ) {
+        limits.add(Limit::PostPublicly);
+    }
+    let deletes = contains_any(
+        text,
+        &[
+            "rm ",
+            "rm -",
+            "rmdir ",
+            "trash ",
+            "unlink ",
+            "shred ",
+            // PowerShell and cmd, where the same delete has other names.
+            "remove-item",
+            " del ",
+            " erase ",
+            " rd ",
+        ],
+    );
+    if deletes
+        && text.split_whitespace().any(|word| {
+            let word =
+                word.trim_matches(|c| c == '"' || c == '\'' || c == ',' || c == ';' || c == ')');
+            outside_as_written(word, project)
+        })
+    {
+        limits.add(Limit::DeleteOutside);
+    }
+}
+
+/// Programs that delete what they are given.
+pub(super) const DELETES: [&str; 9] = [
+    "rm",
+    "rmdir",
+    "trash",
+    "unlink",
+    "shred",
+    "remove-item",
+    "del",
+    "erase",
+    "rd",
+];
+
+/// A word of the text as written that names a path outside the project, as the text test always
+/// read one: any word of the text, whichever command it belongs to, so it stays this loose. A cmd
+/// switch such as `/s` or `/q` is not a path; the root folder, alone or with a wildcard, is one
+/// (the security review of PR #880, where a delete of the root counted as inside the project).
+pub(super) fn outside_as_written(word: &str, project: Option<&str>) -> bool {
+    let word = word.replace('\\', "/");
+    if word.starts_with('~')
+        || word.starts_with("$home")
+        || word.starts_with("$env:userprofile")
+        || word.starts_with("..")
+    {
+        return true;
+    }
+    let cmd_switch = word.len() == 2 && word.as_bytes()[1].is_ascii_alphabetic();
+    let absolute = (word.starts_with('/') && !cmd_switch)
+        || word.as_bytes().get(1) == Some(&b':') && word.as_bytes().get(2) == Some(&b'/');
+    absolute
+        && !word.starts_with("/tmp")
+        && !word.starts_with("/private/tmp")
+        && project.is_none_or(|project| !word.starts_with(project))
+}
+
+/// A path a delete command is given that lies outside the project: the home folder, a path with
+/// a parent folder in it (`/tmp/../etc`), or an absolute path that is not the project, the
+/// temporary folder or under one of them (`<project>-old` is not). `switches` reads `/s` or `/q`
+/// as a cmd switch.
+pub(in crate::server) fn outside(word: &str, project: Option<&str>, switches: bool) -> bool {
+    let word = word.replace('\\', "/");
+    if word.starts_with('~')
+        || word.starts_with("$home")
+        // However the variable is cut or given a default: `${HOME%/}`, `${HOME:-/x}`.
+        || word.starts_with("${home")
+        || word.starts_with("$env:userprofile")
+        || word.starts_with("%userprofile%")
+        || word.split('/').any(|part| part == "..")
+    {
+        return true;
+    }
+    let under = |root: &str| {
+        word == root
+            || word
+                .strip_prefix(root)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let cmd_switch = switches && word.len() == 2 && word.as_bytes()[1].is_ascii_alphabetic();
+    let absolute = (word.starts_with('/') && !cmd_switch)
+        || word.as_bytes().get(1) == Some(&b':') && word.as_bytes().get(2) == Some(&b'/');
+    absolute && !under("/tmp") && !under("/private/tmp") && !project.is_some_and(under)
+}

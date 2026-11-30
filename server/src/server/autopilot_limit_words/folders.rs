@@ -1,40 +1,95 @@
 //! The folder a command runs in, as far as the `cd`s before it say (reader.rs tracks it).
 
-/// The folder a command runs in, as far as the `cd`s before it say.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(in crate::server) enum Cwd {
-    /// Where the command line started: the session's folder.
-    #[default]
-    Start,
-    /// A folder named after it: relative to the start, or absolute.
-    At(String),
-    /// A `cd` to somewhere the text does not say.
-    Unknown,
+/// How many folders a command may be running in before the reader stops telling them apart.
+const MAX_PLACES: usize = 8;
+
+/// The folder a command runs in: one of a few the text names, since a `cd` may not run
+/// (`false && cd x`) or may fail, and the commands after it then run where the ones before
+/// did. Each is as written from the folder the command line started in (empty for that folder
+/// itself) or absolute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::server) struct Cwd {
+    places: Vec<String>,
+    /// It may also be a folder the text does not name.
+    unknown: bool,
+}
+
+impl Default for Cwd {
+    fn default() -> Self {
+        Self {
+            places: vec![String::new()],
+            unknown: false,
+        }
+    }
 }
 
 impl Cwd {
-    pub(super) fn enter(&self, folder: &str) -> Cwd {
-        if !is_relative(folder) {
-            return Cwd::At(folder.to_string());
-        }
-        match self {
-            Cwd::Start => Cwd::At(folder.to_string()),
-            Cwd::At(from) => Cwd::At(format!("{from}/{folder}")),
-            Cwd::Unknown => Cwd::Unknown,
+    /// A folder the text does not name.
+    pub(super) fn unknown() -> Cwd {
+        Cwd {
+            places: Vec::new(),
+            unknown: true,
         }
     }
 
-    /// `path` as written from the start folder: itself when it is absolute, joined to this
-    /// folder when it is relative, `None` when this folder is not known.
-    pub(in crate::server) fn place(&self, path: &str) -> Option<String> {
+    /// Where a `cd folder` that worked leads from here.
+    pub(super) fn enter(&self, folder: &str) -> Cwd {
+        let mut places: Vec<String> = Vec::new();
+        for from in &self.places {
+            let place = match (is_relative(folder), from.is_empty()) {
+                (false, _) | (true, true) => folder.to_string(),
+                (true, false) => format!("{from}/{folder}"),
+            };
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        Cwd {
+            places,
+            // From a folder that is not known, only a path that names its own start is.
+            unknown: self.unknown && is_relative(folder),
+        }
+    }
+
+    /// This folder or that one: a `cd` that may not have run, or may have failed.
+    pub(super) fn or(&self, other: &Cwd) -> Cwd {
+        let mut places = self.places.clone();
+        for place in &other.places {
+            if !places.contains(place) {
+                places.push(place.clone());
+            }
+        }
+        if places.len() > MAX_PLACES {
+            return Cwd::unknown();
+        }
+        Cwd {
+            places,
+            unknown: self.unknown || other.unknown,
+        }
+    }
+
+    /// `path` as written from the start folder, once for each folder this may be: itself when
+    /// it is absolute, joined to the folder when it is relative; `None` when a relative path
+    /// may lie in a folder the text does not name.
+    pub(in crate::server) fn place(&self, path: &str) -> Option<Vec<String>> {
         if !is_relative(path) {
-            return Some(path.to_string());
+            return Some(vec![path.to_string()]);
         }
-        match self {
-            Cwd::Start => Some(path.to_string()),
-            Cwd::At(from) => Some(format!("{from}/{path}")),
-            Cwd::Unknown => None,
+        if self.unknown {
+            return None;
         }
+        Some(
+            self.places
+                .iter()
+                .map(|from| {
+                    if from.is_empty() {
+                        path.to_string()
+                    } else {
+                        format!("{from}/{path}")
+                    }
+                })
+                .collect(),
+        )
     }
 }
 
@@ -59,6 +114,6 @@ pub(super) fn is_folder(path: &str) -> bool {
 }
 
 /// A path the folder it is used in decides: not absolute, not the home folder, not a variable's.
-pub(super) fn is_relative(path: &str) -> bool {
+fn is_relative(path: &str) -> bool {
     !(path.starts_with(['/', '\\', '~', '$', '%']) || path.as_bytes().get(1) == Some(&b':'))
 }

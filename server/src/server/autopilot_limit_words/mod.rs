@@ -3,8 +3,11 @@
 
 mod braces;
 mod folders;
+mod names;
 mod reader;
 mod variables;
+mod wrappers;
 
 pub(super) use folders::Cwd;
 pub(super) use reader::{assignment, program, read, Command, Word};
+pub(super) use wrappers::{head, word_options, Read};

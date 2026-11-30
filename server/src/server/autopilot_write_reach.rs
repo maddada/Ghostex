@@ -7,9 +7,9 @@
 //!
 //! CDXC:Autopilot 2026-11-30 WHY:
 //! Autopilot counted Write, Edit, MultiEdit and NotebookEdit as safe whatever the path, so on Safe steps and on All but limits it approved a write outside the project, to `~/.bashrc` and to the project's `.git/config` (the security review of #924, round 2, finding 4), though Safe steps promises edits inside the project and Claude itself marks those requests as outside or sensitive. A file change is now judged by what it reaches, not by its tool: every path the card names, and the same path with its links followed, must stay in the project or the temporary folder, and outside the protected places (what a shell or git runs later by itself, keys and logins, the computer's own settings, an agent's or an editor's own settings, Ghostex's own). The links are followed wherever the path lies, so one outside the project that leads to a protected file is that file, and a path is folded before its name is read, so a `..` cannot make a settings file look like an agent's records. A tool that deletes or moves the file it names is judged the same way, the delete by the delete limit. A card that names no path cannot be judged and waits for the user. A shell command is held to the protected places too, by the files its redirects write and the ones a file command is given (`>> ~/.bashrc`, `tee`, `cp hook .git/hooks/`, `sed -i`, `curl -o`, an archive unpacked there), each placed in the folder its command runs in, since Safe steps lists `cp`, `mv`, `mkdir` and `touch`; a shell write elsewhere outside the project is no safe step but stays allowed on All but limits, where builds, caches and scratch files land outside the project all the time and a script's writes cannot be seen anyway.
-//! A request Claude itself flagged in a Native Claude chat is not held to any of this (user decision Q291, autopilot_hard_limits.rs `asked`): what is left is the other agents' edits, a Claude chat in a terminal (whose card carries no flag), and what Claude did not flag (a folder the user added to the chat, a protected name Claude's own check does not know).
+//! A request Claude itself flagged in a Native Claude chat is not held to any of this (user decision Q291, autopilot_hard_limits/asked.rs `asked`): what is left is the other agents' edits, a Claude chat in a terminal (whose card carries no flag), and what Claude did not flag (a folder the user added to the chat, a protected name Claude's own check does not know).
 //!
-//! SEE-ALSO: server/src/server/autopilot_hard_limits.rs (`asked`, the two write limits), server/src/acp/claude_flagged.rs (what Claude itself flags), server/src/acp/approval.rs (`resolve_path_with_symlinks`).
+//! SEE-ALSO: server/src/server/autopilot_hard_limits/asked.rs (`asked`, the two write limits), server/src/acp/claude_flagged.rs (what Claude itself flags), server/src/acp/approval.rs (`resolve_path_with_symlinks`).
 
 use std::path::Path;
 
@@ -44,7 +44,7 @@ const PROTECTED_FOLDERS: [&str; 11] = [
 /// Folders of the same kinds known by more than one name in a row: a shell's, git's and gh's
 /// settings under `.config`, what the desktop starts at sign-in, and Ghostex's own settings
 /// (Autopilot's switches among them).
-const PROTECTED_PLACES: [&[&str]; 10] = [
+const PROTECTED_PLACES: [&[&str]; 14] = [
     &[".config", "fish"],
     &[".config", "gh"],
     &[".config", "git"],
@@ -53,8 +53,12 @@ const PROTECTED_PLACES: [&[&str]; 10] = [
     &["library", "launchagents"],
     &["library", "launchdaemons"],
     &[".local", "state", "ghostex"],
+    &[".local", "share", "ghostex"],
+    &[".config", "ghostex"],
+    &[".cache", "ghostex"],
     &["application support", "ghostex"],
     &["appdata", "roaming", "ghostex"],
+    &["appdata", "local", "ghostex"],
 ];
 
 /// Folders protected in the home folder only, where they hold a login, settings for every
@@ -89,7 +93,7 @@ const PROTECTED_FILES: [&str; 20] = [
 
 /// What an agent keeps in its own folder that is no setting: its chats' records and notes
 /// (`~/.claude/projects/…/memory`), plans and to-do lists.
-const AGENT_RECORDS: [&[&str]; 7] = [
+const AGENT_RECORDS: [&[&str]; 8] = [
     &[".claude", "projects"],
     &[".claude", "plans"],
     &[".claude", "todos"],
@@ -97,6 +101,8 @@ const AGENT_RECORDS: [&[&str]; 7] = [
     &[".codex", "memories"],
     &[".gemini", "antigravity-cli", "brain"],
     &[".gemini", "antigravity-cli", "conversations"],
+    // Where agents put the pictures they take for the user.
+    &[".local", "share", "ghostex", "i"],
 ];
 
 /// Whether a path, lowercased with `/` between its parts, lies in a protected place. Its `.` and
@@ -129,12 +135,18 @@ fn placed(path: &str, records: bool) -> bool {
             && AGENT_RECORDS
                 .iter()
                 .any(|kept| parts[at..].starts_with(kept));
-        (PROTECTED_FOLDERS.contains(&part) && !is_records)
+        !is_records
+            && (PROTECTED_FOLDERS.contains(&part)
+                || PROTECTED_PLACES
+                    .iter()
+                    .any(|place| parts[at..].starts_with(place)))
             || (next.is_none() && PROTECTED_FILES.contains(&part))
-            || PROTECTED_PLACES
-                .iter()
-                .any(|place| parts[at..].starts_with(place))
     })
+}
+
+/// [`protected`] for a path as written: any case, either slash.
+pub(super) fn names_protected(path: &str) -> bool {
+    protected(&normal(path))
 }
 
 /// `path` without its `.` parts, each `..` taking the folder before it with it. A `..` with
@@ -158,15 +170,21 @@ fn folded(path: &str) -> String {
     parts.join("/")
 }
 
-/// The ways a path names the home folder, lowercased: by `~`, by a variable, or written out.
+/// The ways a path names the home folder, lowercased: by `~`, by a variable (however it is
+/// cut or given a default, `${HOME%/}`), or written out.
 fn home_relative(path: &str) -> Option<&str> {
-    const NAMED: [&str; 5] = ["~", "$home", "${home}", "%userprofile%", "$env:userprofile"];
+    const NAMED: [&str; 4] = ["~", "$home", "%userprofile%", "$env:userprofile"];
     let under = |home: &str| {
         path.strip_prefix(home)
             .filter(|rest| rest.is_empty() || rest.starts_with('/'))
     };
+    let braced = path
+        .strip_prefix("${home")
+        .and_then(|rest| rest.split_once('}'))
+        .map(|(_, rest)| rest)
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
     let written_out = home().map(|home| normal(&home));
-    NAMED.into_iter().find_map(under).or_else(|| {
+    NAMED.into_iter().find_map(under).or(braced).or_else(|| {
         written_out
             .as_deref()
             .filter(|home| !home.is_empty())
@@ -214,7 +232,12 @@ pub(super) fn reach(path: &str, project_path: Option<&str>) -> Reach {
     }
     let project_path = project_path.filter(|_| project.is_some());
     // Followed from the project; with no project, only a path that names its own start.
-    let named = at_home(path.trim());
+    let trimmed = path.trim();
+    let plain = match trimmed.get(..7) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("file://") => &trimmed[7..],
+        _ => trimmed,
+    };
+    let named = at_home(plain);
     let real = match project_path {
         Some(folder) => {
             crate::acp::approval::resolve_path_with_symlinks(Path::new(&named), Path::new(folder))
@@ -222,7 +245,8 @@ pub(super) fn reach(path: &str, project_path: Option<&str>) -> Reach {
         None if Path::new(&named).is_absolute() => {
             crate::acp::approval::resolve_path_with_symlinks(Path::new(&named), Path::new("/"))
         }
-        None => None,
+        // Without a project there is no folder to place a relative path in.
+        None => return Reach::Outside,
     };
     let real = real.map(|real| normal(&real.to_string_lossy()));
     if real.as_deref().is_some_and(protected) {
@@ -331,13 +355,26 @@ fn path_fields(value: &Value, named: bool, paths: &mut Vec<String>) {
                     || name.ends_with("filename")
                     || matches!(
                         name.as_str(),
-                        "uri" | "target" | "destination" | "dest" | "source"
+                        "uri"
+                            | "target"
+                            | "destination"
+                            | "dest"
+                            | "source"
+                            | "src"
+                            | "dst"
+                            | "from"
+                            | "to"
                     );
                 path_fields(value, named, paths);
             }
         }
         _ => {}
     }
+}
+
+/// Whether a program, by its name lowercased, writes the files it is given.
+pub(super) fn writes_files(name: &str) -> bool {
+    WRITERS.contains(&name)
 }
 
 /// Programs that write the files they are given.
@@ -395,17 +432,44 @@ const DOWNLOAD_FILES: [&str; 12] = [
     "--libcurl",
 ];
 
+/// A file a shell command writes, as its words say.
+pub(super) struct Written<'a> {
+    pub path: &'a str,
+    /// The shell fills in part of it, so where it lies is not known.
+    pub open: bool,
+    /// It may be a file the command writes, or no path at all (what follows an option's letter,
+    /// a word of a program that takes other words too): only a protected place counts.
+    pub maybe: bool,
+}
+
+impl<'a> Written<'a> {
+    /// A word that names a file the command surely writes.
+    fn sure(word: &'a Word) -> Self {
+        Written {
+            path: word.text.as_str(),
+            open: word.unknown,
+            maybe: false,
+        }
+    }
+}
+
 /// The files one shell command writes, as far as its words say: what its redirects name, and
 /// what a file command is given (the last word of a copy and the folder after its `-t`, every
 /// word of `tee` or `mv`, `dd`'s `of=`, every file `sed -i` or `perl -pi` edits, where `curl -o`
-/// saves). Streams such as `/dev/null` are no files. Each is as written: the command's folder
-/// ([`Command::cwd`]) says where a relative one lies.
-pub(super) fn written_by(command: &Command) -> Vec<&str> {
+/// saves, where an archive is unpacked). Streams such as `/dev/null` are no files. Each is as
+/// written: the command's folder ([`Command::cwd`]) says where a relative one lies. What stands
+/// after a letter of an option (`-ft.git/hooks`) or after a long option's `=` is given as a file
+/// it may write, whatever the option is, so no spelling of an option hides a protected place.
+pub(super) fn written_by(command: &Command) -> Vec<Written<'_>> {
     let words = &command.words;
-    let mut files: Vec<&str> = command
+    let mut files: Vec<Written<'_>> = command
         .writes
         .iter()
-        .map(|word| word.text.as_str())
+        .map(|word| Written {
+            path: word.text.as_str(),
+            open: word.unknown,
+            maybe: false,
+        })
         .collect();
     for (index, word) in words.iter().enumerate() {
         let name = program(&word.text).to_ascii_lowercase();
@@ -413,16 +477,33 @@ pub(super) fn written_by(command: &Command) -> Vec<&str> {
             continue;
         }
         let after = &words[index + 1..];
-        let option = |text: &str| text.starts_with('-') && text.len() > 1;
-        let given = || {
-            after
-                .iter()
-                .map(|word| word.text.as_str())
-                .filter(|text| !option(text))
-        };
-        // A short option with its value attached (`-t.git/hooks`, `-ofile`).
+        let option = |word: &&Word| word.text.starts_with('-') && word.text.len() > 1;
+        let given = || after.iter().filter(|word| !option(word));
+        // Whatever an option is, what follows one of its letters or its `=` may be a path.
+        for word in after.iter().filter(option) {
+            let text = word.text.as_str();
+            match text.split_once('=') {
+                Some((_, value)) if text.starts_with("--") => files.push(Written {
+                    path: value,
+                    open: false,
+                    maybe: true,
+                }),
+                _ if text.starts_with("--") => {}
+                _ => files.extend(text.char_indices().skip(2).map(|(at, _)| Written {
+                    path: &text[at..],
+                    open: false,
+                    maybe: true,
+                })),
+            }
+        }
         match name.as_str() {
-            "dd" => files.extend(given().filter_map(|text| text.strip_prefix("of="))),
+            "dd" => files.extend(given().filter_map(|word| {
+                word.text.strip_prefix("of=").map(|path| Written {
+                    path,
+                    open: word.unknown,
+                    maybe: false,
+                })
+            })),
             "sed" | "perl" => files.extend(edited_in_place(&name, after)),
             "curl" | "wget" => {
                 let letters: &[char] = if name == "curl" {
@@ -434,20 +515,30 @@ pub(super) fn written_by(command: &Command) -> Vec<&str> {
                 let mut here = name == "wget";
                 for (at, word) in after.iter().enumerate() {
                     let text = word.text.as_str();
-                    let value = after.get(at + 1).map(|value| value.text.as_str());
+                    let value = after.get(at + 1);
                     if let Some((option, value)) = text.split_once('=') {
-                        files.extend(Some(value).filter(|_| DOWNLOAD_FILES.contains(&option)));
+                        if DOWNLOAD_FILES.contains(&option) {
+                            files.push(Written {
+                                path: value,
+                                open: word.unknown,
+                                maybe: false,
+                            });
+                        }
                     } else if DOWNLOAD_FILES.contains(&text) {
-                        files.extend(value);
+                        files.extend(value.map(Written::sure));
                     } else if let Some(cluster) =
                         text.strip_prefix('-').filter(|rest| !rest.starts_with('-'))
                     {
                         // `-o file`, `-sSLo file`, `-ofile`.
                         match cluster.char_indices().find(|(_, c)| letters.contains(c)) {
                             Some((found, c)) if found + c.len_utf8() == cluster.len() => {
-                                files.extend(value);
+                                files.extend(value.map(Written::sure));
                             }
-                            Some((found, c)) => files.push(&cluster[found + c.len_utf8()..]),
+                            Some((found, c)) => files.push(Written {
+                                path: &cluster[found + c.len_utf8()..],
+                                open: word.unknown,
+                                maybe: false,
+                            }),
                             None => {}
                         }
                         here |= name == "curl" && (cluster.contains('O') || cluster.contains('J'));
@@ -455,18 +546,24 @@ pub(super) fn written_by(command: &Command) -> Vec<&str> {
                     here |= text == "--remote-name" || text == "--remote-name-all";
                 }
                 if here {
-                    files.push(".");
+                    files.push(Written {
+                        path: ".",
+                        open: false,
+                        maybe: false,
+                    });
                 }
             }
             "tar" | "bsdtar" | "unzip" => {
                 // What an archive holds is written where it is unpacked: the folder after
-                // `-C` or `-d`, or the one it runs in.
+                // `-C` or `-d`, or the one it runs in. Any other word may be that folder too
+                // (`--dir .git`).
                 let unpacks = name == "unzip"
                     || after.first().is_some_and(|first| {
                         !first.text.starts_with("--") && first.text.contains('x')
                     })
                     || after.iter().any(|word| {
-                        matches!(word.text.as_str(), "--extract" | "--get")
+                        word.text.starts_with("--ex")
+                            || word.text.starts_with("--g")
                             || (word.text.starts_with('-')
                                 && !word.text.starts_with("--")
                                 && word.text.contains('x'))
@@ -474,87 +571,139 @@ pub(super) fn written_by(command: &Command) -> Vec<&str> {
                 let mut folders = 0;
                 for (at, word) in after.iter().enumerate() {
                     let text = word.text.as_str();
-                    let value = after.get(at + 1).map(|value| value.text.as_str());
-                    let folder = match text {
-                        "-C" | "--directory" | "-d" => value,
-                        _ => text.strip_prefix("--directory="),
-                    };
-                    folders += usize::from(folder.is_some());
-                    files.extend(folder.filter(|_| unpacks));
+                    let named = matches!(text, "-C" | "--directory" | "-d");
+                    folders += usize::from(named || text.starts_with("--directory="));
+                    if named && unpacks {
+                        files.extend(after.get(at + 1).map(Written::sure));
+                    }
+                }
+                if unpacks {
+                    files.extend(given().map(|word| Written {
+                        path: word.text.as_str(),
+                        open: false,
+                        maybe: true,
+                    }));
                 }
                 if unpacks && folders == 0 {
-                    files.push(".");
+                    files.push(Written {
+                        path: ".",
+                        open: false,
+                        maybe: false,
+                    });
                 }
             }
-            "cp" | "install" | "ln" | "rsync" | "scp" | "mv" => {
-                if name == "mv" {
-                    files.extend(given());
-                } else {
-                    files.extend(given().last());
-                }
+            "cp" | "install" | "rsync" | "scp" => {
+                files.extend(given().last().map(Written::sure));
                 // `cp -t folder file`: the folder comes first.
                 for (at, word) in after.iter().enumerate() {
                     let text = word.text.as_str();
                     if text == "-t" || text == "--target-directory" {
-                        files.extend(after.get(at + 1).map(|folder| folder.text.as_str()));
+                        files.extend(after.get(at + 1).map(Written::sure));
                     }
-                    files.extend(text.strip_prefix("--target-directory="));
-                    files.extend(attached(text, 't'));
                 }
             }
-            _ => files.extend(given()),
+            // A move changes both places; a link is made at one and leads to the other.
+            _ => files.extend(given().map(Written::sure)),
         }
     }
-    files.retain(|file| !file.is_empty() && !file.to_ascii_lowercase().starts_with("/dev/"));
+    files.retain(|file| {
+        !file.path.is_empty() && !file.path.to_ascii_lowercase().starts_with("/dev/")
+    });
     files
 }
 
-/// A short option with its value attached (`-t.git/hooks`).
-fn attached(text: &str, letter: char) -> Option<&str> {
-    text.strip_prefix('-')
-        .filter(|rest| !rest.starts_with('-'))
-        .and_then(|rest| rest.strip_prefix(letter))
-        .filter(|value| !value.is_empty())
+/// Whether one of the command's words is a program that makes a link (`ln`, or a copy told to
+/// link): what is written through such a path later in the same command line goes where the
+/// link leads, which the reader cannot follow before it exists.
+pub(super) fn makes_link(command: &Command) -> bool {
+    command.words.iter().enumerate().any(|(index, word)| {
+        let name = program(&word.text).to_ascii_lowercase();
+        let after = &command.words[index + 1..];
+        name == "ln"
+            || (matches!(name.as_str(), "cp" | "rsync")
+                && after.iter().any(|word| {
+                    let text = word.text.as_str();
+                    text.starts_with("--sym")
+                        || text.starts_with("--link")
+                        || (text.starts_with('-')
+                            && !text.starts_with("--")
+                            && text.contains(['s', 'l']))
+                }))
+    })
 }
 
-/// The files `sed` or `perl` edits in place: with `-i` (alone or among other letters, `-pi`,
-/// `-i.bak`), every word that is no option, no script (`-e`'s, or the first word without one)
-/// and not empty (`sed -i ''`).
-fn edited_in_place<'a>(name: &str, after: &'a [Word]) -> Vec<&'a str> {
-    let short = |text: &'a str| text.strip_prefix('-').filter(|rest| !rest.starts_with('-'));
-    let in_place = after.iter().any(|word| {
+/// The files `sed` or `perl` edits in place. With `-i` (alone or among other letters, `-pi`,
+/// `-i.bak`, `--in-place`), a word that is surely a file is given as one; a word that may be
+/// the script or `-i`'s ending instead, and every word when an option is not one the reader
+/// knows, is given as a file it may edit.
+fn edited_in_place<'a>(name: &str, after: &'a [Word]) -> Vec<Written<'a>> {
+    let (flags, valued) = if name == "sed" {
+        ("nErsuz", "ef")
+    } else {
+        ("pnlawsc0123456789", "eEIMFx")
+    };
+    let mut in_place = false;
+    let mut known = true;
+    let mut script_given = false;
+    let mut plain: Vec<(&Word, bool)> = Vec::new();
+    let mut at = 0;
+    while let Some(word) = after.get(at) {
         let text = word.text.as_str();
-        text.starts_with("--in-place")
-            || short(text).is_some_and(|letters| {
-                // Up to what an option with a value takes: `-e's/i/x/'` holds no `-i`.
-                let letters = letters.split(['e', 'f', 'E']).next().unwrap_or_default();
-                letters.contains('i') || (name == "sed" && letters.contains('I'))
-            })
-    });
-    if !in_place {
+        at += 1;
+        if text.starts_with("--") {
+            in_place |=
+                text.len() > 3 && "--in-place".starts_with(text.split('=').next().unwrap_or(text));
+            script_given |= text.starts_with("--e") || text.starts_with("--f");
+            known &= text.contains('=') || text.starts_with("--in") || text.len() == 2;
+            continue;
+        }
+        let Some(letters) = text.strip_prefix('-').filter(|letters| !letters.is_empty()) else {
+            // The word right after `-i` may be its ending (BSD `sed -i '' …`).
+            let after_in_place = at >= 2
+                && after[at - 2].text.starts_with('-')
+                && after[at - 2].text.ends_with(['i', 'I']);
+            plain.push((word, after_in_place));
+            continue;
+        };
+        for (index, letter) in letters.char_indices() {
+            if letter == 'i' || (name == "sed" && letter == 'I') {
+                // What follows `i` in the same word is the ending of the copy it keeps.
+                in_place = true;
+                break;
+            } else if valued.contains(letter) {
+                script_given |= matches!(letter, 'e' | 'E' | 'f');
+                // Its value: the rest of the word, or the next word.
+                if index + letter.len_utf8() == letters.len() {
+                    at += 1;
+                }
+                break;
+            } else if !flags.contains(letter) {
+                known = false;
+                break;
+            }
+        }
+    }
+    if !in_place && known {
         return Vec::new();
     }
     let mut files = Vec::new();
-    let mut script_given = false;
-    let mut value_next = false;
-    for word in after {
-        let text = word.text.as_str();
-        if std::mem::take(&mut value_next) {
+    // Without `-e`, the first word is the script, or `-i`'s ending with the script after it
+    // (BSD `sed -i '' 's/a/b/' file`): never a file. The word after it may be either.
+    let skip = usize::from(!script_given);
+    let ending_first = !script_given
+        && plain
+            .first()
+            .is_some_and(|(_, after_in_place)| *after_in_place);
+    for (index, (word, after_in_place)) in plain.iter().enumerate().skip(skip) {
+        if word.text.is_empty() {
             continue;
         }
-        if text.starts_with('-') && text.len() > 1 {
-            let takes_script = matches!(text, "-e" | "-f" | "--expression" | "--file")
-                || short(text).is_some_and(|letters| letters.ends_with(['e', 'f']));
-            script_given |= takes_script || short(text).is_some_and(|l| l.contains('e'));
-            script_given |= text.starts_with("--expression=") || text.starts_with("--file=");
-            value_next = takes_script;
-        } else if !text.is_empty() {
-            files.push(text);
-        }
-    }
-    // Without `-e`, the first word is the script.
-    if !script_given && !files.is_empty() {
-        files.remove(0);
+        let unsure = !known || *after_in_place || (ending_first && index == 1);
+        files.push(Written {
+            path: word.text.as_str(),
+            open: word.unknown && !unsure,
+            maybe: unsure,
+        });
     }
     files
 }

@@ -5748,8 +5748,10 @@ left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,
 quotes, inside a chain or `$(…)`, through a variable the same command sets), for
-every limit it crosses, and one Autopilot can't read to its end (an open quote,
-or a variable where the git or gh command should be) waits for you. A call to
+every limit it crosses. A command waits for you when Autopilot can't tell for
+sure what it does: an open quote, a variable where a program, a git or gh
+command or a file to write should be, a `source` before such a variable, or a
+call to GitHub's API that is not plainly a read. A call to
 GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
 commenting is a public post, moving a branch is a push. **Change files outside
 the project** covers an edit to a file that is not in the project or the

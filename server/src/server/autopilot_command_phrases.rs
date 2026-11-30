@@ -4,10 +4,10 @@
 //! CDXC:Autopilot 2026-11-30 WHY:
 //! The sign-in, payment and posting words were looked for anywhere in a command's text, so `git checkout` was declined as a payment, `rg payment src` and `git commit -m "fix login"` as a sign-in, and any command naming `src/slack.rs` as a public post. A word only counts where it can be the thing done: the program's name, one of its plain words or options (`npm login`, `--otp`), a web address, or free text a program is given to act on (a quoted argument, a heredoc, what is piped into it), where the old text test still applies so nothing that was declined for a real reason passes. It does not count as a file's path, in a comment, or anywhere in a command whose words are only text, patterns, names and files to it (searching, printing, listing, copying, git). A plain word must hold the whole word, so `loginctl` is no sign-in; a phrase of several words may run over plain words that stand in a row (`mycli sign in`). The program is found past the programs that run another and their options' values (`env -u NAME npm login` runs npm); where one of their options is not known, no program is trusted to be one of the quiet ones.
 //!
-//! SEE-ALSO: server/src/server/autopilot_hard_limits.rs (`asked`, which keeps the text test for tools that are not a shell), server/src/server/autopilot_limit_words/reader.rs.
+//! SEE-ALSO: server/src/server/autopilot_hard_limits/asked.rs (`asked`, which keeps the text test for tools that are not a shell), server/src/server/autopilot_limit_words/reader.rs.
 
-use super::autopilot_hard_limits::{NEVER, POSTS, WRAPPERS};
-use super::autopilot_limit_words::{assignment, program, Command, Word};
+use super::autopilot_hard_limits::{NEVER, POSTS};
+use super::autopilot_limit_words::{assignment, head, program, Command, Word};
 
 /// What a command's words ask for.
 #[derive(Default)]
@@ -97,175 +97,22 @@ const FILE_ENDINGS: [&str; 30] = [
 pub(super) fn asks(commands: &[Command]) -> Asks {
     let mut asks = Asks::default();
     for command in commands.iter().filter(|command| !command.quoted) {
-        judge(&command.words, &command.input, &mut asks);
+        judge(
+            &command.words,
+            &command.input,
+            command.program,
+            command.sure,
+            &mut asks,
+        );
     }
     asks
 }
 
-/// The options of a program that runs another which take the next word as their value, as
-/// written (`sudo -u root`, `env -u NAME`, `exec -a name`, `xargs -n 1`).
-fn takes_value(wrapper: &str, option: &str) -> bool {
-    let valued: &[&str] = match wrapper {
-        "env" => &[
-            "-u",
-            "--unset",
-            "-C",
-            "--chdir",
-            "-S",
-            "--split-string",
-            "-a",
-            "--argv0",
-        ],
-        "sudo" | "doas" => &[
-            "-u",
-            "-g",
-            "-h",
-            "-p",
-            "-C",
-            "-D",
-            "-R",
-            "-T",
-            "-U",
-            "-r",
-            "-t",
-            "--user",
-            "--group",
-            "--host",
-            "--prompt",
-            "--chdir",
-            "--chroot",
-            "--role",
-            "--type",
-            "--close-from",
-            "--other-user",
-            "--command-timeout",
-        ],
-        "exec" => &["-a"],
-        "nice" => &["-n", "--adjustment"],
-        "ionice" => &[
-            "-c",
-            "-n",
-            "-p",
-            "-P",
-            "-u",
-            "--class",
-            "--classdata",
-            "--pid",
-        ],
-        "timeout" => &["-k", "-s", "--kill-after", "--signal"],
-        "stdbuf" => &["-i", "-o", "-e", "--input", "--output", "--error"],
-        "xargs" => &[
-            "-I",
-            "-n",
-            "-P",
-            "-d",
-            "-E",
-            "-L",
-            "-s",
-            "-a",
-            "-J",
-            "-R",
-            "-S",
-            "--max-args",
-            "--max-procs",
-            "--delimiter",
-            "--eof",
-            "--max-lines",
-            "--max-chars",
-            "--arg-file",
-        ],
-        _ => &[],
-    };
-    valued.contains(&option)
-}
-
-/// The letters of a wrapper's options that take no value.
-fn flag_letters(wrapper: &str) -> &'static str {
-    match wrapper {
-        "env" => "i0v",
-        "sudo" | "doas" => "EHnSiskKbAPelv",
-        "xargs" => "0rtpxo",
-        "timeout" | "time" => "pv",
-        "command" => "pvV",
-        "exec" => "cl",
-        _ => "",
-    }
-}
-
-/// An option of a wrapper that is known to stand alone: it carries its value (`--user=x`,
-/// `-n1`, `-I{}`), or is one of the wrapper's switches (`-E`, `-0r`, `--null`).
-fn stands_alone(wrapper: &str, option: &str) -> bool {
-    const LONG: [&str; 14] = [
-        "--",
-        "--ignore-environment",
-        "--null",
-        "--debug",
-        "--preserve-env",
-        "--login",
-        "--shell",
-        "--non-interactive",
-        "--stdin",
-        "--set-home",
-        "--no-run-if-empty",
-        "--verbose",
-        "--foreground",
-        "--preserve-status",
-    ];
-    let Some(letters) = option
-        .strip_prefix('-')
-        .filter(|rest| !rest.starts_with('-'))
-    else {
-        return option.contains('=') || LONG.contains(&option);
-    };
-    let flags = flag_letters(wrapper);
-    letters.is_empty()
-        || letters.chars().all(|c| flags.contains(c))
-        // A number is `nice`'s own (`-10`); a valued letter with more after it carries its value.
-        || letters.chars().all(|c| c.is_ascii_digit())
-        || (letters.len() > 1 && option.is_char_boundary(2) && takes_value(wrapper, &option[..2]))
-}
-
-/// Where a command's program stands: past the variables set for it, the words a compound
-/// command puts first, and the programs that run another with their own options and those
-/// options' values. `sure` is false when one of those options is not known, so the word taken
-/// for the program may be that option's value.
-fn program_at(words: &[Word]) -> (usize, bool) {
-    const BEFORE: [&str; 9] = [
-        "then", "do", "else", "elif", "if", "while", "until", "!", "{",
-    ];
-    let mut at = 0;
-    let mut sure = true;
-    let mut wrapper = String::new();
-    while let Some(word) = words.get(at) {
-        let text = word.text.as_str();
-        let lower = program(text).to_ascii_lowercase();
-        if text.starts_with('-') {
-            if takes_value(&wrapper, text) {
-                at += 1;
-            } else {
-                sure &= stands_alone(&wrapper, text);
-            }
-        } else if WRAPPERS.contains(&lower.as_str()) {
-            wrapper = lower;
-        } else if BEFORE.contains(&text) {
-            wrapper.clear();
-        } else if !(assignment(text).is_some()
-            // A number or a time, as `timeout 30s` takes.
-            || (!wrapper.is_empty()
-                && text.starts_with(|c: char| c.is_ascii_digit())
-                && text
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || matches!(c, '.' | 's' | 'm' | 'h'))))
-        {
-            break;
-        }
-        at += 1;
-    }
-    (at.min(words.len()), sure)
-}
-
-fn judge(words: &[Word], input: &[String], asks: &mut Asks) {
-    let (at, sure) = program_at(words);
+/// `at`: where the command's program stands, past the variables set for it and the programs
+/// that run another with their options (autopilot_limit_words/wrappers.rs); `sure`: every word
+/// before it was understood. Where it was not, no program is trusted to be one of the quiet
+/// ones: `env --strange git npm login` may run npm.
+fn judge(words: &[Word], input: &[String], at: usize, sure: bool, asks: &mut Asks) {
     // The plain words of the command in a row, an empty one where a path, an address or free
     // text stands between them: a phrase may run over several words (`mycli sign in`).
     let mut row: Vec<String> = Vec::new();
@@ -295,14 +142,21 @@ fn judge(words: &[Word], input: &[String], asks: &mut Asks) {
                     .iter()
                     .position(|word| matches!(word.text.as_str(), ";" | "+") || runs(word))
                     .unwrap_or(run.len());
-                judge(&run[..end], &[], asks);
+                let run = &run[..end];
+                let head = head(run);
+                judge(run, &[], head.at, head.sure, asks);
             }
         }
         // An awk program can run a command (`system("…")`, `print | "…"`): its text is judged.
         if matches!(name, "awk" | "gawk" | "mawk" | "nawk") {
-            for word in after {
-                if word.text.contains("system") || word.text.contains('|') {
+            let runs = |word: &&Word| word.text.contains("system") || word.text.contains('|');
+            if after.iter().any(|word| runs(&word)) {
+                for word in after {
                     written(&word.text, asks);
+                }
+                // What it reads may be what it runs (`echo 'npm login' | awk '{ system($0) }'`).
+                for text in input {
+                    written(text, asks);
                 }
             }
         }
@@ -359,7 +213,7 @@ fn shaped(text: &str, script: bool, asks: &mut Asks, row: &mut Vec<String>) -> b
 fn is_address(text: &str) -> bool {
     let host = text.split('/').next().unwrap_or_default();
     // A host and its port (`localhost:3000/api`).
-    let port = host.split_once(':').is_some_and(|(name, port)| {
+    let port = host.rsplit_once(':').is_some_and(|(name, port)| {
         name.len() > 1 && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit())
     });
     text.contains("://")
