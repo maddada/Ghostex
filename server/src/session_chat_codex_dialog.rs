@@ -223,7 +223,7 @@ fn update_prompt_dialog(mut dialog: TerminalDialog) -> TerminalDialog {
     );
     dialog.title = format!("Update Codex to {latest}?");
     dialog.body = format!(
-        "This session runs Codex {current}. Update now has Ghostex update the copy of Codex this session runs to {latest}, with the tool that installed it, then restart Codex here on the same conversation."
+        "This chat runs Codex {current}. Update now has Ghostex update the copy of Codex this chat runs to {latest}, with the tool that installed it, then restart Codex here on the same conversation."
     );
     dialog.footer = "Choose an option to continue.".to_string();
     dialog.actions.clear();
