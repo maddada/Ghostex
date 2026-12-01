@@ -1148,7 +1148,6 @@ pub(crate) fn insert_coordinator_nesting(
                 "count": badge.count,
                 "tone": match badge.tone {
                     ghostex_gx_core::CoordinatorBadgeTone::Approval => "approval",
-                    ghostex_gx_core::CoordinatorBadgeTone::Waiting => "waiting",
                     ghostex_gx_core::CoordinatorBadgeTone::Working => "working",
                     ghostex_gx_core::CoordinatorBadgeTone::Idle => "idle",
                 },

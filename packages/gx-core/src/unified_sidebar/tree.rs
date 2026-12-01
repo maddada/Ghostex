@@ -64,8 +64,7 @@ pub struct UnifiedCrew {
     /// Its "N older threads" (or "Hide older threads") row is drawn after its threads: it is open
     /// on its own fold, not only on the way to a match, and has older threads.
     pub older_row: bool,
-    /// The crew count: approvals, else threads waiting on you, else working ones, else every
-    /// listed thread, grey.
+    /// The crew count: approvals, else working ones, else every listed thread, grey.
     pub badge: CoordinatorBadge,
     /// Its direct threads by state, with approvals at any depth (what `badge` is made from).
     pub threads: ThreadTally,
@@ -373,10 +372,8 @@ fn lay_out(
         }
         let session = &child.session.row;
         tally.total = tally.total.saturating_add(1);
-        match session.thread_state.as_deref() {
-            Some("waiting") => bump(&mut tally.waiting),
-            Some("working") => bump(&mut tally.working),
-            _ => {}
+        if session.thread_state.as_deref() == Some("working") {
+            bump(&mut tally.working);
         }
         let listed_child = child.shown;
         child.shown = if narrowed || forced {
