@@ -72,7 +72,10 @@ impl HoverButton {
     }
 }
 
-/// `DEFAULT_SESSION_CARD_HOVER_BUTTONS`: all hover actions off by default.
+/// `DEFAULT_SESSION_CARD_HOVER_BUTTONS`: only Close is shown on hover by default.
+///
+/// CDXC:Sidebar 2026-12-02 DECISION:
+/// User (Q5633, note "Project"): "I want just to show x button to close by default when hovering over the thread in the sidebar" (Project sidebar only; Unified keeps its own default and saved settings stay untouched). Keep in step with `DEFAULT_SESSION_CARD_HOVER_BUTTONS` in the settings catalog.
 fn defaults() -> Vec<HoverButton> {
     [
         (Some(HoverAction::Rename), false),
@@ -84,7 +87,7 @@ fn defaults() -> Vec<HoverButton> {
         (Some(HoverAction::Park), false),
         (Some(HoverAction::Sleep), false),
         (None, false),
-        (Some(HoverAction::Close), false),
+        (Some(HoverAction::Close), true),
     ]
     .into_iter()
     .map(|(action, enabled)| HoverButton { action, enabled })

@@ -1530,9 +1530,8 @@ where they are while you open, change and close views.
   until the chevron is clicked, which reveals them on every card in that
   project until the chevron (now pointing right) is clicked again. Each
   project remembers its choice across restarts. Turning the chevron off shows
-  every enabled button at once. By default the strip is Tag, Park, Sleep,
-  chevron, Close, so a hovered card shows a chevron and Close until you open
-  it. Hover an icon on a card to see its name; buttons flip
+  every enabled button at once. By default only Close is shown on hover.
+  Hover an icon on a card to see its name; buttons flip
   to the reverse action on an active row (Unpin, Wake, Unsnooze, Unpark,
   Cancel Close After Done). The enabled buttons also stay in the
   session's right-click menu (Note and its hover button show only while
