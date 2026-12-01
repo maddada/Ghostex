@@ -3179,6 +3179,32 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             coordinators::COORDINATOR_THREAD_NOTE_MAX_CHARS
         )));
     }
+    // A thread a coordinator on another computer started sends its note there; a connected
+    // computer's note is taken only for such a thread of a coordinator here (GitHub #965,
+    // coordinator_remote_note.rs).
+    let peer_server = match caller {
+        crate::security::Principal::Peer { server_id, .. } => Some(server_id.clone()),
+        _ => None,
+    };
+    if peer_server.is_none() {
+        if let Some(outcome) = super::coordinator_remote_note::forward_to_remote_coordinator(
+            state,
+            &project_id,
+            &session_id,
+            &note,
+        )
+        .await
+        {
+            return match outcome {
+                Ok(result) => routed_json(
+                    Some(endpoint_path.clone()),
+                    StatusCode::OK,
+                    rpc_success(request_id.clone(), result),
+                ),
+                Err(error) => fail(error),
+            };
+        }
+    }
 
     let db_state = state.clone();
     let db_project = project_id.clone();
@@ -3190,6 +3216,15 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             message: format!("SQLite gxserver state error: {error}"),
         })?;
         let repository = DomainRepository::new(&db, db_state.metadata.server_id.as_str());
+        if let Some(server_id) = &peer_server {
+            return super::coordinator_remote_note::prepare_peer_note(
+                &db,
+                &repository,
+                server_id,
+                &db_project,
+                &db_session,
+            );
+        }
         let thread =
             coordinators::read_thread(&db, &db_project, &db_session)?.ok_or_else(|| {
                 DomainStateError::not_found(

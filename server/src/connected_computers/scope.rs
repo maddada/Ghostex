@@ -70,6 +70,16 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // coordinator's own threads (thread_scope.rs); the other link verbs stay off.
     "/api/addSessionLink",
     "/api/removeSessionLink",
+    // CDXC:Coordinators 2026-12-01 FIX: GitHub #965, a coordinator's threads on another computer.
+    // `ghostex coordinator rename <thread there>`: the relay passes it on only from the thread's
+    // own coordinator (thread_scope.rs), and the receiving gxserver renames only a session that a
+    // coordinator on the calling computer started there, named by the session's own
+    // `remoteCoordinatorThreadOf` (coordinators/rename.rs `peer_may_rename`), never by itself.
+    "/api/renameCoordinatorThread",
+    // `ghostex coordinator note` from a thread there, sent by that computer's gxserver for the
+    // thread itself (server/coordinator_remote_note.rs) and taken here only for a thread a
+    // coordinator here started on that very computer. Never relayed (relay.rs `relay_forwards`).
+    "/api/sendCoordinatorThreadNote",
     // `ghostex chief send --computer <name>` reads that computer's Chief here (`status`); the
     // handler refuses a peer anything but `status` and `guide` (chief/endpoint.rs).
     "/api/chief",

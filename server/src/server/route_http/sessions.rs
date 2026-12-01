@@ -861,9 +861,12 @@ pub(super) async fn route_sessions_http(
         | "/api/checkAgentSessionWrite" => {
             let path = endpoint.path.clone();
             // Which computer a check came from, said by gxserver, never by the caller: a thread on
-            // another computer is found by it (coordinators/thread_messages.rs, GitHub #554).
+            // another computer is found by it (coordinators/thread_messages.rs, GitHub #554), and a
+            // rename from another computer is judged by it (coordinators/rename.rs, GitHub #965).
             let mut body_json = body_json;
-            if path == "/api/checkAgentSessionWrite" {
+            if path == "/api/checkAgentSessionWrite"
+                || path == crate::coordinators::RENAME_THREAD_ENDPOINT
+            {
                 if let Some(params) = body_json.get_mut("params").and_then(Value::as_object_mut) {
                     params.remove(crate::coordinators::SENDER_SERVER_ID_PARAM);
                     if let crate::security::Principal::Peer { server_id, .. } = &caller {
