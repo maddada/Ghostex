@@ -7,7 +7,7 @@ use super::args::Flags;
 use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 
 const HELP: &str =
-    "Usage: ghostex autopilot [status|on|off|log|project|session|read-only-plan|flagged-removals|limit-resets|checkup] [--json]
+    "Usage: ghostex autopilot [status|on|off|log|project|session|read-only-plan|flagged-removals|gh-commands|limit-resets|checkup] [--json]
 
 Autopilot keeps sessions going while you are away: it carries on a session that stopped while its
 background job finished or mid-task, interrupts and carries on one stuck on a hung command, reloads
@@ -31,6 +31,17 @@ terminal ended. Every decision is logged. Settings > Autopilot has every choice.
                                            you (the default), or approve one only after the
                                            supervisor checks it (it may decline it and tell
                                            the agent to do it another way)
+  ghostex autopilot gh-commands allow-all|supervisor|hold-risky
+                                           GitHub (gh) commands that change something, on
+                                           All but limits: approve them (the default); have
+                                           the supervisor check each one first; or hold the
+                                           ones that are hard to undo or touch access
+                                           (deleting, a repository's settings, secrets,
+                                           variables, keys, signing out). Only you make it
+                                           let more through: an agent's call is refused.
+                                           Merging, creating pull requests and comments,
+                                           releases and running workflows have their own
+                                           hard limits
   ghostex autopilot limit-resets on|off    Use a Claude limit reset when a session Autopilot
                                            covers waits on its account's limit and no other
                                            account has room (off by default). Only you can
@@ -49,8 +60,9 @@ terminal ended. Every decision is logged. Settings > Autopilot has every choice.
                                            its open questions (one --answer per question, in
                                            order), tell it how to carry on, reload it on its own
                                            conversation, or leave it for you. --approve and
-                                           --decline answer a removal Claude flagged as
-                                           dangerous that Autopilot handed the supervisor;
+                                           --decline answer a card Autopilot handed the
+                                           supervisor to check (a removal Claude flagged as
+                                           dangerous, a GitHub command);
                                            --check names that card, with the id its wake
                                            file gives";
 
@@ -136,6 +148,8 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
             | (Some("limit-resets"), Some("on"))
             | (Some("read-only-plan"), Some("on"))
             | (Some("flagged-removals"), Some("supervisor"))
+            // (Each may let more through than the choice before it.)
+            | (Some("gh-commands"), Some("allow-all" | "supervisor" | "hold-risky"))
     ) || (word(0) == Some("project") && word(2) == Some("on"))
         || (word(0) == Some("session") && word(3) == Some("on"));
     let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
@@ -162,6 +176,20 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
                 Some("leave") => "leaveForMe",
                 Some("supervisor") => "askSupervisor",
                 _ => return Err(CliError::Other("Say leave or supervisor.".to_string())),
+            } },
+            "limit": 5,
+        }))?,
+        Some("gh-commands") => call(json!({
+            "op": "set",
+            "patch": { "ghCommands": match words.get(1).map(|word| word.as_str()) {
+                Some("allow-all") => "allowAll",
+                Some("supervisor") => "checkSupervisor",
+                Some("hold-risky") => "holdRisky",
+                _ => {
+                    return Err(CliError::Other(
+                        "Say allow-all, supervisor or hold-risky.".to_string(),
+                    ))
+                }
             } },
             "limit": 5,
         }))?,
@@ -241,6 +269,15 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
             Some("askSupervisor") => println!("Removals Claude flags as dangerous: approved only after the supervisor checks them."),
             Some(_) => println!("Removals Claude flags as dangerous: left for you."),
             None => {}
+        }
+        match config["ghCommands"].as_str() {
+            Some("checkSupervisor") => {
+                println!("GitHub commands: approved only after the supervisor checks them.")
+            }
+            Some("holdRisky") => println!(
+                "GitHub commands: the ones that are hard to undo or touch access are held."
+            ),
+            _ => {}
         }
         if config["useLimitResets"].as_bool() == Some(true) {
             println!("A Claude account at its limit uses one of its limit resets.");

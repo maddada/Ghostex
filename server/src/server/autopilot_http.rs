@@ -6,12 +6,14 @@
 //! - `op: "set"`: `patch` holds the choices to change (`enabled`, `scope`, `tier`, `limits`,
 //!   `answerQuestions`, `answerAfterMinutes`, `answerApprovals`, `readOnlyLeavePlan`,
 //!   `flaggedRemovals` (`leaveForMe` or `askSupervisor`; the old `leaveFlaggedRemovals: true |
-//!   false` still sets it), `useLimitResets`, `supervisor`, `supervisorPick`,
+//!   false` still sets it), `ghCommands` (`allowAll`, `checkSupervisor` or `holdRisky`),
+//!   `useLimitResets`, `supervisor`, `supervisorPick`,
 //!   `supervisorFallbacks`, `sweepSeconds`, `checkupMinutes`). `supervisorPick` is `{agent, model, effort}` (effort empty for a model
 //!   with none); `supervisor` is the old `opusMedium` / `solHigh` (`custom` for any other pick).
 //!   Only the user's own computer or phone may turn `useLimitResets` on, change
 //!   `supervisorPick` / `supervisorFallbacks`, turn Autopilot on (`enabled`), widen its `scope`,
-//!   or let it do more (a `limits` switch on, a wider `tier`, `answerApprovals`,
+//!   or let it do more (a `limits` switch on, a `ghCommands` choice that holds less, a wider
+//!   `tier`, `answerApprovals`,
 //!   `answerQuestions` or `readOnlyLeavePlan` on, a shorter `answerAfterMinutes`,
 //!   `checkupMinutes` on from off); an agent's call is refused.
 //! - `op: "supervisorMenu"` / `op: "supervisorPick"`: the Supervisor model and When it's at its
@@ -226,6 +228,8 @@ fn lets_autopilot_do_more(
     });
     if allows_a_limit {
         Some("Let Autopilot cross a hard limit")
+    } else if after.gh_commands.lets_more_than(before.gh_commands) {
+        Some("Let Autopilot run more GitHub commands")
     } else if level(after.tier) > level(before.tier) {
         Some("Raise the level of what Autopilot approves")
     } else if after.answer_approvals && !before.answer_approvals {
@@ -396,6 +400,12 @@ fn autopilot_widening(before: &AutopilotConfig, after: &AutopilotConfig) -> Opti
     }
     if after.read_only_leave_plan && !before.read_only_leave_plan {
         changes.push("Autopilot may take read-only threads out of plan mode".to_string());
+    }
+    if after.gh_commands.lets_more_than(before.gh_commands) {
+        changes.push(format!(
+            "Autopilot's GitHub commands choice set to {:?}",
+            after.gh_commands
+        ));
     }
     if after.flagged_removals() == autopilot::FlaggedRemovals::AskSupervisor
         && before.flagged_removals() != autopilot::FlaggedRemovals::AskSupervisor
@@ -663,7 +673,7 @@ async fn decide(
         format!("Left it for you: {note}")
     } else {
         return Err(DomainStateError::bad_request(
-            "Give --answer (once per question), --message, --reload, --leave, or for a flagged removal --approve or --decline.",
+            "Give --answer (once per question), --message, --reload, --leave, or for a card handed to you to check --approve or --decline.",
         ));
     };
     autopilot::append_log(
@@ -717,7 +727,7 @@ async fn decide_flagged(
     if !from_supervisor && !is_user(caller, crate::audit::token_file_names_session()) {
         return Err(DomainStateError {
             code: "forbidden",
-            message: "Only Autopilot's supervisor answers a removal Claude flagged as dangerous. Leave the card for the user.".to_string(),
+            message: "Only Autopilot's supervisor answers a card Autopilot handed it to check (a removal Claude flagged as dangerous, a GitHub command). Leave the card for the user.".to_string(),
         });
     }
     let Some(check_id) = check_id else {
@@ -727,7 +737,7 @@ async fn decide_flagged(
     };
     let now = chrono::Utc::now().timestamp_millis();
     let check = super::autopilot_judge::peek_flagged_check(key, now).ok_or_else(|| {
-        refused("No flagged removal waits for the supervisor in that session (it was answered, or its time ran out and it waits for the user).")
+        refused("No card waits for the supervisor's check in that session (it was answered, or its time ran out and it waits for the user).")
     })?;
     if check.tool_use_id != check_id {
         return Err(refused(
@@ -767,7 +777,10 @@ async fn decide_flagged(
         super::autopilot_runtime::answer(state, key, &check.approve)
             .await
             .map_err(failed)?;
-        format!("The supervisor checked the removal Claude flagged as dangerous and approved it: {command}")
+        format!(
+            "The supervisor checked {} and approved it: {command}",
+            check.kind.card()
+        )
     } else {
         let note = decline.unwrap_or_default();
         let mut params = check.approve.clone();
@@ -776,7 +789,13 @@ async fn decide_flagged(
             .await
             .map_err(failed)?;
         let said = note.trim().trim_end_matches('.');
-        let message = FLAGGED_DECLINE_MESSAGE.replace(
+        let message = match check.kind {
+            super::autopilot_judge::CheckKind::Removal => FLAGGED_DECLINE_MESSAGE,
+            super::autopilot_judge::CheckKind::Github => {
+                super::autopilot_github_check::DECLINE_MESSAGE
+            }
+        }
+        .replace(
             "{note} ",
             &if said.is_empty() {
                 String::new()
@@ -787,7 +806,10 @@ async fn decide_flagged(
         super::autopilot_runtime::send_after_prompt_closes(state, key, &message)
             .await
             .map_err(failed)?;
-        format!("The supervisor declined the removal Claude flagged as dangerous ({command}) and told the agent to do it another way: \"{said}\"")
+        format!(
+            "The supervisor declined {} ({command}) and told the agent to do it another way: \"{said}\"",
+            check.kind.card()
+        )
     };
     autopilot::append_log(
         &state.paths,
@@ -797,9 +819,9 @@ async fn decide_flagged(
             session_id: key.1.clone(),
             title,
             project,
-            saw: format!("Claude's safety check called this removal dangerous: {command}"),
+            saw: format!("{}: {command}", check.kind.saw()),
             did: did.clone(),
-            rule: "flagged-removal".to_string(),
+            rule: check.kind.rule().to_string(),
             outcome: autopilot::Outcome::Done,
         },
     );

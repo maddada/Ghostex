@@ -59,10 +59,56 @@ pub(super) struct JudgmentItem {
 /// How long the supervisor has to check a flagged removal before its card is left for the user.
 const FLAGGED_CHECK_MS: i64 = 10 * 60_000;
 
-/// A removal Claude flagged as dangerous, waiting on the supervisor's check: the card it belongs
-/// to and the answer that approves it, so the supervisor's `--approve` can only approve this card.
+/// Which kind of card waits on the supervisor's check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CheckKind {
+    /// A removal Claude's safety check flagged as dangerous (`flagged_removals`).
+    Removal,
+    /// A GitHub command, under the user's "Check them with the supervisor" choice
+    /// (`gh_commands`; autopilot_github_check.rs).
+    Github,
+}
+
+impl CheckKind {
+    /// Why the card goes to the supervisor, in the wake file: also what names its wake item.
+    pub(super) fn why(self) -> &'static str {
+        match self {
+            Self::Removal => super::autopilot_answers::FLAGGED_WHY,
+            Self::Github => super::autopilot_github_check::WHY,
+        }
+    }
+
+    /// The log's rule for it.
+    pub(super) fn rule(self) -> &'static str {
+        match self {
+            Self::Removal => "flagged-removal",
+            Self::Github => "github-command",
+        }
+    }
+
+    /// The card in the log's words, after "the supervisor checked" or "declined".
+    pub(super) fn card(self) -> &'static str {
+        match self {
+            Self::Removal => "the removal Claude flagged as dangerous",
+            Self::Github => "the GitHub command",
+        }
+    }
+
+    /// What Autopilot saw, before the command.
+    pub(super) fn saw(self) -> &'static str {
+        match self {
+            Self::Removal => "Claude's safety check called this removal dangerous",
+            Self::Github => "It is a GitHub command, which the supervisor checks first",
+        }
+    }
+}
+
+/// A card waiting on the supervisor's check (a removal Claude flagged as dangerous, or a GitHub
+/// command): the card it belongs to and the answer that approves it, so the supervisor's
+/// `--approve` can only approve this card.
 #[derive(Clone, Debug)]
 pub(super) struct FlaggedCheck {
+    pub kind: CheckKind,
     pub tool_use_id: String,
     /// The whole command, as the card carries it.
     pub command: String,
@@ -151,10 +197,10 @@ pub(super) fn take_flagged_check(key: &SessionKey, tool_use_id: &str) -> Option<
         return None;
     }
     let check = judge.checks.remove(key)?;
-    let flagged = super::autopilot_answers::FLAGGED_WHY;
+    let why = check.kind.why();
     judge
         .queue
-        .retain(|item| !(item.key == *key && item.why == flagged));
+        .retain(|item| !(item.key == *key && item.why == why));
     Some(check)
 }
 
@@ -220,13 +266,19 @@ pub(super) fn flagged_card_now(
         } => {
             tool_use_id.as_deref() == Some(check.tool_use_id.as_str())
                 && summary.as_deref().unwrap_or_default() == check.command
-                && crate::acp::is_claude_flagged_removal(reason.as_deref())
+                && (check.kind == CheckKind::Github
+                    || crate::acp::is_claude_flagged_removal(reason.as_deref()))
                 && !summary_omitted_chars.is_some_and(|count| count > 0)
         }
         _ => false,
     });
     let covered = config.enabled
-        && config.flagged_removals() == autopilot::FlaggedRemovals::AskSupervisor
+        && match check.kind {
+            CheckKind::Removal => {
+                config.flagged_removals() == autopilot::FlaggedRemovals::AskSupervisor
+            }
+            CheckKind::Github => config.gh_commands == autopilot::GhCommands::CheckSupervisor,
+        }
         && config.covers(
             &key.0,
             project
@@ -305,10 +357,9 @@ fn expire_flagged_checks(state: &AppState, config: &AutopilotConfig, now: i64) {
             continue;
         };
         if let Ok(mut judge) = judge().lock() {
-            judge.handed.remove(&(
-                key.clone(),
-                super::autopilot_answers::FLAGGED_WHY.to_string(),
-            ));
+            judge
+                .handed
+                .remove(&(key.clone(), taken.kind.why().to_string()));
         }
         let Some(why) = why else {
             continue;
@@ -322,11 +373,12 @@ fn expire_flagged_checks(state: &AppState, config: &AutopilotConfig, now: i64) {
                 title: title.unwrap_or_default(),
                 project: project.unwrap_or_default(),
                 saw: format!(
-                    "Claude's safety check called this removal dangerous, and the supervisor was asked to check it: {}",
+                    "{}, and the supervisor was asked to check it: {}",
+                    taken.kind.saw(),
                     taken.command.chars().take(160).collect::<String>()
                 ),
                 did: format!("Left it for you: {why}, so nothing approved it."),
-                rule: "flagged-removal".to_string(),
+                rule: taken.kind.rule().to_string(),
                 outcome: autopilot::Outcome::Parked,
             },
         );
@@ -335,7 +387,7 @@ fn expire_flagged_checks(state: &AppState, config: &AutopilotConfig, now: i64) {
 
 /// `text` in a code block whose fence is longer than any run of backticks inside it, so the text
 /// can't close it.
-fn fenced(text: &str) -> String {
+pub(super) fn fenced(text: &str) -> String {
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     format!("{fence}\n{text}\n{fence}")
@@ -1045,6 +1097,11 @@ fn wake_body(config: &AutopilotConfig, items: &[JudgmentItem], n: u64) -> String
             !limits.write_outside_project,
             "change a file outside the project",
         ),
+        // The user's "GitHub commands" choice (server/src/autopilot/config.rs `GhCommands`).
+        (
+            config.gh_commands == autopilot::GhCommands::HoldRisky,
+            "run a GitHub (gh) command that deletes something, changes a repository's settings, secrets, variables or keys, or signs out",
+        ),
         // No switch allows this one (autopilot_write_reach.rs).
         (
             true,
@@ -1068,6 +1125,12 @@ fn wake_body(config: &AutopilotConfig, items: &[JudgmentItem], n: u64) -> String
         .any(|item| item.why == super::autopilot_answers::FLAGGED_WHY)
     {
         body.push_str("\nFlagged removals: Claude's own safety check called these commands dangerous removals. Autopilot approves one only if you run its `--approve` line; its `--decline \"<what to do instead>\"` line declines it and tells the agent to do it another way. Copy the line given under that card: its `--check` id names the card, and an answer for any other card is refused. Approve only a removal that is clearly part of the task and inside the project; when in doubt, decline. Answer within 10 minutes, or the card is left for the user.\n");
+    }
+    if items
+        .iter()
+        .any(|item| item.why == super::autopilot_github_check::WHY)
+    {
+        body.push_str(super::autopilot_github_check::WAKE_NOTE);
     }
     if items.iter().any(|item| item.why.starts_with("Check-up:")) {
         body.push_str("\nCheck-up: these sessions look like they need a nudge that Autopilot's rules didn't give. For each, decide whether to tell it how to carry on (`--message`), reload it (`--reload`), or leave it for the user (`--leave`).\n");
