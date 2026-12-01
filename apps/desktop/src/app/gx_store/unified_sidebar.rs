@@ -728,8 +728,9 @@ impl UnifiedSidebarHost {
         let drafts = view.drafts.iter().filter_map(card).collect();
         let (pinned, status_groups, ungrouped) = if by_tags {
             let entries = unified_tag_entries(store, &list_inputs.settings);
-            let by = group_unified_by_tags(&view.active, &entries, &view.options.repos, order);
             let nested = list_inputs.settings.unified_group_by_project;
+            let by =
+                group_unified_by_tags(&view.active, &entries, &view.options.repos, order, nested);
             let status_groups = by
                 .groups
                 .into_iter()

@@ -199,8 +199,8 @@ pub fn unified_tag_entries(
         .collect()
 }
 
-/// One group and its cards: the saved project order first, then A to Z, and within a project the
-/// order the list already has (when each came back to the user).
+/// One group and its cards, in the list's Session order; with project headings, clustered by
+/// project first (the saved project order, then A to Z) and in Session order within a project.
 #[derive(Clone, Debug)]
 pub struct UnifiedTagGroup<'a> {
     pub head: UnifiedGroupHead,
@@ -216,29 +216,36 @@ pub struct UnifiedByTags<'a> {
     pub fallback: Vec<&'a UnifiedRow>,
 }
 
-/// Puts `active` (the list's ordinary cards, already in came-back order) in the groups of
-/// `entries`: the first entry that applies to a card's tree takes the whole tree.
+/// Puts `active` (the list's ordinary cards, already in Session order) in the groups of
+/// `entries`: the first entry that applies to a card's tree takes the whole tree. `by_project`
+/// (Group by Project on, so each group draws project headings) clusters each group's cards by
+/// project; without it they keep the Session order.
+///
+/// CDXC:Sidebar 2026-12-01 WHY: with Group by Project off a status group draws no project headings, so clustering its cards by project only scrambled the Session order the user chose (Recent activity, Alphabetical or Created) for no visible reason (review of #760, point 6).
 pub fn group_unified_by_tags<'a>(
     active: &'a [UnifiedRow],
     entries: &[UnifiedTagEntry],
     repos: &[UnifiedFilterOption],
     order: &[String],
+    by_project: bool,
 ) -> UnifiedByTags<'a> {
-    // Each project's place comes from a map built once, not from a search of the order in every
-    // comparison; a key listed twice keeps its first place, as the search found it.
-    let ranked = ordered_repo_keys(repos, order);
-    let mut places: HashMap<&str, usize> = HashMap::with_capacity(ranked.len());
-    for (place, key) in ranked.iter().enumerate() {
-        places.entry(*key).or_insert(place);
-    }
-    let rank = |row: &UnifiedRow| {
-        places
-            .get(row.repo.key.as_str())
-            .copied()
-            .unwrap_or(ranked.len())
-    };
     let mut cards: Vec<&UnifiedRow> = active.iter().collect();
-    cards.sort_by_key(|row| rank(row));
+    if by_project {
+        // Each project's place comes from a map built once, not from a search of the order in
+        // every comparison; a key listed twice keeps its first place, as the search found it.
+        let ranked = ordered_repo_keys(repos, order);
+        let mut places: HashMap<&str, usize> = HashMap::with_capacity(ranked.len());
+        for (place, key) in ranked.iter().enumerate() {
+            places.entry(*key).or_insert(place);
+        }
+        // Stable, so each project's cards keep the Session order.
+        cards.sort_by_key(|row| {
+            places
+                .get(row.repo.key.as_str())
+                .copied()
+                .unwrap_or(ranked.len())
+        });
+    }
     let mut buckets: Vec<Vec<&UnifiedRow>> = vec![Vec::new(); entries.len()];
     let mut fallback = Vec::new();
     for card in cards {

@@ -933,8 +933,9 @@ device, or to Working when the session still has background work running; a
 session goes back to Working whenever its agent starts again. Drafts and Pinned stay above the groups and Snoozed and Parked below
 them, also with Group by Project on; there is no Moving section while grouping
 is on, and the Moving section setting keeps its value for when you turn grouping
-off. With Group by Project on, each group lists its sessions under their
-projects' headings; a hovered heading has the same chat-bubble split button as
+off. Inside a group, sessions follow your Session order. With Group by Project
+on, each group lists its sessions under their projects' headings, in your
+project order; a hovered heading has the same chat-bubble split button as
 a project header for a new chat there and its chevron for the project's chat
 menu (on the phone, a "+" for a new session there, as on its project headers).
 The headings don't fold or drag, so arrange projects with grouping off. Move a status entry or a tag
