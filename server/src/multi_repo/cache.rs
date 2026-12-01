@@ -78,14 +78,13 @@ pub fn refresh(paths: &[String]) -> Vec<String> {
     let mut changed = Vec::new();
     for path in paths {
         let before = cached_repo_set(path);
-        let had = is_cached(path);
         let after = super::discover::discover(Path::new(&key(path))).map(Arc::new);
         let publishes = |set: &Option<Arc<RepoSet>>| {
             set.as_ref()
                 .filter(|set| set.is_multi())
                 .map(|set| set.repos.clone())
         };
-        if had && publishes(&before) != publishes(&after) {
+        if publishes(&before) != publishes(&after) {
             changed.push(path.clone());
         }
         store(path, after);
