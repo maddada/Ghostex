@@ -8,7 +8,7 @@ use gpui::{IntoElement, ParentElement as _, Render, Styled as _, Window, div, px
 use gpui_component::ElementExt as _;
 
 use super::jobs_popover_view::{
-    self as view, JOBS_POPOVER_WIDTH, JobsAction, JobsHandler, JobsModel,
+    self as view, JOBS_POPOVER_WIDTH, JobRow, JobsAction, JobsHandler, JobsModel,
 };
 use crate::app::helpers::*;
 use crate::*;
@@ -23,17 +23,32 @@ pub(crate) fn jobs_popover_height(jobs: usize) -> f32 {
 
 pub(crate) struct JobsPopoverPanel {
     main_app: gpui::WeakEntity<GhostexGpuiApp>,
+    /// The app's jobs as last handed over (`GhostexGpuiApp::background_jobs_changed`).
+    ///
+    /// CDXC:BackgroundJobs 2026-12-01 WHY:
+    /// Issue #972: clicking the header's "Clone failed" button crashed the app. gpui draws a new
+    /// window once inside `open_window`, and the popover is opened from the app's own click
+    /// handler, so reading the app from `render` hit it while it was still being updated. The
+    /// panel draws this copy instead and never reads the app while it renders.
+    rows: Vec<JobRow>,
     /// Held until its window has the popover's height, then shown (CDXC:AppModal 2026-11-13 in
     /// popup_frame.rs).
     hold: crate::app::window::popup_frame::PopupHoldState,
 }
 
 impl JobsPopoverPanel {
-    pub(crate) fn new(main_app: gpui::WeakEntity<GhostexGpuiApp>) -> Self {
+    pub(crate) fn new(main_app: gpui::WeakEntity<GhostexGpuiApp>, rows: Vec<JobRow>) -> Self {
         Self {
             main_app,
+            rows,
             hold: Default::default(),
         }
+    }
+
+    /// The jobs moved: draw these from the next frame on.
+    pub(crate) fn set_rows(&mut self, rows: Vec<JobRow>, cx: &mut gpui::Context<Self>) {
+        self.rows = rows;
+        cx.notify();
     }
 
     fn act(&mut self, action: JobsAction, cx: &mut gpui::Context<Self>) {
@@ -48,11 +63,7 @@ impl JobsPopoverPanel {
 
 impl Render for JobsPopoverPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let rows = self
-            .main_app
-            .upgrade()
-            .map(|app| app.read(cx).background_jobs.rows())
-            .unwrap_or_default();
+        let rows = self.rows.clone();
         let light = chrome_uses_light_appearance();
         let glass = window_glass_active();
         let model = JobsModel {
