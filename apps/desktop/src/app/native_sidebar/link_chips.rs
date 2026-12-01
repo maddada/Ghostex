@@ -310,12 +310,15 @@ impl GhostexGpuiApp {
             show_suggested_badge,
         );
         // CDXC:SessionLinks 2026-12-01 DECISION: User, pointing at "#975" on a coordinator row:
-        // "pls don't show the linked linear or github etc issue here for coordinators". A
-        // coordinator row draws no links badge (any tracker, "+N" too); its computer icon,
-        // workers count and status dot stay, hovering it still opens the links card, and its
-        // threads and ordinary sessions keep their badge.
+        // "pls don't show the linked linear or github etc issue here for coordinators", then
+        // Q5597 "hide-all": a coordinator row never shows its links in the sidebar. No badge
+        // (any tracker, "+N" too) and no links line under the title (Always, Selected session,
+        // Open work only, pinned links included); its computer icon, workers count and status
+        // dot stay, hovering it still opens the links card, and its threads and ordinary
+        // sessions keep their badge and line.
         if coordinator {
             row.badge = None;
+            row.line.clear();
         }
         row
     }
