@@ -151,6 +151,43 @@ pub fn is_supervisor_project(project: &Value) -> bool {
         .is_some_and(|(project_id, (supervisor_project, _))| project_id == supervisor_project)
 }
 
+/// [`is_supervisor_project`] resolved against `paths` (also handles isolated `--data-dir` servers
+/// and tests without reading the host's own state).
+pub fn is_supervisor_project_for_paths(paths: &GxserverPaths, project: &Value) -> bool {
+    if project
+        .get("autopilotSupervisorProject")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return true;
+    }
+    #[cfg(not(test))]
+    if paths.app_state_dir == own_paths().app_state_dir {
+        return is_supervisor_project(project);
+    }
+    let dir = super::notes_dir(paths);
+    let canonical = std::fs::canonicalize(&dir).ok();
+    if let Some(path) = project.get("path").and_then(Value::as_str) {
+        let key = folder_key(path);
+        if key == folder_key(&dir.to_string_lossy())
+            || canonical
+                .as_ref()
+                .is_some_and(|resolved| key == folder_key(&resolved.to_string_lossy()))
+        {
+            return true;
+        }
+    }
+    let record: Option<SupervisorRecord> =
+        std::fs::read_to_string(paths.app_state_dir.join(SUPERVISOR_FILE))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok());
+    project
+        .get("projectId")
+        .and_then(Value::as_str)
+        .zip(record)
+        .is_some_and(|(project_id, record)| project_id == record.project_id)
+}
+
 /// True for the supervisor's session: its title is Ghostex's, never the agent's own auto-title.
 ///
 /// CDXC:Autopilot 2026-11-18 WHY:

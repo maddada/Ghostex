@@ -14,6 +14,22 @@ use ghostex_gx_core::AttentionAlerts;
 use rusqlite::Connection;
 use serde_json::Value;
 
+/// The setting's key in the shared settings file (`Alert me for`).
+pub(crate) const ATTENTION_ALERTS_FOR_SETTING: &str = "attentionAlertsFor";
+
+/// This computer's `Alert me for` choice from its shared settings file (`all` by default).
+pub(crate) fn computer_attention_alerts_for(
+    paths: &crate::paths::GxserverPaths,
+) -> AttentionAlerts {
+    let settings = crate::shared_settings_file::read_shared_settings(paths);
+    AttentionAlerts::from_setting(
+        settings
+            .as_ref()
+            .and_then(|settings| settings.get(ATTENTION_ALERTS_FOR_SETTING))
+            .and_then(Value::as_str),
+    )
+}
+
 /// The session's role from the coordinator records (for a raw row, which has no presentation
 /// fields yet).
 pub(crate) fn recorded_alert_role(
@@ -58,6 +74,27 @@ pub(crate) fn attention_state_alerts(
     project_id: &str,
     session_id: &str,
 ) -> bool {
+    attention_state_alerts_for(
+        role,
+        attention,
+        awaiting_approval,
+        has_question,
+        project_id,
+        session_id,
+        AttentionAlerts::All,
+    )
+}
+
+/// Whether an attention with this `attention_state` alerts under `alerts_for`.
+pub(crate) fn attention_state_alerts_for(
+    role: AlertRole,
+    attention: &Value,
+    awaiting_approval: bool,
+    has_question: bool,
+    project_id: &str,
+    session_id: &str,
+    alerts_for: AttentionAlerts,
+) -> bool {
     let role = alert_role_for_rule(role);
     let trigger = attention_trigger(
         attention["kind"].as_str() == Some("finished"),
@@ -76,7 +113,7 @@ pub(crate) fn attention_state_alerts(
             autopilot_handles,
             healed: false,
         },
-        AttentionAlerts::All,
+        alerts_for,
     )
 }
 
