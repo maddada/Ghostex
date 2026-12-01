@@ -149,8 +149,8 @@ pub fn without_foreign_agent_blocks(body: &str) -> String {
 }
 
 /// The tags and links a chat or gxserver acts on inside a message, and where a zero-width space
-/// goes to break each (after the `<`, or between `](` and `boost:`).
-const CONTROL_MARKERS: [(&str, usize); 7] = [
+/// goes to break each (after the `<`, between `](` and `boost:`, or inside a pill's scheme).
+const CONTROL_MARKERS: [(&str, usize); 10] = [
     ("<ghostex-system>", 1),
     ("</ghostex-system>", 1),
     ("<held-note>", 1),
@@ -158,11 +158,16 @@ const CONTROL_MARKERS: [(&str, usize); 7] = [
     ("<ghostex-page-answers", 1),
     ("</ghostex-page-answers>", 1),
     ("](boost:", 2),
+    // The chat box's pills, which the send expands into the blocks they stand for.
+    ("ghostex-comment:", 8),
+    ("ghostex-terminal:", 8),
+    ("ghostex-quote:", 8),
 ];
 
 /*
 CDXC:Coordinators 2026-12-01 FIX:
 Security review of #996, finding 1: a thread's own words (its final message, a note, a question, its last row) went to its coordinator with only the sender-block openers broken, so a `<ghostex-system>` block in them read as Ghostex's own instructions (and hid from every chat view), a `<held-note>` as a held message, a `<ghostex-page-answers>` block marked a Live page or form answered, and a Boost link made Ghostex add the Boost's prompt as if the user had picked it. Every report and note body now goes through [`thread_words`], which breaks those too (any case), so only what gxserver adds itself acts. The send path also skips Boosts and page answers for any message that carries a sender block (session_chat_queue_runtime/send.rs `users_own_words`).
+CDXC:Coordinators 2026-12-01 FIX: second review of #996: the chat box's pills (review comment, terminal output, quote) carry their block encoded and the send expanded them for anyone, so their schemes are broken here too, and the send now expands pills, Boosts and page answers only for text one of the user's own callers sent (`users_own_words`). Agents' messages to other sessions go through this too (session_chat_send/sender_mark.rs `sign_agent_message`).
 */
 /// A thread's (or any agent's) words as they may go into a report or note: sender-block openers
 /// and every Ghostex control tag or Boost link broken by a zero-width space, so only what gxserver

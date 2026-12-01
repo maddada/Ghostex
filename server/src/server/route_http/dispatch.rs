@@ -840,7 +840,12 @@ fn peer_foreign_ref_keys(caller: &Principal, path: &str) -> &'static [&'static s
     match path {
         crate::coordinators::THREAD_NOTE_ENDPOINT => &["projectId"],
         crate::coordinators::RENAME_THREAD_ENDPOINT => &["coordinatorProjectId"],
-        "/api/checkAgentSessionWrite" => &["senderProjectId"],
+        "/api/checkAgentSessionWrite" | crate::session_chat_send::HELD_WITH_NEXT_ENDPOINT => {
+            &["senderProjectId"]
+        }
+        path if crate::session_chat_send::sender_mark::MESSAGE_ROUTES.contains(&path) => {
+            &["senderProjectId"]
+        }
         _ => &[],
     }
 }

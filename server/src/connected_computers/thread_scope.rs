@@ -95,9 +95,15 @@ pub(crate) fn create_marker_refusal(
     if !crate::coordinators::SESSION_CREATE_ENDPOINTS.contains(&endpoint) {
         return None;
     }
-    let named = serde_json::from_slice::<Value>(body)
-        .map(|body| crate::coordinators::named_remote_coordinators(&body))
-        .unwrap_or_default();
+    // Read as the other computer reads it (`read_json_body` trims it first), and a body that
+    // cannot be read here is not passed on at all.
+    let Some(body) = std::str::from_utf8(body)
+        .ok()
+        .and_then(|body| serde_json::from_str::<Value>(body.trim()).ok())
+    else {
+        return Some("That request could not be read, so it was not sent.");
+    };
+    let named = crate::coordinators::named_remote_coordinators(&body);
     let allowed = |reference: &String| match caller {
         Principal::Session {
             project_id,

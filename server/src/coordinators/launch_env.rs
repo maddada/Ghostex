@@ -107,11 +107,12 @@ Security review of #996, finding 4: a connected computer could create a session 
 /// Why a create from the connected computer `peer_server_id` may not name the coordinators it
 /// names, or `None`.
 pub fn peer_create_refusal(peer_server_id: &str, body: &serde_json::Value) -> Option<&'static str> {
-    named_remote_coordinators(body)
-        .iter()
-        .any(|reference| {
-            reference.split(':').next() != Some(peer_server_id) || !reference.contains(':')
-        })
+    let its_own = |reference: &String| {
+        let parts: Vec<&str> = reference.split(':').collect();
+        matches!(parts.as_slice(), [server, project, session]
+            if *server == peer_server_id && !project.is_empty() && !session.is_empty())
+    };
+    (!named_remote_coordinators(body).iter().all(its_own))
         .then_some("A connected computer can only start threads here for its own coordinators.")
 }
 

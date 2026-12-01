@@ -819,6 +819,18 @@ pub fn guard_create_session_params(
 ) -> Result<Map<String, Value>, DomainStateError> {
     let mut cleaned = params.clone();
     if !is_user_device {
+        // Which coordinator on another computer started a session is named only by that
+        // computer's own create (`start-thread --computer`, a connected computer, so a user
+        // device) or one of the user's own doors here; an agent's create never names one
+        // (security review of #996). Both places a create carries it: `createWorktreeSession`'s
+        // own param and the new session's `runtimeSettings`.
+        cleaned.remove(crate::coordinators::REMOTE_COORDINATOR_THREAD_OF_PARAM);
+        if let Some(runtime) = cleaned
+            .get_mut("runtimeSettings")
+            .and_then(Value::as_object_mut)
+        {
+            runtime.remove(crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY);
+        }
         if let Some(raw_level) = cleaned
             .get("runtimeSettings")
             .and_then(Value::as_object)

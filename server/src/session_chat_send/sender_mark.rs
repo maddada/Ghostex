@@ -259,7 +259,7 @@ pub(crate) fn sign_agent_message(
     if let Some((start, end, first)) =
         crate::coordinators::find_own_agent_message_block(&text, &own_ref)
     {
-        let body = crate::coordinators::without_foreign_agent_blocks(&text[start..end]);
+        let body = crate::coordinators::thread_words(&text[start..end]);
         // Its own block, but naming another title or agent than this computer's record: the
         // record's words go instead (Fable's last review of #677).
         let found = if first { &text[..start] } else { &text[end..] };
@@ -282,7 +282,7 @@ pub(crate) fn sign_agent_message(
         }
         return;
     }
-    let text = crate::coordinators::without_foreign_agent_blocks(&text);
+    let text = crate::coordinators::thread_words(&text);
     let session = read_session(paths, server_id, project_id, session_id);
     // A plain (non-agent) terminal pane holds a session token too: the person at it sends as the
     // user, as the raw verbs always did there (CDXC:Coordinators 2026-10-24 in outbound.rs). Only a
