@@ -147,6 +147,7 @@ pub mod commit_message_generation;
 mod coordinator_close;
 mod coordinator_compaction;
 mod coordinator_open_http;
+mod coordinator_remote_note;
 mod coordinator_remote_runtime;
 mod coordinator_report_retry;
 mod coordinator_resolve;

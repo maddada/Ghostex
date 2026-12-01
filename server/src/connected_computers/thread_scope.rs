@@ -1,6 +1,6 @@
 //! Which remote threads a caller here may add and remove links on: the relay's rule for the two
 //! endpoints that act on one session of another computer by its ids (`ghostex link add|remove
-//! --session <ref>`).
+//! --session <ref>`), and the same rule for a standing role and `ghostex coordinator rename`.
 
 use rusqlite::Connection;
 use serde_json::Value;
@@ -27,6 +27,9 @@ pub(crate) fn refusal(
 ) -> Option<&'static str> {
     if endpoint == crate::agents::standing_role::SESSION_STANDING_ROLE_ENDPOINT {
         return standing_role_refusal(db, caller, server_id, body);
+    }
+    if endpoint == crate::coordinators::RENAME_THREAD_ENDPOINT {
+        return rename_refusal(db, caller, server_id, body);
     }
     if !THREAD_LINK_ENDPOINTS.contains(&endpoint) {
         return None;
@@ -77,6 +80,98 @@ pub(super) fn session_ids(body: &[u8]) -> Option<(String, String)> {
             .map(str::to_string)
     };
     Some((text("projectId")?, text("sessionId")?))
+}
+
+/// Why `caller` may not send a create to another computer that names, as the coordinator that
+/// started the new session, the coordinators it names (security review of #996, finding 4): a
+/// session names only itself (`start-thread --computer` from its own session), the user's own doors
+/// any coordinator on this computer, anyone else none.
+pub(crate) fn create_marker_refusal(
+    caller: &Principal,
+    server_id_here: &str,
+    endpoint: &str,
+    body: &[u8],
+) -> Option<&'static str> {
+    if !crate::coordinators::SESSION_CREATE_ENDPOINTS.contains(&endpoint) {
+        return None;
+    }
+    // Read as the other computer reads it (`read_json_body` trims it first), and a body that
+    // cannot be read here is not passed on at all.
+    let Some(body) = std::str::from_utf8(body)
+        .ok()
+        .and_then(|body| serde_json::from_str::<Value>(body.trim()).ok())
+    else {
+        return Some("That request could not be read, so it was not sent.");
+    };
+    let named = crate::coordinators::named_remote_coordinators(&body);
+    let allowed = |reference: &String| match caller {
+        Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } => {
+            *reference
+                == crate::ids::create_global_session_ref(server_id_here, project_id, session_id)
+        }
+        other => {
+            other.has(Capability::ManageAnyThreads)
+                && reference.split(':').next() == Some(server_id_here)
+        }
+    };
+    (!named.iter().all(allowed))
+        .then_some("A session can only start threads on another computer for itself.")
+}
+
+/// `ghostex coordinator rename <thread on that computer>` (GitHub #965): passed on only for a
+/// thread a coordinator here started there, from that coordinator's own session (or the user's own
+/// doors), naming that coordinator. A thread renames itself on its own computer (`rename-self`),
+/// so a self rename never leaves.
+fn rename_refusal(
+    db: Option<&Connection>,
+    caller: &Principal,
+    server_id: &str,
+    body: &[u8],
+) -> Option<&'static str> {
+    let params = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|body| body.get("params").cloned())
+        .unwrap_or_default();
+    if params.get("selfRename").and_then(Value::as_bool) == Some(true) {
+        return Some(
+            "A thread renames itself on its own computer: ghostex coordinator rename-self.",
+        );
+    }
+    let named = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let named_coordinator = (named("coordinatorProjectId"), named("coordinatorSessionId"));
+    let thread = db.and_then(|db| {
+        let (project_id, session_id) = session_ids(body)?;
+        crate::coordinators::read_remote_thread(
+            db,
+            &(server_id.to_string(), project_id, session_id),
+        )
+        .ok()
+        .flatten()
+    });
+    let Some(thread) = thread.filter(|thread| thread.coordinator_key() == named_coordinator) else {
+        return Some("That session is not a thread of this coordinator, so it was not renamed.");
+    };
+    match caller {
+        Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } if thread.coordinator_key() == (project_id.clone(), session_id.clone()) => None,
+        Principal::Session { .. } => Some("A session can only rename its own threads."),
+        other if other.has(Capability::ManageAnyThreads) => None,
+        _ => Some("Only a coordinator can rename its own threads."),
+    }
 }
 
 /// Standing role relay rule: owner devices and the user's own terminal (`LocalAgent`) may reach

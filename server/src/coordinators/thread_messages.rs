@@ -28,6 +28,13 @@ pub fn thread_to_orchestrator_refusal(
         .then_some(THREAD_TO_ORCHESTRATOR_REFUSAL)
 }
 
+/// `ghostex coordinator note`: a thread's one-line note to its coordinator
+/// (server/coordinator_runtime.rs, server/coordinator_remote_note.rs).
+pub const THREAD_NOTE_ENDPOINT: &str = "/api/sendCoordinatorThreadNote";
+
+/// `ghostex coordinator rename` and `rename-self` (rename.rs).
+pub const RENAME_THREAD_ENDPOINT: &str = "/api/renameCoordinatorThread";
+
 /// The check's param naming the computer a peer's check came from; set only by gxserver.
 pub const SENDER_SERVER_ID_PARAM: &str = "senderServerId";
 

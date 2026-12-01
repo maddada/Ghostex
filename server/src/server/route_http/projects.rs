@@ -488,7 +488,7 @@ pub(super) async fn route_projects_http(
         }
         // A new chat's worktree tray (worktree_ops/draft_worktree.rs).
         "/api/draftWorktree" => {
-            handle_draft_worktree_http(&state, endpoint.path, request_id, &body_json).await
+            handle_draft_worktree_http(&state, &caller, endpoint.path, request_id, &body_json).await
         }
         // The branch picker on a started chat's branch chip (worktree_ops/session_branch.rs).
         "/api/sessionBranch" => {

@@ -443,10 +443,30 @@ pub struct RemoteThreadEndpointOutput {
     pub changed_coordinator: Option<SessionKey>,
 }
 
+/*
+CDXC:Coordinators 2026-12-01 FIX:
+Security review of #996, finding 2: any session here could link a session on another computer to any coordinator here, take over another coordinator's thread there (the link replaced its coordinator), or mark any coordinator's thread there done, reopened or unlinked. A session's token now links only to its own coordinator session (server/security_gates.rs `coordinator_refusal`) and never takes a thread another coordinator already has, and it updates only its own threads; the user's own doors (`ManageAnyThreads`: the app, a paired phone, the token file) keep managing any coordinator's threads, as for threads on this computer.
+*/
+/// May `caller` manage the remote thread `thread` (resolve, reopen, unlink, relink)?
+fn may_manage_remote_thread(
+    caller: &crate::security::Principal,
+    thread: &RemoteThreadRecord,
+) -> bool {
+    match caller {
+        crate::security::Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } => thread.coordinator_key() == (project_id.clone(), session_id.clone()),
+        other => other.has(crate::security::Capability::ManageAnyThreads),
+    }
+}
+
 pub fn handle_remote_thread_endpoint(
     endpoint_path: &str,
     db: &Connection,
     local_server_id: &str,
+    caller: &crate::security::Principal,
     params: &Map<String, Value>,
 ) -> Result<RemoteThreadEndpointOutput, DomainStateError> {
     match endpoint_path {
@@ -479,6 +499,18 @@ pub fn handle_remote_thread_endpoint(
                     "That session is not a coordinator.",
                 ));
             }
+            // A thread another coordinator already has stays its thread.
+            if let Some(existing) = read_remote_thread(db, &key)? {
+                if existing.coordinator_key() != coordinator
+                    && !caller.has(crate::security::Capability::ManageAnyThreads)
+                {
+                    return Err(DomainStateError {
+                        code: "forbidden",
+                        message: "That session is already a thread of another coordinator."
+                            .to_string(),
+                    });
+                }
+            }
             link_remote_thread(
                 db,
                 &key,
@@ -501,6 +533,12 @@ pub fn handle_remote_thread_endpoint(
                     "That session is not a thread of a coordinator on this computer.",
                 ));
             };
+            if !may_manage_remote_thread(caller, &thread) {
+                return Err(DomainStateError {
+                    code: "forbidden",
+                    message: "A session can only manage its own threads.".to_string(),
+                });
+            }
             let changed = match text(params, "action").as_deref() {
                 Some("resolve") => set_remote_thread_resolved(db, &key, true)?,
                 Some("reopen") => set_remote_thread_resolved(db, &key, false)?,
@@ -601,6 +639,7 @@ mod tests {
             "/api/linkRemoteCoordinatorThread",
             &db,
             "S9l",
+            &crate::security::Principal::LocalAgent,
             &params(json!({
                 "coordinatorProjectId": "P1", "coordinatorSessionId": "G1",
                 "serverId": "S4k", "projectId": "P7", "sessionId": "G2",
@@ -645,6 +684,7 @@ mod tests {
             "/api/updateRemoteCoordinatorThread",
             &db,
             "S9l",
+            &crate::security::Principal::LocalAgent,
             &params(json!({ "serverId": "S4k", "projectId": "P7", "sessionId": "G2", "action": "resolve" })),
         )
         .unwrap();
@@ -656,6 +696,7 @@ mod tests {
             "/api/listRemoteCoordinatorThreads",
             &db,
             "S9l",
+            &crate::security::Principal::LocalAgent,
             &params(json!({ "coordinatorProjectId": "P1", "coordinatorSessionId": "G1" })),
         )
         .unwrap();
@@ -669,6 +710,7 @@ mod tests {
             "/api/linkRemoteCoordinatorThread",
             &db,
             "S9l",
+            &crate::security::Principal::LocalAgent,
             &params(json!({
                 "coordinatorProjectId": "P1", "coordinatorSessionId": "G9",
                 "serverId": "S4k", "projectId": "P7", "sessionId": "G2", "onlyIfCoordinator": true,
@@ -680,6 +722,7 @@ mod tests {
             "/api/linkRemoteCoordinatorThread",
             &db,
             "S9l",
+            &crate::security::Principal::LocalAgent,
             &params(json!({
                 "coordinatorProjectId": "P1", "coordinatorSessionId": "G1",
                 "serverId": "S9l", "projectId": "P7", "sessionId": "G2",

@@ -540,8 +540,25 @@ async fn route_http_unboxed(
     let mut body_json = body_json;
     drop_unrelayed_user_send(&caller, &parts.headers, &mut body_json);
     // A session moved to another project keeps answering to its old project + session pair
-    // (no_project/moved_refs.rs).
-    crate::no_project::follow_moved_refs(&mut body_json);
+    // (no_project/moved_refs.rs). The ids a connected computer names for its own sessions (a
+    // thread's note, the coordinator of a rename, the sender of a check) are that computer's,
+    // which this computer's moves say nothing about (security review of #996, finding 5).
+    crate::no_project::follow_moved_refs(
+        &mut body_json,
+        peer_foreign_ref_keys(&caller, &endpoint.path),
+    );
+    // A connected computer starts threads here only for its own coordinators (launch_env.rs).
+    if let Principal::Peer { server_id, .. } = &caller {
+        if crate::coordinators::SESSION_CREATE_ENDPOINTS.contains(&endpoint.path.as_str()) {
+            if let Some(message) = crate::coordinators::peer_create_refusal(server_id, &body_json) {
+                return routed_json(
+                    Some(endpoint.path.clone()),
+                    StatusCode::FORBIDDEN,
+                    rpc_error("forbidden", message, Some(request_id)),
+                );
+            }
+        }
+    }
 
     if endpoint.requires_protocol_version && token_extension_id.is_none() {
         let protocol_version = read_protocol_version(&parts.headers, &parts.uri, Some(&body_json));
@@ -812,6 +829,25 @@ async fn route_http_unboxed(
             Some(request_id),
         ),
     )
+}
+
+/// The project-id keys of a connected computer's request that name its own sessions, not this
+/// computer's: left out of the moved-session lookup.
+fn peer_foreign_ref_keys(caller: &Principal, path: &str) -> &'static [&'static str] {
+    if !matches!(caller, Principal::Peer { .. }) {
+        return &[];
+    }
+    match path {
+        crate::coordinators::THREAD_NOTE_ENDPOINT => &["projectId"],
+        crate::coordinators::RENAME_THREAD_ENDPOINT => &["coordinatorProjectId"],
+        "/api/checkAgentSessionWrite" | crate::session_chat_send::HELD_WITH_NEXT_ENDPOINT => {
+            &["senderProjectId"]
+        }
+        path if crate::session_chat_send::sender_mark::MESSAGE_ROUTES.contains(&path) => {
+            &["senderProjectId"]
+        }
+        _ => &[],
+    }
 }
 
 /// Drops `params.userSend` from a connected computer's request unless it carries the header only

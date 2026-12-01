@@ -904,7 +904,19 @@ fn coordinator_refusal(
         return None;
     };
     let (project_key, session_key) = match endpoint_path {
-        "/api/linkCoordinatorThread" => ("coordinatorProjectId", "coordinatorSessionId"),
+        "/api/linkCoordinatorThread" | "/api/linkRemoteCoordinatorThread" => {
+            ("coordinatorProjectId", "coordinatorSessionId")
+        }
+        // CDXC:Coordinators 2026-12-01 FIX (security review of #996, finding 3): a session renames
+        // only itself (`rename-self`) or, as their coordinator, its own threads; the thread's own
+        // record is checked in coordinators/rename.rs.
+        "/api/renameCoordinatorThread" => {
+            if params.get("selfRename").and_then(Value::as_bool) == Some(true) {
+                ("projectId", "sessionId")
+            } else {
+                ("coordinatorProjectId", "coordinatorSessionId")
+            }
+        }
         "/api/updateCoordinator" | "/api/setCoordinatorPlaybook" | "/api/promoteCoordinator" => {
             ("projectId", "sessionId")
         }

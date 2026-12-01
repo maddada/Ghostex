@@ -512,7 +512,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
 ) -> std::result::Result<usize, DomainStateError> {
     // The forms and pages this message answers count as answered from now on, before the send
     // waits for the session's lock and types; a send that fails takes them back below.
-    let answered = if source == SessionChatMessageSource::GhostexNote {
+    let answered = if !users_own_words(state, project_id, session_id, text, source) {
         Vec::new()
     } else {
         crate::session_chat_open_questions::mark_answers_sent(state, project_id, session_id, text)
@@ -574,6 +574,34 @@ pub(crate) async fn send_session_chat_message_with_draft(
         );
     }
     sent
+}
+
+/// Whether `text` may act as the user's own words: carry pills (review comments, terminal output,
+/// quotes), Boosts (whose prompts Ghostex adds as the user's pick) and answer the open Live pages
+/// and forms it names. Only text one of the user's own callers sent (the app, a phone, the web
+/// build, the token file, a computer the app connected relaying theirs), as recorded when it was
+/// sent or queued (session_chat_send/sender_mark.rs `note_user_send`); never a Ghostex note.
+///
+/// CDXC:Coordinators 2026-12-01 FIX: security reviews of #996 (see `thread_words` in
+/// coordinators/brief.rs). Not "any text without an agent's sender block": a guest, a plain
+/// terminal pane or a direct call from another computer sends none either. The user's own sends
+/// are all recorded: a chat box send or a queued prompt by the route (`note_accepted_user_send`),
+/// a page's answers (visual_pages/answers.rs `deliver`), a new chat's first message into a
+/// worktree (worktree_ops/draft_worktree.rs).
+fn users_own_words(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    source: SessionChatMessageSource,
+) -> bool {
+    source != SessionChatMessageSource::GhostexNote
+        && crate::session_chat_send::sender_mark::is_user_send(
+            &state.paths,
+            project_id,
+            session_id,
+            text,
+        )
 }
 
 /// Whether `text` carries what `agents send --with-next` held: a message someone sent (the chat
@@ -828,11 +856,18 @@ async fn send_session_chat_message_locked(
             &db, project_id, session_id, text, version,
         )?;
     }
+    // Pills, Boosts and page answers are the user's own chat box's: anyone else's message keeps
+    // them as the plain links they are (`users_own_words`).
+    let own_words = users_own_words(state, project_id, session_id, text, source);
     // CDXC:Changes 2026-10-25 WHY: a Changes view review comment, or terminal output added from a terminal (CDXC:SessionChat 2026-11-29 in gx-chat-core terminal_snippets.rs), sits in the chat box as a pill; the agent reads it as the full block (file, comment, lines as a diff; the terminal text fenced). It is expanded here, after the draft check, because gxserver sends only the exact text of the saved draft revision (the pills), and here every send and queued prompt passes on its way to the agent.
-    let expanded = ghostex_gx_chat_core::composer::review_comments::expand_held_pills(text);
     // A quote pill reaches the agent as the plain `> ` quote it stands for (CDXC:SessionChat
     // 2026-11-28 in gx-chat-core composer/quote_pills.rs).
-    let expanded = ghostex_gx_chat_core::composer::quote_pills::expand_quote_pills(&expanded);
+    let expanded = if own_words {
+        let expanded = ghostex_gx_chat_core::composer::review_comments::expand_held_pills(text);
+        ghostex_gx_chat_core::composer::quote_pills::expand_quote_pills(&expanded)
+    } else {
+        text.to_string()
+    };
     // A message that points at earlier ones (`[M12](message:M12)`, `#M12`, `G9jt7.M12`) carries
     // the start of each, quoted at its bottom (CDXC:SessionChat 2026-11-20 in
     // chat_message_numbers.rs). Never under a slash or shell command, which the agent runs, and
@@ -861,8 +896,18 @@ async fn send_session_chat_message_locked(
     // Each Boost pill's prompt goes under the message (CDXC:Boosts 2026-11-20 in boosts.rs).
     // Which Boosts it carried is kept for the anonymous `boosts.used` event sent after a
     // successful send (CDXC:Telemetry 2026-11-20 in telemetry/capture.rs).
-    let (boosts_built_in, boosts_custom) = crate::boosts::used_in(text);
-    let expanded = crate::boosts::with_boosts(&state.paths, &expanded);
+    // Only the user's own words carry Boosts: an agent's or a thread's message never adds one
+    // (`users_own_words`).
+    let (boosts_built_in, boosts_custom, expanded) = if own_words {
+        let (built_in, custom) = crate::boosts::used_in(text);
+        (
+            built_in,
+            custom,
+            crate::boosts::with_boosts(&state.paths, &expanded),
+        )
+    } else {
+        (Vec::new(), 0, expanded)
+    };
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat
     // leaves out of the user's row (`takes_held_notes_inside`; CDXC:SessionChat 2026-11-20 in
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).
