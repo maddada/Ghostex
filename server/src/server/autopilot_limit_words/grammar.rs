@@ -3,13 +3,13 @@
 //!
 //! CDXC:Autopilot 2026-12-01 WHY:
 //! Six security reviews of the limit reader each found a construct it half-understood and let through (a `case` pattern guessed from a `)` inside quotes, a list assignment holding a `$(…)`, a group that took a pipe before the shell inside it, a heredoc whose end the two readers placed on different lines). Following more of the shell did not converge, so the shape is turned round: this file lists what is read, and the rest is declined with its reason (autopilot_answers.rs, the user's decision of 2026-12-01 on commands that cannot be read). It is a scanner of its own on purpose, small enough to check by eye, and it never looks at what the reader found.
-//! Two readers of one text can disagree, and every disagreement was a way through. So this one refuses what the two could read differently (a backslash at a line's end outside single quotes, a heredoc delimiter that is anything but a quoted run of letters, digits and `_`, any brace but `{}`, `@{…}` and `^{…}`), and it lists the commands it saw, each by its first word, how many words it has and how many files its redirects write ([`Shape`]). The rules compare that list with the reader's (asked.rs, and reader.rs for a script a shell is handed with `-c`): a difference declines the command.
+//! Two readers of one text can disagree, and every disagreement was a way through. So this one refuses what the two could read differently (a backslash at a line's end outside single quotes, a heredoc delimiter that is anything but a quoted run of letters, digits and `_`, any brace but `{}`, `@{…}` and `^{…}` with plain text in them), and it lists the commands it saw, each by its first word, how many words it has and how many files its redirects write ([`Shape`]). The rules compare that list with the reader's (asked.rs, and reader.rs for a script a shell is handed with `-c`): a difference declines the command.
 //! What is read: simple commands; `|`, `&&`, `||`, `;`, `&` and new lines between them; words made of plain text, `'…'`, `"…"`, a backslash before a character, `$NAME`, `${NAME}` and the shell's own `$?`, `$!`, `$$`, `$#`, `$@`, `$*`, `$1`; the redirects `>`, `>>`, `<`, `2>`, `2>>`, `&>`, `&>>`, `>&1`, `>&2`, `2>&1`, `1>&2`; `{}`, `@{…}` and `^{…}` (`stash@{0}`, `v1^{commit}`); `time` before a command. Three larger forms are kept because agents use them all the time and each is read whole: `$(…)` whose inside is itself this grammar (its commands are judged like any other); `for NAME in plain words; do …; done`, one deep anywhere in the text, with no pipe into or out of it and no redirect on its `done`, its body this grammar; and a heredoc whose delimiter is quoted, so the shell changes nothing in it, handed to a program that is no shell and no interpreter (asked.rs holds that list).
-//! What is not: `if`, `while`, `until`, `select`, `case`, `[[`, functions, `( )` and `{ }` groups, lists (`NAME=(…)`), backticks, `<(…)`, `>(…)`, `$((…))`, `${NAME…}` with anything after the name, `$'…'`, `{a,b}` and `{a..b}`, here-strings, a heredoc the shell fills in, any other redirect, `!` before a command, a comment, a control character. And by its names: a name given to `export`, `declare`, `typeset`, `local`, `readonly`, `env`, `sudo` or a `for` that is not written out as a plain name, or is one the shell, git or a known program reads for itself (names.rs `protected_name`); any option of the declaring builtins but `-x`, `-r` and `-g`; `printf` whose first word is an option or is filled in.
+//! What is not: `if`, `while`, `until`, `select`, `case`, `[[`, functions, `( )` and `{ }` groups, lists (`NAME=(…)`), backticks, `<(…)`, `>(…)`, `$((…))`, `${NAME…}` with anything after the name, `$'…'`, `{a,b}` and `{a..b}`, here-strings, a heredoc the shell fills in, any other redirect, `!` before a command, a comment, a control character. And by its names: a name given to `export`, `declare`, `typeset`, `local`, `readonly`, `env`, `sudo` or a `for` that is not written out as a plain name, or is one the shell, git or a known program reads for itself (names.rs `protected_name`); any option of the declaring builtins but `-x`, `-r` and `-g`; `printf` whose first word is an option or is filled in; a value that holds a list's index with a `$(…)` in it as text.
 //!
 //! SEE-ALSO: server/src/server/autopilot_hard_limits/asked.rs (where it gates the rules), server/src/server/autopilot_limit_words/reader.rs (`shapes`, and `nested` for a shell's `-c` text), server/src/server/autopilot_limit_words/unread.rs (what the agent is told).
 
-use super::names::protected_name;
+use super::names::{protected_name, protected_setting};
 
 /// What stands in a command line that the grammar does not hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,9 +82,9 @@ pub(in crate::server) struct Grammar {
 
 /// Whether the shell that runs a command here may be bash 3.2, which macOS still ships as
 /// `/bin/bash` (what `bash -lc` runs there). It finds the `)` that ends a `$(…)` by counting
-/// quotes and brackets through the text of a heredoc inside it, so with an apostrophe or a
-/// lone `)` in that text it ends the `$(…)` somewhere else than this scanner and newer shells
-/// do. Elsewhere the shells in use read the heredoc first, and the usual
+/// quotes and brackets through the text of a heredoc inside it, and skips what follows a `#`
+/// there, so with an apostrophe, a bracket or a `#` in that text it ends the `$(…)` somewhere
+/// else than this scanner and newer shells do. Elsewhere the shells in use read the heredoc first, and the usual
 /// `git commit -m "$(cat <<'EOF' … EOF)"` stays read whatever its message holds.
 const OLD_BASH: bool = cfg!(any(target_os = "macos", target_os = "ios"));
 
@@ -400,7 +400,9 @@ impl Scan<'_> {
                             .take_while(|c| c.is_ascii_alphanumeric() || "^~_.+-".contains(**c))
                             .collect();
                         let length = held.chars().count();
-                        if self.chars.get(self.at + 1 + length) != Some(&'}') {
+                        // `@{1..3}` is a range the shell makes three words of.
+                        if self.chars.get(self.at + 1 + length) != Some(&'}') || held.contains("..")
+                        {
                             return Err(Outside::Expansion);
                         }
                         simple.plain('{');
@@ -612,11 +614,9 @@ impl Scan<'_> {
 
     /// The texts of the heredocs opened on the line that just ended: each runs to a line that
     /// is its delimiter and nothing else. Where an old bash may run the command ([`OLD_BASH`]),
-    /// the text of one inside a `$(…)` holds no quote, backtick, backslash or `$`, and its
-    /// brackets pair.
+    /// the text of one inside a `$(…)` holds no quote, backtick, backslash, `$`, `#` or bracket.
     fn heredoc_bodies(&mut self) -> Result<(), Outside> {
         for (delimiter, strip) in std::mem::take(&mut self.pending) {
-            let mut open = 0usize;
             loop {
                 if self.at >= self.chars.len() {
                     return Err(Outside::Open);
@@ -633,9 +633,6 @@ impl Scan<'_> {
                     line.as_str()
                 };
                 if line == delimiter {
-                    if self.depth > 0 && open != 0 {
-                        return Err(Outside::Heredoc);
-                    }
                     break;
                 }
                 if end >= self.chars.len() {
@@ -649,14 +646,10 @@ impl Scan<'_> {
                     {
                         return Err(Outside::Heredoc);
                     }
-                    for c in line.chars().filter(|_| OLD_BASH) {
-                        match c {
-                            '\'' | '"' | '`' | '\\' | '$' => return Err(Outside::Heredoc),
-                            '(' => open += 1,
-                            ')' if open == 0 => return Err(Outside::Heredoc),
-                            ')' => open -= 1,
-                            _ => {}
-                        }
+                    // No bracket at all, paired or not: a `#` before one makes that shell
+                    // skip it, so counting them the way it does is not attempted.
+                    if OLD_BASH && line.contains(['\'', '"', '`', '\\', '$', '#', '(', ')']) {
+                        return Err(Outside::Heredoc);
                     }
                 }
             }
@@ -693,6 +686,12 @@ impl Scan<'_> {
         // The name and its `=` are written out: nothing quoted or filled in before them.
         let literal =
             named && lead >= name.len() + usize::from(sets) + usize::from(after.starts_with("+="));
+        // A value that holds a list's index with a `$(…)` or a backtick in it as text: set to a
+        // name bash works out as arithmetic (`OPTIND`, `HISTCMD`, one declared so earlier),
+        // the index is worked out and what it holds runs, out of single quotes too.
+        if named && sets && indexed(&word) {
+            return Err(Outside::Expansion);
+        }
         match simple.looping {
             Loop::Name => {
                 if !(plain && named && name.len() == length) {
@@ -748,7 +747,7 @@ impl Scan<'_> {
         // `NAME=value` before a command, or alone: the name is written out, the value may
         // be quoted or filled in.
         if literal && sets {
-            if protected_name(&name) {
+            if protected_setting(&name, value_of(&word)) {
                 return Err(Outside::Setting);
             }
             return Ok(());
@@ -829,6 +828,10 @@ impl Scan<'_> {
             (Some(_), None) => true,
             (None, _) => false,
         };
+        // The same for a value handed to a builtin that sets names, or to `env`.
+        if !matches!(simple.kind, Kind::Plain | Kind::Printf { .. }) && indexed(word) {
+            return Err(Outside::Expansion);
+        }
         match &mut simple.kind {
             Kind::Plain => Ok(()),
             Kind::Declares => {
@@ -848,7 +851,7 @@ impl Scan<'_> {
                 if name_filled || !named || !(sets || name.len() == word.len()) {
                     return Err(Outside::Builtin);
                 }
-                if protected_name(name) {
+                if protected_setting(name, value_of(word)) {
                     return Err(Outside::Setting);
                 }
                 Ok(())
@@ -883,7 +886,7 @@ impl Scan<'_> {
                     if name_filled {
                         return Err(Outside::Builtin);
                     }
-                    if protected_name(&set) {
+                    if protected_setting(&set, value_of(word)) {
                         return Err(Outside::Setting);
                     }
                     return Ok(());
@@ -897,7 +900,7 @@ impl Scan<'_> {
                     return Err(Outside::Builtin);
                 }
                 let set: String = word.chars().take(equals.unwrap_or_default()).collect();
-                if protected_name(&set) {
+                if protected_setting(&set, value_of(word)) {
                     return Err(Outside::Setting);
                 }
                 Ok(())
@@ -945,6 +948,18 @@ impl Scan<'_> {
         *simple = Simple::new(looping, piped);
         Ok(())
     }
+}
+
+/// Whether a word sets a value that holds a `[` together with a `$(` or a backtick as text.
+fn indexed(word: &str) -> bool {
+    let value = value_of(word);
+    value.contains('[') && (value.contains("$(") || value.contains('`'))
+}
+
+/// What follows a word's first `=`: the value it sets, with a `$` where the shell fills
+/// something in.
+fn value_of(word: &str) -> &str {
+    word.split_once('=').map_or("", |(_, value)| value)
 }
 
 /// A control character other than a tab or a new line is not read.

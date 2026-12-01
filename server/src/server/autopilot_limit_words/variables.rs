@@ -25,14 +25,18 @@ pub(super) struct Shared {
     pub(super) poisoned: RefCell<HashSet<String>>,
     /// The programs quoted heredocs are handed to in the scripts shells on the line run.
     pub(super) fed: RefCell<Vec<String>>,
+    /// Whether a program, by its name lowercased, is one the rules know: its words are what
+    /// it reads or writes, never a command it hands on (words.rs `known_program`).
+    pub(super) known: fn(&str) -> bool,
 }
 
 impl Shared {
     /// For a text of `length` characters. The work allowed grows with the text and no faster:
     /// values put in, text read again out of quotes and every word made count toward it, so
     /// nothing a short text sets off can run long.
-    pub(super) fn new(length: usize) -> Self {
+    pub(super) fn new(length: usize, known: fn(&str) -> bool) -> Self {
         Self {
+            known,
             spent: Cell::new(0),
             why: Cell::new(Unreads::default()),
             limit: 48 * length + 4096,

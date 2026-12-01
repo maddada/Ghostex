@@ -338,7 +338,7 @@ pub(super) fn git(
                     ("-C", Some(folder)) => {
                         open |= folder.splits;
                         // git stops when it cannot go there, so it works there or not at all.
-                        cwd = if folder.unknown {
+                        cwd = if folder.open() {
                             Cwd::unknown()
                         } else {
                             cwd.enter(&folder.raw)
@@ -539,13 +539,13 @@ pub(super) fn git_sub(
         for word in rest {
             match word.raw.split_once('=') {
                 Some((option, value)) if option.starts_with('-') => {
-                    named.push((value, word.unknown))
+                    named.push((value, word.open()))
                 }
                 _ if word.raw.starts_with('-') => {
                     // An option the shell fills in may name a place too.
-                    found.wait(word.unknown, Unread::Git);
+                    found.wait(word.open(), Unread::Git);
                 }
-                _ => named.push((word.raw.as_str(), word.unknown)),
+                _ => named.push((word.raw.as_str(), word.open())),
             }
         }
         for (path, unknown) in named {
@@ -582,13 +582,13 @@ pub(super) fn git_sub(
         if names_output {
             let file = match text.split_once('=') {
                 Some((_, file)) if !short => {
-                    Some((&word.raw[word.raw.len() - file.len()..], word.unknown))
+                    Some((&word.raw[word.raw.len() - file.len()..], word.open()))
                 }
                 // `-ofile`: what follows the letter.
-                _ if short && text.len() > 2 => Some((&word.raw[2..], word.unknown)),
+                _ if short && text.len() > 2 => Some((&word.raw[2..], word.open())),
                 _ => rest
                     .get(at + 1)
-                    .map(|file| (file.raw.as_str(), file.unknown)),
+                    .map(|file| (file.raw.as_str(), file.open())),
             };
             match file.and_then(|(file, unknown)| placed(cwd, file).filter(|_| !unknown)) {
                 Some(places) => {
@@ -658,7 +658,7 @@ pub(super) fn git_config(rest: &[Word], cwd: &Cwd, project_path: Option<&str>, f
     // The file it writes, when it names one.
     if let Some(file) = file {
         let raw = file.raw.strip_prefix("--file=").unwrap_or(&file.raw);
-        match placed(cwd, raw).filter(|_| !file.unknown) {
+        match placed(cwd, raw).filter(|_| !file.open()) {
             Some(places) => {
                 for place in places {
                     if found.reach(&place, project_path) == Reach::Protected {

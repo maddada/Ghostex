@@ -17,8 +17,7 @@ use super::grammar::{grammar, Shape};
 pub(super) use super::names::KEYWORDS;
 pub(in crate::server) use super::names::{assignment, program};
 use super::names::{
-    is_command_flag, is_shell, left_out, runs_its_flag, runs_what_it_reads,
-    surely_reads_its_program,
+    is_command_flag, is_shell, left_out, runs_what_it_reads, surely_reads_its_program,
 };
 use super::unread::{Unread, Unreads};
 use super::variables::{poison_scan, Assigned, Ends, Facts, Place, Shared};
@@ -84,6 +83,9 @@ pub(in crate::server) struct Command {
     pub fed: bool,
     /// Read out of text a shell on the line runs (`bash -c '…'`): no command of the line itself.
     pub inner: bool,
+    /// It is given something to read: a pipe or a file. (Which command a heredoc is for, the
+    /// grammar says: grammar.rs `fed`.)
+    pub reads_input: bool,
 }
 
 /// Everything read from one command line.
@@ -146,9 +148,11 @@ const MAX_PIPED: usize = 64;
 /// text itself sets, then again with those put in where they are used, until a reading learns
 /// nothing new. A text that takes more work than its length allows, or whose readings do not
 /// settle, is not read whole.
-pub(in crate::server) fn read(text: &str) -> Reading {
+/// It is told which programs the rules know (`known`, by the name lowercased): any other program
+/// may hand what it is given to read to a shell that stands among its words.
+pub(in crate::server) fn read_knowing(text: &str, known: fn(&str) -> bool) -> Reading {
     let chars: Vec<char> = text.chars().collect();
-    let shared = Rc::new(Shared::new(chars.len()));
+    let shared = Rc::new(Shared::new(chars.len(), known));
     poison_scan(&chars, &shared);
     let (reader, settled, shapes) = settle(&chars, Facts::default(), &shared);
     let mut reading = Reading {
@@ -321,6 +325,8 @@ pub(super) enum Next {
     Target {
         writes: bool,
         stream: bool,
+        /// It is the command's input: `<` or `<>`.
+        reads: bool,
     },
     /// The text after `<<<`, which the command reads.
     Text,
@@ -737,8 +743,14 @@ impl<'a> Reader<'a> {
                 self.shared.spend(4 * texts.len() * (1 + grown));
                 words.extend(texts.into_iter().map(|text| built.word(text, more)));
             }
-            Next::Target { writes, stream } => {
+            Next::Target {
+                writes,
+                stream,
+                reads,
+            } => {
                 let text = built.text();
+                // `< /dev/null` hands the command nothing to read.
+                self.reads_file |= reads && (built.expands || text != "/dev/null");
                 let names_stream =
                     stream && (text == "-" || text.chars().all(|c| c.is_ascii_digit()));
                 if writes && !names_stream {
@@ -913,11 +925,19 @@ impl<'a> Reader<'a> {
             .windows(2)
             .any(|pair| pair[0].text == "command" && matches!(pair[1].text.as_str(), "-v" | "-V"));
         let inherits = !self.scope.is_empty() && !looks_up && surely_reads_its_program(run);
-        let reads = sourced || runs_what_it_reads(run);
+        // A program the rules do not know may run the shell or the interpreter that stands
+        // among its words (`ssh-agent sh`), which then reads what the program was given.
+        let hands_on =
+            !(self.shared.known)(&name) && (1..run.len()).any(|at| runs_what_it_reads(&run[at..]));
+        let reads = sourced || runs_what_it_reads(run) || hands_on;
         // One that only may read it (a word of it is filled in) reads it when the command
         // around it turns out to be given something: a pipe, or a redirect that comes later.
+        // (The command that is given it may itself stand inside a `$(…)`.)
         self.reads_within |= reads && !looks_up && !self.scope.is_empty();
-        let within = self.scope.is_empty() && std::mem::take(&mut self.reads_within);
+        let within = self.reads_within;
+        if self.scope.is_empty() {
+            self.reads_within = false;
+        }
         if (fed_a_program && (reads || within)) || inherits {
             self.whole = false;
             self.shared.unread(Unread::Shell);
@@ -987,45 +1007,8 @@ impl<'a> Reader<'a> {
         for text in &head.split {
             self.nested(text, Runs::NewShell);
         }
-        // The words after a shell's `-c` are commands themselves.
-        let mut shell = false;
-        let mut power_shell = false;
-        let mut after_flag = false;
-        for word in &words {
-            let lower = word.text.to_ascii_lowercase();
-            let option = lower.starts_with('-');
-            let runs = shell && after_flag && !option;
-            // PowerShell reads its `-Command` however it is cased or shortened.
-            if shell && (is_command_flag(&word.text) || (power_shell && is_command_flag(&lower))) {
-                after_flag = true;
-            }
-            // PowerShell takes a command that cannot be read: base64 after `-EncodedCommand`,
-            // however it is shortened (`-e`, `-enc`, `-ec`).
-            if power_shell
-                && ((lower.len() >= 2 && "-encodedcommand".starts_with(&lower)) || lower == "-ec")
-            {
-                self.whole = false;
-                self.shared.unread(Unread::Shell);
-            }
-            if let Some(rest) = lower.strip_prefix("--command=") {
-                let text = word.text[word.text.len() - rest.len()..].to_string();
-                self.nested(&text, Runs::NewShell);
-            }
-            shell |= runs_its_flag(&word.text);
-            power_shell |= matches!(program(&lower), "pwsh" | "powershell");
-            if runs {
-                self.nested(&word.text, Runs::NewShell);
-                // The shell fills the word in before the new one reads it.
-                if word.unknown {
-                    self.whole = false;
-                    self.shared.unread(Unread::Shell);
-                }
-            } else if word.text.chars().any(char::is_whitespace) {
-                // Of `NAME='some text'`, the text: the name is set by this command, not in it.
-                let text = assignment(&word.text).map_or(word.text.as_str(), |(_, _, value)| value);
-                self.nested(text, Runs::Maybe);
-            }
-        }
+        // The words after a shell's `-c` are commands themselves (shells.rs).
+        self.shell_scripts(&words, head.at, (self.shared.known)(&name));
         // `eval`, `trap` and `watch` join their words into one command line.
         let joined = match name.as_str() {
             // What `eval` runs, runs here: what it sets and where it goes stay.
@@ -1109,6 +1092,7 @@ impl<'a> Reader<'a> {
             quoted: self.quoted,
             cwd,
             inner: false,
+            reads_input: fed_a_program,
         });
         self.feeding = false;
         self.link(ends);
@@ -1283,7 +1267,6 @@ impl<'a> Reader<'a> {
             }
             return;
         }
-        self.reads_file |= op == "<" || op == "<>";
         *next = match op.as_str() {
             "<<" => Next::Heredoc { strip: false },
             "<<-" => Next::Heredoc { strip: true },
@@ -1291,6 +1274,7 @@ impl<'a> Reader<'a> {
             _ => Next::Target {
                 writes: op.contains('>'),
                 stream: op.ends_with('&'),
+                reads: op == "<" || op == "<>",
             },
         };
     }

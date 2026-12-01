@@ -6,8 +6,8 @@ use super::asked::{outside, Found, Limit, DELETES};
 use super::git::{git, git_sub};
 use super::github::{gh, web_call};
 use super::scripts::{awk_only_prints, perl_code_only_substitutes, sed_scripts_only_edit};
-use crate::server::autopilot_limit_words::{program, Command, Cwd, Unread, Word};
-use crate::server::autopilot_write_reach::{names_protected, writes_files, Reach};
+use crate::server::autopilot_limit_words::{program, reads_programs, Command, Cwd, Unread, Word};
+use crate::server::autopilot_write_reach::{holds_protected, names_protected, writes_files, Reach};
 
 /// The program a word names. `name=git` names git too: an alias or a variable set to a command
 /// (`alias p='git push'`) is read as that command.
@@ -146,7 +146,39 @@ pub(super) const PACKAGE_TOOLS: [&str; 6] = ["npm", "pnpm", "bun", "cargo", "yar
 /// Programs that run the command their words hold, or one kept in a file of their own, and
 /// are not among the wrappers whose options are read (autopilot_limit_words/wrappers.rs): what
 /// they run is not judged, so a command that starts one is not read.
-const RUNNERS: [&str; 52] = [
+const RUNNERS: [&str; 84] = [
+    "ssh-agent",
+    "pkexec",
+    "busybox",
+    "toybox",
+    "dbus-run-session",
+    "dbus-launch",
+    "setpriv",
+    "runcon",
+    "numactl",
+    "cgexec",
+    "eatmydata",
+    "faketime",
+    "proxychains",
+    "proxychains4",
+    "tsocks",
+    "catchsegv",
+    "sg",
+    "newgrp",
+    "mosh",
+    "rsh",
+    "chpst",
+    "softlimit",
+    "daemonize",
+    "start-stop-daemon",
+    "launchctl",
+    "nix-shell",
+    "ifne",
+    "watchexec",
+    "nodemon",
+    "direnv",
+    "dotenv",
+    "envdir",
     "xcrun",
     "sandbox-exec",
     "rlwrap",
@@ -199,6 +231,89 @@ const RUNNERS: [&str; 52] = [
     "podman",
     "kubectl",
     "osascript",
+];
+
+/// Whether the rules have a table for a program, by its name lowercased.
+fn ruled_program(name: &str) -> bool {
+    READERS.contains(&name)
+        || RULED.contains(&name)
+        || name.starts_with("git-")
+        || DELETES.contains(&name)
+        || WEB.contains(&name)
+        || writes_files(name)
+}
+
+/// Whether a program's words are what it reads, writes or is asked for, never a command it
+/// hands on to a shell: the programs the rules have a table for, the package tools and the
+/// [`FILTERS`]. For the reader (reader.rs), which holds any other program able to run the
+/// shell that stands among its words.
+pub(super) fn known_program(name: &str) -> bool {
+    ruled_program(name) || PACKAGE_TOOLS.contains(&name) || FILTERS.contains(&name)
+}
+
+/// Whether a program the rules have no table for is declined when it is given something to
+/// read (a pipe, a file, a heredoc), but for the [`FILTERS`].
+const FED_UNKNOWN_PROGRAMS_ARE_DECLINED: bool = true;
+
+/// Programs without a table of their own that only turn what they read into something else,
+/// or hand it to the clipboard or the screen.
+const FILTERS: [&str; 56] = [
+    "base64",
+    "base32",
+    "xxd",
+    "gzip",
+    "gunzip",
+    "zcat",
+    "bzip2",
+    "bunzip2",
+    "xz",
+    "unxz",
+    "zstd",
+    "unzstd",
+    "lz4",
+    "brotli",
+    "less",
+    "more",
+    "bat",
+    "pbcopy",
+    "wl-copy",
+    "xclip",
+    "xsel",
+    "clip",
+    "yq",
+    "fmt",
+    "expand",
+    "unexpand",
+    "pr",
+    "numfmt",
+    "shuf",
+    "iconv",
+    "b2sum",
+    "sum",
+    "fzf",
+    "ghostex",
+    "tree",
+    "file",
+    "openssl",
+    "sha224sum",
+    "sha384sum",
+    "xmllint",
+    "bc",
+    "stty",
+    "rustfmt",
+    "prettier",
+    "black",
+    "gofmt",
+    "shfmt",
+    "clang-format",
+    "magick",
+    "convert",
+    "identify",
+    "montage",
+    "ffmpeg",
+    "ffprobe",
+    "column",
+    "strings",
 ];
 
 /// Whether a program the rules have no table for is declined (see `word_limits`).
@@ -340,7 +455,31 @@ pub(super) fn word_limits(
                     "run" | "run-script" | "exec" | "x" | "dlx"
                 )
             });
-    found.wait(RUNNERS.contains(&name) || scripts, Unread::Runner);
+    // `fd -x` and `fd -X` run a program on what they find.
+    let finder = matches!(name, "fd" | "fdfind")
+        && words[at + 1..].iter().any(|word| {
+            word.starts_open
+                || word.raw.starts_with("--exec")
+                || (word.raw.starts_with('-')
+                    && !word.raw.starts_with("--")
+                    && word.raw.contains(['x', 'X']))
+        });
+    // sqlite3 runs a shell command from its own dot-commands, and pipes what it reads or
+    // writes through one after a `|`.
+    // (A dot-command is one that starts a word: `.shell`, `.system`, `.load`, `.read`, and
+    // `.import`, `.output`, `.once` and `.excel` for the `|`.)
+    let database = matches!(name, "sqlite3" | "sqlite")
+        && words[at + 1..].iter().any(|word| {
+            let text = word.text.trim_start();
+            word.starts_open
+                || [".sh", ".sy", ".lo", ".re", ".im", ".ou", ".on", ".ex"]
+                    .iter()
+                    .any(|dot| text.starts_with(dot) || text.contains(&format!("\n{dot}")))
+        });
+    found.wait(
+        RUNNERS.contains(&name) || scripts || finder || database,
+        Unread::Runner,
+    );
     // `xargs` hands the program words the text does not show: only a program that can do
     // nothing but read and print may take them.
     if command.fed {
@@ -349,15 +488,24 @@ pub(super) fn word_limits(
     }
     // A program this has no rule for, given a word that names a protected place: whether it
     // reads the file or writes it cannot be told.
-    let known = READERS.contains(&name)
-        || RULED.contains(&name)
-        || name.starts_with("git-")
-        || DELETES.contains(&name)
-        || WEB.contains(&name)
-        || writes_files(name);
+    let known = ruled_program(name);
     // CDXC:Autopilot 2026-12-01 WHY: The fifth security review asked for a program allow-list: a command passes only when its program is one the rules know. That is built here and off: with it on, All but limits declines every build tool, script and CLI the rules have no table for (`cargo`, `python3 x.py`, `./run.sh`; between 8% and 31% more of the commands in this computer's transcripts, by how long the list is), which changes what the user decided that level does ("approves anything that is not a hard limit", autopilot/config.rs), so it waits for the user's answer. Off, such a program is judged by the protected places among its words, as before.
     if !known && UNKNOWN_PROGRAMS_ARE_DECLINED && !PACKAGE_TOOLS.contains(&name) {
         found.wait(true, Unread::Runner);
+    }
+    // What a program the rules have no table for does with what it is given to read cannot be
+    // told: some run it (`m4`, `sqlite3`, a program that starts a shell among its words). The
+    // shells and interpreters are judged where the command is read (reader.rs), by whether
+    // their words name the program they run.
+    if !known && command.reads_input && !reads_programs(&word.text) {
+        let hands_on = words[at + 1..]
+            .iter()
+            .any(|word| reads_programs(&word.text));
+        let filter = PACKAGE_TOOLS.contains(&name) || FILTERS.contains(&name);
+        found.wait(
+            hands_on || (FED_UNKNOWN_PROGRAMS_ARE_DECLINED && !filter),
+            Unread::Shell,
+        );
     }
     if known {
         // `rg --pre` names a program to run on every file.
@@ -407,16 +555,36 @@ pub(super) fn word_limits(
                 // By its name, and for a word that is one path of its own, with its links
                 // followed (a sentence handed to a program is judged by its names only).
                 let follows = !word.raw.starts_with('-')
-                    && !word.unknown
+                    && !word.open()
                     && !word.raw.contains(char::is_whitespace);
                 if names_protected(&place)
                     || (follows && found.reach(&place, project_path) == Reach::Protected)
+                    || (word.globs && may_match_protected(&place))
                 {
                     found.wait(true, Unread::Protected);
                 }
             }
         }
     }
+}
+
+/// Whether a path with a wildcard in it may name a protected place: a part that holds the
+/// wildcard starts with a `.` (a `*` alone never matches a name that starts with one), or the
+/// folder before that part is a protected place or holds some (`/e*/hosts`, `~/.config/*`).
+fn may_match_protected(place: &str) -> bool {
+    let wild = |part: &str| part.contains(['*', '?', '[']);
+    let parts: Vec<&str> = place.split('/').collect();
+    let Some(first) = parts.iter().position(|part| wild(part)) else {
+        return false;
+    };
+    let folder = parts[..first].join("/");
+    let folder = if folder.is_empty() && place.starts_with('/') {
+        "/"
+    } else {
+        folder.as_str()
+    };
+    parts.iter().any(|part| wild(part) && part.starts_with('.'))
+        || (!folder.is_empty() && (names_protected(folder) || holds_protected(folder)))
 }
 
 /// `find` that deletes or changes what it finds (`-delete`, or `-exec` with a program that is

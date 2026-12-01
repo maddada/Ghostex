@@ -178,6 +178,27 @@ pub(super) fn gh(command: &Command, index: usize, any: bool, found: &mut Found) 
                 ("config", "set" | "clear-cache") if !any => {
                     found.limits.add(Limit::WriteProtected);
                 }
+                // It writes git's own settings (the program git asks for a login).
+                ("auth", "setup-git") if !any => found.limits.add(Limit::WriteProtected),
+                // An extension is a program gh fetches and runs; a codespace runs what it is
+                // handed somewhere else, and copies files here; a run's files are unpacked
+                // where it runs under names the command does not show.
+                ("extension" | "ext" | "extensions", _) | ("run", "download") => {
+                    found.wait(
+                        leave && !matches!(command.text.as_str(), "list" | "search" | "browse"),
+                        Unread::Gh,
+                    );
+                }
+                ("codespace" | "cs", sub) => {
+                    found.wait(leave && !matches!(sub, "list" | "view"), Unread::Gh);
+                }
+                // What follows `--` is handed to git as its own options.
+                ("repo", "clone" | "fork" | "sync") | ("gist", "clone") | ("pr", "checkout") => {
+                    found.wait(
+                        leave && after.iter().any(|word| word.text == "--"),
+                        Unread::Gh,
+                    );
+                }
                 _ => {}
             }
         }

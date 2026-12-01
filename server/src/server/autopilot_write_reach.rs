@@ -858,6 +858,12 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
             }
             // An option the shell fills in is not one the reader can name.
             writes.unsure |= word.starts_open || word.splits;
+            // GNU's `-T` puts a folder's own contents where the target is: names the command
+            // line does not show.
+            let copies = matches!(name.as_str(), "cp" | "mv" | "install" | "ln");
+            writes.contents |= copies
+                && (text == "--no-target-directory"
+                    || (!text.starts_with("--") && text.contains('T')));
             let next = after.get(at);
             let options = word_options(
                 text,
@@ -876,14 +882,18 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
                         at += usize::from(is_next);
                         let written = spec.long_written.contains(&option)
                             || (option.len() == 1 && spec.written.contains(option));
+                        let open = if is_next {
+                            next.is_some_and(|next| next.open())
+                        } else {
+                            word.open()
+                        };
                         if written {
-                            let open = if is_next {
-                                next.is_some_and(|next| next.open())
-                            } else {
-                                word.open()
-                            };
                             writes.files.push(Written { path: value, open });
                             targeted = true;
+                        }
+                        // GNU's `-b -S ending`: the copy kept of what is written over.
+                        if copies && matches!(option, "S" | "--suffix") {
+                            ending_of(value, open, &mut writes);
                         }
                     }
                 }
@@ -902,7 +912,7 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
             };
             writes.copied.extend(operands[..sources].iter().copied());
             // BSD `cp` and `rsync` copy what is in a folder named with a `/` after it.
-            writes.contents = operands[..sources]
+            writes.contents |= operands[..sources]
                 .iter()
                 .any(|source| source.text.ends_with('/') || base_name(&source.text).is_empty());
         }
@@ -920,7 +930,7 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
         }
         // An archive is unpacked into the folder after `-d`, or the one `unzip` runs in.
         writes.unpacks |= name == "unzip";
-        if name == "unzip" && !after.iter().any(|word| word.text.starts_with("-d")) {
+        if name == "unzip" && !targeted {
             writes.files.push(Written {
                 path: ".",
                 open: false,

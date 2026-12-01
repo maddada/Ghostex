@@ -5760,15 +5760,21 @@ is judged like any other command. That covers an `if`, any other loop, a `for`
 with a pipe or a redirect on it, `( )` and `{ }` groups, functions, `eval`,
 `${NAME:-x}`, braces such as `{a,b}`, a line carried on with a backslash at its
 end, a script handed to a shell or to `python3` in a heredoc or a pipe, setting
-`PATH`, `HOME`, a `GIT_…` or a `GH_…` name, a program that runs another (`make`,
-`npx`, `ssh`, `find -exec` with anything but a program that only reads), a
+`PATH`, `HOME`, `TMPDIR` or another name the shell, git or a tool reads for
+itself (`GIT_…`, `GH_…`, `CARGO_…`, `PYTHONPATH`; `LC_ALL=C` and
+`CARGO_TARGET_DIR` are fine), a shell given an option that is not written out,
+something handed to read to a program Autopilot has no rule for, a program that
+runs another (`make`, `npx`, `ssh`, `find -exec` with anything but a program that
+only reads), a
 variable where a program, a git or gh command or a file to write should be, a
 wildcard (`*`, `?`) in a file to write or delete, an `awk`, `sed` or `perl`
 script that does more than print or substitute, an option it does not know on a
 command that writes files, a copy into the home folder without the file's name,
 a copy of a folder's whole contents, an archive unpacked into the project's top
-folder, a patch applied with `git apply`, and a call to GitHub's API that is not
-plainly a read. The script a shell is handed with `-c` is read by the same
+folder, a patch applied with `git apply`, a `gh` extension, and a call to
+GitHub's API that is not plainly a read. On a Mac, a heredoc inside `$(…)` is
+read only when its text is plain (no quote, bracket or `#`): write
+`git commit -F - <<'EOF'` there. The script a shell is handed with `-c` is read by the same
 rules. After three such declines in
 a row in one session, or twelve in an hour, the next one waits for you. A call to
 GitHub's API counts as what it does: `gh api` merging a pull request is a merge,

@@ -10,11 +10,11 @@
 //!
 //! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words/reader.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes).
 
-use super::words::{named_program, word_limits};
+use super::words::{known_program, named_program, word_limits};
 use crate::autopilot::HardLimits;
 use crate::server::autopilot_command_phrases::asks;
 use crate::server::autopilot_limit_words::{
-    grammar, read, same_shapes, Command, Cwd, Unread, Unreads, Word,
+    grammar, read_knowing, same_shapes, Command, Cwd, Unread, Unreads, Word,
 };
 use crate::server::autopilot_write_reach::{
     base_name, changes_files, deletes_files, holds_protected, is_project_root, makes_link,
@@ -233,10 +233,17 @@ pub(in crate::server) fn asked(
             .to_string()
     });
     let project = project.as_deref().filter(|path| !path.is_empty());
-    let mut reading = read(text);
+    let mut reading = read_knowing(text, known_program);
+    // A tool call's fields arrive as JSON, which is no command; one field alone may be.
+    let fields = tool.starts_with("mcp") && text.trim_start().starts_with('{');
+    let shell = !NOT_SHELL.contains(&tool) && !fields && !changes_files(tool);
     // What the text holds that the grammar Autopilot reads does not (as written, before it is
-    // lowercased).
-    let gate = grammar(text);
+    // lowercased). Only a shell command is held to it: an edit's card is no command line.
+    let gate = if shell {
+        grammar(text)
+    } else {
+        Default::default()
+    };
     let mut found = Found {
         allowed: 128 * text.len() + 16384,
         ..Found::default()
@@ -339,6 +346,10 @@ pub(in crate::server) fn asked(
                         found.wait(true, Unread::Path);
                     } else if found.reach(&format!("{place}/{name}"), project_path)
                         == Reach::Protected
+                        || endings.iter().any(|ending| {
+                            found.reach(&format!("{place}/{name}{ending}"), project_path)
+                                == Reach::Protected
+                        })
                     {
                         found.limits.add(Limit::WriteProtected);
                     }
@@ -405,9 +416,6 @@ pub(in crate::server) fn asked(
     for command in reading.commands.iter().chain(loose.iter().flatten()) {
         word_limits(command, project, project_path, &mut found);
     }
-    // A tool call's fields arrive as JSON, which is no command; one field alone may be.
-    let fields = tool.starts_with("mcp") && text.trim_start().starts_with('{');
-    let shell = !NOT_SHELL.contains(&tool) && !fields && !changes_files(tool);
     // The text test above counted a delete with any word of the text that names a path outside
     // the project (`cd /etc && rm x`); the same by words, for a delete it could not see.
     let runs = || reading.commands.iter().filter(|command| !command.quoted);
@@ -538,6 +546,7 @@ pub(super) fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
                         sure: true,
                         fed: false,
                         inner: false,
+                        reads_input: false,
                     });
                 }
             }
@@ -556,6 +565,7 @@ pub(super) fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
             sure: true,
             fed: false,
             inner: false,
+            reads_input: false,
         });
     }
     commands

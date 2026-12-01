@@ -211,7 +211,7 @@ pub(super) fn awk_only_prints(after: &[crate::server::autopilot_limit_words::Wor
         }
         if !(raw.starts_with('-') && raw.len() > 1) {
             // The first plain word is the program; a variable in it is not text to read.
-            return !word.unknown && awk_program_only_prints(raw);
+            return !word.open() && awk_program_only_prints(raw);
         }
         if word.expands {
             return false;
@@ -224,7 +224,7 @@ pub(super) fn awk_only_prints(after: &[crate::server::autopilot_limit_words::Wor
     }
     after
         .get(at)
-        .is_none_or(|word| !word.unknown && awk_program_only_prints(&word.raw))
+        .is_none_or(|word| !word.open() && awk_program_only_prints(&word.raw))
 }
 
 /// Whether an awk program only reads and prints. It is not parsed into statements, since where
@@ -360,7 +360,7 @@ pub(super) fn sed_scripts_only_edit(after: &[crate::server::autopilot_limit_word
     }
     scripts
         .iter()
-        .all(|script| !script.unknown && sed_only_edits(&script.raw))
+        .all(|script| !script.open() && sed_only_edits(&script.raw))
 }
 
 /// Whether the code `perl` is given with `-e` is nothing but text substitutions (`s/a/b/g`,
@@ -406,7 +406,7 @@ pub(super) fn perl_code_only_substitutes(
         }
         if coded {
             match after.get(at) {
-                Some(code) if !code.unknown && perl_only_substitutes(&code.raw) => at += 1,
+                Some(code) if !code.open() && perl_only_substitutes(&code.raw) => at += 1,
                 _ => return false,
             }
         }
