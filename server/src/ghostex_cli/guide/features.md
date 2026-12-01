@@ -7996,10 +7996,11 @@ Ghostex tells you when an agent needs you: a completion sound when a session
 finishes, an attention state on the session card, system notifications
 (macOS banners, Windows toasts, and Linux desktop notifications; clicking one on
 macOS or Windows opens the session), menu bar badges with running and done counts (click one to jump to the
-session), and terminal bell detection. The phone app has no push notifications
-yet: it plays the attention sound while it is open, and on Android an ongoing
-notification lists your sessions, but an iPhone with the app in the background
-or closed gets no alert.
+session), and terminal bell detection. On iPhone, paired computers can also send
+push notifications through the Expo Push Service while Ghostex is in the
+background or closed (see the phone notification settings below); on Android,
+push notifications are not available yet, and an ongoing notification lists your
+sessions while the app is open.
 Claude progress updates do not trigger completion notifications while Claude
 reports background work still running. Completion notifications arrive when
 Claude finishes after that work completes; requests for your input or permission
@@ -8258,15 +8259,17 @@ a row for every finished session; one that did not alert is already marked read.
 
 To hear and see alerts only when you are needed, set Alert me for under Settings >
 Notifications to Needs you only (`attentionAlertsFor`, `all` by default). The
-sound and the system notification then come only when an agent
-asks you something, waits for your permission or approval, shows a connector
-card, or ends its message with a 🛑 Blocked or ❓ Needs you section. You can also
+sound, the system notification, and phone push notifications from this computer
+then come only when an agent asks you something, waits for your permission or
+approval, shows a connector card, or ends its message with a 🛑 Blocked or ❓
+Needs you section. Routine turn ends from Autopilot's supervisor session never
+push even under All. You can also
 set a separate sound for when an agent needs you under Settings > Notifications >
 Agent needs you sound (`needsYouSound`, `same` by default to match Agent finished
 sound). The Notifications
-bell and the sidebar dots still show every finished session. The phone app has
+bell and the sidebar dots still show every finished session. The phone app also has
 its own Alert me for under Settings > Notifications, with the same choices, for
-its attention sound and its Finished notifications. `ghostex sessions
+its in-app attention sound and local Finished notifications. `ghostex sessions
 --json --full` shows `handoverNeedsYou` under `attention` for a finished turn
 that ended with Blocked or Needs you.
 
