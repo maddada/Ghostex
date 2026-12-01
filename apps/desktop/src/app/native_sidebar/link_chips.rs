@@ -301,14 +301,23 @@ impl GhostexGpuiApp {
             session.is_focused,
             session.is_visible,
         );
-        let show_suggested_badge = !super::threads::is_coordinator(session)
-            && !session.is_chief
-            && !super::threads::is_coordinator_thread(session);
-        links.row_for(
+        let coordinator = super::threads::is_coordinator(session);
+        let show_suggested_badge =
+            !coordinator && !session.is_chief && !super::threads::is_coordinator_thread(session);
+        let mut row = links.row_for(
             self.native_session_links_display(),
             selected,
             show_suggested_badge,
-        )
+        );
+        // CDXC:SessionLinks 2026-12-01 DECISION: User, pointing at "#975" on a coordinator row:
+        // "pls don't show the linked linear or github etc issue here for coordinators". A
+        // coordinator row draws no links badge (any tracker, "+N" too); its computer icon,
+        // workers count and status dot stay, hovering it still opens the links card, and its
+        // threads and ordinary sessions keep their badge.
+        if coordinator {
+            row.badge = None;
+        }
+        row
     }
 
     /// How many lines the row draws under its title line: its worktree's branch
