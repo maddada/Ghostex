@@ -123,11 +123,11 @@ impl AccountsTab {
             .into_any_element()
     }
 
-    /// The list's foot: the logos of the providers with no account here yet (each starts that
+    /// The list's foot: a logo per provider that can take an account (each starts that
     /// provider's sign-in, as its row in Add account does) over the Add account button.
     ///
     /// CDXC:Settings 2026-12-01 DECISION:
-    /// User: "we need to show icons for accounts they didn't add at bottom of list of accounts and have button called Add account (ppl dont kno how to add an account)". Cursor, Antigravity and Copilot get no group in the list until one is added, so their logos sit at its foot; Claude and Codex always have a group with its own "No accounts added" row, so they are not repeated there. The one Add account button moved here from the top of the list (supersedes that part of the Settings 2026-11-05 decision below).
+    /// User (Q330): "we need to show icons for accounts they didn't add at bottom of liust of accounts and have button called Add account (ppl dont kno how to add an account)". Then, on the approved page (Q335, "bottom only"): "i want you to show claude and codex there above + add account and i want those icons to fill the width". So the one Add account button sits at the foot of the list (supersedes the part of the Settings 2026-11-05 decision below that put it above the list), and over it a row of logos fills the list's width: Claude and Codex always (they take several accounts), and Cursor, Antigravity and Copilot while none of that kind is added.
     fn render_list_add(
         &mut self,
         p: &SettingsPalette,
@@ -135,20 +135,28 @@ impl AccountsTab {
         pane: &Pane,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let missing: Vec<&'static str> = self
-            .offered_usage_providers(cx)
-            .into_iter()
-            .filter(|provider| data.listed(provider).is_empty())
+        let logos: Vec<&'static str> = self
+            .sign_in_providers(cx)
+            .iter()
+            .copied()
+            .chain(
+                self.offered_usage_providers(cx)
+                    .into_iter()
+                    .filter(|provider| data.listed(provider).is_empty()),
+            )
             .collect();
         let hover = p.foreground_alpha(0.06);
-        let any_missing = !missing.is_empty();
+        let any_logo = !logos.is_empty();
         let logos = h_flex()
+            .w_full()
             .gap(px(4.0))
-            .children(missing.into_iter().map(|provider| {
+            .children(logos.into_iter().map(|provider| {
                 let pick_data = data.clone();
                 div()
                     .id(SharedString::from(format!("accounts-add-{provider}")))
-                    .size(px(28.0))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(28.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -168,7 +176,7 @@ impl AccountsTab {
             .pt(px(2.0))
             .pb(px(2.0))
             .gap(px(8.0))
-            .when(any_missing, |this| this.child(logos))
+            .when(any_logo, |this| this.child(logos))
             .child(settings_sized_button(
                 p,
                 "accounts-add",

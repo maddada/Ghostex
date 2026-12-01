@@ -962,7 +962,7 @@ impl AccountsTab {
 /// One Antigravity account per computer, on the Antigravity entry and on Add Antigravity.
 ///
 /// CDXC:AgentProviders 2026-12-01 DECISION:
-/// User: "we need to explain that we dont support multi account on 1 machine for antigravity". A quiet note (not a row subtitle, CDXC:Settings 2026-09-09 in fields/row.rs) says Ghostex uses the one account signed in on this computer, that taking turns between several accounts on one computer can get an account banned, and that another account belongs on another computer, with a coordinator's threads there. It names no CLIProxyAPI: Ghostex refuses hubs that hold an Antigravity login (server/src/accounts/hub/mod.rs).
+/// User (Q330): "we need to explain that we dont support multi account on 1 machine for antigravity". On the approved page they picked Antigravity only (Q337) and no CLIProxyAPI mention (Q336, which Ghostex refuses for an Antigravity login, server/src/accounts/hub/mod.rs), and added: "please mention that using antigravity regularly on ghostex is safe as per the latest google policy (1st Dec 2026)". A quiet note (not a row subtitle, CDXC:Settings 2026-09-09 in fields/row.rs) says exactly that and no more about the policy: one account per computer, regular use in Ghostex is safe as per that policy, switching between several accounts on one computer can get an account banned, and another account belongs on another computer with a coordinator's threads there.
 fn antigravity_one_account_note(p: &SettingsPalette) -> AnyElement {
     div()
         .text_size(px(12.0))
@@ -972,4 +972,4 @@ fn antigravity_one_account_note(p: &SettingsPalette) -> AnyElement {
         .into_any_element()
 }
 
-const ANTIGRAVITY_ONE_ACCOUNT: &str = "Antigravity works with one account per computer: the one signed in here. Switching between several accounts on one computer isn't recommended, since it can get an account banned. To use another account, sign it in on another computer and run a coordinator's threads there.";
+const ANTIGRAVITY_ONE_ACCOUNT: &str = "Antigravity works with one account per computer: the one signed in here. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since it can get an account banned. To use another account, sign it in on another computer and run a coordinator's threads there.";
