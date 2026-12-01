@@ -286,10 +286,12 @@ impl Engine<'_> {
             if !self.category_ready(prefix)? {
                 continue;
             }
-            let (mut current, defaults) = self.category_values(prefix)?;
-            if prefix == SIDEBAR_ORGANIZATION {
-                self.keep_status_entries_exported(&mut current);
-            }
+            let (current, defaults) = self.category_values(prefix)?;
+            // The Session Tags list an older app saved without the status entries went in with
+            // them put back; the baseline still takes the list as saved here (sidebar_tags.rs).
+            let repaired_key = (prefix == SIDEBAR_ORGANIZATION
+                && self.keep_status_entries_exported(&current))
+            .then(super::sidebar_tags::tag_list_key);
             match self.store.value_baselines.get(prefix).cloned() {
                 None => {
                     for (key, value) in &current {
@@ -300,6 +302,9 @@ impl Engine<'_> {
                 }
                 Some(baseline) => {
                     for (key, value) in &current {
+                        if repaired_key.as_ref() == Some(key) {
+                            continue;
+                        }
                         if baseline.contains_key(key) || setting_of_sync_key(key).is_none() {
                             if baseline.get(key) != Some(value)
                                 && !drops_sign_ins_choice(key, value)

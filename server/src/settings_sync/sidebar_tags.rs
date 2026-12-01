@@ -142,25 +142,31 @@ impl Engine<'_> {
     }
 
     /// Before this computer's own values are taken into the entries: a Session Tags list saved here
-    /// since the last step that lacks status entries the synced list holds gets them back where the
-    /// synced list has them, and the app saves the repaired list (an older desktop app saved it).
-    /// A list still at its default whose only difference from the last step is the status entries
-    /// the default gained is no edit made here.
-    pub(super) fn keep_status_entries_exported(&mut self, current: &mut BTreeMap<String, Value>) {
+    /// since the last step that lacks status entries the synced list holds goes in as an edit with
+    /// them put back where the synced list has them, and the app saves the repaired list (an older
+    /// desktop app saved it). Returns whether it took the list in, so the caller leaves the key
+    /// alone. A list still at its default whose only difference from the last step is the status
+    /// entries the default gained is no edit made here.
+    ///
+    /// CDXC:SettingsSync 2026-12-01 WHY: the baseline keeps the list as saved here, not the repaired one. With the repaired list as the baseline, the export a merge's import runs again in the same step (and every step until the app saved the repair) found the unrepaired file differing from it and repaired it again as a newer edit, so a newer tag edit another computer made in that sync was overwritten by this computer's older tags (review of #760, point 4). Now the file's list is an edit made here only once per change.
+    pub(super) fn keep_status_entries_exported(
+        &mut self,
+        current: &BTreeMap<String, Value>,
+    ) -> bool {
         let key = tag_list_key();
         let Some(value) = current.get(&key).cloned() else {
-            return;
+            return false;
         };
         let saved_here = self
             .settings()
             .and_then(|settings| settings.get(TAG_LIST_SETTING))
             .is_some();
         let Some(baseline) = self.store.value_baselines.get_mut("spaces") else {
-            return;
+            return false;
         };
         let before = baseline.get(&key);
         if before == Some(&value) {
-            return;
+            return false;
         }
         // CDXC:SettingsSync 2026-11-14 WHY: the shipped default of the list starts with the status entries now, so on a computer that never saved the list the update alone changed what it reads; taking that in as an edit would replace a list another computer arranged while this one's app was closed.
         if !saved_here
@@ -169,7 +175,7 @@ impl Engine<'_> {
             })
         {
             baseline.insert(key, value);
-            return;
+            return false;
         }
         let synced = self
             .store
@@ -177,10 +183,11 @@ impl Engine<'_> {
             .get(&key)
             .and_then(|entry| entry.value.clone());
         let Some(repaired) = synced.and_then(|synced| keep_status_entries(&synced, &value)) else {
-            return;
+            return false;
         };
         self.settings_patch
             .insert(TAG_LIST_SETTING.to_string(), repaired.clone());
-        current.insert(key, repaired);
+        self.edit(&key, Some(repaired));
+        true
     }
 }
