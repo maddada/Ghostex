@@ -208,6 +208,7 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
         return;
     }
     if let Some(handle) = handle {
+        let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
         let _ = handle.update(cx, |_, window, _| window.remove_window());
         // A composer closed by the user (the note added or dismissed) gives the keyboard back to
         // the editor.
@@ -216,9 +217,9 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
             && let Some(main) = main
         {
             let _ = main.update(cx, |_, window, cx| {
-                crate::app::window_activation::activate_window_if_frontmost(
+                crate::app::window_activation::activate_window_if_allowed(
                     window,
-                    cx,
+                    was_frontmost,
                     "docs comment composer closed",
                 );
                 let editor = app
@@ -295,6 +296,7 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
                     |view: &mut DocsComposerWindowView, window, cx| {
                         if window.is_window_active() {
                             view.focus_field(window, cx);
+                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
                         }
                     },
                 ),

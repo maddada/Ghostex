@@ -2230,15 +2230,21 @@ static NSView *GhostexGpuiCEFMarkFocusedResponder(id responder) {
   return nil;
 }
 
-void GhostexGpuiCEFFocusNativeView(void *nativeView) {
+extern bool GhostexGpuiMayTakeKeyboard(void);
+
+bool GhostexGpuiCEFFocusNativeView(void *nativeView) {
   NSView *view = (__bridge NSView *)nativeView;
   if (!view) {
-    return;
+    return false;
   }
 
   NSWindow *window = view.window;
   if (!window) {
-    return;
+    return false;
+  }
+
+  if (!GhostexGpuiMayTakeKeyboard()) {
+    return false;
   }
 
   /*
@@ -2254,6 +2260,7 @@ void GhostexGpuiCEFFocusNativeView(void *nativeView) {
   }
   GhostexGpuiSidebarRevealFocusEditable(nativeView);
   [window makeFirstResponder:view];
+  return true;
 }
 
 void GhostexGpuiCEFActivateNativeViewWindow(void *nativeView) {
@@ -2271,10 +2278,10 @@ void GhostexGpuiCEFActivateNativeViewWindow(void *nativeView) {
    Activate the real DevTools window before focusing its registered CEF root
    so normal responder-chain Copy/Paste reaches the popup browser.
   */
-  if (!GhostexGpuiCEFMarkNativeViewFocused(nativeView)) {
-    GhostexGpuiCEFClearActiveNativeView();
-  }
-  if (NSApp.active) {
+  if (GhostexGpuiMayTakeKeyboard()) {
+    if (!GhostexGpuiCEFMarkNativeViewFocused(nativeView)) {
+      GhostexGpuiCEFClearActiveNativeView();
+    }
     [window makeKeyAndOrderFront:nil];
     [window makeFirstResponder:view];
   }

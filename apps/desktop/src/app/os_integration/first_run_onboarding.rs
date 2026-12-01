@@ -219,8 +219,12 @@ impl GhostexGpuiApp {
                 if let Some((base_sidebar_state, show_intro_video)) =
                     first_launch_setup_sidebar_state
                 {
-                    if !crate::app::window_activation::may_take_keyboard(cx) {
-                        crate::app::window_activation::log_held("onboarding");
+                    if !crate::app::window_activation::may_take_keyboard(cx)
+                        || this.has_open_app_modal()
+                    {
+                        if !crate::app::window_activation::may_take_keyboard(cx) {
+                            crate::app::window_activation::log_held("onboarding");
+                        }
                         ONBOARDING_HELD_FOR_RETURN.with(|held| {
                             *held.borrow_mut() = Some((base_sidebar_state, show_intro_video));
                         });
@@ -696,21 +700,59 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether this workspace window currently has an app modal open.
+    pub(crate) fn has_open_app_modal(&self) -> bool {
+        self.native_app_modal.is_some() || self.app_modal_window.is_some()
+    }
+
     /// The user came back to Ghostex: what waited for them while they were in another app opens now
-    /// (the notice modal, dialogs, the security notice, onboarding, deferred web-runtime modals,
-    /// and Connect a Device after the first reply).
-    pub(crate) fn release_popups_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
+    /// (the notice modal, and at most one held app modal per turn so earlier modals are never
+    /// clobbered; remaining held modals drain one by one when the current modal closes).
+    pub(crate) fn release_popups_held_for_return(
+        &mut self,
+        another_window_has_modal: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !crate::app::window_activation::may_take_keyboard(cx) {
+            return another_window_has_modal || self.has_open_app_modal();
+        }
         self.release_app_notices_held_for_return(cx);
-        self.open_app_modals_held_for_return(cx);
-        self.open_app_modal_windows_held_for_return(cx);
-        self.open_cef_deferred_modal_held_for_return(cx);
+        if another_window_has_modal || self.has_open_app_modal() {
+            return true;
+        }
         self.open_onboarding_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
         self.open_security_notice_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
+        self.open_app_modals_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
+        self.open_app_modal_windows_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
+        self.open_cef_deferred_modal_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
         // Held the same way: it only opens from a draw with Ghostex in front.
         self.maybe_open_native_mode_intro(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
         if CONNECT_DEVICE_HELD.load(std::sync::atomic::Ordering::Relaxed) {
             self.open_queued_connect_device_after_reply(1, cx);
+            if self.has_open_app_modal() {
+                return true;
+            }
         }
+        self.open_crash_report_held_for_return(cx);
+        self.has_open_app_modal()
     }
 
     /// Connect a Device just closed: Add a computer, when setup queued it and the phone went first.

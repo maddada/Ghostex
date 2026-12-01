@@ -95,8 +95,13 @@ impl GhostexGpuiApp {
         let toasts = self.app_toasts.clone();
         if let Some(handle) = self.app_toast_window {
             if self.app_toast_window_height == stack_height {
+                let main_window_native_view = self.parent_ns_view;
                 let update_result = handle.update(cx, |toast_window_entity, toast_window, cx| {
                     toast_window_entity.set_toasts(toasts.clone(), cx);
+                    ensure_gpui_child_window_visible_above_parent(
+                        toast_window,
+                        main_window_native_view,
+                    );
                     toast_window.refresh();
                 });
                 if update_result.is_ok() {

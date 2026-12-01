@@ -838,6 +838,12 @@ pub(crate) async fn handle_renderer_command_http(
             );
         }
     }
+    if action == "openSettings" {
+        payload.remove("userInitiated");
+        if crate::switch_requests::caller_agent_session(state, caller).is_none() {
+            payload.insert("userInitiated".to_string(), Value::Bool(true));
+        }
+    }
     let answer = if action == "updateSettingsPatch" {
         save_settings_patch(state, payload, timeout_ms).await
     } else {

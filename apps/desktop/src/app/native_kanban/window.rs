@@ -195,16 +195,24 @@ impl GhostexGpuiApp {
             let opened = cx.open_window(options, move |window, cx| {
                 window.set_window_title(&title);
                 let drawn = Some(kanban_window_signature(observed.read(cx)));
-                let root = cx.new(|cx: &mut Context<KanbanWindowRoot>| KanbanWindowRoot {
-                    app: observed.downgrade(),
-                    drawn,
-                    _subscription: cx.observe(&observed, |root: &mut KanbanWindowRoot, app, cx| {
-                        let signature = Some(kanban_window_signature(app.read(cx)));
-                        if root.drawn != signature {
-                            root.drawn = signature;
-                            cx.notify();
+                let root = cx.new(|cx: &mut Context<KanbanWindowRoot>| {
+                    cx.observe_window_activation(window, |_, window, cx| {
+                        if window.is_window_active() {
+                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
                         }
-                    }),
+                    })
+                    .detach();
+                    KanbanWindowRoot {
+                        app: observed.downgrade(),
+                        drawn,
+                        _subscription: cx.observe(&observed, |root: &mut KanbanWindowRoot, app, cx| {
+                            let signature = Some(kanban_window_signature(app.read(cx)));
+                            if root.drawn != signature {
+                                root.drawn = signature;
+                                cx.notify();
+                            }
+                        }),
+                    }
                 });
                 // The window's own close control puts the board back in the panel.
                 let window_id = window.window_handle().window_id();

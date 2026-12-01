@@ -610,6 +610,37 @@ pub(crate) fn remove_gpui_app_toast_popup_window_chrome(
     }
 }
 
+#[cfg(all(target_os = "macos", not(ghostex_web)))]
+pub(crate) fn ensure_gpui_child_window_visible_above_parent(
+    window: &mut Window,
+    parent_native_view: *mut std::ffi::c_void,
+) {
+    unsafe extern "C" {
+        fn GhostexGpuiEnsureChildWindowVisibleAboveParent(
+            child_native_view: *mut std::ffi::c_void,
+            parent_native_view: *mut std::ffi::c_void,
+        );
+    }
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    if let RawWindowHandle::AppKit(handle) = handle.as_raw() {
+        unsafe {
+            GhostexGpuiEnsureChildWindowVisibleAboveParent(
+                handle.ns_view.as_ptr(),
+                parent_native_view,
+            );
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "macos", not(ghostex_web))))]
+pub(crate) fn ensure_gpui_child_window_visible_above_parent(
+    _window: &mut Window,
+    _parent_native_view: *mut std::ffi::c_void,
+) {
+}
+
 /// A toast can open while Ghostex is in the background (an agent finished), when GPUI would leave
 /// its pop-up unowned and topmost over the app in front; it belongs to the main window instead.
 #[cfg(all(target_os = "windows", not(ghostex_web)))]

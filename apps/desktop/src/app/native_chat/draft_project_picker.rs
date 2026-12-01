@@ -1155,6 +1155,7 @@ impl ProjectPickerCard {
             }) else {
                 return;
             };
+            let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
             if let Some(handle) = handle {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
@@ -1162,9 +1163,9 @@ impl ProjectPickerCard {
                 return;
             };
             let _ = main.update(cx, |_, window, cx| {
-                crate::app::window_activation::activate_window_if_frontmost(
+                crate::app::window_activation::activate_window_if_allowed(
                     window,
-                    cx,
+                    was_frontmost,
                     "draft project picker closed",
                 );
                 let _ = chat.update(cx, |chat, cx| {

@@ -706,14 +706,15 @@ impl NativeChatView {
         let main_window = self.main_window.filter(|_| !self.pane_hidden);
         let chat = cx.weak_entity();
         cx.defer(move |cx| {
+            let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
             let _ = handle.update(cx, |_, window, _| window.remove_window());
             if let Some(main_window) = main_window {
                 let _ = main_window.update(cx, |_, window, cx| {
                     // The panel also closes on its own when its ask leaves the dock (answered or
                     // withdrawn elsewhere), which must not pull Ghostex in front of another app.
-                    crate::app::window_activation::activate_window_if_frontmost(
+                    crate::app::window_activation::activate_window_if_allowed(
                         window,
-                        cx,
+                        was_frontmost,
                         "dock ask panel closed",
                     );
                     let _ = chat.update(cx, |chat, cx| {

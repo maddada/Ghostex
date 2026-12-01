@@ -765,6 +765,7 @@ impl GhostexGpuiApp {
     /// session leaves its popup, shows in this window's focused pane and this window comes
     /// forward.
     pub(crate) fn bring_back_session_popup(&mut self, row_id: &str, cx: &mut Context<Self>) {
+        let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
         if !self.close_session_popup(row_id, cx) {
             return;
         }
@@ -775,10 +776,10 @@ impl GhostexGpuiApp {
         );
         if let Some(main) = self.main_window_handle {
             cx.defer(move |cx| {
-                let _ = main.update(cx, |_, window, cx| {
-                    crate::app::window_activation::activate_window_if_frontmost(
+                let _ = main.update(cx, |_, window, _| {
+                    crate::app::window_activation::activate_window_if_allowed(
                         window,
-                        cx,
+                        was_frontmost,
                         "session popup brought back",
                     );
                 });

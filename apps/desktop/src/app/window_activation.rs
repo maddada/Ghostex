@@ -57,14 +57,18 @@ pub(crate) fn ghostex_is_frontmost(cx: &App) -> bool {
         unsafe { GetWindowThreadProcessId(foreground, &mut process_id) };
         process_id == unsafe { GetCurrentProcessId() }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        cx.active_window().is_some() || crate::cef::x11_input_focus_belongs_to_ghostex()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         cx.active_window().is_some()
     }
 }
 
 /// Whether the user brought Ghostex forward a moment ago.
-fn user_asked_recently() -> bool {
+pub(crate) fn user_asked_recently() -> bool {
     LAST_USER_ACTIVATION
         .lock()
         .ok()
@@ -85,6 +89,15 @@ pub(crate) fn bring_ghostex_forward_for_user(cx: &mut App, reason: &'static str)
     if let Ok(mut last) = LAST_USER_ACTIVATION.lock() {
         *last = Some(Instant::now());
     }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn GhostexGpuiNoteUserActivationGrace(duration_seconds: f64);
+        }
+        unsafe {
+            GhostexGpuiNoteUserActivationGrace(USER_ACTIVATION_GRACE.as_secs_f64());
+        }
+    }
     support_logs::append_always(
         GpuiSupportLog::HostLifecycle,
         "gpui.activation.app",
@@ -101,7 +114,18 @@ pub(crate) fn activate_window_if_frontmost(
     cx: &App,
     reason: &'static str,
 ) -> bool {
-    if !may_take_keyboard(cx) {
+    activate_window_if_allowed(window, may_take_keyboard(cx), reason)
+}
+
+/// Makes `window` key when `allowed` was captured before an owned popup or modal was removed
+/// (on Linux X11, `remove_window()` clears GPUI's active window synchronously before the window
+/// manager delivers `FocusIn` back to the main window).
+pub(crate) fn activate_window_if_allowed(
+    window: &mut Window,
+    allowed: bool,
+    reason: &'static str,
+) -> bool {
+    if !allowed {
         log_held(reason);
         return false;
     }

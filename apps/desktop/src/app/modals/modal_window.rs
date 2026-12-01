@@ -284,12 +284,17 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The user came back to Ghostex: app modals opened directly while another app was frontmost
-    /// open now, in the order they were requested.
+    /// The user came back to Ghostex: open the next directly-requested app modal that waited while
+    /// another app was frontmost, leaving any remaining queued modals for when this one closes.
     pub(crate) fn open_app_modal_windows_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
-        let held =
-            APP_MODAL_OPENS_HELD_FOR_RETURN.with(|held| std::mem::take(&mut *held.borrow_mut()));
-        for (modal, open_message) in held {
+        while !self.has_open_app_modal() && crate::app::window_activation::may_take_keyboard(cx) {
+            let next = APP_MODAL_OPENS_HELD_FOR_RETURN.with(|held| {
+                let mut held = held.borrow_mut();
+                (!held.is_empty()).then(|| held.remove(0))
+            });
+            let Some((modal, open_message)) = next else {
+                break;
+            };
             self.open_gpui_app_modal_window(modal, open_message, serde_json::Value::Null, None, cx);
         }
     }
@@ -516,7 +521,7 @@ impl GhostexGpuiApp {
                     cx,
                     "extension modal",
                 );
-                GpuiAppModalHostWindow::new(
+                let host = GpuiAppModalHostWindow::new(
                     modal_window,
                     url,
                     modal,
@@ -524,7 +529,16 @@ impl GhostexGpuiApp {
                     extension_bridge,
                     palette,
                     cx,
-                )
+                );
+                host.update(cx, |_, cx| {
+                    cx.observe_window_activation(modal_window, |_, window, cx| {
+                        if window.is_window_active() {
+                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+                        }
+                    })
+                    .detach();
+                });
+                host
             })
             .ok();
         if let Some(handle) = self.app_modal_window {
@@ -668,6 +682,8 @@ impl GhostexGpuiApp {
     /// A command terminal captured at open time wins, and a handoff the modal's own action already requested (Quick Access opening a session, a picker launching an agent) is left to run instead of being replaced.
     pub(crate) fn restore_keyboard_focus_after_app_modal(&mut self, cx: &mut gpui::Context<Self>) {
         self.activate_main_window_after_app_modal(cx);
+        // Drain the next held modal on the next turn if nothing else opens synchronously.
+        crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
         if let Some(target) = self.app_modal_command_return_focus_target.take()
             && restore_command_pane_app_modal_return_focus(&mut self.command_pane, target)
         {

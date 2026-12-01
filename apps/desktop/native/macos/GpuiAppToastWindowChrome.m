@@ -4,7 +4,116 @@
 
 extern void GhostexGpuiCEFFocusGpuiRootView(void *nativeView);
 extern NSWindow *GhostexGpuiCarryingWindow(NSWindow *window);
-extern void GhostexGpuiCEFFocusNativeView(void *nativeView);
+extern bool GhostexGpuiCEFFocusNativeView(void *nativeView);
+
+static double gGhostexUserActivationGraceUntil = 0.0;
+
+void GhostexGpuiNoteUserActivationGrace(double durationSeconds) {
+  if (durationSeconds <= 0.0) {
+    return;
+  }
+  double until = CACurrentMediaTime() + durationSeconds;
+  if (until > gGhostexUserActivationGraceUntil) {
+    gGhostexUserActivationGraceUntil = until;
+  }
+}
+
+bool GhostexGpuiMayTakeKeyboard(void) {
+  @autoreleasepool {
+    return NSApp.active || CACurrentMediaTime() < gGhostexUserActivationGraceUntil;
+  }
+}
+
+static void GhostexGpuiOrderChildWhenParentVisible(NSWindow *child,
+                                                   NSWindow *parent) {
+  if (child == nil || parent == nil || child == parent || child.isVisible) {
+    return;
+  }
+  if (parent.isVisible) {
+    child.level = parent.level;
+    if (child.parentWindow != parent) {
+      [parent addChildWindow:child ordered:NSWindowAbove];
+    }
+    [child orderWindow:NSWindowAbove relativeTo:parent.windowNumber];
+    return;
+  }
+  NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+  __weak NSWindow *weakChild = child;
+  __weak NSWindow *weakParent = parent;
+  __block NSArray<id> *observers = nil;
+  void (^cleanup)(void) = ^{
+    if (observers != nil) {
+      for (id observer in observers) {
+        [center removeObserver:observer];
+      }
+      observers = nil;
+    }
+  };
+  void (^maybeOrderIn)(NSNotification *) = ^(NSNotification *note) {
+    (void)note;
+    NSWindow *strongChild = weakChild;
+    NSWindow *strongParent = weakParent;
+    if (strongChild == nil || strongParent == nil ||
+        strongChild.parentWindow != strongParent) {
+      cleanup();
+      return;
+    }
+    if (strongParent.isVisible) {
+      if (!strongChild.isVisible) {
+        strongChild.level = strongParent.level;
+        [strongChild orderWindow:NSWindowAbove
+                      relativeTo:strongParent.windowNumber];
+      }
+      cleanup();
+    }
+  };
+  id unhideObserver = [center
+      addObserverForName:NSApplicationDidUnhideNotification
+                  object:NSApp
+                   queue:nil
+              usingBlock:maybeOrderIn];
+  id deminiObserver = [center
+      addObserverForName:NSWindowDidDeminiaturizeNotification
+                  object:parent
+                   queue:nil
+              usingBlock:maybeOrderIn];
+  id keyObserver = [center
+      addObserverForName:NSWindowDidBecomeKeyNotification
+                  object:parent
+                   queue:nil
+              usingBlock:maybeOrderIn];
+  id activeObserver = [center
+      addObserverForName:NSApplicationDidBecomeActiveNotification
+                  object:NSApp
+                   queue:nil
+              usingBlock:maybeOrderIn];
+  id closeObserver = [center
+      addObserverForName:NSWindowWillCloseNotification
+                  object:child
+                   queue:nil
+              usingBlock:^(NSNotification *note) {
+                (void)note;
+                cleanup();
+              }];
+  observers = @[
+    unhideObserver, deminiObserver, keyObserver, activeObserver, closeObserver
+  ];
+}
+
+void GhostexGpuiEnsureChildWindowVisibleAboveParent(void *childNativeView,
+                                                   void *parentNativeView) {
+  @autoreleasepool {
+    if (childNativeView == NULL || parentNativeView == NULL) {
+      return;
+    }
+    NSWindow *child = ((__bridge NSView *)childNativeView).window;
+    NSWindow *parent = ((__bridge NSView *)parentNativeView).window;
+    if (child == nil || parent == nil || child == parent) {
+      return;
+    }
+    GhostexGpuiOrderChildWhenParentVisible(child, parent);
+  }
+}
 
 @interface GhostexUsageKeyboardFocus : NSObject
 @property(nonatomic, weak) NSResponder *previous;
@@ -121,6 +230,8 @@ void GhostexGpuiAttachToastPopupToMainWindow(void *toastNativeView,
     }
     if (mainWindow.isVisible) {
       [toastWindow orderWindow:NSWindowAbove relativeTo:mainWindow.windowNumber];
+    } else {
+      GhostexGpuiOrderChildWhenParentVisible(toastWindow, mainWindow);
     }
   }
 }
@@ -168,10 +279,12 @@ static void GhostexGpuiAttachChildWindow(void *modalNativeView,
                     observer = nil;
                   }
                 }];
-    if (activate && NSApp.active) {
+    if (activate && GhostexGpuiMayTakeKeyboard()) {
       [modalWindow makeKeyAndOrderFront:nil];
     } else if (mainWindow.isVisible) {
       [modalWindow orderWindow:NSWindowAbove relativeTo:mainWindow.windowNumber];
+    } else if (activate) {
+      GhostexGpuiOrderChildWhenParentVisible(modalWindow, mainWindow);
     }
   }
 }
@@ -341,9 +454,10 @@ void GhostexGpuiPrepareTitlebarPopupWindow(void *nativeView) {
       ((NSPanel *)window).becomesKeyOnlyIfNeeded = YES;
       window.hidesOnDeactivate = NO;
     }
-    if (NSApp.active) {
+    if (GhostexGpuiMayTakeKeyboard()) {
       [window orderFrontRegardless];
     } else {
+      window.level = NSNormalWindowLevel;
       [window orderFront:nil];
     }
   }

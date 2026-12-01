@@ -195,12 +195,13 @@ impl GhostexGpuiApp {
         };
         let main = self.main_window_handle;
         cx.defer(move |cx| {
+            let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
             let _ = handle.update(cx, |_, window, _| window.remove_window());
             if let Some(main) = main {
-                let _ = main.update(cx, |_, window, cx| {
-                    crate::app::window_activation::activate_window_if_frontmost(
+                let _ = main.update(cx, |_, window, _| {
+                    crate::app::window_activation::activate_window_if_allowed(
                         window,
-                        cx,
+                        was_frontmost,
                         "picture viewer closed",
                     );
                 });

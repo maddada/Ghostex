@@ -215,6 +215,9 @@ fn apply_frosted_overlay(
     if let (Some(frame), Some(handle)) = (wanted, handle)
         && super::child_window::move_child_window(handle.into(), parent, frame, cx)
     {
+        let _ = handle.update(cx, |_, window, _| {
+            ensure_overlay_window_visible(window, parent);
+        });
         finish(&chat, overlay, Some(handle), wanted, cx);
         return;
     }
@@ -531,8 +534,32 @@ fn attach_overlay_window(window: &mut Window, parent: *mut std::ffi::c_void) {
         && let RawWindowHandle::AppKit(handle) = handle.as_raw()
     {
         unsafe { GhostexGpuiAttachComposerSuggestionsWindow(handle.ns_view.as_ptr(), parent) };
+        ensure_overlay_window_visible(window, parent);
     }
 }
+
+/// Orders a `show: false` macOS overlay above its parent as soon as the parent is visible (for
+/// pills created while Ghostex was hidden via Cmd-H or minimized).
+#[cfg(all(target_os = "macos", not(ghostex_web)))]
+fn ensure_overlay_window_visible(window: &mut Window, parent: *mut std::ffi::c_void) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    unsafe extern "C" {
+        fn GhostexGpuiEnsureChildWindowVisibleAboveParent(
+            view: *mut std::ffi::c_void,
+            parent: *mut std::ffi::c_void,
+        );
+    }
+    if let Ok(handle) = HasWindowHandle::window_handle(window)
+        && let RawWindowHandle::AppKit(handle) = handle.as_raw()
+    {
+        unsafe {
+            GhostexGpuiEnsureChildWindowVisibleAboveParent(handle.ns_view.as_ptr(), parent);
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "macos", not(ghostex_web))))]
+fn ensure_overlay_window_visible(_: &mut Window, _: *mut std::ffi::c_void) {}
 
 /// A click on the pill must leave the keyboard with the chat's window, as the frosted menu hosts do
 /// (`frosted_host.rs`).

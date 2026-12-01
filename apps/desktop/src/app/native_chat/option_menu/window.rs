@@ -289,14 +289,15 @@ impl ChatOptionMenu {
         let identity = cx.entity_id();
         let pill = self.pill.take();
         cx.defer(move |cx| {
+            let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
             for handle in windows.into_iter().rev() {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
             let _ = source.update(cx, |_, window, cx| {
                 if restore_focus {
-                    crate::app::window_activation::activate_window_if_frontmost(
+                    crate::app::window_activation::activate_window_if_allowed(
                         window,
-                        cx,
+                        was_frontmost,
                         "chat option menu closed",
                     );
                     if let Some(focus) = focus {

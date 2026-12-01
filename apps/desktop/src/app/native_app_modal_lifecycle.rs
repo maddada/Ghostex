@@ -232,7 +232,15 @@ impl GhostexGpuiApp {
                 crate::app::window::own_gpui_popup_window(window, main_window_native_view);
                 let view = build(window, cx);
                 *view_out.borrow_mut() = Some(view.clone().into_any());
-                let frame = cx.new(|_| ModalWindowFrame::new(view, palette));
+                let frame = cx.new(|cx| {
+                    cx.observe_window_activation(window, |_, window, cx| {
+                        if window.is_window_active() {
+                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+                        }
+                    })
+                    .detach();
+                    ModalWindowFrame::new(view, palette)
+                });
                 cx.new(|cx| {
                     Root::new(frame, window, cx)
                         .bordered(false)

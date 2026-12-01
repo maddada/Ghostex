@@ -31,6 +31,9 @@ mod linux_x11_lost_scroll;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use shell::*;
 
+#[cfg(target_os = "linux")]
+pub(crate) use platform::x11_input_focus_belongs_to_ghostex;
+
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod unsupported;
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]

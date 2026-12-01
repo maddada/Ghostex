@@ -16,4 +16,16 @@ pub(crate) fn activate_window_if_frontmost(
     true
 }
 
+pub(crate) fn activate_window_if_allowed(
+    window: &mut Window,
+    allowed: bool,
+    _reason: &'static str,
+) -> bool {
+    if !allowed {
+        return false;
+    }
+    window.activate_window();
+    true
+}
+
 pub(crate) fn log_held(_reason: &str) {}

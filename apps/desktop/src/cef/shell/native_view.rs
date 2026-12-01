@@ -247,8 +247,8 @@ pub fn refresh_application_menu_hooks() {
 }
 
 #[allow(dead_code)] // no caller: call sites use platform::focus_native_view directly; kept to mirror cef/unsupported.rs
-pub fn focus_native_view(native_view: *mut c_void) {
-    platform::focus_native_view(native_view);
+pub fn focus_native_view(native_view: *mut c_void) -> bool {
+    platform::focus_native_view(native_view)
 }
 
 pub fn focus_gpui_root_view(native_view: *mut c_void) {
@@ -389,8 +389,9 @@ pub(crate) fn select_all_for_native_view(native_view: *mut c_void) -> c_int {
     */
     if let Some(host) = browser.host() {
         let host_view = platform::native_view_ptr(host.window_handle());
-        if !platform::native_view_owns_first_responder(host_view) {
-            platform::focus_native_view(host_view);
+        if !platform::native_view_owns_first_responder(host_view)
+            && platform::focus_native_view(host_view)
+        {
             host.set_focus(1);
         }
     }

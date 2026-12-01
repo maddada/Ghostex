@@ -26,19 +26,19 @@ use windows_sys::Win32::Graphics::Gdi::{
     FillRect, GetDCEx, HBRUSH, HRGN, RGN_AND, RGN_DIFF, RGN_OR, ReleaseDC, SetWindowRgn,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GWL_EXSTYLE,
-    GetAncestor, GetClientRect, GetForegroundWindow, GetParent, GetWindowLongPtrW, HC_ACTION,
-    HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, KillTimer, LWA_ALPHA, MOUSEHOOKSTRUCT, PostMessageW,
-    RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
-    ShowWindow, USER_DEFAULT_SCREEN_DPI, WH_KEYBOARD, WH_MOUSE, WM_APP, WM_LBUTTONDOWN,
-    WM_MBUTTONDOWN, WM_NCDESTROY, WM_RBUTTONDOWN, WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
+    GetAncestor, GetClientRect, GetForegroundWindow, GetParent, GetWindowLongPtrW,
+    GetWindowThreadProcessId, HC_ACTION, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, KillTimer,
+    LWA_ALPHA, MOUSEHOOKSTRUCT, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, USER_DEFAULT_SCREEN_DPI, WH_KEYBOARD, WH_MOUSE,
+    WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCDESTROY, WM_RBUTTONDOWN, WM_SIZE, WM_TIMER,
+    WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
 };
 
 const PUMP_WINDOW_CLASS_NAME: &str = "GhostexGpuiCefMessagePump";
@@ -730,32 +730,45 @@ fn window_root_is_foreground_and_active(hwnd: HWND) -> bool {
     unsafe { GetForegroundWindow() == root && GetActiveWindow() == root }
 }
 
-pub(super) fn focus_native_view(native_view: *mut c_void) {
+fn foreground_is_other_ghostex_window(hwnd: HWND) -> bool {
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground.is_null() || foreground == root {
+        return false;
+    }
+    let mut process_id = 0u32;
+    unsafe { GetWindowThreadProcessId(foreground, &mut process_id) };
+    process_id == unsafe { GetCurrentProcessId() }
+}
+
+pub(super) fn focus_native_view(native_view: *mut c_void) -> bool {
     let hwnd: HWND = native_view.cast();
     if hwnd.is_null() {
-        return;
+        return false;
     }
-    // Mirrors makeFirstResponder on macOS; the shared shell follows up with
-    // host.set_focus(1) so Chromium moves focus to its inner widget HWND.
-    // Record the exact registered browser root before SetFocus so the shared
-    // focus guard recognizes this app-owned Windows handoff just as it does
-    // the AppKit mouse/focus hook on macOS.
-    super::shell::mark_native_view_focused(native_view);
     // CDXC:FocusRouting 2026-09-14 WHY:
     // A mouse click already focuses Chromium's inner widget on Windows. Moving focus to its browser root and back emits a window blur that immediately dismisses sidebar agent menus.
     // Preserve the focused descendant while recording the app-owned grant.
     if native_view_owns_first_responder(native_view) {
-        return;
+        super::shell::mark_native_view_focused(native_view);
+        return true;
     }
     // CDXC:FocusRouting 2026-12-01 (issue #792, PR #937): SetFocus activates an inactive window
     // on Windows; never move focus into a Chromium view while another app or another Ghostex
     // window is foreground.
-    if !window_root_is_foreground_and_active(hwnd) {
-        return;
+    let allowed = window_root_is_foreground_and_active(hwnd)
+        || (crate::app::window_activation::user_asked_recently()
+            && !foreground_is_other_ghostex_window(hwnd));
+    if !allowed {
+        return false;
     }
+    // Record the exact registered browser root only after the focus guard allows it so the shared
+    // focus guard never blames a blocked background grant on an app-owned Windows handoff.
+    super::shell::mark_native_view_focused(native_view);
     unsafe {
         SetFocus(hwnd);
     }
+    true
 }
 
 pub(super) fn focus_gpui_root_view(native_view: *mut c_void) {
