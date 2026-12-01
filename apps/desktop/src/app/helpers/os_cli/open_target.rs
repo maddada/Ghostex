@@ -337,3 +337,9 @@ pub(crate) fn gpui_spawn_os_open(target: &std::ffi::OsStr) -> Result<(), String>
 }
 
 pub(crate) const GPUI_AGENTS_HUB_MAX_FILE_BYTES: u64 = 128 * 1024;
+
+/// The limit for Claude Code's `.claude.json`, the one file the Hub names directly
+/// (`gpui_agents_hub_allowed_files`) rather than finding by a walk.
+///
+/// CDXC:AgentLauncher 2026-12-02 WHY: `.claude.json` holds Claude's MCP servers, but Claude also keeps its feature-flag caches and per-project state there, so most people's file is well over the 128 KB that keeps walked-up files (logs, caches, generated JSON) out of the editor, and the Hub never listed it. Only this named file gets the larger limit; reading just its MCP part would need a made-up file whose saves merge back into a file Claude rewrites, and was not done.
+pub(crate) const GPUI_AGENTS_HUB_CLAUDE_JSON_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
