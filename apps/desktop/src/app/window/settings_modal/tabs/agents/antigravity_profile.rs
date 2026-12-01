@@ -14,7 +14,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_gxserver_rpc};
 use super::super::accounts::sign_in_code_box::{
-    CodeBox, CodeBoxPhase, SendCode, code_box, forget_code_fields,
+    CodeBox, CodeBoxPhase, SendCode, code_box, forget_code_fields, waiting_readout,
 };
 use super::AgentsTab;
 use gpui::{AnyElement, Context, IntoElement as _, Window, div};
@@ -132,6 +132,7 @@ impl AgentsTab {
             (
                 "Sign-in didn't finish",
                 sign_in_error
+                    .clone()
                     .unwrap_or_else(|| "The sign-in didn't finish. Try again.".to_string()),
             )
         } else {
@@ -148,8 +149,15 @@ impl AgentsTab {
                 ),
             }
         };
-        let spec = RowSpec::new("Profile account")
-            .readout(short)
+        // While the sign-in runs, its word sits on the right with a spinner (mockup d9) instead of
+        // after the row's name.
+        let spec = RowSpec::new("Profile account");
+        let spec = if signing_in {
+            spec
+        } else {
+            spec.readout(short)
+        };
+        let spec = spec
             .description(format!(
                 "{state} The profile uses this computer's Antigravity sign-in, the same one as your own Antigravity. Ghostex shows whether it is signed in, not which account. To sign out or switch account, use Antigravity itself or the Antigravity entry in Settings > Accounts."
             ))
@@ -177,14 +185,12 @@ impl AgentsTab {
                 Vec::new()
             };
         rows.push(if actions.is_empty() {
-            setting_row(
-                p,
-                "antigravityProfileAccount",
-                spec,
-                None,
-                div().into_any_element(),
-                cx,
-            )
+            let control = if signing_in {
+                waiting_readout(p, "antigravity-profile-readout", short)
+            } else {
+                div().into_any_element()
+            };
+            setting_row(p, "antigravityProfileAccount", spec, None, control, cx)
         } else {
             action_buttons_field(p, "antigravityProfileAccount", spec, actions, cx)
         });
@@ -192,6 +198,12 @@ impl AgentsTab {
         // are refused until it is fixed or the switch is turned off.
         if let Some(reason) = unavailable {
             rows.push(settings_note_row(p, reason));
+        }
+        // Why the last sign-in didn't finish (a refused code), in plain sight beside Try again.
+        if !signing_in && account.error.is_none() && flag("signInFailed") == Some(true) {
+            if let Some(error) = sign_in_error {
+                rows.push(settings_note_row(p, error));
+            }
         }
         if signing_in {
             let status = status.cloned().unwrap_or(Value::Null);

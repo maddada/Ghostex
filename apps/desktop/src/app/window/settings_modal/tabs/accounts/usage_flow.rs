@@ -810,9 +810,10 @@ impl AccountsTab {
         }
         let bars = account.usage_bars();
         let details = account.details();
-        if !account.user_disabled()
-            && (!bars.is_empty() || !details.is_empty() || account.usage_error().is_some())
-        {
+        // A signed-out entry's error is its sign-in card's, not the usage box's: with nothing else
+        // to show, no box is drawn (an empty one sat under the card).
+        let shows_error = account.usage_error().is_some() && account.status() != "loginRequired";
+        if !account.user_disabled() && (!bars.is_empty() || !details.is_empty() || shows_error) {
             blocks.push(
                 v_flex()
                     .mx(px(DETAIL_INSET))

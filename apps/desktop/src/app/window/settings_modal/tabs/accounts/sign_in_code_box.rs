@@ -87,11 +87,20 @@ pub(crate) fn waiting_line(
     detail: impl Into<SharedString>,
 ) -> AnyElement {
     h_flex()
+        .w_full()
         .gap(px(10.0))
         .items_start()
-        .child(div().pt(px(2.0)).child(spinner(id, p.foreground)))
         .child(
+            div()
+                .flex_none()
+                .pt(px(2.0))
+                .child(spinner(id, p.foreground)),
+        )
+        .child(
+            // The sentence wraps inside the card instead of running past its edge.
             v_flex()
+                .flex_1()
+                .min_w_0()
                 .gap(px(2.0))
                 .child(
                     div()
@@ -107,6 +116,27 @@ pub(crate) fn waiting_line(
                         .text_color(hsla(p.muted))
                         .child(detail.into()),
                 ),
+        )
+        .into_any_element()
+}
+
+/// A row's right side while its sign-in runs: the spinner and a short muted word (the private
+/// profile's Profile account row, mockup d9).
+pub(crate) fn waiting_readout(
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+) -> AnyElement {
+    h_flex()
+        .flex_none()
+        .gap(px(8.0))
+        .items_center()
+        .child(spinner(id, p.muted))
+        .child(
+            div()
+                .text_size(px(13.0))
+                .text_color(hsla(p.muted))
+                .child(text.into()),
         )
         .into_any_element()
 }

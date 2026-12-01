@@ -149,6 +149,7 @@ pub(crate) fn switch_account(
     paths: &GxserverPaths,
     id: &str,
     switch: bool,
+    on_phone: bool,
 ) -> Result<Value, DomainStateError> {
     let saved = {
         let _lock = super::store::lock();
@@ -177,7 +178,7 @@ pub(crate) fn switch_account(
             let _ = super::store::update(&landed_paths, &landed_id, |saved| saved.email.clear());
         }
     };
-    crate::agent_sign_in::start_antigravity_from_settings(
+    let already_signed_in = crate::agent_sign_in::start_antigravity_from_settings(
         &home,
         crate::agent_sign_in::Start {
             origin: crate::agent_sign_in::Origin::Settings,
@@ -185,12 +186,26 @@ pub(crate) fn switch_account(
             if_signed_in: if switch {
                 crate::agent_sign_in::IfSignedIn::Start
             } else {
-                crate::agent_sign_in::IfSignedIn::Refuse
+                crate::agent_sign_in::IfSignedIn::Finish
             },
             after_sign_in: Some(Box::new(landed)),
         },
     )
     .map_err(DomainStateError::bad_request)?;
+    if already_signed_in {
+        // agy signed in some other way since the entry last read it: the entry reads its usage
+        // again, so it stops saying it needs a sign-in. The computer shows it signed in; the phone
+        // is told the account changes with Switch Google account there.
+        super::forget_reading(id);
+        if on_phone {
+            return Err(DomainStateError::bad_request(
+                crate::agent_sign_in::ALREADY_SIGNED_IN,
+            ));
+        }
+        let mut state = crate::agent_sign_in::antigravity_settings_state(&home);
+        state["alreadySignedIn"] = Value::Bool(true);
+        return Ok(state);
+    }
     // Reads every minute while it runs, so the entry also sees a sign-in finished elsewhere.
     SWITCHED.store(now_secs(), Ordering::Relaxed);
     Ok(crate::agent_sign_in::antigravity_settings_state(&home))

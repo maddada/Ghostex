@@ -352,6 +352,16 @@ pub(crate) fn rows(
         let paths = paths.clone();
         std::thread::spawn(move || refresh(&paths, &account));
     }
+    // A read names the account it found (Antigravity after a sign-in or Switch Google account), so
+    // the emails are read again after the reads above, not from before them.
+    let emails: std::collections::HashMap<String, String> = {
+        let _lock = store::lock();
+        store::read(paths)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|account| (account.id, account.email))
+            .collect()
+    };
     accounts
         .iter()
         .filter(|account| !sidebar_only || (account.show_in_titlebar && !account.user_disabled))
@@ -365,7 +375,7 @@ pub(crate) fn rows(
                 "usageOnly": true,
                 "registered": true,
                 "name": account.name,
-                "email": account.email,
+                "email": emails.get(&account.id).unwrap_or(&account.email),
                 "showInTitlebar": account.show_in_titlebar && !account.user_disabled,
                 "userDisabled": account.user_disabled,
                 "status": if account.user_disabled { "disabled" } else { cached.as_ref().map_or("loading", |c| c.status) },
@@ -450,6 +460,7 @@ pub(crate) fn handle(
             paths,
             id,
             operation == "switchAntigravityAccount",
+            on_phone,
         )?);
         return Ok(Handled::Answer(
             json!({ "ok": true, "antigravitySignIn": sign_in }),

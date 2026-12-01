@@ -624,13 +624,17 @@ pub(crate) async fn cancel(
         else {
             return Ok(());
         };
+        // Only a chat that was waiting stops anything: one whose sign-in already ended has nothing
+        // of its own left to stop.
+        let was_waiting = matches!(wait.phase, Phase::Waiting { .. });
         wait.phase = Phase::DidntFinish(Ended::Cancelled);
         wait.since = Instant::now();
         let agent = wait.agent;
-        (!book
-            .waits
-            .values()
-            .any(|wait| wait.agent == agent && matches!(wait.phase, Phase::Waiting { .. })))
+        (was_waiting
+            && !book
+                .waits
+                .values()
+                .any(|wait| wait.agent == agent && matches!(wait.phase, Phase::Waiting { .. })))
         .then_some(agent)
     };
     // A chat never waits on Switch Google account (`chat_start`), and `chat_stop` leaves one

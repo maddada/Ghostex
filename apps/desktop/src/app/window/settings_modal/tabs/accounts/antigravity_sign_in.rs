@@ -69,6 +69,22 @@ impl AntigravityFlow {
         }
     }
 
+    /// A preview state's sign-in (bin/native_modal_demo): gxserver's answer as the pane last read
+    /// it, or the sentence it ended with.
+    pub(crate) fn preview(
+        account_id: &str,
+        switch: bool,
+        state: Value,
+        failed: Option<&str>,
+    ) -> Self {
+        let mut flow = Self::new(account_id, true, switch);
+        flow.sign_in_id = state["signInId"].as_str().map(str::to_string);
+        flow.opened = state["url"].as_str().map(str::to_string);
+        flow.failed = failed.map(str::to_string);
+        flow.state = state;
+        flow
+    }
+
     /// The sign-in runs (its page is out or coming, or its code is being checked).
     pub(crate) fn running(&self) -> bool {
         matches!(self.state["state"].as_str(), Some("waiting" | "checking"))
@@ -152,6 +168,16 @@ impl AccountsTab {
                 return;
             }
         };
+        // Sign in found agy already signed in (some other way): the entry shows it signed in and
+        // reads its usage again, instead of an error.
+        if state["alreadySignedIn"] == true {
+            let account_id = flow.account_id.clone();
+            self.antigravity_sign_in = None;
+            forget_code_fields(self, &format!("antigravity-{account_id}"));
+            self.mark_connected(account_id, cx);
+            cx.notify();
+            return;
+        }
         let id = state["signInId"].as_str().map(str::to_string);
         match state["state"].as_str() {
             Some("waiting" | "checking") => {
@@ -345,6 +371,43 @@ impl AccountsTab {
             .filter(|flow| flow.account_id == id)?;
         if let Some(failed) = flow.failed.clone() {
             let (retry_id, switch) = (id.to_string(), flow.switch);
+            // A Switch that agy ended at once, still signed in, ends the same way again: Close
+            // instead of Try again.
+            let kept_account = flow.state["keptAccount"] == true;
+            let button = if kept_account {
+                settings_sized_button(
+                    p,
+                    SharedString::from(format!("antigravity-{id}-close")),
+                    "Close",
+                    None,
+                    None,
+                    SizedButtonVariant::Outline,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        page.antigravity_sign_in = None;
+                        cx.notify();
+                    },
+                    cx,
+                )
+            } else {
+                settings_sized_button(
+                    p,
+                    SharedString::from(format!("antigravity-{id}-try-again")),
+                    "Try again",
+                    None,
+                    None,
+                    SizedButtonVariant::Primary,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        page.sign_in_antigravity(&retry_id, switch, cx)
+                    },
+                    cx,
+                )
+            };
             return Some(
                 v_flex()
                     .gap(px(10.0))
@@ -355,21 +418,7 @@ impl AccountsTab {
                             .text_color(hsla(p.destructive))
                             .child(failed),
                     )
-                    .child(h_flex().child(settings_sized_button(
-                        p,
-                        SharedString::from(format!("antigravity-{id}-try-again")),
-                        "Try again",
-                        None,
-                        None,
-                        SizedButtonVariant::Primary,
-                        SizedButtonSize::Sm,
-                        false,
-                        None,
-                        move |page: &mut Self, _window, cx| {
-                            page.sign_in_antigravity(&retry_id, switch, cx)
-                        },
-                        cx,
-                    )))
+                    .child(h_flex().child(button))
                     .into_any_element(),
             );
         }

@@ -95,14 +95,13 @@ pub(crate) enum IfSignedIn {
     /// Start the login without asking (setup, the profile, Switch Google account, the chat card of
     /// an agent whose status is local).
     Start,
-    /// Refuse it ([`ALREADY_SIGNED_IN`]): Settings > Accounts' Sign in.
-    Refuse,
-    /// Start nothing and answer signed in: an Antigravity chat card's Sign in.
+    /// Start nothing and answer signed in: Settings > Accounts' Sign in and an Antigravity chat
+    /// card's.
     Finish,
 }
 
-/// What Settings > Accounts' Sign in says when the agent reads signed in: changing the account is
-/// Switch Google account, on the computer only.
+/// What a paired phone's Sign in says when agy reads signed in: changing the account is Switch
+/// Google account, on the computer only. The computer shows the entry signed in instead.
 pub(crate) const ALREADY_SIGNED_IN: &str =
     "Antigravity is already signed in. To use another Google account, use Switch Google account on the computer.";
 
@@ -122,7 +121,7 @@ const OTHER_ANTIGRAVITY_SIGN_IN_OPEN: &str =
 
 /// What Switch Google account says when agy ended its login at once, still signed in, without a
 /// sign-in page.
-const SWITCH_KEPT_ACCOUNT: &str = "Antigravity kept the same account and showed no sign-in page. To change it, sign out in Antigravity, then press Sign in here.";
+const SWITCH_KEPT_ACCOUNT: &str = "Antigravity kept the same account and showed no sign-in page. To use another account, sign out in Antigravity first.";
 
 /// The agents whose CLI can say whether it is signed in, with the executable, its status
 /// arguments and its login arguments.
@@ -450,12 +449,11 @@ pub(crate) const SIGN_IN_OPEN: &str = "A sign-in is open. Finish or cancel it fi
 /// CDXC:AgentProviders 2026-12-01 DECISION:
 /// Q228 ("Build it as drawn"): Settings > Accounts' Antigravity Sign in and Switch Google account get the chat card's code box, so they run the same `agy acp --login` as the card (one sign-in per computer, so a code pasted in either place finishes it). Q229 ("Keep the old account until the new code works"): Switch Google account never signs agy out; the old account stays until the new login exits signed in, and Cancel, a refused code, the time limit, or agy ending the login at once without a page (it won't sign in while signed in) leave it signed in, the last with [`SWITCH_KEPT_ACCOUNT`]. Supersedes the plain `agy` these ran until the user decided on a box (Q219).
 ///
-/// CDXC:Security 2026-12-01 WHY: Sign in only signs in a signed-out agy; changing the account is Switch Google account, which only the computer may start (accounts_http.rs). So a Sign in that would start a new login first reads agy fresh, under the start lock, and is refused unless it reads signed out ([`signed_out_now`]); one that finds another Sign in running follows it instead.
-pub(crate) fn start_antigravity_from_settings(home: &Path, how: Start) -> Result<(), String> {
+/// CDXC:Security 2026-12-01 WHY: Sign in only signs in a signed-out agy; changing the account is Switch Google account, which only the computer may start (accounts_http.rs). So a Sign in that would start a new login first reads agy fresh, under the start lock, and starts one only if it reads signed out ([`signed_out_now`]): signed in, the computer shows the entry signed in and a phone is told to use Switch Google account on the computer (accounts/usage_only/antigravity.rs `switch_account`). One that finds another Sign in running follows it instead.
+/// `Ok(true)` when Sign in found agy signed in and started nothing.
+pub(crate) fn start_antigravity_from_settings(home: &Path, how: Start) -> Result<bool, String> {
     antigravity_ready_to_sign_in(home)?;
-    start(home, "antigravity", how)
-        .map(|_| ())
-        .map_err(|error| error.message)
+    start(home, "antigravity", how).map_err(|error| error.message)
 }
 
 /// A running Switch Google account's page and the id its code answers, taken out of a status
@@ -505,19 +503,13 @@ fn other_antigravity(agent_id: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether the agent reads signed out now (`Ok(true)`), from a fresh read of its CLI: `now` skips
-/// the kept reading, which a running sign-in or the last 30 s would otherwise hand back unread.
-/// Signed in is `Ok(false)` where `if_signed_in` finishes, and an error with the sentence to show
-/// where it refuses; unreadable is always an error.
-fn signed_out_now(
-    home: &Path,
-    agent_id: &str,
-    if_signed_in: IfSignedIn,
-) -> Result<bool, DomainStateError> {
+/// Whether the agent reads signed out now (`Ok(true)`) or signed in (`Ok(false)`), from a fresh
+/// read of its CLI: `now` skips the kept reading, which a running sign-in or the last 30 s would
+/// otherwise hand back unread. Unreadable is an error with the sentence to show.
+fn signed_out_now(home: &Path, agent_id: &str) -> Result<bool, DomainStateError> {
     match reading(home, agent_id, true).signed_in {
         Some(false) => Ok(true),
-        Some(true) if if_signed_in == IfSignedIn::Finish => Ok(false),
-        Some(true) => Err(bad(ALREADY_SIGNED_IN)),
+        Some(true) => Ok(false),
         None => Err(bad(SIGN_IN_STATE_UNKNOWN)),
     }
 }
@@ -567,6 +559,7 @@ pub(crate) fn antigravity_settings_state(home: &Path) -> Value {
         "takesCode": status["takesCode"] == true,
         "switching": status["switching"] == true,
         "switchEnded": status["switchEnded"] == true,
+        "keptAccount": status["keptAccount"] == true,
         "startedFrom": text("startedFrom"),
         "error": error,
         // `refused`, `offline` or `other` when it ended after its code ([`CodeFailure`]).
@@ -894,6 +887,8 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         "codeSent": signing_in && code_sent,
         "codeRefused": code_failure == Some(CodeFailure::Refused),
         "codeFailure": code_failure.map(CodeFailure::as_str),
+        // Switch Google account ended at once without a page: trying it again ends the same way.
+        "keptAccount": failed && kept_account,
         "signInError": if failed && kept_account {
             Some(SWITCH_KEPT_ACCOUNT)
         } else {
@@ -945,7 +940,10 @@ pub(crate) enum ChatSignIn {
 ///
 /// CDXC:Security 2026-12-01 WHY: a chat card's Sign in only signs in a signed-out agent and never joins Switch Google account. Antigravity's is read fresh under the start lock before a new login starts (the kept reading can be minutes old while a sign-in runs): signed in ends the card signed in, unreadable is refused. Claude Code, Codex and Cursor read a local status, every time.
 pub(crate) fn chat_start(home: &Path, agent_id: &str) -> Result<bool, String> {
-    if let Some(message) = reading(home, agent_id, false).needs_update {
+    // Only `agy --version` here: whether agy is signed in is read once, under the start lock.
+    if agent_id == "antigravity" {
+        antigravity_ready_to_sign_in(home)?;
+    } else if let Some(message) = reading(home, agent_id, false).needs_update {
         return Err(message);
     }
     let mut how = Start::from(Origin::Chat);
@@ -962,9 +960,10 @@ pub(crate) fn chat_start(home: &Path, agent_id: &str) -> Result<bool, String> {
 pub(crate) fn chat_stop(agent_id: &str) -> Result<(), String> {
     let removed = {
         let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
+        // A Switch that just ended stays too: its error is still to be read on the computer.
         if sign_ins
             .get(agent_id)
-            .is_some_and(|sign_in| sign_in.finished.is_none() && sign_in.switching)
+            .is_some_and(|sign_in| sign_in.switching)
         {
             return Err(SWITCH_ON_COMPUTER.to_string());
         }
@@ -1293,7 +1292,7 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
     if reuse_running(agent_id, &mut how)? {
         return Ok(false);
     }
-    if how.if_signed_in != IfSignedIn::Start && !signed_out_now(home, agent_id, how.if_signed_in)? {
+    if how.if_signed_in == IfSignedIn::Finish && !signed_out_now(home, agent_id)? {
         return Ok(true);
     }
     let how_switching = how.switching;
