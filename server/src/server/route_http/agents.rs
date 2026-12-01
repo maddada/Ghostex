@@ -282,6 +282,7 @@ pub(super) async fn route_agents_http(
                     // The sign-in page's address, the id its code answers and what became of the
                     // code go only to callers the server counts as the user's own
                     // (`is_users_own_caller`; Q216 in gx-chat-core questions/sign_in.rs).
+                    // Which sign-in it is, where it started and how far it got go with them.
                     if !caller.is_users_own_caller() {
                         for field in [
                             "signInUrl",
@@ -289,11 +290,19 @@ pub(super) async fn route_agents_http(
                             "signInError",
                             "codeFailure",
                             "codeRefused",
+                            "endedSignInId",
+                            "switching",
+                            "switchEnded",
+                            "keptAccount",
+                            "startedFrom",
+                            "codeSent",
                         ] {
                             if let Some(value) = result.get_mut(field) {
                                 *value = Value::Null;
                             }
                         }
+                    } else if accounts_http::caller_is_phone(&caller) {
+                        crate::agent_sign_in::hide_switch_from_phone(&mut result);
                     }
                     routed_json(
                         Some(endpoint.path),
@@ -347,7 +356,12 @@ pub(super) async fn route_agents_http(
             }
             let code = params.get("code").and_then(Value::as_str).unwrap_or("");
             let sign_in_id = params.get("signInId").and_then(Value::as_str).unwrap_or("");
-            let sent = crate::agent_sign_in::send_code(&agent, sign_in_id, code);
+            let sent = crate::agent_sign_in::send_code(
+                &agent,
+                sign_in_id,
+                code,
+                accounts_http::caller_is_phone(&caller),
+            );
             crate::audit::record(
                 crate::audit::Action::new(
                     "agentSignIn.code".to_string(),
@@ -374,6 +388,9 @@ pub(super) async fn route_agents_http(
             // once the code went in anyway.
             if let Some(url) = result.get_mut("signInUrl") {
                 *url = Value::Null;
+            }
+            if accounts_http::caller_is_phone(&caller) {
+                crate::agent_sign_in::hide_switch_from_phone(&mut result);
             }
             routed_json(
                 Some(endpoint.path),

@@ -129,9 +129,9 @@ pub(crate) fn read(
     Ok((map(&status), None))
 }
 
-/// Settings > Accounts' Switch account on the Antigravity entry: agy's own sign-out over ACP (the
-/// `logout` its `initialize` offers), then agy's own browser sign-in (a plain `agy`,
-/// agent_sign_in.rs `Login::Browser`). Ghostex never switches on its own.
+/// Settings > Accounts' Sign in and Switch Google account on the Antigravity entry: agy's own
+/// sign-in with the code box (`agy acp --login`, agent_sign_in.rs `start_antigravity_from_settings`,
+/// the chat card's sign-in). Ghostex never switches on its own.
 ///
 /// CDXC:AgentProviders 2026-11-29 DECISION:
 /// User (Q188, option A): several Antigravity accounts means switching the one account agy is
@@ -139,13 +139,18 @@ pub(crate) fn read(
 /// sign-ins, no private agy folders per account, no undocumented switches, and never an automatic
 /// switch (Google's FAQ says automating account rotation is not supported on consumer plans).
 ///
-/// `sign_out` is false for the signed-out card's Sign in, which only starts agy's sign-in (Fable's
-/// review, must-fix 3: only Switch Google account signs agy out).
+/// `switch` is Switch Google account (Q229, 2026-12-01: the old account stays signed in until the
+/// new login exits signed in, and nothing signs it out). Sign in is the signed-out card's: it
+/// starts a login only while agy reads signed out, and follows a Sign in a chat or setup already
+/// runs (agent_sign_in.rs `start_antigravity_from_settings`). Once signed in, the entry reads its
+/// usage again (and after a switch, names the new account then, not before). The answer is the
+/// sign-in as Settings draws it.
 pub(crate) fn switch_account(
     paths: &GxserverPaths,
     id: &str,
-    sign_out: bool,
-) -> Result<(), DomainStateError> {
+    switch: bool,
+    on_phone: bool,
+) -> Result<Value, DomainStateError> {
     let saved = {
         let _lock = super::store::lock();
         super::store::read(paths).unwrap_or_default()
@@ -162,100 +167,48 @@ pub(crate) fn switch_account(
         return Err(DomainStateError::bad_request(NOT_HERE));
     }
     let home = crate::resume_lookup::home_dir();
-    let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
+    crate::agent_hooks::probing::resolve_probe_command("agy", &home)
         .ok_or_else(|| DomainStateError::bad_request(NOT_INSTALLED))?;
-    // An agy too old to sign in again, or one the sign-in can't find, is refused before it is
-    // signed out (the security review of PR #953, item 6).
-    crate::agent_sign_in::antigravity_browser_sign_in_ready(&home)
-        .map_err(DomainStateError::bad_request)?;
-    if sign_out {
-        // No usage read runs while agy signs out: it would start agy against a sign-in that is
-        // being deleted.
-        let _one = ONE_AGY.lock().unwrap_or_else(|e| e.into_inner());
-        acp_logout(&program, &home).map_err(DomainStateError::bad_request)?;
+    let (landed_paths, landed_id) = (paths.clone(), id.to_string());
+    let landed = move || {
+        SWITCHED.store(now_secs(), Ordering::Relaxed);
+        super::forget_reading(&landed_id);
+        // The old account's email goes only with the switch; the next read names the new one.
+        if switch {
+            let _ = super::store::update(&landed_paths, &landed_id, |saved| saved.email.clear());
+        }
+    };
+    let already_signed_in = crate::agent_sign_in::start_antigravity_from_settings(
+        &home,
+        crate::agent_sign_in::Start {
+            origin: crate::agent_sign_in::Origin::Settings,
+            switching: switch,
+            if_signed_in: if switch {
+                crate::agent_sign_in::IfSignedIn::Start
+            } else {
+                crate::agent_sign_in::IfSignedIn::Finish
+            },
+            after_sign_in: Some(Box::new(landed)),
+        },
+    )
+    .map_err(DomainStateError::bad_request)?;
+    if already_signed_in {
+        // agy signed in some other way since the entry last read it: the entry reads its usage
+        // again, so it stops saying it needs a sign-in. The computer shows it signed in; the phone
+        // is told the account changes with Switch Google account there.
+        super::forget_reading(id);
+        if on_phone {
+            return Err(DomainStateError::bad_request(
+                crate::agent_sign_in::ALREADY_SIGNED_IN,
+            ));
+        }
+        let mut state = crate::agent_sign_in::antigravity_settings_state(&home);
+        state["alreadySignedIn"] = Value::Bool(true);
+        return Ok(state);
     }
-    crate::agent_sign_in::start_antigravity_sign_in(&home)
-        .map_err(DomainStateError::bad_request)?;
-    // Only once agy's sign-in is open: reads every minute, and the old account's email goes.
+    // Reads every minute while it runs, so the entry also sees a sign-in finished elsewhere.
     SWITCHED.store(now_secs(), Ordering::Relaxed);
-    super::forget_reading(id);
-    let _ = super::store::update(paths, id, |saved| saved.email.clear());
-    Ok(())
-}
-
-/// Runs `agy acp` as Native chats do and asks it to sign out.
-fn acp_logout(program: &str, home: &Path) -> Result<(), String> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::process::{Command, Stdio};
-    const FAILED: &str = "The Antigravity CLI didn't sign out. Try again.";
-    let argv = crate::acp::spec::antigravity_acp_argv();
-    let mut command = Command::new(program);
-    command
-        .args(&argv[1..])
-        .current_dir(home)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
-    command.env(key, value);
-    // A Mac gxserver started by launchd has a short PATH; agy gets the one the usage read gives it
-    // (`read_status`), so `/usr/bin/security` and the user's tools are found the same way.
-    if cfg!(target_os = "macos") {
-        command.env(
-            "PATH",
-            crate::agent_hooks::probing::normalize_gxserver_process_path(
-                std::env::var("PATH").ok().as_deref(),
-                home,
-            ),
-        );
-    }
-    crate::platform::process::NoConsoleWindow::no_console_window(&mut command);
-    let mut child = command.spawn().map_err(|_| NOT_INSTALLED.to_string())?;
-    let mut stdin = child.stdin.take().ok_or(FAILED)?;
-    let stdout = child.stdout.take().ok_or(FAILED)?;
-    let (done, answer) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            if message["id"] == json!(2) {
-                let _ = done.send(message.get("error").is_none());
-                return;
-            }
-        }
-        let _ = done.send(false);
-    });
-    let requests = [
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": 1,
-            "clientCapabilities": {},
-            "clientInfo": {"name": "ghostex", "version": crate::constants::GXSERVER_VERSION},
-        }}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "logout", "params": {}}),
-    ];
-    for request in requests {
-        let _ = writeln!(stdin, "{request}");
-    }
-    let _ = stdin.flush();
-    let signed_out = answer
-        .recv_timeout(Duration::from_secs(20))
-        .unwrap_or(false);
-    // agy acp runs in the real home with the user's MCP servers: closing its input lets it stop them
-    // and leave on its own; only one still there after two seconds is killed.
-    drop(stdin);
-    let leaving = Instant::now();
-    while leaving.elapsed() < Duration::from_secs(2) {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    if !matches!(child.try_wait(), Ok(Some(_))) {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    signed_out.then_some(()).ok_or_else(|| FAILED.to_string())
+    Ok(crate::agent_sign_in::antigravity_settings_state(&home))
 }
 
 /// CDXC:AgentProviders 2026-11-29 WHY:

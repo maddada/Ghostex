@@ -527,8 +527,8 @@ pub(crate) async fn start(
         })
         .flatten()
         .filter(|sent| !sent.images && sent.at.elapsed() < RESEND_WITHIN);
-    {
-        let mut book = book();
+    let resend = {
+        let book = book();
         let earlier = book.waits.get(&key(&project_id, &session_id));
         // A second click while the browser is open changes nothing.
         if earlier.is_some_and(|wait| matches!(wait.phase, Phase::Waiting { .. })) {
@@ -536,45 +536,46 @@ pub(crate) async fn start(
         }
         // Try again after Cancel keeps the message the first Sign in held, while nothing newer
         // went out and the chat's last turn still ended signed out (`forget_sent`).
-        let resend = resend.or_else(|| {
+        resend.or_else(|| {
             earlier
                 .filter(|_| turn_signed_out)
                 .and_then(|wait| wait.resend.clone())
-        });
-        book.waits.insert(
-            key(&project_id, &session_id),
-            Wait {
-                agent,
-                phase: Phase::Waiting {
-                    sign_in_id: None,
-                    url: None,
-                    takes_code: crate::agent_sign_in::takes_code(agent),
-                    checking: false,
-                },
-                since: Instant::now(),
-                resend,
-            },
-        );
-    }
+        })
+    };
     let home = state.paths.home_dir.clone();
-    let started = tokio::task::spawn_blocking(move || {
-        // Signed in meanwhile (in a terminal, in Settings): nothing to open, only the restart.
-        if crate::agent_sign_in::chat_signed_in(&home, agent) == Some(true) {
-            return Ok(true);
-        }
-        crate::agent_sign_in::chat_start(&home, agent).map(|()| false)
-    })
-    .await
-    .map_err(|error| invalid(error.to_string()))?;
+    // Signed in meanwhile (in a terminal, in Settings): nothing to open, only the restart
+    // (`chat_start` answers true). The chat waits on a sign-in only once one runs for it, so its
+    // Cancel can only ever stop that one.
+    let started =
+        tokio::task::spawn_blocking(move || crate::agent_sign_in::chat_start(&home, agent))
+            .await
+            .map_err(|error| invalid(error.to_string()))?;
+    let waiting = |phase: Phase, resend: Option<_>| Wait {
+        agent,
+        phase,
+        since: Instant::now(),
+        resend,
+    };
     match started {
         Ok(true) => {
-            let wait = book().waits.remove(&key(&project_id, &session_id));
-            let resend = wait.and_then(|wait| wait.resend);
+            book().waits.remove(&key(&project_id, &session_id));
             let state = state.clone();
             let (pid, sid) = (project_id.clone(), session_id.clone());
             tokio::spawn(async move { finish(&state, &pid, &sid, agent, resend).await });
         }
         Ok(false) => {
+            book().waits.insert(
+                key(&project_id, &session_id),
+                waiting(
+                    Phase::Waiting {
+                        sign_in_id: None,
+                        url: None,
+                        takes_code: crate::agent_sign_in::takes_code(agent),
+                        checking: false,
+                    },
+                    resend,
+                ),
+            );
             crate::session_chat_send_diagnostics::record_send_recovery(
                 state,
                 "sessionChatAgentSignInStarted",
@@ -589,10 +590,10 @@ pub(crate) async fn start(
             watch(state, agent);
         }
         Err(why) => {
-            if let Some(wait) = book().waits.get_mut(&key(&project_id, &session_id)) {
-                wait.phase = Phase::DidntFinish(Ended::Refused(why.clone()));
-                wait.since = Instant::now();
-            }
+            book().waits.insert(
+                key(&project_id, &session_id),
+                waiting(Phase::DidntFinish(Ended::Refused(why.clone())), resend),
+            );
             crate::session_chat_send_diagnostics::record_send_recovery(
                 state,
                 "sessionChatAgentSignInRefused",
@@ -623,17 +624,23 @@ pub(crate) async fn cancel(
         else {
             return Ok(());
         };
+        // Only a chat that was waiting stops anything: one whose sign-in already ended has nothing
+        // of its own left to stop.
+        let was_waiting = matches!(wait.phase, Phase::Waiting { .. });
         wait.phase = Phase::DidntFinish(Ended::Cancelled);
         wait.since = Instant::now();
         let agent = wait.agent;
-        (!book
-            .waits
-            .values()
-            .any(|wait| wait.agent == agent && matches!(wait.phase, Phase::Waiting { .. })))
+        (was_waiting
+            && !book
+                .waits
+                .values()
+                .any(|wait| wait.agent == agent && matches!(wait.phase, Phase::Waiting { .. })))
         .then_some(agent)
     };
+    // A chat never waits on Switch Google account (`chat_start`), and `chat_stop` leaves one
+    // running if it finds it: that switch is the computer's to finish or cancel.
     if let Some(agent) = stop {
-        crate::agent_sign_in::chat_stop(agent);
+        let _ = crate::agent_sign_in::chat_stop(agent);
     }
     crate::session_chat_options::forget_session_chat_options(
         state,

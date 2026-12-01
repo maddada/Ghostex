@@ -511,7 +511,7 @@ impl AgentsTab {
                 // It applies to Native chats only, so it shows only while Session mode is Native.
                 if family == "antigravity" && current_mode == "non-cli" && cfg!(target_os = "linux")
                 {
-                    for row in self.antigravity_profile_rows(p, cx) {
+                    for row in self.antigravity_profile_rows(p, window, cx) {
                         children.push(panel_child(row));
                     }
                 }
