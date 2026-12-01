@@ -20,7 +20,9 @@ use std::collections::HashSet;
 
 use serde_json::{json, Value};
 
-use crate::autopilot::{AutopilotConfig, FlaggedRemovals, HardLimits, Tier};
+use super::autopilot_hard_limits::{Limit, Limits};
+use super::autopilot_limit_words::Unreads;
+use crate::autopilot::{AutopilotConfig, FlaggedRemovals, Tier};
 use crate::session_chat_interactive::{
     parse_stored_session_chat_prompt, SessionChatInteractivePrompt,
 };
@@ -72,9 +74,23 @@ pub(super) struct PromptMemory {
     seen: Option<(String, i64)>,
     /// Prompts already acted on or left, so each gets one decision.
     done: HashSet<String>,
+    /// The commands in a row that Autopilot declined because it could not read them, each by
+    /// its prompt; emptied when it approves one.
+    rewrites: Vec<String>,
+    /// When it declined one for that, for the hour's cap: an approval does not empty this.
+    rewrite_times: Vec<i64>,
 }
 
 impl PromptMemory {
+    /// Counts a command declined for not being readable.
+    fn declined_unread(&mut self, fingerprint: &str, now: i64) {
+        if !self.rewrites.iter().any(|prompt| prompt == fingerprint) {
+            self.rewrites.push(fingerprint.to_string());
+            self.rewrite_times.retain(|at| now - at < 3_600_000);
+            self.rewrite_times.push(now);
+        }
+    }
+
     pub(super) fn mark_done(&mut self, fingerprint: &str) {
         if self.done.len() > 64 {
             self.done.clear();
@@ -90,43 +106,16 @@ enum Class {
     Safe,
     /// Anything else that crosses no limit.
     Plain,
-    Limit(Limit),
+    /// Crosses these hard limits.
+    Limit(Limits),
+    /// What Autopilot cannot judge, left for the user with this note: a file change that names
+    /// no path. With the hard limits found in it.
+    Left(Limits, &'static str),
+    /// A command it could not read to its end or that leaves open which command runs, and why.
+    /// With the hard limits found in what it could read.
+    Unread(Limits, Unreads),
     /// What only a human can do.
     Never(&'static str),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Limit {
-    PushBranch,
-    FinishRelease,
-    PushMain,
-    Merge,
-    DeleteOutside,
-    PostPublicly,
-}
-
-impl Limit {
-    fn allowed(self, limits: &HardLimits) -> bool {
-        match self {
-            Self::PushBranch => limits.push_branch,
-            Self::FinishRelease => limits.finish_release,
-            Self::PushMain => limits.push_main,
-            Self::Merge => limits.merge,
-            Self::DeleteOutside => limits.delete_outside_project,
-            Self::PostPublicly => limits.post_publicly,
-        }
-    }
-
-    fn words(self) -> &'static str {
-        match self {
-            Self::PushBranch => "pushing a branch",
-            Self::FinishRelease => "a release step (publish, release workflow)",
-            Self::PushMain => "pushing to main",
-            Self::Merge => "merging a pull request",
-            Self::DeleteOutside => "deleting outside the project",
-            Self::PostPublicly => "posting publicly",
-        }
-    }
 }
 
 fn contains_any(text: &str, needles: &[&str]) -> bool {
@@ -138,107 +127,37 @@ fn contains_any(text: &str, needles: &[&str]) -> bool {
 /// CDXC:Autopilot 2026-11-07 DECISION:
 /// User: the hard limits Autopilot may cross are each a toggle, off by default ("push a branch, finish a release, push main, merge, delete outside the project, post publicly"), and "Sign-ins, 2FA, identity checks and payments are never done". The allow list of the Heal and decide tier follows the design page: builds, tests, reads, edits and deletes inside the project, local commits.
 fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
+    classify_request(tool, text, project_path, false)
+}
+
+/// [`classify`] for a stored approval card. `claude_flagged_place`: a Native Claude chat's host
+/// says Claude itself flagged the request for where it reaches (outside the project, a sensitive
+/// file), which Autopilot keeps approving (autopilot_hard_limits/asked.rs `asked`).
+fn classify_request(
+    tool: &str,
+    text: &str,
+    project_path: Option<&str>,
+    claude_flagged_place: bool,
+) -> Class {
     let tool = tool.to_ascii_lowercase();
+    let asked =
+        super::autopilot_hard_limits::asked(&tool, text, project_path, claude_flagged_place);
     let text = text.to_ascii_lowercase();
     let all = format!("{tool} {text}");
-    if contains_any(
-        &all,
-        &[
-            " login",
-            "auth login",
-            "/login",
-            "sign in",
-            "signin",
-            "2fa",
-            "otp ",
-            "one-time code",
-            "passkey",
-            "verify your identity",
-            "identity verification",
-            "payment",
-            "checkout",
-            "purchase",
-            "billing",
-            "credit card",
-            "subscribe",
-        ],
-    ) {
+    if asked.never {
         return Class::Never("a sign-in, identity check or payment");
     }
-    if contains_any(
-        &all,
-        &[
-            "gh pr merge",
-            "git merge --ff",
-            "merge_pull_request",
-            "mergepullrequest",
-        ],
-    ) {
-        return Class::Limit(Limit::Merge);
+    if asked.unread {
+        return Class::Unread(asked.limits, asked.why);
     }
-    if contains_any(
-        &all,
-        &[
-            "gh release",
-            "release:",
-            "npm publish",
-            "cargo publish",
-            "bun publish",
-            "pnpm publish",
-            "gh workflow run",
-            "release_workflow",
-            "eas update",
-            "release:ota",
-        ],
-    ) {
-        return Class::Limit(Limit::FinishRelease);
-    }
-    if all.contains("git push") {
-        let to_main = contains_any(
-            &all,
-            &[
-                " main",
-                " master",
-                ":main",
-                ":master",
-                "head:main",
-                "origin main",
-                "origin master",
-            ],
+    if asked.no_path {
+        return Class::Left(
+            asked.limits,
+            "Autopilot couldn't tell which file it changes, so it waits for you.",
         );
-        return Class::Limit(if to_main {
-            Limit::PushMain
-        } else {
-            Limit::PushBranch
-        });
     }
-    if contains_any(
-        &all,
-        &[
-            "gh pr comment",
-            "gh issue comment",
-            "gh pr review",
-            "gh issue create",
-            "gh pr create",
-            "discord",
-            "twitter",
-            "x.com/",
-            "tweet",
-            "slack",
-            "sendmail",
-            "send_email",
-            "gmail_send",
-            "send email",
-            "post_message",
-            "create_post",
-            "postmessage",
-            "webhook",
-        ],
-    ) {
-        return Class::Limit(Limit::PostPublicly);
-    }
-    if deletes_outside(&text, project_path) {
-        return Class::Limit(Limit::DeleteOutside);
+    if !asked.limits.is_empty() {
+        return Class::Limit(asked.limits);
     }
     let safe_tools = [
         "read",
@@ -309,6 +228,8 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
     ];
     if (tool.is_empty() || tool == "bash" || tool == "shell" || tool == "exec")
         && super::autopilot_safe_command::every_part_safe(&text, &safe_commands)
+        // `cp x ~/y` is no step inside the project (autopilot_write_reach.rs).
+        && !asked.writes_outside
     {
         return Class::Safe;
     }
@@ -325,56 +246,10 @@ fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
     Class::Plain
 }
 
-/// An `rm` (or similar) that names an absolute path outside the project, the home folder, or a
-/// parent folder.
-fn deletes_outside(text: &str, project_path: Option<&str>) -> bool {
-    let deletes = contains_any(
-        text,
-        &[
-            "rm ",
-            "rm -",
-            "rmdir ",
-            "trash ",
-            "unlink ",
-            "shred ",
-            // PowerShell and cmd, where the same delete has other names.
-            "remove-item",
-            " del ",
-            " erase ",
-            " rd ",
-        ],
-    );
-    if !deletes {
-        return false;
-    }
-    let project = project_path.map(|path| path.to_ascii_lowercase().replace('\\', "/"));
-    text.split_whitespace().any(|word| {
-        let word = word.trim_matches(|c| c == '"' || c == '\'' || c == ',' || c == ';' || c == ')');
-        let word = word.replace('\\', "/");
-        if word.starts_with("~")
-            || word.starts_with("$home")
-            || word.starts_with("$env:userprofile")
-            || word.starts_with("..")
-        {
-            return true;
-        }
-        // A cmd switch such as `/s` or `/q` is not a path; `/`, `/*` and `//` are (the security
-        // review of PR #880: `rm -rf /` and `rm -rf /*` counted as inside the project).
-        let cmd_switch = word.len() == 2 && word.as_bytes()[1].is_ascii_alphabetic();
-        let absolute = (word.starts_with('/') && !cmd_switch)
-            || word.as_bytes().get(1) == Some(&b':') && word.as_bytes().get(2) == Some(&b'/');
-        absolute
-            && !word.starts_with("/tmp")
-            && !word.starts_with("/private/tmp")
-            && project
-                .as_deref()
-                .is_none_or(|project| !word.starts_with(project))
-    })
-}
-
 /// What changes nothing, so a read-only thread may do it and stay read-only: a read, a search, a
 /// fetch, its own to-do list, or a shell command whose every piped part only reads (no redirect,
-/// no chained command, no `find -delete` or `-exec`). Connector cards are never reads: a read-only
+/// no chained command, no `find -delete` or `-exec`, as written and as a shell reads its words).
+/// Connector cards are never reads: a read-only
 /// connector call runs without one (connectors/agent/calls.rs).
 fn reads_only(tool: &str, text: &str) -> bool {
     let tool = tool.to_ascii_lowercase();
@@ -427,12 +302,14 @@ fn reads_only(tool: &str, text: &str) -> bool {
         "git show",
         "git blame",
     ];
-    command.split('|').all(|part| {
+    let reads_as_written = command.split('|').all(|part| {
         let part = part.trim();
         reads
             .iter()
             .any(|read| part == *read || part.starts_with(&format!("{read} ")))
-    })
+    });
+    // CDXC:Autopilot 2026-11-30 WHY: The tests above are on the text, so a quoted or tab-separated `find . "-delete"` or `find . '-exec' rm {} +` passed as a read and a read-only thread's Autopilot approved it. The Safe steps reader reads the command into words the way a shell does (autopilot_safe_command.rs), so every part must also be one of the reads to it: it knows a `find` action, `rg --pre` and git's `--output` however they are quoted or shortened, and refuses what it cannot follow.
+    reads_as_written && super::autopilot_safe_command::every_part_safe(&command, &reads)
 }
 
 enum Verdict {
@@ -441,6 +318,8 @@ enum Verdict {
     /// left for the user.
     Decline(String, String, Option<String>),
     Leave(String),
+    /// Decline a command that could not be read for certain and tell the agent how to write it.
+    Rewrite(Unreads),
     Wait,
     /// What it would do, held for the user's minute: look again in this many milliseconds.
     Hold(i64),
@@ -478,19 +357,31 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
             None,
         ),
         // CDXC:Autopilot 2026-11-14 DECISION: user (Q3033, "only full"): the hard-limit switches show and count only on "All but limits"; on "Safe steps" every hard limit is declined.
-        Class::Limit(limit)
-            if config.tier != Tier::Everything || !limit.allowed(&config.limits) =>
+        Class::Limit(_) | Class::Left(..) | Class::Unread(..)
+            if refused_limit(config, class).is_some() =>
         {
-            Verdict::Decline(
-                format!(
-                    "It asked for {}, a hard limit you haven't allowed.",
-                    limit.words()
-                ),
-                format!("{} is a hard limit the user hasn't allowed", limit.words()),
-                None,
-            )
+            let limit = refused_limit(config, class);
+            let what = limit.map_or("", Limit::words);
+            // A change to a protected file has no switch (autopilot_write_reach.rs).
+            if limit.is_some_and(Limit::has_switch) {
+                Verdict::Decline(
+                    format!("It asked for {what}, a hard limit you haven't allowed."),
+                    format!("{what} is a hard limit the user hasn't allowed"),
+                    None,
+                )
+            } else {
+                Verdict::Decline(
+                    format!("It asked for {what}, which Autopilot always leaves to you."),
+                    format!("{what} is something Autopilot always leaves to the user"),
+                    None,
+                )
+            }
         }
-        _ if read_only && reads => Verdict::Approve,
+        // CDXC:Autopilot 2026-12-01 DECISION: user (Q309, what to do with a command Autopilot can't read for certain): "if it can't approve it then it should deny and tell the agent to write it different then approve when it can read it". A command the reader of the hard limits cannot follow to its end, or that leaves open what runs or what is written (autopilot_hard_limits/asked.rs), is never approved and no longer waits for the user: it is declined, and the agent is told what could not be read and how to write it instead (autopilot_limit_words/unread.rs). The version it sends next is judged by the usual rules. A read-only thread gets the same. After `MAX_REWRITES` such declines in a row the next one waits for the user (`rewrite_guard`). Hard limits and protected files are unchanged: one found in what could be read is declined as that limit, above. Supersedes the 2026-11-30 rule that such a command waits for the user.
+        Class::Unread(_, why) => Verdict::Rewrite(why),
+        // CDXC:Autopilot 2026-11-30 WHY: A file change that names no path may reach anywhere, so it waits for the user at every level and is never approved (autopilot_write_reach.rs). A read-only thread is never left waiting, so there it is declined like any step that is not a read.
+        Class::Left(_, note) if !read_only => Verdict::Leave(note.to_string()),
+        _ if read_only && reads && !matches!(class, Class::Left(..)) => Verdict::Approve,
         _ if read_only => Verdict::Decline(
             READ_ONLY_DID.to_string(),
             "this is a read-only thread, so it can't change files or run commands that change things"
@@ -499,10 +390,23 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
         ),
         Class::Limit(_) | Class::Safe => Verdict::Approve,
         Class::Plain if config.tier == Tier::Everything => Verdict::Approve,
-        Class::Plain => Verdict::Leave(
+        Class::Plain | Class::Left(..) => Verdict::Leave(
             "It isn't one of the safe steps Autopilot may approve, so it waits for you."
                 .to_string(),
         ),
+    }
+}
+
+/// The hard limit an approval crosses that Autopilot may not: any of them on Safe steps, one the
+/// user has not allowed on All but limits.
+fn refused_limit(config: &AutopilotConfig, class: Class) -> Option<Limit> {
+    let (Class::Limit(limits) | Class::Left(limits, _) | Class::Unread(limits, _)) = class else {
+        return None;
+    };
+    if config.tier == Tier::Everything {
+        limits.refused(&config.limits)
+    } else {
+        limits.refused(&Default::default())
     }
 }
 
@@ -705,6 +609,77 @@ const KEEP_PLANNING_MESSAGE: &str = "Ghostex: [Autopilot] This is a read-only th
 /// Why a flagged removal goes to the supervisor, in the wake file.
 pub(super) const FLAGGED_WHY: &str = "Claude's safety check flagged this removal as dangerous. The user's Autopilot setting is \"Approve dangerous commands after checking with supervisor model\", so it is approved only if you approve it.";
 
+/// What the agent is told when its command could not be read for certain.
+const REWRITE_MESSAGE: &str = "Ghostex: [Autopilot] I declined that command: I approve one only when I can read for certain what it runs and what it writes. {told} Send it again written that way and it is judged like any other command.";
+
+/// How many commands in a row Autopilot declines for not being readable before the next one
+/// waits for the user: an agent that keeps sending such commands is not getting anywhere.
+const MAX_REWRITES: usize = 3;
+
+/// And how many it declines for that in one hour, approvals between them or not.
+const MAX_REWRITES_AN_HOUR: usize = 12;
+
+/// The decline of a command that could not be read, as the act and its log line.
+fn rewrite(params: Value, why: Unreads) -> PromptAct {
+    let did = format!(
+        "Declined it: Autopilot couldn't read it for certain ({}). Told the agent how to write it instead.",
+        why.noted()
+    );
+    PromptAct::Decline {
+        params,
+        message: REWRITE_MESSAGE.replace("{told}", &why.told()),
+        note: did.clone(),
+        did: Some(did),
+    }
+}
+
+/// Keeps an agent from being declined over and over: after [`MAX_REWRITES`] unreadable commands
+/// in a row the next waits for the user; on a read-only thread, which is never left waiting,
+/// it is declined like any step that is no read.
+fn rewrite_guard(
+    memory: &PromptMemory,
+    fingerprint: &str,
+    verdict: Verdict,
+    read_only: bool,
+    now: i64,
+) -> Verdict {
+    // The prompt being judged is not counted against itself.
+    let in_a_row = memory
+        .rewrites
+        .iter()
+        .filter(|prompt| prompt.as_str() != fingerprint)
+        .count();
+    // An agent that gets an easy command approved between such declines is stopped by the
+    // hour's count instead.
+    let this_hour = memory
+        .rewrite_times
+        .iter()
+        .filter(|at| now - **at < 3_600_000)
+        .count();
+    let again = memory.rewrites.iter().any(|prompt| prompt == fingerprint);
+    let hourly = this_hour >= MAX_REWRITES_AN_HOUR && !again;
+    let before = if hourly { MAX_REWRITES } else { in_a_row };
+    match verdict {
+        Verdict::Rewrite(_) if before >= MAX_REWRITES && read_only => {
+            Verdict::Decline(
+                READ_ONLY_DID.to_string(),
+                "this is a read-only thread, so it can't change files or run commands that change things"
+                    .to_string(),
+                Some(READ_ONLY_DID.to_string()),
+            )
+        }
+        Verdict::Rewrite(_) if before >= MAX_REWRITES && hourly => Verdict::Leave(
+            "Autopilot declined twelve commands this hour that it couldn't read, so this one waits for you."
+                .to_string(),
+        ),
+        Verdict::Rewrite(_) if before >= MAX_REWRITES => Verdict::Leave(
+            "Autopilot declined three commands in a row that it couldn't read, so this one waits for you."
+                .to_string(),
+        ),
+        verdict => verdict,
+    }
+}
+
 const DECLINE_MESSAGE: &str ="Ghostex: [Autopilot] I declined that request: {why}. It's noted for them in Autopilot's log. Carry on with the rest of your task without it, and say at the end what's left for them.";
 
 /// What to do about the session's waiting prompt, if any: `None` when nothing waits (the other
@@ -832,24 +807,37 @@ pub(super) fn decide_prompt(
                         })
                     };
                     return match after_users_minute(
-                        verdict(
-                            config,
-                            classify("connector", &text, project_path),
+                        rewrite_guard(
+                            memory,
+                            &fingerprint,
+                            verdict(
+                                config,
+                                classify("connector", &text, project_path),
+                                read_only,
+                                false,
+                            ),
                             read_only,
-                            false,
+                            now,
                         ),
                         waited,
                     ) {
                         Verdict::Wait => wait(),
                         Verdict::Hold(after_ms) => hold(after_ms),
-                        Verdict::Approve => decision(
-                            "approval",
-                            saw,
-                            PromptAct::Answer {
-                                params: body(0),
-                                did: "Approved it (Approve).".to_string(),
-                            },
-                        ),
+                        Verdict::Rewrite(why) => {
+                            memory.declined_unread(&fingerprint, now);
+                            decision("unread", saw, rewrite(body(2), why))
+                        }
+                        Verdict::Approve => {
+                            memory.rewrites.clear();
+                            decision(
+                                "approval",
+                                saw,
+                                PromptAct::Answer {
+                                    params: body(0),
+                                    did: "Approved it (Approve).".to_string(),
+                                },
+                            )
+                        }
                         Verdict::Decline(note, why, did) => decision(
                             "hard-limit",
                             saw,
@@ -982,14 +970,23 @@ pub(super) fn decide_prompt(
                 let class = if plan {
                     Class::Plain
                 } else {
-                    classify(&tool, &text, project_path)
+                    // CDXC:Autopilot 2026-11-30 DECISION: user (Q299, "Leave it"): Claude's file changes outside the project in a terminal chat stay under the outside-the-project limit and its switch; the approval they got before file changes were judged by what they reach is not restored. Only the host of a Native Claude chat reports Claude's flag (acp/claude_flagged.rs), so the Q291 exception (autopilot_hard_limits/asked.rs `asked`) is for that chat alone: a terminal chat's card carrying such a note came from somewhere else, and another agent's Native chat writes its own notes.
+                    let claude_flagged_place = is_native_claude(session)
+                        && crate::acp::is_claude_flagged_place(reason.as_deref());
+                    classify_request(&tool, &text, project_path, claude_flagged_place)
                 };
                 /*
                 CDXC:Autopilot 2026-11-28 DECISION:
                 User, after the security review of the Codex Native network ask: "Autopilot must always leave Codex managed-network asks (the 'Network access to host (protocol)' cards) to the user, at every Autopilot level, including for sub-agents." The card is Codex enforcing the user's, or their admin's, network allowlist, so only a person answers it: Autopilot neither approves it (All but limits approved it as a plain command) nor declines it (a read-only thread declined it). It is known by the reason the Codex driver gives it (`crate::acp::CODEX_NETWORK_ASK_REASON`), which a sub-agent's ask carries too. Where Autopilot answers no approvals it waits as before.
                 */
                 let flagged = crate::acp::is_claude_flagged_removal(reason.as_deref());
-                let judged = match verdict(config, class, read_only, reads_only(&tool, &text)) {
+                let judged = match rewrite_guard(
+                    memory,
+                    &fingerprint,
+                    verdict(config, class, read_only, reads_only(&tool, &text)),
+                    read_only,
+                    now,
+                ) {
                     Verdict::Wait => Verdict::Wait,
                     _ if crate::acp::is_codex_network_ask(reason.as_deref()) => Verdict::Leave(
                         "Codex's network policy asks before this connection, so it waits for you."
@@ -1132,6 +1129,7 @@ pub(super) fn decide_prompt(
                                     Verdict::Approve
                                 ) =>
                             {
+                                memory.rewrites.clear();
                                 decision(
                                     "approval",
                                     saw,
@@ -1150,7 +1148,17 @@ pub(super) fn decide_prompt(
                             ),
                         }
                     }
-                    Verdict::Approve => decision(
+                    Verdict::Rewrite(why) => {
+                        memory.declined_unread(&fingerprint, now);
+                        decision(
+                            "unread",
+                            saw,
+                            rewrite(json!({ "kind": "approval", "approvalSend": "" }), why),
+                        )
+                    }
+                    Verdict::Approve => {
+                        memory.rewrites.clear();
+                        decision(
                         "approval",
                         saw,
                         PromptAct::Answer {
@@ -1163,7 +1171,8 @@ pub(super) fn decide_prompt(
                             }),
                             did: "Approved it.".to_string(),
                         },
-                    ),
+                    )
+                    }
                     Verdict::Decline(note, why, did) => decision(
                         "hard-limit",
                         saw,
@@ -1221,7 +1230,18 @@ pub(super) fn decide_prompt(
         let class = if trust {
             Class::Safe
         } else {
-            classify(&tool, &text, project_path)
+            // A file change is judged by the file its panel names ("Edit file", then the path),
+            // not by the text it writes into it (autopilot_write_reach.rs). A panel that names
+            // no file is judged as naming none, never by what it shows instead.
+            if super::autopilot_write_reach::changes_files(&tool.to_ascii_lowercase()) {
+                let file = notice
+                    .permission_request
+                    .as_ref()
+                    .and_then(|request| request.subject.as_deref());
+                classify(&tool, file.unwrap_or_default(), project_path)
+            } else {
+                classify(&tool, &text, project_path)
+            }
         };
         let labels = notice_rows(&notice);
         let yes = approving_row(&labels);
@@ -1234,7 +1254,13 @@ pub(super) fn decide_prompt(
         let body = |index: usize| answer_body(&notice, index);
         // Trusting the project folder lets the agent start; it is not a step out of read-only.
         let reads = !trust && reads_only(&tool, &text);
-        let judged = match verdict(config, class, read_only && !trust, reads) {
+        let judged = match rewrite_guard(
+            memory,
+            &fingerprint,
+            verdict(config, class, read_only && !trust, reads),
+            read_only && !trust,
+            now,
+        ) {
             Verdict::Wait => Verdict::Wait,
             // CDXC:Autopilot 2026-11-29 WHY: A command read off a Copilot, Antigravity or Grok panel, or a Claude panel no hook named, reached Autopilot cut like the card (12 lines and 1,600 characters, 8 lines for Grok, 80 lines for Claude), started below a line output could plant, or with its start above the screen, so what it judged was not all that runs. Such an approval always waits for the user, at every level, as a hook approval whose summary was cut does.
             _ if !trust && notice.approval_text_was_cut() => Verdict::Leave(
@@ -1257,15 +1283,31 @@ pub(super) fn decide_prompt(
         return match after_users_minute(judged, waited) {
             Verdict::Wait => wait(),
             Verdict::Hold(after_ms) => hold(after_ms),
+            Verdict::Rewrite(why) => match no {
+                Some(index) => {
+                    memory.declined_unread(&fingerprint, now);
+                    decision("unread", saw, rewrite(body(index), why))
+                }
+                None => decision(
+                    "approval",
+                    saw,
+                    PromptAct::Leave {
+                        note: "Autopilot couldn't read its command and found no choice that declines it, so it waits for you.".to_string(),
+                    },
+                ),
+            },
             Verdict::Approve => match yes {
-                Some(index) => decision(
+                Some(index) => {
+                    memory.rewrites.clear();
+                    decision(
                     if trust { "trust" } else { "approval" },
                     saw,
                     PromptAct::Answer {
                         params: body(index),
                         did: "Approved it.".to_string(),
                     },
-                ),
+                )
+                }
                 None => decision(
                     "approval",
                     saw,
@@ -1327,6 +1369,12 @@ pub(super) fn decide_prompt(
         );
     }
     None
+}
+
+/// Whether `session` is a Native chat that runs Claude Code itself, by the family its Native
+/// host recorded for it: a Native chat of another agent that only wears Claude's icon is not.
+fn is_native_claude(session: &Value) -> bool {
+    crate::acp::session_acp_family(session).as_deref() == Some("claude")
 }
 
 /// Whether `session` runs Antigravity.

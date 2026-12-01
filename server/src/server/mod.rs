@@ -122,14 +122,18 @@ pub(crate) mod agentbox_http;
 mod app_state;
 mod autopilot_answers;
 mod autopilot_checkup;
+mod autopilot_command_phrases;
+mod autopilot_hard_limits;
 mod autopilot_http;
 mod autopilot_judge;
+mod autopilot_limit_words;
 mod autopilot_safe_command;
 mod autopilot_terminal_card;
 /// An in-process call of a gxserver endpoint as gxserver itself (no_project/move_chat.rs uses it).
 pub(crate) use autopilot_judge::internal_rpc;
 mod autopilot_runtime;
 mod autopilot_supervisor_menu;
+mod autopilot_write_reach;
 pub mod background_tasks;
 mod boosts_http;
 mod bot_create;

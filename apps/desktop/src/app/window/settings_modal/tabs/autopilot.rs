@@ -755,6 +755,12 @@ const HARD_LIMITS: &[(&str, &str, &str)] = &[
         "Delete outside the project",
         "Delete files outside the project and its work folders.",
     ),
+    // CDXC:Autopilot 2026-11-30 DECISION: user (Q292, "Add a switch"): file changes outside the project get a switch with the same shape as the other hard limits, on the computer and on the phone; protected files get none (server/src/server/autopilot_write_reach.rs). User (Q310, "short"): the row's line is exactly "Edit files outside the project. Never keys or settings files." The exception for what Claude itself flags in a Native Claude chat (Q291) is not on the row; Ghostex Help explains it. Supersedes the longer line that named the exception (Q298, turned down as too long).
+    (
+        "writeOutsideProject",
+        "Change files outside the project",
+        "Edit files outside the project. Never keys or settings files.",
+    ),
     (
         "postPublicly",
         "Post publicly",
