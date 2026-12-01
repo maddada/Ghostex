@@ -261,7 +261,10 @@ fn apply_frosted_overlay(
             #[cfg(target_os = "linux")]
             x11_parent: main,
             focus: false,
-            show: true,
+            // On macOS, attach_overlay_window orders the child above its parent at the parent's
+            // level so a streaming response in the background never flashes at NSPopUpMenuWindowLevel
+            // over another app.
+            show: !cfg!(target_os = "macos"),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,

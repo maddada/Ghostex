@@ -70,8 +70,12 @@ impl GhostexGpuiApp {
             }
             self.dispatch_gpui_quick_access_command(open, cx);
             if let Some(modal) = self.native_app_modal.as_ref() {
-                let _ = modal.window.update(cx, |_root, window, _cx| {
-                    window.activate_window();
+                let _ = modal.window.update(cx, |_root, window, cx| {
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "quick access",
+                    );
                 });
             }
             return;

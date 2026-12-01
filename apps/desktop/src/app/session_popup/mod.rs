@@ -570,7 +570,7 @@ impl GhostexGpuiApp {
             window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
             app_id: crate::gpui_platform_window_app_id(),
             icon: crate::gpui_platform_window_icon(),
-            focus: true,
+            focus: crate::app::window_activation::may_take_keyboard(cx),
             show: true,
             ..Default::default()
         };
@@ -775,7 +775,13 @@ impl GhostexGpuiApp {
         );
         if let Some(main) = self.main_window_handle {
             cx.defer(move |cx| {
-                let _ = main.update(cx, |_, window, _| window.activate_window());
+                let _ = main.update(cx, |_, window, cx| {
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "session popup brought back",
+                    );
+                });
             });
         }
     }

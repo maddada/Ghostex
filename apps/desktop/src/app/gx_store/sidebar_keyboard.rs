@@ -99,7 +99,11 @@ impl GhostexGpuiApp {
         } else {
             cx.defer(move |cx| {
                 let _ = owner.update(cx, |_, window, cx| {
-                    window.activate_window();
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "sidebar keyboard entry",
+                    );
                     window.focus(&entry, cx);
                     window.refresh();
                 });
@@ -132,7 +136,13 @@ impl GhostexGpuiApp {
         self.focus_default_surface_for_active_mode(cx);
         if let Some(main) = self.main_window_handle {
             cx.defer(move |cx| {
-                let _ = main.update(cx, |_, window, _| window.activate_window());
+                let _ = main.update(cx, |_, window, cx| {
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "sidebar keyboard return",
+                    );
+                });
             });
         }
     }
@@ -153,7 +163,11 @@ impl GhostexGpuiApp {
         let app = cx.entity();
         cx.defer(move |cx| {
             let _ = main.update(cx, |_, window, cx| {
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "sidebar keyboard restore terminal",
+                );
                 app.update(cx, |app, cx| {
                     if !app.focus_last_terminal(window, cx) {
                         app.focus_default_surface_for_active_mode(cx);

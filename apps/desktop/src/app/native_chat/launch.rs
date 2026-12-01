@@ -19,7 +19,11 @@ impl GhostexGpuiApp {
             return;
         }
         let _ = window.update(cx, |_, window, cx| {
-            window.activate_window();
+            crate::app::window_activation::activate_window_if_frontmost(
+                window,
+                cx,
+                "staged chat after picker",
+            );
             self.reclaim_gpui_root_for_native_chat_composer(window);
             view.update(cx, |view, cx| {
                 view.focus_requested = true;

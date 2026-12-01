@@ -165,6 +165,7 @@ impl GhostexGpuiApp {
                 cx,
             )
         };
+        let take_focus = crate::app::window_activation::may_take_keyboard(cx);
         let options = WindowOptions {
             kind: crate::app::window::popup_frame::child_window_kind(),
             window_decorations: crate::app::window::popup_frame::child_window_decorations(),
@@ -172,7 +173,7 @@ impl GhostexGpuiApp {
             x11_parent: self.main_window_handle,
             window_bounds: Some(WindowBounds::Windowed(window_bounds)),
             app_id: gpui_platform_window_app_id(),
-            focus: true,
+            focus: take_focus,
             icon: gpui_platform_window_icon(),
             show: true,
             is_resizable: movable,
@@ -202,7 +203,11 @@ impl GhostexGpuiApp {
                 } else {
                     ""
                 });
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    kind.modal_id(),
+                );
                 // An AppKit child of the main window moves with it (CDXC:AppModal 2026-10-04 in
                 // workspace_windows/owned_windows.rs); a no-op elsewhere.
                 if movable {

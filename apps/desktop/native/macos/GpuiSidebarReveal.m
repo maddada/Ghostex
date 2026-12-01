@@ -412,7 +412,7 @@ static const void *GhostexGpuiSidebarRevealKey = &GhostexGpuiSidebarRevealKey;
 void GhostexGpuiSidebarRevealFocusEditable(void *sidebarPtr) {
   NSView *sidebar = (__bridge NSView *)sidebarPtr;
   GhostexGpuiSidebarReveal *state = objc_getAssociatedObject(sidebar, GhostexGpuiSidebarRevealKey);
-  if (state.attached) [state.panel makeKeyWindow];
+  if (state.attached && NSApp.active) [state.panel makeKeyWindow];
 }
 
 void GhostexGpuiSidebarRevealDispose(void *sidebarPtr) {

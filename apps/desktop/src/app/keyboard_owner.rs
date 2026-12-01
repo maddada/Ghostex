@@ -515,9 +515,13 @@ impl GhostexGpuiApp {
             if another_modal_open.unwrap_or(true) || !ghostex_application_is_active() {
                 return;
             }
-            let _ = main.update(cx, |_, window, _| {
+            let _ = main.update(cx, |_, window, cx| {
                 if !window.is_window_active() {
-                    window.activate_window();
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "app modal closed",
+                    );
                 }
             });
         });

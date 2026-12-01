@@ -2274,8 +2274,10 @@ void GhostexGpuiCEFActivateNativeViewWindow(void *nativeView) {
   if (!GhostexGpuiCEFMarkNativeViewFocused(nativeView)) {
     GhostexGpuiCEFClearActiveNativeView();
   }
-  [window makeKeyAndOrderFront:nil];
-  [window makeFirstResponder:view];
+  if (NSApp.active) {
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:view];
+  }
   id responder = window.firstResponder;
   BOOL responderInsideNativeView = [responder isKindOfClass:NSView.class] &&
                                    GhostexGpuiNativeViewContainsResponder(

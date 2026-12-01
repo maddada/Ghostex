@@ -330,7 +330,11 @@ pub(crate) fn keep_open_across_app_switch<T: 'static>(
                         if came_back_by_click(at, own_window, cx) {
                             dismiss(this, window, cx);
                         } else {
-                            window.activate_window();
+                            crate::app::window_activation::activate_window_if_frontmost(
+                                window,
+                                cx,
+                                "popup window return",
+                            );
                         }
                     });
                 })

@@ -119,6 +119,9 @@ void GhostexGpuiAttachToastPopupToMainWindow(void *toastNativeView,
     if (toastWindow.parentWindow != mainWindow) {
       [mainWindow addChildWindow:toastWindow ordered:NSWindowAbove];
     }
+    if (mainWindow.isVisible) {
+      [toastWindow orderWindow:NSWindowAbove relativeTo:mainWindow.windowNumber];
+    }
   }
 }
 
@@ -165,7 +168,11 @@ static void GhostexGpuiAttachChildWindow(void *modalNativeView,
                     observer = nil;
                   }
                 }];
-    if (activate) [modalWindow makeKeyAndOrderFront:nil];
+    if (activate && NSApp.active) {
+      [modalWindow makeKeyAndOrderFront:nil];
+    } else if (mainWindow.isVisible) {
+      [modalWindow orderWindow:NSWindowAbove relativeTo:mainWindow.windowNumber];
+    }
   }
 }
 
@@ -334,7 +341,11 @@ void GhostexGpuiPrepareTitlebarPopupWindow(void *nativeView) {
       ((NSPanel *)window).becomesKeyOnlyIfNeeded = YES;
       window.hidesOnDeactivate = NO;
     }
-    [window orderFrontRegardless];
+    if (NSApp.active) {
+      [window orderFrontRegardless];
+    } else {
+      [window orderFront:nil];
+    }
   }
 }
 

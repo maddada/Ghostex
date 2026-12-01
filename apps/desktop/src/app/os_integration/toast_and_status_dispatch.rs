@@ -135,7 +135,10 @@ impl GhostexGpuiApp {
             // The anchor is measured from the main window's frame.
             display_id: self.main_window_popup_owner().display_for(bounds, cx),
             focus: false,
-            show: true,
+            // On macOS, GPUI orders a `show: true` PopUp in at NSPopUpMenuWindowLevel before the
+            // closure runs; the AppKit attachment orders it directly above the main window instead
+            // so a toast arriving in the background never flashes over another app.
+            show: !cfg!(target_os = "macos"),
             kind: WindowKind::PopUp,
             is_movable: false,
             is_resizable: false,

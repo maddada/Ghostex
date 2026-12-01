@@ -597,7 +597,11 @@ void GhostexGpuiAttachPageWindowToMainWindow(void *modalNativeView, void *mainNa
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     GhostexGpuiSetDragParent(window, mainWindow);
     window.level = mainWindow.level;
-    [window makeKeyAndOrderFront:nil];
+    if (NSApp.active) {
+      [window makeKeyAndOrderFront:nil];
+    } else {
+      [window orderFront:nil];
+    }
   }
 }
 

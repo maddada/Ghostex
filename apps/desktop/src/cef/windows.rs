@@ -32,9 +32,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus,
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GWL_EXSTYLE,
-    GetAncestor, GetClientRect, GetParent, GetWindowLongPtrW, HC_ACTION, HWND_MESSAGE, HWND_TOP,
-    IsChild, IsWindow, KillTimer, LWA_ALPHA, MOUSEHOOKSTRUCT, PostMessageW, RegisterClassW,
-    SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    GetAncestor, GetClientRect, GetForegroundWindow, GetParent, GetWindowLongPtrW, HC_ACTION,
+    HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, KillTimer, LWA_ALPHA, MOUSEHOOKSTRUCT, PostMessageW,
+    RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
     SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
     ShowWindow, USER_DEFAULT_SCREEN_DPI, WH_KEYBOARD, WH_MOUSE, WM_APP, WM_LBUTTONDOWN,
     WM_MBUTTONDOWN, WM_NCDESTROY, WM_RBUTTONDOWN, WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW,
@@ -722,6 +722,14 @@ pub(super) fn order_native_view_front(native_view: *mut c_void) {
     }
 }
 
+fn window_root_is_foreground_and_active(hwnd: HWND) -> bool {
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    if root.is_null() {
+        return false;
+    }
+    unsafe { GetForegroundWindow() == root && GetActiveWindow() == root }
+}
+
 pub(super) fn focus_native_view(native_view: *mut c_void) {
     let hwnd: HWND = native_view.cast();
     if hwnd.is_null() {
@@ -739,6 +747,12 @@ pub(super) fn focus_native_view(native_view: *mut c_void) {
     if native_view_owns_first_responder(native_view) {
         return;
     }
+    // CDXC:FocusRouting 2026-12-01 (issue #792, PR #937): SetFocus activates an inactive window
+    // on Windows; never move focus into a Chromium view while another app or another Ghostex
+    // window is foreground.
+    if !window_root_is_foreground_and_active(hwnd) {
+        return;
+    }
     unsafe {
         SetFocus(hwnd);
     }
@@ -751,10 +765,9 @@ pub(super) fn focus_gpui_root_view(native_view: *mut c_void) {
     }
     /*
     CDXC:FocusRouting 2026-10-09 WHY:
-    `SetFocus` on a window that is not active activates it, so this in-window handoff (meant to pull the keys out of a Chromium child) moved the keyboard across windows. With an app modal open, the chat composer the closing sidebar menu had refocused reported its focus a moment later and this call activated the main window: Rename Session's selected title lost the caret to the chat box, and History (Quick Access), which closes when it loses focus, vanished after a split second. Like macOS's `makeFirstResponder`, it now only moves focus inside a window that is already active (or when no window of the app is); the window's own activation (a click, the modal closing) brings the keys back.
+    `SetFocus` on a window that is not active activates it, so this in-window handoff (meant to pull the keys out of a Chromium child) moved the keyboard across windows. With an app modal open, the chat composer the closing sidebar menu had refocused reported its focus a moment later and this call activated the main window: Rename Session's selected title lost the caret to the chat box, and History (Quick Access), which closes when it loses focus, vanished after a split second. Like macOS's `makeFirstResponder`, it now only moves focus inside a window that is already active and foreground; when another app is foreground, `GetActiveWindow()` is null, so checking both foreground and active ensures we never pull Ghostex forward.
     */
-    let active = unsafe { GetActiveWindow() };
-    if !active.is_null() && active != unsafe { GetAncestor(hwnd, GA_ROOT) } {
+    if !window_root_is_foreground_and_active(hwnd) {
         return;
     }
     super::shell::clear_active_native_view();

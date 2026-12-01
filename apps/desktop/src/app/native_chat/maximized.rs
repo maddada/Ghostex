@@ -248,7 +248,11 @@ impl NativeChatView {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
             if let Some(main_window) = main_window {
                 let _ = main_window.update(cx, |_, window, cx| {
-                    window.activate_window();
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "maximized composer closed",
+                    );
                     let _ = chat.update(cx, |chat, cx| {
                         chat.ensure_input(window, cx);
                         if let Some(input) = &chat.input {

@@ -1010,6 +1010,32 @@ pub(super) fn order_native_view_front(native_view: *mut c_void) {
     let _ = connection.flush();
 }
 
+fn x11_top_level_ancestor(window: X11Window) -> Option<X11Window> {
+    let (connection, _) = x11_connection();
+    let mut current = window;
+    for _ in 0..32 {
+        let tree = connection.query_tree(current).ok()?.reply().ok()?;
+        if tree.parent == tree.root || tree.parent == 0 {
+            return Some(current);
+        }
+        current = tree.parent;
+    }
+    None
+}
+
+fn window_tree_has_x11_focus(window: X11Window) -> bool {
+    let Some(focused) = focused_x11_window() else {
+        return false;
+    };
+    if focused <= u32::from(InputFocus::POINTER_ROOT) {
+        return false;
+    }
+    let Some(target_top) = x11_top_level_ancestor(window) else {
+        return false;
+    };
+    x11_top_level_ancestor(focused) == Some(target_top)
+}
+
 pub(super) fn focus_native_view(native_view: *mut c_void) {
     let Some(window) = x11_window(native_view) else {
         return;
@@ -1018,6 +1044,12 @@ pub(super) fn focus_native_view(native_view: *mut c_void) {
     // CDXC:FocusRouting 2026-09-18 WHY:
     // Moving X input focus from Chromium's focused widget to its browser parent emits a window blur, dismissing every sidebar menu after the first open. Preserve descendant focus during repeated grants.
     if native_view_owns_first_responder(native_view) {
+        return;
+    }
+    // CDXC:FocusRouting 2026-12-01 (issue #792, PR #937): XSetInputFocus steals keyboard focus
+    // from other applications if called while another window holds focus; only move focus inside
+    // a top-level window that already owns X11 focus.
+    if !window_tree_has_x11_focus(window) {
         return;
     }
     let (connection, _) = x11_connection();
@@ -1031,6 +1063,9 @@ pub(super) fn focus_gpui_root_view(native_view: *mut c_void) {
     };
     super::shell::clear_active_native_view();
     let window = gpui_keyboard_focus_window(window);
+    if !window_tree_has_x11_focus(window) {
+        return;
+    }
     let (connection, _) = x11_connection();
     let _ = connection.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME);
     let _ = connection.flush();
