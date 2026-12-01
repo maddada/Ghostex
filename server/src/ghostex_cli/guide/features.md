@@ -5762,10 +5762,11 @@ with a pipe or a redirect on it, `( )` and `{ }` groups, functions, `eval`,
 end, a script handed to a shell or to `python3` in a heredoc or a pipe, setting
 `PATH`, `HOME`, `TMPDIR` or another name the shell, git or a tool reads for
 itself (`GIT_…`, `GH_…`, `CARGO_…`, `PYTHONPATH`; `LC_ALL=C` and
-`CARGO_TARGET_DIR` are fine), a shell given an option that is not written out,
-something handed to read to a program Autopilot has no rule for, a program that
-runs another (`make`, `npx`, `ssh`, `find -exec` with anything but a program that
-only reads), a
+`CARGO_TARGET_DIR` are fine), a shell in any form but `bash -c '…'` or
+`bash file.sh` with plain options (csh, fish and PowerShell in every form),
+something handed to read to a program Autopilot has no rule for, a file written
+and run in the same command, a program that runs another (`make`, `npx`, `ssh`,
+`sqlite3`, `psql`, `find -exec` with anything but a program that only reads), a
 variable where a program, a git or gh command or a file to write should be, a
 wildcard (`*`, `?`) in a file to write or delete, an `awk`, `sed` or `perl`
 script that does more than print or substitute, an option it does not know on a

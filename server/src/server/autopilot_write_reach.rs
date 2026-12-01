@@ -760,6 +760,14 @@ pub(super) fn holds_protected(path: &str) -> bool {
         .any(|place| place.len() > parts.len() && place.starts_with(&parts))
 }
 
+/// A path as two commands of one line may name the same file: lowercased, the home folder
+/// written out, its `.` and `..` parts folded.
+pub(super) fn file_key(path: &str) -> String {
+    folded(&normal(&at_home(path.trim())))
+        .trim_end_matches('/')
+        .to_string()
+}
+
 /// Whether a path as a command names it is the project's own top folder, which holds protected
 /// places (`.git`, an agent's settings, `.mcp.json`): what is unpacked there by a name the
 /// command line does not show may be one of them.

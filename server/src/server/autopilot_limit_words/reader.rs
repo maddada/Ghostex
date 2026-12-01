@@ -86,6 +86,9 @@ pub(in crate::server) struct Command {
     /// It is given something to read: a pipe or a file. (Which command a heredoc is for, the
     /// grammar says: grammar.rs `fed`.)
     pub reads_input: bool,
+    /// A `$(…)` among its words, or a loop it closes, ran a program the rules do not judge by
+    /// its words: that program reads what this command is given.
+    pub holds_runner: bool,
 }
 
 /// Everything read from one command line.
@@ -150,9 +153,13 @@ const MAX_PIPED: usize = 64;
 /// settle, is not read whole.
 /// It is told which programs the rules know (`known`, by the name lowercased): any other program
 /// may hand what it is given to read to a shell that stands among its words.
-pub(in crate::server) fn read_knowing(text: &str, known: fn(&str) -> bool) -> Reading {
+pub(in crate::server) fn read_knowing(
+    text: &str,
+    known: fn(&str) -> bool,
+    ruled: fn(&str) -> bool,
+) -> Reading {
     let chars: Vec<char> = text.chars().collect();
-    let shared = Rc::new(Shared::new(chars.len(), known));
+    let shared = Rc::new(Shared::new(chars.len(), known, ruled));
     poison_scan(&chars, &shared);
     let (reader, settled, shapes) = settle(&chars, Facts::default(), &shared);
     let mut reading = Reading {
@@ -411,6 +418,11 @@ pub(super) struct Reader<'a> {
     /// block since the last command of the line itself ended: it reads what that command is
     /// given.
     pub(super) reads_within: bool,
+    /// A program the rules do not judge by its words ran inside a `$(…)` among the words of
+    /// the command being read.
+    pub(super) ran_within: bool,
+    /// Such a program ran among the commands of the `$(…)` being read (quotes.rs).
+    pub(super) ran_any: bool,
     /// The command whose words are being followed is given something to read: so is the
     /// script a shell among them runs.
     pub(super) feeding: bool,
@@ -466,6 +478,8 @@ impl<'a> Reader<'a> {
             unseen: Vec::new(),
             repeats: false,
             reads_within: false,
+            ran_within: false,
+            ran_any: false,
             feeding: false,
             shared,
         }
@@ -942,6 +956,10 @@ impl<'a> Reader<'a> {
             self.whole = false;
             self.shared.unread(Unread::Shell);
         }
+        // A program inside a `$(…)` reads what the command around the `$(…)` is given: one
+        // the rules do not judge by its words is noted for that command (words.rs).
+        let holds_runner = std::mem::take(&mut self.ran_within);
+        self.ran_any |= holds_runner || !(name.is_empty() || (self.shared.ruled)(&name));
         // The script a shell among its words runs reads the same input; inside a `$(…)` or a
         // loop, what that is may come later in the text.
         self.feeding = fed_a_program || !self.scope.is_empty();
@@ -1093,6 +1111,7 @@ impl<'a> Reader<'a> {
             cwd,
             inner: false,
             reads_input: fed_a_program,
+            holds_runner,
         });
         self.feeding = false;
         self.link(ends);

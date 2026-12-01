@@ -788,6 +788,10 @@ impl Scan<'_> {
                 _ => {}
             }
         }
+        // zsh puts the path of the program `name` where a word is `=name`.
+        if word.starts_with('=') {
+            return Err(Outside::Expansion);
+        }
         if !simple.named {
             simple.named = true;
             simple.shape.expands = filled.is_some();

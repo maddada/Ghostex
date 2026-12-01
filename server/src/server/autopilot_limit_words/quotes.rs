@@ -215,7 +215,11 @@ impl<'a> Reader<'a> {
         // A heredoc opened before the `$(` starts after the line around it ends, not at a new
         // line inside it.
         let heredocs = std::mem::take(&mut self.heredocs);
+        // What runs inside it is noted for the command around it, not for the commands inside.
+        let ran_within = std::mem::take(&mut self.ran_within);
+        let ran_any = std::mem::take(&mut self.ran_any);
         let closed = self.commands(Some(')'));
+        self.ran_within = ran_within || std::mem::replace(&mut self.ran_any, ran_any);
         // One opened inside it and left without its text when it closes is not followed.
         if !self.heredocs.is_empty() {
             self.whole = false;

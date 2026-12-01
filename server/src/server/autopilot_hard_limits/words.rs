@@ -146,7 +146,28 @@ pub(super) const PACKAGE_TOOLS: [&str; 6] = ["npm", "pnpm", "bun", "cargo", "yar
 /// Programs that run the command their words hold, or one kept in a file of their own, and
 /// are not among the wrappers whose options are read (autopilot_limit_words/wrappers.rs): what
 /// they run is not judged, so a command that starts one is not read.
-const RUNNERS: [&str; 84] = [
+const RUNNERS: [&str; 103] = [
+    // The databases' own programs run a shell command from the words they are given or
+    // read (`.shell`, `\\!`, `system`), and write the files those name.
+    "sqlite3",
+    "sqlite",
+    "psql",
+    "mysql",
+    "mariadb",
+    "duckdb",
+    "redis-cli",
+    "mongosh",
+    "mongo",
+    "clickhouse",
+    "clickhouse-client",
+    "cqlsh",
+    "influx",
+    "usql",
+    "litecli",
+    "pgcli",
+    "sqlcmd",
+    "isql",
+    "snowsql",
     "ssh-agent",
     "pkexec",
     "busybox",
@@ -234,7 +255,7 @@ const RUNNERS: [&str; 84] = [
 ];
 
 /// Whether the rules have a table for a program, by its name lowercased.
-fn ruled_program(name: &str) -> bool {
+pub(super) fn ruled_program(name: &str) -> bool {
     READERS.contains(&name)
         || RULED.contains(&name)
         || name.starts_with("git-")
@@ -255,65 +276,31 @@ pub(super) fn known_program(name: &str) -> bool {
 /// read (a pipe, a file, a heredoc), but for the [`FILTERS`].
 const FED_UNKNOWN_PROGRAMS_ARE_DECLINED: bool = true;
 
-/// Programs without a table of their own that only turn what they read into something else,
-/// or hand it to the clipboard or the screen.
-const FILTERS: [&str; 56] = [
-    "base64",
-    "base32",
-    "xxd",
-    "gzip",
-    "gunzip",
+/// Programs without a table of their own that write nothing but what they print, whatever
+/// their options (no output file, no program to run), or hand what they read to the
+/// clipboard. A formatter, a packer or a converter that can name a file to write is not one.
+const FILTERS: [&str; 19] = [
     "zcat",
-    "bzip2",
-    "bunzip2",
-    "xz",
-    "unxz",
-    "zstd",
-    "unzstd",
-    "lz4",
-    "brotli",
-    "less",
-    "more",
-    "bat",
     "pbcopy",
     "wl-copy",
     "xclip",
-    "xsel",
     "clip",
-    "yq",
     "fmt",
     "expand",
     "unexpand",
     "pr",
     "numfmt",
-    "shuf",
-    "iconv",
     "b2sum",
     "sum",
-    "fzf",
-    "ghostex",
-    "tree",
-    "file",
-    "openssl",
     "sha224sum",
     "sha384sum",
-    "xmllint",
     "bc",
     "stty",
-    "rustfmt",
-    "prettier",
-    "black",
-    "gofmt",
-    "shfmt",
-    "clang-format",
-    "magick",
-    "convert",
-    "identify",
-    "montage",
-    "ffmpeg",
-    "ffprobe",
     "column",
     "strings",
+    // Ghostex's own CLI: what it reads is a message or a page to hand on, and what it may
+    // do is decided by its own checks whatever it is given to read.
+    "ghostex",
 ];
 
 /// Whether a program the rules have no table for is declined (see `word_limits`).
@@ -440,6 +427,45 @@ pub(super) fn word_limits(
             _ => {}
         }
     }
+    // A `$(…)` among its words ran a program the rules do not judge by its words, and the
+    // command is given something to read: that program reads it.
+    found.wait(
+        runs && command.holds_runner && (command.reads_input || !command.input.is_empty()),
+        Unread::Shell,
+    );
+    // A value set for the command, or by it, that names a protected place (a folder a build
+    // tool then writes into: `CARGO_TARGET_DIR=~/.ssh`).
+    if runs {
+        let declares = words.get(at).is_some_and(|word| {
+            matches!(
+                named_program(word),
+                "export" | "declare" | "typeset" | "local" | "readonly" | "env"
+            )
+        });
+        // (A name set alone, for the shell's own use, is handed to no program.)
+        let handed = words.len() > at;
+        for (index, word) in words.iter().enumerate().filter(|_| handed) {
+            if index >= at && !declares {
+                break;
+            }
+            let Some((_, value)) = word.raw.split_once('=') else {
+                continue;
+            };
+            let path = value.starts_with(['/', '~', '.']) || value.contains('/');
+            if !path || value.contains(char::is_whitespace) || !found.spend(value.len() + 16) {
+                continue;
+            }
+            let places = placed(&command.cwd, value).unwrap_or_else(|| vec![value.to_string()]);
+            for place in places {
+                if names_protected(&place)
+                    || found.reach(&place, project_path) == Reach::Protected
+                    || (word.globs && may_match_protected(&place))
+                {
+                    found.wait(true, Unread::Protected);
+                }
+            }
+        }
+    }
     let Some(word) = words.get(at).filter(|_| runs) else {
         return;
     };
@@ -464,22 +490,7 @@ pub(super) fn word_limits(
                     && !word.raw.starts_with("--")
                     && word.raw.contains(['x', 'X']))
         });
-    // sqlite3 runs a shell command from its own dot-commands, and pipes what it reads or
-    // writes through one after a `|`.
-    // (A dot-command is one that starts a word: `.shell`, `.system`, `.load`, `.read`, and
-    // `.import`, `.output`, `.once` and `.excel` for the `|`.)
-    let database = matches!(name, "sqlite3" | "sqlite")
-        && words[at + 1..].iter().any(|word| {
-            let text = word.text.trim_start();
-            word.starts_open
-                || [".sh", ".sy", ".lo", ".re", ".im", ".ou", ".on", ".ex"]
-                    .iter()
-                    .any(|dot| text.starts_with(dot) || text.contains(&format!("\n{dot}")))
-        });
-    found.wait(
-        RUNNERS.contains(&name) || scripts || finder || database,
-        Unread::Runner,
-    );
+    found.wait(RUNNERS.contains(&name) || scripts || finder, Unread::Runner);
     // `xargs` hands the program words the text does not show: only a program that can do
     // nothing but read and print may take them.
     if command.fed {

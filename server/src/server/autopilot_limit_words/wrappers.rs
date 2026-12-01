@@ -56,13 +56,13 @@ fn options(wrapper: &str) -> Options {
                 &["--unset", "--chdir", "--split-string", "--argv0"],
             ),
             "sudo" => (
-                // Not `-e` (it edits the files it is given) nor `-R` (another root folder).
-                "AbEHiKklnPSsVv",
+                // Not `-e` (it edits the files it is given), `-R` (another root folder), nor `-s`
+                // and `-i`: they start a shell, which runs the words after them joined into
+                // one command line, or what it is given to read.
+                "AbEHKklnPSVv",
                 "CDghprTtUu",
                 "",
                 &[
-                    "--login",
-                    "--shell",
                     "--non-interactive",
                     "--stdin",
                     "--set-home",
@@ -85,7 +85,8 @@ fn options(wrapper: &str) -> Options {
                     "--preserve-env",
                 ],
             ),
-            "doas" => ("nsL", "Cu", "", &[], &[]),
+            // (Not `-s`: a shell.)
+            "doas" => ("nL", "Cu", "", &[], &[]),
             "command" => ("pvV", "", "", &[], &[]),
             "exec" => ("cl", "a", "", &[], &[]),
             // Not `-o` or `--output`: the file its report is written to.

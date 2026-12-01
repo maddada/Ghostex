@@ -1,6 +1,8 @@
 //! The words the reader knows by name: what sets a variable, the words a compound command
 //! puts before a command, the shells, and the program a word names.
 
+use super::shells::{shell_use, ShellUse};
+
 /// `NAME=value` or `NAME+=value`: the name, whether it adds to the variable, and the value.
 pub(in crate::server) fn assignment(text: &str) -> Option<(&str, bool, &str)> {
     let equals = text.find('=')?;
@@ -21,7 +23,7 @@ pub(super) const KEYWORDS: [&str; 10] = [
 ];
 
 /// The shells: they run the text after their `-c`, and what they are given to read.
-const SHELLS: [&str; 22] = [
+const SHELLS: [&str; 23] = [
     "bash",
     "sh",
     "zsh",
@@ -44,18 +46,11 @@ const SHELLS: [&str; 22] = [
     "elvish",
     "nu",
     "xonsh",
+    "cmd",
 ];
-
-/// Programs that hand the text after their `-c` to a shell.
-const RUNNERS: [&str; 4] = ["su", "runuser", "script", "flock"];
 
 pub(super) fn is_shell(word: &str) -> bool {
     SHELLS.contains(&program(word).to_ascii_lowercase().as_str())
-}
-
-pub(super) fn runs_its_flag(word: &str) -> bool {
-    let name = program(word).to_ascii_lowercase();
-    SHELLS.contains(&name.as_str()) || RUNNERS.contains(&name.as_str())
 }
 
 /// A shell's flag after which its words are its command: `-c`, alone or among other letters
@@ -78,14 +73,22 @@ pub(super) fn is_command_flag(text: &str) -> bool {
 /// before the GNU tools (`gsed`, `gtimeout`), so it is named without them.
 pub(in crate::server) fn program(word: &str) -> &str {
     let name = word.rsplit(['/', '\\']).next().unwrap_or_default();
+    // (zsh reads `=name` as the path of the program `name`.)
+    let name = name.strip_prefix('=').unwrap_or(name);
     let name = match name.len().checked_sub(4) {
         Some(cut) if name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(".exe") => {
             &name[..cut]
         }
         _ => name,
     };
-    // (`python3` is a name of its own; only what ends in a version is looked up.)
-    let plain = name
+    // (`python3` is a name of its own; only what ends in a version is looked up. A version
+    // may end in a letter: `python3.13t`, `python3.12d`.)
+    let build = |c: char| matches!(c, 't' | 'd' | 'm' | 'T' | 'D' | 'M');
+    let versioned = match name.strip_suffix(build) {
+        Some(rest) if rest.ends_with(|c: char| c.is_ascii_digit()) => rest,
+        _ => name,
+    };
+    let plain = versioned
         .trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')
         .trim_end_matches(['-', '_']);
     if plain.len() < name.len() && !is_family(name) && is_family(plain) {
@@ -115,10 +118,70 @@ const VERSIONED: [&str; 12] = [
 ];
 
 /// The GNU tools Homebrew installs with a `g` before their names.
-const GNU_PREFIXED: [&str; 31] = [
-    "sed", "tar", "find", "xargs", "cp", "mv", "rm", "ln", "tee", "touch", "mkdir", "install",
-    "sort", "dd", "chmod", "chown", "chgrp", "rmdir", "shred", "unlink", "truncate", "timeout",
-    "env", "nohup", "nice", "stdbuf", "chroot", "cat", "head", "tail", "uniq",
+const GNU_PREFIXED: [&str; 63] = [
+    "awk",
+    "base64",
+    "basename",
+    "cat",
+    "chgrp",
+    "chmod",
+    "chown",
+    "chroot",
+    "cp",
+    "csplit",
+    "cut",
+    "date",
+    "dd",
+    "df",
+    "dirname",
+    "du",
+    "egrep",
+    "env",
+    "fgrep",
+    "find",
+    "grep",
+    "head",
+    "install",
+    "link",
+    "ln",
+    "ls",
+    "m4",
+    "make",
+    "md5sum",
+    "mkdir",
+    "mkfifo",
+    "mknod",
+    "mktemp",
+    "mv",
+    "nice",
+    "nohup",
+    "patch",
+    "readlink",
+    "realpath",
+    "rm",
+    "rmdir",
+    "sed",
+    "seq",
+    "sha1sum",
+    "sha256sum",
+    "sha512sum",
+    "shred",
+    "shuf",
+    "sort",
+    "split",
+    "stat",
+    "stdbuf",
+    "tail",
+    "tar",
+    "tee",
+    "timeout",
+    "touch",
+    "tr",
+    "truncate",
+    "uniq",
+    "unlink",
+    "wc",
+    "xargs",
 ];
 
 /// Programs that run a program written in their own language.
@@ -170,11 +233,12 @@ const INTERPRETERS: [&str; 44] = [
 ];
 
 /// Programs that take commands from what they are given to read whatever their words name:
-/// `sqlite3 db` reads its dot-commands (`.shell`), `m4` its macros (`syscmd`), `psql` its
-/// backslash commands, `ed` and `ftp` their `!`.
-const COMMAND_READERS: [&str; 21] = [
-    "m4", "sqlite3", "sqlite", "psql", "mysql", "mariadb", "ftp", "sftp", "lftp", "telnet", "dc",
-    "ed", "ex", "vi", "vim", "nvim", "mail", "mailx", "nc", "ncat", "socat",
+/// `m4` its macros (`syscmd`), `ed` and `ftp` their `!`. (The databases' own programs, which
+/// run a shell command from the words they are given too, are among the programs that run
+/// another: words.rs.)
+const COMMAND_READERS: [&str; 16] = [
+    "m4", "ftp", "sftp", "lftp", "telnet", "dc", "ed", "ex", "vi", "vim", "nvim", "mail", "mailx",
+    "nc", "ncat", "socat",
 ];
 
 /// Whether a word names a shell, an interpreter or a program that takes commands from what it
@@ -185,9 +249,49 @@ pub(in crate::server) fn reads_programs(word: &str) -> bool {
     SHELLS.contains(&name) || INTERPRETERS.contains(&name) || COMMAND_READERS.contains(&name)
 }
 
+/// What a shell or an interpreter at `words[0]` runs that the command line does not show.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::server) enum Unseen {
+    /// Nothing: no such program, or a shell handed a script that is read.
+    Nothing,
+    /// A script file.
+    File,
+    /// Its own code on the command line (`python3 -c '…'`), which may open any file.
+    Code,
+}
+
+pub(in crate::server) fn unseen_run(words: &[super::reader::Word]) -> Unseen {
+    let Some(first) = words.first() else {
+        return Unseen::Nothing;
+    };
+    let name = program(&first.text).to_ascii_lowercase();
+    if SHELLS.contains(&name.as_str()) {
+        return match shell_use(words) {
+            Some(ShellUse::File) => Unseen::File,
+            _ => Unseen::Nothing,
+        };
+    }
+    if !INTERPRETERS.contains(&name.as_str()) {
+        return Unseen::Nothing;
+    }
+    for word in &words[1..] {
+        let text = word.text.as_str();
+        if !text.starts_with('-') {
+            return Unseen::File;
+        }
+        let letters = !text.starts_with("--") && text.len() >= 2;
+        if matches!(text, "--eval" | "--print" | "-")
+            || (letters && text.contains(['c', 'e', 'E', 'm', 'p', 'r']))
+        {
+            return Unseen::Code;
+        }
+    }
+    Unseen::Code
+}
+
 /// Whether a path names what a program is given to read, not a file: `/dev/stdin`, `/dev/fd/0`,
 /// `/proc/self/fd/0`, the terminal. A program told to run such a "file" reads its program.
-fn names_input(path: &str) -> bool {
+pub(super) fn names_input(path: &str) -> bool {
     let lower = path.to_ascii_lowercase().replace('\\', "/");
     let parts: Vec<&str> = lower
         .split('/')
@@ -210,46 +314,34 @@ pub(super) fn runs_what_it_reads(words: &[super::reader::Word]) -> bool {
     };
     let name = program(&first.text).to_ascii_lowercase();
     if COMMAND_READERS.contains(&name.as_str()) {
-        // Handed its commands as words, a database's own program runs those and reads
-        // nothing: `sqlite3 db 'select 1'`, `psql -c '…'`, `mysql -e '…'`.
-        let after = &words[1..];
-        let written = !after.iter().any(|word| word.expands);
-        let has = |options: &[&str]| {
-            after
-                .iter()
-                .any(|word| options.contains(&word.text.as_str()))
-        };
-        return !(written
-            && match name.as_str() {
-                "sqlite3" | "sqlite" => {
-                    after
-                        .iter()
-                        .filter(|word| !word.text.starts_with('-'))
-                        .count()
-                        >= 2
-                }
-                "psql" => has(&["-c", "--command", "-f", "--file", "-l", "--list"]),
-                "mysql" | "mariadb" => has(&["-e", "--execute"]),
-                _ => false,
-            });
+        return true;
     }
-    let shell = SHELLS.contains(&name.as_str());
-    if !shell && !INTERPRETERS.contains(&name.as_str()) {
+    // A shell does not only in the shapes that hand it a script (shells.rs). Run on a file,
+    // it reads what it is given as that file's own input, which is not followed either.
+    if SHELLS.contains(&name.as_str()) {
+        return !matches!(
+            shell_use(words),
+            Some(ShellUse::Script(_) | ShellUse::Prints)
+        );
+    }
+    if !INTERPRETERS.contains(&name.as_str()) {
         return false;
     }
-    !input_is_data(&name, shell, &words[1..])
+    !input_is_data(&name, &words[1..])
 }
 
 /// Whether such a command reads its program whatever the shell fills in: no word of it is one
 /// the shell may change. Inside a loop or a `$(…)` it then reads what the command around it
 /// is given, which may stand later in the text.
 pub(super) fn surely_reads_its_program(words: &[super::reader::Word]) -> bool {
-    runs_what_it_reads(words) && !words.iter().skip(1).any(|word| word.expands)
+    // (A shell outside its shapes is declined wherever it stands: shells.rs.)
+    let shell = words.first().is_some_and(|word| is_shell(&word.text));
+    !shell && runs_what_it_reads(words) && !words.iter().skip(1).any(|word| word.expands)
 }
 
 /// Whether the words after a shell or an interpreter name its program, so what it reads is
 /// only data to that program.
-fn input_is_data(name: &str, shell: bool, after: &[super::reader::Word]) -> bool {
+fn input_is_data(name: &str, after: &[super::reader::Word]) -> bool {
     let letters = |text: &str, known: &str| {
         text.len() >= 2 && !text.starts_with("--") && text[1..].chars().all(|c| known.contains(c))
     };
@@ -273,37 +365,29 @@ fn input_is_data(name: &str, shell: bool, after: &[super::reader::Word]) -> bool
         if text == "-" {
             return false;
         }
-        let lower = text.to_ascii_lowercase();
-        if matches!(name, "pwsh" | "powershell") {
-            if lower.len() >= 2 && ("-command".starts_with(&lower) || "-file".starts_with(&lower)) {
-                return code_follows;
-            }
-            if matches!(lower.as_str(), "-noprofile" | "-nologo" | "-noninteractive") {
-                continue;
-            }
-            return false;
-        }
-        if shell {
-            if matches!(
-                text,
-                "--norc" | "--noprofile" | "--login" | "--posix" | "--"
-            ) {
-                continue;
-            }
-            // `s` reads the commands from its input; a capital, or a letter with a value
-            // (`-o`), is not followed.
-            if !letters(text, "ceuxlivfabhmnp") {
-                return false;
-            }
-            if text.contains('c') {
-                return code_follows;
-            }
-            continue;
-        }
         let coded = match name {
-            "python" | "python3" => {
+            "python" | "python3" | "pypy" | "pypy3" => {
+                // A module run as the program: only the few known to take what they read
+                // as data (`python3 -m code` and `-m pdb` run it).
                 if text == "-m" {
-                    return code_follows;
+                    const MODULES: [&str; 13] = [
+                        "json.tool",
+                        "http.server",
+                        "venv",
+                        "pip",
+                        "pytest",
+                        "unittest",
+                        "compileall",
+                        "py_compile",
+                        "tokenize",
+                        "base64",
+                        "gzip",
+                        "zipfile",
+                        "tarfile",
+                    ];
+                    return after
+                        .get(at + 1)
+                        .is_some_and(|module| MODULES.contains(&module.text.as_str()));
                 }
                 // A warning filter or a switch of its own, attached or as the next word.
                 if text.starts_with("-W") || text.starts_with("-X") {
@@ -356,7 +440,7 @@ fn input_is_data(name: &str, shell: bool, after: &[super::reader::Word]) -> bool
 /// which runs a `$(…)` held in single quotes, and the locale ones change how it reads the
 /// lines after.
 pub(super) fn protected_name(name: &str) -> bool {
-    const NAMES: [&str; 124] = [
+    const NAMES: [&str; 126] = [
         // The shell's own.
         "HOME",
         "PATH",
@@ -454,6 +538,8 @@ pub(super) fn protected_name(name: &str) -> bool {
         "VERSION_CONTROL",
         "XDG_CONFIG_HOME",
         "SSH_ASKPASS",
+        "SUDO_ASKPASS",
+        "SUDO_EDITOR",
         "RSYNC_RSH",
         "AWKPATH",
         "AWKLIBPATH",
@@ -487,7 +573,7 @@ pub(super) fn protected_name(name: &str) -> bool {
     ];
     // Names under a protected start that change only what is printed or where a build's own
     // files go.
-    const PLAIN: [&str; 36] = [
+    const PLAIN: [&str; 30] = [
         "GH_NO_HINTS",
         "GH_PROMPT_DISABLED",
         "GH_NO_UPDATE_NOTIFIER",
@@ -518,13 +604,6 @@ pub(super) fn protected_name(name: &str) -> bool {
         "RUBY_THREAD_VM_STACK_SIZE",
         "PERL_BADLANG",
         "PERL_UNICODE",
-        // A program's own path kept in a variable of the user's.
-        "PYTHON",
-        "RUBY",
-        "RUBY_VERSION",
-        "RUBY_ENGINE",
-        "RUBY_ROOT",
-        "PERL",
     ];
     const STARTS: [&str; 20] = [
         "GIT_",

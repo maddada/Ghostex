@@ -35,6 +35,8 @@ pub(in crate::server) enum Unread {
     Protected,
     /// A link made and something written or deleted in the same line.
     Link,
+    /// A file written and run in the same line.
+    Staged,
     /// `if`, a loop that is not the plain `for`, `case`, `[[` (grammar.rs).
     Block,
     /// `( … )`, `{ …; }`, `!` before a command.
@@ -60,7 +62,7 @@ pub(in crate::server) enum Unread {
 }
 
 impl Unread {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 26] = [
         Self::Open,
         Self::Function,
         Self::Eval,
@@ -75,6 +77,7 @@ impl Unread {
         Self::Xargs,
         Self::Protected,
         Self::Link,
+        Self::Staged,
         Self::Block,
         Self::Group,
         Self::Substitution,
@@ -94,7 +97,7 @@ impl Unread {
             Self::Open => "a quote, a $( or a ${ is left open",
             Self::Function => "it defines a shell function",
             Self::Eval => "it uses eval, source, exec, alias, set, read, printf -v, declare with an option other than -x, -r or -g, or another builtin that changes what the words after it run",
-            Self::Shell => "it hands text to a shell or an interpreter through a pipe, a file or a heredoc that holds a variable, gives a shell an option that is not written out, or gives a program I have no rule for something to read",
+            Self::Shell => "it hands text to a shell or an interpreter through a pipe, a file or a heredoc that holds a variable, uses a shell in a form other than bash -c '…' or bash file.sh with plain options, or gives a program I have no rule for something to read",
             Self::Program => "the program it runs is a variable or a substitution",
             Self::Git => "a git command, option or value is a variable, a substitution or not one I know, or it applies a patch whose files the command does not name",
             Self::Gh => "a gh command, option or value is a variable, a substitution or not one I know",
@@ -105,6 +108,7 @@ impl Unread {
             Self::Xargs => "xargs hands words to a program that can change things",
             Self::Protected => "it gives a protected place (keys, shell startup files, git's own files, agent or Ghostex settings) to a program I have no rule for",
             Self::Link => "it makes a link and writes or deletes in the same line",
+            Self::Staged => "it writes a file and runs that file in the same command, so what runs was only text when I read it",
             Self::Block => "it uses an if, a case, [[ ]] or a loop other than a plain for over written-out words, or a for with a pipe or a redirect on it, or one inside another",
             Self::Group => "it groups commands in ( ) or { }, or puts ! before one",
             Self::Substitution => "it holds a backtick, a <( ) or a $( ) nested too deep",
@@ -112,7 +116,7 @@ impl Unread {
             Self::Expansion => "it uses ${NAME} with more than the name in it, $(( )), $'…', a list, braces such as {a,b}, or a value that holds a [ with a $( ) in it",
             Self::Redirect => "it uses a redirect other than >, >>, <, 2>, &> and 2>&1",
             Self::Text => "it holds a comment, a control character or a line carried on with a backslash at its end",
-            Self::Runner => "it runs a command through a program that runs another, or one I have no rule for",
+            Self::Runner => "it runs a command through a program that runs another (a database's own program among them), or one I have no rule for",
             Self::Setting => "it sets a name the shell, git or a tool reads for itself (HOME, PATH, IFS, TMPDIR, OPTIND, GIT_…, GH_…, CARGO_…, PYTHON…, NODE_…), or one that is not written out",
             Self::Long => "it is too long, too nested or loops over too many words",
             Self::Other => "part of it is not plain commands and words",
@@ -125,7 +129,7 @@ impl Unread {
             Self::Open => "Close it.",
             Self::Function => "Write the commands out without a function.",
             Self::Eval => "Write the commands out plainly, and run a file's commands by naming the file to a program.",
-            Self::Shell => "Write the commands out in the command itself with every value written out, write a shell's options out (bash -c '…'), or run the script file by its name and name the file a program reads.",
+            Self::Shell => "Write the commands out in the command itself with every value written out; with a shell, use bash -c '…' or bash file.sh and nothing before it but -e, -u, -x, -l or -o pipefail; name the file a program reads.",
             Self::Program => "Write the program's name or path out.",
             Self::Git => "Write the git command out with its branch, commit or file written out instead of the variable, and make a patch's changes with edits.",
             Self::Gh => "Write the gh command out with its number, name or address written out instead of the variable.",
@@ -136,6 +140,7 @@ impl Unread {
             Self::Xargs => "Run that program with its words written out.",
             Self::Protected => "Read it with cat, grep or ls; a change there is the user's to make.",
             Self::Link => "Make the link in a command of its own.",
+            Self::Staged => "Write the file first, in a command of its own or with an edit, and run it in the next command.",
             Self::Block => "Run the commands one after another, joined with && or ; where needed, and write a loop's output to a file inside the loop.",
             Self::Group => "Write the commands out one after another.",
             Self::Substitution => "Use $( ) around one plain command, or run the inner command first.",

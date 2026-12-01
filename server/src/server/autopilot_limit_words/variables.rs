@@ -28,15 +28,18 @@ pub(super) struct Shared {
     /// Whether a program, by its name lowercased, is one the rules know: its words are what
     /// it reads or writes, never a command it hands on (words.rs `known_program`).
     pub(super) known: fn(&str) -> bool,
+    /// Whether a program is one the rules judge by its words (words.rs `ruled_program`).
+    pub(super) ruled: fn(&str) -> bool,
 }
 
 impl Shared {
     /// For a text of `length` characters. The work allowed grows with the text and no faster:
     /// values put in, text read again out of quotes and every word made count toward it, so
     /// nothing a short text sets off can run long.
-    pub(super) fn new(length: usize, known: fn(&str) -> bool) -> Self {
+    pub(super) fn new(length: usize, known: fn(&str) -> bool, ruled: fn(&str) -> bool) -> Self {
         Self {
             known,
+            ruled,
             spent: Cell::new(0),
             why: Cell::new(Unreads::default()),
             limit: 48 * length + 4096,
