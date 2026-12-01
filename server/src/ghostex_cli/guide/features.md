@@ -7526,7 +7526,8 @@ agents, a connection from either side is enough.
   (or this computer) runs Windows, both pages recommend Developer Mode (Windows
   Settings > System > For developers > Developer Mode): without it Windows
   blocks symbolic links, so Ghostex links hooks and skills with junctions and
-  file copies instead. Click the notice's X to fold it to a warning icon.
+  file copies instead. The notice goes away by itself once that machine can
+  make symbolic links; its X hides it for good for that machine only.
 - **Settings sync**: Settings > Sync keeps your computers' settings the same
   whenever two of them are connected to each other: a Remote machine, Easy
   Connect or Tailscale. Nothing goes through a server, and each computer works
