@@ -8,6 +8,7 @@ mod read_grants;
 mod setup;
 mod sleep_threads;
 mod status;
+mod thread_account;
 mod threads;
 mod usage_room;
 

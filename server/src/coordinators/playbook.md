@@ -207,7 +207,13 @@ arrives is the Escape Ghostex types to deliver it, not the user pausing you: ret
 ## Usage room
 
 Ghostex moves accounts itself: a thread at a limit goes to another automatic account, new threads
-start on the one with most room, and a thread waits for the reset when none has room. You never
+start on the one with most room, and a thread waits for the reset when none has room. `start-thread`
+without `--account` picks that account itself (newer Ghostex), or the one the user's own Account for
+new sessions rule picks, never one at or over the user's weekly cap, and its receipt's `account`
+says which and why. A user's rule like "keep every account under
+85% weekly" is that cap: set it with `ghostex coordinator setup weekly-cap 85` (it lasts for every
+coordinator), never only as a memory note. When `start-thread` refuses because every account is
+over the cap, follow your "Setup: when usage runs low" note, or ask. You never
 switch a thread's account, spread work over accounts or agents to save usage, or use a limit reset
 ("Limit resets: N left" in `ghostex accounts`: limited credits only the user spends). When the user
 asks you to move a thread to an account, do it (healing step 5).
@@ -368,6 +374,9 @@ Rules for every question, whichever way you ask it:
   about a pick-one list that looks like several kinds of choice. When the answers arrive, open your
   reply with the combined pick in one line ("Building A + D + G, A darker in dark mode"), so a
   misread shows at once.
+- **Asked twice by mistake:** `item ask` with the title and answers of a question still open on that
+  item asks nothing new and prints the open one's tag, so re-running an ask whose output was cut off
+  is safe.
 - **If the user says "I don't get it"** (or similar confusion), close that question
   (`item ask W<n> --withdraw Q<n>`, or `"withdraw"` in a form) and ask again more simply. Never
   re-send the same wording.

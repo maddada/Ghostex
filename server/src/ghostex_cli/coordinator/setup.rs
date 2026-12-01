@@ -92,8 +92,9 @@ pub(super) fn setup(args: &[String]) -> CliResult<()> {
         "explain" => explain(rest),
         "welcome" => welcome(&parsed),
         "suggest" => suggest(&parsed),
+        "weekly-cap" => super::thread_account::weekly_cap_command(&parsed),
         other => Err(CliError::Other(format!(
-            "Unknown setup command: {other}. Use welcome, page, save, copy, show, explain or suggest (ghostex coordinator setup --help)."
+            "Unknown setup command: {other}. Use welcome, page, save, copy, show, explain, suggest or weekly-cap (ghostex coordinator setup --help)."
         ))),
     }
 }
@@ -1711,7 +1712,16 @@ fn save(parsed: &ParsedArgs) -> CliResult<()> {
         }),
         &flags,
     )?;
-    let saved = setup.to_json();
+    let mut saved = setup.to_json();
+    // The weekly cap (`setup weekly-cap`) is not one of the page's questions: it stays as set.
+    if let Some(cap) = answers
+        .get("weeklyCap")
+        .cloned()
+        .or_else(|| read_default(&flags).map(|default| default["weeklyCap"].clone()))
+        .filter(Value::is_number)
+    {
+        saved["weeklyCap"] = cap;
+    }
     let default_saved = call_gxserver_rpc(
         "/api/setCoordinatorSetup",
         &json!({ "default": saved }),
@@ -1958,12 +1968,14 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
     } else {
         effective_setup(&view, &flags, &agents, &own)
     };
+    let weekly_cap = super::thread_account::setup_cap(&flags);
     if parsed.flags.truthy("json") {
         print_json(&json!({
             "source": source,
             "done": !notes.is_empty(),
             "setup": setup.to_json(),
             "notes": if notes.is_empty() { setup.notes() } else { notes },
+            "weeklyCap": weekly_cap,
         }));
         return Ok(());
     }
@@ -1978,6 +1990,12 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
         for note in notes {
             println!("{note}");
         }
+    }
+    if let Some(cap) = weekly_cap {
+        println!(
+            "Weekly cap (the user's, for every coordinator): start-thread never picks an account at or over {}% of its weekly window.",
+            cap.round()
+        );
     }
     Ok(())
 }
