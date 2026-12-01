@@ -53,10 +53,17 @@ pub fn rename_thread(
             "A thread renames itself on its own computer.",
         ));
     }
-    // A thread of a coordinator on this computer; another computer never renames one of those.
+    // A thread of a coordinator on this computer; another computer never renames one of those,
+    // whatever else the session carries (security review of #996, finding 4).
+    let local_record = read_thread(db, &project_id, &session_id)?;
+    if peer_server.is_some() && local_record.is_some() {
+        return Err(DomainStateError::not_found(
+            "That session is not a thread of this coordinator, so it was not renamed.",
+        ));
+    }
     let local_thread = match peer_server {
         Some(_) => None,
-        None => read_thread(db, &project_id, &session_id)?.filter(|thread| {
+        None => local_record.filter(|thread| {
             self_rename
                 || (coordinator.0.as_deref() == Some(thread.coordinator_project_id.as_str())
                     && coordinator.1.as_deref() == Some(thread.coordinator_session_id.as_str()))

@@ -1099,7 +1099,14 @@ pub fn guard_update_session_params(
                 }
                 // The commands and marks a wake or fork starts the agent with stay as stored,
                 // and so does which conversation the session is and where its agent keeps it.
-                for key in LAUNCH_RUNTIME_KEYS.iter().chain(SESSION_CONVERSATION_KEYS) {
+                // Which coordinator on another computer started this session as its thread is set
+                // by that create only: an agent may not make a session (its own included) into
+                // one, or take that away (security review of #996, finding 4).
+                for key in LAUNCH_RUNTIME_KEYS
+                    .iter()
+                    .chain(SESSION_CONVERSATION_KEYS)
+                    .chain(&[crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY])
+                {
                     match stored_runtime.and_then(|m| m.get(*key)) {
                         Some(val) => {
                             incoming_runtime.insert((*key).to_string(), val.clone());

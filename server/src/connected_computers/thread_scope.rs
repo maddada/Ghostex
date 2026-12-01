@@ -82,6 +82,40 @@ pub(super) fn session_ids(body: &[u8]) -> Option<(String, String)> {
     Some((text("projectId")?, text("sessionId")?))
 }
 
+/// Why `caller` may not send a create to another computer that names, as the coordinator that
+/// started the new session, the coordinators it names (security review of #996, finding 4): a
+/// session names only itself (`start-thread --computer` from its own session), the user's own doors
+/// any coordinator on this computer, anyone else none.
+pub(crate) fn create_marker_refusal(
+    caller: &Principal,
+    server_id_here: &str,
+    endpoint: &str,
+    body: &[u8],
+) -> Option<&'static str> {
+    if !crate::coordinators::SESSION_CREATE_ENDPOINTS.contains(&endpoint) {
+        return None;
+    }
+    let named = serde_json::from_slice::<Value>(body)
+        .map(|body| crate::coordinators::named_remote_coordinators(&body))
+        .unwrap_or_default();
+    let allowed = |reference: &String| match caller {
+        Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } => {
+            *reference
+                == crate::ids::create_global_session_ref(server_id_here, project_id, session_id)
+        }
+        other => {
+            other.has(Capability::ManageAnyThreads)
+                && reference.split(':').next() == Some(server_id_here)
+        }
+    };
+    (!named.iter().all(allowed))
+        .then_some("A session can only start threads on another computer for itself.")
+}
+
 /// `ghostex coordinator rename <thread on that computer>` (GitHub #965): passed on only for a
 /// thread a coordinator here started there, from that coordinator's own session (or the user's own
 /// doors), naming that coordinator. A thread renames itself on its own computer (`rename-self`),

@@ -254,6 +254,13 @@ pub(crate) async fn relay(
     // A coordinator's calls about its own thread there are answered from this computer's record of
     // it, and nothing leaves (coordinator_calls.rs).
     if super::coordinator_calls::ANSWERED_HERE.contains(&forwarded) {
+        if method != Method::POST {
+            return call.refuse(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "methodNotAllowed",
+                format!("{forwarded} requires POST."),
+            );
+        }
         return answer_here(&call, caller, body, &request_id).await;
     }
     if !relay_forwards(forwarded) {
@@ -303,7 +310,16 @@ pub(crate) async fn relay(
     // Whose thread a session is only this computer knows (thread_scope.rs).
     let refused = {
         let db = crate::storage::open_gxserver_database(paths).ok();
-        super::thread_scope::refusal(db.as_deref(), caller, server_id, forwarded, &bytes)
+        super::thread_scope::refusal(db.as_deref(), caller, server_id, forwarded, &bytes).or_else(
+            || {
+                super::thread_scope::create_marker_refusal(
+                    caller,
+                    server_id_here,
+                    forwarded,
+                    &bytes,
+                )
+            },
+        )
     };
     if let Some(message) = refused {
         return call.refuse(StatusCode::FORBIDDEN, "forbidden", message.to_string());

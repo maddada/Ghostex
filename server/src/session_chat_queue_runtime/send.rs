@@ -512,7 +512,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
 ) -> std::result::Result<usize, DomainStateError> {
     // The forms and pages this message answers count as answered from now on, before the send
     // waits for the session's lock and types; a send that fails takes them back below.
-    let answered = if source == SessionChatMessageSource::GhostexNote {
+    let answered = if !users_own_words(state, project_id, session_id, text, source) {
         Vec::new()
     } else {
         crate::session_chat_open_questions::mark_answers_sent(state, project_id, session_id, text)
@@ -574,6 +574,33 @@ pub(crate) async fn send_session_chat_message_with_draft(
         );
     }
     sent
+}
+
+/// Whether `text` may act as the user's own words: carry Boosts (whose prompts Ghostex adds as the
+/// user's pick) and answer the open Live pages and forms it names. Never a Ghostex note, nor a
+/// message that carries an agent's sender block (another agent's message, a thread's report or
+/// note, which gxserver always signs), unless one of the user's own callers sent that very text.
+///
+/// CDXC:Coordinators 2026-12-01 FIX: security review of #996, finding 1 (see `thread_words` in
+/// coordinators/brief.rs). Not "only a recorded user send": a prompt the user queued and the
+/// answers a page queues while the agent works are never recorded as one, and must keep both.
+fn users_own_words(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    source: SessionChatMessageSource,
+) -> bool {
+    if source == SessionChatMessageSource::GhostexNote {
+        return false;
+    }
+    crate::coordinators::split_agent_message(text).is_none()
+        || crate::session_chat_send::sender_mark::is_user_send(
+            &state.paths,
+            project_id,
+            session_id,
+            text,
+        )
 }
 
 /// Whether `text` carries what `agents send --with-next` held: a message someone sent (the chat
@@ -861,8 +888,19 @@ async fn send_session_chat_message_locked(
     // Each Boost pill's prompt goes under the message (CDXC:Boosts 2026-11-20 in boosts.rs).
     // Which Boosts it carried is kept for the anonymous `boosts.used` event sent after a
     // successful send (CDXC:Telemetry 2026-11-20 in telemetry/capture.rs).
-    let (boosts_built_in, boosts_custom) = crate::boosts::used_in(text);
-    let expanded = crate::boosts::with_boosts(&state.paths, &expanded);
+    // Only the user's own words carry Boosts: an agent's or a thread's message never adds one
+    // (`users_own_words`).
+    let (boosts_built_in, boosts_custom, expanded) =
+        if users_own_words(state, project_id, session_id, text, source) {
+            let (built_in, custom) = crate::boosts::used_in(text);
+            (
+                built_in,
+                custom,
+                crate::boosts::with_boosts(&state.paths, &expanded),
+            )
+        } else {
+            (Vec::new(), 0, expanded)
+        };
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat
     // leaves out of the user's row (`takes_held_notes_inside`; CDXC:SessionChat 2026-11-20 in
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).

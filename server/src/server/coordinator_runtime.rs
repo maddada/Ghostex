@@ -18,7 +18,7 @@ use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 
 use super::coordinator_compaction::{
     enqueue_note_if_holding, run_coordinator_compaction, CompactionStart,
-    CoordinatorCompactionTracker, QueuedCoordinatorNote,
+    CoordinatorCompactionTracker, NoteHold, QueuedCoordinatorNote,
 };
 use super::coordinator_report_retry::{
     announce_round, clear_retry, init_report_retry, pause_for_outage, pause_for_usage_limit,
@@ -3280,8 +3280,14 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     let body_text = coordinators::note_report_body(&note);
     let message = agent_message(&sender, &body_text);
     let send_request_id = Uuid::new_v4().to_string();
-    let queued_for_compaction =
-        enqueue_note_if_holding(&coordinator_key, message.clone(), send_request_id.clone());
+    let hold = enqueue_note_if_holding(&coordinator_key, message.clone(), send_request_id.clone());
+    if hold == NoteHold::Full {
+        return fail(DomainStateError {
+            code: "tooManyNotes",
+            message: "Your coordinator is compacting and already holds many notes, so this one was not sent. Put it in your final report instead.".to_string(),
+        });
+    }
+    let queued_for_compaction = hold == NoteHold::Queued;
     if !queued_for_compaction {
         if let Err(error) =
             send_to_coordinator(state, &coordinator_key, &message, &send_request_id).await

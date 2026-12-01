@@ -930,6 +930,7 @@ pub(super) async fn route_sessions_http(
                         &path,
                         db,
                         state.metadata.server_id.as_str(),
+                        &caller,
                         params,
                     )?;
                     if let Some((project_id, session_id)) = &output.changed_coordinator {

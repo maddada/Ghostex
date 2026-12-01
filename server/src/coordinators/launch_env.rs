@@ -65,6 +65,56 @@ pub fn remote_coordinator_of_session(session: &serde_json::Value) -> Option<Stri
         .map(str::to_string)
 }
 
+/// The endpoints that create a session and may name the coordinator on another computer that
+/// started it (`REMOTE_COORDINATOR_THREAD_OF_PARAM`, or `REMOTE_COORDINATOR_THREAD_KEY` in its
+/// `runtimeSettings`).
+pub const SESSION_CREATE_ENDPOINTS: &[&str] = &[
+    "/api/createSession",
+    "/api/createAgentSession",
+    "/api/createWorktreeSession",
+];
+
+/// Every coordinator ref a create request names as the one that started the new session, wherever
+/// in the request it sits.
+pub fn named_remote_coordinators(body: &serde_json::Value) -> Vec<String> {
+    fn walk(value: &serde_json::Value, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, value) in map {
+                    if key == REMOTE_COORDINATOR_THREAD_KEY
+                        || key == REMOTE_COORDINATOR_THREAD_OF_PARAM
+                    {
+                        found.push(value.as_str().unwrap_or("?").trim().to_string());
+                    } else {
+                        walk(value, found);
+                    }
+                }
+            }
+            serde_json::Value::Array(items) => items.iter().for_each(|item| walk(item, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk(body, &mut found);
+    found.retain(|reference| !reference.is_empty());
+    found
+}
+
+/*
+CDXC:Coordinators 2026-12-01 FIX:
+Security review of #996, finding 4: a connected computer could create a session here that names a coordinator on a third computer as the one that started it, and this computer would then send that session's notes to the third computer as its own. A create from a connected computer may name only a coordinator on that very computer (its server id from its token); the relay there lets a session name only itself (connected_computers/thread_scope.rs `create_marker_refusal`).
+*/
+/// Why a create from the connected computer `peer_server_id` may not name the coordinators it
+/// names, or `None`.
+pub fn peer_create_refusal(peer_server_id: &str, body: &serde_json::Value) -> Option<&'static str> {
+    named_remote_coordinators(body)
+        .iter()
+        .any(|reference| {
+            reference.split(':').next() != Some(peer_server_id) || !reference.contains(':')
+        })
+        .then_some("A connected computer can only start threads here for its own coordinators.")
+}
+
 /// The coordinator variables for the agent of session `project_id`/`session_id`, from the
 /// coordinator records as they are now. `resolve_global_ref` answers a coordinator session's global
 /// ref; `thread_of` is a just-created thread's coordinator ref (`COORDINATOR_THREAD_OF_PARAM`).

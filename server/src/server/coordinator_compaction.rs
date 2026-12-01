@@ -89,29 +89,45 @@ pub(crate) fn is_holding_reports(coordinator: &SessionKey) -> bool {
         .is_some_and(|gate| gate.holding.contains(coordinator))
 }
 
-/// Enqueues a thread note if `coordinator` is currently compacting. Returns `true` when queued
-/// (caller should not send it right now).
+/// The most thread notes one compacting coordinator holds; a note past it is refused, so a thread
+/// (or a connected computer) cannot fill memory while the coordinator compacts (security review of
+/// #996, finding 5). Each thread's report still comes when the coordinator is back.
+pub(super) const MAX_QUEUED_NOTES_PER_COORDINATOR: usize = 50;
+
+/// What happened to a thread note sent while its coordinator may be compacting.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum NoteHold {
+    /// The coordinator is not compacting: send the note now.
+    NotHolding,
+    /// Held, to go out once compaction finishes.
+    Queued,
+    /// The coordinator already holds [`MAX_QUEUED_NOTES_PER_COORDINATOR`] notes.
+    Full,
+}
+
+/// Enqueues a thread note if `coordinator` is currently compacting.
 pub(super) fn enqueue_note_if_holding(
     coordinator: &SessionKey,
     message: String,
     send_request_id: String,
-) -> bool {
+) -> NoteHold {
     let Ok(mut gate) = compaction_gate().lock() else {
-        return false;
+        return NoteHold::NotHolding;
     };
     if !gate.holding.contains(coordinator) {
-        return false;
+        return NoteHold::NotHolding;
     }
     let seq = next_arrival_seq();
-    gate.queued_notes
-        .entry(coordinator.clone())
-        .or_default()
-        .push(QueuedCoordinatorNote {
-            seq,
-            message,
-            send_request_id,
-        });
-    true
+    let queued = gate.queued_notes.entry(coordinator.clone()).or_default();
+    if queued.len() >= MAX_QUEUED_NOTES_PER_COORDINATOR {
+        return NoteHold::Full;
+    }
+    queued.push(QueuedCoordinatorNote {
+        seq,
+        message,
+        send_request_id,
+    });
+    NoteHold::Queued
 }
 
 fn set_gate_holding(coordinator: &SessionKey, holding: bool) -> Vec<QueuedCoordinatorNote> {

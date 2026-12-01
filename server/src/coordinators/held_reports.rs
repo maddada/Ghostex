@@ -13,7 +13,7 @@ use std::sync::{Mutex, OnceLock};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
-use super::brief::{without_foreign_agent_blocks, COORDINATOR_REPORT_MAX_CHARS};
+use super::brief::{thread_words, COORDINATOR_REPORT_MAX_CHARS};
 use super::records::{SessionKey, ThreadRecord};
 use super::stall::test_scaled;
 
@@ -146,13 +146,13 @@ pub fn append_held_reports(mut body: String, held: &[HeldThreadReport]) -> Strin
         return body;
     }
     if held.len() == 1 {
-        let entry = without_foreign_agent_blocks(&held[0].text);
+        let entry = thread_words(&held[0].text);
         body.push_str("\n\nEarlier in-between update held while the thread kept working:\n");
         body.push_str(entry.trim());
     } else {
         body.push_str("\n\nEarlier in-between updates held while the thread kept working:\n");
         for item in held {
-            let entry = without_foreign_agent_blocks(&item.text);
+            let entry = thread_words(&item.text);
             let single_line = entry
                 .lines()
                 .map(str::trim)
@@ -187,7 +187,7 @@ pub fn append_earlier_turns(mut body: String, earlier: &[String]) -> String {
         return body;
     }
     if earlier.len() == 1 {
-        let entry = without_foreign_agent_blocks(&earlier[0]);
+        let entry = thread_words(&earlier[0]);
         let trimmed = entry.trim();
         if !trimmed.is_empty() {
             body.push_str("\n\nEarlier turn (queued while the coordinator was compacting):\n");
@@ -196,7 +196,7 @@ pub fn append_earlier_turns(mut body: String, earlier: &[String]) -> String {
     } else {
         body.push_str("\n\nEarlier turns (queued while the coordinator was compacting):\n");
         for item in earlier {
-            let entry = without_foreign_agent_blocks(item);
+            let entry = thread_words(item);
             let single_line = entry
                 .lines()
                 .map(str::trim)
@@ -227,7 +227,7 @@ pub fn append_earlier_turns(mut body: String, earlier: &[String]) -> String {
 /// follow-up result that Ghostex flushes them so nothing is lost.
 pub fn idle_flush_report_body(held: &[HeldThreadReport], thread_ref: &str) -> String {
     if held.len() == 1 {
-        let entry = without_foreign_agent_blocks(&held[0].text);
+        let entry = thread_words(&held[0].text);
         format!(
             "Ghostex thread report: held in-between update (the thread has been idle with no follow-up turn):\n\n{}\n\nRead its chat with: ghostex read-session-chat {thread_ref} --last 2 --format text",
             entry.trim()
@@ -235,7 +235,7 @@ pub fn idle_flush_report_body(held: &[HeldThreadReport], thread_ref: &str) -> St
     } else {
         let mut lines = String::new();
         for item in held {
-            let entry = without_foreign_agent_blocks(&item.text);
+            let entry = thread_words(&item.text);
             let single_line = entry
                 .lines()
                 .map(str::trim)
