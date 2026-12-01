@@ -1284,7 +1284,7 @@
     {
       "key": "sessionCardHoverButtons",
       "title": "Session hover buttons (click to toggle, drag to reorder)",
-      "subtitle": "Buttons a session card shows when you hover it in the Project sidebar. Click an icon to turn it on or off; drag icons to reorder them. Buttons to the right of the chevron always show, buttons to its left hide until the chevron is clicked. By default none are shown on hover. The button beside the strip copies the Unified sidebar's. Shown while the Project sidebar is selected.",
+      "subtitle": "Buttons a session card shows when you hover it in the Project sidebar. Click an icon to turn it on or off; drag icons to reorder them. Buttons to the right of the chevron always show, buttons to its left hide until the chevron is clicked. By default only Close is shown on hover. The button beside the strip copies the Unified sidebar's. Shown while the Project sidebar is selected.",
       "tab": "sidebar",
       "tabTitle": "Sidebar & Sessions",
       "section": "sessionCards",
@@ -1328,7 +1328,7 @@
           "id": "chevron"
         },
         {
-          "enabled": false,
+          "enabled": true,
           "id": "close"
         }
       ],
