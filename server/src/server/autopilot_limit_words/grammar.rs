@@ -80,6 +80,14 @@ pub(in crate::server) struct Grammar {
     pub shapes: Vec<Shape>,
 }
 
+/// Whether the shell that runs a command here may be bash 3.2, which macOS still ships as
+/// `/bin/bash` (what `bash -lc` runs there). It finds the `)` that ends a `$(…)` by counting
+/// quotes and brackets through the text of a heredoc inside it, so with an apostrophe or a
+/// lone `)` in that text it ends the `$(…)` somewhere else than this scanner and newer shells
+/// do. Elsewhere the shells in use read the heredoc first, and the usual
+/// `git commit -m "$(cat <<'EOF' … EOF)"` stays read whatever its message holds.
+const OLD_BASH: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+
 /// How deep `$(…)` may nest.
 const MAX_SUBSTITUTIONS: usize = 3;
 
@@ -603,10 +611,9 @@ impl Scan<'_> {
     }
 
     /// The texts of the heredocs opened on the line that just ended: each runs to a line that
-    /// is its delimiter and nothing else. Inside a `$(…)` the text holds no quote, backtick,
-    /// backslash or `$`, and its brackets pair: an older bash (3.2, which macOS still ships)
-    /// finds the `)` that ends the `$(…)` by counting those through the heredoc's text, so with
-    /// one of them it ends somewhere else than here.
+    /// is its delimiter and nothing else. Where an old bash may run the command ([`OLD_BASH`]),
+    /// the text of one inside a `$(…)` holds no quote, backtick, backslash or `$`, and its
+    /// brackets pair.
     fn heredoc_bodies(&mut self) -> Result<(), Outside> {
         for (delimiter, strip) in std::mem::take(&mut self.pending) {
             let mut open = 0usize;
@@ -642,7 +649,7 @@ impl Scan<'_> {
                     {
                         return Err(Outside::Heredoc);
                     }
-                    for c in line.chars() {
+                    for c in line.chars().filter(|_| OLD_BASH) {
                         match c {
                             '\'' | '"' | '`' | '\\' | '$' => return Err(Outside::Heredoc),
                             '(' => open += 1,

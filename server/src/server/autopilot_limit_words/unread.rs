@@ -139,7 +139,7 @@ impl Unread {
             Self::Block => "Run the commands one after another, joined with && or ; where needed, and write a loop's output to a file inside the loop.",
             Self::Group => "Write the commands out one after another.",
             Self::Substitution => "Use $( ) around one plain command, or run the inner command first.",
-            Self::Heredoc => "Quote the heredoc's delimiter (<<'EOF') and hand it to a program that only reads text, or put the text or the script in a file and name the file (git commit -F file).",
+            Self::Heredoc => "Quote the heredoc's delimiter (<<'EOF') and hand it to a program that only reads text (git commit -F - <<'EOF'), or put the text or the script in a file and name the file.",
             Self::Expansion => "Write the value out.",
             Self::Redirect => "Use one of those.",
             Self::Text => "Leave the comment out and write each command on one line.",
