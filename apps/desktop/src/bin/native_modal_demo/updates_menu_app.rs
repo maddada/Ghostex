@@ -310,7 +310,7 @@ pub(crate) mod helpers {
         theme.tokens.popover = if light {
             menu
         } else {
-            menu.blend(gpui::black().opacity(0.55))
+            menu.blend(gpui::black().opacity(0.35))
         }
         .alpha(1.0)
         .into();

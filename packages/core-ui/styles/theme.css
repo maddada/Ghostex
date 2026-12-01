@@ -62,8 +62,9 @@
      CDXC:Tooltips 2026-05-26-22:29: Tooltip typography should also match the Resources manager dropdown, including its system font stack, weight, and line height.
      CDXC:Tooltips 2026-06-16-09:58: Shared tooltip backgrounds should be darker than the prior near-#181818 surface so hover labels read as distinct overlays against dark terminal content.
      CDXC:Tooltips 2026-06-16-11:24: Increase tooltip darkness again to near-#0b0b0b after visual review showed the first darkening was still too light.
-     CDXC:Tooltips 2026-10-05 DECISION: User: "Please make the tooltips in this app all have rounded corners, not square ones." Every tooltip takes the 8px radius of the app's menus (TOOLTIP_RADIUS in gpui-component's tooltip.rs); supersedes the 2026-06-30 5px radius. */
-  --ghostex-tooltip-background: rgb(11, 11, 11);
+     CDXC:Tooltips 2026-10-05 DECISION: User: "Please make the tooltips in this app all have rounded corners, not square ones." Every tooltip takes the 8px radius of the app's menus (TOOLTIP_RADIUS in gpui-component's tooltip.rs); supersedes the 2026-06-30 5px radius.
+     CDXC:Tooltips 2026-12-01 DECISION: User (Q5596): "looks good, ship this, just make the bg color slightly less dark". Solid, and a step lighter (#0f0f0f), as the native tooltip's TOOLTIP_DARKEN_DARK in apps/desktop/src/app/helpers/window_glass.rs. */
+  --ghostex-tooltip-background: rgb(15, 15, 15);
   --ghostex-tooltip-foreground: rgba(255, 255, 255, 0.78);
   --ghostex-tooltip-strong-foreground: rgba(255, 255, 255, 0.94);
   --ghostex-tooltip-border: rgba(255, 255, 255, 0.12);
@@ -508,7 +509,7 @@ body {
  */
 [data-slot='tooltip-content'][data-tooltip-theme='dark'] {
   color-scheme: dark;
-  --ghostex-tooltip-background: rgb(11, 11, 11);
+  --ghostex-tooltip-background: rgb(15, 15, 15);
   --ghostex-tooltip-foreground: rgba(255, 255, 255, 0.78);
   --ghostex-tooltip-strong-foreground: rgba(255, 255, 255, 0.94);
   --ghostex-tooltip-border: rgba(255, 255, 255, 0.12);
