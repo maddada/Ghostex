@@ -471,7 +471,12 @@ impl AutopilotTab {
         settings_section(p, "What it does", None, None, rows)
     }
 
-    fn limits_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
+    fn limits_section(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let config = self.config();
         // CDXC:Autopilot 2026-11-14 DECISION: user (Q3033, "only full"): the hard limits show and
         // count only with All but limits (server/src/server/autopilot_answers.rs `verdict`).
@@ -490,6 +495,33 @@ impl AutopilotTab {
                 move |page: &mut Self, checked, _, cx| {
                     page.set(json!({ "limits": { *key: checked } }), cx)
                 },
+                cx,
+            ));
+        }
+        // CDXC:Autopilot 2026-12-01 in server/src/autopilot/config.rs (`GhCommands`, Q316): one
+        // dropdown for the gh commands no switch above covers. An older gxserver sends no
+        // `ghCommands`, so the row stays hidden there.
+        if let Some(held) = config["ghCommands"].as_str() {
+            let held = held.to_string();
+            rows.push(select_field(
+                self,
+                p,
+                "autopilotGhCommands",
+                RowSpec::new("GitHub commands").description(match held.as_str() {
+                    "checkSupervisor" => "After a minute without your answer, the supervisor checks each gh command that changes something on GitHub: it approves it, or declines it and tells the agent what to do instead. If the supervisor can't answer, the card waits for you. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
+                    "holdRisky" => "Autopilot declines gh commands that are hard to undo or touch access: deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out. It approves the rest. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
+                    _ => "Autopilot approves the other gh commands: closing or editing pull requests and issues, gists, runs, workflows, secrets, repository settings, deleting. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
+                }),
+                None,
+                &[
+                    option("Allow all", "allowAll"),
+                    option("Check them with the supervisor", "checkSupervisor"),
+                    option("Hold the risky ones", "holdRisky"),
+                ],
+                held.as_str(),
+                Some(300.0),
+                |page: &mut Self, value, _, cx| page.set(json!({ "ghCommands": value }), cx),
+                window,
                 cx,
             ));
         }
@@ -1073,7 +1105,7 @@ impl Render for AutopilotTab {
         }
         if enabled
             && shown("allowed")
-            && let Some(section) = self.limits_section(&p, cx)
+            && let Some(section) = self.limits_section(&p, window, cx)
         {
             blocks.push(PageBlock::section("limits", section));
         }

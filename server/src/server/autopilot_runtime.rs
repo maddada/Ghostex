@@ -1130,7 +1130,10 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             log(
                 &state,
                 &plan,
-                "Asked the supervisor to check it before anything approves it: Claude's safety check called this removal dangerous. Until it answers, the card waits.",
+                &format!(
+                    "Asked the supervisor to check it before anything approves it: {}. Until it answers, the card waits.",
+                    check.kind.saw()
+                ),
                 Outcome::Waited,
             );
             mark_prompt_done(&memory, &key);

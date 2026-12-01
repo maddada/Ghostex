@@ -10930,6 +10930,17 @@
       "agentWritable": false
     },
     {
+      "key": "autopilotGhCommands",
+      "title": "GitHub commands",
+      "subtitle": "With All but limits only. What Autopilot does with the GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor (after a minute without your answer the supervisor checks each one, approves it or declines it and tells the agent what to do instead; if it can't answer, the card waits for you; Native chats only) or Hold the risky ones (deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out; the rest are approved). A held command is declined and the agent carries on without it. Merging, creating pull requests and comments, releases and running workflows are hard limits of their own. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.",
+      "tab": "autopilot",
+      "tabTitle": "Autopilot",
+      "section": "allowed",
+      "sectionTitle": "What it does",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "autopilotSupervisor",
       "title": "Supervisor model",
       "subtitle": "The agent that wakes for judgment calls: any agent, model and effort from the new session's model picker (Claude Opus 5.5 at medium by default). It runs commands without asking and starts on an account with room.",

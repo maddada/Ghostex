@@ -12,7 +12,7 @@
 
 use super::staged::Staged;
 use super::words::{known_word, named_program, ruled_word, word_limits};
-use crate::autopilot::HardLimits;
+use crate::autopilot::{GhCommands, HardLimits};
 use crate::server::autopilot_command_phrases::asks;
 use crate::server::autopilot_limit_words::{
     grammar, read_knowing, runs_its_own_code, same_shapes, trusted_place, Command, Cwd, Unread,
@@ -35,10 +35,16 @@ pub(in crate::server) enum Limit {
     WriteOutside,
     /// A file change in a protected place. It has no switch.
     WriteProtected,
+    /// A `gh` command that is hard to undo or touches access (github.rs `hard_to_undo`). Held
+    /// by the user's "GitHub commands" choice, not by a switch ([`Limits::held_by`]).
+    GhRisky,
+    /// A `gh` command that changes a pull request, an issue, a gist, a run or a workflow
+    /// (github.rs `changes_things`). Counts only under the choice's supervisor check.
+    GhChange,
 }
 
 impl Limit {
-    const ALL: [Limit; 8] = [
+    const ALL: [Limit; 10] = [
         Self::Merge,
         Self::FinishRelease,
         Self::PushMain,
@@ -47,12 +53,19 @@ impl Limit {
         Self::DeleteOutside,
         Self::WriteOutside,
         Self::WriteProtected,
+        Self::GhRisky,
+        Self::GhChange,
     ];
 
     /// Whether the user can allow it with a switch under Hard limits. A change to a protected
     /// file has none.
     pub(in crate::server) fn has_switch(self) -> bool {
-        self != Self::WriteProtected
+        !matches!(self, Self::WriteProtected | Self::GhRisky | Self::GhChange)
+    }
+
+    /// Whether it is one the "GitHub commands" choice holds, which has no switch of its own.
+    pub(in crate::server) fn is_gh_choice(self) -> bool {
+        matches!(self, Self::GhRisky | Self::GhChange)
     }
 
     fn allowed(self, limits: &HardLimits) -> bool {
@@ -64,7 +77,8 @@ impl Limit {
             Self::DeleteOutside => limits.delete_outside_project,
             Self::PostPublicly => limits.post_publicly,
             Self::WriteOutside => limits.write_outside_project,
-            Self::WriteProtected => false,
+            // (One of these is among an approval's limits only while the choice holds it.)
+            Self::WriteProtected | Self::GhRisky | Self::GhChange => false,
         }
     }
 
@@ -80,21 +94,42 @@ impl Limit {
             Self::WriteProtected => {
                 "changing a protected file (a shell startup file, git's own files, keys, or an agent's or editor's settings)"
             }
+            Self::GhRisky => {
+                "a GitHub command that is hard to undo or touches access (deleting, a repository's settings, secrets, variables, keys, signing out)"
+            }
+            Self::GhChange => {
+                "a GitHub command that changes a pull request, an issue, a gist, a run or a workflow"
+            }
         }
     }
 }
 
 /// The hard limits one approval crosses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::server) struct Limits(u8);
+pub(in crate::server) struct Limits(u16);
 
 impl Limits {
     pub(super) fn add(&mut self, limit: Limit) {
-        self.0 |= 1 << limit as u8;
+        self.0 |= 1 << limit as u16;
     }
 
     pub(super) fn remove(&mut self, limit: Limit) {
-        self.0 &= !(1 << limit as u8);
+        self.0 &= !(1 << limit as u16);
+    }
+
+    /// These limits as the user's "GitHub commands" choice makes them: a `gh` command the
+    /// choice does not hold is no limit at all, so it is judged as it was before the choice
+    /// existed. `held`: `None` where the choice does not count (any level but All but limits).
+    pub(in crate::server) fn held_by(mut self, held: Option<GhCommands>) -> Self {
+        let held = held.unwrap_or_default();
+        if held == GhCommands::AllowAll {
+            self.remove(Limit::GhRisky);
+        }
+        // (The supervisor checks every one of them: autopilot_answers.rs `verdict`.)
+        if held != GhCommands::CheckSupervisor {
+            self.remove(Limit::GhChange);
+        }
+        self
     }
 
     pub(in crate::server) fn is_empty(self) -> bool {
@@ -105,7 +140,7 @@ impl Limits {
     pub(in crate::server) fn refused(self, allowed: &HardLimits) -> Option<Limit> {
         Limit::ALL
             .into_iter()
-            .find(|limit| self.0 & (1 << *limit as u8) != 0 && !limit.allowed(allowed))
+            .find(|limit| self.0 & (1 << *limit as u16) != 0 && !limit.allowed(allowed))
     }
 }
 

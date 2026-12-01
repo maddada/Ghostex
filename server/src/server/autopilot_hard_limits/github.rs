@@ -201,8 +201,90 @@ pub(super) fn gh(command: &Command, index: usize, any: bool, found: &mut Found) 
                 }
                 _ => {}
             }
+            // What the user's "GitHub commands" choice may hold (asked.rs `Limits::held_by`).
+            if !any {
+                let sub = names.get(command_at + 1).map(|name| name.word);
+                if hard_to_undo(group, command.text.as_str(), sub) {
+                    found.limits.add(Limit::GhRisky);
+                } else if changes_things(group, command.text.as_str()) {
+                    found.limits.add(Limit::GhChange);
+                }
+            }
         }
     }
+}
+
+/// Whether a `gh` command is hard to undo or touches access: it deletes something, creates,
+/// renames, archives, transfers or edits a repository, sets a secret or a variable, adds a key
+/// to the account or to a repository, or signs out. `sub`: the word after the command, for the
+/// groups whose commands have commands of their own (`gh repo deploy-key add`).
+///
+/// CDXC:Autopilot 2026-12-01 SEE-ALSO: server/src/autopilot/config.rs (`GhCommands`, the user's words and the choices), server/src/server/autopilot_answers.rs (`classify_request`, where the choice is read). "Hold the risky ones" holds these; "Check them with the supervisor" also covers [`changes_things`].
+fn hard_to_undo(group: &str, command: &str, sub: Option<&Word>) -> bool {
+    match (group, command) {
+        // Releases have their own hard limit; an alias and an extension are gh's own, on
+        // this computer; a search's or an API call's words are no commands.
+        (
+            "release" | "alias" | "extension" | "ext" | "extensions" | "api" | "search" | "help",
+            _,
+        ) => false,
+        (_, "delete" | "remove" | "rm") => true,
+        ("repo", "create" | "rename" | "archive" | "unarchive" | "transfer" | "edit") => true,
+        // A key that may push to the repository, a link every issue number turns into:
+        // anything but looking at them.
+        ("repo", "deploy-key" | "autolink") => {
+            sub.is_some_and(|sub| sub.expands || !matches!(sub.text.as_str(), "list" | "view"))
+        }
+        ("secret" | "variable", "set") => true,
+        ("ssh-key" | "gpg-key", "add") => true,
+        ("project", "item-delete" | "field-delete") => true,
+        ("auth", "logout") => true,
+        _ => false,
+    }
+}
+
+/// Whether a `gh` command changes something on GitHub that is easier to put back: a pull
+/// request or an issue closed, reopened, edited, locked, pinned or moved, a gist, a label or a
+/// project board made or edited, a run cancelled or run again, a workflow turned on or off, a
+/// fork made or brought up to date. (See [`hard_to_undo`] for the user's words.)
+fn changes_things(group: &str, command: &str) -> bool {
+    matches!(
+        (group, command),
+        (
+            "pr",
+            "close" | "reopen" | "edit" | "ready" | "lock" | "unlock" | "update-branch" | "revert"
+        ) | (
+            "issue",
+            "close"
+                | "reopen"
+                | "edit"
+                | "lock"
+                | "unlock"
+                | "pin"
+                | "unpin"
+                | "transfer"
+                | "develop"
+        ) | ("gist", "create" | "edit" | "rename")
+            | ("run", "cancel" | "rerun")
+            | ("workflow", "enable" | "disable")
+            | ("label", "create" | "edit" | "clone")
+            | ("repo", "fork" | "sync")
+            | (
+                "project",
+                "create"
+                    | "edit"
+                    | "close"
+                    | "copy"
+                    | "link"
+                    | "unlink"
+                    | "item-add"
+                    | "item-create"
+                    | "item-edit"
+                    | "item-archive"
+                    | "field-create"
+                    | "mark-template"
+            )
+    )
 }
 
 /// `gh api`: a call to GitHub's own API does what `gh pr merge`, `gh pr comment` and a push do,

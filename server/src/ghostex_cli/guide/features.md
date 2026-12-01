@@ -5870,7 +5870,20 @@ read only when its text is plain (no quote, bracket or `#`): write
 rules. After three such declines in
 a row in one session, or twelve in an hour, the next one waits for you. A call to
 GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
-commenting is a public post, moving a branch is a push. **Change files outside
+commenting is a public post, moving a branch is a push. **GitHub commands**,
+under the switches, is one choice for the other `gh` commands that change
+something on GitHub: **Allow all** (the default) approves them; **Check them
+with the supervisor** hands each one to the supervisor after a minute without
+your answer, which approves it or declines it and tells the agent what to do
+instead (if the supervisor can't answer in ten minutes the card waits for you,
+as does a card of a chat that runs in a terminal); **Hold the risky ones**
+declines the ones that are hard to undo or touch access (deleting anything,
+creating, renaming, archiving, transferring or editing a repository, secrets
+and variables, SSH and GPG keys, `gh auth logout`) and approves the rest.
+Merging, creating pull requests and comments, releases and running workflows
+keep their own switches. Also
+`ghostex autopilot gh-commands allow-all|supervisor|hold-risky`; only you make
+it let more through. **Change files outside
 the project** covers an edit to a file that is not in the project or the
 temporary folder; a shell command that writes there is not held to that switch.
 One more limit has no switch, at either level: Autopilot declines a change to a

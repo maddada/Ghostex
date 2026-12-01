@@ -162,6 +162,40 @@ pub enum FlaggedRemovals {
     AskSupervisor,
 }
 
+/// What Autopilot does on All but limits with the GitHub CLI (`gh`) commands that change
+/// something on GitHub, beyond the ones a hard limit already covers whatever this says (merging,
+/// creating pull requests and comments, releases, running workflows). A held command is declined
+/// like a hard limit left off (server/src/server/autopilot_hard_limits/github.rs says which
+/// command is which; server/src/server/autopilot_answers.rs reads the choice).
+///
+/// CDXC:Autopilot 2026-12-01 DECISION:
+/// User (Q316, which GitHub CLI commands Autopilot approves): "new toggle about this specifically. let user pick between options u shared here (hold risky, hold all, allow all)". Then, shown the row as a segmented control with those three (Q324 "ship", Q325 default "allow all"): "we need one like \"check commands with supervisor\" <- might replace one of those options you're showing and do a dropdown not a split button". Then, shown the dropdown with four choices and asked whether to keep all four (Q327 "ship", Q328): "drop hold all". So it is one dropdown with three choices: Allow all (the default), Check them with the supervisor, which hands each such command to Autopilot's supervisor the way a removal Claude flags as dangerous is handed to it (server/src/server/autopilot_github_check.rs), and Hold the risky ones. "Hold all of them" was never released; a saved `holdAll` reads as Hold the risky ones, the nearest choice left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GhCommands {
+    /// These commands are approved, as before the choice existed.
+    #[default]
+    AllowAll,
+    /// Each of them is approved only once Autopilot's supervisor has checked it; the
+    /// supervisor may decline it and tell the agent what to do instead.
+    CheckSupervisor,
+    /// Hold the ones that are hard to undo or touch access: deleting anything, a repository
+    /// created, renamed, archived, transferred or edited, secrets and variables, SSH and GPG
+    /// keys, signing out. The rest are approved.
+    #[serde(alias = "holdAll")]
+    HoldRisky,
+}
+
+impl GhCommands {
+    /// Whether going from `before` to this lets Autopilot run a command it would not run
+    /// before, which only the user may choose. Nothing lets more through than Allow all;
+    /// between the supervisor's check and Hold the risky ones each lets through something
+    /// the other does not.
+    pub fn lets_more_than(self, before: Self) -> bool {
+        self != before && before != Self::AllowAll
+    }
+}
+
 /// A project's or a session's own setting, against the scope's default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -214,6 +248,9 @@ pub struct AutopilotConfig {
     /// CDXC:Autopilot 2026-11-21 DECISION:
     /// User: "please add to sessions in ghostex the ability to see the resets for my claude accounts so i can enable this feature in the auto pilot to auto apply the reset." Settings > Accounts already had "Also use expiring Claude resets at a limit", which waits for a reset's last 24 hours; this one uses any reset Anthropic offers, soonest-expiring first, and only one whose grant clears the limit that is used up, so a Fable-only reset is never spent on the weekly limit (server/src/accounts/reset_watch.rs `decide`). It waits when the limit lifts on its own within 30 minutes. Each use goes to the security log and the bell.
     pub use_limit_resets: bool,
+    /// "GitHub commands" under Hard limits: which `gh` commands are held ([`GhCommands`]). A
+    /// client or a file from before it never names it, and it stays on Allow all.
+    pub gh_commands: GhCommands,
     /// The old two-choice setting, derived from `supervisor_pick` ([`SupervisorModel`]).
     pub supervisor: SupervisorModel,
     /// The agent, model and effort the supervisor starts on. Absent from a file written before
@@ -253,6 +290,7 @@ impl Default for AutopilotConfig {
             leave_flagged_removals: true,
             flagged_removals: None,
             use_limit_resets: false,
+            gh_commands: GhCommands::AllowAll,
             supervisor: SupervisorModel::OpusMedium,
             supervisor_pick: None,
             supervisor_fallbacks: Vec::new(),

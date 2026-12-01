@@ -123,6 +123,7 @@ mod app_state;
 mod autopilot_answers;
 mod autopilot_checkup;
 mod autopilot_command_phrases;
+mod autopilot_github_check;
 mod autopilot_hard_limits;
 mod autopilot_http;
 mod autopilot_judge;

@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use super::autopilot_hard_limits::{Limit, Limits};
 use super::autopilot_limit_words::Unreads;
-use crate::autopilot::{AutopilotConfig, FlaggedRemovals, Tier};
+use crate::autopilot::{AutopilotConfig, FlaggedRemovals, GhCommands, Tier};
 use crate::session_chat_interactive::{
     parse_stored_session_chat_prompt, SessionChatInteractivePrompt,
 };
@@ -126,22 +126,29 @@ fn contains_any(text: &str, needles: &[&str]) -> bool {
 ///
 /// CDXC:Autopilot 2026-11-07 DECISION:
 /// User: the hard limits Autopilot may cross are each a toggle, off by default ("push a branch, finish a release, push main, merge, delete outside the project, post publicly"), and "Sign-ins, 2FA, identity checks and payments are never done". The allow list of the Heal and decide tier follows the design page: builds, tests, reads, edits and deletes inside the project, local commits.
-fn classify(tool: &str, text: &str, project_path: Option<&str>) -> Class {
-    classify_request(tool, text, project_path, false)
+fn classify(config: &AutopilotConfig, tool: &str, text: &str, project_path: Option<&str>) -> Class {
+    classify_request(config, tool, text, project_path, false)
 }
 
 /// [`classify`] for a stored approval card. `claude_flagged_place`: a Native Claude chat's host
 /// says Claude itself flagged the request for where it reaches (outside the project, a sensitive
 /// file), which Autopilot keeps approving (autopilot_hard_limits/asked.rs `asked`).
 fn classify_request(
+    config: &AutopilotConfig,
     tool: &str,
     text: &str,
     project_path: Option<&str>,
     claude_flagged_place: bool,
 ) -> Class {
     let tool = tool.to_ascii_lowercase();
-    let asked =
+    let mut asked =
         super::autopilot_hard_limits::asked(&tool, text, project_path, claude_flagged_place);
+    // The user's "GitHub commands" choice (CDXC:Autopilot 2026-12-01 DECISION in
+    // server/src/autopilot/config.rs `GhCommands`): a `gh` command it does not hold is no limit
+    // and is sorted below like any other command. It counts on All but limits only, like the
+    // hard limits' switches; on Safe steps such a command waits for the user as it always did.
+    let held = (config.tier == Tier::Everything).then_some(config.gh_commands);
+    asked.limits = asked.limits.held_by(held);
     let text = text.to_ascii_lowercase();
     let all = format!("{tool} {text}");
     if asked.never {
@@ -320,6 +327,9 @@ enum Verdict {
     Leave(String),
     /// Decline a command that could not be read for certain and tell the agent how to write it.
     Rewrite(Unreads),
+    /// A GitHub command the user has the supervisor check first: approved only by the
+    /// supervisor's answer (autopilot_github_check.rs).
+    Supervisor,
     Wait,
     /// What it would do, held for the user's minute: look again in this many milliseconds.
     Hold(i64),
@@ -356,14 +366,25 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
             format!("it asks for {what}, which only the user can do"),
             None,
         ),
+        // A GitHub command the user has the supervisor check first: one Autopilot read in
+        // full, in a thread that may change things. Any other is judged below as if the
+        // choice held nothing (unread, no path, read-only).
+        Class::Limit(_) if !read_only && gh_checked(config, class) => Verdict::Supervisor,
         // CDXC:Autopilot 2026-11-14 DECISION: user (Q3033, "only full"): the hard-limit switches show and count only on "All but limits"; on "Safe steps" every hard limit is declined.
         Class::Limit(_) | Class::Left(..) | Class::Unread(..)
-            if refused_limit(config, class).is_some() =>
+            if refused_limit(config, class).is_some() && !gh_checked(config, class) =>
         {
             let limit = refused_limit(config, class);
             let what = limit.map_or("", Limit::words);
+            if limit.is_some_and(Limit::is_gh_choice) {
+                // Held by the user's "GitHub commands" choice, which is no switch.
+                Verdict::Decline(
+                    format!("It asked for {what}, which you chose to hold (Settings > Autopilot, GitHub commands)."),
+                    format!("{what} is something the user chose to hold"),
+                    None,
+                )
             // A change to a protected file has no switch (autopilot_write_reach.rs).
-            if limit.is_some_and(Limit::has_switch) {
+            } else if limit.is_some_and(Limit::has_switch) {
                 Verdict::Decline(
                     format!("It asked for {what}, a hard limit you haven't allowed."),
                     format!("{what} is a hard limit the user hasn't allowed"),
@@ -395,6 +416,13 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
                 .to_string(),
         ),
     }
+}
+
+/// Whether what stops an approval is only the "GitHub commands" choice set to the supervisor's
+/// check (a hard limit left off comes first in [`refused_limit`]).
+fn gh_checked(config: &AutopilotConfig, class: Class) -> bool {
+    config.gh_commands == GhCommands::CheckSupervisor
+        && refused_limit(config, class).is_some_and(Limit::is_gh_choice)
 }
 
 /// The hard limit an approval crosses that Autopilot may not: any of them on Safe steps, one the
@@ -812,7 +840,7 @@ pub(super) fn decide_prompt(
                             &fingerprint,
                             verdict(
                                 config,
-                                classify("connector", &text, project_path),
+                                classify(config, "connector", &text, project_path),
                                 read_only,
                                 false,
                             ),
@@ -850,6 +878,9 @@ pub(super) fn decide_prompt(
                         ),
                         Verdict::Leave(note) => {
                             decision("approval", saw, PromptAct::Leave { note })
+                        }
+                        Verdict::Supervisor => {
+                            decision("github-command", saw, super::autopilot_github_check::left())
                         }
                     };
                 }
@@ -973,7 +1004,7 @@ pub(super) fn decide_prompt(
                     // CDXC:Autopilot 2026-11-30 DECISION: user (Q299, "Leave it"): Claude's file changes outside the project in a terminal chat stay under the outside-the-project limit and its switch; the approval they got before file changes were judged by what they reach is not restored. Only the host of a Native Claude chat reports Claude's flag (acp/claude_flagged.rs), so the Q291 exception (autopilot_hard_limits/asked.rs `asked`) is for that chat alone: a terminal chat's card carrying such a note came from somewhere else, and another agent's Native chat writes its own notes.
                     let claude_flagged_place = is_native_claude(session)
                         && crate::acp::is_claude_flagged_place(reason.as_deref());
-                    classify_request(&tool, &text, project_path, claude_flagged_place)
+                    classify_request(config, &tool, &text, project_path, claude_flagged_place)
                 };
                 /*
                 CDXC:Autopilot 2026-11-28 DECISION:
@@ -1027,6 +1058,24 @@ pub(super) fn decide_prompt(
                 return match after_users_minute(judged, waited) {
                     Verdict::Wait => wait(),
                     Verdict::Hold(after_ms) => hold(after_ms),
+                    // A GitHub command the user has the supervisor check first. The answer the
+                    // supervisor gives goes to the card's own request, which only a Native chat
+                    // has.
+                    Verdict::Supervisor if terminal => {
+                        decision("github-command", saw, super::autopilot_github_check::left())
+                    }
+                    Verdict::Supervisor => decision(
+                        "github-command",
+                        saw,
+                        super::autopilot_github_check::hand_over(
+                            key,
+                            session,
+                            project_path,
+                            &tool,
+                            summary.as_deref(),
+                            tool_use_id.as_deref(),
+                        ),
+                    ),
                     // Only a Native chat's host reports Claude's flag (acp/claude_flagged.rs), so a
                     // terminal chat's flagged card came from somewhere else: the supervisor's
                     // answer would skip the check of what its terminal shows, so it waits for you.
@@ -1095,6 +1144,7 @@ pub(super) fn decide_prompt(
                                     &warning,
                                 ),
                                 check: super::autopilot_judge::FlaggedCheck {
+                                    kind: super::autopilot_judge::CheckKind::Removal,
                                     tool_use_id,
                                     command,
                                     approve,
@@ -1122,7 +1172,7 @@ pub(super) fn decide_prompt(
                                 if matches!(
                                     verdict(
                                         config,
-                                        classify(shown.tool, &shown.text, project_path),
+                                        classify(config, shown.tool, &shown.text, project_path),
                                         read_only,
                                         reads_only(shown.tool, &shown.text),
                                     ),
@@ -1238,9 +1288,9 @@ pub(super) fn decide_prompt(
                     .permission_request
                     .as_ref()
                     .and_then(|request| request.subject.as_deref());
-                classify(&tool, file.unwrap_or_default(), project_path)
+                classify(config, &tool, file.unwrap_or_default(), project_path)
             } else {
-                classify(&tool, &text, project_path)
+                classify(config, &tool, &text, project_path)
             }
         };
         let labels = notice_rows(&notice);
@@ -1330,6 +1380,9 @@ pub(super) fn decide_prompt(
                 None => decision("hard-limit", saw, PromptAct::Leave { note }),
             },
             Verdict::Leave(note) => decision("approval", saw, PromptAct::Leave { note }),
+            Verdict::Supervisor => {
+                decision("github-command", saw, super::autopilot_github_check::left())
+            }
         };
     }
 
