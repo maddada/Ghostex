@@ -16,6 +16,7 @@ mod signin;
 mod store;
 
 pub(crate) use antigravity::run_status_line_hook as run_antigravity_status_line_hook;
+pub(crate) use antigravity::sign_out_for_switch as sign_out_antigravity_for_switch;
 pub(crate) use antigravity::STATUS_LINE_COMMAND as ANTIGRAVITY_STATUS_LINE_COMMAND;
 pub(crate) use retire::retire_usage_accounts;
 pub(crate) use sealed::sync_sealed_usage_accounts_at_startup;
@@ -371,6 +372,9 @@ pub(crate) fn rows(
                 "usageErrorDetail": cached.as_ref().and_then(|c| c.error_detail.clone()),
                 "usageUpdatedAt": cached.as_ref().and_then(|c| c.updated_at.clone()),
                 "usageStale": cached.as_ref().is_some_and(|c| c.status != "ready" && !c.usage.is_empty()),
+                // The owner's paired phone may sign this Antigravity in (Q230, accounts_http.rs);
+                // a phone that doesn't see this keeps "Sign in again in Ghostex on <computer>".
+                "signInFromPhone": account.provider == UsageProvider::Antigravity,
             })
         })
         .collect()
@@ -431,8 +435,26 @@ pub(crate) fn handle(
     // or one that was never saved) is refused here instead of reaching another handler.
     if matches!(operation, "switchAntigravityAccount" | "signInAntigravity") {
         let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
-        antigravity::switch_account(paths, id, operation == "switchAntigravityAccount")?;
-        return Ok(Handled::Answer(json!({ "ok": true })));
+        let sign_in =
+            antigravity::switch_account(paths, id, operation == "switchAntigravityAccount")?;
+        return Ok(Handled::Answer(
+            json!({ "ok": true, "antigravitySignIn": sign_in }),
+        ));
+    }
+    // The Antigravity sign-in Settings > Accounts shows (on the computer and the paired phone),
+    // and its Cancel: one sign-in per computer, so this is also a chat's or setup's.
+    if operation == "antigravitySignInStatus" {
+        let home = crate::resume_lookup::home_dir();
+        return Ok(Handled::Answer(json!({
+            "antigravitySignIn": crate::agent_sign_in::antigravity_settings_state(&home),
+        })));
+    }
+    if operation == "cancelAntigravitySignIn" {
+        crate::agent_sign_in::chat_stop("antigravity");
+        let home = crate::resume_lookup::home_dir();
+        return Ok(Handled::Answer(json!({
+            "antigravitySignIn": crate::agent_sign_in::antigravity_settings_state(&home),
+        })));
     }
     let Some(id) = params
         .get("id")

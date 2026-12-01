@@ -2739,8 +2739,9 @@ Antigravity keeps one sign-in per computer. Google and Antigravity variables
 from your environment (such as GEMINI_API_KEY) and your own Antigravity agents,
 plugins, hooks and MCP servers are left out. Turn the switch on; the
 **Profile account** row under it says whether Antigravity is signed in on this
-computer, not which account. If it is not, press **Sign in** there and finish in
-the browser, which signs in your own Antigravity too. To sign out or switch
+computer, not which account. If it is not, press **Sign in** there, sign in with
+Google in the browser, and paste the code its last page shows into the box under
+the row; this signs in your own Antigravity too. To sign out or switch
 account, use Antigravity itself or the Antigravity entry in Settings > Accounts.
 It is a starting point for new Native chats, not a lock: Terminal-based
 Antigravity chats and chats started before you turned it on keep using your own
@@ -4042,12 +4043,16 @@ never signs in to Google or reads a token for it: about once an hour, while the
 meter shows, it starts agy in the background with none of your MCP servers,
 plugins or skills, and keeps the numbers agy shows its own status line. Refresh
 in the usage popup or on the phone reads again at once (at most once a minute);
-an agent's refresh waits for the hourly read. Its ⋯ menu has **Switch Google
-account**: agy signs out and opens its Google sign-in in your browser, so you
-can use another account; Antigravity chats use the new one too. A signed-out
-entry shows **Sign in**, which only opens the sign-in. After either, the entry
-checks every minute for ten minutes so it shows the account soon after you
-finish. The phone's Usage page lists the entry too. Ghostex never
+an agent's refresh waits for the hourly read. A signed-out entry shows **Sign
+in**: Google's sign-in opens in your browser, and the entry shows a box where you
+paste the code the page's last step shows, then press **Continue**. Its ⋯ menu
+has **Switch Google account**, the same steps with another Google account; you
+stay signed in to the old account until the new code is accepted, and a
+cancelled or failed switch leaves you on it. Antigravity chats use the new
+account too. A sign-in a chat started shows in the same box, so the code can go
+in either place. The phone's Usage page lists the entry too, and the phone's
+Accounts screen has **Sign in** for it (Google's page opens on the phone; paste
+the code and press **Finish**); Switch Google account is on the computer only. Ghostex never
 switches accounts by itself. Updating removed a saved Gemini account (with its
 sign-in; the bell said so once). Their usage shows in
 the sidebar, on the account's page, and under Other usage in a chat's Accounts &

@@ -10,16 +10,23 @@ const ACCOUNTS_ONLY_YOU: &str = "Only the user can change accounts, sign in, or 
 
 const SWITCH_ONLY_HERE: &str = "Only the user can switch the Google account the Antigravity CLI uses, in Settings > Accounts on the computer it runs on.";
 
-/// The operations that run this computer's Antigravity CLI sign-in: Switch Google account (agy
-/// signs out first) and the signed-out card's Sign in (agy's sign-in only).
+const ANTIGRAVITY_SIGN_IN_ONLY_YOU: &str = "Only the user can sign the Antigravity CLI in: in Settings > Accounts on the computer it runs on, or on their paired phone.";
+
+/// The operations that run this computer's Antigravity CLI sign-in: Switch Google account and the
+/// signed-out card's Sign in.
 const ANTIGRAVITY_SIGN_IN_OPS: [&str; 2] = ["switchAntigravityAccount", "signInAntigravity"];
+
+/// The Antigravity sign-in's state (its page and the id its code answers) and its Cancel, for
+/// Settings > Accounts on the computer and the paired phone.
+const ANTIGRAVITY_SIGN_IN_READS: [&str; 2] = ["antigravitySignInStatus", "cancelAntigravitySignIn"];
 
 /// The security log's title for an Antigravity sign-in operation.
 fn antigravity_summary(operation: &str) -> &'static str {
-    if operation == "switchAntigravityAccount" {
-        "Switch the Antigravity CLI's Google account"
-    } else {
-        "Sign in the Antigravity CLI"
+    match operation {
+        "switchAntigravityAccount" => "Switch the Antigravity CLI's Google account",
+        "antigravitySignInStatus" => "Read the Antigravity CLI's sign-in",
+        "cancelAntigravitySignIn" => "Cancel the Antigravity CLI's sign-in",
+        _ => "Sign in the Antigravity CLI",
     }
 }
 
@@ -29,8 +36,11 @@ fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
     if operation == "redeemReset" {
         return Some(("Use a limit reset", REDEEM_ONLY_YOU));
     }
-    if ANTIGRAVITY_SIGN_IN_OPS.contains(&operation) {
+    if operation == "switchAntigravityAccount" {
         return Some((antigravity_summary(operation), SWITCH_ONLY_HERE));
+    }
+    if operation == "signInAntigravity" || ANTIGRAVITY_SIGN_IN_READS.contains(&operation) {
+        return Some((antigravity_summary(operation), ANTIGRAVITY_SIGN_IN_ONLY_YOU));
     }
     if operation.starts_with("hub") {
         return Some(("Manage a CLIProxyAPI hub", HUB_ONLY_YOU));
@@ -88,7 +98,8 @@ pub(crate) fn refuse_non_user_account_op(
     params: &Map<String, Value>,
 ) -> Option<DomainStateError> {
     let (summary, message) = user_only_gate(operation)?;
-    if ANTIGRAVITY_SIGN_IN_OPS.contains(&operation) {
+    // CDXC:AgentProviders 2026-12-01 DECISION: Q230 ("Allow it, Switch Google account stays on the computer"): the owner's paired phone may start, read and cancel Antigravity's Sign in from its Accounts screen, with the code box, as its chat card already can (Q216). Switch Google account stays on this computer: it changes the account every Antigravity on it uses. Replaces the 2026-11-29 rule that only this computer could start the Sign in (`refuse_unless_user_here`).
+    if operation == "switchAntigravityAccount" {
         return refuse_unless_user_here(
             caller,
             &format!("accounts.{operation}"),
@@ -109,7 +120,7 @@ pub(crate) fn refuse_non_user_account_op(
 }
 
 /// CDXC:AgentProviders 2026-11-29 WHY:
-/// Fable's security review of the Antigravity usage reader (must-fix 1 and its re-check): an agent CLI's own sign-in (Switch Google account and Sign in on the Antigravity entry, first-run setup's `/api/agentSignIn` start and cancel) opens a browser sign-in on this computer and decides which account the CLI uses, so only the user on this computer may start or stop one: the desktop app's owner session, or the token file from a terminal outside a Ghostex session. An agent's session token, the token file from a Ghostex session pane, a paired phone (`Device`), another computer, an extension or a Collab guest is refused with 403, and the refusal goes to the security log.
+/// Fable's security review of the Antigravity usage reader (must-fix 1 and its re-check): an agent CLI's own sign-in (Switch Google account on the Antigravity entry, first-run setup's `/api/agentSignIn` start and cancel) decides which account the CLI uses, so only the user on this computer may start or stop one: the desktop app's owner session, or the token file from a terminal outside a Ghostex session. An agent's session token, the token file from a Ghostex session pane, a paired phone (`Device`), another computer, an extension or a Collab guest is refused with 403, and the refusal goes to the security log. Since 2026-12-01 (Q230, in `refuse_non_user_account_op`) the entry's Sign in also takes the owner's paired phone.
 pub(crate) fn refuse_unless_user_here(
     caller: &crate::security::Principal,
     action: &str,

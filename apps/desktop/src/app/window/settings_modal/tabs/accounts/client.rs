@@ -227,6 +227,17 @@ impl AccountsClient {
         reply: impl FnOnce(Result<Value, String>, &mut App) + 'static,
         cx: &mut App,
     ) {
+        Self::call_at(this, "/api/agentAccounts", params, reply, cx);
+    }
+
+    /// [`Self::call`] on another gxserver route of the shown machine (`/api/agentSignInCode`).
+    pub(crate) fn call_at(
+        this: &Entity<Self>,
+        path: &'static str,
+        params: Value,
+        reply: impl FnOnce(Result<Value, String>, &mut App) + 'static,
+        cx: &mut App,
+    ) {
         let (store, connected, machine) = {
             let client = this.read(cx);
             (
@@ -242,7 +253,7 @@ impl AccountsClient {
         store_machine_gxserver_rpc(
             &store,
             machine.as_deref(),
-            "/api/agentAccounts",
+            path,
             for_machine(params, machine.as_deref()),
             ACCOUNTS_TIMEOUT,
             reply,
