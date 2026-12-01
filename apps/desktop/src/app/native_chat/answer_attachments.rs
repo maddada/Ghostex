@@ -131,8 +131,8 @@ impl NativeChatView {
         if self.async_answer_echo.reference_draft.as_deref() != Some(&text) {
             return;
         }
-        let start = text[..range.start].encode_utf16().count();
-        let end = text[..range.end].encode_utf16().count();
+        let start = super::byte_offset_to_utf16_clamped(&text, range.start);
+        let end = super::byte_offset_to_utf16_clamped(&text, range.end);
         if let Some(result) = self.runtime.as_ref().and_then(|runtime| {
             runtime.query(
                 "removeChatReference",

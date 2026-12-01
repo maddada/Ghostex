@@ -178,9 +178,8 @@ impl NativeChatView {
                 .input
                 .as_ref()
                 .map(|input| input.read(cx).selected_range().end)
-                .unwrap_or(self.draft.len())
-                .min(self.draft.len());
-            submission["caret"] = json!(self.draft[..caret].encode_utf16().count());
+                .unwrap_or(self.draft.len());
+            submission["caret"] = json!(super::byte_offset_to_utf16_clamped(&self.draft, caret));
             self.paste_tiles.claim_all();
         }
         self.draft.clear();

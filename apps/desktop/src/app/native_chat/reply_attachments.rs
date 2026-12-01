@@ -248,7 +248,10 @@ impl NativeChatView {
             Some((aimed, Some(range))) if *aimed == shown => range.clone(),
             _ => selected,
         };
-        let (start, end) = (range.start.min(shown.len()), range.end.min(shown.len()));
+        let start = shown.floor_char_boundary(range.start.min(shown.len()));
+        let end = shown
+            .floor_char_boundary(range.end.min(shown.len()))
+            .max(start);
         let words = if spacing {
             ghostex_gx_chat_core::questions::dictation::spaced_at_caret(
                 shown[..start].chars().next_back(),

@@ -1659,8 +1659,8 @@ impl NativeChatView {
                 }
                 Some("attachmentReferences") => {
                     let selection = self.input.as_ref().map(|input|input.read(cx).selected_range()).unwrap_or(self.draft.len()..self.draft.len());
-                    let start = self.draft[..selection.start].encode_utf16().count();
-                    let end = self.draft[..selection.end].encode_utf16().count();
+                    let start = super::byte_offset_to_utf16_clamped(&self.draft, selection.start);
+                    let end = super::byte_offset_to_utf16_clamped(&self.draft, selection.end);
                     self.invoke(json!({"type":"insertAttachments","paths":request["params"]["paths"],"text":self.draft,"start":start,"end":end}), cx);
                 }
                 Some("markdownSaved") => {

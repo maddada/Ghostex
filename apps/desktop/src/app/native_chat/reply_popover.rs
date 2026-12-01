@@ -1373,8 +1373,7 @@ impl ReplyPopover {
     fn input_text_and_caret(&self, cx: &Context<Self>) -> (String, usize) {
         let input = self.input.read(cx);
         let text = input.value().to_string();
-        let offset = input.cursor().min(text.len());
-        let caret = text[..offset].encode_utf16().count();
+        let caret = super::byte_offset_to_utf16_clamped(&text, input.cursor());
         (text, caret)
     }
 

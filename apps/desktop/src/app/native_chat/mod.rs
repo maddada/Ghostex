@@ -209,3 +209,12 @@ pub(crate) mod zoom;
 mod save_markdown;
 
 pub(crate) mod table_preview;
+
+/// UTF-16 code-unit offset for a UTF-8 `byte_offset` in `text`, clamped to a char boundary.
+pub(in crate::app::native_chat) fn byte_offset_to_utf16_clamped(
+    text: &str,
+    byte_offset: usize,
+) -> usize {
+    let end = text.floor_char_boundary(byte_offset.min(text.len()));
+    text[..end].encode_utf16().count()
+}
