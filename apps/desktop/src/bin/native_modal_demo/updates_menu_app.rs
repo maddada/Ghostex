@@ -486,6 +486,18 @@ pub(crate) mod helpers {
     }
 }
 
+/// app/window_activation.rs: a popup coming back without a click (popup_dismissal.rs) makes
+/// itself key only while Ghostex is frontmost. The preview never takes focus back on its own.
+pub(crate) mod window_activation {
+    pub(crate) fn activate_window_if_frontmost(
+        _window: &mut gpui::Window,
+        _cx: &gpui::App,
+        _reason: &'static str,
+    ) -> bool {
+        false
+    }
+}
+
 pub(crate) mod window {
     pub(crate) use crate::native_modal_kit;
     pub(crate) use crate::round_close_button;
