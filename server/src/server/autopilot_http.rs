@@ -9,12 +9,16 @@
 //!   false` still sets it), `useLimitResets`, `supervisor`, `supervisorPick`,
 //!   `supervisorFallbacks`, `sweepSeconds`, `checkupMinutes`). `supervisorPick` is `{agent, model, effort}` (effort empty for a model
 //!   with none); `supervisor` is the old `opusMedium` / `solHigh` (`custom` for any other pick).
-//!   Only the user's own computer or phone may turn `useLimitResets` on or change
-//!   `supervisorPick` / `supervisorFallbacks`; an agent's call is refused.
+//!   Only the user's own computer or phone may turn `useLimitResets` on, change
+//!   `supervisorPick` / `supervisorFallbacks`, turn Autopilot on (`enabled`), widen its `scope`,
+//!   or let it do more (a `limits` switch on, a wider `tier`, `answerApprovals`,
+//!   `answerQuestions` or `readOnlyLeavePlan` on, a shorter `answerAfterMinutes`,
+//!   `checkupMinutes` on from off); an agent's call is refused.
 //! - `op: "supervisorMenu"` / `op: "supervisorPick"`: the Supervisor model and When it's at its
 //!   limit rows' pickers (autopilot_supervisor_menu.rs).
 //! - `op: "setProject"`: `projectId` and `on`; a worktree's main project is changed instead.
-//! - `op: "setSession"`: `projectId`, `sessionId` and `on` (`toggle: true` flips it).
+//! - `op: "setSession"`: `projectId`, `sessionId` and `on` (`toggle: true` flips it). Putting a
+//!   project or a session in is the user's too; taking one out is open to everyone.
 //! - `op: "decide"`: the supervisor's decision for one session (`ghostex autopilot decide`):
 //!   `projectId`, `sessionId`, and `answers` (one pick per open question, in order), `message`
 //!   (sent to it as the user's), `reload: true` (reload it on its own conversation), `leave` (a
@@ -99,8 +103,12 @@ const SUPERVISOR_ONLY_YOU: &str = "Only the user can change the agent, model or 
 /// Lets Autopilot's supervisor approve removals Claude flagged as dangerous.
 const FLAGGED_SUPERVISOR_ONLY_YOU: &str = "Only the user can turn on \"Approve dangerous commands after checking with supervisor model\", in Settings > Autopilot or with ghostex autopilot flagged-removals supervisor in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
 
-/// While "Use a limit reset when an account hits its limit" is on, turning Autopilot on arms it.
-const AUTOPILOT_ON_ONLY_YOU: &str = "While \"Use a limit reset when an account hits its limit\" is on, only the user can turn Autopilot on, in Settings > Autopilot or with ghostex autopilot on in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
+/// What Autopilot may approve without the user is the user's to widen.
+const MORE_ONLY_YOU: &str = "Only the user can let Autopilot do more: allow a hard limit, raise its level, let it answer approval cards or questions, turn on its check-up, or let it take read-only threads out of plan mode. They change it in Settings > Autopilot, or with ghostex autopilot in their own terminal outside Ghostex. Tell the user; never change it for them.";
+
+/// CDXC:Autopilot 2026-11-30 DECISION:
+/// User (Q306, "Stop agents turning Autopilot on themselves?"): "Only me". Turning Autopilot on, and putting a project or a session in it (or widening which sessions the switch covers), is the user's own call only: this computer's app, the CLI outside a Ghostex pane, a paired phone of any version. An agent's session token, or an agent in a pane that dropped it, is refused on `/api/autopilot` and in `ghostex autopilot` alike, and the refusal is kept in the security log. Turning it off, or taking a project or a session out, stays open to agents. Supersedes "turning Autopilot on is open to everyone unless the limit-reset switch is on" (2026-11-21).
+const COVER_ONLY_YOU: &str = "Only the user can turn Autopilot on or put a project or a session in it: in Settings > Autopilot, on their phone, or with ghostex autopilot in their own terminal outside Ghostex. Tell the user; never do it for them. Turning it off or taking a project or a session out is open to you.";
 
 /// CDXC:Security 2026-11-21 DECISION:
 /// Fable's security review (findings 4 and 5, proven live): `env -u GHOSTEX_SESSION_TOKEN ghostex autopilot limit-resets on` inside a session reached gxserver through the token file and was taken as the user, and with the switch already on an agent's own token could turn Autopilot on, which arms the spending again. The user is the desktop app's owner session, a paired phone, or the token file from a terminal that names no Ghostex session (the CLI sends the session it runs in, `token_file_names_session`); and while the switch is on, turning Autopilot on is the user's too. What stays open is the same-user limit Ghostex can't close: an agent that sends the token file without the session header, or edits autopilot.json.
@@ -110,8 +118,8 @@ pub(super) fn is_user(caller: &crate::security::Principal, token_file_names_sess
 }
 
 /// Why this patch is refused to a caller that is not the user, or `None`: it turns on "Use a limit
-/// reset when an account hits its limit", changes the supervisor's agent, model or effort, or turns
-/// Autopilot on while that switch is on (or with it).
+/// reset when an account hits its limit", changes the supervisor's agent, model or effort, lets
+/// Autopilot do more, or turns it on or widens what it covers.
 fn refuses_limit_resets(
     before: &AutopilotConfig,
     patch: &Value,
@@ -148,6 +156,11 @@ fn refuses_limit_resets(
     // CDXC:Autopilot 2026-11-30 DECISION: user (Q262), "Yes, you and the supervisor only": turning on "Approve dangerous commands after checking with supervisor model" (`flaggedRemovals: askSupervisor`, or the old `leaveFlaggedRemovals: false`) is the user's alone, like the limit resets; turning it off stays open to everyone. See server/src/server/flagged_card_gate.rs.
     let mut after = before.clone();
     autopilot::apply_patch(&mut after, patch);
+    // Judged as it is saved: a value out of range is put back in range before it is kept.
+    let after = after.normalized();
+    if let Some(summary) = lets_autopilot_do_more(before, &after) {
+        return Some((summary, MORE_ONLY_YOU));
+    }
     if after.flagged_removals() == autopilot::FlaggedRemovals::AskSupervisor
         && before.flagged_removals() != autopilot::FlaggedRemovals::AskSupervisor
     {
@@ -156,13 +169,81 @@ fn refuses_limit_resets(
             FLAGGED_SUPERVISOR_ONLY_YOU,
         ));
     }
-    if patch["enabled"] == true && !before.enabled && (before.use_limit_resets || resets_on) {
-        return Some((
-            "Turn on Autopilot while \"Use a limit reset when an account hits its limit\" is on",
-            AUTOPILOT_ON_ONLY_YOU,
-        ));
+    covers_more(before, &after).map(|summary| (summary, COVER_ONLY_YOU))
+}
+
+/// What this change adds to what Autopilot covers, or `None`: the switch itself going on, or a
+/// wider choice of which sessions it covers.
+fn covers_more(before: &AutopilotConfig, after: &AutopilotConfig) -> Option<&'static str> {
+    let width = |scope: autopilot::Scope| match scope {
+        autopilot::Scope::Sessions => 0,
+        autopilot::Scope::Projects => 1,
+        autopilot::Scope::All => 2,
+    };
+    if after.enabled && !before.enabled {
+        Some("Turn Autopilot on")
+    } else if width(after.scope) > width(before.scope) {
+        Some("Make Autopilot cover more sessions")
+    } else {
+        None
     }
-    None
+}
+
+/// The refusal of a change only the user makes, kept in the security log.
+fn refused(summary: &'static str, message: &'static str) -> DomainStateError {
+    crate::audit::record(
+        crate::audit::Action::new("autopilot.widen", summary),
+        crate::audit::Actor::current(),
+        crate::audit::Outcome::Refused(message.to_string()),
+        None,
+    );
+    DomainStateError {
+        code: "forbidden",
+        message: message.to_string(),
+    }
+}
+
+/// CDXC:Security 2026-11-30 WHY:
+/// The switches under Hard limits, the level (Safe steps or All but limits) and the two choices for approval cards and read-only threads decide what Autopilot approves without the user. An agent that could change them with its own session token would decide for itself what it may do unasked, so a change toward more is the user's alone, like the limit resets above: the desktop app, a paired phone of any version, or the user's own terminal outside Ghostex. A change toward less stays open to everyone. Turning Autopilot on and what it covers have their own decision (`COVER_ONLY_YOU`). The refusal is kept in the security log.
+fn lets_autopilot_do_more(
+    before: &AutopilotConfig,
+    after: &AutopilotConfig,
+) -> Option<&'static str> {
+    let level = |tier: autopilot::Tier| match tier {
+        autopilot::Tier::Heal => 0,
+        autopilot::Tier::Decide => 1,
+        autopilot::Tier::Everything => 2,
+    };
+    let limits = |config: &AutopilotConfig| {
+        serde_json::to_value(config.limits)
+            .ok()
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default()
+    };
+    let allowed_before = limits(before);
+    let allows_a_limit = limits(after).iter().any(|(limit, allowed)| {
+        *allowed == Value::Bool(true) && allowed_before.get(limit) != Some(&Value::Bool(true))
+    });
+    if allows_a_limit {
+        Some("Let Autopilot cross a hard limit")
+    } else if level(after.tier) > level(before.tier) {
+        Some("Raise the level of what Autopilot approves")
+    } else if after.answer_approvals && !before.answer_approvals {
+        Some("Let Autopilot answer approval cards")
+    } else if after.read_only_leave_plan && !before.read_only_leave_plan {
+        Some("Let Autopilot take read-only threads out of plan mode")
+    } else if after.answer_questions && !before.answer_questions {
+        Some("Let Autopilot answer questions")
+    } else if after.answer_after_minutes < before.answer_after_minutes {
+        // Also while it answers none: the shorter wait holds once the user turns that on.
+        Some("Let Autopilot answer questions sooner")
+    } else if after.checkup_minutes > 0
+        && (before.checkup_minutes == 0 || after.checkup_minutes < before.checkup_minutes)
+    {
+        Some("Turn on Autopilot's supervisor check-up, or make it more frequent")
+    } else {
+        None
+    }
 }
 
 fn handle(
@@ -188,19 +269,10 @@ fn handle(
         }
         "supervisorPick" => {
             if !is_user(caller, crate::audit::token_file_names_session()) {
-                crate::audit::record(
-                    crate::audit::Action::new(
-                        "autopilot.widen",
-                        "Change the agent, model or effort Autopilot's supervisor runs on",
-                    ),
-                    crate::audit::Actor::current(),
-                    crate::audit::Outcome::Refused(SUPERVISOR_ONLY_YOU.to_string()),
-                    None,
-                );
-                return Err(DomainStateError {
-                    code: "forbidden",
-                    message: SUPERVISOR_ONLY_YOU.to_string(),
-                });
+                return Err(refused(
+                    "Change the agent, model or effort Autopilot's supervisor runs on",
+                    SUPERVISOR_ONLY_YOU,
+                ));
             }
             let (slot, pick) =
                 super::autopilot_supervisor_menu::pick(&repository, &before, params)?;
@@ -219,16 +291,7 @@ fn handle(
                 caller,
                 crate::audit::token_file_names_session(),
             ) {
-                crate::audit::record(
-                    crate::audit::Action::new("autopilot.widen", summary),
-                    crate::audit::Actor::current(),
-                    crate::audit::Outcome::Refused(message.to_string()),
-                    None,
-                );
-                return Err(DomainStateError {
-                    code: "forbidden",
-                    message: message.to_string(),
-                });
+                return Err(refused(summary, message));
             }
             Some(saved(autopilot::update_config(&state.paths, |config| {
                 autopilot::apply_patch(config, &patch)
@@ -245,6 +308,11 @@ fn handle(
                 .get_project(&project_id)?
                 .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
             let main = autopilot::main_project_of(&project).unwrap_or(project_id);
+            let mut next = before.clone();
+            next.set_project(&main, on);
+            if on && next != before && !is_user(caller, crate::audit::token_file_names_session()) {
+                return Err(refused("Put a project in Autopilot", COVER_ONLY_YOU));
+            }
             Some(saved(autopilot::update_config(&state.paths, |config| {
                 config.set_project(&main, on)
             }))?)
@@ -268,6 +336,11 @@ fn handle(
                     ))
                 }
             };
+            let mut next = before.clone();
+            next.set_session(&project_id, main.as_deref(), &session_id, on);
+            if on && next != before && !is_user(caller, crate::audit::token_file_names_session()) {
+                return Err(refused("Put a session in Autopilot", COVER_ONLY_YOU));
+            }
             Some(saved(autopilot::update_config(&state.paths, |config| {
                 config.set_session(&project_id, main.as_deref(), &session_id, on)
             }))?)

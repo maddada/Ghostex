@@ -15,7 +15,9 @@ one that stays frozen, moves one at a usage limit to an account with room, and r
 terminal ended. Every decision is logged. Settings > Autopilot has every choice.
 
   ghostex autopilot                        Whether it is on, what it covers, and what it did
-  ghostex autopilot on | off               Turn it on or off for everything it covers
+  ghostex autopilot on | off               Turn it on or off for everything it covers. Only
+                                           you turn it on, or put a project or a session in:
+                                           an agent's call is refused. Off and out are open
   ghostex autopilot log [--last <n>]       Its newest decisions (20 by default)
   ghostex autopilot project <project-id> on|off
                                            Put a project (and its worktrees) in or out
@@ -87,6 +89,16 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
                 .ok_or_else(|| CliError::Other("Say off, 10, 20, 30 or 60.".to_string()))?,
             None => return Err(CliError::Other("Say off, 10, 20, 30 or 60.".to_string())),
         };
+        // Turning the check-up on is the user's, like every verb that lets Autopilot do more
+        // (the refusal below, for an agent in a session pane that dropped its token).
+        let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
+            .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
+        if minutes > 0
+            && !holds_session_token
+            && crate::agent_hooks::caller_ancestry().in_session_pane
+        {
+            return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
+        }
         let answer = call(json!({
             "op": "set",
             "patch": { "checkupMinutes": minutes },
@@ -113,14 +125,19 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
     // CDXC:Security 2026-11-21 (server/src/server/autopilot_http.rs `is_user`): without its
     // session's `gxs_` token the CLI uses the token file, which gxserver takes as you. Under a
     // Ghostex session pane that is an agent that dropped its token, so turning on the reset switch,
-    // or Autopilot itself, is refused here as clear-command refuses it (clear_command.rs).
+    // or Autopilot itself, is refused here as clear-command refuses it (clear_command.rs). So is
+    // every other verb that lets Autopilot do more (`read-only-plan on`, `flagged-removals
+    // supervisor`) or cover more (`project … on`, `session … on`; CDXC:Autopilot 2026-11-30,
+    // `COVER_ONLY_YOU`), the same set /api/autopilot keeps for the user.
+    let word = |at: usize| words.get(at).map(|word| word.as_str());
     let turns_on = matches!(
-        (
-            words.first().map(|word| word.as_str()),
-            words.get(1).map(|word| word.as_str())
-        ),
-        (Some("on"), _) | (Some("limit-resets"), Some("on"))
-    );
+        (word(0), word(1)),
+        (Some("on"), _)
+            | (Some("limit-resets"), Some("on"))
+            | (Some("read-only-plan"), Some("on"))
+            | (Some("flagged-removals"), Some("supervisor"))
+    ) || (word(0) == Some("project") && word(2) == Some("on"))
+        || (word(0) == Some("session") && word(3) == Some("on"));
     let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
         .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
     if turns_on && !holds_session_token && crate::agent_hooks::caller_ancestry().in_session_pane {

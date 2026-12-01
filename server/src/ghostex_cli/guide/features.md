@@ -5707,7 +5707,9 @@ moves a chat out of No project.
 Autopilot keeps your agent sessions moving while you are away, until you turn it
 off. Turn it on in **Settings > Autopilot** (on the phone too: Settings ›
 Autopilot, per computer), from the **Autopilot** pill in any coordinator's chat
-(above its chat box, beside Board), or with `ghostex autopilot on`. The top of
+(above its chat box, beside Board), or with `ghostex autopilot on` in your own
+terminal outside Ghostex. Only you turn it on or put a project or a session in
+it; an agent that tries is refused, and can only turn it off or take one out. The top of
 the page picks how much it does: **Off**, **Careful** (answers questions after
 15 minutes and approves safe steps), **Full** (answers questions after 10
 minutes and approves anything that is not a hard limit), or **Custom** (your own
@@ -5780,15 +5782,70 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   spent on the weekly limit), once Anthropic confirms the account is at that
   limit. It waits when the limit lifts on its own within 30 minutes. Each use is
   in the security log and the bell. Only you turn it on (here, on the phone or in
-  your own terminal outside Ghostex); an agent that tries is refused, and while
-  it is on, only you can turn Autopilot on.
+  your own terminal outside Ghostex); an agent that tries is refused.
 
 **Hard limits it may cross** show with **All but limits** only, each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
-main, merge pull requests, delete outside the project, post publicly. A prompt that would cross one you
+main, merge pull requests, delete outside the project, change files outside the
+project, post publicly. A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
-log notes it for you.
+log notes it for you. A command counts however it is written (extra spaces,
+quotes, inside a chain or `$(…)`, through a variable the same command sets), for
+every limit it crosses. Autopilot approves a command only when it reads all
+of it, and it reads a small, plain part of the shell: commands one after
+another or joined with `|`, `&&`, `||` and `;`, quotes, `$NAME`, the usual
+redirects (`>`, `>>`, `<`, `2>&1`), `$(…)` around a plain command, a `for` over
+written-out words, and a heredoc with a quoted delimiter handed to a program
+that only reads text or to `python3`, `node` or another interpreter. Anything
+else is declined, and the agent is told what
+Autopilot couldn't read and how to write it instead; the version it sends next
+is judged like any other command. That covers an `if`, any other loop, a `for`
+with a pipe or a redirect on it, `( )` and `{ }` groups, functions, `eval`,
+`${NAME:-x}`, braces such as `{a,b}`, a line carried on with a backslash at its
+end, a script handed to a shell in a heredoc, or to a shell or `python3` through
+a pipe, setting
+`PATH`, `HOME`, `TMPDIR` or another name the shell, git or a tool reads for
+itself (`GIT_…`, `GH_…`, `CARGO_…`, `PYTHONPATH`; `LC_ALL=C` and
+`CARGO_TARGET_DIR` are fine), a shell in any form but `bash -c '…'` or
+`bash file.sh` with plain options (ksh, csh, fish and PowerShell in every form),
+something handed to read to a program Autopilot has no rule for, a file written
+and run in the same command, a program that runs another (`make`, `npx`, `ssh`,
+`sqlite3`, `psql`, `find -exec` with anything but a program that only reads), a
+`ghostex` command that types into a terminal or starts or steers a session
+(`ghostex terminal`, `send-text`, `create-agent`, `send-session-chat-message`;
+`ghostex agents send`, `ghostex coordinator` and the commands that read are
+fine), a
+variable where a program, a git or gh command or a file to write should be, a
+wildcard (`*`, `?`) in a file to write or delete, an `awk`, `sed` or `perl`
+script that does more than print or substitute, an option it does not know on a
+command that writes files, a copy into the home folder without the file's name,
+a copy of a folder's whole contents, an archive unpacked into the project's top
+folder, a patch applied with `git apply`, a `gh` extension, and a call to
+GitHub's API that is not plainly a read. On a Mac, a heredoc inside `$(…)` is
+read only when its text is plain (no quote, bracket or `#`): write
+`git commit -F - <<'EOF'` there. The script a shell is handed with `-c` is read by the same
+rules. After three such declines in
+a row in one session, or twelve in an hour, the next one waits for you. A call to
+GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
+commenting is a public post, moving a branch is a push. **Change files outside
+the project** covers an edit to a file that is not in the project or the
+temporary folder; a shell command that writes there is not held to that switch.
+One more limit has no switch, at either level: Autopilot declines a change to a
+protected file anywhere, a shell startup file such as `~/.bashrc`, git's own
+files (`.git/`), keys and logins (`~/.ssh`, `~/.config/gh`), the computer's own
+settings (`/etc`), the folders programs are installed in (`/usr`,
+`/opt/homebrew`), an agent's or editor's settings (`.claude/`, `.cursor/`,
+`.vscode/`), or Ghostex's own settings, whether an edit asks for it, a shell
+command writes it, or a link leads to it. An edit whose card names no file
+waits for you. A Native Claude chat is the exception to both of these limits:
+when Claude itself flags a request for where it reaches (a file outside the
+project, a sensitive file), Autopilot approves it as it always did, whatever
+the switch says. A Claude chat in a terminal is held to both limits like any
+other agent. Only you can let Autopilot do more (turn on a hard limit,
+raise its level, let it answer approval cards or questions, or answer them
+sooner, turn its check-up on or make it more frequent): an agent that tries is
+refused and told to ask you.
 
 **The supervisor** is an agent that wakes only for judgment calls: a question
 with no recommended choice, or a session the rules could not keep moving. It
@@ -7474,7 +7531,8 @@ agents, a connection from either side is enough.
   (or this computer) runs Windows, both pages recommend Developer Mode (Windows
   Settings > System > For developers > Developer Mode): without it Windows
   blocks symbolic links, so Ghostex links hooks and skills with junctions and
-  file copies instead. Click the notice's X to fold it to a warning icon.
+  file copies instead. The notice goes away by itself once that machine can
+  make symbolic links; its X hides it for good for that machine only.
 - **Settings sync**: Settings > Sync keeps your computers' settings the same
   whenever two of them are connected to each other: a Remote machine, Easy
   Connect or Tailscale. Nothing goes through a server, and each computer works

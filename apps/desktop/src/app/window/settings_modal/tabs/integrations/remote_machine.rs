@@ -64,12 +64,17 @@ impl RemoteIntegrations {
             .map(str::to_string)
     }
 
-    /// Whether the machine's last answer came in and says it can already create symbolic links
-    /// (`Some(true)`); `None` before any answer.
+    /// Whether the machine's last answer says it can already create symbolic links (`Some(true)`);
+    /// `None` while the first request is still out, and `Some(false)` when it failed, so the
+    /// Developer Mode notice shows instead of staying hidden without an answer.
     pub(super) fn can_create_symlinks(&self) -> Option<bool> {
-        self.status
-            .as_ref()
-            .map(super::super::windows_link_notice::can_create_symlinks)
+        match (&self.status, &self.error) {
+            (Some(status), _) => Some(super::super::windows_link_notice::can_create_symlinks(
+                status,
+            )),
+            (None, Some(_)) => Some(false),
+            (None, None) => None,
+        }
     }
 }
 
