@@ -115,49 +115,61 @@ pub(crate) fn status_of_item(item: &Value) -> Option<StatusGroup> {
 /// (`previous`), or `None` when `incoming` already holds every status entry or `previous` held
 /// none.
 ///
-/// Every status entry `incoming` lacks is put back where `previous` had it, with its flags, in
-/// ascending order of its old place (clamped to the end); the ones `previous` never held go on top
-/// in their default order, as a list is read. The entries `incoming` carries keep their order and
+/// Every status entry `incoming` lacks is put back with its flags right after the item it followed
+/// in `previous` that `incoming` still holds (on top when none is left), so a tag deleted or moved
+/// on the older app takes no status entry with it; the ones `previous` never held go on top in
+/// their default order, as a list is read. The entries `incoming` carries keep their order and
 /// flags.
 ///
 /// CDXC:Sidebar 2026-11-14 WHY:
 /// A Ghostex that predates the status entries drops them when it normalizes the list and writes back what is left (its desktop's Session Tags editor, the phone's tag switches from 11.5.0 on), so after one tag switch on an older app the positions the user gave Working or Error would be gone everywhere. A computer that knows them puts them back from the list it held, and only when it held them: a list that never had them gets them at their default places on read, which is the same order. No second order key: what the user arranged lives in the one list.
+///
+/// CDXC:Sidebar 2026-12-01 WHY: put back by old index, a tag the older app deleted above the status entries shifted every later place by one, so the tag that followed them (Favorite) could end up above Needs you. Anchoring each entry to the item it followed keeps it where the user placed it among the tags that remain (review of #760, point 5).
 pub fn keep_status_entries(previous: &Value, incoming: &Value) -> Option<Value> {
     let previous = previous.as_array()?;
     let incoming = incoming.as_array()?;
-    let mut held: Vec<(usize, StatusGroup, &Value)> = Vec::new();
-    for (index, item) in previous.iter().enumerate() {
-        if let Some(group) = status_of_item(item) {
-            if !held.iter().any(|(_, known, _)| *known == group) {
-                held.push((index, group, item));
-            }
-        }
-    }
+    let held: Vec<StatusGroup> = previous.iter().filter_map(status_of_item).collect();
     if held.is_empty() {
         return None;
     }
     let present: Vec<StatusGroup> = incoming.iter().filter_map(status_of_item).collect();
     let mut restored = incoming.clone();
-    let mut changed = false;
-    for (index, group, item) in &held {
-        if present.contains(group) {
-            continue;
+    let mut put_back: Vec<StatusGroup> = Vec::new();
+    // Where the next missing entry goes: right after the last item before it in `previous` that
+    // `restored` holds, or on top while there is none.
+    let mut insert_at = 0;
+    for item in previous {
+        match status_of_item(item) {
+            Some(group) if !present.contains(&group) && !put_back.contains(&group) => {
+                restored.insert(insert_at, item.clone());
+                insert_at += 1;
+                put_back.push(group);
+            }
+            _ => {
+                if let Some(place) = place_in(&restored, item) {
+                    insert_at = place + 1;
+                }
+            }
         }
-        restored.insert((*index).min(restored.len()), (*item).clone());
-        changed = true;
     }
     let missing: Vec<Value> = StatusGroup::ALL
         .into_iter()
-        .filter(|group| {
-            !present.contains(group) && !held.iter().any(|(_, known, _)| known == group)
-        })
+        .filter(|group| !present.contains(group) && !held.contains(group))
         .map(StatusGroup::default_entry)
         .collect();
-    if !missing.is_empty() {
-        restored.splice(0..0, missing);
-        changed = true;
-    }
+    let changed = !put_back.is_empty() || !missing.is_empty();
+    restored.splice(0..0, missing);
     changed.then_some(Value::Array(restored))
+}
+
+/// Where `list` holds `item`: the entry with its id, or an equal one when it has no id.
+fn place_in(list: &[Value], item: &Value) -> Option<usize> {
+    match item.get("id").and_then(Value::as_str) {
+        Some(id) => list
+            .iter()
+            .position(|entry| entry.get("id").and_then(Value::as_str) == Some(id)),
+        None => list.iter().position(|entry| entry == item),
+    }
 }
 
 /// A stored list with every status entry it lacks put on top in their default order, as the list
