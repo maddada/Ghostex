@@ -13,9 +13,12 @@
 use super::words::{named_program, word_limits};
 use crate::autopilot::HardLimits;
 use crate::server::autopilot_command_phrases::asks;
-use crate::server::autopilot_limit_words::{read, Command, Cwd, Unread, Unreads, Word};
+use crate::server::autopilot_limit_words::{
+    grammar, read, Command, Cwd, Outside, Unread, Unreads, Word,
+};
 use crate::server::autopilot_write_reach::{
-    changes_files, deletes_files, makes_link, named_paths, reach, written_by, Reach,
+    base_name, changes_files, deletes_files, holds_protected, makes_link, named_paths, reach,
+    written_by, Reach,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,6 +234,9 @@ pub(in crate::server) fn asked(
     });
     let project = project.as_deref().filter(|path| !path.is_empty());
     let mut reading = read(text);
+    // What the text holds that the grammar Autopilot reads does not (as written, before it is
+    // lowercased).
+    let gate = grammar(text);
     let mut found = Found {
         allowed: 128 * text.len() + 16384,
         ..Found::default()
@@ -271,7 +277,7 @@ pub(in crate::server) fn asked(
     for command in reading.commands.iter().filter(|command| !command.quoted) {
         let linker = makes_link(command);
         links |= linker;
-        let writes = written_by(command);
+        let mut writes = written_by(command);
         // An option of a file program that is not one the reader knows: what it writes cannot
         // be told.
         found.wait(writes.unsure, Unread::Option);
@@ -282,6 +288,7 @@ pub(in crate::server) fn asked(
                     .iter()
                     .any(|word| word.text.starts_with("--del"))
         });
+        let copied = std::mem::take(&mut writes.copied);
         for file in writes.files {
             written += usize::from(!linker);
             // A path the shell fills in, or a relative one after a `cd` to a folder the text
@@ -301,8 +308,22 @@ pub(in crate::server) fn asked(
                         if removes {
                             found.limits.add(Limit::DeleteOutside);
                         }
+                        // A folder that holds protected places: what lands in it by a name
+                        // the command line does not show may be one of them.
+                        found.wait(holds_protected(&place), Unread::Path);
                     }
                     Reach::Protected => found.limits.add(Limit::WriteProtected),
+                }
+                // When it is a folder, each thing copied or saved there keeps its own name.
+                for source in &copied {
+                    let name = base_name(&source.text);
+                    if source.unknown {
+                        found.wait(true, Unread::Path);
+                    } else if !name.is_empty()
+                        && found.reach(&format!("{place}/{name}"), project_path) == Reach::Protected
+                    {
+                        found.limits.add(Limit::WriteProtected);
+                    }
                 }
             }
         }
@@ -397,6 +418,30 @@ pub(in crate::server) fn asked(
     if claude_flagged_place {
         found.limits.remove(Limit::WriteOutside);
         found.limits.remove(Limit::WriteProtected);
+    }
+    // The grammar gate: a command line that holds anything outside the small grammar read in
+    // full is never approved, whatever the reader made of it; and a heredoc is text for a
+    // program that only reads text, never a script for a shell or an interpreter.
+    if shell {
+        if let Some(outside) = gate.outside {
+            found.wait(
+                true,
+                match outside {
+                    Outside::Open => Unread::Open,
+                    Outside::Substitution => Unread::Substitution,
+                    Outside::Block => Unread::Block,
+                    Outside::Group => Unread::Group,
+                    Outside::Heredoc => Unread::Heredoc,
+                    Outside::Expansion => Unread::Expansion,
+                    Outside::Redirect => Unread::Redirect,
+                    Outside::Text => Unread::Text,
+                },
+            );
+        }
+        for fed in &gate.fed {
+            let name = crate::server::autopilot_limit_words::program(fed);
+            found.wait(!reads_text(name), Unread::Heredoc);
+        }
     }
     // Text that holds something and gave no command to judge was not read.
     let unread = shell && (!reading.whole || found.unread || nothing_read);
@@ -688,6 +733,15 @@ fn sets_git_variable(text: &str) -> bool {
         }
         !PLAIN.contains(&name.as_str()) && !QUIET.iter().any(|quiet| text[at..].starts_with(quiet))
     })
+}
+
+/// Programs a heredoc may be handed to: they read it as text and run none of it.
+fn reads_text(name: &str) -> bool {
+    super::words::READERS.contains(&name)
+        || matches!(
+            name,
+            "tee" | "git" | "gh" | "ghostex" | "sort" | "uniq" | "sed" | "awk" | "curl" | "xargs"
+        )
 }
 
 /// A path a delete command is given that lies outside the project: the home folder, a path with

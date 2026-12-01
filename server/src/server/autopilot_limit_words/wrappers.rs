@@ -251,6 +251,8 @@ pub(in crate::server) fn head(words: &[Word]) -> Head {
                             || matches!((wrapper.as_str(), option), ("sudo", "D" | "--chdir"))
                             || matches!((wrapper.as_str(), option), ("doas", "C"));
                         if chdir {
+                            // A second folder is entered from the first: not followed.
+                            head.sure &= head.chdir.is_none();
                             head.chdir = Some((value.to_string(), value_expands));
                         }
                         if wrapper == "env" && matches!(option, "S" | "--split-string") {

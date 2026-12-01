@@ -7,3 +7,4 @@ mod scripts;
 mod words;
 
 pub(super) use asked::{asked, outside, Limit, Limits, NEVER, POSTS};
+pub(in crate::server) use scripts::BSD_SED;

@@ -5749,16 +5749,23 @@ left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,
 quotes, inside a chain or `$(…)`, through a variable the same command sets), for
-every limit it crosses. A command Autopilot can't read for sure is declined,
-and the agent is told what it couldn't read and how to write it instead; the
-version it sends next is judged like any other command. That covers an open
-quote, a variable where a program, a git or gh command or a file to write
-should be, a `source` before such a variable, a shell function or an `eval`,
-text handed to a shell from a file or from another program, an `awk`, `sed` or
-`perl` script that does more than print or substitute, an option it does not
-know on a command that writes files, and a call to GitHub's API that is not
-plainly a read. After three such declines in a row in one session, the next
-one waits for you. A call to
+every limit it crosses. Autopilot approves a command only when it reads all
+of it, and it reads a small, plain part of the shell: commands one after
+another or joined with `|`, `&&`, `||` and `;`, quotes, `$NAME`, the usual
+redirects (`>`, `>>`, `<`, `2>&1`), `$(…)` around a plain command, a `for` over
+written-out words, and a heredoc with a quoted delimiter handed to a program
+that only reads text. Anything else is declined, and the agent is told what
+Autopilot couldn't read and how to write it instead; the version it sends next
+is judged like any other command. That covers an `if`, any other loop, `( )`
+and `{ }` groups, functions, `eval`, `${NAME:-x}`, a script handed to a shell
+or to `python3` in a heredoc or a pipe, setting `PATH`, `HOME` or a `GIT_…`
+name, a program that runs another (`make`, `npx`, `ssh`, `find -exec` with
+anything but a program that only reads), a variable where a program, a git or
+gh command or a file to write should be, an `awk`, `sed` or `perl` script that
+does more than print or substitute, an option it does not know on a command
+that writes files, a copy into the home folder without the file's name, and a
+call to GitHub's API that is not plainly a read. After three such declines in
+a row in one session, or twelve in an hour, the next one waits for you. A call to
 GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
 commenting is a public post, moving a branch is a push. **Change files outside
 the project** covers an edit to a file that is not in the project or the
@@ -5775,8 +5782,8 @@ project, a sensitive file), Autopilot approves it as it always did, whatever
 the switch says. A Claude chat in a terminal is held to both limits like any
 other agent. Only you can let Autopilot do more (turn on a hard limit,
 raise its level, let it answer approval cards or questions, or answer them
-sooner, turn its check-up on): an agent that tries is refused and told to ask
-you.
+sooner, turn its check-up on or make it more frequent): an agent that tries is
+refused and told to ask you.
 
 **The supervisor** is an agent that wakes only for judgment calls: a question
 with no recommended choice, or a session the rules could not keep moving. It

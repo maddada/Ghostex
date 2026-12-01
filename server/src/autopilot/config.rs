@@ -269,7 +269,7 @@ pub fn session_key(project_id: &str, session_id: &str) -> String {
 }
 
 impl AutopilotConfig {
-    fn normalized(mut self) -> Self {
+    pub(crate) fn normalized(mut self) -> Self {
         self.sweep_seconds = self.sweep_seconds.clamp(SWEEP_MIN_SECS, SWEEP_MAX_SECS);
         if !ANSWER_WAITS.contains(&self.answer_after_minutes) {
             self.answer_after_minutes = 10;

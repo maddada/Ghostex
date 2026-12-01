@@ -484,19 +484,21 @@ pub(super) fn git_sub(
         .iter()
         .find(|word| !word.text.starts_with('-'))
         .map(|word| word.text.as_str());
+    // A letter among the short options of one word (`-qx`, `-nO…`), as written or lowercased.
+    let short = |letters: &[char], as_written: bool| {
+        rest.iter().any(|word| {
+            let text = if as_written { &word.raw } else { &word.text };
+            text.starts_with('-') && !text.starts_with("--") && text.contains(letters)
+        })
+    };
     let runs_program = match name {
         "filter-branch" | "difftool" | "mergetool" | "instaweb" | "daemon" | "send-email"
         | "request-pull" => true,
         "bisect" => first == Some("run"),
         "submodule" => rest.iter().any(|word| word.text == "foreach"),
-        "rebase" => {
-            rest.iter()
-                .any(|word| word.text.starts_with("-x") || word.text.starts_with("-i"))
-                || has_long(&["--exec", "--interactive"])
-        }
+        "rebase" => short(&['x', 'i'], false) || has_long(&["--exec", "--interactive"]),
         "clone" => {
-            rest.iter()
-                .any(|word| word.text.starts_with("-u") || word.text.starts_with("-c"))
+            short(&['u', 'c'], false)
                 || has_long(&[
                     "--upload-pack",
                     "--template",
@@ -507,10 +509,9 @@ pub(super) fn git_sub(
         "init" => has_long(&["--template", "--separate-git-dir"]),
         "fetch" | "pull" | "ls-remote" => has_long(&["--upload-pack"]),
         "archive" => has_long(&["--exec", "--remote"]),
-        "grep" => {
-            rest.iter().any(|word| word.raw.starts_with("-O"))
-                || has_long(&["--open-files-in-pager"])
-        }
+        // A patch may name files outside the work folder once this is given.
+        "apply" | "am" => has_long(&["--unsafe-paths"]),
+        "grep" => short(&['O'], true) || has_long(&["--open-files-in-pager"]),
         _ => has_long(&["--ext-diff"]),
     };
     found.wait(runs_program || has_long(&["--receive-pack"]), Unread::Git);
@@ -678,7 +679,15 @@ pub(super) fn git_config(rest: &[Word], cwd: &Cwd, project_path: Option<&str>, f
     let harmless = names
         .get(1)
         .is_some_and(|value| !value.expands && runs_nothing(&value.text));
-    if everywhere || (git_setting_runs(&name.text) && !harmless) {
+    // A setting that names a command, unless its value runs none; and any setting that is not
+    // one of the plain ones (`init.templateDir`, `core.worktree`, `protocol.ext.allow`): both
+    // change git's own files in a way that is a change to a protected file.
+    let plain = if git_setting_runs(&name.text) {
+        harmless
+    } else {
+        git_setting_plain(&name.text)
+    };
+    if everywhere || !plain {
         found.limits.add(Limit::WriteProtected);
     }
 }

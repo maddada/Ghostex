@@ -196,7 +196,28 @@ impl<'a> Reader<'a> {
         );
         self.enter_scope();
         self.link(Ends::List);
+        // A shell of its own in every other way too: the list or pattern it stands in, what
+        // is piped or redirected into the command around it and what that command writes are
+        // not its commands' to take.
+        let lists = std::mem::take(&mut self.lists);
+        let pattern = std::mem::take(&mut self.pattern);
+        let piped = self.piped.take();
+        let piped_plain = std::mem::replace(&mut self.piped_plain, true);
+        let piped_full = std::mem::take(&mut self.piped_full);
+        let reads_file = std::mem::take(&mut self.reads_file);
+        let writes = std::mem::take(&mut self.writes);
+        let inputs = std::mem::take(&mut self.inputs);
         let closed = self.commands(Some(')'));
+        self.lists = lists;
+        self.pattern = pattern;
+        self.piped = piped;
+        self.piped_plain = piped_plain;
+        self.piped_full = piped_full;
+        self.reads_file = reads_file;
+        self.writes = writes;
+        // Text its commands left over (a heredoc inside it) is still handed outward.
+        let mut left = std::mem::replace(&mut self.inputs, inputs);
+        self.inputs.append(&mut left);
         self.scope.truncate(depth);
         // Back in the command around it, which goes on in a chain numbered anew: nothing set
         // before the substitution in that chain counts for the rest of it.

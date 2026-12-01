@@ -657,11 +657,8 @@ fn rewrite_guard(
         .filter(|at| now - **at < 3_600_000)
         .count();
     let again = memory.rewrites.iter().any(|prompt| prompt == fingerprint);
-    let before = if this_hour >= MAX_REWRITES_AN_HOUR && !again {
-        MAX_REWRITES
-    } else {
-        in_a_row
-    };
+    let hourly = this_hour >= MAX_REWRITES_AN_HOUR && !again;
+    let before = if hourly { MAX_REWRITES } else { in_a_row };
     match verdict {
         Verdict::Rewrite(_) if before >= MAX_REWRITES && read_only => {
             Verdict::Decline(
@@ -671,6 +668,10 @@ fn rewrite_guard(
                 Some(READ_ONLY_DID.to_string()),
             )
         }
+        Verdict::Rewrite(_) if before >= MAX_REWRITES && hourly => Verdict::Leave(
+            "Autopilot declined twelve commands this hour that it couldn't read, so this one waits for you."
+                .to_string(),
+        ),
         Verdict::Rewrite(_) if before >= MAX_REWRITES => Verdict::Leave(
             "Autopilot declined three commands in a row that it couldn't read, so this one waits for you."
                 .to_string(),

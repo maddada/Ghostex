@@ -424,6 +424,9 @@ impl<'a> Written<'a> {
 #[derive(Default)]
 pub(super) struct Writes<'a> {
     pub files: Vec<Written<'a>>,
+    /// What is copied or saved under each of `files` when that is a folder (`cp a b dir`, the
+    /// address `wget` saves): its base name is the file written there.
+    pub copied: Vec<&'a Word>,
     /// One of its options is not one the reader knows for that program, or the program writes
     /// files its words do not name (`patch`): what it writes cannot be told.
     pub unsure: bool,
@@ -724,6 +727,41 @@ fn spec(name: &str) -> Option<Spec> {
     }
 }
 
+/// Whether a folder holds protected places without being one: the home folder and the folders
+/// above it, the root, and the folders between the home folder and a protected place
+/// (`~/.config`, `~/.local/state`). What is unpacked or copied into one by a name the command
+/// line does not show may be any of them.
+pub(super) fn holds_protected(path: &str) -> bool {
+    let path = folded(&normal(&at_home(path.trim())));
+    let path = path.trim_end_matches('/');
+    if path.is_empty() || path == "/private" || path == "~" {
+        return true;
+    }
+    let Some(home) = home().map(|home| normal(&home)) else {
+        return false;
+    };
+    if path == home || home.starts_with(&format!("{path}/")) {
+        return true;
+    }
+    let Some(rest) = path.strip_prefix(&format!("{home}/")) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    PROTECTED_PLACES
+        .iter()
+        .any(|place| place.len() > parts.len() && place.starts_with(&parts))
+}
+
+/// The name a copy or a download gets under a folder: the last part of its path or address,
+/// without what follows a `?` or a `#`. Empty for a folder's own contents (`dir/.`, `dir/`).
+pub(super) fn base_name(source: &str) -> &str {
+    let source = source.split(['?', '#']).next().unwrap_or(source);
+    match source.rsplit('/').next().unwrap_or(source) {
+        "." | ".." => "",
+        name => name,
+    }
+}
+
 /// Whether a path names one of the streams a command may write without writing a file. The
 /// name must be one of these as written: anything else under `/dev` is a path like any other
 /// (`/dev/../etc/hosts` is a file in `/etc`).
@@ -749,6 +787,7 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
     let words = &command.words;
     let mut writes = Writes {
         files: command.writes.iter().map(Written::of).collect(),
+        copied: Vec::new(),
         unsure: false,
     };
     let Some(word) = words.get(command.program) else {
@@ -761,6 +800,7 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
         let mut operands: Vec<&Word> = Vec::new();
         let mut at = 0;
         let mut only_operands = false;
+        let mut targeted = false;
         while let Some(word) = after.get(at) {
             let text = word.text.as_str();
             at += 1;
@@ -802,10 +842,24 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
                                 word.unknown
                             };
                             writes.files.push(Written { path: value, open });
+                            targeted = true;
                         }
                     }
                 }
             }
+        }
+        // What a copy puts under its target when that is a folder: every word but the last,
+        // or every one when the folder was given by an option (`-t dir`).
+        if matches!(
+            name.as_str(),
+            "cp" | "mv" | "install" | "rsync" | "scp" | "ln"
+        ) {
+            let sources = if targeted {
+                operands.len()
+            } else {
+                operands.len().saturating_sub(1)
+            };
+            writes.copied.extend(operands[..sources].iter().copied());
         }
         match spec.operands {
             Operands::All => writes
@@ -1054,6 +1108,10 @@ fn downloaded<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
             path: ".",
             open: false,
         });
+        // Saved under the name its address ends with.
+        writes
+            .copied
+            .extend(after.iter().filter(|word| word.text.contains("://")));
     }
 }
 
@@ -1122,8 +1180,14 @@ fn edited_in_place<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
         };
         for (index, letter) in letters.char_indices() {
             if letter == 'i' || (name == "sed" && letter == 'I') {
-                // What follows `i` in the same word is the ending of the copy it keeps.
+                // What follows `i` in the same word is the ending of the copy it keeps; BSD
+                // sed takes the next word for it when nothing does.
                 in_place = true;
+                let bare = index + letter.len_utf8() == letters.len();
+                if name == "sed" && bare && crate::server::autopilot_hard_limits::BSD_SED {
+                    writes.unsure |= after.get(at).is_none_or(|ending| ending.unknown);
+                    at += 1;
+                }
                 break;
             } else if valued.contains(letter) {
                 script_given |= matches!(letter, 'e' | 'E');

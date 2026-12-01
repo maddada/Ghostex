@@ -288,6 +288,17 @@ fn awk_program_only_prints(code: &str) -> bool {
     !(searched.contains("print") && acts.contains(&b'>'))
 }
 
+/// Whether the `sed` here is BSD's, whose `-i` takes the next word as the ending of the copy
+/// it keeps (`sed -i '' script file`); GNU's takes one only attached (`-i.bak`).
+pub(in crate::server) const BSD_SED: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+));
+
 /// Whether every script `sed` is given only edits the text it reads ([`sed_only_edits`]), and
 /// none is kept in a file. Its options must be its own. Words as written.
 pub(super) fn sed_scripts_only_edit(after: &[crate::server::autopilot_limit_words::Word]) -> bool {
@@ -320,8 +331,17 @@ pub(super) fn sed_scripts_only_edit(after: &[crate::server::autopilot_limit_word
             for (index, letter) in letters.char_indices() {
                 match letter {
                     'n' | 'E' | 'r' | 's' | 'u' | 'z' => {}
-                    // What follows is the ending of the copy it keeps.
-                    'i' | 'I' => break,
+                    // What follows in the word is the ending of the copy it keeps. BSD sed
+                    // takes the next word for it when nothing follows: that word is no script.
+                    'i' | 'I' => {
+                        if BSD_SED && index + letter.len_utf8() == letters.len() {
+                            if after.get(at).is_none() {
+                                return false;
+                            }
+                            at += 1;
+                        }
+                        break;
+                    }
                     'e' if index + 1 == letters.len() => {
                         by_option = true;
                         scripts.extend(after.get(at));
@@ -355,11 +375,9 @@ pub(super) fn perl_code_only_substitutes(
     while let Some(word) = after.get(at) {
         let raw = word.raw.as_str();
         at += 1;
-        if !raw.starts_with('-') || raw == "-" {
+        if !raw.starts_with('-') || raw == "-" || raw == "--" {
             // The script file, or the files the code reads.
-            break;
-        }
-        if raw == "--" {
+            at -= usize::from(raw != "--");
             break;
         }
         if raw.starts_with("--") || word.expands {
@@ -393,7 +411,12 @@ pub(super) fn perl_code_only_substitutes(
             }
         }
     }
-    true
+    // The files it reads: Perl opens each the old way, where a name that starts with `|`, `<`
+    // or `>` or ends with `|` is a command to run or a file to write.
+    after[at.min(after.len())..].iter().all(|file| {
+        let name = file.raw.trim();
+        !file.unknown && !name.starts_with(['|', '<', '>', '-']) && !name.ends_with('|')
+    })
 }
 
 /// Whether Perl code is only `s`, `tr` and `y` with plain text in them. Perl runs code inside
@@ -423,6 +446,7 @@ fn perl_only_substitutes(code: &str) -> bool {
         true
     };
     let mut at = 0;
+    let mut statements = 0;
     loop {
         while chars
             .get(at)
@@ -431,8 +455,10 @@ fn perl_only_substitutes(code: &str) -> bool {
             at += 1;
         }
         let Some(first) = chars.get(at).copied() else {
-            return true;
+            // One substitution, no more.
+            return statements == 1;
         };
+        statements += 1;
         let translates = match (first, chars.get(at + 1)) {
             ('t', Some('r')) => {
                 at += 2;

@@ -15,7 +15,7 @@ use super::braces::expand_braces;
 use super::folders::Cwd;
 pub(super) use super::names::KEYWORDS;
 pub(in crate::server) use super::names::{assignment, program};
-use super::names::{is_command_flag, is_shell, runs_its_flag, runs_what_it_reads};
+use super::names::{is_command_flag, is_shell, left_out, runs_its_flag, runs_what_it_reads};
 use super::unread::{Unread, Unreads};
 use super::variables::{poison_scan, Assigned, Ends, Facts, Place, Shared};
 use super::wrappers::head;
@@ -778,6 +778,13 @@ impl<'a> Reader<'a> {
             .map(|word| program(&word.text).to_ascii_lowercase())
             .unwrap_or_default();
         self.note_variables(&words, first, head.at, &name);
+        // Builtins and names the grammar leaves out (names.rs).
+        if !self.quoted {
+            if let Some(why) = left_out(&words, first, head.at, &name) {
+                self.whole = false;
+                self.shared.unread(why);
+            }
+        }
         // A shell with no `-c`, `source` and `.` run what they read: the words the commands
         // before the `|` wrote.
         let sourced = matches!(name.as_str(), "source" | ".");

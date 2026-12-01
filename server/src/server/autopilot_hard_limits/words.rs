@@ -143,6 +143,59 @@ pub(super) const WEB: [&str; 10] = [
 
 pub(super) const PACKAGE_TOOLS: [&str; 6] = ["npm", "pnpm", "bun", "cargo", "yarn", "eas"];
 
+/// Programs that run the command their words hold, or one kept in a file of their own, and
+/// are not among the wrappers whose options are read (autopilot_limit_words/wrappers.rs): what
+/// they run is not judged, so a command that starts one is not read.
+const RUNNERS: [&str; 44] = [
+    "caffeinate",
+    "arch",
+    "script",
+    "setsid",
+    "flock",
+    "watch",
+    "parallel",
+    "make",
+    "gmake",
+    "just",
+    "ssh",
+    "su",
+    "runuser",
+    "chroot",
+    "strace",
+    "ltrace",
+    "taskset",
+    "chrt",
+    "unbuffer",
+    "chronic",
+    "entr",
+    "nsenter",
+    "unshare",
+    "systemd-run",
+    "bwrap",
+    "firejail",
+    "gdb",
+    "lldb",
+    "valgrind",
+    "perf",
+    "hyperfine",
+    "expect",
+    "tmux",
+    "screen",
+    "at",
+    "batch",
+    "crontab",
+    "npx",
+    "bunx",
+    "pnpx",
+    "docker",
+    "podman",
+    "kubectl",
+    "osascript",
+];
+
+/// Whether a program the rules have no table for is declined (see `word_limits`).
+const UNKNOWN_PROGRAMS_ARE_DECLINED: bool = false;
+
 /// The limits one command's words cross, and whether every word that decides what it does can
 /// be read. A program is known by its name wherever it stands after the command's own program,
 /// so whatever runs it (`watch`, `ssh host`, a path) changes nothing; what waits for the user
@@ -268,6 +321,18 @@ pub(super) fn word_limits(
         return;
     };
     let name = named_program(word);
+    // A program that runs the command its words hold: that command is not judged as one.
+    let scripts = PACKAGE_TOOLS.contains(&name)
+        && words[at + 1..]
+            .iter()
+            .find(|word| !word.text.starts_with('-'))
+            .is_some_and(|sub| {
+                matches!(
+                    sub.text.as_str(),
+                    "run" | "run-script" | "exec" | "x" | "dlx"
+                )
+            });
+    found.wait(RUNNERS.contains(&name) || scripts, Unread::Runner);
     // `xargs` hands the program words the text does not show: only a program that can do
     // nothing but read and print may take them.
     if command.fed {
@@ -282,6 +347,10 @@ pub(super) fn word_limits(
         || DELETES.contains(&name)
         || WEB.contains(&name)
         || writes_files(name);
+    // CDXC:Autopilot 2026-12-01 WHY: The fifth security review asked for a program allow-list: a command passes only when its program is one the rules know. That is built here and off: with it on, All but limits declines every build tool, script and CLI the rules have no table for (`cargo`, `python3 x.py`, `./run.sh`; between 8% and 31% more of the commands in this computer's transcripts, by how long the list is), which changes what the user decided that level does ("approves anything that is not a hard limit", autopilot/config.rs), so it waits for the user's answer. Off, such a program is judged by the protected places among its words, as before.
+    if !known && UNKNOWN_PROGRAMS_ARE_DECLINED && !PACKAGE_TOOLS.contains(&name) {
+        found.wait(true, Unread::Runner);
+    }
     if known {
         // `rg --pre` names a program to run on every file.
         // `rg --pre` and `--hostname-bin` name a program to run; a word the shell fills in
@@ -319,16 +388,19 @@ pub(super) fn word_limits(
             _ if word.raw.starts_with('-') => Vec::new(),
             _ => vec![word.raw.as_str()],
         };
-        for path in named {
+        // A word that holds several (`-c 'w! .git/config'`) names each of them.
+        for path in named.iter().flat_map(|path| path.split_whitespace()) {
             let places = placed(&command.cwd, path).unwrap_or_else(|| vec![path.to_string()]);
             for place in places {
                 // Every name looked at is work: a word made of thousands of them is not read.
                 if !found.spend(place.len() + 16) {
                     return;
                 }
-                // By its name, and for a word that is a path of its own, with its links
-                // followed.
-                let follows = !word.raw.starts_with('-') && !word.unknown;
+                // By its name, and for a word that is one path of its own, with its links
+                // followed (a sentence handed to a program is judged by its names only).
+                let follows = !word.raw.starts_with('-')
+                    && !word.unknown
+                    && !word.raw.contains(char::is_whitespace);
                 if names_protected(&place)
                     || (follows && found.reach(&place, project_path) == Reach::Protected)
                 {
@@ -368,6 +440,13 @@ pub(super) fn find(
         changes |= !run
             .first()
             .is_some_and(|first| READERS.contains(&program(&first.text)));
+        // What it runs is a command of its own, which is not judged as one: only a program
+        // that reads and prints, with every word written out, may stand there.
+        let reads = run.first().is_some_and(|first| {
+            let name = program(&first.text);
+            READERS.contains(&name) && name != "rg"
+        }) && !run.iter().any(|word| word.expands);
+        found.wait(runs && !reads, Unread::Runner);
     }
     // GNU find writes a file itself with `-fprint file`, `-fprintf file …`, `-fls file`.
     for (at, word) in after.iter().enumerate() {

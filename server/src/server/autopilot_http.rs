@@ -156,6 +156,8 @@ fn refuses_limit_resets(
     // CDXC:Autopilot 2026-11-30 DECISION: user (Q262), "Yes, you and the supervisor only": turning on "Approve dangerous commands after checking with supervisor model" (`flaggedRemovals: askSupervisor`, or the old `leaveFlaggedRemovals: false`) is the user's alone, like the limit resets; turning it off stays open to everyone. See server/src/server/flagged_card_gate.rs.
     let mut after = before.clone();
     autopilot::apply_patch(&mut after, patch);
+    // Judged as it is saved: a value out of range is put back in range before it is kept.
+    let after = after.normalized();
     if let Some(summary) = lets_autopilot_do_more(before, &after) {
         return Some((summary, MORE_ONLY_YOU));
     }
@@ -232,10 +234,13 @@ fn lets_autopilot_do_more(
         Some("Let Autopilot take read-only threads out of plan mode")
     } else if after.answer_questions && !before.answer_questions {
         Some("Let Autopilot answer questions")
-    } else if after.answer_questions && after.answer_after_minutes < before.answer_after_minutes {
+    } else if after.answer_after_minutes < before.answer_after_minutes {
+        // Also while it answers none: the shorter wait holds once the user turns that on.
         Some("Let Autopilot answer questions sooner")
-    } else if after.checkup_minutes > 0 && before.checkup_minutes == 0 {
-        Some("Turn on Autopilot's supervisor check-up")
+    } else if after.checkup_minutes > 0
+        && (before.checkup_minutes == 0 || after.checkup_minutes < before.checkup_minutes)
+    {
+        Some("Turn on Autopilot's supervisor check-up, or make it more frequent")
     } else {
         None
     }

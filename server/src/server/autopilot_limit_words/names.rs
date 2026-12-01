@@ -192,6 +192,114 @@ fn input_is_data(name: &str, shell: bool, after: &[super::reader::Word]) -> bool
     false
 }
 
+/// Names that the shell, git or a program the rules know reads for itself: where the home
+/// folder is, where programs are found, how words are split, what runs at start, which pager or
+/// editor a program starts, where its settings lie. One set in the text changes what the same
+/// words mean, so a command line that sets one is not read.
+pub(super) fn protected_name(name: &str) -> bool {
+    const NAMES: [&str; 27] = [
+        "HOME",
+        "PATH",
+        "IFS",
+        "ENV",
+        "BASH_ENV",
+        "CDPATH",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "PS4",
+        "PROMPT_COMMAND",
+        "GLOBIGNORE",
+        "ZDOTDIR",
+        "PAGER",
+        "EDITOR",
+        "VISUAL",
+        "LESSOPEN",
+        "LESSCLOSE",
+        "NODE_OPTIONS",
+        "PYTHONSTARTUP",
+        "PERL5OPT",
+        "RUBYOPT",
+        "RIPGREP_CONFIG_PATH",
+        "CURL_HOME",
+        "WGETRC",
+        "TAR_OPTIONS",
+        "XDG_CONFIG_HOME",
+        "SSH_ASKPASS",
+    ];
+    NAMES.contains(&name)
+        || ["GIT_", "LD_", "DYLD_", "BASH_FUNC_"]
+            .iter()
+            .any(|start| name.starts_with(start))
+}
+
+/// What a command holds that the grammar leaves out by its words, not its shape: a builtin
+/// that changes what later words run or how they are read, or a protected name set
+/// ([`protected_name`]). `first` is its first word that is no assignment, `at` its program past
+/// the programs that run another, `name` that program lowercased.
+pub(super) fn left_out(
+    words: &[super::reader::Word],
+    first: Option<usize>,
+    at: usize,
+    name: &str,
+) -> Option<super::unread::Unread> {
+    use super::unread::Unread;
+    let start = first.unwrap_or(words.len());
+    // `builtin`, `exec` and `command` run their words past what the text sets up; `command -v`
+    // only says where a program is.
+    for (index, word) in words
+        .iter()
+        .enumerate()
+        .take(at.min(words.len()) + 1)
+        .skip(start)
+    {
+        match word.text.as_str() {
+            "builtin" | "exec" => return Some(Unread::Eval),
+            "command" => {
+                let looks_up = words
+                    .get(index + 1)
+                    .is_some_and(|next| matches!(next.text.as_str(), "-v" | "-V"));
+                if !looks_up {
+                    return Some(Unread::Eval);
+                }
+            }
+            _ => {}
+        }
+    }
+    let declares = matches!(
+        name,
+        "export" | "declare" | "typeset" | "local" | "readonly"
+    );
+    let after = &words[(at + 1).min(words.len())..];
+    let barred = match name {
+        // A file's commands run here, in this shell, and the text does not show them.
+        "source" | "." => true,
+        "alias" | "unalias" | "shopt" | "set" | "enable" | "read" | "mapfile" | "readarray"
+        | "getopts" | "let" | "unset" | "hash" | "bind" | "complete" | "coproc" => true,
+        // `printf -v NAME` sets a variable.
+        "printf" => after.iter().any(|word| word.text.starts_with("-v")),
+        // A function or a name that stands for another.
+        // Or a name the shell fills in (`export "$NAME"=x`).
+        _ if declares => after.iter().any(|word| {
+            word.text.starts_with('-') && word.text.contains(['f', 'n'])
+                || (word.expands && assignment(&word.text).is_none())
+        }),
+        _ => false,
+    };
+    if barred {
+        return Some(Unread::Eval);
+    }
+    // Set before a program (also through `env`), alone, or by a builtin that declares.
+    let sets = |word: &super::reader::Word| {
+        assignment(&word.text).is_some_and(|(variable, _, _)| protected_name(variable))
+    };
+    let before = &words[..at.min(words.len())];
+    if before.iter().any(sets) || (declares && after.iter().any(sets)) {
+        return Some(Unread::Setting);
+    }
+    // `export HOME` and the like hand on a name set some other way: nothing changes.
+    None
+}
+
 /// Names the shell sets by itself, or that change how it reads: never taken as known, whatever
 /// the text sets them to (`REPLY` after a `read`, `MAPFILE`, `OPTARG`, `IFS`, `PATH`).
 pub(super) fn reserved(name: &str) -> bool {

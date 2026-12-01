@@ -8,7 +8,8 @@ pub(in crate::server) enum Unread {
     Open,
     /// A function defined in the command line.
     Function,
-    /// `eval`, `trap`, `watch`, `env -S`: text run from words.
+    /// `eval`, `trap`, `watch`, `env -S`: text run from words. And the builtins the grammar
+    /// leaves out: `source`, `exec`, `builtin`, `command`, `alias`, `shopt`, `set`, `read`.
     Eval,
     /// Text a shell or an interpreter is handed from a pipe, a file, or a heredoc the shell
     /// fills in.
@@ -34,6 +35,24 @@ pub(in crate::server) enum Unread {
     Protected,
     /// A link made and something written or deleted in the same line.
     Link,
+    /// `if`, a loop that is not the plain `for`, `case`, `[[` (grammar.rs).
+    Block,
+    /// `( … )`, `{ …; }`, `!` before a command.
+    Group,
+    /// A backtick, `<(…)`, `$(…)` nested too deep.
+    Substitution,
+    /// A here-string, a heredoc the shell fills in or that feeds a shell or an interpreter.
+    Heredoc,
+    /// `${NAME…}`, `$((…))`, `$'…'`, a list, `{a,b}`.
+    Expansion,
+    /// A redirect that is not one of the plain ones.
+    Redirect,
+    /// A comment, a control character, a line carried on inside a word.
+    Text,
+    /// A program that runs another, or one the rules do not know where that is asked.
+    Runner,
+    /// A name the shell itself reads set in the text (`HOME=`, `PATH=`, `GIT_DIR=`).
+    Setting,
     /// Too long, too nested, or a loop over too many words.
     Long,
     /// Anything else.
@@ -41,7 +60,7 @@ pub(in crate::server) enum Unread {
 }
 
 impl Unread {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 25] = [
         Self::Open,
         Self::Function,
         Self::Eval,
@@ -56,6 +75,15 @@ impl Unread {
         Self::Xargs,
         Self::Protected,
         Self::Link,
+        Self::Block,
+        Self::Group,
+        Self::Substitution,
+        Self::Heredoc,
+        Self::Expansion,
+        Self::Redirect,
+        Self::Text,
+        Self::Runner,
+        Self::Setting,
         Self::Long,
         Self::Other,
     ];
@@ -65,7 +93,7 @@ impl Unread {
         match self {
             Self::Open => "a quote, a $( or a ${ is left open",
             Self::Function => "it defines a shell function",
-            Self::Eval => "it runs text through eval, trap, watch or env -S",
+            Self::Eval => "it uses eval, source, exec, alias, set, read or another builtin that changes what the words after it run",
             Self::Shell => "it hands text to a shell or an interpreter through a pipe, a file or a heredoc that holds a variable",
             Self::Program => "the program it runs is a variable or a substitution",
             Self::Git => "a git command, option or value is a variable, a substitution or not one I know",
@@ -77,6 +105,15 @@ impl Unread {
             Self::Xargs => "xargs hands words to a program that can change things",
             Self::Protected => "it gives a protected place (keys, shell startup files, git's own files, agent or Ghostex settings) to a program I have no rule for",
             Self::Link => "it makes a link and writes or deletes in the same line",
+            Self::Block => "it uses an if, a case, [[ ]] or a loop other than a plain for over written-out words",
+            Self::Group => "it groups commands in ( ) or { }, or puts ! before one",
+            Self::Substitution => "it holds a backtick, a <( ) or a $( ) nested too deep",
+            Self::Heredoc => "it uses a here-string, or a heredoc that the shell fills in or that feeds a shell or an interpreter",
+            Self::Expansion => "it uses ${NAME} with more than the name in it, $(( )), $'…', a list or {a,b}",
+            Self::Redirect => "it uses a redirect other than >, >>, <, 2>, &> and 2>&1",
+            Self::Text => "it holds a comment, a control character or a line carried on inside a word",
+            Self::Runner => "it runs a command through a program that runs another, or one I have no rule for",
+            Self::Setting => "it sets a name the shell or git reads for itself (HOME, PATH, IFS, GIT_…)",
             Self::Long => "it is too long, too nested or loops over too many words",
             Self::Other => "part of it is not plain commands and words",
         }
@@ -87,7 +124,7 @@ impl Unread {
         match self {
             Self::Open => "Close it.",
             Self::Function => "Write the commands out without a function.",
-            Self::Eval => "Write the command out plainly.",
+            Self::Eval => "Write the commands out plainly, and run a file's commands by naming the file to a program.",
             Self::Shell => "Write the commands out in the command itself with every value written out, or run the script file by its name.",
             Self::Program => "Write the program's name or path out.",
             Self::Git => "Write the git command out with its branch, commit or file written out instead of the variable.",
@@ -99,6 +136,15 @@ impl Unread {
             Self::Xargs => "Run that program with its words written out.",
             Self::Protected => "Read it with cat, grep or ls; a change there is the user's to make.",
             Self::Link => "Make the link in a command of its own.",
+            Self::Block => "Run the commands one after another, joined with && or ; where needed.",
+            Self::Group => "Write the commands out one after another.",
+            Self::Substitution => "Use $( ) around one plain command, or run the inner command first.",
+            Self::Heredoc => "Quote the heredoc's delimiter (<<'EOF') and hand it to a program that only reads text, or put the script in a file and run that.",
+            Self::Expansion => "Write the value out.",
+            Self::Redirect => "Use one of those.",
+            Self::Text => "Leave the comment out and keep each word on one line.",
+            Self::Runner => "Run the inner command by itself.",
+            Self::Setting => "Leave it as it is.",
             Self::Long => "Split it into shorter commands.",
             Self::Other => "Write it as plain commands with every value written out.",
         }
