@@ -452,8 +452,8 @@ impl NativeChatView {
         if let Some(at) = self.board.pending_open_ask_details {
             if at.elapsed().as_secs() > 8 || self.board.dock_modal.is_some() {
                 self.board.pending_open_ask_details = None;
-            } else if crate::app::window_activation::may_take_keyboard(cx)
-                && let Some(key) = self.first_ask_details_key()
+            } else if let Some(key) = self.first_ask_details_key()
+                && crate::app::window_activation::may_take_keyboard(cx)
             {
                 self.board.pending_open_ask_details = None;
                 self.open_dock_ask_modal_cx(&key, cx);

@@ -24,6 +24,8 @@ bool GhostexGpuiMayTakeKeyboard(void) {
   }
 }
 
+static char GhostexPendingVisibilityObserversKey;
+
 static void GhostexGpuiOrderChildWhenParentVisible(NSWindow *child,
                                                    NSWindow *parent) {
   if (child == nil || parent == nil || child == parent || child.isVisible) {
@@ -37,11 +39,21 @@ static void GhostexGpuiOrderChildWhenParentVisible(NSWindow *child,
     [child orderWindow:NSWindowAbove relativeTo:parent.windowNumber];
     return;
   }
+  if (objc_getAssociatedObject(child, &GhostexPendingVisibilityObserversKey) !=
+      nil) {
+    return;
+  }
   NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
   __weak NSWindow *weakChild = child;
   __weak NSWindow *weakParent = parent;
   __block NSArray<id> *observers = nil;
   void (^cleanup)(void) = ^{
+    NSWindow *strongChild = weakChild;
+    if (strongChild != nil) {
+      objc_setAssociatedObject(strongChild,
+                               &GhostexPendingVisibilityObserversKey, nil,
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     if (observers != nil) {
       for (id observer in observers) {
         [center removeObserver:observer];
@@ -67,6 +79,10 @@ static void GhostexGpuiOrderChildWhenParentVisible(NSWindow *child,
       cleanup();
     }
   };
+  void (^onWindowClose)(NSNotification *) = ^(NSNotification *note) {
+    (void)note;
+    cleanup();
+  };
   id unhideObserver = [center
       addObserverForName:NSApplicationDidUnhideNotification
                   object:NSApp
@@ -87,17 +103,22 @@ static void GhostexGpuiOrderChildWhenParentVisible(NSWindow *child,
                   object:NSApp
                    queue:nil
               usingBlock:maybeOrderIn];
-  id closeObserver = [center
+  id childCloseObserver = [center
       addObserverForName:NSWindowWillCloseNotification
                   object:child
                    queue:nil
-              usingBlock:^(NSNotification *note) {
-                (void)note;
-                cleanup();
-              }];
+              usingBlock:onWindowClose];
+  id parentCloseObserver = [center
+      addObserverForName:NSWindowWillCloseNotification
+                  object:parent
+                   queue:nil
+              usingBlock:onWindowClose];
   observers = @[
-    unhideObserver, deminiObserver, keyObserver, activeObserver, closeObserver
+    unhideObserver, deminiObserver, keyObserver, activeObserver,
+    childCloseObserver, parentCloseObserver
   ];
+  objc_setAssociatedObject(child, &GhostexPendingVisibilityObserversKey,
+                           observers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 void GhostexGpuiEnsureChildWindowVisibleAboveParent(void *childNativeView,

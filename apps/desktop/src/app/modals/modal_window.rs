@@ -681,9 +681,12 @@ impl GhostexGpuiApp {
     /// A modal never changes shell focus, so shell focus still names that pane; the keyboard handoff re-focuses whatever it holds (terminal, chat composer, browser page, docs page), because the click that opened the modal (the sidebar, a header button) can have moved the physical focus elsewhere.
     /// A command terminal captured at open time wins, and a handoff the modal's own action already requested (Quick Access opening a session, a picker launching an agent) is left to run instead of being replaced.
     pub(crate) fn restore_keyboard_focus_after_app_modal(&mut self, cx: &mut gpui::Context<Self>) {
-        self.activate_main_window_after_app_modal(cx);
-        // Drain the next held modal on the next turn if nothing else opens synchronously.
+        // Schedule the next held modal before activating the main window so a drained modal opens
+        // first and sets `native_app_modal` before `activate_main_window_after_app_modal` checks
+        // `another_modal_open` (on macOS, `activate_window` runs asynchronously and would otherwise
+        // pull key focus away from the newly opened modal).
         crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+        self.activate_main_window_after_app_modal(cx);
         if let Some(target) = self.app_modal_command_return_focus_target.take()
             && restore_command_pane_app_modal_return_focus(&mut self.command_pane, target)
         {

@@ -219,10 +219,9 @@ impl GhostexGpuiApp {
                 if let Some((base_sidebar_state, show_intro_video)) =
                     first_launch_setup_sidebar_state
                 {
-                    if !crate::app::window_activation::may_take_keyboard(cx)
-                        || this.has_open_app_modal()
-                    {
-                        if !crate::app::window_activation::may_take_keyboard(cx) {
+                    let can_take_keyboard = crate::app::window_activation::may_take_keyboard(cx);
+                    if !can_take_keyboard || this.has_open_app_modal() {
+                        if !can_take_keyboard {
                             crate::app::window_activation::log_held("onboarding");
                         }
                         ONBOARDING_HELD_FOR_RETURN.with(|held| {

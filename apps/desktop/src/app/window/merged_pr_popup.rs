@@ -133,7 +133,8 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !crate::app::window_activation::may_take_keyboard(cx) {
+        let take_focus = crate::app::window_activation::may_take_keyboard(cx);
+        if !take_focus {
             return;
         }
         self.close_merged_pr_popup_window(cx);
@@ -161,7 +162,7 @@ impl GhostexGpuiApp {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(frame)),
             display_id,
-            focus: crate::app::window_activation::may_take_keyboard(cx),
+            focus: take_focus,
             show: true,
             kind: WindowKind::PopUp,
             is_movable: false,

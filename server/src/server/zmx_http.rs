@@ -840,7 +840,10 @@ pub(crate) async fn handle_renderer_command_http(
     }
     if action == "openSettings" {
         payload.remove("userInitiated");
-        if crate::switch_requests::caller_agent_session(state, caller).is_none() {
+        let is_local_user = matches!(caller, crate::security::Principal::Owner { .. })
+            || (matches!(caller, crate::security::Principal::LocalAgent)
+                && !crate::audit::token_file_names_session());
+        if is_local_user {
             payload.insert("userInitiated".to_string(), Value::Bool(true));
         }
     }

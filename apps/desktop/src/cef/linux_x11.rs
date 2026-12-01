@@ -1015,15 +1015,21 @@ pub(super) fn order_native_view_front(native_view: *mut c_void) {
 }
 
 fn x11_window_net_wm_pid(connection: &RustConnection, window: X11Window) -> Option<u32> {
-    static NET_WM_PID_ATOM: OnceLock<Option<u32>> = OnceLock::new();
-    let atom = (*NET_WM_PID_ATOM.get_or_init(|| {
-        connection
+    static NET_WM_PID_ATOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let mut atom = NET_WM_PID_ATOM.load(Ordering::Relaxed);
+    if atom == 0 {
+        let interned = connection
             .intern_atom(false, b"_NET_WM_PID")
             .ok()?
             .reply()
-            .ok()
-            .map(|reply| reply.atom)
-    }))?;
+            .ok()?
+            .atom;
+        if interned == 0 {
+            return None;
+        }
+        NET_WM_PID_ATOM.store(interned, Ordering::Relaxed);
+        atom = interned;
+    }
     let reply = connection
         .get_property(
             false,
@@ -1108,11 +1114,11 @@ pub(super) fn focus_gpui_root_view(native_view: *mut c_void) {
     let Some(window) = x11_window(native_view) else {
         return;
     };
-    super::shell::clear_active_native_view();
     let window = gpui_keyboard_focus_window(window);
     if !may_move_x11_input_focus() {
         return;
     }
+    super::shell::clear_active_native_view();
     let (connection, _) = x11_connection();
     let _ = connection.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME);
     let _ = connection.flush();
