@@ -1467,7 +1467,8 @@ impl Render for IntegrationsTab {
         }
         // A remote machine's integrations answer says its platform; this computer's is the build's.
         // The notice waits for that answer, which says when the machine can already make symbolic
-        // links (Developer Mode on), so it never flashes before hiding.
+        // links (Developer Mode on), so it never flashes before hiding; when this computer's request
+        // fails it shows, as if the answer were "can't".
         let windows = match &self.shown_machine {
             Some(_) => windows_link_notice::is_windows(self.remote.platform().as_deref()),
             None => cfg!(target_os = "windows"),
@@ -1477,15 +1478,16 @@ impl Render for IntegrationsTab {
                 .shown_machine
                 .as_ref()
                 .map(|_| self.shown_machine_label());
-            blocks.push(PageBlock::section(
-                "windowsLinkNotice",
-                windows_link_notice::render_windows_link_notice(
-                    &p,
-                    &self.store.clone(),
-                    remote_name.as_deref(),
-                    cx,
-                ),
-            ));
+            let machine = self.shown_machine.clone();
+            if let Some(notice) = windows_link_notice::render_windows_link_notice(
+                &p,
+                &self.store.clone(),
+                machine.as_deref(),
+                remote_name.as_deref(),
+                cx,
+            ) {
+                blocks.push(PageBlock::section("windowsLinkNotice", notice));
+            }
         }
         let section = "integrations";
         if self.shown_machine.is_some() {

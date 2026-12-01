@@ -537,14 +537,18 @@ impl Render for AgentsTab {
         }
         // A remote machine's own CLI answers say its platform; this computer's is the build's. The
         // notice waits for the machine's answers, which say when it can already make symbolic
-        // links (Developer Mode on), so it never flashes before hiding.
+        // links (Developer Mode on), so it never flashes before hiding; when this computer's list
+        // read fails without an earlier answer it shows, as if the answer were "can't".
         let windows = match &self.shown_machine {
             Some(_) => self
                 .cli
                 .list
                 .values()
                 .any(|state| windows_link_notice::is_windows(Some(&state.platform))),
-            None => cfg!(target_os = "windows") && !self.cli.list.is_empty(),
+            None => {
+                cfg!(target_os = "windows")
+                    && (!self.cli.list.is_empty() || self.cli.list_error.is_some())
+            }
         };
         let links_work = self
             .cli
@@ -556,15 +560,16 @@ impl Render for AgentsTab {
                 .shown_machine
                 .as_ref()
                 .map(|_| self.cli_machine_label());
-            blocks.push(PageBlock::section(
-                "windowsLinkNotice",
-                windows_link_notice::render_windows_link_notice(
-                    &p,
-                    &self.store.clone(),
-                    remote_name.as_deref(),
-                    cx,
-                ),
-            ));
+            let machine = self.shown_machine.clone();
+            if let Some(notice) = windows_link_notice::render_windows_link_notice(
+                &p,
+                &self.store.clone(),
+                machine.as_deref(),
+                remote_name.as_deref(),
+                cx,
+            ) {
+                blocks.push(PageBlock::section("windowsLinkNotice", notice));
+            }
         }
         if self.shown_machine.is_some() {
             if let Some(section) = self.render_remote_agents(&p, window, cx) {
