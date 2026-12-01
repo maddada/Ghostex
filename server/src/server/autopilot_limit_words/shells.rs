@@ -2,14 +2,16 @@
 //! (reader.rs says why the reader reads as it does).
 //!
 //! CDXC:Autopilot 2026-12-01 WHY:
-//! Which word of `bash -c -o errexit '…'`, `sh +e`, `dash -c -s '…'` or `csh -c '--a=;…'` is the script, and whether the shell also reads what it is given, was worked out option by option, the way each shell reads its own words. Two security reviews in a row found a word that was read wrongly, each time with a command hidden behind it. So the options are no longer read: a shell is approved in the shapes below, where there is nothing to work out, and declined in every other. The shapes are the ones agents use (measured on this computer's transcripts: `bash file.sh`, `bash -c '…'`, `bash -lc '…'`, `bash -n file`, `bash --version`). Shells that read their words another way (csh, tcsh, fish, PowerShell, cmd and the rest) are declined whatever their words.
+//! Which word of `bash -c -o errexit '…'`, `sh +e`, `dash -c -s '…'` or `csh -c '--a=;…'` is the script, and whether the shell also reads what it is given, was worked out option by option, the way each shell reads its own words. Two security reviews in a row found a word that was read wrongly, each time with a command hidden behind it. So the options are no longer read: a shell is approved in the shapes below, where there is nothing to work out, and declined in every other. The shapes are the ones agents use (measured on this computer's transcripts: `bash file.sh`, `bash -c '…'`, `bash -lc '…'`, `bash -n file`, `bash --version`). Shells that read their words another way (the ksh family, csh, tcsh, fish, PowerShell, cmd and the rest) are declined whatever their words.
 
 use super::names::{is_shell, names_input, program};
 use super::reader::{assignment, Reader, Runs, Word};
 use super::unread::Unread;
 
-/// The shells that read their words the POSIX way: the others are declined outright.
-const POSIX: [&str; 7] = ["bash", "sh", "zsh", "dash", "ksh", "ash", "mksh"];
+/// The shells that read their words the POSIX way and take a word that is no option for a
+/// file to run: the others are declined outright. (The ksh family is not among them: ksh93
+/// runs such a word as a command line when no file bears its name.)
+const POSIX: [&str; 5] = ["bash", "sh", "zsh", "dash", "ash"];
 
 /// The option words a shell may be given before its script or its file, each written out.
 /// Letters: login, stop at an error, unset names are errors, print each command, read
@@ -84,7 +86,13 @@ pub(super) fn shell_use(words: &[Word]) -> Option<ShellUse> {
             .all(|word| !word.expands)
             .then_some(ShellUse::Script(at));
     }
-    (!names_input(&word.text)).then_some(ShellUse::File)
+    // A file's name, as plainly written as a path is: nothing a shell could take for a
+    // command line.
+    let plain = word
+        .text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-+,@%~:".contains(c));
+    (plain && !names_input(&word.text)).then_some(ShellUse::File)
 }
 
 impl<'a> Reader<'a> {

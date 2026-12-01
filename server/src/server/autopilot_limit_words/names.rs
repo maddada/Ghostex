@@ -49,7 +49,7 @@ const SHELLS: [&str; 23] = [
     "cmd",
 ];
 
-pub(super) fn is_shell(word: &str) -> bool {
+pub(in crate::server) fn is_shell(word: &str) -> bool {
     SHELLS.contains(&program(word).to_ascii_lowercase().as_str())
 }
 
@@ -104,6 +104,44 @@ pub(in crate::server) fn program(word: &str) -> &str {
         }
         _ => name,
     }
+}
+
+/// Whether a program, as the word that names it, is the one its name says: written bare (the
+/// shell finds it where programs are installed), or by a path into a folder where the system
+/// or a toolchain keeps its programs. Anywhere else a file may bear any name (`/tmp/ls` may be
+/// a link to a shell), so what the rules know of the name does not hold for it: it is a
+/// program the rules do not know.
+pub(in crate::server) fn trusted_place(word: &str) -> bool {
+    let Some((folder, _)) = word.rsplit_once('/') else {
+        return !word.contains('\\');
+    };
+    const FOLDERS: [&str; 14] = [
+        "/bin",
+        "/usr/bin",
+        "/usr/local/bin",
+        "/sbin",
+        "/usr/sbin",
+        "/usr/local/sbin",
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/opt/local/bin",
+        "/snap/bin",
+        "/run/current-system/sw/bin",
+        "/opt/ghostex/gxserver/bin",
+        "~/.cargo/bin",
+        "$HOME/.cargo/bin",
+    ];
+    // A toolchain's own folder in a home folder written out (it is a protected place).
+    let home = ["/home/", "/Users/"].iter().any(|root| {
+        folder
+            .strip_prefix(root)
+            .and_then(|rest| rest.split_once('/'))
+            // (`/Users/Shared` is no one's home: anyone may write there.)
+            .is_some_and(|(user, rest)| {
+                !user.is_empty() && !user.eq_ignore_ascii_case("shared") && rest == ".cargo/bin"
+            })
+    });
+    FOLDERS.contains(&folder) || home
 }
 
 /// Whether a name is one that is known under versions of itself too.
@@ -249,49 +287,16 @@ pub(in crate::server) fn reads_programs(word: &str) -> bool {
     SHELLS.contains(&name) || INTERPRETERS.contains(&name) || COMMAND_READERS.contains(&name)
 }
 
-/// What a shell or an interpreter at `words[0]` runs that the command line does not show.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::server) enum Unseen {
-    /// Nothing: no such program, or a shell handed a script that is read.
-    Nothing,
-    /// A script file.
-    File,
-    /// Its own code on the command line (`python3 -c '…'`), which may open any file.
-    Code,
-}
-
-pub(in crate::server) fn unseen_run(words: &[super::reader::Word]) -> Unseen {
-    let Some(first) = words.first() else {
-        return Unseen::Nothing;
-    };
-    let name = program(&first.text).to_ascii_lowercase();
-    if SHELLS.contains(&name.as_str()) {
-        return match shell_use(words) {
-            Some(ShellUse::File) => Unseen::File,
-            _ => Unseen::Nothing,
-        };
-    }
-    if !INTERPRETERS.contains(&name.as_str()) {
-        return Unseen::Nothing;
-    }
-    for word in &words[1..] {
-        let text = word.text.as_str();
-        if !text.starts_with('-') {
-            return Unseen::File;
-        }
-        let letters = !text.starts_with("--") && text.len() >= 2;
-        if matches!(text, "--eval" | "--print" | "-")
-            || (letters && text.contains(['c', 'e', 'E', 'm', 'p', 'r']))
-        {
-            return Unseen::Code;
-        }
-    }
-    Unseen::Code
+/// Whether a program, by its name lowercased, is an interpreter whose own code on the command
+/// line the rules approve without reading it (`python3 -c '…'`): the same code handed to it
+/// in a quoted heredoc is no more. Not `perl`, whose code the rules read.
+pub(in crate::server) fn runs_its_own_code(name: &str) -> bool {
+    INTERPRETERS.contains(&name) && name != "perl"
 }
 
 /// Whether a path names what a program is given to read, not a file: `/dev/stdin`, `/dev/fd/0`,
 /// `/proc/self/fd/0`, the terminal. A program told to run such a "file" reads its program.
-pub(super) fn names_input(path: &str) -> bool {
+pub(in crate::server) fn names_input(path: &str) -> bool {
     let lower = path.to_ascii_lowercase().replace('\\', "/");
     let parts: Vec<&str> = lower
         .split('/')
@@ -688,6 +693,8 @@ pub(super) fn left_out(
         | "coproc" => true,
         // The shell's own record of commands: `history -w file` writes it, `fc` runs from it.
         "history" | "fc" => true,
+        // zsh's words before a command.
+        "noglob" | "nocorrect" | "-" => true,
         // `test -v 'a[$(…)]'` works the list's index out, which runs what it holds; `-R` and
         // `wait -p NAME` read a name the same way.
         // A word the shell fills in may be that `-v`: one outside quotes, one that starts

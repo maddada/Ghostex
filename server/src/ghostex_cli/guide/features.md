@@ -5754,19 +5754,25 @@ of it, and it reads a small, plain part of the shell: commands one after
 another or joined with `|`, `&&`, `||` and `;`, quotes, `$NAME`, the usual
 redirects (`>`, `>>`, `<`, `2>&1`), `$(…)` around a plain command, a `for` over
 written-out words, and a heredoc with a quoted delimiter handed to a program
-that only reads text. Anything else is declined, and the agent is told what
+that only reads text or to `python3`, `node` or another interpreter. Anything
+else is declined, and the agent is told what
 Autopilot couldn't read and how to write it instead; the version it sends next
 is judged like any other command. That covers an `if`, any other loop, a `for`
 with a pipe or a redirect on it, `( )` and `{ }` groups, functions, `eval`,
 `${NAME:-x}`, braces such as `{a,b}`, a line carried on with a backslash at its
-end, a script handed to a shell or to `python3` in a heredoc or a pipe, setting
+end, a script handed to a shell in a heredoc, or to a shell or `python3` through
+a pipe, setting
 `PATH`, `HOME`, `TMPDIR` or another name the shell, git or a tool reads for
 itself (`GIT_…`, `GH_…`, `CARGO_…`, `PYTHONPATH`; `LC_ALL=C` and
 `CARGO_TARGET_DIR` are fine), a shell in any form but `bash -c '…'` or
-`bash file.sh` with plain options (csh, fish and PowerShell in every form),
+`bash file.sh` with plain options (ksh, csh, fish and PowerShell in every form),
 something handed to read to a program Autopilot has no rule for, a file written
 and run in the same command, a program that runs another (`make`, `npx`, `ssh`,
 `sqlite3`, `psql`, `find -exec` with anything but a program that only reads), a
+`ghostex` command that types into a terminal or starts or steers a session
+(`ghostex terminal`, `send-text`, `create-agent`, `send-session-chat-message`;
+`ghostex agents send`, `ghostex coordinator` and the commands that read are
+fine), a
 variable where a program, a git or gh command or a file to write should be, a
 wildcard (`*`, `?`) in a file to write or delete, an `awk`, `sed` or `perl`
 script that does more than print or substitute, an option it does not know on a
@@ -5785,7 +5791,8 @@ temporary folder; a shell command that writes there is not held to that switch.
 One more limit has no switch, at either level: Autopilot declines a change to a
 protected file anywhere, a shell startup file such as `~/.bashrc`, git's own
 files (`.git/`), keys and logins (`~/.ssh`, `~/.config/gh`), the computer's own
-settings (`/etc`), an agent's or editor's settings (`.claude/`, `.cursor/`,
+settings (`/etc`), the folders programs are installed in (`/usr`,
+`/opt/homebrew`), an agent's or editor's settings (`.claude/`, `.cursor/`,
 `.vscode/`), or Ghostex's own settings, whether an edit asks for it, a shell
 command writes it, or a link leads to it. An edit whose card names no file
 waits for you. A Native Claude chat is the exception to both of these limits:

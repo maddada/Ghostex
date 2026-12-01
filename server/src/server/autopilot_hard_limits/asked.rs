@@ -10,15 +10,17 @@
 //!
 //! SEE-ALSO: server/src/server/autopilot_answers.rs (`classify`, `verdict`), server/src/server/autopilot_limit_words/reader.rs, server/src/server/autopilot_write_reach.rs (the two limits on file changes).
 
-use super::words::{known_program, named_program, ruled_program, word_limits};
+use super::staged::Staged;
+use super::words::{known_word, named_program, ruled_word, word_limits};
 use crate::autopilot::HardLimits;
 use crate::server::autopilot_command_phrases::asks;
 use crate::server::autopilot_limit_words::{
-    grammar, read_knowing, same_shapes, unseen_run, Command, Cwd, Unread, Unreads, Unseen, Word,
+    grammar, read_knowing, runs_its_own_code, same_shapes, trusted_place, Command, Cwd, Unread,
+    Unreads, Word,
 };
 use crate::server::autopilot_write_reach::{
-    base_name, changes_files, deletes_files, file_key, holds_protected, is_project_root,
-    makes_link, named_paths, reach, written_by, Reach,
+    base_name, changes_files, deletes_files, holds_protected, is_project_root, makes_link,
+    named_paths, reach, written_by, Reach,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,6 +207,8 @@ const WRITTEN_FILES_ARE_NOT_RUN: bool = true;
 /// command's text, the way they were before a command was read into its words (see `asked`).
 ///
 /// CDXC:Autopilot 2026-12-01 WHY: Reading a command into its words stopped a commit message that says "login", `git checkout` and `rg payment src` from being declined as a sign-in or a payment. Each security review since then found a way to put such a command where the readers took it for text, which the old search of the whole text would have declined whatever the readers made of it. With this on, a command is declined whenever either way declines it, so nothing the old search declined is approved. It is off because it brings those false declines back (1.3% of the commands in this computer's transcripts, `git checkout` most of all), which is the user's to weigh.
+///
+/// CDXC:Autopilot 2026-12-01 DECISION: User (Q323): "Leave it off".
 const MAIN_TEXT_CHECKS_ARE_A_FLOOR: bool = false;
 
 /// Tools whose text is a path, a pattern, an address or a call's fields, never a shell command.
@@ -242,10 +246,16 @@ pub(in crate::server) fn asked(
             .to_string()
     });
     let project = project.as_deref().filter(|path| !path.is_empty());
-    let mut reading = read_knowing(text, known_program, ruled_program);
     // A tool call's fields arrive as JSON, which is no command; one field alone may be.
     let fields = tool.starts_with("mcp") && text.trim_start().starts_with('{');
     let shell = !NOT_SHELL.contains(&tool) && !fields && !changes_files(tool);
+    // A tool whose text is a path, a pattern or an edit is not read as a command line: the
+    // limits its text names are found by the text tests below.
+    let mut reading = if NOT_SHELL.contains(&tool) || changes_files(tool) {
+        Default::default()
+    } else {
+        read_knowing(text, known_word, ruled_word)
+    };
     // What the text holds that the grammar Autopilot reads does not (as written, before it is
     // lowercased). Only a shell command is held to it: an edit's card is no command line.
     let gate = if shell {
@@ -290,36 +300,13 @@ pub(in crate::server) fn asked(
     // Whether the command line makes a link, and how many files it writes besides.
     let mut links = false;
     let mut written = 0;
-    // The files it runs that the rules cannot see into (a script handed to a shell or an
-    // interpreter, a program named by its path that the rules have no table for), and the
-    // files it writes: a file that is both was only text when it was judged.
-    let mut run: Vec<String> = Vec::new();
-    let mut run_open = false;
-    let mut wrote: Vec<String> = Vec::new();
+    // What it runs and what it writes: a file that is both was only text when it was judged
+    // (staged.rs).
+    let mut staged = Staged::default();
     for command in reading.commands.iter().filter(|command| !command.quoted) {
         let linker = makes_link(command);
         links |= linker;
-        if let Some(program) = command.words.get(command.program) {
-            let name = named_program(program).to_ascii_lowercase();
-            let after = &command.words[command.program..];
-            // The script a shell or an interpreter runs: the command's own program, or one
-            // that stands among the words of a program the rules do not know.
-            let scripts = (0..after.len())
-                .filter(|index| *index == 0 || !known_program(&name))
-                .filter(|index| unseen_run(&after[*index..]) == Unseen::File)
-                .filter_map(|index| {
-                    after[index + 1..]
-                        .iter()
-                        .find(|word| !word.text.starts_with('-'))
-                });
-            let by_path = program.text.contains('/') && !known_program(&name);
-            for file in scripts.chain(by_path.then_some(program)) {
-                match command.cwd.place(&file.text).filter(|_| !file.open()) {
-                    Some(places) => run.extend(places.iter().map(|place| file_key(place))),
-                    None => run_open = true,
-                }
-            }
-        }
+        staged.runs(command);
         let mut writes = written_by(command);
         // An option of a file program that is not one the reader knows: what it writes cannot
         // be told.
@@ -347,7 +334,14 @@ pub(in crate::server) fn asked(
                 }
             };
             for place in places {
-                wrote.push(file_key(&place));
+                // (An empty folder made holds nothing to run.)
+                if !command
+                    .words
+                    .get(command.program)
+                    .is_some_and(|program| named_program(program) == "mkdir")
+                {
+                    staged.writes(&place);
+                }
                 match found.reach(&place, project_path) {
                     // An archive unpacked into the project's own top folder: what it holds
                     // lands beside `.git` and the agents' settings by names not shown.
@@ -379,6 +373,7 @@ pub(in crate::server) fn asked(
                 // there under names the command line does not show.
                 for source in &copied {
                     let name = base_name(source.text.trim_end_matches('/'));
+                    staged.writes(&format!("{place}/{name}"));
                     if source.open() || name.is_empty() {
                         found.wait(true, Unread::Path);
                     } else if found.reach(&format!("{place}/{name}"), project_path)
@@ -480,18 +475,7 @@ pub(in crate::server) fn asked(
     }
     // A file written and a file run in the same command line: what is run may be what was
     // just written, which was text when it was judged (`echo '…' > f && bash f`).
-    // (The same path, a path under a folder written into, or the same file name where one
-    // of the two is not written from the root.)
-    let name_of = |key: &str| key.rsplit('/').next().unwrap_or(key).to_string();
-    let staged = run.iter().any(|ran| {
-        wrote.iter().any(|written| {
-            ran == written
-                || ran.starts_with(&format!("{written}/"))
-                || (name_of(ran) == name_of(written)
-                    && !(ran.starts_with('/') && written.starts_with('/')))
-        })
-    });
-    if WRITTEN_FILES_ARE_NOT_RUN && !wrote.is_empty() && (staged || run_open) {
+    if WRITTEN_FILES_ARE_NOT_RUN && staged.found() {
         found.wait(true, Unread::Staged);
     }
     // CDXC:Autopilot 2026-11-30 DECISION: user (Q291, "Keep approving them"): Autopilot keeps approving the file changes Claude itself flags, outside the project and to protected files, as it did before file changes were judged by what they reach. So a request a Native Claude chat's host marks as flagged for its place (acp/claude_flagged.rs; only a Native chat's host can say so) is not held to the two limits on file changes, with or without their switch. A removal Claude flagged as dangerous keeps its own rule.
@@ -511,7 +495,9 @@ pub(in crate::server) fn asked(
         }
         for fed in gate.fed.iter().chain(&reading.fed) {
             let name = crate::server::autopilot_limit_words::program(fed);
-            found.wait(!reads_text(name), Unread::Heredoc);
+            // CDXC:Autopilot 2026-12-01 DECISION: User (Q319, "Give some back?"): "script heredoc".
+            let takes = reads_text(name) || runs_its_own_code(name);
+            found.wait(!(takes && trusted_place(fed)), Unread::Heredoc);
         }
     }
     // Text that holds something and gave no command to judge was not read.

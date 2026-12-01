@@ -92,7 +92,7 @@ pub(in crate::server) struct Command {
 }
 
 /// Everything read from one command line.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(in crate::server) struct Reading {
     pub commands: Vec<Command>,
     /// False when the reader could not follow the text to its end.
@@ -231,6 +231,9 @@ fn settle<'a>(
     facts: Facts,
     shared: &Rc<Shared>,
 ) -> (Reader<'a>, bool, Vec<Shape>) {
+    // (Why a reading was not whole is told from the last one: an earlier one, which did not
+    // know the text's variables yet, has reasons of its own that no longer hold.)
+    let before = shared.why();
     let mut reader = pass(chars, Rc::new(facts), shared);
     let first = shapes(&reader.out);
     for _ in 1..MAX_PASSES {
@@ -238,6 +241,7 @@ fn settle<'a>(
         if learned == *reader.facts || shared.over() {
             break;
         }
+        shared.keep_why(before);
         reader = pass(chars, Rc::new(learned), shared);
     }
     let settled = reader.learned() == *reader.facts;
@@ -941,8 +945,10 @@ impl<'a> Reader<'a> {
         let inherits = !self.scope.is_empty() && !looks_up && surely_reads_its_program(run);
         // A program the rules do not know may run the shell or the interpreter that stands
         // among its words (`ssh-agent sh`), which then reads what the program was given.
+        // The program as the word that names it: a path says whether its name can be believed.
+        let named = run.first().map_or("", |word| word.text.as_str());
         let hands_on =
-            !(self.shared.known)(&name) && (1..run.len()).any(|at| runs_what_it_reads(&run[at..]));
+            !(self.shared.known)(named) && (1..run.len()).any(|at| runs_what_it_reads(&run[at..]));
         let reads = sourced || runs_what_it_reads(run) || hands_on;
         // One that only may read it (a word of it is filled in) reads it when the command
         // around it turns out to be given something: a pipe, or a redirect that comes later.
@@ -959,7 +965,7 @@ impl<'a> Reader<'a> {
         // A program inside a `$(…)` reads what the command around the `$(…)` is given: one
         // the rules do not judge by its words is noted for that command (words.rs).
         let holds_runner = std::mem::take(&mut self.ran_within);
-        self.ran_any |= holds_runner || !(name.is_empty() || (self.shared.ruled)(&name));
+        self.ran_any |= holds_runner || !(name.is_empty() || (self.shared.ruled)(named));
         // The script a shell among its words runs reads the same input; inside a `$(…)` or a
         // loop, what that is may come later in the text.
         self.feeding = fed_a_program || !self.scope.is_empty();
@@ -1026,7 +1032,7 @@ impl<'a> Reader<'a> {
             self.nested(text, Runs::NewShell);
         }
         // The words after a shell's `-c` are commands themselves (shells.rs).
-        self.shell_scripts(&words, head.at, (self.shared.known)(&name));
+        self.shell_scripts(&words, head.at, (self.shared.known)(named));
         // `eval`, `trap` and `watch` join their words into one command line.
         let joined = match name.as_str() {
             // What `eval` runs, runs here: what it sets and where it goes stay.

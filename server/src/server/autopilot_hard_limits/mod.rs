@@ -4,6 +4,7 @@ mod asked;
 mod git;
 mod github;
 mod scripts;
+mod staged;
 mod words;
 
 pub(super) use asked::{asked, outside, Limit, Limits, NEVER, POSTS};

@@ -7,7 +7,7 @@
 //! SEE-ALSO: server/src/server/autopilot_hard_limits/asked.rs (`asked`, which keeps the text test for tools that are not a shell), server/src/server/autopilot_limit_words/reader.rs.
 
 use super::autopilot_hard_limits::{NEVER, POSTS};
-use super::autopilot_limit_words::{assignment, head, program, Command, Word};
+use super::autopilot_limit_words::{assignment, head, program, trusted_place, Command, Word};
 
 /// What a command's words ask for.
 #[derive(Default)]
@@ -130,7 +130,8 @@ fn judge(words: &[Word], input: &[String], at: usize, sure: bool, asks: &mut Ask
     let lower = program(&named.text).to_ascii_lowercase();
     let name = lower.as_str();
     // Only where the program is known for sure: `env -u git npm login` runs npm.
-    if sure && QUIET.contains(&name) {
+    // (And where its name can be believed: `/tmp/echo` may be any program.)
+    if sure && QUIET.contains(&name) && trusted_place(&named.text) {
         let after = &words[at + 1..];
         if name == "find" {
             // `find … -exec` runs a command of its own, each time it is written.

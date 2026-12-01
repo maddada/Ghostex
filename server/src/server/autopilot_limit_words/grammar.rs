@@ -670,6 +670,14 @@ impl Scan<'_> {
         let filled = simple.filled.take();
         simple.started = false;
         simple.leading = true;
+        // zsh puts the path of the program `name` where a word is `=name`, wherever the word
+        // stands: a program, a word handed to one, the file of a redirect.
+        if lead >= 1
+            && word.starts_with('=')
+            && word[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        {
+            return Err(Outside::Expansion);
+        }
         if std::mem::take(&mut simple.target_next) {
             // The file of a redirect.
             return Ok(());
@@ -785,6 +793,9 @@ impl Scan<'_> {
                     return Err(Outside::Block)
                 }
                 "function" | "!" | "{" | "}" => return Err(Outside::Group),
+                // zsh's words before a command (`- name`, `noglob name`): the program is
+                // the word after them.
+                "-" | "noglob" | "nocorrect" => return Err(Outside::Builtin),
                 _ => {}
             }
         }

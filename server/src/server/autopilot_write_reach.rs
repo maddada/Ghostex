@@ -61,6 +61,32 @@ const PROTECTED_PLACES: [&[&str]; 14] = [
     &["appdata", "local", "ghostex"],
 ];
 
+/// The folders programs are installed in, with what the package tools keep beside them.
+const PROGRAM_ROOTS: [&str; 8] = [
+    "/bin",
+    "/sbin",
+    "/usr",
+    "/opt/homebrew",
+    "/opt/local",
+    "/snap",
+    "/run/current-system",
+    "/opt/ghostex",
+];
+
+/// Whether a path lies in one of them. Protected against a write the rules see; to a program
+/// they do not know it is one more file to read (`node shot.mjs --chrome /usr/bin/chromium`).
+pub(super) fn holds_programs(path: &str) -> bool {
+    let path = normal(path);
+    !path.split('/').any(|part| part == "..") && in_program_roots(&path)
+}
+
+fn in_program_roots(path: &str) -> bool {
+    PROGRAM_ROOTS.iter().any(|root| {
+        path.strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 /// Folders protected in the home folder only, where they hold a login, settings for every
 /// project, or the scripts Ghostex runs for an agent; inside a project the same names hold build
 /// settings and drawings like any other file.
@@ -124,6 +150,11 @@ fn placed(path: &str, records: bool) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     };
     if etc("/etc") || etc("/private/etc") {
+        return true;
+    }
+    // Where the system and the package tools keep their programs: a program found there is
+    // believed to be the one its name says (names.rs `trusted_place`).
+    if in_program_roots(path) {
         return true;
     }
     let parts: Vec<&str> = path
@@ -763,9 +794,13 @@ pub(super) fn holds_protected(path: &str) -> bool {
 /// A path as two commands of one line may name the same file: lowercased, the home folder
 /// written out, its `.` and `..` parts folded.
 pub(super) fn file_key(path: &str) -> String {
-    folded(&normal(&at_home(path.trim())))
-        .trim_end_matches('/')
-        .to_string()
+    let key = folded(&normal(&at_home(path.trim())));
+    // (macOS keeps `/tmp`, `/var` and `/etc` under `/private`.)
+    let key = key
+        .strip_prefix("/private")
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(&key);
+    key.trim_end_matches('/').to_string()
 }
 
 /// Whether a path as a command names it is the project's own top folder, which holds protected

@@ -25,10 +25,10 @@ pub(super) struct Shared {
     pub(super) poisoned: RefCell<HashSet<String>>,
     /// The programs quoted heredocs are handed to in the scripts shells on the line run.
     pub(super) fed: RefCell<Vec<String>>,
-    /// Whether a program, by its name lowercased, is one the rules know: its words are what
-    /// it reads or writes, never a command it hands on (words.rs `known_program`).
+    /// Whether a program, by the word that names it, is one the rules know: its words are
+    /// what it reads or writes, never a command it hands on (words.rs `known_word`).
     pub(super) known: fn(&str) -> bool,
-    /// Whether a program is one the rules judge by its words (words.rs `ruled_program`).
+    /// Whether a program is one the rules judge by its words (words.rs `ruled_word`).
     pub(super) ruled: fn(&str) -> bool,
 }
 

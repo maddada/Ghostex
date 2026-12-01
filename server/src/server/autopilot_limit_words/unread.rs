@@ -53,6 +53,8 @@ pub(in crate::server) enum Unread {
     Text,
     /// A program that runs another, or one the rules do not know where that is asked.
     Runner,
+    /// Ghostex's own CLI asked to type into a terminal, or to start or steer a session.
+    Ghostex,
     /// A name the shell itself reads set in the text (`HOME=`, `PATH=`, `GIT_DIR=`).
     Setting,
     /// Too long, too nested, or a loop over too many words.
@@ -62,7 +64,7 @@ pub(in crate::server) enum Unread {
 }
 
 impl Unread {
-    const ALL: [Self; 26] = [
+    const ALL: [Self; 27] = [
         Self::Open,
         Self::Function,
         Self::Eval,
@@ -86,6 +88,7 @@ impl Unread {
         Self::Redirect,
         Self::Text,
         Self::Runner,
+        Self::Ghostex,
         Self::Setting,
         Self::Long,
         Self::Other,
@@ -97,7 +100,7 @@ impl Unread {
             Self::Open => "a quote, a $( or a ${ is left open",
             Self::Function => "it defines a shell function",
             Self::Eval => "it uses eval, source, exec, alias, set, read, printf -v, declare with an option other than -x, -r or -g, or another builtin that changes what the words after it run",
-            Self::Shell => "it hands text to a shell or an interpreter through a pipe, a file or a heredoc that holds a variable, uses a shell in a form other than bash -c '…' or bash file.sh with plain options, or gives a program I have no rule for something to read",
+            Self::Shell => "it hands text to a shell or an interpreter through a pipe, a file or a heredoc that holds a variable, uses a shell in a form other than bash -c '…' or bash file.sh with plain options (ksh, csh, fish and PowerShell in any form), or gives a program I have no rule for something to read",
             Self::Program => "the program it runs is a variable or a substitution",
             Self::Git => "a git command, option or value is a variable, a substitution or not one I know, or it applies a patch whose files the command does not name",
             Self::Gh => "a gh command, option or value is a variable, a substitution or not one I know",
@@ -112,11 +115,12 @@ impl Unread {
             Self::Block => "it uses an if, a case, [[ ]] or a loop other than a plain for over written-out words, or a for with a pipe or a redirect on it, or one inside another",
             Self::Group => "it groups commands in ( ) or { }, or puts ! before one",
             Self::Substitution => "it holds a backtick, a <( ) or a $( ) nested too deep",
-            Self::Heredoc => "it uses a here-string, or a heredoc that the shell fills in, that feeds a shell or an interpreter, or (on a Mac) that stands inside $( ) with a quote, a bracket, a #, a backslash or a $ in its text",
+            Self::Heredoc => "it uses a here-string or a heredoc that the shell fills in, hands a heredoc to a shell or to a program I have no rule for, or (on a Mac) has one inside $( ) with a quote, a bracket, a #, a backslash or a $ in its text",
             Self::Expansion => "it uses ${NAME} with more than the name in it, $(( )), $'…', a list, braces such as {a,b}, or a value that holds a [ with a $( ) in it",
             Self::Redirect => "it uses a redirect other than >, >>, <, 2>, &> and 2>&1",
             Self::Text => "it holds a comment, a control character or a line carried on with a backslash at its end",
             Self::Runner => "it runs a command through a program that runs another (a database's own program among them), or one I have no rule for",
+            Self::Ghostex => "it asks ghostex to type into a terminal, to start or steer a session, or for something I have no rule for",
             Self::Setting => "it sets a name the shell, git or a tool reads for itself (HOME, PATH, IFS, TMPDIR, OPTIND, GIT_…, GH_…, CARGO_…, PYTHON…, NODE_…), or one that is not written out",
             Self::Long => "it is too long, too nested or loops over too many words",
             Self::Other => "part of it is not plain commands and words",
@@ -144,11 +148,12 @@ impl Unread {
             Self::Block => "Run the commands one after another, joined with && or ; where needed, and write a loop's output to a file inside the loop.",
             Self::Group => "Write the commands out one after another.",
             Self::Substitution => "Use $( ) around one plain command, or run the inner command first.",
-            Self::Heredoc => "Quote the heredoc's delimiter (<<'EOF') and hand it to a program that only reads text (git commit -F - <<'EOF'), or put the text or the script in a file and name the file.",
+            Self::Heredoc => "Quote the heredoc's delimiter (<<'EOF') and hand it to a program that only reads text (git commit -F - <<'EOF') or to python3, node or another interpreter (python3 - <<'EOF'), or put the text or the script in a file and name the file.",
             Self::Expansion => "Write the value out.",
             Self::Redirect => "Use one of those.",
             Self::Text => "Leave the comment out and write each command on one line.",
             Self::Runner => "Run the inner command by itself.",
+            Self::Ghostex => "Hand work on with ghostex agents send or ghostex coordinator, read with the ghostex read verbs, or leave this one for the user.",
             Self::Setting => "Leave it as it is.",
             Self::Long => "Split it into shorter commands.",
             Self::Other => "Write it as plain commands with every value written out.",
