@@ -4048,11 +4048,15 @@ in**: Google's sign-in opens in your browser, and the entry shows a box where yo
 paste the code the page's last step shows, then press **Continue**. Its ⋯ menu
 has **Switch Google account**, the same steps with another Google account; you
 stay signed in to the old account until the new code is accepted, and a
-cancelled or failed switch leaves you on it. Antigravity chats use the new
+cancelled or failed switch leaves you on it. If Antigravity shows no sign-in
+page because it is still signed in, the switch ends and says so: sign out in
+Antigravity itself, then press Sign in. Antigravity chats use the new
 account too. A sign-in a chat started shows in the same box, so the code can go
 in either place. The phone's Usage page lists the entry too, and the phone's
-Accounts screen has **Sign in** for it (Google's page opens on the phone; paste
-the code and press **Finish**); Switch Google account is on the computer only. Ghostex never
+Accounts screen has **Sign in** for it when Antigravity is signed out (Google's
+page opens on the phone; paste the code and press **Finish**). Switch Google
+account stays on the computer from start to finish: while one runs, the phone
+only says it is happening there. Ghostex never
 switches accounts by itself. Updating removed a saved Gemini account (with its
 sign-in; the bell said so once). Their usage shows in
 the sidebar, on the account's page, and under Other usage in a chat's Accounts &

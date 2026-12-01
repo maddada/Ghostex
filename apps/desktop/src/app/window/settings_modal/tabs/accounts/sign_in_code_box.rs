@@ -111,6 +111,15 @@ pub(crate) fn waiting_line(
         .into_any_element()
 }
 
+/// Drops the code fields of the box `prefix` (a `CodeBox`'s `id`), so a code typed but not sent
+/// doesn't stay in memory once its sign-in is cancelled or ended.
+pub(crate) fn forget_code_fields<V: SettingsPage>(page: &mut V, prefix: &str) {
+    let start = format!("{prefix}-code-");
+    page.field_states()
+        .texts
+        .retain(|id, _| !id.starts_with(start.as_str()));
+}
+
 /// The field for the code and Continue, for the sign-in `sign_in_id`.
 fn code_field<V: SettingsPage>(
     page: &mut V,

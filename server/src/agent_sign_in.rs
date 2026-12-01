@@ -71,6 +71,9 @@ pub(crate) struct Start {
     pub(crate) origin: Origin,
     /// Switch Google account: agy is still signed in to the old account while this login runs.
     pub(crate) switching: bool,
+    /// Sign in (not Switch Google account) from Settings > Accounts: a new login starts only while
+    /// the agent reads signed out ([`signed_out_now`]).
+    pub(crate) signed_out_only: bool,
     pub(crate) after_sign_in: Option<AfterSignIn>,
 }
 
@@ -79,10 +82,34 @@ impl Start {
         Self {
             origin,
             switching: false,
+            signed_out_only: false,
             after_sign_in: None,
         }
     }
 }
+
+/// What Settings > Accounts' Sign in says when the agent reads signed in: changing the account is
+/// Switch Google account, on the computer only.
+pub(crate) const ALREADY_SIGNED_IN: &str =
+    "Antigravity is already signed in. To use another Google account, use Switch Google account on the computer.";
+
+/// What Sign in says when the agent's sign-in state can't be read.
+const SIGN_IN_STATE_UNKNOWN: &str =
+    "Ghostex couldn't check whether Antigravity is signed in. Try again in a moment.";
+
+/// What a paired phone is told when it tries to start, cancel or finish while Switch Google
+/// account runs: the switch belongs to the computer ([`hide_switch_from_phone`]).
+pub(crate) const SWITCH_ON_COMPUTER: &str =
+    "Switch Google account is running on the computer. Finish or cancel it there.";
+
+/// What a start says while the other Antigravity sign-in (the user's own or the private
+/// profile's) is open.
+const OTHER_ANTIGRAVITY_SIGN_IN_OPEN: &str =
+    "Another Antigravity sign-in is open. Finish or cancel it first.";
+
+/// What Switch Google account says when agy ended its login at once, still signed in, without a
+/// sign-in page.
+const SWITCH_KEPT_ACCOUNT: &str = "Antigravity kept the same account and showed no sign-in page. To change it, sign out in Antigravity, then press Sign in here.";
 
 /// The agents whose CLI can say whether it is signed in, with the executable, its status
 /// arguments and its login arguments.
@@ -134,8 +161,9 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
             status_asks_account: true,
         },
         // The private profile's sign-in row (acp/antigravity_profile.rs): the same `agy acp
-        // --login`, run with the profile's config folder (`profile_environment`), so its page ends
-        // on the same code. No `--cli_dir_name`: inside the profile it would only rename a folder.
+        // --login`, run with the profile's config folder (`profile_environment`) and given
+        // `--gemini-dir` with it (`start`), so its page ends on the same code. No
+        // `--cli_dir_name`: inside the profile it would only rename a folder.
         // CDXC:AgentProviders 2026-12-01 DECISION: Q231 ("Yes, on the computer only"): Settings > Agents' Private profile Sign in gets the same code box as Settings > Accounts, on this computer only (the route refuses the profile to phones).
         crate::acp::antigravity_profile::SIGN_IN_AGENT => SignInCommands {
             executable: "agy",
@@ -187,6 +215,9 @@ struct SignIn {
     origin: Origin,
     /// Switch Google account: the old account stays signed in until this login exits signed in.
     switching: bool,
+    /// Switch Google account's login ended at once, still signed in, without a page
+    /// ([`SWITCH_KEPT_ACCOUNT`]).
+    kept_account: bool,
     /// Runs once, when the login exits signed in.
     after_sign_in: Option<AfterSignIn>,
 }
@@ -313,11 +344,17 @@ fn status_read_lock(agent_id: &str) -> Arc<Mutex<()>> {
 static START_LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
     LazyLock::new(Default::default);
 
+/// CDXC:Security 2026-12-01 WHY: the user's own agy and the private profile keep their Google sign-in in the one keyring entry every agy on this computer shares, so their sign-ins share one start lock and only one of them runs at a time ([`OTHER_ANTIGRAVITY_SIGN_IN_OPEN`]).
 fn start_lock(agent_id: &str) -> Arc<Mutex<()>> {
+    let key = if is_antigravity(agent_id) {
+        "antigravity"
+    } else {
+        agent_id
+    };
     START_LOCKS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .entry(agent_id.to_string())
+        .entry(key.to_string())
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone()
 }
@@ -398,15 +435,69 @@ pub(crate) const SIGN_IN_OPEN: &str = "A sign-in is open. Finish or cancel it fi
 /// runs (a chat's or setup's); Switch Google account is refused while one runs ([`SIGN_IN_OPEN`]).
 ///
 /// CDXC:AgentProviders 2026-12-01 DECISION:
-/// Q228 ("Build it as drawn"): Settings > Accounts' Antigravity Sign in and Switch Google account get the chat card's code box, so they run the same `agy acp --login` as the card (one sign-in per computer, so a code pasted in either place finishes it). Q229 ("Keep the old account until the new code works"): Switch Google account no longer signs agy out first; the old account stays until the new login exits signed in, and Cancel, a refused code or the time limit leave it signed in. Only if agy ends that login at once without a page (it won't sign in while signed in) does Ghostex sign it out and start the login again (`switch_without_page`). Supersedes the plain `agy` these ran until the user decided on a box (Q219).
+/// Q228 ("Build it as drawn"): Settings > Accounts' Antigravity Sign in and Switch Google account get the chat card's code box, so they run the same `agy acp --login` as the card (one sign-in per computer, so a code pasted in either place finishes it). Q229 ("Keep the old account until the new code works"): Switch Google account never signs agy out; the old account stays until the new login exits signed in, and Cancel, a refused code, the time limit, or agy ending the login at once without a page (it won't sign in while signed in) leave it signed in, the last with [`SWITCH_KEPT_ACCOUNT`]. Supersedes the plain `agy` these ran until the user decided on a box (Q219).
+///
+/// CDXC:Security 2026-12-01 WHY: Sign in only signs in a signed-out agy; changing the account is Switch Google account, which only the computer may start (accounts_http.rs). So a Sign in that would start a new login first reads agy fresh, under the start lock, and is refused unless it reads signed out ([`signed_out_now`]); one that finds another Sign in running follows it instead.
 pub(crate) fn start_antigravity_from_settings(home: &Path, how: Start) -> Result<(), String> {
     antigravity_ready_to_sign_in(home)?;
     start(home, "antigravity", how).map_err(|error| error.message)
 }
 
-/// Whether an Antigravity sign-in runs on this computer now (a chat's, setup's or Settings').
-pub(crate) fn antigravity_sign_in_running() -> bool {
-    sign_in_running("antigravity")
+/// A running Switch Google account's page and the id its code answers, taken out of a status
+/// answer for a paired phone: the switch stays on the computer from start to finish (Q326 in
+/// accounts_http.rs `refuse_non_user_account_op`). The phone's Cancel, Sign in and code are
+/// refused meanwhile with [`SWITCH_ON_COMPUTER`] ([`cancel_antigravity`], [`send_code`],
+/// `reuse_running`).
+pub(crate) fn hide_switch_from_phone(status: &mut Value) {
+    if status["switching"] != true {
+        return;
+    }
+    for field in ["url", "signInUrl", "signInId", "endedSignInId"] {
+        if let Some(value) = status.get_mut(field) {
+            *value = Value::Null;
+        }
+    }
+}
+
+/// Settings > Accounts' Cancel of the Antigravity sign-in: a paired phone can't cancel Switch
+/// Google account ([`hide_switch_from_phone`]).
+pub(crate) fn cancel_antigravity(on_phone: bool) -> Result<(), String> {
+    let removed = {
+        let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
+        if on_phone
+            && sign_ins
+                .get("antigravity")
+                .is_some_and(|sign_in| sign_in.finished.is_none() && sign_in.switching)
+        {
+            return Err(SWITCH_ON_COMPUTER.to_string());
+        }
+        sign_ins.remove("antigravity")
+    };
+    if let Some(mut killer) = removed.and_then(|mut sign_in| sign_in.killer.take()) {
+        let _ = killer.kill();
+    }
+    Ok(())
+}
+
+/// The other Antigravity sign-in than `agent_id`'s (the user's own agy and the private profile),
+/// `None` for any other agent.
+fn other_antigravity(agent_id: &str) -> Option<&'static str> {
+    match agent_id {
+        "antigravity" => Some(crate::acp::antigravity_profile::SIGN_IN_AGENT),
+        crate::acp::antigravity_profile::SIGN_IN_AGENT => Some("antigravity"),
+        _ => None,
+    }
+}
+
+/// Whether the agent reads signed out now, from a fresh read of its CLI: `now` skips the kept
+/// reading, which a running sign-in or the last 30 s would otherwise hand back unread. Signed in
+/// or unreadable is an error with the sentence to show.
+fn signed_out_now(home: &Path, agent_id: &str) -> Result<(), DomainStateError> {
+    match reading(home, agent_id, true).signed_in {
+        Some(false) => Ok(()),
+        Some(true) => Err(bad(ALREADY_SIGNED_IN)),
+        None => Err(bad(SIGN_IN_STATE_UNKNOWN)),
+    }
 }
 
 /// The Antigravity sign-in as Settings > Accounts draws it, on the computer and the paired phone:
@@ -718,7 +809,7 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
             });
         }
     }
-    let (failed, timed_out, code_failure, ended_id) = {
+    let (failed, timed_out, code_failure, ended_id, kept_account) = {
         let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
         // A finished sign-in is reported to every read for a while, then forgotten. One that
         // succeeded is forgotten as soon as a read says signed in, so a sign-out right after it
@@ -747,9 +838,10 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
                     sign_in.timed_out,
                     code_failure,
                     Some(sign_in.public_id.clone()),
+                    sign_in.kept_account,
                 )
             }
-            None => (false, false, None, None),
+            None => (false, false, None, None, false),
         }
     };
     let signing_in = running.is_some() && (switching || signed_in != Some(true));
@@ -763,7 +855,8 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         None => (None, false, None, None),
     };
     // Every field after `needsUpdate` is newer than the 11.2.1 phones, which read none of them.
-    // `signInError` is one of [`CodeFailure`]'s fixed sentences, never the login's own words.
+    // `signInError` is one of Ghostex's fixed sentences ([`CodeFailure`], [`SWITCH_KEPT_ACCOUNT`]),
+    // never the login's own words.
     json!({
         "agentId": agent_id,
         "signedIn": signed_in,
@@ -777,7 +870,11 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         "codeSent": signing_in && code_sent,
         "codeRefused": code_failure == Some(CodeFailure::Refused),
         "codeFailure": code_failure.map(CodeFailure::as_str),
-        "signInError": code_failure.map(CodeFailure::sentence),
+        "signInError": if failed && kept_account {
+            Some(SWITCH_KEPT_ACCOUNT)
+        } else {
+            code_failure.map(CodeFailure::sentence)
+        },
         "switching": signing_in && switching,
         "startedFrom": signing_in.then_some(origin).flatten(),
         "endedSignInId": failed.then_some(ended_id).flatten(),
@@ -850,6 +947,7 @@ pub(crate) fn send_code(
     agent_id: &str,
     sign_in_id: &str,
     code: &str,
+    on_phone: bool,
 ) -> Result<(), DomainStateError> {
     // The private profile takes a code only where it could start (`profile_answer`).
     if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT {
@@ -875,6 +973,10 @@ pub(crate) fn send_code(
             .get_mut(agent_id)
             .filter(|sign_in| sign_in.finished.is_none())
             .ok_or_else(|| bad("This sign-in has stopped. Start it again."))?;
+        // Switch Google account is finished on the computer only ([`hide_switch_from_phone`]).
+        if on_phone && sign_in.switching {
+            return Err(bad(SWITCH_ON_COMPUTER));
+        }
         if sign_in.public_id != sign_in_id.trim() {
             return Err(bad(
                 "This code is for an earlier sign-in. Paste the code from the newest sign-in page.",
@@ -950,9 +1052,16 @@ pub(crate) fn chat_progress(home: &Path, agent_id: &str) -> ChatSignIn {
     if status["signedIn"] == true {
         ChatSignIn::SignedIn
     } else if status["signingIn"] == true {
+        // A chat's card reaches the paired phone too, and Switch Google account stays on the
+        // computer (`hide_switch_from_phone`): its page and code go only through Settings there.
+        let switching = status["switching"] == true;
         ChatSignIn::Running {
-            sign_in_id: status["signInId"].as_str().map(str::to_string),
-            url: status["signInUrl"].as_str().map(str::to_string),
+            sign_in_id: (!switching)
+                .then(|| status["signInId"].as_str().map(str::to_string))
+                .flatten(),
+            url: (!switching)
+                .then(|| status["signInUrl"].as_str().map(str::to_string))
+                .flatten(),
             takes_code: status["takesCode"] == true,
             checking: status["codeSent"] == true,
         }
@@ -1089,22 +1198,29 @@ fn output_within(mut command: std::process::Command, limit: Duration) -> Option<
 /// Whether a sign-in already runs for the agent, so a start reuses it: one sign-in per agent, so a
 /// code pasted where any of them shows finishes it. A start that brings what to do once signed in
 /// hands it to the running one when that has none. Switch Google account is refused while one runs
-/// ([`SIGN_IN_OPEN`]); `replacing` is the internal id of the sign-in a restart takes the place of
-/// (`switch_without_page`), which is never reused.
-fn reuse_running(
-    agent_id: &str,
-    how: &mut Start,
-    replacing: Option<u64>,
-) -> Result<bool, DomainStateError> {
+/// ([`SIGN_IN_OPEN`]), and so is any start while the other Antigravity sign-in runs.
+fn reuse_running(agent_id: &str, how: &mut Start) -> Result<bool, DomainStateError> {
     let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
+    if other_antigravity(agent_id).is_some_and(|other| {
+        sign_ins
+            .get(other)
+            .is_some_and(|sign_in| sign_in.finished.is_none())
+    }) {
+        return Err(bad(OTHER_ANTIGRAVITY_SIGN_IN_OPEN));
+    }
     let Some(running) = sign_ins
         .get_mut(agent_id)
-        .filter(|sign_in| sign_in.finished.is_none() && Some(sign_in.id) != replacing)
+        .filter(|sign_in| sign_in.finished.is_none())
     else {
         return Ok(false);
     };
+    // A Switch is refused beside any running sign-in; a Sign in that must find agy signed out only
+    // follows another Sign in, never a running Switch.
     if how.switching {
         return Err(bad(SIGN_IN_OPEN));
+    }
+    if how.signed_out_only && running.switching {
+        return Err(bad(SWITCH_ON_COMPUTER));
     }
     if running.after_sign_in.is_none() {
         running.after_sign_in = how.after_sign_in.take();
@@ -1115,16 +1231,7 @@ fn reuse_running(
 /// Runs the CLI's own login command in a terminal of its own; its printed sign-in page is kept
 /// for the client that asked, which opens it. One per agent at a time: a start while one runs
 /// reuses it ([`reuse_running`]).
-fn start(home: &Path, agent_id: &str, how: Start) -> Result<(), DomainStateError> {
-    start_replacing(home, agent_id, how, None)
-}
-
-fn start_replacing(
-    home: &Path,
-    agent_id: &str,
-    mut how: Start,
-    replacing: Option<u64>,
-) -> Result<(), DomainStateError> {
+fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<(), DomainStateError> {
     let commands =
         commands(agent_id).ok_or_else(|| bad("Ghostex can't sign in to this agent from here."))?;
     let executable = crate::accounts::helpers::probe_executable(home, commands.executable)
@@ -1133,18 +1240,26 @@ fn start_replacing(
     // Held until this sign-in is the agent's, so a start at the same moment reuses it.
     let lock = start_lock(agent_id);
     let starting = lock.lock().unwrap_or_else(|e| e.into_inner());
-    if reuse_running(agent_id, &mut how, replacing)? {
+    if reuse_running(agent_id, &mut how)? {
         return Ok(());
+    }
+    if how.signed_out_only {
+        signed_out_now(home, agent_id)?;
     }
     let how_switching = how.switching;
     let mut command = CommandBuilder::new(executable);
     command.args(arguments);
+    // The profile's login keeps its account choice in the profile's own config folder.
+    if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT {
+        command.arg("--gemini-dir");
+        command.arg(crate::acp::antigravity_profile::gemini_dir(home));
+    }
     command.cwd(home);
     command.env("TERM", "xterm-256color");
     command.env_remove("CLAUDE_CONFIG_DIR");
     command.env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
     command.env_remove("CODEX_HOME");
-    // agy as the usage reader runs it (accounts/usage_only/antigravity.rs `acp_logout`): no
+    // agy as the usage reader runs it (accounts/usage_only/antigravity.rs `read_status`): no
     // background self-update, and on a Mac the PATH the user's tools are found on.
     if is_antigravity(agent_id) {
         let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
@@ -1206,6 +1321,7 @@ fn start_replacing(
             failure: None,
             origin: how.origin,
             switching: how.switching,
+            kept_account: false,
             after_sign_in: how.after_sign_in,
         },
     );
@@ -1331,7 +1447,6 @@ fn start_replacing(
             next_check = Instant::now() + waits.next().unwrap_or(ACCOUNT_CHECK_FRESH_FOR);
         }
     });
-    let exit_home = home.to_path_buf();
     std::thread::spawn(move || {
         let succeeded = child.wait().is_ok_and(|exit| exit.success());
         exited.store(true, std::sync::atomic::Ordering::Release);
@@ -1342,19 +1457,16 @@ fn start_replacing(
                 .get_mut(&id)
                 .filter(|sign_in| sign_in.id == sign_in_id)
             {
-                // A switch whose login ended at once, signed in and without a page: agy won't
-                // sign in again while signed in. It is not finished yet (`switch_without_page`).
-                Some(sign_in)
-                    if sign_in.switching
+                Some(sign_in) => {
+                    // A switch whose login ended at once without a page: agy won't sign in again
+                    // while signed in. The switch ends failed and the old account stays
+                    // ([`SWITCH_KEPT_ACCOUNT`]); nothing signs it out.
+                    let kept_account = sign_in.switching
                         && succeeded
                         && sign_in.url.is_none()
-                        && !sign_in.code_sent =>
-                {
-                    sign_in.killer = None;
-                    sign_in.input = None;
-                    Ended::SwitchWithoutPage(sign_in.after_sign_in.take())
-                }
-                Some(sign_in) => {
+                        && !sign_in.code_sent;
+                    let succeeded = succeeded && !kept_account;
+                    sign_in.kept_account = kept_account;
                     sign_in.killer = None;
                     sign_in.input = None;
                     sign_in.finished = Some(succeeded);
@@ -1362,6 +1474,7 @@ fn start_replacing(
                     let after = succeeded.then(|| sign_in.after_sign_in.take()).flatten();
                     Ended::Mine {
                         public_id: sign_in.public_id.clone(),
+                        succeeded,
                         switching: sign_in.switching,
                         after,
                     }
@@ -1372,12 +1485,9 @@ fn start_replacing(
         let switched = match ended {
             // Cancelled or replaced: nothing to report.
             Ended::NotMine => return,
-            Ended::SwitchWithoutPage(after) => {
-                switch_without_page(&exit_home, &id, sign_in_id, after);
-                return;
-            }
             Ended::Mine {
                 public_id,
+                succeeded,
                 switching,
                 after,
             } => {
@@ -1408,59 +1518,13 @@ fn start_replacing(
 enum Ended {
     /// Cancelled or replaced meanwhile.
     NotMine,
-    /// Switch Google account's login ended at once, signed in, without a page.
-    SwitchWithoutPage(Option<AfterSignIn>),
-    /// It ended, signed in or not.
+    /// It ended, signed in or not (`succeeded`).
     Mine {
         public_id: String,
+        succeeded: bool,
         switching: bool,
         after: Option<AfterSignIn>,
     },
-}
-
-/// Switch Google account when agy ended its login at once, signed in and without printing a page:
-/// agy won't sign in again while it is signed in. Only then is the old account signed out (agy's
-/// own sign-out, accounts/usage_only/antigravity.rs `sign_out_for_switch`), and the login started
-/// again in the same sign-in's place, so every place showing it waits for the new page. A sign-out
-/// that fails ends the sign-in failed with the old account kept; a Cancel meanwhile starts
-/// nothing. (Q229 in [`start_antigravity_from_settings`]: what agy does while signed in is not
-/// proven yet.)
-fn switch_without_page(home: &Path, agent_id: &str, sign_in_id: u64, after: Option<AfterSignIn>) {
-    let fail = || {
-        if let Some(sign_in) = SIGN_INS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_mut(agent_id)
-            .filter(|sign_in| sign_in.id == sign_in_id)
-        {
-            sign_in.finished = Some(false);
-            sign_in.finished_at = Some(Instant::now());
-        }
-    };
-    if crate::accounts::usage_only::sign_out_antigravity_for_switch(home).is_err() {
-        fail();
-        return;
-    }
-    READINGS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(agent_id);
-    if !sign_in_current(agent_id, sign_in_id) {
-        return;
-    }
-    let origin = SIGN_INS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(agent_id)
-        .map_or(Origin::Settings, |sign_in| sign_in.origin);
-    let how = Start {
-        origin,
-        switching: false,
-        after_sign_in: after,
-    };
-    if start_replacing(home, agent_id, how, Some(sign_in_id)).is_err() {
-        fail();
-    }
 }
 
 fn stop(agent_id: &str) {

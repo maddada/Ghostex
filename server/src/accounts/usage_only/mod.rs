@@ -16,7 +16,6 @@ mod signin;
 mod store;
 
 pub(crate) use antigravity::run_status_line_hook as run_antigravity_status_line_hook;
-pub(crate) use antigravity::sign_out_for_switch as sign_out_antigravity_for_switch;
 pub(crate) use antigravity::STATUS_LINE_COMMAND as ANTIGRAVITY_STATUS_LINE_COMMAND;
 pub(crate) use retire::retire_usage_accounts;
 pub(crate) use sealed::sync_sealed_usage_accounts_at_startup;
@@ -195,6 +194,11 @@ fn fresh_for(provider: UsageProvider) -> Duration {
 /// when one of the user's own devices asked, false for an agent's token. Whatever a client sends
 /// under this key is overwritten there.
 pub(crate) const USER_ASKED: &str = "gxUserAsked";
+
+/// The flag `/api/agentAccounts` sets on every request: true when a paired phone asked, which
+/// Switch Google account keeps out (agent_sign_in.rs `hide_switch_from_phone`). Whatever a client
+/// sends under this key is overwritten there.
+pub(crate) const ON_PHONE: &str = "gxOnPhone";
 
 /// Whether an account may be read again right now when asked (Refresh): agy at most once a
 /// minute when the user asked, and on its normal freshness (an hour) when an agent did.
@@ -433,10 +437,20 @@ pub(crate) fn handle(
     }
     // Only an Antigravity entry that exists may be switched: any other id (a Cursor or Claude one,
     // or one that was never saved) is refused here instead of reaching another handler.
+    let on_phone = params.get(ON_PHONE).and_then(Value::as_bool) != Some(false);
+    let for_caller = |mut sign_in: Value| {
+        if on_phone {
+            crate::agent_sign_in::hide_switch_from_phone(&mut sign_in);
+        }
+        sign_in
+    };
     if matches!(operation, "switchAntigravityAccount" | "signInAntigravity") {
         let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
-        let sign_in =
-            antigravity::switch_account(paths, id, operation == "switchAntigravityAccount")?;
+        let sign_in = for_caller(antigravity::switch_account(
+            paths,
+            id,
+            operation == "switchAntigravityAccount",
+        )?);
         return Ok(Handled::Answer(
             json!({ "ok": true, "antigravitySignIn": sign_in }),
         ));
@@ -446,14 +460,15 @@ pub(crate) fn handle(
     if operation == "antigravitySignInStatus" {
         let home = crate::resume_lookup::home_dir();
         return Ok(Handled::Answer(json!({
-            "antigravitySignIn": crate::agent_sign_in::antigravity_settings_state(&home),
+            "antigravitySignIn": for_caller(crate::agent_sign_in::antigravity_settings_state(&home)),
         })));
     }
     if operation == "cancelAntigravitySignIn" {
-        crate::agent_sign_in::chat_stop("antigravity");
+        crate::agent_sign_in::cancel_antigravity(on_phone)
+            .map_err(DomainStateError::bad_request)?;
         let home = crate::resume_lookup::home_dir();
         return Ok(Handled::Answer(json!({
-            "antigravitySignIn": crate::agent_sign_in::antigravity_settings_state(&home),
+            "antigravitySignIn": for_caller(crate::agent_sign_in::antigravity_settings_state(&home)),
         })));
     }
     let Some(id) = params

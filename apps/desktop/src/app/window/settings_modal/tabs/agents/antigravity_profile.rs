@@ -13,7 +13,9 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_gxserver_rpc};
-use super::super::accounts::sign_in_code_box::{CodeBox, CodeBoxPhase, SendCode, code_box};
+use super::super::accounts::sign_in_code_box::{
+    CodeBox, CodeBoxPhase, SendCode, code_box, forget_code_fields,
+};
 use super::AgentsTab;
 use gpui::{AnyElement, Context, IntoElement as _, Window, div};
 use serde_json::{Value, json};
@@ -25,6 +27,9 @@ pub(super) const PRIVATE_PROFILE: &str = "antigravityPrivateProfile";
 const SIGN_IN_AGENT: &str = "antigravity-profile";
 /// How often the row asks again while a sign-in is open in the browser.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
+
+/// The code box's id under the Profile account row.
+const PROFILE_CODE_BOX: &str = "antigravity-profile";
 
 const DESCRIPTION: &str = "Native Antigravity chats start in a profile of their own, with its own chats and settings and only your skills and AGENTS.md. It uses this computer's Antigravity sign-in. Google and Antigravity variables from your environment and your own Antigravity agents, plugins, hooks and MCP servers are left out. Terminal-based chats and chats started before keep using your own Antigravity. Commands the agent runs see your config folders through links; a new one they create stays in the profile.";
 
@@ -191,6 +196,9 @@ impl AgentsTab {
             rows.push(card_inset(
                 self.antigravity_profile_code_box(p, &status, checking, window, cx),
             ));
+        } else {
+            // Cancelled or ended: a code typed but not sent goes with the box.
+            forget_code_fields(self, PROFILE_CODE_BOX);
         }
         rows
     }
@@ -230,7 +238,7 @@ impl AgentsTab {
             }
         };
         let view = CodeBox {
-            id: "antigravity-profile".to_string(),
+            id: PROFILE_CODE_BOX.to_string(),
             phase,
             sending: self.antigravity_profile.sending,
             error: self.antigravity_profile.code_error.clone(),

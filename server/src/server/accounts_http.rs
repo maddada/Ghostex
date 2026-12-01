@@ -12,9 +12,14 @@ const SWITCH_ONLY_HERE: &str = "Only the user can switch the Google account the 
 
 const ANTIGRAVITY_SIGN_IN_ONLY_YOU: &str = "Only the user can sign the Antigravity CLI in: in Settings > Accounts on the computer it runs on, or on their paired phone.";
 
-/// The operations that run this computer's Antigravity CLI sign-in: Switch Google account and the
-/// signed-out card's Sign in.
-const ANTIGRAVITY_SIGN_IN_OPS: [&str; 2] = ["switchAntigravityAccount", "signInAntigravity"];
+/// The operations that start or stop this computer's Antigravity CLI sign-in: Switch Google
+/// account, the signed-out card's Sign in, and Cancel. Each one let through goes to the security
+/// log with how it ended.
+const ANTIGRAVITY_SIGN_IN_OPS: [&str; 3] = [
+    "switchAntigravityAccount",
+    "signInAntigravity",
+    "cancelAntigravitySignIn",
+];
 
 /// The Antigravity sign-in's state (its page and the id its code answers) and its Cancel, for
 /// Settings > Accounts on the computer and the paired phone.
@@ -74,6 +79,12 @@ fn caller_is_user(caller: &crate::security::Principal) -> bool {
     caller.is_users_own_caller()
 }
 
+/// A paired phone: what Switch Google account keeps on the computer (Q326 in
+/// `refuse_non_user_account_op`).
+pub(crate) fn caller_is_phone(caller: &crate::security::Principal) -> bool {
+    matches!(caller, crate::security::Principal::Device { .. })
+}
+
 /// Safe, non-secret target identifier for security-log entries (never includes keys or inputs).
 fn audit_target(params: &Map<String, Value>) -> String {
     for key in ["hubId", "accountId", "id", "provider", "action"] {
@@ -98,7 +109,7 @@ pub(crate) fn refuse_non_user_account_op(
     params: &Map<String, Value>,
 ) -> Option<DomainStateError> {
     let (summary, message) = user_only_gate(operation)?;
-    // CDXC:AgentProviders 2026-12-01 DECISION: Q230 ("Allow it, Switch Google account stays on the computer"): the owner's paired phone may start, read and cancel Antigravity's Sign in from its Accounts screen, with the code box, as its chat card already can (Q216). Switch Google account stays on this computer: it changes the account every Antigravity on it uses. Replaces the 2026-11-29 rule that only this computer could start the Sign in (`refuse_unless_user_here`).
+    // CDXC:AgentProviders 2026-12-01 DECISION: Q230 ("Allow it, Switch Google account stays on the computer"): the owner's paired phone may start, read and cancel Antigravity's Sign in from its Accounts screen, with the code box, as its chat card already can (Q216). Switch Google account stays on this computer: it changes the account every Antigravity on it uses. Replaces the 2026-11-29 rule that only this computer could start the Sign in (`refuse_unless_user_here`). Q326 ("Computer only"): Switch Google account stays on the computer from start to finish: while one runs, a paired phone gets no sign-in page or code id for it, and its Cancel, Sign in and code are refused (`ON_PHONE`, agent_sign_in.rs `hide_switch_from_phone`); the phone only says the switch is happening on the computer.
     if operation == "switchAntigravityAccount" {
         return refuse_unless_user_here(
             caller,
@@ -185,6 +196,10 @@ pub(crate) async fn handle_accounts_http(
     params.insert(
         crate::accounts::usage_only::USER_ASKED.to_string(),
         Value::Bool(caller_is_user(caller)),
+    );
+    params.insert(
+        crate::accounts::usage_only::ON_PHONE.to_string(),
+        Value::Bool(caller_is_phone(caller)),
     );
     let operation = params
         .get("operation")

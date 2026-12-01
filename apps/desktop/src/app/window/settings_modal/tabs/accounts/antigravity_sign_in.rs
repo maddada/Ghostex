@@ -14,7 +14,7 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
 use super::AccountsTab;
 use super::client::AccountsClient;
-use super::sign_in_code_box::{CodeBox, CodeBoxPhase, SendCode, code_box};
+use super::sign_in_code_box::{CodeBox, CodeBoxPhase, SendCode, code_box, forget_code_fields};
 use super::widgets::account_text;
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _};
 use gpui::{Task, Window, div, px};
@@ -182,6 +182,8 @@ impl AccountsTab {
                 flow.failed = state["error"].as_str().map(str::to_string);
                 flow.state = state;
                 flow.poll = None;
+                let prefix = format!("antigravity-{}", flow.account_id);
+                forget_code_fields(self, &prefix);
             }
             _ => {
                 // Ended: signed in (the sign-in this pane followed), or cancelled elsewhere.
@@ -189,6 +191,7 @@ impl AccountsTab {
                     && state["signedInId"].as_str() == flow.sign_in_id.as_deref();
                 let account_id = flow.account_id.clone();
                 self.antigravity_sign_in = None;
+                forget_code_fields(self, &format!("antigravity-{account_id}"));
                 if signed_in {
                     self.mark_connected(account_id, cx);
                 } else {
@@ -284,7 +287,9 @@ impl AccountsTab {
 
     /// Cancel stops the sign-in for every place showing it (a chat's card too).
     fn cancel_antigravity_sign_in(&mut self, cx: &mut Context<Self>) {
-        self.antigravity_sign_in = None;
+        if let Some(flow) = self.antigravity_sign_in.take() {
+            forget_code_fields(self, &format!("antigravity-{}", flow.account_id));
+        }
         AccountsClient::call(
             &self.client.clone(),
             json!({ "operation": "cancelAntigravitySignIn" }),
