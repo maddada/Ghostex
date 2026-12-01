@@ -125,7 +125,6 @@ impl GhostexGpuiApp {
         let count = threads["count"].as_u64().unwrap_or(0);
         let tone = match threads["tone"].as_str() {
             Some("approval") => ghostex_gx_core::CoordinatorBadgeTone::Approval,
-            Some("waiting") => ghostex_gx_core::CoordinatorBadgeTone::Waiting,
             Some("working") => ghostex_gx_core::CoordinatorBadgeTone::Working,
             _ => ghostex_gx_core::CoordinatorBadgeTone::Idle,
         };

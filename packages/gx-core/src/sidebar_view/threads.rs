@@ -81,21 +81,13 @@ pub(crate) fn recent_thread_deadline_ms(row: &SessionRow) -> Option<i64> {
         .map(|at| at + RECENT_THREAD_MS)
 }
 
-/// The state a thread counts as on its coordinator's crew badge. A session linked to a lead has no
-/// coordinator thread state, so its own activity stands in: working while it works, waiting while
-/// it waits on an approval or question (matching coordinator `"waiting"`, never an unread finished
-/// turn).
-fn tallied_state(row: &SessionRow) -> Option<&str> {
+/// Whether a thread counts as working on its coordinator's crew badge. A session linked to a lead
+/// has no coordinator thread state, so its own activity stands in.
+fn counts_as_working(row: &SessionRow) -> bool {
     if row.thread_state.is_some() || !row.lead_linked {
-        return row.thread_state.as_deref();
+        return row.thread_state.as_deref() == Some("working");
     }
-    if row.activity == "working" {
-        Some("working")
-    } else if row.awaiting_approval || row.has_question() {
-        Some("waiting")
-    } else {
-        None
-    }
+    row.activity == "working"
 }
 
 /// Every coordinator's threads among `rows`, by state. A row listed twice (a project's own rows and
@@ -126,10 +118,8 @@ pub(crate) fn tally_threads<'a>(
         if is_recent_thread(row, now_ms) {
             bump(&mut tally.total);
         }
-        match tallied_state(row) {
-            Some("waiting") => bump(&mut tally.waiting),
-            Some("working") => bump(&mut tally.working),
-            _ => {}
+        if counts_as_working(row) {
+            bump(&mut tally.working);
         }
     }
     // A session waiting for approval counts on every orchestrator above it, so a nested
@@ -664,7 +654,7 @@ mod tests {
     }
 
     /// A session waiting for approval counts on every orchestrator above it, its own and a nested
-    /// orchestrator's parent alike; the working and waiting counts stay per direct thread.
+    /// orchestrator's parent alike; the working count stays per direct thread.
     #[test]
     fn approval_counts_on_every_orchestrator_above_it() {
         let rows = |approval: bool| {
@@ -680,7 +670,7 @@ mod tests {
         assert_eq!(tallies[&key("lead")].approval, 1);
         assert_eq!(tallies[&key("lead")].working, 1);
         assert_eq!(tallies[&key("sub")].approval, 1);
-        assert_eq!(tallies[&key("sub")].waiting, 1);
+        assert_eq!(tallies[&key("sub")].working, 0);
         let tallies = tally_threads(rows(false).iter(), 0);
         assert_eq!(tallies[&key("lead")].approval, 0);
         assert_eq!(tallies[&key("sub")].approval, 0);
