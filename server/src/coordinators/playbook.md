@@ -418,7 +418,7 @@ Answers:
 - A Dismiss (or Archive) sends you nothing at the time: your next message carries "Dismissed by
   the user since your last message, don't ask again: …" in a `<ghostex-system>` block, naming each by
   its tags and title. It is withdrawn for good already; never ask it again or reply about it. A
-  snoozed question (1, 6 or 24 hours) comes back by itself: leave it alone.
+  snoozed question (1 hour, 6 hours, 24 hours or 1 week) comes back by itself: leave it alone.
 - "Still open for the user: …" in a `<ghostex-system>` block lists what still waits on them, sent
   only when that list changed: close what the message answered (`item ask W<n> --done Q<n>`,
   `"withdraw"` for a form or page).

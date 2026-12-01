@@ -994,7 +994,7 @@ impl NativeChatView {
     }
 
     /// The actions an item repeats, as one row of icon buttons: Reply (`actions.reply`, the reply
-    /// bubble), Open, Show in chat, Dismiss, Snooze (a dropdown of its three lengths) and
+    /// bubble), Open, Show in chat, Dismiss, Snooze (a dropdown of its four lengths) and
     /// Mention (`mention`, the item's reference for the chat box). Only those it offers show;
     /// `None` when it offers none. `own_menu`: the item sits in the Work panel (docked, floating or
     /// in columns), which is itself one of the chat's menus, so its Snooze lengths open as a page
@@ -1066,7 +1066,7 @@ impl NativeChatView {
             }
         }
         // Snooze opens the app's dropdown at the button with its lengths (1 hour, 6 hours, 24
-        // hours); picking one snoozes, and the row of buttons never changes.
+        // hours, 1 week); picking one snoozes, and the row of buttons never changes.
         //
         // CDXC:Coordinators 2026-11-10 DECISION:
         // User, of the row turning into "Snooze for · 1 hour · 6 hours · 24 hours": "i don't like
