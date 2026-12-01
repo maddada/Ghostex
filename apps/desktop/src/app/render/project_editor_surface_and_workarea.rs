@@ -129,6 +129,27 @@ impl GhostexGpuiApp {
             return fallback;
         };
         let Some(target) = self.source_code_server_runtime_target(snapshot) else {
+            // A remote whose system is unknown has no editor to launch: it is checked again, and
+            // a check that fails again is said here instead of loading forever (GitHub #928).
+            if let Some(key) = self.source_code_server_remote_platform_missing()
+                && self
+                    .source_code_server_runtime
+                    .remote_platform_check
+                    .as_ref()
+                    != Some(&key)
+                && self
+                    .source_code_server_runtime
+                    .remote_platform_check_failed
+                    .as_ref()
+                    == Some(&key)
+            {
+                return ProjectEditorPlaceholderSignature {
+                    mode: TitlebarMode::Source,
+                    title: Some("Source needs another try".to_string()),
+                    message: SOURCE_CODE_SERVER_REMOTE_PLATFORM_UNKNOWN_MESSAGE.to_string(),
+                    actions: vec![ProjectEditorPlaceholderAction::RetrySourceLoad],
+                };
+            }
             return fallback;
         };
         let settings = SourceCodeServerRuntimeSettings::from_sidebar_runtime_settings(

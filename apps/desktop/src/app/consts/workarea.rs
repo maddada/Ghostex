@@ -168,6 +168,16 @@ pub(crate) const SOURCE_CODE_SERVER_LOADING_PLACEHOLDER_DELAY: Duration = Durati
 
 pub(crate) const SOURCE_CODE_SERVER_STARTUP_TIMEOUT: Duration = Duration::from_secs(7);
 
+/// CDXC:CodeEditor 2026-12-01 WHY (GitHub #928):
+/// A launch that never answered left the Code view on its skeleton for good, and Reload and every
+/// later visit waited on that same launch. After this long the view shows the failure with Retry.
+/// The budget covers the slowest legitimate start: a remote's checks, packing the editor and its
+/// up to three-minute upload, then the editor's own start.
+pub(crate) const SOURCE_CODE_SERVER_LAUNCH_GIVE_UP: Duration = Duration::from_secs(300);
+pub(crate) const SOURCE_CODE_SERVER_LOCAL_LAUNCH_GIVE_UP: Duration = Duration::from_secs(90);
+
+pub(crate) const SOURCE_CODE_SERVER_REMOTE_PLATFORM_UNKNOWN_MESSAGE: &str = "Ghostex couldn’t find out which system the remote computer runs, so VS Code can’t start there. Check the connection, then Retry.";
+
 pub(crate) const SOURCE_CODE_SERVER_PORT_BUSY_WAIT_INTERVAL: Duration = Duration::from_secs(2);
 
 pub(crate) const SOURCE_CODE_SERVER_HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(200);

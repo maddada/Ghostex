@@ -75,7 +75,7 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|snapshot| self.source_code_server_runtime_target(snapshot))
         else {
-            return false;
+            return self.check_source_code_server_remote_platform(false, cx);
         };
         let settings = SourceCodeServerRuntimeSettings::from_sidebar_runtime_settings(
             &self.sidebar_runtime_settings_snapshot,
@@ -157,27 +157,60 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
-        let background = cx.background_executor().clone();
+        let give_up_after = if matches!(target.endpoint, SourceCodeServerRuntimeEndpoint::Local) {
+            SOURCE_CODE_SERVER_LOCAL_LAUNCH_GIVE_UP
+        } else {
+            SOURCE_CODE_SERVER_LAUNCH_GIVE_UP
+        };
         cx.spawn(async move |this, cx| {
-            // Availability verifies the installed component and walks its files; it belongs
-            // to the same background launch as SSH, not Code focus or the render loop.
-            // Start the readiness budget afterward: verifying a large archive can outlast it.
-            let result = background
-                .spawn(async move {
-                    match source_code_server_runtime_availability(&target) {
-                        SourceCodeServerRuntimeAvailability::Available => {
-                            let startup_deadline =
-                                Instant::now() + SOURCE_CODE_SERVER_STARTUP_TIMEOUT;
-                            Ok(source_code_server_start_runtime_for_target(
-                                target,
-                                settings,
-                                startup_deadline,
-                            ))
-                        }
-                        unavailable => Err((target, settings, unavailable)),
+            cx.background_executor().timer(give_up_after).await;
+            let _ = this.update(cx, |this, cx| {
+                this.give_up_source_code_server_launch(generation, cx);
+            });
+        })
+        .detach();
+        let (launch_target, launch_settings) = (target.clone(), settings.clone());
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        /*
+        CDXC:CodeEditor 2026-12-01 WHY (GitHub #928):
+        The launch blocks on SSH, a payload upload and the editor's start for up to minutes. On
+        its own thread it starts at once and cannot wait behind other blocked work in the shared
+        background pool; a launch that still never answers is given up by the timer above.
+        */
+        let spawned = std::thread::Builder::new()
+            .name("ghostex-code-launch".to_string())
+            .spawn(move || {
+                // Availability verifies the installed component and walks its files; it belongs
+                // to the same background launch as SSH, not Code focus or the render loop.
+                // Start the readiness budget afterward: verifying a large archive can outlast it.
+                let result = match source_code_server_runtime_availability(&target) {
+                    SourceCodeServerRuntimeAvailability::Available => {
+                        let startup_deadline = Instant::now() + SOURCE_CODE_SERVER_STARTUP_TIMEOUT;
+                        Ok(source_code_server_start_runtime_for_target(
+                            target,
+                            settings,
+                            startup_deadline,
+                        ))
                     }
-                })
-                .await;
+                    unavailable => Err((target, settings, unavailable)),
+                };
+                let _ = sender.send(result);
+            });
+        if spawned.is_err() {
+            // Nothing will answer: `receiver` reads the dropped sender as a failed launch.
+            support_logs::append_for_scenario(
+                support_logs::GpuiSupportLog::SidebarRefresh,
+                "native.sidebar.refresh",
+                "gpui.codeRuntime.launchThreadFailed",
+                serde_json::json!({ "generation": generation }),
+            );
+        }
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await.unwrap_or(Err((
+                launch_target,
+                launch_settings,
+                SourceCodeServerRuntimeAvailability::Failed(SourceCodeServerRuntimeFailure::Launch),
+            )));
             let _ = this.update(cx, |this, cx| match result {
                 Ok(result) => this.finish_source_code_server_runtime_start(generation, result, cx),
                 Err((target, settings, availability)) => {
@@ -211,6 +244,139 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+        true
+    }
+
+    /// The launch `generation` is still running past `SOURCE_CODE_SERVER_LAUNCH_GIVE_UP`: the
+    /// Code view shows that with Retry, and a late answer from it is thrown away (its process
+    /// stopped) because the generation moved on.
+    fn give_up_source_code_server_launch(&mut self, generation: u64, cx: &mut gpui::Context<Self>) {
+        let runtime = &mut self.source_code_server_runtime;
+        if runtime.generation != generation
+            || runtime.state != SourceCodeServerRuntimeLaunchState::Launching
+            || runtime.waiting_for_shared_launch
+        {
+            return;
+        }
+        let (Some(target), Some(settings)) = (runtime.target.clone(), runtime.settings.clone())
+        else {
+            return;
+        };
+        runtime.next_generation();
+        runtime.set_failed(
+            target,
+            settings,
+            None,
+            None,
+            SourceCodeServerRuntimeFailure::LaunchStalled,
+        );
+        self.remove_code_editor_surfaces(cx);
+        self.refresh_project_workarea_runtime_cef_surfaces_from_runtime_state(cx);
+        self.trace_source_runtime_state("launchGaveUp");
+        self.offer_source_code_server_runtime_to_other_windows(cx);
+        cx.notify();
+    }
+
+    /// The active remote project's machine and connect generation when its connection came up
+    /// without knowing which system the machine runs, so the Code view has nothing to launch there.
+    pub(crate) fn source_code_server_remote_platform_missing(&self) -> Option<(String, u64)> {
+        let snapshot = self.latest_sidebar_project_snapshot.as_ref()?;
+        let project_id = snapshot.active_project_id.as_ref()?;
+        let reference = gpui_remote_project_reference_from_project_id(project_id.0.as_str())?;
+        let connection = self
+            .remote_gxserver_connections
+            .get(reference.remote_machine_id.as_str())?;
+        if connection.code_server_component_platform.is_some() {
+            return None;
+        }
+        let generation = self
+            .remote_gxserver_connect_generations
+            .get(reference.remote_machine_id.as_str())
+            .copied()?;
+        Some((reference.remote_machine_id, generation))
+    }
+
+    /// Asks the remote machine which system it runs again, when its connection came up without
+    /// the answer: once by itself per connection, and again on Retry or Reload.
+    ///
+    /// CDXC:CodeEditor 2026-12-01 WHY (GitHub #928):
+    /// The connection asks once, when it opens; a check that timed out left the remote project's
+    /// Code view with no editor to launch, so it showed its loading skeleton with no error until
+    /// the app restarted and connected again. The view asks again itself, and when that fails too
+    /// it says so with Retry.
+    fn check_source_code_server_remote_platform(
+        &mut self,
+        retry: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(key) = self.source_code_server_remote_platform_missing() else {
+            return false;
+        };
+        let runtime = &self.source_code_server_runtime;
+        if runtime.remote_platform_check.as_ref() == Some(&key)
+            || (!retry && runtime.remote_platform_check_failed.as_ref() == Some(&key))
+        {
+            return false;
+        }
+        let Some(execution_target) = self
+            .remote_gxserver_connections
+            .get(key.0.as_str())
+            .map(|connection| connection.execution_target.clone())
+        else {
+            return false;
+        };
+        let settings = shared_settings::shared_sidebar_settings_snapshot();
+        let Some(config) = gpui_remote_machine_config_from_settings(settings.object(), &key.0)
+        else {
+            self.source_code_server_runtime.remote_platform_check_failed = Some(key);
+            cx.notify();
+            return true;
+        };
+        self.source_code_server_runtime.remote_platform_check = Some(key.clone());
+        self.source_code_server_runtime.remote_platform_check_failed = None;
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let _ = std::thread::Builder::new()
+            .name("ghostex-code-platform".to_string())
+            .spawn(move || {
+                let _ = sender.send(gpui_remote_code_server_component_platform(
+                    &config,
+                    &execution_target,
+                ));
+            });
+        cx.spawn(async move |this, cx| {
+            let platform = receiver.await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .source_code_server_runtime
+                    .remote_platform_check
+                    .as_ref()
+                    == Some(&key)
+                {
+                    this.source_code_server_runtime.remote_platform_check = None;
+                }
+                let current = this
+                    .remote_gxserver_connect_generations
+                    .get(key.0.as_str())
+                    .copied()
+                    == Some(key.1);
+                match (
+                    platform,
+                    this.remote_gxserver_connections.get_mut(key.0.as_str()),
+                ) {
+                    (Some(platform), Some(connection)) if current => {
+                        connection.code_server_component_platform = Some(platform);
+                    }
+                    _ => {
+                        this.source_code_server_runtime.remote_platform_check_failed = Some(key);
+                    }
+                }
+                this.trace_source_runtime_state("remotePlatformChecked");
+                this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
         true
     }
 
@@ -483,6 +649,10 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn retry_source_code_server_load(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.source_code_server_remote_platform_missing().is_some() {
+            self.check_source_code_server_remote_platform(true, cx);
+            return;
+        }
         if matches!(
             self.source_code_server_runtime.failure,
             Some(
