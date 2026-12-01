@@ -30,7 +30,8 @@
 //! `accounts-reconnect` (its sign-in waiting), `accounts-code` (waiting with the code box and
 //! Details open), `accounts-connected`, `accounts-wrong` (signed in to another account),
 //! `accounts-blockers` (Codex sessions to pause), `accounts-defaults` / `accounts-rules` (Claude
-//! rules), `accounts-add`, `accounts-add-codex`, `accounts-add-waiting`, `accounts-menu` (the
+//! rules), `accounts-add`, `accounts-add-codex`, `accounts-add-pick` (Add account's provider
+//! list), `accounts-add-antigravity` (Add Antigravity), `accounts-add-waiting`, `accounts-menu` (the
 //! helper's ⋯ menu), `accounts-guide`, `accounts-connect` (a sign-in in progress),
 //! `accounts-uninstall`, `accounts-error`, `accounts-loading`, `accounts-empty` (no saved
 //! accounts), `accounts-swap-missing` (Claude Swap missing and Codex Swap's install failed: the

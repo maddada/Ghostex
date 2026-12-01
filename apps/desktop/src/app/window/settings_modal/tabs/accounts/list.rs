@@ -38,33 +38,7 @@ impl AccountsTab {
                 .bg(hsla(p.hairline))
                 .into_any_element()
         };
-        let mut children: Vec<AnyElement> = vec![
-            div()
-                .px(px(2.0))
-                .pt(px(2.0))
-                .pb(px(4.0))
-                .child(settings_sized_button(
-                    p,
-                    "accounts-add",
-                    "Add account",
-                    Some(icon::PLUS),
-                    None,
-                    if matches!(
-                        pane,
-                        Pane::AddPick | Pane::Add(_) | Pane::AddUsage(_) | Pane::AddHub
-                    ) {
-                        SizedButtonVariant::Primary
-                    } else {
-                        SizedButtonVariant::Outline
-                    },
-                    SizedButtonSize::Sm,
-                    false,
-                    None,
-                    |page: &mut Self, _window, cx| page.select_pane(Pane::AddPick, cx),
-                    cx,
-                ))
-                .into_any_element(),
-        ];
+        let mut children: Vec<AnyElement> = Vec::new();
         for (index, provider) in self.sign_in_providers(cx).iter().copied().enumerate() {
             if index > 0 {
                 children.push(divider());
@@ -119,7 +93,7 @@ impl AccountsTab {
             if accounts.is_empty() {
                 continue;
             }
-            if children.len() > 1 {
+            if !children.is_empty() {
                 children.push(divider());
             }
             children.push(self.render_list_header(p, provider));
@@ -132,6 +106,10 @@ impl AccountsTab {
             children.push(divider());
             children.extend(hubs);
         }
+        if !children.is_empty() {
+            children.push(divider());
+        }
+        children.push(self.render_list_add(p, data, pane, cx));
         v_flex()
             .id("accounts-list")
             .w(px(LIST_WIDTH))
@@ -142,6 +120,75 @@ impl AccountsTab {
             .border_color(hsla(p.hairline))
             .bg(hsla(p.raised))
             .children(children)
+            .into_any_element()
+    }
+
+    /// The list's foot: the logos of the providers with no account here yet (each starts that
+    /// provider's sign-in, as its row in Add account does) over the Add account button.
+    ///
+    /// CDXC:Settings 2026-12-01 DECISION:
+    /// User: "we need to show icons for accounts they didn't add at bottom of list of accounts and have button called Add account (ppl dont kno how to add an account)". Cursor, Antigravity and Copilot get no group in the list until one is added, so their logos sit at its foot; Claude and Codex always have a group with its own "No accounts added" row, so they are not repeated there. The one Add account button moved here from the top of the list (supersedes that part of the Settings 2026-11-05 decision below).
+    fn render_list_add(
+        &mut self,
+        p: &SettingsPalette,
+        data: &AccountsState,
+        pane: &Pane,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let missing: Vec<&'static str> = self
+            .offered_usage_providers(cx)
+            .into_iter()
+            .filter(|provider| data.listed(provider).is_empty())
+            .collect();
+        let hover = p.foreground_alpha(0.06);
+        let any_missing = !missing.is_empty();
+        let logos = h_flex()
+            .gap(px(4.0))
+            .children(missing.into_iter().map(|provider| {
+                let pick_data = data.clone();
+                div()
+                    .id(SharedString::from(format!("accounts-add-{provider}")))
+                    .size(px(28.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(MODAL_RADIUS_CONTROL))
+                    .border_1()
+                    .border_color(hsla(p.hairline))
+                    .cursor_pointer()
+                    .hover(move |this| this.bg(hsla(hover)))
+                    .tooltip(tooltip_text(format!("Add {}", provider_label(provider))))
+                    .on_click(cx.listener(move |page, _: &ClickEvent, _window, cx| {
+                        page.pick_provider(provider, &pick_data, cx)
+                    }))
+                    .child(account_logo(p, provider, 15.0))
+            }));
+        v_flex()
+            .px(px(2.0))
+            .pt(px(2.0))
+            .pb(px(2.0))
+            .gap(px(8.0))
+            .when(any_missing, |this| this.child(logos))
+            .child(settings_sized_button(
+                p,
+                "accounts-add",
+                "Add account",
+                Some(icon::PLUS),
+                None,
+                if matches!(
+                    pane,
+                    Pane::AddPick | Pane::Add(_) | Pane::AddUsage(_) | Pane::AddHub
+                ) {
+                    SizedButtonVariant::Primary
+                } else {
+                    SizedButtonVariant::Outline
+                },
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, _window, cx| page.select_pane(Pane::AddPick, cx),
+                cx,
+            ))
             .into_any_element()
     }
 

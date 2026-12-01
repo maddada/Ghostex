@@ -4004,10 +4004,12 @@ settings to defaults. Settings: `agentSignIns`,
 `readChatsOutsideGhostex` (only you can change them, not an agent).
 
 Settings > Accounts saves Claude and Codex logins, and shows the usage of
-Cursor, Copilot and Antigravity accounts. The left side has one **Add account**
-button over each provider's accounts, each with a usage bar (or "Sign in
-needed" when a login stopped working: its Reconnect is on the right), and the
-Claude and Codex rules. Within each provider, turned-off accounts (Disabled)
+Cursor, Copilot and Antigravity accounts. The left side lists each provider's
+accounts, each with a usage bar (or "Sign in needed" when a login stopped
+working: its Reconnect is on the right), and the Claude and Codex rules. At its
+foot sit the logos of Cursor, Antigravity and Copilot while none of that kind is
+added (click one to sign in to it) and one **Add account** button, which lists
+every provider. Within each provider, turned-off accounts (Disabled)
 sit at the bottom, below the ones in use and the ones that need a sign-in. Click one
 to see it on the right: its usage bars with reset times (labelled 5 hours, 7
 days and Fable), Name, **Use this account** (Automatically: Ghostex may start sessions on
@@ -4089,7 +4091,11 @@ cancelled or failed switch leaves you on it. If Antigravity shows no sign-in
 page because it is still signed in, the switch ends and says so: sign out in
 Antigravity itself, then press Sign in. Antigravity chats use the new
 account too. A sign-in a chat started shows in the same box, so the code can go
-in either place. The phone's Usage page lists the entry too, and the phone's
+in either place. Antigravity works with one account per computer, the one
+signed in there: switching between several accounts on one computer isn't
+recommended, since it can get an account banned. To use another account, sign
+it in on another computer and run a coordinator's threads there (CLIProxyAPI
+is no way around it: Ghostex won't use a hub that holds an Antigravity login). The phone's Usage page lists the entry too, and the phone's
 Accounts screen has **Sign in** for it when Antigravity is signed out (Google's
 page opens on the phone; paste the code and press **Finish**). Switch Google
 account stays on the computer from start to finish: while one runs, the phone

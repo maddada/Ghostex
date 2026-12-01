@@ -588,6 +588,9 @@ impl AccountsTab {
                         )
                     }),
             )
+            .when(provider == "antigravity", |this| {
+                this.child(antigravity_one_account_note(p))
+            })
             .child(flow)
             .into_any_element()
     }
@@ -935,6 +938,14 @@ impl AccountsTab {
                 }))
                 .into_any_element(),
         );
+        if antigravity {
+            blocks.push(
+                div()
+                    .mx(px(DETAIL_INSET))
+                    .child(antigravity_one_account_note(p))
+                    .into_any_element(),
+            );
+        }
         if draft.remove {
             blocks.push(self.render_remove_confirmation(p, account, busy, hide, cx));
         }
@@ -947,3 +958,18 @@ impl AccountsTab {
             .into_any_element()
     }
 }
+
+/// One Antigravity account per computer, on the Antigravity entry and on Add Antigravity.
+///
+/// CDXC:AgentProviders 2026-12-01 DECISION:
+/// User: "we need to explain that we dont support multi account on 1 machine for antigravity". A quiet note (not a row subtitle, CDXC:Settings 2026-09-09 in fields/row.rs) says Ghostex uses the one account signed in on this computer, that taking turns between several accounts on one computer can get an account banned, and that another account belongs on another computer, with a coordinator's threads there. It names no CLIProxyAPI: Ghostex refuses hubs that hold an Antigravity login (server/src/accounts/hub/mod.rs).
+fn antigravity_one_account_note(p: &SettingsPalette) -> AnyElement {
+    div()
+        .text_size(px(12.0))
+        .line_height(px(17.0))
+        .text_color(hsla(p.muted))
+        .child(ANTIGRAVITY_ONE_ACCOUNT)
+        .into_any_element()
+}
+
+const ANTIGRAVITY_ONE_ACCOUNT: &str = "Antigravity works with one account per computer: the one signed in here. Switching between several accounts on one computer isn't recommended, since it can get an account banned. To use another account, sign it in on another computer and run a coordinator's threads there.";

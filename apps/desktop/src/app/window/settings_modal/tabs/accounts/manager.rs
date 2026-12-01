@@ -263,6 +263,22 @@ impl AccountsTab {
         );
     }
 
+    /// The usage-only providers Add account offers. Cursor and Copilot sign in through this
+    /// computer's browser profiles and Antigravity reads this computer's agy, so another computer
+    /// offers none of them; Antigravity is offered on Linux and macOS only for now (gxserver's
+    /// `antigravity::supported_here`).
+    pub(crate) fn offered_usage_providers(&self, cx: &gpui::App) -> Vec<&'static str> {
+        if self.shown_machine_name(cx).is_some() {
+            return Vec::new();
+        }
+        super::data::USAGE_PROVIDERS
+            .into_iter()
+            .filter(|provider| {
+                *provider != "antigravity" || cfg!(any(target_os = "linux", target_os = "macos"))
+            })
+            .collect()
+    }
+
     /// Picking a provider in Add account: Claude and Codex start their sign-in at once (once their
     /// helper is there), Cursor, Antigravity and Copilot theirs.
     pub(crate) fn pick_provider(
@@ -339,22 +355,8 @@ impl AccountsTab {
                 .child(trailing)
         };
         let mut body: Vec<AnyElement> = vec![muted(p, "Choose a provider to sign in to.".into())];
-        // Cursor and Copilot sign in through this computer's browser profiles and Antigravity reads
-        // this computer's agy, so another computer offers only Claude and Codex.
         let machine_name = self.shown_machine_name(cx);
-        // Antigravity is offered on Linux and macOS only for now (gxserver's
-        // `antigravity::supported_here`).
-        let usage_providers: Vec<&'static str> = if machine_name.is_some() {
-            Vec::new()
-        } else {
-            super::data::USAGE_PROVIDERS
-                .into_iter()
-                .filter(|provider| {
-                    *provider != "antigravity"
-                        || cfg!(any(target_os = "linux", target_os = "macos"))
-                })
-                .collect()
-        };
+        let usage_providers = self.offered_usage_providers(cx);
         for provider in self
             .sign_in_providers(cx)
             .iter()
