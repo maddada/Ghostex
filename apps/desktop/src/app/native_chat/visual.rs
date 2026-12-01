@@ -726,7 +726,8 @@ fn tooltip(region: &Region, hover: Hover, scene: &Scene, p: &ChatAppearance) -> 
     let background: Hsla = if p.light {
         gpui::rgb(0xffffff).into()
     } else if p.window_glass {
-        crate::app::helpers::glass_lifted_from(p.background, p.light)
+        // CDXC:Tooltips 2026-12-01: solid, so the chart under it never reads through.
+        crate::app::helpers::glass_lifted_opaque_from(p.background, p.light)
     } else {
         gpui::rgb(0x1f1f23).into()
     };

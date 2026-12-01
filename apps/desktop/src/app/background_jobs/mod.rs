@@ -79,7 +79,8 @@ impl BackgroundJobs {
 }
 
 impl GhostexGpuiApp {
-    /// A job moved: the header redraws, the open popover too, and an empty list closes it.
+    /// A job moved: the header redraws, the open popover gets the new rows (it never reads the
+    /// app while it draws, #972), and an empty list closes it.
     pub(crate) fn background_jobs_changed(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(panel) = self
             .background_jobs
@@ -87,7 +88,8 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(gpui::WeakEntity::upgrade)
         {
-            panel.update(cx, |_, cx| cx.notify());
+            let rows = self.background_jobs.rows();
+            panel.update(cx, |panel, cx| panel.set_rows(rows, cx));
         }
         if self.background_jobs.jobs.is_empty()
             && self

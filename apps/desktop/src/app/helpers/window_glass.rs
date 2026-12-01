@@ -897,7 +897,13 @@ pub(crate) fn tooltip_background(menu: Hsla) -> Hsla {
 }
 
 /// How far a dark-mode tooltip's colour moves from the menu colour toward black.
-const TOOLTIP_DARKEN_DARK: f32 = 0.55;
+///
+/// CDXC:Tooltips 2026-12-01 DECISION: User, of the solid tooltips (Q5596): "looks good, ship this,
+/// just make the bg color slightly less dark". 35% toward black instead of 55%: still darker than
+/// the menu it sits beside, a step lighter than before. The web build (`apps/gpui-web`, `web.rs`),
+/// the web views (`--ghostex-tooltip-background` in packages/core-ui/styles/theme.css) and the
+/// Settings preview (bin/native_modal_demo/updates_menu_app.rs) keep the same value.
+const TOOLTIP_DARKEN_DARK: f32 = 0.35;
 
 /// How much of a frosted tooltip its fill covers: the frosted menus' coverage.
 pub(crate) fn frosted_tooltip_alpha() -> f32 {

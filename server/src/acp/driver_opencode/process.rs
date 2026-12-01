@@ -75,34 +75,47 @@ pub(super) fn stop_opencode_gracefully(
     }
 }
 
-pub(super) fn populate_catalog_and_metadata(
+/// How often a freshly started server's model list is read again while it settles, how many
+/// unchanged reads in a row count as settled, and when the reads stop regardless.
+const MODEL_LIST_SETTLE_POLL: Duration = Duration::from_millis(500);
+const MODEL_LIST_SETTLED_READS: usize = 6;
+const MODEL_LIST_SETTLE_LIMIT: Duration = Duration::from_secs(30);
+
+/// One read of the server's `/api/model` for the thread's folder.
+fn read_model_list(http: &OpenCodeHttp, encoded_dir: &str) -> Option<Value> {
+    http.request(
+        "GET",
+        &format!("/api/model?directory={encoded_dir}"),
+        None,
+        HTTP_TIMEOUT,
+    )
+    .ok()
+}
+
+/// The `provider/model` ids of an `/api/model` answer, which is what tells one list from another.
+fn model_list_ids(response: &Value) -> std::collections::BTreeSet<String> {
+    response
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|model| {
+            let provider = model.get("providerID").and_then(Value::as_str)?;
+            let id = model.get("id").and_then(Value::as_str)?;
+            Some(format!("{provider}/{id}"))
+        })
+        .collect()
+}
+
+/// Puts an `/api/model` answer in the thread's state: the rows the picker draws (`modelCatalog`),
+/// the models and variants a selection is checked against, and their context windows.
+fn apply_model_list(
     http: &OpenCodeHttp,
-    cwd: &str,
+    encoded_dir: &str,
+    models_resp: &Value,
     state: &Arc<Mutex<OpenCodeState>>,
 ) {
-    let encoded_dir = encode_query_component(cwd);
-    // Cold OpenCode servers may briefly return an empty model list; retry up to 3 times.
-    let mut models_resp = Value::Null;
-    for attempt in 0..3 {
-        if let Ok(resp) = http.request(
-            "GET",
-            &format!("/api/model?directory={encoded_dir}"),
-            None,
-            HTTP_TIMEOUT,
-        ) {
-            let count = resp
-                .get("data")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            models_resp = resp;
-            if count > 0 || attempt == 2 {
-                break;
-            }
-        }
-        thread::sleep(Duration::from_millis(350));
-    }
-
-    let lineup = crate::session_chat_opencode::lineup_entry(&models_resp, || {
+    let lineup = crate::session_chat_opencode::lineup_entry(models_resp, || {
         http.request(
             "GET",
             &format!("/api/provider?directory={encoded_dir}"),
@@ -155,6 +168,96 @@ pub(super) fn populate_catalog_and_metadata(
         }));
     }
 
+    let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+    s.available_models = Value::Array(available_models);
+    s.model_catalog = model_catalog;
+    s.model_variants = model_variants;
+    s.model_context_windows = model_context_windows;
+    s.update_window_for_current_model();
+}
+
+/// Reads the model list of a server that just started until it stops changing, and serves each
+/// new version as it appears.
+///
+/// CDXC:AgentProviders 2026-12-01 WHY:
+/// Issue #966: an OpenCode thread's picker had no OpenCode Go models, and DeepSeek picked from it billed OpenCode credits instead of the Go plan. A server `opencode serve` just started answers `/api/model` with a list that changes for its first seconds while its providers load (seen on OpenCode 2.4.3: 0, then 468 models, then 428, then the 394 that `opencode models` prints), and the thread kept the first non-empty answer, which can lack a whole provider such as `opencode-go`. That list then took the computer's place in the model pill (`menus::lifecycle::adopt_session_lineup`). The first answer still serves at once so the thread starts without waiting; this thread reads the list again every half second and adopts each change until it has stayed the same for three seconds (one stage lasted 1.5 seconds), so the picker ends with OpenCode's settled list, each model keyed by its provider and a name two providers share labelled with the provider (issue #482).
+fn settle_model_list(
+    http: Arc<OpenCodeHttp>,
+    encoded_dir: String,
+    first_ids: std::collections::BTreeSet<String>,
+    state: Arc<Mutex<OpenCodeState>>,
+    activity: OpenCodeActivityReporter,
+    process_gen: Arc<AtomicU64>,
+    my_gen: u64,
+) {
+    let spawned = thread::Builder::new()
+        .name("opencode-model-list".to_string())
+        .spawn(move || {
+            let started = Instant::now();
+            let mut served = first_ids;
+            let mut unchanged = 0;
+            while unchanged < MODEL_LIST_SETTLED_READS
+                && started.elapsed() < MODEL_LIST_SETTLE_LIMIT
+            {
+                thread::sleep(MODEL_LIST_SETTLE_POLL);
+                if process_gen.load(Ordering::Acquire) != my_gen {
+                    return;
+                }
+                let Some(response) = read_model_list(&http, &encoded_dir) else {
+                    continue;
+                };
+                let ids = model_list_ids(&response);
+                if ids.is_empty() || ids == served {
+                    unchanged += 1;
+                    continue;
+                }
+                unchanged = 0;
+                apply_model_list(&http, &encoded_dir, &response, &state);
+                served = ids;
+                activity.sync();
+            }
+        });
+    if let Err(err) = spawned {
+        eprintln!("[OpenCode Native] Failed to start the model list reader: {err}");
+    }
+}
+
+pub(super) fn populate_catalog_and_metadata(
+    http: &Arc<OpenCodeHttp>,
+    cwd: &str,
+    state: &Arc<Mutex<OpenCodeState>>,
+    activity: &OpenCodeActivityReporter,
+    process_gen: &Arc<AtomicU64>,
+    my_gen: u64,
+) {
+    let encoded_dir = encode_query_component(cwd);
+    // Cold OpenCode servers may briefly return an empty model list; retry up to 3 times.
+    let mut models_resp = Value::Null;
+    for attempt in 0..3 {
+        if let Some(resp) = read_model_list(http, &encoded_dir) {
+            let count = resp
+                .get("data")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            models_resp = resp;
+            if count > 0 || attempt == 2 {
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(350));
+    }
+
+    apply_model_list(http, &encoded_dir, &models_resp, state);
+    settle_model_list(
+        http.clone(),
+        encoded_dir.clone(),
+        model_list_ids(&models_resp),
+        state.clone(),
+        activity.clone(),
+        process_gen.clone(),
+        my_gen,
+    );
+
     let plan_paths = http
         .request(
             "GET",
@@ -206,14 +309,9 @@ pub(super) fn populate_catalog_and_metadata(
         .collect();
 
     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-    s.available_models = Value::Array(available_models);
-    s.model_catalog = model_catalog;
-    s.model_variants = model_variants;
-    s.model_context_windows = model_context_windows;
     s.plan_agent_paths = plan_paths;
     s.known_commands = known_commands;
     s.known_skills = known_skills;
-    s.update_window_for_current_model();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -360,7 +458,7 @@ pub(super) fn spawn_and_init_opencode(
     }
 
     // Load models, providers, agents (plan paths), commands, and skills.
-    populate_catalog_and_metadata(&http, &cfg.cwd, state);
+    populate_catalog_and_metadata(&http, &cfg.cwd, state, activity, process_gen, my_gen);
 
     // Subscribe to `/api/event` BEFORE creating/resuming/prompting so no events are missed.
     spawn_sse_loop(

@@ -2076,6 +2076,22 @@ pub fn handle_work_request(
             let detail = param_text(params, "detail").unwrap_or_default();
             let items = list_work_items(db, key)?;
             if params.get("fromThread").is_none() {
+                // The same question still open on this item is not asked twice (issue #971, the
+                // why is at `open_ask_repeat`): the open one's tag comes back, nothing changes.
+                let answers = param_text(params, "answers").unwrap_or_default();
+                match super::ask_guard::open_ask_repeat(&item.asks, &words, &answers) {
+                    Some(super::ask_guard::OpenAskRepeat::Same(tag)) => {
+                        let mut out = answer(&item, threads, db, key);
+                        out["alreadyOpen"] = json!(tag);
+                        return Ok((out, false));
+                    }
+                    Some(super::ask_guard::OpenAskRepeat::OtherAnswers(tag)) => {
+                        return Err(bad(format!(
+                            "{name} already asks this ({tag}, still open) with other answers. To change its answers, withdraw it first (`ghostex coordinator item ask {name} --withdraw {tag}`), then ask again."
+                        )));
+                    }
+                    None => {}
+                }
                 if let Some(refusal) = super::ask_guard::ask_refusal(&words, &detail, &items) {
                     return Err(bad(refusal));
                 }

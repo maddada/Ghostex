@@ -93,8 +93,8 @@ fn parked_client(sessions_dir: &Path, job: &str) -> Option<u32> {
             let record: Value =
                 serde_json::from_str(&fs::read_to_string(entry.path()).ok()?).ok()?;
             parked_on(&record, job)
+                .filter(|(pid, _)| process_alive(*pid, record["procStart"].as_str()))
         })
-        .filter(|(pid, _)| process_alive(*pid))
         .max_by_key(|(_, updated_at)| *updated_at)
         .map(|(pid, _)| pid)
 }
@@ -108,12 +108,27 @@ fn parked_on(record: &Value, job: &str) -> Option<(u32, i64)> {
 }
 
 #[cfg(unix)]
-fn process_alive(pid: u32) -> bool {
+fn process_alive(pid: u32, _proc_start: Option<&str>) -> bool {
     pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
 }
 
-#[cfg(not(unix))]
-fn process_alive(_pid: u32) -> bool {
+/// CDXC:SessionIdentity 2026-12-01 WHY:
+/// Claude's daemon runs on Windows too (`claude daemon`, jobs under `<config>/jobs/<job>`), and this check answered `false` there for every pid, so every hook from a daemon conversation was dropped as unattached and the session never showed working or done. A parked terminal counts while its process runs and, when its record carries `procStart` (a FILETIME on Windows), was created at that time, since Windows hands a dead pid to new processes. A process Windows refuses to open (another user's or a protected one) counts as running: its start cannot be read, and the pane walk still has to find it below a wmx host.
+#[cfg(windows)]
+fn process_alive(pid: u32, proc_start: Option<&str>) -> bool {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED};
+    match super::wmx_pane::Process::open(pid) {
+        Some(process) => {
+            process.running()
+                && super::wmx_pane::record_start_matches(process.created(), proc_start)
+        }
+        // SAFETY: reads this thread's last error, set by the OpenProcess call above.
+        None => pid != 0 && unsafe { GetLastError() } == ERROR_ACCESS_DENIED,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn process_alive(_pid: u32, _proc_start: Option<&str>) -> bool {
     false
 }
 

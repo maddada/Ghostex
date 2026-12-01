@@ -71,6 +71,11 @@ unsafe extern "C" {
     fn GhostexGpuiPrimaryMouseButtonDown() -> bool;
     fn GhostexGpuiDetachChildWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiDetachChildWindowWhileDragged(native_view: *mut std::ffi::c_void);
+    fn GhostexGpuiWindowHasParent(native_view: *mut std::ffi::c_void) -> bool;
+    fn GhostexGpuiAttachPageWindowToMainWindow(
+        native_view: *mut std::ffi::c_void,
+        main_native_view: *mut std::ffi::c_void,
+    );
     fn GhostexGpuiPointerScreenLocation(x: *mut f64, y: *mut f64) -> bool;
 }
 
@@ -230,6 +235,34 @@ pub(crate) fn detach_from_parent(native: NativeWindow) {
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
 pub(crate) fn detach_from_parent_while_dragged(native: NativeWindow) {
     unsafe { GhostexGpuiDetachChildWindowWhileDragged(native as *mut std::ffi::c_void) };
+}
+
+/// Whether the window is a child window of another now (macOS). A page window left on a display
+/// its parent's child cannot be shown on is not (CDXC:SessionChat 2026-12-01 in
+/// GpuiGhostexCapture.m); elsewhere windows are never taken off their owner, so this is true.
+pub(crate) fn has_parent(native: NativeWindow) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { GhostexGpuiWindowHasParent(native as *mut std::ffi::c_void) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = native;
+        true
+    }
+}
+
+/// Shows the page window as the main window's (macOS): its child window, or a window of its own
+/// carried by it when it sits on a display a child window cannot be shown on (CDXC:SessionChat
+/// 2026-12-01 in GpuiGhostexCapture.m).
+#[cfg(all(target_os = "macos", not(ghostex_web)))]
+pub(crate) fn attach_page_window_to_main_window(
+    native: NativeWindow,
+    main_native_view: *mut std::ffi::c_void,
+) {
+    unsafe {
+        GhostexGpuiAttachPageWindowToMainWindow(native as *mut std::ffi::c_void, main_native_view)
+    };
 }
 
 /// Keeps an ordinary window above other apps' windows while `on_top`, or puts it back among them.

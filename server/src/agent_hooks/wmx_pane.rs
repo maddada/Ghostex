@@ -179,7 +179,7 @@ impl Process {
         ok != 0 && code == STILL_ACTIVE
     }
 
-    fn created(&self) -> Option<u64> {
+    pub(super) fn created(&self) -> Option<u64> {
         use windows_sys::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
         let mut times: [FILETIME; 4] = unsafe { std::mem::zeroed() };
         let [creation, exit, kernel, user] = &mut times;

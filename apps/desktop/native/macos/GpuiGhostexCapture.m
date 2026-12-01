@@ -494,6 +494,15 @@ NSWindow *GhostexGpuiCarryingWindow(NSWindow *window) {
   return holder.window;
 }
 
+/// Whether `window` has to stay off `parent` to be shown where it is: with separate Spaces a child
+/// window is shown only on its parent's display, so one on another display stays a window of its
+/// own there (CDXC:SessionChat 2026-12-01 on `GhostexGpuiDetachChildWindowWhileDragged`).
+static bool GhostexGpuiStaysOffParent(NSWindow *window, NSWindow *parent) {
+  NSScreen *screen = window.screen;
+  NSScreen *home = parent.screen;
+  return NSScreen.screensHaveSeparateSpaces && screen != nil && home != nil && screen != home;
+}
+
 /// Takes a child window off its parent, so ordering the parent front never shows it again while it
 /// is put aside (a hidden Ghostex page, app/visual_page_hidden.rs).
 void GhostexGpuiDetachChildWindow(void *native_view) {
@@ -513,15 +522,21 @@ void GhostexGpuiDetachChildWindow(void *native_view) {
 /// CDXC:AppModal 2026-11-25 WHY:
 /// User: "even with pilot closed popups and questions lag, its a ghostex bug". A child window dragged by its own band (the page window, a dock row's question) trailed the pointer, while the main window and a popped-out session, the same window-server drag without a parent, glided. The window comes off its parent for the drag and goes back on at its new place once the button is up, at the parent's level and above it as before, so it moves with the main window again. `performDrag(with:)` returns at once and a mouse-up may never reach the app, so the button is polled. A window Ghostex put aside or attached again meanwhile (app/visual_page_hidden.rs) is left as it is; while the whole app is hidden the release waits for it to come back, since every window then reads as not visible. It goes back only onto a parent still on screen (not closed, not minimised), and until then `GhostexGpuiCarryingWindow` names that parent, so the window still counts as carried by it.
 /// Only the page window's and the dock question's bands ask for this (`child_window_drag_region`); every other drag region keeps the drag it always had. A parent in full screen keeps its child for the drag too: the child is in the parent's full-screen Space only as its child, so taking it off there could move it out of that Space.
+///
+/// CDXC:SessionChat 2026-12-01 WHY:
+/// Discord report (macOS): "when I drag the page's window over to that screen, it drags fine, when I release my mouse it snaps right back to being above Ghostex's main window on my main monitor." The reader wants to keep reading a page on another display while working on the main one. With "Displays have separate Spaces" on, a child window is only shown on its parent's display, so going back onto the main window at the drop put it in the main window's Space off that display, and the page window's settle (GitHub issue #560) then put it back over the main window. A window dropped on another display now stays there as a window of its own (`GhostexGpuiStaysOffParent`), still carried by the main window (`GhostexGpuiCarryingWindow`) so the next drag starts from it, and goes back onto the main window once it is dragged back to the main window's display.
 void GhostexGpuiDetachChildWindowWhileDragged(void *native_view) {
   NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
-  NSWindow *parent = window.parentWindow;
+  // A window left on another display has no parent, only the one carrying it.
+  NSWindow *parent = GhostexGpuiCarryingWindow(window);
   if (!window || !parent || (parent.styleMask & NSWindowStyleMaskFullScreen) != 0) {
     return;
   }
   objc_setAssociatedObject(window, &GhostexGpuiPutAsideKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   GhostexGpuiSetDragParent(window, parent);
-  [parent removeChildWindow:window];
+  if (window.parentWindow == parent) {
+    [parent removeChildWindow:window];
+  }
   __weak NSWindow *weakWindow = window;
   __weak NSWindow *weakParent = parent;
   NSTimer *timer = [NSTimer
@@ -544,10 +559,46 @@ void GhostexGpuiDetachChildWindowWhileDragged(void *native_view) {
                             objc_getAssociatedObject(child, &GhostexGpuiPutAsideKey) != nil;
                         if (owner && owner.isVisible && !owner.isMiniaturized && child.isVisible &&
                             !putAside && child.parentWindow == nil) {
-                          [owner addChildWindow:child ordered:NSWindowAbove];
+                          if (GhostexGpuiStaysOffParent(child, owner)) {
+                            GhostexGpuiSetDragParent(child, owner);
+                          } else {
+                            [owner addChildWindow:child ordered:NSWindowAbove];
+                          }
                         }
                       }];
   [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+}
+
+/// Whether the window of `native_view` is a child window now: false for a page window left on a
+/// display a child window cannot be shown on (CDXC:SessionChat 2026-12-01 above).
+bool GhostexGpuiWindowHasParent(void *native_view) {
+  NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
+  return window != nil && window.parentWindow != nil;
+}
+
+/// Shows the page window `modalNativeView` (just opened, or a hidden page brought back) as the main
+/// window's: its child window as every app modal is (`GhostexGpuiAttachAppModalWindowToMainWindow`),
+/// unless it sits on a display a child window cannot be shown on, where it stays a window of its
+/// own carried by the main window (CDXC:SessionChat 2026-12-01 above).
+void GhostexGpuiAttachAppModalWindowToMainWindow(void *modalNativeView, void *mainNativeView);
+void GhostexGpuiAttachPageWindowToMainWindow(void *modalNativeView, void *mainNativeView) {
+  @autoreleasepool {
+    NSWindow *window = GhostexGpuiCaptureWindowOfView(modalNativeView);
+    NSWindow *mainWindow = GhostexGpuiCaptureWindowOfView(mainNativeView);
+    if (window == nil || mainWindow == nil || window == mainWindow ||
+        !GhostexGpuiStaysOffParent(window, mainWindow)) {
+      GhostexGpuiAttachAppModalWindowToMainWindow(modalNativeView, mainNativeView);
+      return;
+    }
+    if (window.parentWindow) {
+      [window.parentWindow removeChildWindow:window];
+    }
+    objc_setAssociatedObject(window, &GhostexGpuiPutAsideKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    GhostexGpuiSetDragParent(window, mainWindow);
+    window.level = mainWindow.level;
+    [window makeKeyAndOrderFront:nil];
+  }
 }
 
 /// The display that holds the point (`x`, `y`) in GPUI's global space (CoreGraphics' global

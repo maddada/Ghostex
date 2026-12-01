@@ -11,7 +11,7 @@ const overlayTooltipBorderStyle: React.CSSProperties = {
 };
 
 const tooltipSurfaceStyle: React.CSSProperties = {
-  background: 'var(--ghostex-tooltip-background, rgba(24, 24, 24, 0.98))',
+  background: 'var(--ghostex-tooltip-background, rgb(24, 24, 24))',
   ...overlayTooltipBorderStyle,
   borderRadius: 'var(--ghostex-tooltip-radius, 8px)',
   boxShadow: 'var(--ghostex-tooltip-shadow, 0 12px 30px rgba(0, 0, 0, 0.35))',

@@ -235,6 +235,22 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
             create["accountUserNamed"] = json!(true);
         }
     }
+    // Without --account, a Claude or Codex thread starts on its agent's account with the most
+    // room left, under the weekly cap (issue #970, thread_account.rs), and the receipt says which
+    // and why.
+    let account_receipt = if create.get("account").is_none() {
+        let cap = match flag_text(&parsed.flags, "maxWeekly") {
+            Some(text) => super::thread_account::parse_cap(&text).map_err(CliError::Other)?,
+            None => super::thread_account::setup_cap(&local_flags),
+        };
+        let choice = thread_account_choice(&agent_rows[0], &agent_id, &project_id, cap, &flags)?;
+        if let super::thread_account::Choice::Picked { number, .. } = &choice {
+            create["account"] = json!(number);
+        }
+        super::thread_account::receipt(&choice, cap)
+    } else {
+        None
+    };
     // `--read-only`: gxserver starts the agent in its read-only mode, or refuses an agent that has
     // none (CDXC:Coordinators 2026-11-13 in server/src/coordinators/read_only.rs).
     let read_only = parsed.flags.truthy("readOnly");
@@ -291,7 +307,11 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
         if !computer_name.is_empty() {
             thread["computer"] = json!(computer_name);
         }
-        let result = json!({ "ok": true, "status": "starting", "note": note, "thread": thread });
+        let mut result =
+            json!({ "ok": true, "status": "starting", "note": note, "thread": thread });
+        if let Some(account) = &account_receipt {
+            result["account"] = account.clone();
+        }
         if parsed.flags.truthy("json") {
             print_json(&result);
         } else {
@@ -301,6 +321,9 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
                 if let Some(value) = result["thread"].get(key) {
                     compact[key] = value.clone();
                 }
+            }
+            if let Some(account) = &account_receipt {
+                compact["account"] = account.clone();
             }
             println!("{compact}");
         }
@@ -511,6 +534,9 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
     if chrome {
         result["thread"]["chrome"] = json!(true);
     }
+    if let Some(account) = &account_receipt {
+        result["account"] = account.clone();
+    }
     if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
         result["thread"]["branch"] = json!(branch);
     }
@@ -540,9 +566,67 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
         if status == "pending" {
             compact["note"] = json!(note);
         }
+        if let Some(account) = result.get("account") {
+            compact["account"] = account.clone();
+        }
         println!("{compact}");
     }
     Ok(())
+}
+
+/// What start-thread does about the account of a thread on `agent_row` without `--account`: reads
+/// the agent's accounts fresh on the computer the thread runs on (`flags`) and picks one
+/// (thread_account.rs). An agent that is not Claude or Codex, or runs on its own login, has
+/// nothing to pick.
+fn thread_account_choice(
+    agent_row: &Value,
+    agent_id: &str,
+    project_id: &str,
+    cap: Option<f64>,
+    flags: &crate::ghostex_cli::args::Flags,
+) -> CliResult<super::thread_account::Choice> {
+    use super::thread_account::Choice;
+    let icon = agents::text(agent_row, "icon");
+    let provider = match icon {
+        "claude" | "codex" => Some(icon),
+        _ => super::usage_room::provider_of(agent_id).filter(|p| matches!(*p, "claude" | "codex")),
+    };
+    let Some(provider) = provider else {
+        return Ok(Choice::Nothing);
+    };
+    if agent_row["usesOwnLogin"] == true {
+        return Ok(Choice::Nothing);
+    }
+    let label = if provider == "claude" {
+        "Claude"
+    } else {
+        "Codex"
+    };
+    // A reading older than two minutes is read again (accounts/runtime.rs `refresh`); if that
+    // fails, the last one kept.
+    let mut params = json!({ "operation": "roster" });
+    if !project_id.is_empty() {
+        params["projectId"] = json!(project_id);
+    }
+    let roster = match call_gxserver_rpc("/api/agentAccounts", &params, flags) {
+        Ok(roster) => roster,
+        Err(_) => {
+            params["cachedOnly"] = json!(true);
+            match call_gxserver_rpc("/api/agentAccounts", &params, flags) {
+                Ok(roster) => roster,
+                Err(error) => {
+                    return Ok(Choice::Left {
+                        why: format!(
+                            "the {label} accounts could not be read ({error}), so Ghostex's Account for new sessions rule decides"
+                        ),
+                        rule: None,
+                    })
+                }
+            }
+        }
+    };
+    super::thread_account::choose(provider, label, &roster, cap, chrono::Utc::now())
+        .map_err(CliError::Other)
 }
 
 /// What `created_or_late` needs to hand a late create over to this computer's gxserver.
