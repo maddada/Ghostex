@@ -3034,12 +3034,8 @@ impl NativeChatView {
             .as_ref()
             .map(|input| input.read(cx).selected_range())
             .unwrap_or(self.draft.len()..self.draft.len());
-        let start = self.draft[..selection.start.min(self.draft.len())]
-            .encode_utf16()
-            .count();
-        let end = self.draft[..selection.end.min(self.draft.len())]
-            .encode_utf16()
-            .count();
+        let start = super::utf16_offset_clamped(&self.draft, selection.start);
+        let end = super::utf16_offset_clamped(&self.draft, selection.end);
         self.invoke(
             json!({"type": "insertBoardReference", "reference": reference, "text": self.draft, "start": start, "end": end}),
             cx,
