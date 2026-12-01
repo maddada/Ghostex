@@ -292,38 +292,6 @@ pub(crate) fn spawn_session_git_status_refresh_task(
                 {
                     log_session_git_status_refresh_failure(&pass_state, &error.message);
                 }
-                /*
-                CDXC:StateSync 2026-07-29-00:00:
-                The per-project `origin` remote probe rides this same blocking
-                worker and this same 60s wake-up instead of adding a fifth
-                background task: it is the same kind of work (time-boxed git
-                spawns feeding a TTL cache that presentation only reads), and its
-                own 10-minute TTL means almost every pass here is a no-op that
-                spawns nothing. A failure in one pass must not skip the other, so
-                they are independent statements rather than a `?` chain.
-                */
-                if let Err(error) = run_project_git_remote_refresh_once(&pass_state, true) {
-                    log_project_git_remote_refresh_failure(&pass_state, &error.message);
-                }
-                /*
-                CDXC:Icons 2026-07-29 (discovered icons):
-                The project-icon discovery pass rides the same worker and the
-                same wake-up as the two git passes above, for the same reasons:
-                it is bounded filesystem work feeding a TTL cache presentation
-                only reads, and with a 10/30-minute TTL almost every pass here
-                finds nothing stale and touches no files at all. Project icons
-                render in both sidebar versions, so this pass deliberately does
-                not share the V2-only git-data gate. Independent statement, so a
-                failure in one pass never skips another.
-                */
-                // CDXC:MultiRepo 2026-11-27: the repos each project folder covers, from the disk
-                // alone (no git runs), so a repo cloned into a folder shows up within a minute.
-                if let Err(error) = run_project_repos_refresh_once(&pass_state) {
-                    log_project_icon_refresh_failure(&pass_state, &error.message);
-                }
-                if let Err(error) = run_project_icon_refresh_once(&pass_state) {
-                    log_project_icon_refresh_failure(&pass_state, &error.message);
-                }
                 // Work mode's Linear and `gh` status rides right after the git pass, which it reads.
                 if let Err(error) = super::work_mode_sync::run_work_mode_refresh_once(&pass_state) {
                     super::work_mode_sync::log_work_mode_refresh_failure(
@@ -358,12 +326,43 @@ pub(crate) fn spawn_session_git_status_refresh_task(
             if abandoned_readers > 0 {
                 log_session_git_status_reader_abandoned(&refresh_state, abandoned_readers);
             }
-            /*
-            The `origin` probe keeps its own counter and its own event name: the
-            two passes run different commands against different directories, so
-            reporting one under the other's name would send anyone reading the
-            log to the wrong probe.
-            */
+
+            tokio::select! {
+                _ = shutdown_rx.recv() => break,
+                _ = tokio::time::sleep(SESSION_GIT_STATUS_REFRESH_INTERVAL) => {}
+            }
+        }
+    })
+}
+
+/// Refreshes per-project git origin/root, discovered icon, and multi-repo membership independently
+/// of the session git-status pass so slow session probes never delay project identity or icons.
+pub(crate) fn spawn_project_metadata_refresh_task(
+    state: &Arc<AppState>,
+) -> tokio::task::JoinHandle<()> {
+    let refresh_state = state.clone();
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        loop {
+            let pass_state = refresh_state.clone();
+            let pass_result = tokio::task::spawn_blocking(move || {
+                if let Err(error) = run_project_git_remote_refresh_once(&pass_state, true) {
+                    log_project_git_remote_refresh_failure(&pass_state, &error.message);
+                }
+                if let Err(error) = run_project_icon_refresh_once(&pass_state) {
+                    log_project_icon_refresh_failure(&pass_state, &error.message);
+                }
+                if let Err(error) = run_project_repos_refresh_once(&pass_state) {
+                    log_project_icon_refresh_failure(&pass_state, &error.message);
+                }
+            })
+            .await;
+            if pass_result.is_err() {
+                log_project_git_remote_refresh_failure(
+                    &refresh_state,
+                    "project metadata refresh task join failed",
+                );
+            }
             let abandoned_remote_readers =
                 session_git_status::take_abandoned_project_git_remote_readers();
             if abandoned_remote_readers > 0 {
@@ -521,6 +520,66 @@ Cost: with a 10-minute TTL almost every 60s pass finds nothing stale and spawns
 nothing at all. A pass only emits deltas for projects whose remote actually
 CHANGED, which for real repositories is approximately never.
 */
+/// Project IDs that currently have at least one live (`running`) or pinned session, so their
+/// family roots get probed first under the 24-per-pass budget instead of alphabetical order.
+fn priority_project_ids(db: &rusqlite::Connection) -> HashSet<String> {
+    db.prepare(
+        "SELECT DISTINCT projectId FROM sessions WHERE lifecycleState = 'running' OR isPinned = 1",
+    )
+    .and_then(|mut stmt| {
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows.filter_map(Result::ok).collect())
+    })
+    .unwrap_or_default()
+}
+
+/// Builds deduplicated published project probe paths with live/pinned projects first (each bucket
+/// sorted alphabetically for determinism).
+fn prioritized_project_paths(
+    projects: &[Value],
+    priority_ids: &HashSet<String>,
+    key_of: fn(&Value) -> Option<String>,
+) -> Vec<String> {
+    let mut priority_paths: Vec<String> = Vec::new();
+    let mut other_paths: Vec<String> = Vec::new();
+    let mut priority_seen: HashSet<String> = HashSet::new();
+    for project in projects {
+        if !crate::presentation::should_include_presentation_project(project) {
+            continue;
+        }
+        let is_priority = project
+            .get("projectId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| priority_ids.contains(id));
+        if !is_priority {
+            continue;
+        }
+        let Some(path) = key_of(project) else {
+            continue;
+        };
+        if priority_seen.insert(path.clone()) {
+            priority_paths.push(path);
+        }
+    }
+    priority_paths.sort();
+
+    let mut seen = priority_seen;
+    for project in projects {
+        if !crate::presentation::should_include_presentation_project(project) {
+            continue;
+        }
+        let Some(path) = key_of(project) else {
+            continue;
+        };
+        if seen.insert(path.clone()) {
+            other_paths.push(path);
+        }
+    }
+    other_paths.sort();
+    priority_paths.extend(other_paths);
+    priority_paths
+}
+
 pub(crate) fn run_project_git_remote_refresh_once(
     state: &Arc<AppState>,
     enabled: bool,
@@ -535,24 +594,17 @@ pub(crate) fn run_project_git_remote_refresh_once(
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let projects = repository.list_projects()?;
-    let mut paths: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for project in &projects {
-        if !crate::presentation::should_include_presentation_project(project) {
-            continue;
-        }
-        let Some(path) = project_git_remote::project_git_remote_key(project) else {
-            continue;
-        };
-        if seen.insert(path.clone()) {
-            paths.push(path);
-        }
-    }
+    let priority_ids = priority_project_ids(&db);
+    let paths = prioritized_project_paths(
+        &projects,
+        &priority_ids,
+        project_git_remote::project_git_remote_key,
+    );
 
-    let changed: HashSet<String> =
-        project_git_remote::refresh_project_git_remote_cache(&paths, enabled)
-            .into_iter()
-            .collect();
+    let (changed_list, definitive) =
+        project_git_remote::refresh_project_git_remote_cache_with_results(&paths, enabled);
+    project_git_remote::persist_project_git_remote_results_to_db(&db, &definitive, &paths);
+    let changed: HashSet<String> = changed_list.into_iter().collect();
     if changed.is_empty() {
         return Ok(());
     }
@@ -582,8 +634,8 @@ discovers that icon for its own projects and ships it in presentation.
 Scope, keying, and cost mirror the `origin` pass exactly: only the projects
 presentation publishes (parked and hidden ones cost nothing), keyed on the
 worktree FAMILY ROOT so a project and its worktrees share one answer, and a delta
-only for projects whose icon CONTENT actually changed — which for a real
-repository is approximately never.
+only for projects whose icon CONTENT actually changed (which for a real
+repository is approximately never).
 
 It is a separate pass rather than an extra step inside the `origin` one so that a
 failure, a budget, or a TTL change on either side stays local to that probe.
@@ -597,19 +649,8 @@ pub(crate) fn run_project_icon_refresh_once(
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let projects = repository.list_projects()?;
-    let mut paths: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for project in &projects {
-        if !crate::presentation::should_include_presentation_project(project) {
-            continue;
-        }
-        let Some(path) = project_icon::project_icon_key(project) else {
-            continue;
-        };
-        if seen.insert(path.clone()) {
-            paths.push(path);
-        }
-    }
+    let priority_ids = priority_project_ids(&db);
+    let paths = prioritized_project_paths(&projects, &priority_ids, project_icon::project_icon_key);
 
     let changed: HashSet<String> = project_icon::refresh_project_icon_cache(&paths)
         .into_iter()

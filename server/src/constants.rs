@@ -213,4 +213,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0087_session_agent_restarts",
     "0088_coordinator_thread_notes",
     "0089_keep_coordinator_threads_under_coordinator",
+    "0090_project_git_remote_cache",
 ];

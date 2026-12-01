@@ -233,6 +233,29 @@ pub fn run_project_git_remote_probe_command(cwd: &str, args: &[&str]) -> Option<
     run_git_probe_command_counted(cwd, args, &ABANDONED_PROJECT_GIT_REMOTE_READERS)
 }
 
+/// Status-preserving variant for `project_git_remote`: returns `Some((code, stdout))` only when
+/// git spawned and exited normally, and `None` on spawn failure, timeout, signal termination, or
+/// abandoned output reader so transient failures never masquerade as "not a git repository".
+pub fn run_project_git_remote_probe_command_with_status(
+    cwd: &str,
+    args: &[&str],
+) -> Option<(i32, String)> {
+    let mut command = Command::new(crate::platform::git_program::git_for_reads());
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let (status, output) = run_command_bounded_with_status(
+        command,
+        GIT_COMMAND_TIMEOUT,
+        COMMAND_READER_GRACE,
+        &ABANDONED_PROJECT_GIT_REMOTE_READERS,
+        true,
+    )?;
+    status.code().map(|code| (code, output))
+}
+
 fn run_git_probe_command_counted(
     cwd: &str,
     args: &[&str],
