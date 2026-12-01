@@ -226,17 +226,23 @@ pub(crate) fn apply_gpui_component_theme(cx: &mut App) {
     // CDXC:Theming 2026-09-23 DECISION: User: tooltips "dont fit the glass look". gpui-component's
     // tooltip paints `tokens.popover`, which kept the stock near-black, so it now takes the same
     // tinted menu colour as the app's menus.
-    // Under glass tooltips draw in the frosted tooltip window, which paints this token at the
-    // frosted alpha, so it takes the same lifted colour as the other frosted menus.
-    // Without glass dark mode darkens it (`tooltip_background`); under glass it is the frosted
-    // menus' material (CDXC:Tooltips 2026-10-15).
-    theme.tokens.popover = if window_glass_active() {
-        frosted_tooltip_fill(titlebar_popup_menu_background())
-            .opacity(1.0)
-            .into()
-    } else {
-        tooltip_background(titlebar_popup_menu_background()).into()
-    };
+    // CDXC:Tooltips 2026-12-01 DECISION:
+    // User, of the Settings > Extensions info-mark tooltip with the row text reading straight
+    // through it: "tooltip is not readable, too transparent :( please fix for this page and all
+    // other pages that have similar tooltips". Every tooltip bubble is solid: the tooltip colour
+    // (`tooltip_background`: the menus' colour, darkened in dark mode) at full alpha, with glass
+    // on or off. Under glass this token used to be the frosted menus' 60% / 75% fill
+    // (`frosted_tooltip_fill(..).opacity(1.0)`, and `opacity` multiplies, so it stayed
+    // see-through), meant for the frosted tooltip window's own blur; since tooltips draw inside
+    // their window (CDXC:Theming 2026-11-29 in helpers/floating_glass.rs) nothing blurs under
+    // them, so the page's text read through the bubble. Over an art theme the bubble keeps the
+    // blurred artwork under it (Q228, `install_tooltip_backdrop`), which never shows the page.
+    // Supersedes the glass half of CDXC:Tooltips 2026-10-15 for bubbles drawn in their window.
+    // SEE-ALSO: bin/native_modal_demo/updates_menu_app.rs (`apply_gpui_component_theme`, the
+    // preview's copy of these colours).
+    theme.tokens.popover = tooltip_background(titlebar_popup_menu_background())
+        .alpha(1.0)
+        .into();
     theme.popover_foreground = titlebar_popup_menu_foreground();
     theme.border = titlebar_popup_menu_border_color();
     gpui_component::tooltip::set_frosted_tooltip_alpha(frosted_tooltip_alpha());
