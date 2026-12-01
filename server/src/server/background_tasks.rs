@@ -353,7 +353,7 @@ pub(crate) fn spawn_project_metadata_refresh_task(
                     log_project_icon_refresh_failure(&pass_state, &error.message);
                 }
                 if let Err(error) = run_project_repos_refresh_once(&pass_state) {
-                    log_project_icon_refresh_failure(&pass_state, &error.message);
+                    log_project_repos_refresh_failure(&pass_state, &error.message);
                 }
             })
             .await;
@@ -522,9 +522,13 @@ CHANGED, which for real repositories is approximately never.
 */
 /// Project IDs that currently have at least one live (`running`) or pinned session, so their
 /// family roots get probed first under the 24-per-pass budget instead of alphabetical order.
+/// Written as a `UNION` so SQLite uses `idx_sessions_lifecycle_updated` and
+/// `idx_sessions_presentation_kept` instead of scanning the full `sessions` table.
 fn priority_project_ids(db: &rusqlite::Connection) -> HashSet<String> {
     db.prepare(
-        "SELECT DISTINCT projectId FROM sessions WHERE lifecycleState = 'running' OR isPinned = 1",
+        "SELECT projectId FROM sessions WHERE lifecycleState = 'running' \
+         UNION \
+         SELECT projectId FROM sessions WHERE isPinned = 1",
     )
     .and_then(|mut stmt| {
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
@@ -601,14 +605,28 @@ pub(crate) fn run_project_git_remote_refresh_once(
         project_git_remote::project_git_remote_key,
     );
 
+    let pass_started_at = now_iso();
     let (changed_list, definitive) =
         project_git_remote::refresh_project_git_remote_cache_with_results(&paths, enabled);
-    project_git_remote::persist_project_git_remote_results_to_db(&db, &definitive, &paths);
+    // Re-read projects after probes complete so any project added or unparked mid-pass is kept
+    // out of pruning and also receives deltas if it shares a changed family root.
+    let fresh_projects = repository.list_projects()?;
+    let fresh_wanted_paths: Vec<String> = fresh_projects
+        .iter()
+        .filter(|project| crate::presentation::should_include_presentation_project(project))
+        .filter_map(project_git_remote::project_git_remote_key)
+        .collect();
+    project_git_remote::persist_project_git_remote_results_to_db(
+        &db,
+        &definitive,
+        &fresh_wanted_paths,
+        &pass_started_at,
+    );
     let changed: HashSet<String> = changed_list.into_iter().collect();
     if changed.is_empty() {
         return Ok(());
     }
-    for project in &projects {
+    for project in &fresh_projects {
         if !crate::presentation::should_include_presentation_project(project) {
             continue;
         }
@@ -722,6 +740,19 @@ pub(crate) fn log_project_icon_refresh_failure(state: &Arc<AppState>, message: &
     let _ = state.logger.log(GxserverLogInput {
         level: LogLevel::Warn,
         event: "projectIconRefreshFailed".to_string(),
+        server_id: Some(state.metadata.server_id.clone()),
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: Some(message.to_string()),
+        details: None,
+    });
+}
+
+pub(crate) fn log_project_repos_refresh_failure(state: &Arc<AppState>, message: &str) {
+    let _ = state.logger.log(GxserverLogInput {
+        level: LogLevel::Warn,
+        event: "projectReposRefreshFailed".to_string(),
         server_id: Some(state.metadata.server_id.clone()),
         request_id: None,
         client: None,
