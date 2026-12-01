@@ -121,7 +121,9 @@ impl GpuiAgentsHubCatalogBuilder {
         if let Some(parent) = resolved.parent() {
             self.insert_open_path_if_allowed(parent);
         }
+        // A linked folder's files resolve outside `root_path`; name them by where they sit.
         let name = gpui_relative_path_name(&resolved, root_path)
+            .or_else(|| gpui_relative_path_name(candidate_path, root_path))
             .unwrap_or_else(|| gpui_file_name_string(&resolved));
         Some(serde_json::json!({
             "id": gpui_agents_hub_file_id(&resolved),
@@ -137,7 +139,12 @@ impl GpuiAgentsHubCatalogBuilder {
             return None;
         }
         let metadata = fs::metadata(&resolved).ok()?;
-        if metadata.is_file() && metadata.len() <= GPUI_AGENTS_HUB_MAX_FILE_BYTES {
+        let max_bytes = if self.allowed_files.contains(&resolved) {
+            GPUI_AGENTS_HUB_CLAUDE_JSON_MAX_FILE_BYTES
+        } else {
+            GPUI_AGENTS_HUB_MAX_FILE_BYTES
+        };
+        if metadata.is_file() && metadata.len() <= max_bytes {
             Some(resolved)
         } else {
             None
@@ -712,7 +719,8 @@ pub(crate) fn gpui_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild {
         builder.home_path(&[".claude"]),
         "Global Claude Code settings and MCP configuration.",
         gpui_agents_hub_existing_files(vec![
-            builder.home_path(&[".claude.json"]),
+            // Where Claude Code keeps it (USERPROFILE on Windows), the file allowed_files names.
+            ghostex_paths::agent_homes::claude_json_path(&home),
             builder.home_path(&[".claude", "settings.json"]),
             builder.home_path(&[".claude", "settings.local.json"]),
         ]),
