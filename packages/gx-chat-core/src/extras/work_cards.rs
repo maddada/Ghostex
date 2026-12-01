@@ -1098,13 +1098,18 @@ pub(crate) fn snooze_end(ask: &Value, key: &str, state: &ChatState) -> i64 {
         .unwrap_or(0)
 }
 
-/// Snooze for 1, 6 or 24 hours, as the dock's cards offer it (`command` per hours).
+/// Snooze for 1 hour, 6 hours, 24 hours or 1 week, as the dock's cards offer it (`command` per hours).
 pub(crate) fn snooze_choices(snooze: impl Fn(u64) -> Value) -> Value {
     Value::Array(
-        [(1, "1 hour"), (6, "6 hours"), (24, "24 hours")]
-            .into_iter()
-            .map(|(hours, label)| json!({ "label": label, "command": snooze(hours) }))
-            .collect(),
+        [
+            (1, "1 hour"),
+            (6, "6 hours"),
+            (24, "24 hours"),
+            (168, "1 week"),
+        ]
+        .into_iter()
+        .map(|(hours, label)| json!({ "label": label, "command": snooze(hours) }))
+        .collect(),
     )
 }
 

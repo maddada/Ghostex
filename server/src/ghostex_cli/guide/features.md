@@ -5293,7 +5293,7 @@ version of the Projects features in Cursor and Claude Code.
   your words" and settle the question), **Open** for a form or page, and a ⋯
   menu with **Show in chat** (scrolls to the reply of the turn that asked it),
   **Dismiss** (takes it away for good and tells the agent), **Snooze** (1 hour,
-  6 hours or 24 hours: it leaves the list and the counts and comes back by
+  6 hours, 24 hours or 1 week: it leaves the list and the counts and comes back by
   itself, also after a restart), **Copy as Markdown** and **Mention** (puts the
   item in the chat box to talk about it). An answer, Open, a link or a ⋯ pick
   closes the panel, a Reply closes it once the reply is taken, and its X or
@@ -8024,7 +8024,7 @@ A Ghostex form or page you want to answer another time can be put off
 with For later on its card: it stops counting as unanswered (no pink dot, no count
 on the chat's ? pill, no notification) but stays answerable, and Back to
 unanswered on the card undoes it. Answering it ends For later by itself. To put
-one off for a while instead, Snooze it for 1 hour, 6 hours or 24 hours: a form
+one off for a while instead, Snooze it for 1 hour, 6 hours, 24 hours or 1 week: a form
 has Snooze beside Skip all (on its card and in its popup), and a page's floating
 window has Snooze in its ⋯ menu, which also closes the window. A snoozed form or
 page leaves the list of things that need you and the unanswered counts until its

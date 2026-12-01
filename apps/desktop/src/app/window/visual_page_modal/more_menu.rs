@@ -502,6 +502,9 @@ impl GpuiVisualPageModalWindow {
 ///
 /// CDXC:SessionChat 2026-11-25 DECISION:
 /// User, picking option A of the menu mockup: "A (but bit darker bg in darkmode pls)". Light mode is A's white glass at 70%; dark mode is a step darker than A's grey glass (#3A3A40 at 60%): #2C2C32 at 70%, still grey glass and well above the app's #171717 pop-ups.
+///
+/// CDXC:SessionChat 2026-12-01 DECISION:
+/// User, asking for the Live page ⋯ menu to be darker on Windows and macOS ("please make this kind of dropdown darker on windows and mac"), picked option B (Q5629, "deep-charcoal"): #1A1A1E at 80% on macOS and 88% on Windows (higher alpha on Windows counters DWM Acrylic's grey luminosity wash), solid #1A1A1E without glass. Light mode is unchanged. Supersedes the 2026-11-25 dark-mode #2C2C32 at 70% fill.
 fn menu_ink(light: bool) -> MenuInk {
     let frosted = host_windows_blur();
     if light {
@@ -525,13 +528,18 @@ fn menu_ink(light: bool) -> MenuInk {
             muted: gpui::rgb(0xa6a6ae).into(),
             icon: gpui::rgb(0xd4d4d8).into(),
             hover: gpui::rgba(0xffffff1a).into(),
-            border: gpui::rgba(0xffffff24).into(),
-            line: gpui::rgba(0xffffff17).into(),
-            top_edge: gpui::rgba(0xffffff17).into(),
+            border: gpui::rgba(0xffffff1f).into(),
+            line: gpui::rgba(0xffffff14).into(),
+            top_edge: gpui::rgba(0xffffff13).into(),
             fill: if frosted {
-                gpui::rgba(0x2c2c32b3).into()
+                gpui::rgba(if cfg!(target_os = "windows") {
+                    0x1a1a1ee0
+                } else {
+                    0x1a1a1ecc
+                })
+                .into()
             } else {
-                gpui::rgb(0x2c2c32).into()
+                gpui::rgb(0x1a1a1e).into()
             },
         }
     }
