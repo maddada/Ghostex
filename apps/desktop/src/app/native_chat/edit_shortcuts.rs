@@ -336,6 +336,7 @@ impl NativeChatView {
                     .iter()
                     .chain(self.files_links_input.iter())
                     .chain(self.boost_filter.iter())
+                    .chain(self.sign_in_code.field.iter().map(|(_, input, _)| input))
                     .chain(self.secret_fields())
                     .chain(self.board.topic_edit.iter().map(|(input, _)| input))
                     .chain(
@@ -605,6 +606,7 @@ impl NativeChatView {
                 self.files_links_input
                     .iter()
                     .chain(self.boost_filter.iter())
+                    .chain(self.sign_in_code.field.iter().map(|(_, input, _)| input))
                     .map(|input| input.focus_handle(cx)),
             )
             .chain(

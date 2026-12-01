@@ -63,6 +63,19 @@ impl RemoteIntegrations {
             .as_str()
             .map(str::to_string)
     }
+
+    /// Whether the machine's last answer says it can already create symbolic links (`Some(true)`);
+    /// `None` while the first request is still out, and `Some(false)` when it failed, so the
+    /// Developer Mode notice shows instead of staying hidden without an answer.
+    pub(super) fn can_create_symlinks(&self) -> Option<bool> {
+        match (&self.status, &self.error) {
+            (Some(status), _) => Some(super::super::windows_link_notice::can_create_symlinks(
+                status,
+            )),
+            (None, Some(_)) => Some(false),
+            (None, None) => None,
+        }
+    }
 }
 
 impl IntegrationsTab {
@@ -103,8 +116,10 @@ impl IntegrationsTab {
         );
     }
 
+    /// A picked machine's integrations; on Windows also this computer's own answer, which only the
+    /// Developer Mode notice reads (`can_create_symlinks`).
     pub(super) fn load_remote_integrations(&mut self, cx: &mut Context<Self>) {
-        if self.shown_machine.is_some() {
+        if self.shown_machine.is_some() || cfg!(target_os = "windows") {
             self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
         }
     }

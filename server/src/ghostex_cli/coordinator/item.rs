@@ -363,11 +363,27 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     match params.get("op").and_then(Value::as_str).unwrap_or(verb) {
         "add" => println!("{name} added: {}", one_line(&item)),
         "ask" => {
+            // The same question was still open on the item (issue #971): its tag, not a new ask.
+            let already = agents::text(&item, "alreadyOpen").to_string();
             let ask = item["asks"]
                 .as_array()
-                .and_then(|asks| asks.last())
+                .and_then(|asks| {
+                    if already.is_empty() {
+                        asks.last()
+                    } else {
+                        asks.iter().find(|ask| agents::text(ask, "tag") == already)
+                    }
+                })
                 .cloned()
                 .unwrap_or(Value::Null);
+            if !already.is_empty() {
+                println!(
+                    "{name} already asks this as {already} (still open), so it was not asked again: {}",
+                    agents::text(&ask, "text")
+                );
+                println!("  {}", one_line(&item));
+                return Ok(());
+            }
             println!(
                 "{name} asks {}: {}{}{}",
                 agents::text(&ask, "tag"),

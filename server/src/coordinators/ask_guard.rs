@@ -13,7 +13,7 @@
 //! server/src/coordinators/playbook.md ("Asking the user").
 
 use super::user_handoff::unquoted;
-use super::work::WorkItem;
+use super::work::{parse_answers, WorkAsk, WorkItem};
 
 /// Minimum length (in trimmed, whitespace-collapsed characters) for a question's description so the
 /// user has enough detail to decide without opening the chat or hunting for context.
@@ -603,4 +603,52 @@ pub fn choices_refusal(detail: &str, answers: &[String], free_text: bool) -> Opt
 /// Why `ghostex visual check` refuses a ```questions block question, or `None` when it may stand.
 pub fn form_question_refusal(title: &str, detail: &str) -> Option<String> {
     check_question(title, detail, &[], "\"detail\"")
+}
+
+/// An open ask on the same item that a new `item ask` repeats.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OpenAskRepeat<'a> {
+    /// Same title and the same answers: the new ask is that one again (its tag).
+    Same(&'a str),
+    /// Same title, other answers (its tag).
+    OtherAnswers(&'a str),
+}
+
+// CDXC:Coordinators 2026-12-01 WHY:
+// Issue #971 (@aliyy-create): a coordinator re-ran `item ask` after the first call's output was cut
+// off, and the user saw the same question twice on one item. An ask whose title matches an open ask
+// on that item (case, spacing and punctuation aside) is not asked again: with the same answers
+// `item ask` hands back the open one's tag (exit 0, "already open"); with other answers it refuses
+// and says to withdraw the open one first, so one card never asks the same thing twice.
+/// The open ask among `asks` that a new ask titled `title` with stored `answers` ("A,B*") repeats.
+pub fn open_ask_repeat<'a>(
+    asks: &'a [WorkAsk],
+    title: &str,
+    answers: &str,
+) -> Option<OpenAskRepeat<'a>> {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|ch: char| !ch.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    // Labels only: which one is recommended does not make it another question.
+    let labels = |answers: &str| -> Vec<String> {
+        parse_answers(answers)
+            .iter()
+            .map(|answer| words(answer["label"].as_str().unwrap_or_default()).join(" "))
+            .collect()
+    };
+    let title = words(title);
+    if title.is_empty() {
+        return None;
+    }
+    let ask = asks
+        .iter()
+        .find(|ask| ask.is_open() && words(&ask.text) == title)?;
+    Some(if labels(&ask.answers) == labels(answers) {
+        OpenAskRepeat::Same(&ask.tag)
+    } else {
+        OpenAskRepeat::OtherAnswers(&ask.tag)
+    })
 }

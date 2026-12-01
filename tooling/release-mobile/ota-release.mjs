@@ -4,13 +4,16 @@
  * for the apps phones already have. No desktop builds, no Sparkle appcast, no tag, no GitHub release.
  *
  *   bun run release:ota [--platform android|ios] [--dry-run] [--force] [--skip-local-tests]
+ *                       [--whats-new "<line>" | --whats-new '<json array>']
  *       (= ota-release.mjs start) Checks the checkout like release:actions (gh auth, main, clean,
  *       HEAD == origin/main), shows what would publish and dispatches release-mobile-ota.yml.
  *       --dry-run prints the plan and the dispatch instead. --force publishes even when nothing
  *       changed in the phone app since the last update. A dry run reports the source checks it
  *       would refuse on instead of stopping, since it dispatches nothing. The phone commits since
  *       the last update become the update's short "What's new", which the phone's Settings > Updates
- *       shows; the dispatch hands it to the workflow (input whats_new).
+ *       shows as a bulleted list; the dispatch hands it to the workflow (input whats_new). The plan
+ *       prints the exact lines phones will see. --whats-new replaces them with lines in customer
+ *       words: one line as plain text (a newline starts another), or a JSON array of lines.
  *   ota-release.mjs check [--platform both|android|ios] [--expected-sha <sha>] [--plan-out <file>]
  *                         [--whats-new <json array>]
  *       The workflow's gate: refuses when a platform's runtime version has no installed app. The plan
@@ -38,7 +41,7 @@ import {
   nativeChanges,
   otaServer,
   parsePlatforms,
-  parseWhatsNew,
+  parseWhatsNewOption,
   planOtaRelease,
   runtimeInputFiles,
   verifyExport,
@@ -175,13 +178,18 @@ function whatsNewSince(platforms, served) {
   return changes.error ? [] : whatsNewFromCommits(changes.commits);
 }
 
-function printWhatsNew(whatsNew) {
-  if (whatsNew.length === 0) {
-    console.log("What's new (shown on phones): nothing to list");
-    return;
+function printWhatsNew(whatsNew, { source = 'built from the phone commits', hint = false } = {}) {
+  if (whatsNew.length === 0) console.log(`What's new (shown on phones, ${source}): nothing to list`);
+  else {
+    console.log(`What's new (shown on phones exactly like this, ${source}):`);
+    for (const line of whatsNew) console.log(`  - ${line}`);
   }
-  console.log("What's new (shown on phones):");
-  for (const line of whatsNew) console.log(`  - ${line}`);
+  if (hint) {
+    console.log(
+      `  To write it yourself in customer words: bun run release:ota -- --whats-new "One line a phone user understands"` +
+        ` (a newline in the text starts another line, or pass a JSON array of lines)`
+    );
+  }
 }
 
 function refuse(plan) {
@@ -213,11 +221,11 @@ async function check(options) {
   if (!plan.ok) refuse(plan);
   let whatsNew;
   try {
-    whatsNew = options.whatsNew ? parseWhatsNew(options.whatsNew) : whatsNewSince(plan.platforms, served);
+    whatsNew = options.whatsNew ? parseWhatsNewOption(options.whatsNew) : whatsNewSince(plan.platforms, served);
   } catch (error) {
     fail(`--whats-new: ${error.message}`);
   }
-  printWhatsNew(whatsNew);
+  printWhatsNew(whatsNew, { source: options.whatsNew ? 'from the dispatch' : undefined });
   if (options.planOut) {
     mkdirSync(path.dirname(path.resolve(options.planOut)), { recursive: true });
     writeFileSync(options.planOut, `${JSON.stringify({ ...plan, whatsNew }, null, 2)}\n`);
@@ -282,8 +290,13 @@ async function start(options) {
   const changes = base ? tryChanges(base) : null;
   const changed = changes !== null ? printChanges(changes, 'the last update') : undefined;
   if (!base) console.log('Changes since the last update: unknown (the served updates name different commits or none)');
-  const whatsNew = whatsNewSince(plan.platforms, served);
-  printWhatsNew(whatsNew);
+  let whatsNew;
+  try {
+    whatsNew = options.whatsNew ? parseWhatsNewOption(options.whatsNew) : whatsNewSince(plan.platforms, served);
+  } catch (error) {
+    fail(`--whats-new: ${error.message}`);
+  }
+  printWhatsNew(whatsNew, { source: options.whatsNew ? 'from --whats-new' : undefined, hint: !options.whatsNew });
   if (changed === 0 && !options.force) {
     fail('nothing changed in the phone app since the last update; pass --force to publish it again anyway');
   }

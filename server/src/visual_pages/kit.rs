@@ -462,6 +462,9 @@ gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-col
 ///
 /// CDXC:SessionChat 2026-11-04 DECISION:
 /// User, of a question page's send bar: "please always at the end of the inline html pages we must have a text area where i can write text and paste images there (should show thumbnails) so i can write more". Every `<gx-questions>` page ends, just above its send bar, with an "Anything else?" box the kit adds by itself (`.gx-notes`), unless the page's own last question is already a text question of that kind ("Anything else?", "Additional notes", "Notes", "Comments"). Its text arrives last in the answers under "Additional notes", the key the chat's inline forms use for their notes box (packages/gx-visual/src/questions.rs `NOTES_KEY`, numbered the same way when a question already answers under it), and an empty box sends nothing. Pasted images go through the same `/image` route and `[Image #N](path)` references as the question notes, so they reach the agent the same way; in this box they show as removable thumbnails rather than pills. A thumbnail is drawn from the pasted file itself; a small copy of each is kept with the page's draft (`thumbs`, up to about 24 KB in all, so the draft stays well under its 64 KiB limit), so a reopened page still shows them; any image without one shows as a pill.
+///
+/// CDXC:SessionChat 2026-12-01 WHY:
+/// The kit's note and text boxes are `contenteditable` boxes drawn over hidden textareas, so a page's own key handler that skips `input` and `textarea` still takes the reader's keys there. A page with an embedded slide or deck sample that steps on the arrow keys ("GITEX animated deck: plan", reported on Windows) stopped Left and Right from moving the caret in the "Other" note. Each box stops its key events from bubbling past itself, so the page's window and document handlers never see what the reader types; the kit's mention menu still sees them first (it listens while capturing), and Escape and Ctrl or Cmd+Enter (send) still bubble to the kit and the window.
 pub(super) const KIT_SCRIPT: &str = r#"<script>(function(){
 var OTHER="Other / none of these",SKIPPED="skipped",NOTES="Additional notes",OWN_NOTES=/^(anything else|any other|additional notes|other notes|notes|comments?)\b/i;
 var IMAGE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 8h.01"/><path d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"/><path d="m3 16 5-5c.928-.893 2.072-.893 3 0l5 5"/><path d="m14 14 1-1c.928-.893 2.072-.893 3 0l3 3"/></svg>';
@@ -575,7 +578,10 @@ function richBox(area){
   area.focus=function(){ed.focus();setCaret(ed,area.value.length);};
   ed.addEventListener("input",function(e){syncBox(area,e);});
   ed.addEventListener("compositionend",function(){syncBox(area);});
+  ["keyup","keypress"].forEach(function(type){ed.addEventListener(type,function(e){if(e.key!=="Escape")e.stopPropagation();});});
   ed.addEventListener("keydown",function(e){
+    /* The box keeps its keys from the page's own key handlers (see the SessionChat 2026-12-01 WHY on KIT_SCRIPT); Escape and Ctrl or Cmd+Enter still reach the kit and the window. */
+    if(e.key!=="Escape"&&!(e.key==="Enter"&&(e.ctrlKey||e.metaKey)))e.stopPropagation();
     if(area.readOnly||e.isComposing)return;
     /* Enter writes a line break into the text itself, so what the browser makes of it never decides the value. */
     if(e.key==="Enter"&&!e.ctrlKey&&!e.metaKey&&!e.altKey){

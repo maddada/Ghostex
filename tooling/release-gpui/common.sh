@@ -184,6 +184,16 @@ release_gpui_linux_rpm_arch() {
 	esac
 }
 
+# CDXC:OsIntegration 2026-11-30 WHY: a Ghostex.app on a mounted DMG gets registered with LaunchServices when
+# anything inspects it (codesign, the Finder layout), and the entry outlives the mount: 33 release checks left
+# "Ghostex.app" entries under ghostex-dmg-mounts.noindex/verify-*, each claiming the installed app's documents
+# and ghostex://. Unregister the app before detaching, while its path still resolves. Best effort.
+release_gpui_forget_mounted_app() {
+	local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+	[[ -x "$lsregister" && -d "$1/Ghostex.app" ]] || return 0
+	"$lsregister" -u "$1/Ghostex.app" >/dev/null 2>&1 || true
+}
+
 release_gpui_require_command() {
 	local command_name="$1"
 	command -v "$command_name" >/dev/null 2>&1 || {

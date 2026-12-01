@@ -53,7 +53,9 @@ mod classify;
 mod rules;
 mod screen;
 mod start_failure;
+mod terminal_sign_in;
 pub(crate) use start_failure::{account_emails_hidden, claude_slot_email};
+pub use terminal_sign_in::*;
 mod types;
 mod watchdog_store;
 

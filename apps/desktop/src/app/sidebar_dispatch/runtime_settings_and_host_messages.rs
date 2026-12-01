@@ -28,6 +28,10 @@ impl GhostexGpuiApp {
         }
         if self.system_color_scheme_is_light != system_is_light {
             self.system_color_scheme_is_light = system_is_light;
+            // Browser pages on System follow the desktop: their loading colour and the colour
+            // under them change with it, on the pages that are open too.
+            cef::refresh_browser_page_appearances();
+            self.refresh_browser_pane_backgrounds(cx);
             self.notify_native_chat_views(cx);
             self.sync_gpui_onboarding_system_appearance(system_is_light, cx);
             if settings
@@ -205,9 +209,13 @@ impl GhostexGpuiApp {
         for surface in live.chain(parked) {
             surface.update(cx, |surface, _| surface.refresh_workarea_theme(light));
         }
-        // Browser pages: the colour GPUI paints under the CEF child view must
-        // follow the theme, or hiding a page on a switch flashes the old one.
-        let browser_background = rgb(if light { 0xffffff } else { 0x0d0d0d }).into();
+        self.refresh_browser_pane_backgrounds(cx);
+    }
+
+    /// Browser pages: the colour GPUI paints under the CEF child view follows the Browser's mode,
+    /// or hiding a page on a switch flashes the old one.
+    pub(crate) fn refresh_browser_pane_backgrounds(&self, cx: &mut gpui::Context<Self>) {
+        let browser_background = cef::browser_pane_background();
         let parked_browser = self
             .parked_browser_runtimes_by_project
             .values()

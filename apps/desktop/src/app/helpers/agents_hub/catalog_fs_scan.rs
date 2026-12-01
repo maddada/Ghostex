@@ -90,7 +90,7 @@ pub(crate) fn gpui_agents_hub_open_path_in_finder(path: String) -> Result<(), St
     if normalized.is_empty() {
         return Err("Choose an Agents Hub path first.".to_string());
     }
-    let resolved = fs::canonicalize(normalized)
+    let resolved = canonicalize_simplified(Path::new(normalized))
         .map_err(|_| "The selected Agents Hub path is unavailable.".to_string())?;
     let metadata = fs::metadata(&resolved)
         .map_err(|_| "The selected Agents Hub path is unavailable.".to_string())?;
@@ -140,7 +140,7 @@ pub(crate) fn gpui_agents_hub_validate_catalog_file_path(
     if normalized.is_empty() {
         return Err("Choose an Agents Hub file first.".to_string());
     }
-    let resolved = fs::canonicalize(normalized)
+    let resolved = canonicalize_simplified(Path::new(normalized))
         .map_err(|_| "The selected Agents Hub file is unavailable.".to_string())?;
     let catalog = gpui_agents_hub_catalog_build();
     if catalog.file_paths.contains(&resolved) {
@@ -173,14 +173,14 @@ pub(crate) fn gpui_agents_hub_allowed_roots(home: &Path) -> Vec<PathBuf> {
         home.join(".rovodev"),
     ]
     .into_iter()
-    .filter_map(|path| fs::canonicalize(path).ok())
+    .filter_map(|path| canonicalize_simplified(&path).ok())
     .collect()
 }
 
 pub(crate) fn gpui_agents_hub_allowed_files(home: &Path) -> Vec<PathBuf> {
     [ghostex_paths::agent_homes::claude_json_path(&home)]
         .into_iter()
-        .filter_map(|path| fs::canonicalize(path).ok())
+        .filter_map(|path| canonicalize_simplified(&path).ok())
         .collect()
 }
 
@@ -397,6 +397,18 @@ pub(crate) fn gpui_agents_hub_plugin_root(plugin_file: &Path) -> Option<PathBuf>
         }
     }
     None
+}
+
+/// A plugin manifest, `.codex-plugin/plugin.json` or `.claude-plugin/plugin.json`, matched by
+/// path parts so Windows backslashes match too.
+pub(crate) fn gpui_agents_hub_is_plugin_manifest(candidate: &Path) -> bool {
+    gpui_file_name_string(candidate) == "plugin.json"
+        && candidate.parent().is_some_and(|parent| {
+            matches!(
+                gpui_file_name_string(parent).as_str(),
+                ".codex-plugin" | ".claude-plugin"
+            )
+        })
 }
 
 pub(crate) fn gpui_path_from_components(components: &[std::path::Component<'_>]) -> PathBuf {

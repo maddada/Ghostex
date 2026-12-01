@@ -112,7 +112,18 @@ impl SessionChatOptionDetector {
             .cache
             .lock()
             .ok()
-            .and_then(|cache| cache.get(&key).map(|entry| entry.value.clone()))
+            .and_then(|cache| {
+                cache
+                    .get(&key)
+                    .filter(|entry| {
+                        !crate::agents::screen_reading_predates_agent_switch(
+                            project_id,
+                            session_id,
+                            entry.fetched_at,
+                        )
+                    })
+                    .map(|entry| entry.value.clone())
+            })
             .unwrap_or_default();
         detected.notice = detected.notice.filter(|notice| {
             crate::session_chat_notice_progress::visible(project_id, session_id, notice)
@@ -139,14 +150,24 @@ impl SessionChatOptionDetector {
         // Native, with no terminal screen to read (Muse Code), is let through by its channel.
         if crate::session_chat_options::session_chat_option_agent(agent).is_none()
             && !crate::session_chat_composer::has_session_chat_composer_signature(agent)
+            && !crate::acp::family_options::is_acp_option_agent(agent)
             && crate::acp::channel::channel_state(project_id, session_id).is_none()
         {
             return crate::session_chat_options::SessionChatTerminalDetection::default();
         }
+        if crate::agents::draft_agent_switch_in_progress(project_id, session_id) {
+            return self.agent_switch_detection(project_id, session_id, agent);
+        }
         let key = session_observer_key(project_id, session_id);
         if !force {
             if let Ok(cache) = self.cache.lock() {
-                if let Some(entry) = cache.get(&key) {
+                if let Some(entry) = cache.get(&key).filter(|entry| {
+                    !crate::agents::screen_reading_predates_agent_switch(
+                        project_id,
+                        session_id,
+                        entry.fetched_at,
+                    )
+                }) {
                     // A startup miss is still waiting for the CLI to paint. Keep paced read clients on the same startup cadence as subscribed chat clients.
                     let ttl = if entry.value.attempted {
                         SESSION_CHAT_OPTION_CACHE_TTL
@@ -652,6 +673,29 @@ impl SessionChatOptionDetector {
             project_id,
             session_id,
         );
+    }
+
+    /// CDXC:Drafts 2026-11-30 WHY: While a new chat switches agent (`agents::DraftAgentSwitch`), the screen still shows the old agent, and readings taken off it are the old agent's model: a Claude chat switched to Cursor read "Opus 5.5 Ultracode" for seconds, and the chat, which reads again only at 2 and 6 s, kept that pill for over a minute. So during the switch every reading is the new agent's launch values, with no capture, and readings taken before the switch ended are not reused (`agents::screen_reading_predates_agent_switch`).
+    fn agent_switch_detection(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        agent: Option<&str>,
+    ) -> crate::session_chat_options::SessionChatTerminalDetection {
+        let options = open_gxserver_database(&self.paths).ok().and_then(|db| {
+            crate::session_chat_options::detect_session_chat_stored_options(
+                &DomainRepository::new(&db, self.server_id.as_str()),
+                &session_chat_hook_state_directory(&self.paths),
+                project_id,
+                session_id,
+                agent,
+            )
+        });
+        crate::session_chat_options::SessionChatTerminalDetection {
+            attempted: options.is_some(),
+            options,
+            ..Default::default()
+        }
     }
 
     /// Async handlers must not block the executor on a process spawn.

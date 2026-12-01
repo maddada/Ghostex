@@ -55,11 +55,11 @@ impl GhostexGpuiApp {
         if cef::init_permanently_failed() {
             let error = cef::runtime_start_error()
                 .unwrap_or_else(|| "CEF initialization already failed".to_string());
-            self.fail_web_runtime_start(format!("The web runtime could not start: {error}"), cx);
+            self.fail_web_runtime_start(error.to_string(), cx);
             return;
         }
         if let Err(error) = cef::initialize(cx) {
-            self.fail_web_runtime_start(format!("The web runtime could not start: {error:#}"), cx);
+            self.fail_web_runtime_start(format!("{error:#}"), cx);
             return;
         }
         crate::app::helpers::web_runtime::set_web_runtime_state(
@@ -79,10 +79,7 @@ impl GhostexGpuiApp {
                     if let Some(error) = cef::runtime_start_error() {
                         let _ = this.update(cx, |this, cx| {
                             this.cef_context_initialization_waiting = false;
-                            this.fail_web_runtime_start(
-                                format!("The web runtime could not start: {error}"),
-                                cx,
-                            );
+                            this.fail_web_runtime_start(error.to_string(), cx);
                         });
                         break;
                     }

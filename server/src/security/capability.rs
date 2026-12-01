@@ -125,6 +125,14 @@ impl Principal {
         )
     }
 
+    /// The person at one of your own devices: this computer's desktop app and web build, the
+    /// `ghostex` CLI in your own terminal, and your paired phones. Not an agent in a Ghostex pane
+    /// that reads the token file, and not another computer's agents (`Peer`).
+    pub fn is_users_own_caller(&self) -> bool {
+        self.is_owner_device()
+            && !(matches!(self, Self::LocalAgent) && crate::audit::token_file_names_session())
+    }
+
     /// Your own devices, including your paired computers: desktop/web (`Owner`, `LocalAgent`),
     /// paired phones (`Device`), and paired computers (`Peer`). Agents' session tokens (`Session`,
     /// including GBot API chats and coordinator threads), Collab guests (`Guest`), extensions

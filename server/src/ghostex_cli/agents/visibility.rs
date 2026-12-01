@@ -23,6 +23,14 @@ pub(crate) fn require_launchable_agent(
     if let Some(row) = visible.iter().find(|row| text(row, "agentId") == agent_id) {
         return Ok(row.clone());
     }
+    // An agent saved with `ghostex acp-agents add` is not a sidebar row; it starts by its id.
+    if let Some(saved) = crate::acp::local_command::find(agent_id) {
+        return Ok(json!({
+            "agentId": crate::acp::local_command::family_for_id(&saved.id),
+            "name": saved.name,
+            "icon": "acp",
+        }));
+    }
     let choices = visible
         .iter()
         .map(|row| format!("{} ({})", text(row, "agentId"), text(row, "name")))

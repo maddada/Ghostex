@@ -69,8 +69,8 @@ pub struct SessionMenuInput<'a> {
 pub struct SessionGroupMoves {
     pub project_list_id: String,
     pub groups: Vec<SessionGroupTarget>,
-    /// For a chat in No project: the projects Move to project can take it to (this computer's
-    /// own projects, without Ghostex's), as `(project id, name)`. Empty for every other row.
+    /// For a chat in No project: the projects Move to project can take it to (the chat's own
+    /// computer's projects, without Ghostex's), as `(project id, name)`. Empty for every other row.
     pub projects: Vec<(String, String)>,
 }
 
@@ -474,7 +474,7 @@ fn set_session_tag_value(message: &serde_json::Value) -> Option<Option<String>> 
     )
 }
 
-/// Move to project, on a chat in No project: a page of this computer's projects.
+/// Move to project, on a chat in No project: a page of the chat's own computer's projects.
 ///
 /// CDXC:Projects 2026-11-27 DECISION:
 /// User (Q5262 B, Q5284 A): a chat in No project moves to an existing project from its menu, at

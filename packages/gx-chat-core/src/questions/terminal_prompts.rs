@@ -332,13 +332,20 @@ pub fn terminal_notice_action_answer(
 }
 
 /// `terminalNoticeActionShortcutEligible`: whether the primary shortcut may trigger the action.
-/// Trust and Remember, Sign in, Reconnect, "Don't show again for this agent" and Update Codex are
-/// deliberately click-only: a shortcut meant to accept one prompt must not also change what
-/// happens on every later one, start a sign-in, or update the Codex every chat runs.
+/// Trust and Remember, every Sign in (and its Cancel), Reconnect, "Don't show again for this
+/// agent" and Update Codex are deliberately click-only: a shortcut meant to accept one prompt must
+/// not also change what happens on every later one, start or stop a sign-in, or update the Codex
+/// every chat runs.
 pub fn terminal_notice_action_shortcut_eligible(action: &TerminalNoticeAction) -> bool {
     action.kind != "trustAndRemember"
         && !matches!(
             action.id.as_str(),
-            "signInAccount" | "reconnectAccount" | "neverShowIgnoredFlags" | "updateCodexToStart"
+            "signInAccount"
+                | "reconnectAccount"
+                | "agentSignIn"
+                | "agentSignInCancel"
+                | "signInTerminal"
+                | "neverShowIgnoredFlags"
+                | "updateCodexToStart"
         )
 }

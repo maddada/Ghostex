@@ -97,6 +97,25 @@ pub(crate) async fn handle_events(
     let cut_outputs = query_value(&uri, "toolOutputs").as_deref() == Some("cut");
     // Project icons by ref on the sessions list for a phone that asked (sessions/icon_refs.rs).
     let icon_refs = query_value(&uri, "iconRefs").as_deref() == Some("1");
+    // The sign-in page's address and its sign-in id go to sockets on the main token or the owner's
+    // session from outside a Ghostex pane, and to the owner's paired phones (a device token that
+    // names its phone), Q216 in gx-chat-core questions/sign_in.rs. That includes the owner's other
+    // desktop over an SSH tunnel, whose chat core hides the link itself. Collab guests, agent
+    // sessions and connected computers' agents don't get it.
+    let paired_phone = authentication
+        .as_ref()
+        .and_then(Option::as_ref)
+        .is_some_and(|device| !device.device_id().is_empty());
+    let sign_in_link = share_scope.is_none()
+        && (paired_phone
+            || bearer_token(&headers)
+                .into_iter()
+                .chain(query_token.as_deref())
+                .any(|token| {
+                    crate::auth::is_expected_gxserver_auth_token(token, &state.auth_token)
+                        || state.security.session_tokens.is_owner_session(token)
+                }))
+        && !headers.contains_key(crate::audit::CALLER_SESSION_HEADER);
     ws.on_upgrade(move |socket| {
         handle_event_socket_scoped(
             socket,
@@ -108,6 +127,7 @@ pub(crate) async fn handle_events(
                 catalog_revision,
                 cut_outputs,
                 icon_refs,
+                sign_in_link,
             },
             authentication.flatten(),
         )
@@ -116,13 +136,15 @@ pub(crate) async fn handle_events(
 
 /// What a client asked of its event socket in the query: deflated frames (`encoding=deflate`), the
 /// model catalog it holds (`catalogRevision=`), cut tool outputs (`toolOutputs=cut`), project icons
-/// by ref on the sessions list (`iconRefs=1`).
+/// by ref on the sessions list (`iconRefs=1`), and whether the socket gets a chat's sign-in page
+/// address and sign-in id (`sign_in_link`).
 #[derive(Default)]
 pub(crate) struct SocketOptions {
     pub(crate) deflate: bool,
     pub(crate) catalog_revision: Option<String>,
     pub(crate) cut_outputs: bool,
     pub(crate) icon_refs: bool,
+    pub(crate) sign_in_link: bool,
 }
 
 /// What one `/api/events` socket carries, picked by its `stream` query value.
@@ -235,6 +257,7 @@ pub(crate) async fn handle_event_socket_scoped(
         catalog_revision,
         cut_outputs,
         icon_refs,
+        sign_in_link,
     } = options;
     let (mut socket_sender, mut socket_receiver) = socket.split();
     let (outbound_tx, mut outbound_rx) = state.event_hub.client_channel();
@@ -321,6 +344,11 @@ pub(crate) async fn handle_event_socket_scoped(
                 crate::session_chat_tool_outputs::cut_frame(event)
             } else {
                 event
+            };
+            let event = if sign_in_link {
+                event
+            } else {
+                crate::session_chat_agent_sign_in::frame_without_link(event)
             };
             let event = chat_frames.pass(event);
             let sent = match deflater.as_mut() {

@@ -76,6 +76,10 @@ pub struct CatalogAgent {
     pub groups: Vec<CatalogGroup>,
     /// One flat list in display order; grouping is layered on top of it.
     pub models: Vec<CatalogModel>,
+    /// The agents a Native Kiro session can run (`agentChoices`: value, label), which its picker's
+    /// Agent button lists, and the one it runs now (`currentAgent`).
+    pub agent_choices: Vec<(String, String)>,
+    pub current_agent: Option<String>,
 }
 
 impl CatalogAgent {
@@ -294,6 +298,20 @@ fn parse_agent(input: &Value) -> Option<CatalogAgent> {
             .filter(|command| !command.is_empty()),
         scope: fast_mode_input.and_then(|input| optional_string(input.get("scope"))),
     };
+    let agent_choices = object
+        .get("agentChoices")
+        .and_then(Value::as_array)
+        .map(|choices| {
+            choices
+                .iter()
+                .filter_map(|choice| {
+                    let value = optional_string(choice.get("value"))?;
+                    let label = optional_string(choice.get("label")).unwrap_or(value.clone());
+                    Some((value, label))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     Some(CatalogAgent {
         name,
         efforts,
@@ -301,6 +319,8 @@ fn parse_agent(input: &Value) -> Option<CatalogAgent> {
         fast_mode,
         groups,
         models,
+        agent_choices,
+        current_agent: optional_string(object.get("currentAgent")),
     })
 }
 

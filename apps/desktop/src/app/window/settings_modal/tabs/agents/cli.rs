@@ -181,6 +181,9 @@ impl CliJobInfo {
 #[derive(Clone, Debug, Default)]
 pub(super) struct CliState {
     pub(super) platform: String,
+    /// The machine can already create symbolic links, so the Windows Developer Mode notice hides
+    /// (`canCreateSymlinks`; tabs/windows_link_notice.rs).
+    pub(super) can_create_symlinks: bool,
     pub(super) executable_path: Option<String>,
     pub(super) version: Option<String>,
     pub(super) version_error: Option<String>,
@@ -215,6 +218,7 @@ impl CliState {
         }
         Some(Self {
             platform: nonempty(value, "platform").unwrap_or_default(),
+            can_create_symlinks: super::super::windows_link_notice::can_create_symlinks(value),
             executable_path: nonempty(value, "executablePath"),
             version: nonempty(value, "version"),
             version_error: nonempty(value, "versionError"),

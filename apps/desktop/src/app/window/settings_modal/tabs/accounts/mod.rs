@@ -11,6 +11,7 @@
 //! works without CEF. Only this computer is offered, as the desktop's React page did
 //! (`getAccountsConnections()` had one connection there).
 mod agent_reads;
+mod antigravity_sign_in;
 mod claude_ai_wait;
 pub(crate) mod client;
 mod cliproxy_guide;
@@ -26,6 +27,7 @@ mod menus;
 mod preview;
 mod remembered_form;
 mod rules;
+pub(crate) mod sign_in_code_box;
 mod sign_in_watch;
 mod usage_flow;
 pub(crate) mod widgets;
@@ -105,6 +107,10 @@ pub(crate) struct AccountsTab {
     pub(crate) open_menu: Option<String>,
     /// The Cursor, Antigravity or Copilot sign-in under way (`usage_flow.rs`).
     pub(crate) usage_sign_in: Option<usage_flow::UsageSignIn>,
+    /// The Antigravity entry's sign-in with its code box (`antigravity_sign_in.rs`).
+    pub(crate) antigravity_sign_in: Option<antigravity_sign_in::AntigravityFlow>,
+    /// The Antigravity entry whose pane already asked for a sign-in a chat runs.
+    pub(crate) antigravity_looked: Option<String>,
     /// The Add a hub form and the saved hubs' fields being edited (`hubs.rs`), by hub id (`new`
     /// for Add a hub).
     pub(crate) hub_drafts: HashMap<String, hubs::HubDraft>,
@@ -238,6 +244,8 @@ impl AccountsTab {
             pending_reconnect: None,
             open_menu: None,
             usage_sign_in: None,
+            antigravity_sign_in: None,
+            antigravity_looked: None,
             shown_machine: None,
             sign_ins_details: false,
         };
@@ -548,6 +556,15 @@ impl AccountsTab {
             return;
         }
         if let Some(Pane::Account(id)) = self.pane.clone() {
+            // A sign-in that ended stays on its pane only; one that runs keeps going.
+            self.antigravity_looked = None;
+            if self
+                .antigravity_sign_in
+                .as_ref()
+                .is_some_and(|flow| !flow.running())
+            {
+                self.antigravity_sign_in = None;
+            }
             self.commit_editor(&id, cx);
             self.editors.remove(&id);
             let key = format!("reconnect:{id}");
@@ -860,7 +877,7 @@ impl Render for AccountsTab {
         }
         // Don't allow on the sign-ins row: Ghostex reads no Claude or Codex account, so their
         // settings and accounts are left out instead of showing as empty; Cursor, Copilot and
-        // Antigravity (on Linux) stay
+        // Antigravity (on Linux and macOS) stay
         // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
         let denied = self.sign_ins_denied(cx);
         if !denied && let Some(section) = self.render_accounts_section(cx) {

@@ -234,6 +234,11 @@ pub const FIELDS: &[Field] = &[
         "unifiedWorkingSection",
         Kind::Toggle,
     ),
+    field(
+        "group_sessions_by_tags",
+        "groupSessionsByTags",
+        Kind::Toggle,
+    ),
     field("unified_session_order", "unifiedSessionOrder", Kind::Choice),
     field("pinned_session_order", "pinnedSessionOrder", Kind::Choice),
     field(

@@ -1,7 +1,8 @@
 //! The expanded panel of an Agents row (`settings-list-panel`). While the agent is off it holds
 //! only the CLI group and the Agent actions (`off_note`). While it is on, in these groups: Start (Name,
 //! Works like for custom agents, Command, Permission mode, Default interface for chat-capable
-//! agents, CDXC:AgentProviders 2026-08-27), Context (Claude Code only, claude_context.rs), CLI (the
+//! agents, CDXC:AgentProviders 2026-08-27), Context (Claude Code's in claude_context.rs; Antigravity's,
+//! OpenCode's and Grok's Compact idle chats in idle_compaction.rs), CLI (the
 //! agent CLI controls) and Session resume hook;
 //! then Duplicate as custom agent, Reset to defaults (built-in agents) and Delete agent (custom
 //! agents only: a built-in agent is turned off with its switch). Its rows sit inside the list
@@ -311,14 +312,20 @@ impl AgentsTab {
             )));
             if !agent.is_default {
                 let current = agent.icon.clone().unwrap_or_else(|| "custom".to_string());
-                let mut options: Vec<DropdownOption> = Vec::new();
-                if current == "custom" {
-                    options.push(DropdownOption {
-                        value: "custom".to_string(),
-                        label: "Nothing (plain command)".to_string(),
-                        icon: Some("custom".to_string()),
-                    });
-                }
+                // Offered for every custom agent, so an Any ACP agent (or one that works like
+                // another agent) can go back to a plain command; gxserver reads `custom` as "no
+                // type" (sidebar_hud/mutations.rs).
+                let mut options = vec![DropdownOption {
+                    value: "custom".to_string(),
+                    label: "Plain command".to_string(),
+                    icon: Some("custom".to_string()),
+                }];
+                // "Any ACP agent" (CDXC:AgentProviders 2026-11-29 in editor.rs).
+                options.push(DropdownOption {
+                    value: "acp".to_string(),
+                    label: "Any ACP agent".to_string(),
+                    icon: Some("acp".to_string()),
+                });
                 options.extend(default_agents().iter().map(|default| DropdownOption {
                     value: default.icon.clone(),
                     label: default.name.clone(),
@@ -336,9 +343,7 @@ impl AgentsTab {
                     false,
                     None,
                     move |page, value, _window, cx| {
-                        if value != "custom" {
-                            page.save_agent_fields(&works_agent, None, None, Some(value), cx);
-                        }
+                        page.save_agent_fields(&works_agent, None, None, Some(value), cx);
                     },
                     window,
                     cx,
@@ -383,6 +388,7 @@ impl AgentsTab {
                 command_input,
                 cx,
             )));
+            let acp_agent = agent.icon.as_deref() == Some("acp");
             let accept_supported = supports_accept_all(&agent.agent_id, agent.icon.as_deref());
             let mode = agent
                 .accept_all_mode
@@ -404,16 +410,20 @@ impl AgentsTab {
                 window,
                 cx,
             );
-            children.push(panel_child(setting_row(
-                p,
-                SharedString::from(format!("agent-permission-row-{agent_id}")),
-                RowSpec::new("Permission mode")
-                    .description("How the agent handles approvals when Ghostex starts it."),
-                None,
-                mode_select,
-                cx,
-            )));
-            if supports_chat_view(&agent.agent_id, agent.icon.as_deref()) {
+            // An ACP agent takes the chat's own Mode menu instead.
+            if !acp_agent {
+                children.push(panel_child(setting_row(
+                    p,
+                    SharedString::from(format!("agent-permission-row-{agent_id}")),
+                    RowSpec::new("Permission mode")
+                        .description("How the agent handles approvals when Ghostex starts it."),
+                    None,
+                    mode_select,
+                    cx,
+                )));
+            }
+            // An ACP agent runs only in Chat View, so it has no choice to make here.
+            if !acp_agent && supports_chat_view(&agent.agent_id, agent.icon.as_deref()) {
                 let (global, overrides) = {
                     let store = self.store.read(cx);
                     (
@@ -496,6 +506,15 @@ impl AgentsTab {
                     cx,
                 );
                 children.push(panel_child(session_mode_row));
+                // Antigravity's private profile, on the computers gxserver runs it on (Linux:
+                // server/src/acp/antigravity_profile.rs `supported_here`).
+                // It applies to Native chats only, so it shows only while Session mode is Native.
+                if family == "antigravity" && current_mode == "non-cli" && cfg!(target_os = "linux")
+                {
+                    for row in self.antigravity_profile_rows(p, window, cx) {
+                        children.push(panel_child(row));
+                    }
+                }
             }
             if let Some(catalog) = crate::app::gx_chat::current_model_catalog() {
                 let model_family = ghostex_gx_chat_core::menus::catalog::canonical_model_family(
@@ -578,6 +597,12 @@ impl AgentsTab {
             if agent.is_default && agent_id == super::claude_context::CLAUDE_AGENT_ID {
                 children.push(group_title(p, "Context"));
                 let rows = self.claude_context_rows(p, window, cx);
+                children.extend(rows.into_iter().map(panel_child));
+            }
+            // Compact idle chats, for the agents Ghostex compacts itself (idle_compaction.rs).
+            if let Some(row) = super::idle_compaction::row_for(agent) {
+                children.push(group_title(p, "Context"));
+                let rows = self.idle_compaction_rows(p, row, window, cx);
                 children.extend(rows.into_iter().map(panel_child));
             }
             // What a message sent to a busy OMP or Pi does (pi_messages.rs). A Power User Flag

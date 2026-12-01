@@ -54,6 +54,9 @@ static SPEC: LazyLock<MinimapSpec> = LazyLock::new(|| {
 /// The space between an arrow and the dashes, the design's 6px.
 const MINIMAP_ARROW_GAP: f32 = 6.0;
 
+/// The arrow's square hover box and click target.
+const MINIMAP_ARROW_SIZE: f32 = 22.0;
+
 pub(crate) struct MinimapMarker {
     /// The transcript row this dash jumps to.
     item: usize,
@@ -183,7 +186,7 @@ impl NativeChatView {
     /// An arrow above or below the dashes that steps one prompt up or down.
     ///
     /// CDXC:SessionChat 2026-11-28 DECISION:
-    /// User (Q5390 "Arrows show with the minimap", Q134 "No keys by default"): a previous and a next prompt arrow sit above and below the minimap's dashes, right-aligned with them, and show only with the minimap (it stays hidden until the pointer is over it, CDXC:SessionChat 2026-09-18). Each steps one prompt; the Previous Prompt and Next Prompt hotkeys do the same and have no key until one is set in Settings > Hotkeys. An arrow with no prompt that way is dimmed and does nothing.
+    /// User (Q5390 "Arrows show with the minimap", Q134 "No keys by default"): a previous and a next prompt arrow sit above and below the minimap's dashes, each chevron centred on the resting dashes' centre line, and show only with the minimap (it stays hidden until the pointer is over it, CDXC:SessionChat 2026-09-18). Each steps one prompt; the Previous Prompt and Next Prompt hotkeys do the same and have no key until one is set in Settings > Hotkeys. An arrow with no prompt that way is dimmed and does nothing.
     fn minimap_arrow(&self, previous: bool, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
         let target = self.minimap_step_target(previous);
         let (id, label, icon) = if previous {
@@ -202,6 +205,13 @@ impl NativeChatView {
         let group = SharedString::from(id);
         let hover = p.neutral_button_fills().hover;
         let foreground = p.foreground;
+        let size = MINIMAP_ARROW_SIZE * p.scale;
+        // The dashes are right-aligned, so a resting dash's centre sits half its width in from
+        // the rail's right edge. Pulling the box right by the difference puts the chevron on that
+        // line without changing the box or the rail; the shift lands in the column's own right
+        // padding, so nothing is clipped.
+        let resting_dash = SPEC.dash_widths.last().copied().unwrap_or(0.0) * SPEC.scale * p.scale;
+        let shift = (size - resting_dash).max(0.0) / 2.0;
         div()
             .w_full()
             .flex()
@@ -213,7 +223,8 @@ impl NativeChatView {
                     .group(group.clone())
                     .role(gpui::Role::Button)
                     .aria_label(label)
-                    .size(px(22.0 * p.scale))
+                    .size(px(size))
+                    .mr(px(-shift))
                     .rounded(px(6.0 * p.scale))
                     .flex()
                     .items_center()
@@ -268,7 +279,7 @@ impl NativeChatView {
         let padding = px(SPEC.padding_block * p.scale);
         let top_padding = px(SPEC.top_clearance * p.scale);
         // The two arrows and their gaps above and below the dashes.
-        let arrows = px(2.0 * (22.0 + MINIMAP_ARROW_GAP) * p.scale);
+        let arrows = px(2.0 * (MINIMAP_ARROW_SIZE + MINIMAP_ARROW_GAP) * p.scale);
         let available = (self.minimap.bounds.get().size.height - padding - top_padding - arrows)
             .max(px(0.0))
             .as_f32();

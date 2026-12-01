@@ -766,6 +766,12 @@ async fn read_state_with(
         .map_err(error)?;
     let mut state =
         json!({"agentId":definition.agent_id,"platform":std::env::consts::OS,"methods":methods});
+    // Windows only: hides the Developer Mode notice (server/src/platform/symlinks.rs).
+    if let Ok(Some(can_create_symlinks)) =
+        tokio::task::spawn_blocking(crate::platform::symlinks::windows_can_create_symlinks).await
+    {
+        state["canCreateSymlinks"] = json!(can_create_symlinks);
+    }
     let Some(path) = executable else {
         return Ok(state);
     };

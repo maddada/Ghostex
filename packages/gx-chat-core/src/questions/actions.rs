@@ -35,6 +35,9 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::DismissNotice => {
             effects.extend(dismiss_notice(state, notice.as_ref(), context));
         }
+        ActionKind::SignInCode => {
+            effects.extend(crate::questions::sign_in::send_code(state, action));
+        }
         ActionKind::NoticePrimary | ActionKind::NoticeSecondary => {
             let primary = action.kind == ActionKind::NoticePrimary;
             if let Some(answer) = notice_answer(state, notice.as_ref(), primary) {
@@ -613,7 +616,9 @@ fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect> {
         || (kind == "restartAgent"
             && matches!(
                 answer.get("actionId").and_then(Value::as_str),
-                Some("dismissUsageLimit" | "neverShowIgnoredFlags")
+                // "I've verified, continue" on Antigravity's verify card: the message is on its
+                // way, and gxserver keeps the card until Antigravity's next step lands.
+                Some("dismissUsageLimit" | "neverShowIgnoredFlags" | "continueAfterVerification")
             ))
     {
         state.questions.answered_notice_key = state.questions.active_notice_key.clone();

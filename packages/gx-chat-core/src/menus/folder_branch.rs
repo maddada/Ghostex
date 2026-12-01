@@ -57,7 +57,15 @@ pub fn menu(tray: &Value) -> Vec<Value> {
             .cloned()
             .unwrap_or_default()
     };
-    let branches = list("branches");
+    // gxserver lists This folder's branches by git's own naming rules in `folderBranches`
+    // (`café`, emoji names); `branches`, which the base branch menu shares, holds ASCII names
+    // only, and is all an older gxserver or the chat's branch chip answer carries.
+    let folder_branches = list("folderBranches");
+    let branches = if folder_branches.is_empty() {
+        list("branches")
+    } else {
+        folder_branches
+    };
     let current = tray.get("currentBranch").and_then(Value::as_str);
     let default = tray.get("defaultBranch").and_then(Value::as_str);
     let local: Vec<&str> = branches
@@ -217,6 +225,27 @@ fn action(label: &str, glyph: &str, command: Value) -> Value {
     json!({ "label": label, "glyph": glyph, "command": command })
 }
 
+/// Whether a worktree can start from `branch`: it is one of `branches`, the list the worktree's
+/// base branch is picked from and checked against on gxserver.
+///
+/// CDXC:Worktrees 2026-11-30 WHY:
+/// This folder's menu lists more names than that list since `folderBranches` (`café`, `feat/#123-hash`, emoji names), and "New worktree from <branch>" for one of them was refused on the pick and again on Send, because a worktree's base branch keeps the stricter rule (review of PR #946). The button is left out for them rather than that rule widened: the base branch goes into the worktree's folder and branch names and through every layer that creates the worktree, each of which checks it with the stricter rule on purpose. A name typed for Create is not a branch yet, so it gets no button either.
+fn worktree_can_start_from(state: &ChatState, branch: &str) -> bool {
+    state
+        .menus
+        .draft_worktree
+        .answer
+        .as_ref()
+        .and_then(|answer| answer.get("branches"))
+        .and_then(Value::as_array)
+        .is_some_and(|branches| {
+            branches
+                .iter()
+                .filter_map(name)
+                .any(|known| known == branch)
+        })
+}
+
 fn worktree_way_out(branch: &str) -> Value {
     action(
         &format!("New worktree from {branch}"),
@@ -240,6 +269,14 @@ pub fn prompt(state: &ChatState) -> Value {
         return Value::Null;
     };
     let branch = switch["branch"].as_str().unwrap_or_default();
+    // The ways on: a new worktree from the branch only when one can start from it.
+    let ways_on = |first: Option<Value>| {
+        first
+            .into_iter()
+            .chain(worktree_can_start_from(state, branch).then(|| worktree_way_out(branch)))
+            .chain(std::iter::once(cancel("Cancel")))
+            .collect::<Vec<_>>()
+    };
     match switch["state"].as_str() {
         Some("switching") => json!({
             "tone": "busy",
@@ -256,7 +293,7 @@ pub fn prompt(state: &ChatState) -> Value {
             json!({
                 "tone": "warn",
                 "message": format!("{session} is working in this folder, so it can't switch to {branch} now."),
-                "actions": [worktree_way_out(branch), cancel("Cancel")],
+                "actions": ways_on(None),
             })
         }
         Some("confirm") => {
@@ -275,11 +312,7 @@ pub fn prompt(state: &ChatState) -> Value {
                     "{changes} uncommitted change{} here would come along to {branch}.",
                     if changes == 1 { "" } else { "s" }
                 ),
-                "actions": [
-                    action("Switch and take them", "git-branch", command),
-                    worktree_way_out(branch),
-                    cancel("Cancel"),
-                ],
+                "actions": ways_on(Some(action("Switch and take them", "git-branch", command))),
             })
         }
         _ => json!({

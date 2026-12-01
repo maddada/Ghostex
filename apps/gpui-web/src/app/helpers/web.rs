@@ -185,12 +185,12 @@ pub(crate) fn frosted_menu_fill(color: gpui::Hsla) -> gpui::Hsla {
     color
 }
 
-/// The desktop's tooltip colour: the menu colour darkened toward black in dark mode (CDXC:Tooltips 2026-09-30 in the desktop's `window_glass.rs`).
+/// The desktop's tooltip colour: the menu colour darkened toward black in dark mode (CDXC:Tooltips 2026-09-30 and 2026-12-01 on `TOOLTIP_DARKEN_DARK` in the desktop's `window_glass.rs`).
 pub(crate) fn tooltip_background(menu: gpui::Hsla) -> gpui::Hsla {
     if crate::CHROME_LIGHT_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed) {
         menu
     } else {
-        menu.blend(gpui::black().opacity(0.55))
+        menu.blend(gpui::black().opacity(0.35))
     }
 }
 

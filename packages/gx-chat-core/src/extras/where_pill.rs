@@ -35,6 +35,9 @@ pub const WHERE_PILL_POLL: &str = "extras.wherePill";
 pub const POLL_MS: f64 = 30_000.0;
 /// How soon a read that failed is tried again.
 const RETRY_MS: f64 = 60_000.0;
+/// How soon the facts are read once more after a branch move: gxserver answers the first read with
+/// the branch at once and the lines changed it still had.
+const CATCH_UP_MS: f64 = 4_000.0;
 
 /// What the pill remembers between frames.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -47,6 +50,14 @@ pub struct WherePillState {
     pub started: bool,
     /// The session's gxserver is older than the read, so there is no pill and no more reads.
     pub unsupported: bool,
+    /// The branch chip's picker (`extras/branch_picker.rs`).
+    pub branches: crate::extras::branch_picker::BranchPickerState,
+    /// The branch gxserver's frames said that the facts were read again for, so one move reads
+    /// once.
+    pub reread_for: Option<Option<String>>,
+    /// The read in flight follows a branch move: the next one comes [`CATCH_UP_MS`] later, for the
+    /// counts gxserver was still reading.
+    pub catch_up: bool,
 }
 
 /// The pill applies to this chat: a started chat over a running session, not a draft.
@@ -73,12 +84,28 @@ fn read(state: &mut ChatState, request_id: u64) -> Effect {
     }
 }
 
-/// The first read, once the chat has started over a session.
+/// The first read, once the chat has started over a session, and a read as soon as gxserver's
+/// frames say the folder is on another branch than the facts name (a switch from the chip, or a
+/// `git switch` in a terminal: CDXC:Git 2026-11-30 in extras/branch_picker.rs).
 pub fn read_if_due(state: &mut ChatState, next_request_id: impl FnOnce() -> u64) -> Option<Effect> {
     let pill = &state.extras.where_pill;
-    if pill.started || pill.request.is_some() || !applies(state) {
+    if pill.request.is_some() || !applies(state) {
         return None;
     }
+    if !pill.started {
+        return Some(read(state, next_request_id()));
+    }
+    let data = pill.data.as_ref()?;
+    let said = crate::extras::branch_picker::frame_branch(state)?;
+    if said == text(data, "/git/branch") {
+        state.extras.where_pill.reread_for = None;
+        return None;
+    }
+    if pill.reread_for.as_ref() == Some(&said) {
+        return None;
+    }
+    state.extras.where_pill.reread_for = Some(said);
+    state.extras.where_pill.catch_up = true;
     Some(read(state, next_request_id()))
 }
 
@@ -112,7 +139,11 @@ pub fn settle_rpc(
                 pill.data = Some(result.clone());
                 state.core.request_publish();
             }
-            POLL_MS
+            if std::mem::take(&mut pill.catch_up) {
+                CATCH_UP_MS
+            } else {
+                POLL_MS
+            }
         }
         // An older gxserver has no `readSessionWhere` and refuses it without a sentence.
         RpcOutcome::Err { message, .. } if !message.chars().any(char::is_alphabetic) => {
@@ -137,7 +168,22 @@ pub fn settle_rpc(
 /// names (`groupId`), because only the host knows the session's machine.
 /// It is offered, and answered, only for a session on this computer: a folder on another
 /// computer cannot be revealed in the local file manager.
-pub fn handle(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
+/// The branch half's clicks are the picker's (`extras/branch_picker.rs`): `{do: "branches"}` reads
+/// the list the chip opens, `{do: "switchBranch", folderBranch, remote?, create?}` is a row.
+pub fn handle(
+    state: &mut ChatState,
+    action: &UserAction,
+    mut next_request_id: impl FnMut() -> u64,
+) -> Vec<Effect> {
+    match action.param("do").and_then(Value::as_str) {
+        Some("branches") => {
+            return crate::extras::branch_picker::read(state, next_request_id());
+        }
+        Some("switchBranch") => {
+            return crate::extras::branch_picker::pick(state, action, next_request_id());
+        }
+        _ => {}
+    }
     let Some(data) = state.extras.where_pill.data.as_ref() else {
         return Vec::new();
     };
@@ -285,7 +331,13 @@ pub fn document(state: &ChatState) -> Value {
     let machine = machine(state, data);
     let machine_name = machine["name"].as_str().unwrap_or_default().to_string();
     let git = data.get("git").filter(|git| git.is_object());
-    let branch = git.and_then(|git| text(git, "/branch"));
+    let read_branch = git.and_then(|git| text(git, "/branch"));
+    // gxserver's frames follow the folder's branch within a second or two; the read is every
+    // half minute.
+    let branch = match crate::extras::branch_picker::shown_branch(state) {
+        Some(shown) if git.is_some() => shown,
+        _ => read_branch.clone(),
+    };
     let worktree = data.get("worktree").filter(|worktree| worktree.is_object());
     // CDXC:Chief 2026-11-19 DECISION:
     // User, of an Ask Ghostex chat's pill and card reading "ghostex", "Not a git repository",
@@ -317,7 +369,8 @@ pub fn document(state: &ChatState) -> Value {
     match git {
         Some(git) => {
             let lines = match (number(git, "/additions"), number(git, "/deletions")) {
-                (Some(added), Some(removed)) if added + removed > 0 => {
+                // The lines were counted on the branch the read names.
+                (Some(added), Some(removed)) if added + removed > 0 && branch == read_branch => {
                     Some(format!("+{added} \u{2212}{removed}"))
                 }
                 _ => None,
@@ -362,11 +415,13 @@ pub fn document(state: &ChatState) -> Value {
                 if let Some(number) = number(pull_request, "/number") {
                     let provider = text(pull_request, "/provider")
                         .as_deref()
-                        .and_then(ghostex_gx_protocol::git_provider::GitHostProvider::from_wire_name)
+                        .and_then(
+                            ghostex_gx_protocol::git_provider::GitHostProvider::from_wire_name,
+                        )
                         .or_else(|| {
-                            text(pull_request, "/url")
-                                .as_deref()
-                                .and_then(ghostex_gx_protocol::git_provider::detect_provider_from_pr_url)
+                            text(pull_request, "/url").as_deref().and_then(
+                                ghostex_gx_protocol::git_provider::detect_provider_from_pr_url,
+                            )
                         })
                         .unwrap_or_default();
                     let terms = provider.terms();
@@ -425,7 +480,8 @@ pub fn document(state: &ChatState) -> Value {
         }
         rows.push(line);
     }
-    let agent = crate::extras::welcome::welcome_agent_name(
+    let agent = crate::extras::welcome::chat_agent_name(
+        state,
         text(data, "/agent")
             .or_else(|| state.session.agent.clone())
             .as_deref(),
@@ -452,15 +508,27 @@ pub fn document(state: &ChatState) -> Value {
         rows.push(row("terminal", "terminal-2", "Terminal", terminal, None));
     }
 
+    // The branch half opens the branch picker while gxserver offers it.
+    let branch_menu = if git.is_some() {
+        crate::extras::branch_picker::menu(state)
+    } else {
+        Value::Null
+    };
+    // Off a branch (a detached HEAD) the half stays while it can pick one, reading "No branch",
+    // so the list can bring the folder back onto a branch (review of PR #934).
+    let detached = branch.is_none() && branch_menu.is_object();
     let aria = match &branch {
         Some(branch) => format!("{project} on {machine_name}, branch {branch}"),
+        None if detached => format!("{project} on {machine_name}, on no branch"),
         None => format!("{project} on {machine_name}"),
     };
     json!({
         "project": project,
         "mainHub": main_hub,
         "machine": machine,
-        "branch": branch,
+        "branch": if detached { json!("No branch") } else { json!(branch) },
+        "detached": detached,
+        "branchMenu": if branch.is_some() || detached { branch_menu } else { Value::Null },
         "worktree": worktree.is_some(),
         "ariaLabel": aria,
         "card": {

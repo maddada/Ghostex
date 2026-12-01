@@ -197,7 +197,8 @@ pub(crate) fn agent_logo_color(icon: &str, hp: &HubPalette) -> Rgba {
     rgb(brand)
 }
 
-const AGENT_ICONS: [&str; 27] = [
+const AGENT_ICONS: [&str; 29] = [
+    "acp",
     "amp-cli",
     "antigravity-cli",
     "browser",
@@ -212,6 +213,7 @@ const AGENT_ICONS: [&str; 27] = [
     "empryo",
     "factory-droid",
     "freebuff",
+    "fx",
     "grok-build",
     "hermes-agent",
     "mastra",

@@ -330,9 +330,10 @@ pub fn command_has_accept_all_flag(cmd: &str) -> bool {
 }
 
 /// True when an agent command carries anything that widens what its CLI does without asking:
-/// an accept-all flag (`command_has_accept_all_flag`), or `--add-dir`, `--allowedTools`,
-/// `--settings`, `--mcp-config`, a `--permission-mode` other than default or plan, a variable
-/// set in front of the command, or anything else `agent_command_widens_reach` refuses.
+/// an accept-all flag (`command_has_accept_all_flag`, Kiro's `--trust-all-tools` included), or
+/// `--add-dir`, `--allowedTools`, `--settings`, `--mcp-config`, Kiro's `--trust-tools`, an
+/// `--agent` other than Ghostex's own, a `--permission-mode` other than default or plan, a
+/// variable set in front of the command, or anything else `agent_command_widens_reach` refuses.
 ///
 /// CDXC:NativeApprovals 2026-11-30 WHY:
 /// The security review of PR #880 found the save gates refused only accept-all flags, so an agent's own session token could save `claude --add-dir /` (which a Native chat now honors, acp/claude_add_dirs.rs, and which turns off its cards for reads outside the project), and the other flags that pre-approve tools or load other settings (`--allowedTools`, `--settings <file or JSON>`, `--permission-mode acceptEdits`, `--mcp-config`, `ANTHROPIC_BASE_URL=… claude`), which a Terminal-based chat types as written. The gates that decide who may save an agent's command or pass one to a new session ask this instead; only the user's own devices pass. `command_has_accept_all_flag` keeps its meaning, because it also says how a stored session ran.
@@ -818,6 +819,18 @@ pub fn guard_create_session_params(
 ) -> Result<Map<String, Value>, DomainStateError> {
     let mut cleaned = params.clone();
     if !is_user_device {
+        // Which coordinator on another computer started a session is named only by that
+        // computer's own create (`start-thread --computer`, a connected computer, so a user
+        // device) or one of the user's own doors here; an agent's create never names one
+        // (security review of #996). Both places a create carries it: `createWorktreeSession`'s
+        // own param and the new session's `runtimeSettings`.
+        cleaned.remove(crate::coordinators::REMOTE_COORDINATOR_THREAD_OF_PARAM);
+        if let Some(runtime) = cleaned
+            .get_mut("runtimeSettings")
+            .and_then(Value::as_object_mut)
+        {
+            runtime.remove(crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY);
+        }
         if let Some(raw_level) = cleaned
             .get("runtimeSettings")
             .and_then(Value::as_object)
@@ -1098,7 +1111,14 @@ pub fn guard_update_session_params(
                 }
                 // The commands and marks a wake or fork starts the agent with stay as stored,
                 // and so does which conversation the session is and where its agent keeps it.
-                for key in LAUNCH_RUNTIME_KEYS.iter().chain(SESSION_CONVERSATION_KEYS) {
+                // Which coordinator on another computer started this session as its thread is set
+                // by that create only: an agent may not make a session (its own included) into
+                // one, or take that away (security review of #996, finding 4).
+                for key in LAUNCH_RUNTIME_KEYS
+                    .iter()
+                    .chain(SESSION_CONVERSATION_KEYS)
+                    .chain(&[crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY])
+                {
                     match stored_runtime.and_then(|m| m.get(*key)) {
                         Some(val) => {
                             incoming_runtime.insert((*key).to_string(), val.clone());

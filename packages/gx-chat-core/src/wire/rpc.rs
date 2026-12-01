@@ -110,6 +110,9 @@ pub enum ChatRpcMethod {
     ReadSessionDetails,
     /// Where the session runs, for the where pill (`extras/where_pill.rs`).
     ReadSessionWhere,
+    /// The branches of a started chat's folder and its switch, for the branch chip's picker
+    /// (`extras/branch_picker.rs`).
+    SessionBranch,
     /// Ends one of the session's background commands (the Session details panel's stop button).
     StopSessionBackgroundTask,
     /// The Mode menu's "Restart in Bypass when idle" switch (server/src/session_chat_mode_restart.rs).
@@ -125,6 +128,9 @@ pub enum ChatRpcMethod {
     /// The model picker's Fetch latest models: reads one agent's model list from its CLI again
     /// (`menus/picker/refresh.rs`).
     RefreshAgentModelLineup,
+    /// The sign-in card's code box: the code its sign-in page showed, into the agent's running
+    /// login on the session's computer (server/src/agent_sign_in.rs `send_code`).
+    AgentSignInCode,
     /// A method this build does not know; kept verbatim.
     Other(String),
 }
@@ -190,6 +196,7 @@ impl ChatRpcMethod {
             Self::ReadSessionChatSent => "readSessionChatSent",
             Self::ReadSessionDetails => "readSessionDetails",
             Self::ReadSessionWhere => "readSessionWhere",
+            Self::SessionBranch => "sessionBranch",
             Self::StopSessionBackgroundTask => "stopSessionBackgroundTask",
             Self::RestartSessionInMode => "restartSessionInMode",
             Self::SetSessionClaudeChrome => "setSessionClaudeChrome",
@@ -197,6 +204,7 @@ impl ChatRpcMethod {
             Self::ListHeldSessionChatSends => "listHeldSessionChatSends",
             Self::CancelHeldSessionChatSend => "cancelHeldSessionChatSend",
             Self::RefreshAgentModelLineup => "refreshAgentModelLineup",
+            Self::AgentSignInCode => "agentSignInCode",
             Self::Other(name) => name.as_str(),
         }
     }
@@ -261,6 +269,7 @@ impl ChatRpcMethod {
             "readSessionChatSent" => Self::ReadSessionChatSent,
             "readSessionDetails" => Self::ReadSessionDetails,
             "readSessionWhere" => Self::ReadSessionWhere,
+            "sessionBranch" => Self::SessionBranch,
             "stopSessionBackgroundTask" => Self::StopSessionBackgroundTask,
             "restartSessionInMode" => Self::RestartSessionInMode,
             "setSessionClaudeChrome" => Self::SetSessionClaudeChrome,
@@ -268,6 +277,7 @@ impl ChatRpcMethod {
             "listHeldSessionChatSends" => Self::ListHeldSessionChatSends,
             "cancelHeldSessionChatSend" => Self::CancelHeldSessionChatSend,
             "refreshAgentModelLineup" => Self::RefreshAgentModelLineup,
+            "agentSignInCode" => Self::AgentSignInCode,
             other => Self::Other(other.to_string()),
         }
     }

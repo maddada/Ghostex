@@ -883,6 +883,8 @@ pub(crate) enum SourceCodeServerRuntimeFailure {
     /// `SourceCodeServerRuntimeOwner::port_in_use`.
     PortInUse,
     Launch,
+    /// The launch gave no answer within `SOURCE_CODE_SERVER_LAUNCH_GIVE_UP` (GitHub #928).
+    LaunchStalled,
 }
 
 /// The program found on the editor's port when a launch gave up on it.
@@ -960,6 +962,7 @@ impl SourceCodeServerRuntimeFailure {
                 "Another program is using the Code editor’s port. Close it or restart, then Retry."
             }
             Self::Launch => "VS Code didn’t start in time.",
+            Self::LaunchStalled => "VS Code is taking too long to start. Retry starts it again.",
         }
     }
 }
@@ -1028,6 +1031,12 @@ pub(crate) struct SourceCodeServerRuntimeOwner {
     pub(crate) runtime_key: Option<String>,
     pub(crate) prompt_editor_ipc_ready: bool,
     pub(crate) pending_remote_prompt_editor_request: Option<PendingRemotePromptEditorRequest>,
+    /// The remote machine (and its connect generation) whose system is being checked again, because
+    /// its connection came up without one and the Code view has nothing to launch there.
+    pub(crate) remote_platform_check: Option<(String, u64)>,
+    /// The remote machine and connect generation whose system check failed again: the Code view
+    /// shows that with Retry instead of loading forever (GitHub #928).
+    pub(crate) remote_platform_check_failed: Option<(String, u64)>,
 }
 
 impl SourceCodeServerRuntimeOwner {
@@ -1048,6 +1057,8 @@ impl SourceCodeServerRuntimeOwner {
             runtime_key: None,
             prompt_editor_ipc_ready: false,
             pending_remote_prompt_editor_request: None,
+            remote_platform_check: None,
+            remote_platform_check_failed: None,
         }
     }
 

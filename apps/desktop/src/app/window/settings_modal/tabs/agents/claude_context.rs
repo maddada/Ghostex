@@ -1,21 +1,21 @@
 //! The Context group of Claude Code's row panel in Settings > Agents: Compact idle chats before the
-//! prompt cache expires, Compact chats above (also the size Ghostex compacts at before carrying a
-//! session on) and Use a 1-hour prompt cache.
+//! prompt cache expires, Claude Code's own Compact chats above (Inherit follows the shared size
+//! under Defaults), Offer to compact long chats before sending, Compact workers before a
+//! coordinator returns to them and Use a 1-hour prompt cache.
 //! gxserver hands them to each Claude launch and resume (server/src/agents/claude_idle_compaction.rs,
 //! where the user's decision is).
 //!
 //! CDXC:AgentProviders 2026-11-14 SEE-ALSO: the search rows in packages/settings-catalog/src/pages/agents.rs, which open this panel when a search finds one of them (`search_opens_claude`).
 
-use super::super::super::catalog::{module, settings_catalog};
-use super::super::super::fields::{RowSpec, reset_key, select_field, toggle_field};
+use super::super::super::fields::{RowSpec, toggle_field};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::AgentsTab;
 use gpui::{AnyElement, Context, Window};
-use serde_json::json;
 
 const IDLE_COMPACTION: &str = "claudeIdleCompaction";
-const MIN_TOKENS: &str = "claudeIdleCompactAbove";
+/// Claude Code's own Compact chats above (idle_compaction.rs `agent_compact_above_row`).
+const OWN_MIN_TOKENS: &str = "claudeCodeIdleCompactAbove";
 const ONE_HOUR_CACHE: &str = "claudeOneHourPromptCache";
 /// CDXC:SessionChat 2026-11-22 DECISION in packages/gx-chat-core/src/composer/compact_prompt.rs: on by default (Q4396).
 const OFFER_COMPACT_BEFORE_SENDING: &str = "offerCompactBeforeSending";
@@ -31,7 +31,7 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
     section.is_searching
         && [
             IDLE_COMPACTION,
-            MIN_TOKENS,
+            OWN_MIN_TOKENS,
             OFFER_COMPACT_BEFORE_SENDING,
             ONE_HOUR_CACHE,
             COMPACT_WORKERS,
@@ -62,28 +62,15 @@ impl AgentsTab {
             idle_compaction,
             cx,
         )];
-        // CDXC:AgentProviders 2026-11-14 DECISION in server/src/carry_on_compaction.rs (Q3239): the
-        // size also decides which sessions Ghostex compacts before carrying them on, so it shows
-        // whether or not idle compaction is on (superseding Q3103's hide for this row).
-        {
-            let options = settings_catalog()
-                .options(module::SETTINGS, "CLAUDE_IDLE_COMPACT_MIN_TOKENS_OPTIONS");
-            let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-            let min_tokens = values.choice(MIN_TOKENS, &allowed);
-            rows.push(select_field(
-                self,
+        // Claude Code's own size, Inherit by default; the shared one moved to the Defaults card
+        // (CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs, superseding Q3239's row
+        // here). Hidden while the switch is off, as every dependent row is.
+        if idle_compaction {
+            rows.push(self.agent_compact_above_row(
                 p,
-                MIN_TOKENS,
-                RowSpec::new("Compact chats above")
-                    .description(
-                        "The size at and above which Claude Code compacts an idle chat, and Ghostex offers to compact before sending or compacts before carrying a session on after a restart or a usage-limit reset. Claude Code's default is 200K.",
-                    )
-                    .keyed(&values, MIN_TOKENS),
-                Some(reset_key::<Self>(MIN_TOKENS)),
-                &options,
-                &min_tokens,
-                None,
-                |page: &mut Self, value, _window, cx| page.save(MIN_TOKENS, json!(value), cx),
+                CLAUDE_AGENT_ID,
+                OWN_MIN_TOKENS,
+                "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under Defaults. Applies to Claude sessions started or resumed after you change it.",
                 window,
                 cx,
             ));

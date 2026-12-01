@@ -201,7 +201,7 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
 /// The first agy release that offers every model to every ACP client (`agy acp`).
 const ANTIGRAVITY_OPEN_MODELS: [u64; 3] = [1, 5, 1];
 /// What the refusal of an older agy in a Native chat ends with; `startup_error_notice` shows it as
-/// the card's text, with Switch to Terminal and Try again.
+/// the card's text, with Terminal view and Try again.
 const ANTIGRAVITY_TOO_OLD_TAIL: &str = "Or switch this chat to Terminal.";
 
 /// Why a Native Antigravity chat won't run on the agy that answered `initialize`, or `None`.
@@ -387,6 +387,21 @@ pub(crate) fn agent_label(family: &str) -> &'static str {
 /// (`spawn_and_init_codex` in driver_codex.rs writes it): the card for it has a title of its own.
 pub(crate) const CODEX_TOO_OLD_TAIL: &str = "Update Codex to start it.";
 
+/// The title of a Native chat's card for an agent that isn't signed in, when the chat can't sign it
+/// in itself (a saved account, a hub, or an older path).
+///
+/// CDXC:AgentProviders 2026-11-30 WHY: the card said "{label}'s login expired" for an agent that
+/// had never been signed in on the computer (Antigravity's first Native chat), and its button said
+/// "Switch to Terminal" where every other card says "Terminal view".
+pub(crate) fn signed_out_title(label: &str) -> String {
+    format!("{label} is signed out")
+}
+
+/// The words under [`signed_out_title`].
+pub(crate) fn signed_out_detail(label: &str) -> String {
+    format!("Sign in to {label} again, or switch this chat to another account.")
+}
+
 pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminalNotice {
     let label = agent_label(&err.family);
     let retry_action = SessionChatTerminalNoticeAction {
@@ -404,9 +419,26 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         )
         .with_detail(err.message.clone())
         .with_actions(vec![
-            SessionChatTerminalNoticeAction::switch_to_terminal("Switch to Terminal"),
+            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
             retry_action,
         ])
+        .with_input_blocking(true);
+    }
+    // A chat in Antigravity's private profile while Antigravity is signed out on this computer:
+    // the profile's row in Settings signs it in, and Terminal view cannot open a profile chat.
+    if err.family == "antigravity"
+        && err
+            .message
+            .starts_with(super::antigravity_profile::SIGN_IN_DETAIL)
+    {
+        return SessionChatTerminalNotice::new(
+            SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+            SessionChatTerminalNoticeSeverity::Error,
+            SessionChatTerminalNoticeSource::Watchdog,
+            "Sign in to Antigravity".to_string(),
+        )
+        .with_detail(super::antigravity_profile::SIGN_IN_DETAIL)
+        .with_actions(vec![retry_action])
         .with_input_blocking(true);
     }
     if codex_too_old(err) {
@@ -451,19 +483,20 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         };
     }
     if err.is_auth {
+        // A chat on the computer's own login gets the sign-in card instead
+        // (session_chat_agent_sign_in.rs, through `enrich_notice`); this one stays for a chat on a
+        // saved account or a hub, whose sign-in lives in Settings > Accounts.
         SessionChatTerminalNotice::new(
             SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
             SessionChatTerminalNoticeSeverity::Error,
             SessionChatTerminalNoticeSource::Watchdog,
-            format!("Sign in to {label} again"),
+            signed_out_title(label),
         )
-        .with_detail(format!(
-            "{label}'s login expired. Sign in again, or switch this chat to another account."
-        ))
+        .with_detail(signed_out_detail(label))
         .with_details(Some(err.message.clone()))
         .with_actions(vec![
             retry_action,
-            SessionChatTerminalNoticeAction::switch_to_terminal("Switch to Terminal"),
+            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
         ])
         .with_input_blocking(true)
     } else {

@@ -1187,18 +1187,28 @@ pub fn classify_session_chat_terminal_notice(
             {
                 return false;
             }
-            if agent != SessionChatOptionAgent::Codex
-                || !matches!(
-                    rule.kind,
-                    SESSION_CHAT_NOTICE_UPDATE_PROMPT | SESSION_CHAT_NOTICE_TRUST_PROMPT
-                )
-            {
+            // Codex's dialogs replace its input box too: a dialog phrase with Codex's input box
+            // below it is text on the screen. Its sign-in screens count, the menu and the browser
+            // wait both.
+            let codex_dialog = matches!(
+                rule.kind,
+                SESSION_CHAT_NOTICE_UPDATE_PROMPT | SESSION_CHAT_NOTICE_TRUST_PROMPT
+            ) || (rule.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
+                && rule.blocks_input);
+            if agent != SessionChatOptionAgent::Codex || !codex_dialog {
                 return true;
             }
             !signature_needle(signature)
                 .is_some_and(|needle| screen.has_codex_composer_after(needle))
         }) {
-            let notice = notice_from_rule(&screen, rule, signature);
+            let mut notice = notice_from_rule(&screen, rule, signature);
+            // Sign in on a terminal sign-in menu stays only while the whole menu is the screen's
+            // last thing, its first row selected (terminal_sign_in.rs).
+            if !terminal_sign_in_menu_showing(agent, screen_text) {
+                notice
+                    .actions
+                    .retain(|action| action.id != SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL);
+            }
             if !notice.blocks_input() {
                 // An inline error must not conceal a current dialog or picker.
                 advisory_notice.get_or_insert(notice);

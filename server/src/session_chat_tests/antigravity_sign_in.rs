@@ -5,8 +5,8 @@
 use crate::session_chat_composer::{session_composer_verdict, SessionChatComposerState};
 use crate::session_chat_notice::{
     classify_session_chat_terminal_notice, SessionChatTerminalNoticeAction,
-    SessionChatTerminalNoticeSeverity, SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
-    SESSION_CHAT_NOTICE_TRUST_PROMPT,
+    SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
+    SESSION_CHAT_NOTICE_LOGIN_EXPIRED, SESSION_CHAT_NOTICE_TRUST_PROMPT,
 };
 use crate::session_chat_send::{guarded_write_refusal, GuardRefusal, InputGuard};
 
@@ -53,50 +53,47 @@ const AGY_TRUST: &str = "\
  Enter to confirm · Esc to cancel";
 
 const HELD_REASON: &str = "Finish signing in. Clear it in the terminal before sending.";
+const AGY_HELD_REASON: &str = "Sign in to Antigravity. Clear it in the terminal before sending.";
 
+/// CDXC:AgentProviders 2026-11-30 (session_chat_agent_sign_in.rs): Antigravity's sign-in menu gets
+/// Sign in, which gxserver answers with Enter (Google OAuth) in its own terminal.
 #[test]
-fn antigravitys_sign_in_menu_raises_the_finish_signing_in_card() {
+fn antigravitys_sign_in_menu_raises_the_sign_in_card() {
     let notice =
         classify_session_chat_terminal_notice(Some("antigravity"), AGY_SIGN_IN).expect("notice");
     assert_eq!(notice.kind, SESSION_CHAT_NOTICE_LOGIN_EXPIRED);
-    assert_eq!(notice.severity, SessionChatTerminalNoticeSeverity::Warning);
-    assert_eq!(notice.title, "Finish signing in");
+    assert_eq!(notice.severity, SessionChatTerminalNoticeSeverity::Info);
+    assert_eq!(notice.title, "Sign in to Antigravity");
     assert_eq!(
         notice.detail.as_deref(),
-        Some("Antigravity is waiting for you to sign in. Finish or cancel it in the terminal, then send your message.")
+        Some("Antigravity isn't signed in on the computer. Sign in opens Google's sign-in page in its browser, and your message goes out as soon as you're done.")
     );
     assert!(notice.blocks_input());
     assert_eq!(
         notice.actions,
-        vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-            "Terminal view"
-        )]
+        vec![
+            SessionChatTerminalNoticeAction {
+                id: "signInTerminal".to_string(),
+                label: "Sign in".to_string(),
+                kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+                send: None,
+            },
+            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
+        ]
     );
-    // The same card, kind and button Claude Code's login-method menu gets.
+    // The same kind and input hold as Claude Code's login-method menu.
     let claude =
         classify_session_chat_terminal_notice(Some("claude"), CLAUDE_SIGN_IN).expect("claude");
     assert_eq!(
-        (
-            &claude.kind,
-            claude.severity,
-            &claude.title,
-            claude.blocks_input(),
-            &claude.actions
-        ),
-        (
-            &notice.kind,
-            notice.severity,
-            &notice.title,
-            notice.blocks_input(),
-            &notice.actions
-        )
+        (&claude.kind, claude.blocks_input()),
+        (&notice.kind, notice.blocks_input())
     );
     // Every launch name of Antigravity reads its screen the same way.
     for agent in ["antigravity-cli", "agy"] {
         assert_eq!(
             classify_session_chat_terminal_notice(Some(agent), AGY_SIGN_IN)
                 .map(|notice| notice.title),
-            Some("Finish signing in".to_string()),
+            Some("Sign in to Antigravity".to_string()),
             "{agent}"
         );
     }
@@ -106,13 +103,16 @@ fn antigravitys_sign_in_menu_raises_the_finish_signing_in_card() {
 /// session (the chat box, `ghostex agents send`) is held with: the same as for Claude Code.
 #[test]
 fn a_message_to_antigravitys_sign_in_menu_is_held_as_claudes_is() {
-    for (agent, screen) in [("antigravity", AGY_SIGN_IN), ("claude", CLAUDE_SIGN_IN)] {
+    for (agent, screen, reason) in [
+        ("antigravity", AGY_SIGN_IN, AGY_HELD_REASON),
+        ("claude", CLAUDE_SIGN_IN, HELD_REASON),
+    ] {
         let verdict = session_composer_verdict(Some(agent), screen);
         assert_eq!(verdict.state, SessionChatComposerState::NotReady, "{agent}");
-        assert_eq!(verdict.reason.as_deref(), Some(HELD_REASON), "{agent}");
+        assert_eq!(verdict.reason.as_deref(), Some(reason), "{agent}");
         assert_eq!(
             guarded_write_refusal(Some(agent), &InputGuard::InputBox, Some(screen)),
-            Err(GuardRefusal::Prompt(HELD_REASON.to_string())),
+            Err(GuardRefusal::Prompt(reason.to_string())),
             "{agent}"
         );
     }

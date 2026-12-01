@@ -18,3 +18,4 @@ pub mod resources;
 pub mod shell;
 #[cfg(windows)]
 pub(crate) mod standard_user;
+pub(crate) mod symlinks;

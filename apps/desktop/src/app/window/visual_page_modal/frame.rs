@@ -8,6 +8,9 @@
 //!
 //! CDXC:SessionChat 2026-11-11 WHY:
 //! GitHub issue #560: a page window dragged from a MacBook's screen to an external display "snaps back to the built-in display, and it lands almost entirely above the top edge of the screen. Only about 50px of its bottom edge is visible", so it could only be closed by clicking away. With "Displays have separate Spaces" on (the macOS default) a child window cannot be shown on a display other than its parent's: macOS keeps it in the main window's Space at the frame it was dropped at, which on that screen is mostly off its top. The kept offset was also measured wrongly across displays, because GPUI's macOS bounds count from each window's own display. Frames are now measured in the space all displays share, and a frame is used only while its top band (the drag area and the round Close, Open in browser and Refresh buttons) lies whole on a display the window can be shown on (with separate Spaces, only the main window's) at a size that display holds; otherwise the window goes centred on the main window, at its size clamped to the main window's display. The same rule puts the window back once a drag ends somewhere it cannot stay, and keeps a remembered size larger than the display it opens on from running off it.
+//!
+//! CDXC:SessionChat 2026-12-01 WHY:
+//! Discord report (macOS): "When Ghostex gives me a page to look at I sometimes need to move that one window (the page) over to another screen so I can keep reading it while working in my app on the main screen. But when I drag the page's window over to that screen, it drags fine, when I release my mouse it snaps right back to being above Ghostex's main window on my main monitor." The #560 rule above put every page window dropped on another display back over the main window. A page window dropped on another display now stays there as a window of its own (GpuiGhostexCapture.m `GhostexGpuiDetachChildWindowWhileDragged`), so it is reachable on any display; with separate Spaces only on the display that holds most of it, which is where macOS shows it. The next page opens there too, as its own window (`opens_off_main_display`), since the kept frame is still the offset from the main window. Only a page window that is still a child window (its parent is in full screen, where the drag keeps it on) is held to the main window's display as before.
 
 use gpui::{App, Bounds, Pixels, Size, point, px, size};
 use std::sync::Mutex;
@@ -63,13 +66,21 @@ fn kept() -> Option<Kept> {
 pub(crate) struct Screens {
     /// The main window's display, where a window that cannot stay where it is goes.
     home: Bounds<Pixels>,
-    /// Every display the window can sit on: only `home` while displays have separate Spaces.
-    shown_on: Vec<Bounds<Pixels>>,
+    /// Every display.
+    all: Vec<Bounds<Pixels>>,
+    /// Each display has its own Spaces, where a window is shown only on the display that holds most
+    /// of it, and a child window only on its parent's (`home`).
+    separate_spaces: bool,
+    /// The window is a child window of the main window and stays one (CDXC:SessionChat 2026-12-01
+    /// above): with separate Spaces it is shown only on `home`.
+    held_by_main: bool,
 }
 
 impl Screens {
-    /// The displays now, for a main window at `main` (in the shared space).
-    pub(crate) fn now(main: Bounds<Pixels>, cx: &App) -> Self {
+    /// The displays now, for a main window at `main` (in the shared space), for a page window that
+    /// `held_by_main` stays the main window's child window (`has_parent`) or that can be a window
+    /// of its own on another display (one about to open).
+    pub(crate) fn now(main: Bounds<Pixels>, held_by_main: bool, cx: &App) -> Self {
         let frames: Vec<Bounds<Pixels>> = cx
             .displays()
             .into_iter()
@@ -78,24 +89,67 @@ impl Screens {
         let home = frames
             .iter()
             .find(|frame| frame.contains(&main.center()))
-            .or_else(|| {
-                frames.iter().max_by(|a, b| {
-                    let area = |frame: &Bounds<Pixels>| {
-                        let shown = frame.intersect(&main).size;
-                        f32::from(shown.width) * f32::from(shown.height)
-                    };
-                    area(a).total_cmp(&area(b))
-                })
-            })
             .copied()
+            .or_else(|| most_of(main, &frames))
             .unwrap_or(main);
-        let shown_on = if crate::app::ghostex_capture::platform::screens_have_separate_spaces() {
-            vec![home]
-        } else {
-            frames
-        };
-        Self { home, shown_on }
+        Self {
+            home,
+            all: frames,
+            separate_spaces: crate::app::ghostex_capture::platform::screens_have_separate_spaces(),
+            held_by_main,
+        }
     }
+
+    /// The displays a window at `frame` can be shown on.
+    fn shown_on(&self, frame: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+        if !self.separate_spaces {
+            return self.all.clone();
+        }
+        if self.held_by_main {
+            return vec![self.home];
+        }
+        most_of(frame, &self.all).into_iter().collect()
+    }
+}
+
+/// The display in `frames` that holds the largest part of `frame`, as macOS picks a window's screen.
+fn most_of(frame: Bounds<Pixels>, frames: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
+    let area = |display: &Bounds<Pixels>| {
+        let shown = display.intersect(&frame).size;
+        f32::from(shown.width).max(0.0) * f32::from(shown.height).max(0.0)
+    };
+    frames
+        .iter()
+        .filter(|display| area(display) > 0.0)
+        .max_by(|a, b| area(a).total_cmp(&area(b)))
+        .copied()
+}
+
+/// Whether a page window opening at `frame` (from `opening_frame`) opens on a display other than
+/// the main window's, where it is placed against that display and, with separate Spaces, is a
+/// window of its own rather than the main window's child window.
+pub(crate) fn opens_off_main_display(frame: Bounds<Pixels>, screens: &Screens) -> bool {
+    most_of(frame, &screens.all).is_some_and(|display| display != screens.home)
+}
+
+/// Shows the page window as the main window's: its child window, or a window of its own on a
+/// display a child window cannot be shown on (CDXC:SessionChat 2026-12-01 above).
+pub(crate) fn attach_to_main_window(
+    window: &mut gpui::Window,
+    main_window_native_view: *mut std::ffi::c_void,
+) {
+    #[cfg(all(target_os = "macos", not(ghostex_web)))]
+    if let Ok(native) = crate::app::helpers::cef_parent_native_view(window) {
+        crate::app::ghostex_capture::platform::attach_page_window_to_main_window(
+            native as usize,
+            main_window_native_view,
+        );
+        return;
+    }
+    crate::app::window::attach_gpui_app_modal_window_to_main_window(
+        window,
+        main_window_native_view,
+    );
 }
 
 /// `window`'s frame in the space all displays share. GPUI's macOS bounds count from the window's
@@ -156,11 +210,11 @@ fn reachable(main: Bounds<Pixels>, frame: Bounds<Pixels>, screens: &Screens) -> 
         size(frame.size.width, px(super::TOP_BAND_HEIGHT)),
     );
     match screens
-        .shown_on
-        .iter()
-        .find(|display| lies_on(**display, band))
+        .shown_on(frame)
+        .into_iter()
+        .find(|display| lies_on(*display, band))
     {
-        Some(display) => fit(frame, *display),
+        Some(display) => fit(frame, display),
         None => centred(main, frame.size, screens.home),
     }
 }
@@ -260,7 +314,9 @@ mod tests {
         let beside = Bounds::new(point(px(1600.0), px(0.0)), size(px(1600.0), px(1000.0)));
         Screens {
             home,
-            shown_on: vec![home, beside],
+            all: vec![home, beside],
+            separate_spaces: false,
+            held_by_main: false,
         }
     }
 

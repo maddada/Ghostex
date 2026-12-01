@@ -132,21 +132,30 @@ async fn status(paths: &GxserverPaths) -> Result<Value, DomainStateError> {
     let platform = platform();
     let skills = skill_rows(&home, platform);
     // What a new terminal on this machine runs as `ghostex` (the agent CLI probe's PATH).
-    let (cli_path, path_fix) = tokio::task::spawn_blocking(move || {
+    let (cli_path, path_fix, can_create_symlinks) = tokio::task::spawn_blocking(move || {
         let cli_path = crate::agent_cli::process::resolve("ghostex", &home);
         let path_fix = cli_path
             .is_none()
             .then(|| cli_path_fix_offer(&home, &crate::platform::shell::user_login_shell_path()))
             .flatten();
-        (cli_path, path_fix)
+        (
+            cli_path,
+            path_fix,
+            crate::platform::symlinks::windows_can_create_symlinks(),
+        )
     })
     .await
     .map_err(internal)?;
-    Ok(json!({
+    let mut answer = json!({
         "platform": platform,
         "ghostexCli": { "installed": cli_path.is_some(), "path": cli_path, "pathFix": path_fix },
         "skills": skills,
-    }))
+    });
+    // Windows only: hides the Developer Mode notice (server/src/platform/symlinks.rs).
+    if let Some(can_create_symlinks) = can_create_symlinks {
+        answer["canCreateSymlinks"] = json!(can_create_symlinks);
+    }
+    Ok(answer)
 }
 
 /// Installs one bundled skill the way `ghostex <skill> install-skill` does: the package source the
@@ -418,5 +427,7 @@ mod tests {
             Some(listed_skill_names().len())
         );
         assert!(answer["ghostexCli"]["installed"].is_boolean());
+        // Only Windows says whether symbolic links can be made (the Developer Mode notice).
+        assert_eq!(answer["canCreateSymlinks"].is_boolean(), cfg!(windows));
     }
 }

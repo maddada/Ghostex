@@ -199,13 +199,16 @@ pub(super) fn merge_machines(
             }
         }
     }
-    identities.retain(|identity| identity.key != HOME_KEY);
+    identities.retain(|identity| identity.key != HOME_KEY && identity.key != NO_PROJECT_KEY);
     let canonical = merge_repo_identities(identities.iter());
     // CDXC:RemoteMachines 2026-11-16 DECISION:
     // User: "/Users/madda/dev/shortpoint this project on my windows and mac is the same name but one is actually git project and 1 isn't. why are we grouping them in the sidebar of ghostex?" A project with no git origin (a plain folder, or a repository with no `origin` remote) is only itself in this list: its key names its computer and project id, so it never joins another computer's project, a repository whose name is its folder's name, or another folder of that name on this computer. Only an origin proves two copies are one project; projects with origins still merge by `owner/repo` whatever the host (`merge_repo_identities`), so Ghostex on this Mac, Windows and m7-arch stays one entry. Before this, the Mac's plain `shortpoint` folder (`dir:shortpoint`) joined Windows' `C:\dev\sp` clone of ShortPoint/shortpoint by name.
     let key_of = |machine: &MachineId, project: &ProjectContextInput| -> String {
         if project.is_home {
             return HOME_KEY.to_string();
+        }
+        if project.is_no_project {
+            return NO_PROJECT_KEY.to_string();
         }
         let identity = identity_of(project);
         let from_origin = !identity.key.starts_with("dir:");
@@ -637,7 +640,11 @@ pub(super) fn merge_machines(
 
     for (entry, entry_names) in names {
         // While another computer is in the list every project names its computers, one only this
-        // computer has too; with this computer alone none does.
+        // computer has too; with this computer alone none does. The one No project group names
+        // none: its rows carry their computers.
+        if is_one_no_project_entry(&plans[entry]) {
+            continue;
+        }
         if !guests.is_empty() || entry_names.len() > 1 || plans[entry].remote_machine.is_some() {
             let several = entry_names.len() > 1;
             plans[entry].machine_names = entry_names;
@@ -653,7 +660,9 @@ pub(super) fn merge_machines(
     }
     for (entry, entry_copies) in &copies {
         if entry_copies.len() > 1 {
-            plans[*entry].action_target = last_used_copy(&plans[*entry], entry_copies);
+            if !is_one_no_project_entry(&plans[*entry]) {
+                plans[*entry].action_target = last_used_copy(&plans[*entry], entry_copies);
+            }
             let listed = Arc::new(project_copies(entry_copies));
             for copy in entry_copies {
                 outcome.copies.insert(copy.group_id.clone(), listed.clone());
@@ -926,12 +935,32 @@ fn mergeable(
 /// The key every computer's home project shares, so the homes are one entry (`identity_of`).
 const HOME_KEY: &str = "home:";
 
+/// The key every computer's No project project shares, so they are one entry (`identity_of`).
+const NO_PROJECT_KEY: &str = "no-project:";
+
+/// Whether an entry is the one No project group: it names no computer on its header and its New
+/// Chat (row and header button) starts on the copy the entry is drawn as, this computer's.
+///
+/// CDXC:Projects 2026-12-01 DECISION:
+/// User, of three "No project" groups in the sidebar, one per computer: "merge these 3 pls (No project) like we did for Ghostex AI". With computers combined, every computer's No project project (`is_no_project`) has the same key, so they are one "No project" group whose header names no computer; its chats from every computer are one list (Pinned included), each chat keeping its computer's icon on its row. Separate by machine still draws one per computer tab. User (Q313 "This computer"): New Chat, from the row or the header button, starts on this computer (the entry is drawn as this computer's copy), not on the copy a chat last started in as other merged projects do (Q1353). The phone matches (apps/mobile/app/src/contract/mergedComputers.ts `keyOf`, components/sessions/drawerModel.ts `withOrigins`; Q314 "Phone too").
+fn is_one_no_project_entry(plan: &GroupPlan) -> bool {
+    plan.project
+        .as_ref()
+        .is_some_and(|project| project.is_no_project)
+}
+
 /// CDXC:Chief 2026-11-08 DECISION:
 /// User (Q1993): with computers combined, Main Hub is "one list with a small computer chip on each chat instead of one header per computer"; then: "can have multiple chiefs of staff from different machines in 1 place". Every computer's home project (`is_home`) has the same key, so the homes are one entry under the Main Hub header, each other computer's chat carrying that computer's chip like any merged project's, and each computer's Chief of Staff pinned at the top (`chief_row_key`, ordering.rs `sort_pinned`). Supersedes one header per computer (Q1913).
 fn identity_of(project: &ProjectContextInput) -> RepoIdentity {
     if project.is_home {
         return RepoIdentity {
             key: HOME_KEY.to_string(),
+            label: project.title.clone(),
+        };
+    }
+    if project.is_no_project {
+        return RepoIdentity {
+            key: NO_PROJECT_KEY.to_string(),
             label: project.title.clone(),
         };
     }

@@ -1,6 +1,7 @@
 //! Connected computers: the computers this one's agents can start, message and read sessions on
 //! (and that can do the same here), reached over the desktop app's connection to them.
 
+mod coordinator_calls;
 mod held_sends;
 mod http;
 mod peer_listener;

@@ -86,7 +86,7 @@ pub(crate) use call::{
     call_chat as gbot_call_chat, call_refusal as gbot_call_refusal, log_call as log_gbot_call,
     CallBot, CallRefusal,
 };
-pub(crate) use computer::{handle_gbots_remote_http, GBOTS_REMOTE_ENDPOINT};
+pub(crate) use computer::{call_computer, handle_gbots_remote_http, GBOTS_REMOTE_ENDPOINT};
 pub(crate) use day_watch::brief_turn_alerts as day_brief_turn_alerts;
 pub(crate) use endpoint::{handle_gbots_http, GBOTS_ENDPOINT};
 pub(crate) use feature::{gbots_off_message, gbots_on, gbots_shown};
@@ -118,5 +118,5 @@ pub(crate) use sweep::start_gbots_sweep;
 pub(crate) use user_start::{
     card_words as handed_card_words, chat_waits_for_user_start,
     forget_started as forget_user_started, hand_startup_send_to_user, hand_waiting_row_to_user,
-    note_started as note_user_started,
+    note_refused_send, note_started as note_user_started,
 };

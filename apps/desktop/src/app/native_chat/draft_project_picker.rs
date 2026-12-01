@@ -638,7 +638,7 @@ impl NativeChatView {
 
     /// A press on a chip while a card is open closes it (also when the press that started this
     /// click already closed it by taking key status, `CHIP_PRESS`); true when nothing should open.
-    fn draft_card_toggled_shut(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn draft_card_toggled_shut(&mut self, cx: &mut Context<Self>) -> bool {
         match self.draft_project_picker.take() {
             Some(DraftProjectPicker {
                 handle: Some(handle),
@@ -770,11 +770,17 @@ impl NativeChatView {
             .into_iter()
             .filter(|starts| *starts)
             .count();
-        let height = card_height(rows.len(), true, appearance.scale)
+        // The search's create row is not drawn until something is typed (`matching_rows`), so
+        // it takes no room: counting it left an empty row's height under the last branch.
+        let drawn = rows
+            .iter()
+            .filter(|row| row.get("createFrom").is_none())
+            .count();
+        let height = card_height(drawn, true, appearance.scale)
             + (headings as f32 * SECTION_HEIGHT * appearance.scale)
                 .min(
                     LIST_MAX_HEIGHT * appearance.scale
-                        - rows.len() as f32 * ROW_HEIGHT * appearance.scale,
+                        - drawn as f32 * ROW_HEIGHT * appearance.scale,
                 )
                 .max(0.0);
         let highlighted = rows
@@ -905,6 +911,13 @@ impl NativeChatView {
                 }
             });
         });
+    }
+
+    /// A card is open (or opening): the chip it opened from draws pressed.
+    pub(super) fn draft_card_open(&self) -> bool {
+        self.draft_project_picker
+            .as_ref()
+            .is_some_and(|picker| picker.closed_at.is_none())
     }
 
     /// The search's window, which counts as one of the chat's own child windows.

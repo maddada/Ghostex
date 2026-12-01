@@ -252,7 +252,6 @@ where
     }
 
     /// Reads the last stored value without triggering any probe.
-    #[allow(dead_code)]
     pub(super) fn peek(&'static self, key: &K) -> Option<V> {
         self.entries
             .lock()

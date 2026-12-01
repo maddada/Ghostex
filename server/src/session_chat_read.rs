@@ -417,12 +417,15 @@ the follower's resolve-poll keeps looking. epoch/seq mirror the live follower
 stream when one exists so clients can order this read against frames.
 */
 /// `owner_view` is false for a reader who cannot answer secret requests (a Collab guest).
+/// `sign_in_link` is true only for callers the server counts as the user's own, the readers that
+/// get a chat's sign-in page address and sign-in id (Q216).
 pub(crate) async fn handle_read_session_chat_http(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
     body: &Value,
     owner_view: bool,
+    sign_in_link: bool,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
@@ -1148,6 +1151,28 @@ pub(crate) async fn handle_read_session_chat_http(
                 result.insert("workflows".to_string(), workflows.to_value());
             }
         }
+        // Antigravity's helper cards stay too: its helpers' records are on disk
+        // (session_chat_antigravity_fleet.rs `read_antigravity_helper_cards`).
+        if matches!(
+            agent.as_deref(),
+            Some("antigravity" | "antigravity-cli" | "agy")
+        ) {
+            let (paths, server_id) = (state.paths.clone(), state.metadata.server_id.clone());
+            let (card_project, card_session) = (project_id.clone(), session_id.clone());
+            if let Some(cards) = tokio::task::spawn_blocking(move || {
+                let db = open_gxserver_database(&paths).ok()?;
+                let session = DomainRepository::new(&db, server_id.as_str())
+                    .get_session(&card_project, &card_session)
+                    .ok()??;
+                crate::session_chat_antigravity_fleet::read_antigravity_helper_cards(&session)
+            })
+            .await
+            .ok()
+            .flatten()
+            {
+                result.insert("workflows".to_string(), cards.to_value());
+            }
+        }
         // CDXC:MemoryGuard 2026-11-14 WHY: a session the memory guard stopped is asleep, and its
         // card (what was stopped, and Resume) is what the user opens the chat to read; no other
         // notice outlives the screen it was read from.
@@ -1167,6 +1192,9 @@ pub(crate) async fn handle_read_session_chat_http(
             result.insert("terminalNotice".to_string(), notice.to_value());
         }
         result.insert("screenProbed".to_string(), json!(true));
+    }
+    if !sign_in_link {
+        crate::session_chat_agent_sign_in::drop_link(&mut result);
     }
     let stored_prompt = stored_prompt
         .as_deref()

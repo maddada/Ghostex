@@ -333,6 +333,7 @@ phase_assemble() {
 		GHOSTEX_GPUI_SIGN_IDENTITY="$SIGNING_IDENTITY" \
 		GHOSTEX_GPUI_SIGN_TIMESTAMP_FLAG=--timestamp \
 		GHOSTEX_GPUI_DEFER_APP_SIGNING="$(signatures_deferred && echo 1 || echo 0)" \
+		GHOSTEX_GPUI_OPEN_WITH_CLAIMS=1 \
 		"$REPO_ROOT/apps/desktop/scripts/build-macos-app.sh"
 
 	# A deferred release stops here: its signing step signs the component records, then the
@@ -505,6 +506,11 @@ validate_assembled_app() {
 	[[ "$(plutil -extract CFBundleVersion raw "$INFO_PLIST")" == "$BUILD_NUMBER" ]]
 	[[ "$(plutil -extract SUFeedURL raw "$INFO_PLIST")" == "https://raw.githubusercontent.com/maddada/Ghostex/main/appcast.xml" ]]
 	[[ "$(plutil -extract SUEnableAutomaticChecks raw "$INFO_PLIST")" == "true" ]]
+	# CDXC:OsIntegration 2026-11-30 WHY: build-macos-app.sh leaves the document and ghostex:// claims out of
+	# every build not marked GHOSTEX_GPUI_OPEN_WITH_CLAIMS=1 (so test copies stay out of Finder's Open With);
+	# a release that lost the variable would ship an app nothing can open files or links with.
+	plutil -extract CFBundleDocumentTypes.0 xml1 -o /dev/null "$INFO_PLIST"
+	[[ "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$INFO_PLIST")" == "ghostex" ]]
 	codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 	node --input-type=module -e \
 		'import { validateMacosAppBundle } from "./tooling/validate-macos-app-bundle.mjs"; await validateMacosAppBundle({ appName: "Ghostex", appPath: process.argv[1], arch: "arm64" });' \
@@ -530,6 +536,7 @@ DMG_LAYOUT_MOUNT=""
 release_gpui_dmg_layout_cleanup() {
 	local stage="$1" rw_image="$2"
 	if [[ -n "$DMG_LAYOUT_MOUNT" ]]; then
+		release_gpui_forget_mounted_app "$DMG_LAYOUT_MOUNT"
 		hdiutil detach -quiet "$DMG_LAYOUT_MOUNT" 2>/dev/null ||
 			hdiutil detach -quiet -force "$DMG_LAYOUT_MOUNT" 2>/dev/null || true
 		rmdir "$DMG_LAYOUT_MOUNT" 2>/dev/null || true
@@ -577,6 +584,7 @@ release_gpui_dmg_rw_image_with_layout() {
 		return 1
 	}
 	sync
+	release_gpui_forget_mounted_app "$DMG_LAYOUT_MOUNT"
 	hdiutil detach -quiet "$DMG_LAYOUT_MOUNT" || {
 		DMG_LAYOUT_FAILURE="the read-write image did not unmount"
 		return 1
