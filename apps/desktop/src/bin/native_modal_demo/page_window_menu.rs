@@ -61,10 +61,15 @@ fn ink(light: bool) -> MenuInk {
             muted: rgb(0xa6a6ae).into(),
             icon: rgb(0xd4d4d8).into(),
             hover: rgba(0xffffff1a).into(),
-            border: rgba(0xffffff24).into(),
-            line: rgba(0xffffff17).into(),
-            top_edge: rgba(0xffffff17).into(),
-            fill: rgba(0x2c2c32b3).into(),
+            border: rgba(0xffffff1f).into(),
+            line: rgba(0xffffff14).into(),
+            top_edge: rgba(0xffffff13).into(),
+            fill: rgba(if cfg!(target_os = "windows") {
+                0x1a1a1ee0
+            } else {
+                0x1a1a1ecc
+            })
+            .into(),
         }
     }
 }

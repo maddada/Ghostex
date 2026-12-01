@@ -308,7 +308,7 @@ pub fn set(state: &mut ChatState, id: &str, later: bool) -> Vec<Effect> {
     }]
 }
 
-/// `snoozeQuestion {id, hours}`: puts a form or page off For later for `hours` (1, 6 or 24); gxserver
+/// `snoozeQuestion {id, hours}`: puts a form or page off For later for `hours` (1, 6, 24 or 168); gxserver
 /// brings it back by itself at the end (server/src/session_chat_open_questions.rs `LATER_UNTIL_KEY`).
 /// A snooze again on one already put off moves its end.
 ///

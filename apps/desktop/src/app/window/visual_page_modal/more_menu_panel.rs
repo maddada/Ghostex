@@ -133,7 +133,12 @@ pub(crate) fn menu_lines(
 }
 
 /// Snooze's lengths, as the dock offers them (gx-chat-core extras/work_cards.rs `snooze_choices`).
-pub(crate) const SNOOZE_HOURS: [(u64, &str); 3] = [(1, "1 hour"), (6, "6 hours"), (24, "24 hours")];
+pub(crate) const SNOOZE_HOURS: [(u64, &str); 4] = [
+    (1, "1 hour"),
+    (6, "6 hours"),
+    (24, "24 hours"),
+    (168, "1 week"),
+];
 
 pub(crate) fn snooze_lines() -> Vec<MenuLine> {
     SNOOZE_HOURS

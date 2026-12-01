@@ -993,7 +993,7 @@ impl NativeChatView {
     }
 
     /// "Snooze", beside Skip all while the form is open: the dock's lengths (1 hour, 6 hours, 24
-    /// hours) in the chat's dropdown; picking one puts the form off For later until then, when
+    /// hours, 1 week) in the chat's dropdown; picking one puts the form off For later until then, when
     /// gxserver brings it back by itself (gx-chat-core questions/later.rs `snooze`). The agent is
     /// told nothing.
     ///
@@ -1009,7 +1009,7 @@ impl NativeChatView {
         if !enabled {
             return div().into_any_element();
         }
-        let rows = [(1, "1 hour"), (6, "6 hours"), (24, "24 hours")]
+        let rows = [(1, "1 hour"), (6, "6 hours"), (24, "24 hours"), (168, "1 week")]
             .into_iter()
             .map(|(hours, label)| {
                 json!({"label": label, "command": {"type": "snoozeQuestion", "id": id, "hours": hours}})
