@@ -162,7 +162,7 @@ pub(crate) fn coordinator_titles<'a>(
 /// closed). `None` for a nested thread, a lead's linked session and every other row.
 ///
 /// CDXC:Coordinators 2026-11-25 WHY:
-/// A user could not tell which sessions were a coordinator's workers when one was drawn flat. Since the same day's decision in server/src/coordinators/thread_shelves.rs a thread is always drawn under its coordinator whenever the list shows that coordinator (in any group of the same computer, `thread_fold.rs`), so the only threads left apart are those whose coordinator the list does not show: it was closed (a done thread its close left open), or it sits in a Space or a filter that hides it, or it is Chief of Staff, whose sessions stay in their own projects. Such a row carries a thread mark that names its coordinator (apps/desktop/src/app/native_sidebar/threads.rs `thread_apart_mark`); a nested thread's tree line already says it.
+/// A user could not tell which sessions were a coordinator's workers when one was drawn flat. Since the same day's decision in server/src/coordinators/thread_shelves.rs a thread is always drawn under its coordinator whenever the list shows that coordinator (in any group of the same computer, `thread_fold.rs`), so the only threads left apart are those whose coordinator the list does not show: it was closed (a done thread its close left open), or it sits in a Space or a filter that hides it. Such a row carries a thread mark that names its coordinator (apps/desktop/src/app/native_sidebar/threads.rs `thread_apart_mark`); a nested thread's tree line already says it.
 pub(crate) fn thread_drawn_apart(
     row: &SessionRow,
     nesting: &RowNesting,
