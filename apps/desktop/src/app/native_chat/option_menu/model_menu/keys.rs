@@ -201,7 +201,9 @@ impl ChatOptionMenuPanel {
             "enter" | "alt-enter" => {
                 let active = state.active;
                 let session_only = key == "alt-enter";
-                if active < rows {
+                if active < rows && state.rows()[active]["sideList"].is_object() {
+                    self.open_model_side_list(active, window, cx);
+                } else if active < rows {
                     if self.model_menu_pick_with_effort(active, session_only, cx) {
                         self.menu.update(cx, |menu, cx| menu.close(None, cx));
                     }
@@ -217,6 +219,15 @@ impl ChatOptionMenuPanel {
                 let open = state.fold_open();
                 if open == (key == "left") {
                     self.model_menu_send(json!({"type":"modelMenuView","legacyOpen":!open}), cx);
+                }
+            }
+            // Right opens a backend's side list (fx); Left shuts it from the list itself.
+            "left" | "right"
+                if state.active < rows && state.rows()[state.active]["sideList"].is_object() =>
+            {
+                if key == "right" {
+                    let active = state.active;
+                    self.open_model_side_list(active, window, cx);
                 }
             }
             "left" | "right" if state.active >= footer => {

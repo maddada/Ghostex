@@ -423,3 +423,16 @@ pub(crate) fn synced_agent_roster_updates(
         })
         .collect()
 }
+
+/// The stored icon and command of sidebar agent `agent_id` (case-sensitive, as the save
+/// mutation matches), for the security gates.
+pub(crate) fn stored_sidebar_agent_icon_and_command(
+    projects: &[Value],
+    agent_id: &str,
+) -> Option<(Option<String>, String)> {
+    let (stored_agents, _) = sidebar_agent_state_from_projects(projects);
+    stored_agents
+        .into_iter()
+        .find(|agent| agent.agent_id == agent_id)
+        .map(|agent| (agent.icon, agent.command))
+}

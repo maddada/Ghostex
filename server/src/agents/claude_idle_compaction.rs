@@ -14,8 +14,14 @@ use ghostex_settings_catalog::J;
 
 /// Whether Claude compacts an idle chat before its prompt cache expires (Claude's `idleCompaction`).
 pub(crate) const IDLE_COMPACTION_SETTING: &str = "claudeIdleCompaction";
-/// The smallest conversation it compacts, in tokens (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`).
+/// Compact chats above, the size every agent shares: the smallest conversation an idle compaction
+/// takes unless the agent has its own, and the size Ghostex offers to compact or compacts before
+/// carrying on at.
 pub(crate) const IDLE_COMPACT_MIN_TOKENS_SETTING: &str = "claudeIdleCompactAbove";
+/// Claude Code's own Compact chats above for its idle compaction
+/// (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`); Inherit or missing follows the shared size
+/// (CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs).
+pub(crate) const OWN_IDLE_COMPACT_MIN_TOKENS_SETTING: &str = "claudeCodeIdleCompactAbove";
 /// Whether every Claude session asks for the one-hour prompt cache (`promptCacheTtl: "1h"`).
 pub(crate) const ONE_HOUR_CACHE_SETTING: &str = "claudeOneHourPromptCache";
 /// Whether pressing Enter on a long, cold chat offers to compact first (Q4396, on by default).
@@ -35,10 +41,13 @@ const MIN_TOKENS_VARIABLE: &str = "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClaudeCompaction {
     pub(crate) idle_compaction: bool,
+    /// The shared size.
     pub(crate) min_tokens: u64,
+    /// The size Claude Code compacts an idle chat at: its own, or the shared one.
+    pub(crate) idle_min_tokens: u64,
     pub(crate) one_hour_cache: bool,
     idle_compaction_saved: bool,
-    min_tokens_saved: bool,
+    idle_min_tokens_saved: bool,
     one_hour_cache_saved: bool,
 }
 
@@ -67,12 +76,16 @@ impl ClaudeCompaction {
                 _ => None,
             })
             .unwrap_or(CLAUDE_DEFAULT_MIN_TOKENS);
+        let own_min_tokens =
+            super::idle_compaction::own_min_tokens(settings, OWN_IDLE_COMPACT_MIN_TOKENS_SETTING);
         Self {
             idle_compaction: flag(IDLE_COMPACTION_SETTING),
             min_tokens,
+            idle_min_tokens: own_min_tokens.unwrap_or(min_tokens),
             one_hour_cache: flag(ONE_HOUR_CACHE_SETTING),
             idle_compaction_saved: saved_flag(IDLE_COMPACTION_SETTING).is_some(),
-            min_tokens_saved: saved_min_tokens.is_some(),
+            // Either one saved means the user set a size in Ghostex.
+            idle_min_tokens_saved: own_min_tokens.is_some() || saved_min_tokens.is_some(),
             one_hour_cache_saved: saved_flag(ONE_HOUR_CACHE_SETTING).is_some(),
         }
     }
@@ -94,7 +107,7 @@ impl ClaudeCompaction {
             settings.insert("idleCompaction".to_string(), json!(self.idle_compaction));
         }
         // A size is only worth passing while idle compaction is on (the default is on).
-        if self.min_tokens_saved && self.idle_compaction {
+        if self.idle_min_tokens_saved && self.idle_compaction {
             if let Some(env) = settings
                 .entry("env")
                 .or_insert_with(|| json!({}))
@@ -102,7 +115,7 @@ impl ClaudeCompaction {
             {
                 env.insert(
                     MIN_TOKENS_VARIABLE.to_string(),
-                    json!(self.min_tokens.to_string()),
+                    json!(self.idle_min_tokens.to_string()),
                 );
             }
         }
@@ -114,7 +127,7 @@ impl ClaudeCompaction {
     /// Whether anything is saved, so a launch needs the flag at all.
     fn writes_anything(&self) -> bool {
         self.idle_compaction_saved
-            || (self.min_tokens_saved && self.idle_compaction)
+            || (self.idle_min_tokens_saved && self.idle_compaction)
             || (self.one_hour_cache_saved && self.one_hour_cache)
     }
 }
@@ -132,16 +145,38 @@ pub(crate) fn offer_compact_before_sending_enabled() -> bool {
 
 /// `/api/readClaudeCompaction`: the values as Settings shows them, for the phone's Settings >
 /// Chat, which changes them on a computer through `updateSettingsPatch` like any settings write
-/// (apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx).
+/// (apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx). It also carries
+/// `antigravityIdleCompaction`, `opencodeIdleCompaction` and `grokIdleCompaction`, and each
+/// agent's own Compact chats above.
 pub(crate) fn read_endpoint_value() -> Value {
     let compaction = ClaudeCompaction::read();
-    json!({
+    let mut value = json!({
         "idleCompaction": compaction.idle_compaction,
         "idleCompactAbove": compaction.min_tokens.to_string(),
         "oneHourPromptCache": compaction.one_hour_cache,
         "offerCompactBeforeSending": offer_compact_before_sending_enabled(),
         "compactWorkersBeforeReturn": crate::carry_on_compaction::compact_workers_enabled(),
-    })
+    });
+    // The Compact idle chats switches of the agents Ghostex compacts itself, under their settings
+    // keys (idle_compaction.rs). A phone that predates them ignores the extra fields.
+    let others = super::idle_compaction::IdleCompactionSettings::read(
+        &crate::paths::get_gxserver_paths(None),
+    );
+    for (key, on) in others.switches() {
+        value[key] = json!(on);
+    }
+    // Each agent's own Compact chats above, under its settings key: a size, or "inherit" for the
+    // shared one (CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs). A computer whose
+    // Ghostex predates them returns none, and the phone shows no per-agent size for it.
+    let settings =
+        crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None));
+    for key in super::idle_compaction::OWN_SIZE_SETTINGS {
+        value[key] = json!(
+            super::idle_compaction::own_min_tokens(settings.as_ref(), key)
+                .map_or_else(|| "inherit".to_string(), |tokens| tokens.to_string())
+        );
+    }
+    value
 }
 
 /// CDXC:SessionSleep 2026-11-22 DECISION:
@@ -164,7 +199,7 @@ pub(crate) fn should_wait_for_idle_compaction(
     if !compaction.idle_compaction {
         return false;
     }
-    let min_tokens = compaction.min_tokens.max(CLAUDE_MIN_TOKENS_FLOOR);
+    let min_tokens = compaction.idle_min_tokens.max(CLAUDE_MIN_TOKENS_FLOOR);
     let Some(tokens) = used_tokens else {
         return false;
     };

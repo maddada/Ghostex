@@ -28,6 +28,9 @@ pub struct SelectionOptions {
     /// Codex's permission mode, one of `CODEX_PERMISSION_MODES`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<String>,
+    /// The Kiro agent a Native Kiro chat runs (its picker's Agent button).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// Internal server-stamped marker: whether an owner device requested the queued mode change.
     /// Stripped from client input in `read_options` so callers can never forge it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,7 +39,10 @@ pub struct SelectionOptions {
 
 impl SelectionOptions {
     pub fn is_empty(&self) -> bool {
-        self.mode.is_none() && self.fast_mode.is_none() && self.permissions.is_none()
+        self.mode.is_none()
+            && self.fast_mode.is_none()
+            && self.permissions.is_none()
+            && self.agent.is_none()
     }
 }
 
@@ -116,8 +122,12 @@ pub(crate) fn read_options(
         provider == "codex"
             && crate::session_chat_options::codex_permissions_command(value).is_some()
     });
+    let valid_agent = options.agent.as_deref().is_none_or(|agent| {
+        is_acp && provider == "kiro" && crate::acp::family_options::is_valid_kiro_agent_name(agent)
+    });
     if (options.fast_mode.is_some() && !matches!(provider, "codex" | "claude"))
         || !valid_mode
+        || !valid_agent
         || !valid_permissions
         || !options
             .fast_mode
@@ -283,7 +293,7 @@ pub(crate) fn validate_selection(
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-._[]():/@+".contains(&byte))
     };
-    if !matches!(
+    if (!matches!(
         provider,
         "codex"
             | "claude"
@@ -296,8 +306,11 @@ pub(crate) fn validate_selection(
             | "omp"
             | "empryo"
             | "dsh"
+            | "kiro"
+            | "fx"
             | "muse"
-    ) || !token(model)
+    ) && !crate::acp::local_command::is_local_family(provider))
+        || !token(model)
         || (!effort.is_empty() && !token(effort))
     {
         return Err(DomainStateError {
@@ -501,6 +514,9 @@ fn enqueue_selection(
     if incoming_options.fast_mode.is_some() {
         options.fast_mode = incoming_options.fast_mode;
     }
+    if incoming_options.agent.is_some() {
+        options.agent = incoming_options.agent;
+    }
     // CDXC:SessionChat 2026-09-19 WHY:
     // Only a request that names a model carries a scope of its own; an absent one means `default`
     // even while a session-only pick is pending, so an older client keeps its old behaviour. An
@@ -658,6 +674,22 @@ pub(crate) fn agent_turn_running(session: &Value, generated_at: &str) -> bool {
     );
     activity.get("activity").and_then(Value::as_str) == Some("working")
         && !crate::session_status::is_background_only_working(Some(&activity))
+}
+
+/// Whether `selection` changes the model of a Native chat that has no host connected, so it can
+/// only apply once the host is up again: the queue then treats the chat like any Native chat
+/// without a host (scheduler.rs), which starts the host or shows why it can't start. A new chat
+/// that is switching agent keeps the pick's own wait (`hold_for_agent_switch`).
+pub(crate) fn waits_for_native_host(
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+    selection: &PendingModelSelection,
+) -> bool {
+    (!selection.model.is_empty() || !selection.effort.is_empty())
+        && crate::acp::session_is_acp(session)
+        && crate::acp::channel::live(project_id, session_id, "send").is_none()
+        && !crate::agents::draft_agent_switch_in_progress(project_id, session_id)
 }
 
 /// A dialog in front of the input box or a running turn (`agentBusy`), or Codex's running turn

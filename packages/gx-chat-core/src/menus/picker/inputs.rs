@@ -124,6 +124,7 @@ fn model_menu_catalogs(
     shown: Option<u16>,
 ) -> ModelMenuCatalogs {
     let hermes = ModelPickerProvider::Hermes.as_str();
+    let acp = ModelPickerProvider::Acp.as_str();
     let mut catalogs = ModelMenuCatalogs::new();
     for (slot, provider) in MODEL_MENU_PROVIDERS.into_iter().enumerate() {
         if session_provider == Some(hermes) && provider != ModelPickerProvider::Hermes {
@@ -132,15 +133,30 @@ fn model_menu_catalogs(
         if shown.is_some_and(|shown| shown & (1 << slot) == 0) {
             continue;
         }
-        let Some(catalog) =
-            session_option_catalog(&state.menus.model_catalog, Some(provider.as_str()))
+        // An Any ACP agent's tab exists only in its own chat, read from its own lineup
+        // (`acp-<id>`); every other chat's tabs stay as they were.
+        let catalog_key = if provider == ModelPickerProvider::Acp {
+            match (session_provider, state.session.agent.as_deref()) {
+                (Some(session), Some(agent)) if session == acp => agent,
+                _ => continue,
+            }
+        } else {
+            provider.as_str()
+        };
+        let Some(catalog) = session_option_catalog(&state.menus.model_catalog, Some(catalog_key))
         else {
             continue;
         };
+        let catalog_groups = catalog.model.choice_groups.as_deref();
         catalogs.insert(
             provider.as_str().to_string(),
             ModelMenuCatalog {
-                model_icon: catalog.model_icon.clone(),
+                // `acp-<id>` has no artwork of its own: every Any ACP agent draws the robot.
+                model_icon: if provider == ModelPickerProvider::Acp {
+                    acp.to_string()
+                } else {
+                    catalog.model_icon.clone()
+                },
                 choices: catalog
                     .model
                     .choice_list()
@@ -151,17 +167,21 @@ fn model_menu_catalogs(
                         description: choice.description.clone(),
                         legacy: choice.group.as_deref()
                             == Some(crate::menus::catalog::LEGACY_GROUP_ID),
+                        side_list: crate::menus::picker::model_menu::side_list_of(
+                            provider,
+                            choice,
+                            catalog_groups,
+                        ),
                     })
                     .collect(),
-                agent_name: if provider == ModelPickerProvider::Hermes {
-                    state
+                agent_name: match provider {
+                    ModelPickerProvider::Hermes | ModelPickerProvider::Acp => state
                         .menus
                         .model_catalog
                         .agents
-                        .get(hermes)
-                        .map(|agent| agent.name.clone())
-                } else {
-                    None
+                        .get(catalog_key)
+                        .map(|agent| agent.name.clone()),
+                    _ => None,
                 },
             },
         );

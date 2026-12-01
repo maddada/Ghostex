@@ -568,6 +568,7 @@ pub async fn run_gxserver_foreground(
     }
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
     session_native_release_sweep::start_session_native_release_sweep(state.clone());
+    session_idle_compaction_sweep::start_session_idle_compaction_sweep(state.clone());
     crate::chief::start_chief_sweep(state.clone());
     // The No project project and the one-time move of Main Hub's chats into it.
     crate::no_project::start_no_project_pass(state.clone());
@@ -673,6 +674,8 @@ pub async fn run_gxserver_foreground(
     crate::zmx::end_stranded_zmx_session_daemons(&logger, &metadata.server_id);
     // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
     crate::zmx::remove_unused_session_hosts();
+    // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.
+    crate::zmx::watch_session_host_registrations();
     /*
     CDXC:RemotePairing 2026-09-01:
     The tailcat sidecar is a child of THIS daemon, so a restart has to bring it

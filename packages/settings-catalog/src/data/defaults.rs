@@ -624,6 +624,15 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("claudeIdleCompaction", J::Bool(true)),
     ("claudeIdleCompactAbove", J::Str("200000")),
     ("claudeOneHourPromptCache", J::Bool(false)),
+    // CDXC:AgentProviders 2026-11-30 SEE-ALSO: idle compaction for the agents that have a compact command but do not compact an idle chat themselves; Ghostex sends the command (server/src/agents/idle_compaction.rs, where the user's decision is). On by default, like Claude's.
+    ("antigravityIdleCompaction", J::Bool(true)),
+    ("opencodeIdleCompaction", J::Bool(true)),
+    ("grokIdleCompaction", J::Bool(true)),
+    // CDXC:AgentProviders 2026-11-30 SEE-ALSO: each agent's own Compact chats above for its idle compaction; "inherit" (and a missing key) follows `claudeIdleCompactAbove`, the size every agent shares (server/src/agents/idle_compaction.rs, where the user's decision is).
+    ("claudeCodeIdleCompactAbove", J::Str("inherit")),
+    ("antigravityIdleCompactAbove", J::Str("inherit")),
+    ("opencodeIdleCompactAbove", J::Str("inherit")),
+    ("grokIdleCompactAbove", J::Str("inherit")),
     // CDXC:SessionChat 2026-11-22 DECISION: User (Q4396, ask on enter): when pressing Enter on a long chat (>= Compact chats above) whose prompt cache has expired, offer to compact first to save usage, with Don't ask again for This chat or Always (which turns this off). On by default.
     ("offerCompactBeforeSending", J::Bool(true)),
     ("compactWorkersBeforeReturn", J::Bool(true)),
@@ -687,6 +696,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("agentGhostexNote", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: Lean Codex workers, off by default (server/src/agents/codex_lean.rs).
     ("leanCodexWorkers", J::Bool(false)),
+    // CDXC:AgentProviders 2026-11-29 SEE-ALSO: Antigravity's private profile for Native chats, off until the user turns it on (server/src/acp/antigravity_profile.rs).
+    ("antigravityPrivateProfile", J::Bool(false)),
     ("readAgentLiveStatus", J::Bool(true)),
     // CDXC:AgentGuide 2026-11-02 DECISION: User (#263): "if user asks for browser we ask which the user prefers (internal ghostex browser, or external browser)", and (Q1069) the answer is kept in this setting, which the note and `ghostex agent-guide` then state so agents stop asking. Ask until the user picks.
     ("agentPreviewBrowser", J::Str("ask")),

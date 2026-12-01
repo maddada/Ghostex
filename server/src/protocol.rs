@@ -721,6 +721,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:SessionChat 2026-11-26 WHY: remote-allowed like readSessionChat: the History pill's list of sent messages reads the transcript of the machine that runs the session (session_chat_sent.rs).
         | "/api/readSessionChatSent"
         | "/api/answerSessionChatPrompt"
+        // CDXC:AgentProviders 2026-12-01 WHY: remote-allowed like answerSessionChatPrompt, so the owner's paired phone can paste the code its sign-in page showed into the computer's running login (Q216). The route itself takes only the user's own devices (route_http/agents.rs), and the body carries an agent id and the code.
+        | "/api/agentSignInCode"
         | "/api/interruptSessionChat"
         | "/api/acknowledgeSessionChatDraftHandoff"
         | "/api/handoffSessionChatDraft"
@@ -1025,6 +1027,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),
+        // Settings' Check button for an "Any ACP agent" runs the typed command on this computer;
+        // the label keeps nobody out, so acp/command_check.rs checks the caller.
+        crate::acp::command_check::CHECK_ENDPOINT => full_local(path),
+        // `ghostex acp-agents add`/`remove`; acp/local_command_api.rs checks the caller.
+        crate::acp::local_command_api::ACP_AGENTS_ENDPOINT => full_local(path),
         /*
         CDXC:Secrets 2026-11-02 WHY:
         A secret request is created and waited for by the `ghostex secret request` an agent runs on this computer, and answered from any chat that shows the session, the phone included (the value only travels to this computer). Secret providers are a setting of this computer's: only its own clients list, change or test them.

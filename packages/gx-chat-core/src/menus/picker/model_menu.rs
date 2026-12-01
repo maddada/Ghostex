@@ -17,7 +17,7 @@ use crate::menus::picker::agents::picker_agent;
 use crate::menus::picker::model_picker::ModelPickerProvider;
 
 /// The tab order, and the only providers a model menu can show.
-pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 12] = [
+pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 15] = [
     ModelPickerProvider::Claude,
     ModelPickerProvider::Codex,
     ModelPickerProvider::Cursor,
@@ -29,6 +29,9 @@ pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 12] = [
     ModelPickerProvider::Omp,
     ModelPickerProvider::Empryo,
     ModelPickerProvider::Dsh,
+    ModelPickerProvider::Kiro,
+    ModelPickerProvider::Fx,
+    ModelPickerProvider::Acp,
     ModelPickerProvider::Muse,
 ];
 pub const MODEL_MENU_FAVORITES_TAB: &str = "favorites";
@@ -104,6 +107,67 @@ pub struct ModelMenuView {
     pub legacy_open: bool,
     /// The agent whose list Fetch latest models is reading again (`picker/refresh.rs`).
     pub refreshing: Option<ModelPickerProvider>,
+    /// The backend whose models are listed under its row ([`ModelMenuSideList`]), for a client
+    /// that lists them in place instead of beside the card.
+    pub side_list_open: Option<String>,
+}
+
+/// The backend (side list) a model is listed under on its agent's tab: fx's backends, each one row
+/// that opens its models beside the card.
+///
+/// CDXC:AgentProviders 2026-11-29 DECISION:
+/// User (mockup Q5532): fx's backends are side lists: "Each backend is a row that opens its models in a side list". Only fx groups its tab this way; other agents' catalog groups are unchanged. A search still lists every matching model, and a client that cannot draw a side list opens the backend's models under its row (`side_list_open`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelMenuSideList {
+    pub id: String,
+    pub label: String,
+}
+
+/// The prefix of a backend row's key and of the side list's id in a `modelMenuTrait`.
+pub const MODEL_MENU_SIDE_LIST_PREFIX: &str = "modelGroup:";
+
+/// The backend side list a catalog choice belongs to: fx's non-legacy groups only.
+pub fn side_list_of(
+    provider: ModelPickerProvider,
+    choice: &crate::menus::option_catalog::OptionChoice,
+    groups: Option<&[crate::menus::option_catalog::OptionChoiceGroup]>,
+) -> Option<ModelMenuSideList> {
+    if provider != ModelPickerProvider::Fx {
+        return None;
+    }
+    let id = choice
+        .group
+        .as_deref()
+        .filter(|group| *group != crate::menus::catalog::LEGACY_GROUP_ID)?;
+    let label = groups
+        .and_then(|groups| groups.iter().find(|group| group.id == id))
+        .map_or_else(|| id.to_string(), |group| group.label.clone());
+    Some(ModelMenuSideList {
+        id: id.to_string(),
+        label,
+    })
+}
+
+/// One model of a backend's side list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelMenuSideListChoice {
+    pub value: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+/// What a backend row carries: its side list's id (`modelGroup:<backend>`) and heading, whether it
+/// holds the session's model, whether its models are listed under it, and the models.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelMenuSideListRow {
+    pub id: String,
+    pub label: String,
+    pub current: bool,
+    pub open: bool,
+    pub choices: Vec<ModelMenuSideListChoice>,
 }
 
 /// One model choice as family e1's session option catalog lists it.
@@ -121,6 +185,9 @@ pub struct ModelChoice {
     /// The catalog put the model in its Legacy models group.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy: bool,
+    /// The backend whose side list holds the model (fx only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_list: Option<ModelMenuSideList>,
 }
 
 /// One agent's model lineup, as the menu needs it.
@@ -132,7 +199,8 @@ pub struct ModelMenuCatalog {
     pub model_icon: String,
     /// `catalog.model.choices ?? []`, in catalog order.
     pub choices: Vec<ModelChoice>,
-    /// The tab's name when it is not the agent's own: a Hermes profile's bot, such as Harry.
+    /// The tab's name when it is not the agent's own: a Hermes profile's bot, such as Harry, or an
+    /// Any ACP agent's own name.
     pub agent_name: Option<String>,
 }
 
@@ -163,6 +231,9 @@ pub struct ModelMenuEntry {
     /// Listed under the tab's Legacy models, below the current models.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy: bool,
+    /// The backend whose side list holds the model (fx only).
+    #[serde(default, rename = "group", skip_serializing_if = "Option::is_none")]
+    pub side_list: Option<ModelMenuSideList>,
 }
 
 /// One row of the open tab.
@@ -192,6 +263,9 @@ pub struct ModelMenuRow {
     /// that level's own flag in `efforts`. Filled by the projection.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub degraded: bool,
+    /// Set on a backend's row, which opens its side list instead of picking a model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_list: Option<ModelMenuSideListRow>,
 }
 
 /// `ModelMenuEffort`: one reasoning level a row offers.
@@ -272,6 +346,7 @@ fn entries_for(provider: ModelPickerProvider, catalog: &ModelMenuCatalog) -> Vec
             description: choice.description.clone(),
             variants,
             legacy: choice.legacy,
+            side_list: choice.side_list.clone(),
         });
     }
     entries
@@ -451,6 +526,19 @@ pub fn model_menu_rows(
     current: &ModelMenuCurrent,
     legacy_open: bool,
 ) -> Vec<ModelMenuRow> {
+    model_menu_rows_with_side_list(entries, tab, query, favorites, current, legacy_open, None)
+}
+
+/// [`model_menu_rows`] with the backend whose models are listed under its row.
+pub fn model_menu_rows_with_side_list(
+    entries: &ModelMenuEntries,
+    tab: ModelMenuTabId,
+    query: &str,
+    favorites: &[String],
+    current: &ModelMenuCurrent,
+    legacy_open: bool,
+    side_list_open: Option<&str>,
+) -> Vec<ModelMenuRow> {
     let favorites_tab = tab == ModelMenuTabId::Favorites;
     let is_favorite = |entry: &ModelMenuEntry| is_favorite_entry(entry, favorites);
     let pool: Vec<&ModelMenuEntry> = if favorites_tab {
@@ -471,8 +559,21 @@ pub fn model_menu_rows(
     let words: Vec<&str> = query.split_whitespace().collect();
     // The last field marks a row drawn inside the Legacy models list.
     let mut ranked: Vec<(&ModelMenuEntry, bool, usize, usize, bool)> = Vec::new();
+    // Backends in catalog order, each with its models (fx only).
+    let mut side_lists: Vec<(&ModelMenuSideList, Vec<&ModelMenuEntry>)> = Vec::new();
     for (index, entry) in pool.iter().enumerate() {
         let favorite = is_favorite(entry);
+        if let (true, false, Some(side_list)) = (query.is_empty(), favorites_tab, &entry.side_list)
+        {
+            match side_lists
+                .iter_mut()
+                .find(|(known, _)| known.id == side_list.id)
+            {
+                Some((_, models)) => models.push(entry),
+                None => side_lists.push((side_list, vec![entry])),
+            }
+            continue;
+        }
         if query.is_empty() {
             // CDXC:AgentModelCatalog 2026-11-12 DECISION:
             // User: "i said to make Fable 5.2 top and hide 5.1 under legacy like twice already PLEASE FIX". An agent's tab lists its legacy models only in its Legacy models list, after the current ones, once that list is open; a star or the session running one never lifts it out (its star still lights there and on the favorites tab). This supersedes a starred or in-use legacy model also standing with the favorites at the top, which put a starred Fable 5.1 first.
@@ -519,28 +620,87 @@ pub fn model_menu_rows(
             })
             .then_with(|| left.2.cmp(&right.2))
     });
-    ranked
+    let is_selected = |entry: &ModelMenuEntry| {
+        selected_entry.is_some_and(|current| {
+            current.provider == entry.provider && current.value == entry.value
+        })
+    };
+    let model_row = |entry: &ModelMenuEntry, favorite: bool, folded: bool| ModelMenuRow {
+        key: model_menu_favorite_key(entry.provider.as_str(), &entry.value),
+        favorite,
+        selected: is_selected(entry),
+        shortcut: None,
+        show_agent: favorites_tab,
+        efforts: Vec::new(),
+        effort: String::new(),
+        degraded: false,
+        side_list: None,
+        entry: ModelMenuEntry {
+            // Only the rows inside the Legacy models list say so, so a client can find where
+            // that list starts (the phone puts its toggle before the first of them).
+            legacy: folded,
+            ..entry.clone()
+        },
+    };
+    let mut rows: Vec<ModelMenuRow> = ranked
         .into_iter()
-        .enumerate()
-        .map(|(index, (entry, favorite, _, _, folded))| ModelMenuRow {
-            key: model_menu_favorite_key(entry.provider.as_str(), &entry.value),
-            favorite,
-            selected: selected_entry.is_some_and(|current| {
-                current.provider == entry.provider && current.value == entry.value
-            }),
-            shortcut: (index < MODEL_MENU_SHORTCUT_ROWS).then_some(index + 1),
-            show_agent: favorites_tab,
+        .map(|(entry, favorite, _, _, folded)| model_row(entry, favorite, folded))
+        .collect();
+    for (side_list, models) in side_lists {
+        let open = side_list_open == Some(side_list.id.as_str());
+        let current = models.iter().any(|entry| is_selected(entry));
+        let Some(first) = models.first() else {
+            continue;
+        };
+        rows.push(ModelMenuRow {
+            key: format!("{MODEL_MENU_SIDE_LIST_PREFIX}{}", side_list.id),
+            favorite: false,
+            selected: current,
+            shortcut: None,
+            show_agent: false,
             efforts: Vec::new(),
             effort: String::new(),
             degraded: false,
+            side_list: Some(ModelMenuSideListRow {
+                id: format!("{MODEL_MENU_SIDE_LIST_PREFIX}{}", side_list.id),
+                label: side_list.label.clone(),
+                current,
+                open,
+                choices: models
+                    .iter()
+                    .map(|entry| ModelMenuSideListChoice {
+                        value: entry.value.clone(),
+                        label: entry.label.clone(),
+                        selected: is_selected(entry),
+                    })
+                    .collect(),
+            }),
             entry: ModelMenuEntry {
-                // Only the rows inside the Legacy models list say so, so a client can find where
-                // that list starts (the phone puts its toggle before the first of them).
-                legacy: folded,
-                ..(*entry).clone()
+                value: String::new(),
+                label: side_list.label.clone(),
+                description: None,
+                variants: Vec::new(),
+                legacy: false,
+                ..(*first).clone()
             },
-        })
-        .collect()
+        });
+        if open {
+            rows.extend(
+                models
+                    .into_iter()
+                    .map(|entry| model_row(entry, is_favorite(entry), false)),
+            );
+        }
+    }
+    // Option+number reaches the first nine model rows; a backend's row is not a model.
+    let mut shortcut = 0;
+    for row in &mut rows {
+        if row.side_list.is_none() && shortcut < MODEL_MENU_SHORTCUT_ROWS {
+            shortcut += 1;
+            row.shortcut = Some(shortcut);
+        }
+    }
+    rows
 }
 
 /// How many legacy models the open tab folds into its Legacy models list: none on the favorites

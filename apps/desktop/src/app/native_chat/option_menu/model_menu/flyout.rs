@@ -11,6 +11,10 @@ use gpui::{
 use serde_json::{Value, json};
 
 const HEADING_HEIGHT: f32 = 26.0;
+/// `state.flyout` for a backend's side list is this plus its row, so it never names a footer button.
+const SIDE_LIST_FLYOUT: usize = 10_000;
+/// A model row's height in the list (its text, 4px above and below and the selected ring).
+const MODEL_ROW_HEIGHT: f32 = 30.0;
 const CHOICES_MAX_HEIGHT: f32 = 240.0;
 
 fn choices_height(choices: usize) -> f32 {
@@ -120,7 +124,72 @@ impl ChatOptionMenuPanel {
         cx.notify();
     }
 
+    /// Opens the side list of the backend on row `index` (fx), or shuts it when it is the one open:
+    /// its models beside the card, level with the row (CDXC:AgentProviders 2026-11-29 in
+    /// gx-chat-core picker/model_menu.rs).
+    pub(super) fn open_model_side_list(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let depth = self.depth;
+        let flyout = SIDE_LIST_FLYOUT + index;
+        if self.model_flyout_is_open(flyout, cx) {
+            if let Some(state) = self.model_menu.as_mut() {
+                state.flyout = None;
+            }
+            self.menu
+                .update(cx, |menu, cx| menu.truncate(depth + 1, true, cx));
+            cx.notify();
+            return;
+        }
+        let Some(state) = self.model_menu.as_mut() else {
+            return;
+        };
+        let Some(setting) = state
+            .rows()
+            .get(index)
+            .map(|row| row["sideList"].clone())
+            .filter(Value::is_object)
+        else {
+            return;
+        };
+        if state.view["disabled"] == true || setting["choices"].as_array().is_none_or(Vec::is_empty)
+        {
+            return;
+        }
+        state.flyout = Some(flyout);
+        state.active = index;
+        let error = if state.view["error"].is_string() {
+            ERROR_HEIGHT
+        } else {
+            0.0
+        };
+        let search = if state.view["searchEnabled"] == true {
+            super::style::SEARCH_HEIGHT
+        } else {
+            0.0
+        };
+        let scale = self.menu.read(cx).appearance.scale;
+        let mut anchor = window.bounds();
+        anchor.origin.y +=
+            px((1.0 + BAR_HEIGHT + search + error + 4.0 + index as f32 * MODEL_ROW_HEIGHT) * scale);
+        anchor.size.height = px(MODEL_ROW_HEIGHT * scale);
+        self.menu.update(cx, |menu, cx| {
+            menu.open_panel(
+                vec![json!({"modelMenuFlyout":setting})],
+                anchor,
+                FLYOUT_WIDTH,
+                depth + 1,
+                cx,
+            )
+        });
+        cx.notify();
+    }
+
     /// A choice applies and only the side list closes, so the picker stays up for the next change.
+    /// A model from a backend's side list is a model pick, which closes the picker as a row does.
     fn choose_model_flyout(&mut self, index: usize, secondary: bool, cx: &mut Context<Self>) {
         let Some(setting) = self.rows.first().map(|row| &row["modelMenuFlyout"]) else {
             return;
@@ -156,9 +225,16 @@ impl ChatOptionMenuPanel {
             "exitPlan": choice["exitPlan"],
             "secondary": secondary,
         });
+        let model_pick = setting["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("modelGroup:"));
         self.menu.update(cx, |menu, cx| {
             menu.dispatch(command, cx);
-            menu.truncate(depth, true, cx);
+            if model_pick {
+                menu.close(None, cx);
+            } else {
+                menu.truncate(depth, true, cx);
+            }
         });
     }
 

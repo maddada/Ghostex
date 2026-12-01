@@ -290,6 +290,14 @@ impl Start {
             self.build_env
                 .push(("GHOSTEX_GPUI_ISOLATED_START".into(), "1".into()));
         }
+        if self.is_darwin {
+            // CDXC:OsIntegration 2026-11-30 WHY: only a plain start's bundle becomes /Applications/Ghostex.app, the one copy that may claim documents and ghostex:// in Finder's Open With; every other build leaves the claims out (GHOSTEX_GPUI_OPEN_WITH_CLAIMS in apps/desktop/scripts/build-macos-app.sh). An isolated start installs a second app, and a `--build-only` bundle is never installed (macOS rejects `--install-only`), so a thread that launches or copies it would put it in Open With. The value is always set, so a GHOSTEX_GPUI_OPEN_WITH_CLAIMS=1 left in the shell cannot give those builds the claims.
+            let claims = self.isolated.is_none() && !self.opts.build_only;
+            self.build_env.push((
+                "GHOSTEX_GPUI_OPEN_WITH_CLAIMS".into(),
+                if claims { "1" } else { "0" }.into(),
+            ));
+        }
         if let Some(level) = &self.opts.debug_info {
             self.log.detail(&format!(
                 "Building with debug info ({level}) and symbols for crash debugging."

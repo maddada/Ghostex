@@ -7,7 +7,7 @@ use super::args::Flags;
 use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 
 const HELP: &str =
-    "Usage: ghostex autopilot [status|on|off|log|project|session|read-only-plan|limit-resets|checkup] [--json]
+    "Usage: ghostex autopilot [status|on|off|log|project|session|read-only-plan|flagged-removals|limit-resets|checkup] [--json]
 
 Autopilot keeps sessions going while you are away: it carries on a session that stopped while its
 background job finished or mid-task, interrupts and carries on one stuck on a hung command, reloads
@@ -15,7 +15,9 @@ one that stays frozen, moves one at a usage limit to an account with room, and r
 terminal ended. Every decision is logged. Settings > Autopilot has every choice.
 
   ghostex autopilot                        Whether it is on, what it covers, and what it did
-  ghostex autopilot on | off               Turn it on or off for everything it covers
+  ghostex autopilot on | off               Turn it on or off for everything it covers. Only
+                                           you turn it on, or put a project or a session in:
+                                           an agent's call is refused. Off and out are open
   ghostex autopilot log [--last <n>]       Its newest decisions (20 by default)
   ghostex autopilot project <project-id> on|off
                                            Put a project (and its worktrees) in or out
@@ -24,6 +26,11 @@ terminal ended. Every decision is logged. Settings > Autopilot has every choice.
   ghostex autopilot read-only-plan on|off  Let read-only threads leave plan mode (off by
                                            default): approve their plan and their edits like
                                            any session's, instead of keeping them planning
+  ghostex autopilot flagged-removals leave|supervisor
+                                           Removals Claude flags as dangerous: leave them for
+                                           you (the default), or approve one only after the
+                                           supervisor checks it (it may decline it and tell
+                                           the agent to do it another way)
   ghostex autopilot limit-resets on|off    Use a Claude limit reset when a session Autopilot
                                            covers waits on its account's limit and no other
                                            account has room (off by default). Only you can
@@ -37,10 +44,15 @@ terminal ended. Every decision is logged. Settings > Autopilot has every choice.
                                            finds one (every 10 minutes by default)
   ghostex autopilot decide <project-id> <session-id> --answer <pick> [--answer ...]
                          | --message <text> | --reload | --leave <note>
+                         | --check <id> (--approve | --decline <what to do instead>)
                                            The supervisor's decision for one session: answer
                                            its open questions (one --answer per question, in
                                            order), tell it how to carry on, reload it on its own
-                                           conversation, or leave it for you";
+                                           conversation, or leave it for you. --approve and
+                                           --decline answer a removal Claude flagged as
+                                           dangerous that Autopilot handed the supervisor;
+                                           --check names that card, with the id its wake
+                                           file gives";
 
 fn call(params: Value) -> CliResult<Value> {
     call_gxserver_rpc("/api/autopilot", &params, &Flags::default())
@@ -77,6 +89,16 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
                 .ok_or_else(|| CliError::Other("Say off, 10, 20, 30 or 60.".to_string()))?,
             None => return Err(CliError::Other("Say off, 10, 20, 30 or 60.".to_string())),
         };
+        // Turning the check-up on is the user's, like every verb that lets Autopilot do more
+        // (the refusal below, for an agent in a session pane that dropped its token).
+        let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
+            .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
+        if minutes > 0
+            && !holds_session_token
+            && crate::agent_hooks::caller_ancestry().in_session_pane
+        {
+            return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
+        }
         let answer = call(json!({
             "op": "set",
             "patch": { "checkupMinutes": minutes },
@@ -103,14 +125,19 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
     // CDXC:Security 2026-11-21 (server/src/server/autopilot_http.rs `is_user`): without its
     // session's `gxs_` token the CLI uses the token file, which gxserver takes as you. Under a
     // Ghostex session pane that is an agent that dropped its token, so turning on the reset switch,
-    // or Autopilot itself, is refused here as clear-command refuses it (clear_command.rs).
+    // or Autopilot itself, is refused here as clear-command refuses it (clear_command.rs). So is
+    // every other verb that lets Autopilot do more (`read-only-plan on`, `flagged-removals
+    // supervisor`) or cover more (`project … on`, `session … on`; CDXC:Autopilot 2026-11-30,
+    // `COVER_ONLY_YOU`), the same set /api/autopilot keeps for the user.
+    let word = |at: usize| words.get(at).map(|word| word.as_str());
     let turns_on = matches!(
-        (
-            words.first().map(|word| word.as_str()),
-            words.get(1).map(|word| word.as_str())
-        ),
-        (Some("on"), _) | (Some("limit-resets"), Some("on"))
-    );
+        (word(0), word(1)),
+        (Some("on"), _)
+            | (Some("limit-resets"), Some("on"))
+            | (Some("read-only-plan"), Some("on"))
+            | (Some("flagged-removals"), Some("supervisor"))
+    ) || (word(0) == Some("project") && word(2) == Some("on"))
+        || (word(0) == Some("session") && word(3) == Some("on"));
     let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
         .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
     if turns_on && !holds_session_token && crate::agent_hooks::caller_ancestry().in_session_pane {
@@ -127,6 +154,15 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
         Some("read-only-plan") => call(json!({
             "op": "set",
             "patch": { "readOnlyLeavePlan": on_off(words.get(1).copied())? },
+            "limit": 5,
+        }))?,
+        Some("flagged-removals") => call(json!({
+            "op": "set",
+            "patch": { "flaggedRemovals": match words.get(1).map(|word| word.as_str()) {
+                Some("leave") => "leaveForMe",
+                Some("supervisor") => "askSupervisor",
+                _ => return Err(CliError::Other("Say leave or supervisor.".to_string())),
+            } },
             "limit": 5,
         }))?,
         Some("limit-resets") => call(json!({
@@ -201,6 +237,11 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
         if config["readOnlyLeavePlan"].as_bool() == Some(true) {
             println!("Read-only threads may leave plan mode.");
         }
+        match config["flaggedRemovals"].as_str() {
+            Some("askSupervisor") => println!("Removals Claude flags as dangerous: approved only after the supervisor checks them."),
+            Some(_) => println!("Removals Claude flags as dangerous: left for you."),
+            None => {}
+        }
         if config["useLimitResets"].as_bool() == Some(true) {
             println!("A Claude account at its limit uses one of its limit resets.");
         }
@@ -258,6 +299,9 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
     let mut message = None;
     let mut leave = None;
     let mut reload = false;
+    let mut approve = false;
+    let mut decline = None;
+    let mut check = None;
     let mut rest = args.iter().skip(1);
     while let Some(arg) = rest.next() {
         let value = |rest: &mut std::iter::Skip<std::slice::Iter<'_, String>>| {
@@ -270,6 +314,9 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
             "--message" => message = Some(value(&mut rest)?),
             "--leave" => leave = Some(value(&mut rest)?),
             "--reload" => reload = true,
+            "--approve" => approve = true,
+            "--decline" => decline = Some(value(&mut rest)?),
+            "--check" => check = Some(value(&mut rest)?),
             "--json" => {}
             other => positional.push(other.to_string()),
         }
@@ -287,6 +334,9 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
         "message": message,
         "leave": leave,
         "reload": reload,
+        "approve": approve,
+        "decline": decline,
+        "check": check,
     }))?;
     if json_out {
         super::output::print_json(&answer);

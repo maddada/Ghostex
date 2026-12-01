@@ -47,6 +47,34 @@ pub(super) async fn route_agents_http(
                 crate::agents::claude_idle_compaction::read_endpoint_value(),
             ),
         ),
+        crate::acp::command_check::CHECK_ENDPOINT => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            match crate::acp::command_check::check(&caller, &Value::Object(params)).await {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
+        crate::acp::local_command_api::ACP_AGENTS_ENDPOINT => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            match crate::acp::local_command_api::handle(&caller, &Value::Object(params)) {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         "/api/agentCliMaintenance" => {
             agent_cli_http::handle(&state, endpoint.path, request_id, &body_json).await
         }
@@ -205,13 +233,35 @@ pub(super) async fn route_agents_http(
                 .get("operation")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if matches!(operation, "start" | "cancel") {
-                let agent = params.get("agentId").and_then(Value::as_str).unwrap_or("");
+            // The agent id as `dispatch` reads it (trimmed), so no spelling passes here and
+            // means the profile there.
+            let agent = params
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            // CDXC:Security 2026-11-30 WHY: Antigravity's private profile (acp/antigravity_profile.rs) is the user's in every operation, `status` and `check` included: its check runs agy with the profile's sign-in, and the security review of PR #888 found any agent session could ask for it. `signOut` exists for the profile only.
+            let profile = agent == crate::acp::antigravity_profile::SIGN_IN_AGENT;
+            if profile || matches!(operation, "start" | "cancel" | "signOut") {
+                let (what, why) = if matches!(operation, "start" | "cancel" | "signOut") {
+                    (
+                        "Start or stop an agent CLI's sign-in",
+                        "Only the user can start or stop an agent CLI's sign-in, in Ghostex's setup or Settings on the computer it runs on.",
+                    )
+                } else {
+                    (
+                        "Read the private Antigravity profile's sign-in",
+                        "Only the user can check the private Antigravity profile's sign-in, in Settings on the computer it runs on.",
+                    )
+                };
                 if let Some(error) = accounts_http::refuse_unless_user_here(
                     &caller,
-                    &format!("agentSignIn.{operation}"),
-                    "Start or stop an agent CLI's sign-in",
-                    "Only the user can start or stop an agent CLI's sign-in, in Ghostex's setup or Settings on the computer it runs on.",
+                    &format!(
+                        "agentSignIn.{}",
+                        operation.chars().take(32).collect::<String>()
+                    ),
+                    what,
+                    why,
                     agent.chars().take(64).collect(),
                 ) {
                     return Ok(domain_error_response(endpoint.path, request_id, error));
@@ -228,13 +278,108 @@ pub(super) async fn route_agents_http(
                 )))
             });
             match result {
-                Ok(result) => routed_json(
-                    Some(endpoint.path),
-                    StatusCode::OK,
-                    rpc_success(request_id, result),
-                ),
+                Ok(mut result) => {
+                    // The sign-in page's address, the id its code answers and what became of the
+                    // code go only to callers the server counts as the user's own
+                    // (`is_users_own_caller`; Q216 in gx-chat-core questions/sign_in.rs).
+                    if !caller.is_users_own_caller() {
+                        for field in [
+                            "signInUrl",
+                            "signInId",
+                            "signInError",
+                            "codeFailure",
+                            "codeRefused",
+                        ] {
+                            if let Some(value) = result.get_mut(field) {
+                                *value = Value::Null;
+                            }
+                        }
+                    }
+                    routed_json(
+                        Some(endpoint.path),
+                        StatusCode::OK,
+                        rpc_success(request_id, result),
+                    )
+                }
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
             }
+        }
+        // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it") and Q216 ("On the phone"): the code an agent's sign-in page shows is pasted into the sign-in card (or setup) and goes into that agent's running login here. Only callers the server counts as the user's own send it (`is_users_own_caller`): this computer's app, the token file outside a Ghostex pane, the owner's paired phones, and the owner's other desktop over an SSH tunnel (which hides the box itself). Agent sessions, connected computers' agents, extensions and Collab guests are refused. Antigravity's private profile takes it only from the user on this computer, as `/api/agentSignIn` does. The check and the write run on the request task; the security log gets the agent and the outcome, never the code (agent_sign_in.rs `send_code`).
+        "/api/agentSignInCode" => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            let agent: String = params
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .chars()
+                .take(64)
+                .collect();
+            let refused = if agent == crate::acp::antigravity_profile::SIGN_IN_AGENT {
+                accounts_http::refuse_unless_user_here(
+                    &caller,
+                    "agentSignIn.code",
+                    "Send a sign-in code to an agent CLI",
+                    "Only the user can finish the private Antigravity profile's sign-in, in Settings on the computer it runs on.",
+                    agent.clone(),
+                )
+            } else {
+                accounts_http::refuse_unless_user(
+                    &caller,
+                    "agentSignIn.code",
+                    "Send a sign-in code to an agent CLI",
+                    "Only the user can finish an agent CLI's sign-in, in Ghostex on their computer or paired phone.",
+                    agent.clone(),
+                )
+            };
+            if let Some(error) = refused {
+                return Ok(domain_error_response(endpoint.path, request_id, error));
+            }
+            if agent.is_empty() {
+                return Ok(domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request("agentId is required".to_string()),
+                ));
+            }
+            let code = params.get("code").and_then(Value::as_str).unwrap_or("");
+            let sign_in_id = params.get("signInId").and_then(Value::as_str).unwrap_or("");
+            let sent = crate::agent_sign_in::send_code(&agent, sign_in_id, code);
+            crate::audit::record(
+                crate::audit::Action::new(
+                    "agentSignIn.code".to_string(),
+                    "Send a sign-in code to an agent CLI",
+                )
+                .target(agent.clone()),
+                crate::audit::Actor::current(),
+                match &sent {
+                    Ok(()) => crate::audit::Outcome::Done,
+                    Err(error) => crate::audit::Outcome::Failed(error.message.clone()),
+                },
+                None,
+            );
+            if let Err(error) = sent {
+                return Ok(domain_error_response(endpoint.path, request_id, error));
+            }
+            let worker_state = state.clone();
+            let mut result = tokio::task::spawn_blocking(move || {
+                crate::agent_sign_in::status_after_code(&worker_state, &agent)
+            })
+            .await
+            .unwrap_or_else(|_| json!({}));
+            // Only the user's own callers get here, so the page's address may stay; it is spent
+            // once the code went in anyway.
+            if let Some(url) = result.get_mut("signInUrl") {
+                *url = Value::Null;
+            }
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            )
         }
         "/api/readHooklessActivityComparison" => {
             let params = match read_domain_rpc_params(&body_json) {

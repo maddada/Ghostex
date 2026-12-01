@@ -143,6 +143,9 @@ pub enum SessionChatTerminalNoticeActionKind {
     /// Server-side: sleep and wake a session whose agent exited to the shell
     /// (session_chat_agent_restart.rs).
     RestartAgent,
+    /// Client-side: open the action's `url` in the browser. A client from before this kind
+    /// leaves the button out, so a notice that has one also says where the link is.
+    OpenLink,
 }
 
 impl SessionChatTerminalNoticeActionKind {
@@ -153,6 +156,7 @@ impl SessionChatTerminalNoticeActionKind {
             Self::RecoverCodexConversation => "recoverCodexConversation",
             Self::TrustAndRemember => "trustAndRemember",
             Self::RestartAgent => "restartAgent",
+            Self::OpenLink => "openLink",
         }
     }
 }
@@ -162,7 +166,8 @@ pub struct SessionChatTerminalNoticeAction {
     pub id: String,
     pub label: String,
     pub kind: SessionChatTerminalNoticeActionKind,
-    /// Raw bytes for `SendKeys`; never set for `SwitchToTerminal`.
+    /// Raw bytes for `SendKeys`, sent as `send`; the page an `OpenLink` action opens, sent as
+    /// `url`; never set for `SwitchToTerminal`.
     pub send: Option<String>,
 }
 
@@ -217,6 +222,16 @@ impl SessionChatTerminalNoticeAction {
         }
     }
 
+    /// A button that opens `url` in the browser.
+    pub fn open_link(id: &str, label: &str, url: &str) -> Self {
+        Self {
+            id: id.to_string(),
+            label: label.to_string(),
+            kind: SessionChatTerminalNoticeActionKind::OpenLink,
+            send: Some(url.to_string()),
+        }
+    }
+
     pub fn trust_and_remember() -> Self {
         Self {
             id: "trustAndRemember".to_string(),
@@ -232,7 +247,11 @@ impl SessionChatTerminalNoticeAction {
         map.insert("label".to_string(), json!(self.label));
         map.insert("kind".to_string(), json!(self.kind.as_str()));
         if let Some(send) = self.send.as_deref() {
-            map.insert("send".to_string(), json!(send));
+            let key = match self.kind {
+                SessionChatTerminalNoticeActionKind::OpenLink => "url",
+                _ => "send",
+            };
+            map.insert(key.to_string(), json!(send));
         }
         Value::Object(map)
     }
@@ -330,6 +349,11 @@ pub struct SessionChatTerminalNotice {
     pub checkboxes_detail: Option<String>,
     /// The failed queue row this card stands for (session_chat_send_failure.rs).
     pub send_failure_prompt_id: Option<String>,
+    /// The agent's own sign-in this card offers or waits on (`signIn`: `agent`, `state`
+    /// `signedOut`/`waiting`/`didntFinish`, `computerName`, and the page's `url` while waiting),
+    /// from session_chat_agent_sign_in.rs. The chat core words and draws it for the device; older
+    /// clients ignore it and show `title`, `detail` and `actions`, which name the computer.
+    pub sign_in: Option<Value>,
     /// Server-side delivery policy for this particular detected state.
     blocks_input: bool,
     /// The identity of the exact request an OMP approval's rows answer (`omp_request_identity` in
@@ -372,6 +396,7 @@ impl SessionChatTerminalNotice {
             checkboxes: None,
             checkboxes_detail: None,
             send_failure_prompt_id: None,
+            sign_in: None,
             blocks_input: session_chat_notice_kind_blocks_input(kind),
             request_identity: None,
         }
@@ -550,6 +575,7 @@ impl SessionChatTerminalNotice {
                     && self.checkbox == other.checkbox
                     && self.checkboxes == other.checkboxes
                     && self.checkboxes_detail == other.checkboxes_detail
+                    && self.sign_in == other.sign_in
                     && self.same_permission_request(other)
             })
             && (!self.passes_keys_through()
@@ -776,6 +802,9 @@ impl SessionChatTerminalNotice {
         }
         if let Some(prompt_id) = self.send_failure_prompt_id.as_deref() {
             map.insert("sendFailure".to_string(), json!({ "promptId": prompt_id }));
+        }
+        if let Some(sign_in) = self.sign_in.as_ref() {
+            map.insert("signIn".to_string(), sign_in.clone());
         }
         if !self.choices.is_empty() {
             map.insert(

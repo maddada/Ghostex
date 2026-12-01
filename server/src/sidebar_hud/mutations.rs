@@ -26,6 +26,28 @@ fn resolved_save_agent_id(
     })
 }
 
+/// The icon a sidebar agent save stores on row `agent_id` (`previous_agent` is the stored row of
+/// exactly that id): none for "Plain command" (`custom`) on a row that is not a built-in, else
+/// the agent icon sent, else the row's own, else the built-in's.
+///
+/// CDXC:Security 2026-11-30 WHY:
+/// The save (`sidebar_agent_save_mutation`) and the rule that an agent's row keeps its icon (`sidebar_agent_row_refusal`) both read the icon a save stores from here. When the rule read the sent icon its own way, `custom` passed as "icon unchanged" while the save stored no icon, so an agent's token could take the agent off any of the user's rows and every later start of it lost what Ghostex adds for that agent (model, effort, `--settings`; delta review 3 of PR #891, finding 1).
+fn saved_row_icon(
+    params: &Map<String, Value>,
+    agent_id: &str,
+    previous_agent: Option<&StoredSidebarAgent>,
+) -> Option<String> {
+    let sent = params.get("icon").and_then(Value::as_str);
+    let default_agent = default_sidebar_agent_by_id(agent_id);
+    if sent.is_some_and(|icon| icon.trim() == "custom") && default_agent.is_none() {
+        return None;
+    }
+    sent.and_then(strict_sidebar_agent_icon)
+        .map(str::to_string)
+        .or_else(|| previous_agent.and_then(|agent| agent.icon.clone()))
+        .or_else(|| default_agent.map(|agent| agent.icon.to_string()))
+}
+
 /// What an agent is told when a stored agent row has no command or no id, so it cannot start
 /// and a change to the list would remove it.
 pub const SAVED_AGENT_INCOMPLETE_MESSAGE: &str = "A saved agent in Settings > Agents is incomplete and can't start, so an agent can't change the list. Ask the user to open Settings > Agents and turn any agent off and on again, which saves the list without that agent.";
@@ -108,8 +130,14 @@ pub fn sidebar_agent_row_refusal(
             let current_icon = named_agent
                 .and_then(|agent| agent.icon.as_deref())
                 .or(default_agent.map(|agent| agent.icon));
+            // The icon is the one the save stores (`saved_row_icon`), so "Plain command" counts
+            // as taking the agent's icon off.
+            let saved_icon = resolved_agent_id.map(|id| saved_row_icon(params, id, existing_agent));
             if (named_agent.is_some() || default_agent.is_some())
-                && agent_row_icon_change_refused(current_icon, requested_icon.or(current_icon))
+                && agent_row_icon_change_refused(
+                    current_icon,
+                    saved_icon.as_ref().map_or(current_icon, Option::as_deref),
+                )
             {
                 return Some(AGENT_ROW_USER_ONLY_MESSAGE);
             }
@@ -280,15 +308,14 @@ fn sidebar_agent_save_mutation(
         agent_id: agent_id.clone(),
         command,
         hidden,
-        icon: requested_icon
-            .or_else(|| {
-                previous_agent
-                    .and_then(|agent| agent.icon.as_ref())
-                    .cloned()
-            })
-            .or_else(|| default_agent.map(|agent| agent.icon.to_string())),
+        icon: saved_row_icon(params, &agent_id, previous_agent),
         name,
     };
+    if previous_agent.is_some_and(|agent| is_acp_icon(agent.icon.as_deref()))
+        && !is_acp_icon(next_agent.icon.as_deref())
+    {
+        forget_saved_acp_command(&agent_id);
+    }
     let mut next_agents = stored_agents.clone();
     if let Some(existing_index) = existing_index {
         next_agents[existing_index] = next_agent;
@@ -309,6 +336,22 @@ fn sidebar_agent_save_mutation(
     sidebar_agent_projects_mutation(projects, next_agents, next_order, params)
 }
 
+fn is_acp_icon(icon: Option<&str>) -> bool {
+    icon.is_some_and(|icon| icon.trim().eq_ignore_ascii_case("acp"))
+}
+
+/// An agent that stops being an "Any ACP agent" (deleted, or turned into a plain command or
+/// another type) leaves nothing startable behind in the ACP store (the next start of a kept one
+/// copies its command back, launch_plan.rs `sync_saved_acp_agent`).
+fn forget_saved_acp_command(agent_id: &str) {
+    if let Some(id) = crate::acp::local_command::family_for_custom_agent(agent_id)
+        .as_deref()
+        .and_then(|family| family.strip_prefix("acp-"))
+    {
+        let _ = crate::acp::local_command::remove(id);
+    }
+}
+
 fn sidebar_agent_delete_mutation(
     projects: &[Value],
     params: &Map<String, Value>,
@@ -316,6 +359,14 @@ fn sidebar_agent_delete_mutation(
     let agent_id = required_trimmed_param(params, "agentId")?;
     let (stored_agents, stored_order) = sidebar_agent_state_from_projects(projects);
     if !is_default_sidebar_agent_id(&agent_id) {
+        // A deleted "Any ACP agent" leaves nothing startable behind in the ACP store (the next
+        // start of a kept one copies its command back, launch_plan.rs `sync_saved_acp_agent`).
+        if stored_agents
+            .iter()
+            .any(|agent| agent.agent_id == agent_id && is_acp_icon(agent.icon.as_deref()))
+        {
+            forget_saved_acp_command(&agent_id);
+        }
         let next_agents = stored_agents
             .into_iter()
             .filter(|agent| agent.agent_id != agent_id)

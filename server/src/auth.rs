@@ -160,6 +160,13 @@ pub(crate) struct DeviceSocket {
     signal: Option<Arc<watch::Sender<bool>>>,
 }
 
+impl DeviceSocket {
+    /// The paired phone this socket is.
+    pub(crate) fn device_id(&self) -> &str {
+        &self.device_id
+    }
+}
+
 impl Drop for DeviceSocket {
     fn drop(&mut self) {
         let mut sockets = self

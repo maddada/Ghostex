@@ -792,7 +792,10 @@ pub(crate) fn agent_metadata_title_source(
             ) =>
         {
             Some(AgentMetadataTitleSource::AntigravityAnnotation {
-                annotation_path: crate::session_chat_antigravity_mirror::antigravity_app_data_dir()
+                annotation_path:
+                    crate::session_chat_antigravity_mirror::antigravity_app_data_dir_for(
+                        agent_session_id,
+                    )
                     .join("annotations")
                     .join(format!("{agent_session_id}.pbtxt")),
             })

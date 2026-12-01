@@ -21,6 +21,20 @@ pub(super) const OPEN_TERMINAL: NoticeActionSpec = NoticeActionSpec {
     send: None,
 };
 
+/// Sign in on Antigravity's terminal sign-in menu: gxserver writes Enter, which picks the menu's
+/// first row (the browser sign-in) in the agent's own terminal, after reading the menu again
+/// (terminal_sign_in.rs). Classify keeps it only while the menu matches row by row.
+const TERMINAL_SIGN_IN: NoticeActionSpec = NoticeActionSpec {
+    id: SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL,
+    label: "Sign in",
+    kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+    send: None,
+};
+
+const TERMINAL_SIGN_IN_DETAIL_CODEX: &str = "Codex isn't signed in on the computer. Sign in from Terminal view, and your message goes out as soon as you're done.";
+
+const TERMINAL_SIGN_IN_DETAIL_ANTIGRAVITY: &str = "Antigravity isn't signed in on the computer. Sign in opens Google's sign-in page in its browser, and your message goes out as soon as you're done.";
+
 const RESTART_CODEX: NoticeActionSpec = NoticeActionSpec {
     id: "restartAgent",
     label: "Restart Codex",
@@ -107,8 +121,8 @@ const CODEX_RULES: &[NoticeRule] = &[
                 scope: NoticeScope::Banner,
                 parts: &[
                     NoticePart::Text("Login expired"),
-                    NoticePart::Gap(40),
-                    NoticePart::Text("/login"),
+                    NoticePart::Gap(4),
+                    NoticePart::Text("Please run /login"),
                 ],
                 corroborators: &[],
             },
@@ -116,21 +130,35 @@ const CODEX_RULES: &[NoticeRule] = &[
         actions: &[OPEN_TERMINAL],
         quote_evidence: true,
     },
+    // The browser sign-in already started: only the browser (or the terminal, to cancel) moves it.
+    // Before the menu rule below, so a screen that still shows the menu's words above the wait
+    // never offers Sign in again.
     NoticeRule {
         kind: SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
         severity: SessionChatTerminalNoticeSeverity::Warning,
         title: "Finish signing in",
         detail: "Codex is waiting for you to sign in. Finish or cancel it in the terminal, then send your message.",
         blocks_input: true,
+        signatures: &[NoticeSignature {
+            scope: NoticeScope::Dialog,
+            parts: &[NoticePart::Text("Finish signing in via your browser")],
+            corroborators: &[],
+        }],
+        actions: &[OPEN_TERMINAL],
+        quote_evidence: true,
+    },
+    // A signed-out Codex opens on its sign-in menu, whose first row is Sign in with ChatGPT; the
+    // card points at Terminal view, where the menu is answered.
+    NoticeRule {
+        kind: SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+        severity: SessionChatTerminalNoticeSeverity::Info,
+        title: "Sign in to Codex",
+        detail: TERMINAL_SIGN_IN_DETAIL_CODEX,
+        blocks_input: true,
         signatures: &[
             NoticeSignature {
                 scope: NoticeScope::Dialog,
                 parts: &[NoticePart::Text("Sign in with ChatGPT to use Codex")],
-                corroborators: &[],
-            },
-            NoticeSignature {
-                scope: NoticeScope::Dialog,
-                parts: &[NoticePart::Text("Finish signing in via your browser")],
                 corroborators: &[],
             },
             NoticeSignature {
@@ -984,158 +1012,162 @@ const ANTIGRAVITY_RESOURCE_EXHAUSTED_CORROBORATORS: &[&str] = &[
 const ANTIGRAVITY_USAGE_LIMIT_STRICT_CORROBORATORS: &[&str] =
     &["Error ID:", "upgrade your subscription", "Resets in"];
 
-const ANTIGRAVITY_RULES: &[NoticeRule] = &[NoticeRule {
-    kind: SESSION_CHAT_NOTICE_USAGE_LIMIT,
-    severity: SessionChatTerminalNoticeSeverity::Warning,
-    title: "Usage limit reached",
-    detail: ANTIGRAVITY_USAGE_LIMIT_DETAIL,
-    blocks_input: false,
-    // CDXC:AgentProviders 2026-11-22 WHY: Require Antigravity's error-banner framing
-    // (`⚠`, `Error ID:`, `✕`/`✖`, `Error:`, or `upgrade your subscription`) so code, diffs, logs,
-    // and assistant replies quoting quota phrases never false-positive as live usage limits.
-    // For `"Usage limit reached"`, require `"Resets in"` or strict Antigravity banner markers
-    // (never bare `"⚠"` or `"Error:"`, which appear in marked handovers and error logs).
-    signatures: &[
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[
-                NoticePart::Text("Usage limit reached"),
-                NoticePart::Gap(120),
-                NoticePart::Text("Resets in"),
-            ],
-            corroborators: &[],
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[NoticePart::Text("Usage limit reached")],
-            corroborators: ANTIGRAVITY_USAGE_LIMIT_STRICT_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[
-                NoticePart::Text("Individual quota reached"),
-                NoticePart::Gap(120),
-                NoticePart::Text("Resets in"),
-            ],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[
-                NoticePart::Text("Individual quota reached"),
-                NoticePart::Gap(120),
-                NoticePart::Text("upgrade your subscription"),
-            ],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[NoticePart::Text("Individual quota reached")],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[
-                NoticePart::Text("Model quota reached"),
-                NoticePart::Gap(120),
-                NoticePart::Text("Resets in"),
-            ],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[
-                NoticePart::Text("Quota exhausted"),
-                NoticePart::Gap(120),
-                NoticePart::Text("Resets in"),
-            ],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[NoticePart::Text(
-                "You have exhausted your quota on this model",
-            )],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[NoticePart::Text("Allocation Quota Reached")],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[NoticePart::Text("quota exceeded, try again later")],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[NoticePart::Text("Quota exceeded, try again later")],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[
-                NoticePart::Text("rate limit active"),
-                NoticePart::Gap(80),
-                NoticePart::Text("retry in"),
-            ],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[
-                NoticePart::Text("Rate limit active"),
-                NoticePart::Gap(80),
-                NoticePart::Text("retry in"),
-            ],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[
-                NoticePart::Text("rate limit exceeded"),
-                NoticePart::Gap(80),
-                NoticePart::Text("retry in"),
-            ],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[
-                NoticePart::Text("Rate limit exceeded"),
-                NoticePart::Gap(80),
-                NoticePart::Text("retry in"),
-            ],
-            corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
-        },
-        NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[NoticePart::Text("RESOURCE_EXHAUSTED")],
-            corroborators: ANTIGRAVITY_RESOURCE_EXHAUSTED_CORROBORATORS,
-        },
-    ],
-    actions: &[OPEN_TERMINAL],
-    quote_evidence: true,
-},
-// A signed-out Antigravity CLI opens on its sign-in menu instead of its input box ("Welcome to the
-// Antigravity CLI. You are currently not signed in.", "Select login method:", then Google OAuth and
-// Use a Google Cloud project; agy 1.5.13), also when another agent started the session. The card is
-// Claude Code's for its own login-method menu: the sign-in happens in the terminal and the browser.
-NoticeRule {
-    kind: SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
-    severity: SessionChatTerminalNoticeSeverity::Warning,
-    title: "Finish signing in",
-    detail: "Antigravity is waiting for you to sign in. Finish or cancel it in the terminal, then send your message.",
-    blocks_input: true,
-    signatures: &[NoticeSignature {
-        scope: NoticeScope::Dialog,
-        parts: &[NoticePart::Text("Select login method:")],
-        corroborators: &["Google OAuth", "Use a Google Cloud project"],
-    }],
-    actions: &[OPEN_TERMINAL],
-    quote_evidence: true,
-}];
+const ANTIGRAVITY_RULES: &[NoticeRule] = &[
+    NoticeRule {
+        kind: SESSION_CHAT_NOTICE_USAGE_LIMIT,
+        severity: SessionChatTerminalNoticeSeverity::Warning,
+        title: "Usage limit reached",
+        detail: ANTIGRAVITY_USAGE_LIMIT_DETAIL,
+        blocks_input: false,
+        // CDXC:AgentProviders 2026-11-22 WHY: Require Antigravity's error-banner framing
+        // (`⚠`, `Error ID:`, `✕`/`✖`, `Error:`, or `upgrade your subscription`) so code, diffs, logs,
+        // and assistant replies quoting quota phrases never false-positive as live usage limits.
+        // For `"Usage limit reached"`, require `"Resets in"` or strict Antigravity banner markers
+        // (never bare `"⚠"` or `"Error:"`, which appear in marked handovers and error logs).
+        signatures: &[
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[
+                    NoticePart::Text("Usage limit reached"),
+                    NoticePart::Gap(120),
+                    NoticePart::Text("Resets in"),
+                ],
+                corroborators: &[],
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("Usage limit reached")],
+                corroborators: ANTIGRAVITY_USAGE_LIMIT_STRICT_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[
+                    NoticePart::Text("Individual quota reached"),
+                    NoticePart::Gap(120),
+                    NoticePart::Text("Resets in"),
+                ],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[
+                    NoticePart::Text("Individual quota reached"),
+                    NoticePart::Gap(120),
+                    NoticePart::Text("upgrade your subscription"),
+                ],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("Individual quota reached")],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[
+                    NoticePart::Text("Model quota reached"),
+                    NoticePart::Gap(120),
+                    NoticePart::Text("Resets in"),
+                ],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[
+                    NoticePart::Text("Quota exhausted"),
+                    NoticePart::Gap(120),
+                    NoticePart::Text("Resets in"),
+                ],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text(
+                    "You have exhausted your quota on this model",
+                )],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("Allocation Quota Reached")],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("quota exceeded, try again later")],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("Quota exceeded, try again later")],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[
+                    NoticePart::Text("rate limit active"),
+                    NoticePart::Gap(80),
+                    NoticePart::Text("retry in"),
+                ],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[
+                    NoticePart::Text("Rate limit active"),
+                    NoticePart::Gap(80),
+                    NoticePart::Text("retry in"),
+                ],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[
+                    NoticePart::Text("rate limit exceeded"),
+                    NoticePart::Gap(80),
+                    NoticePart::Text("retry in"),
+                ],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[
+                    NoticePart::Text("Rate limit exceeded"),
+                    NoticePart::Gap(80),
+                    NoticePart::Text("retry in"),
+                ],
+                corroborators: ANTIGRAVITY_QUOTA_BANNER_CORROBORATORS,
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("RESOURCE_EXHAUSTED")],
+                corroborators: ANTIGRAVITY_RESOURCE_EXHAUSTED_CORROBORATORS,
+            },
+        ],
+        actions: &[OPEN_TERMINAL],
+        quote_evidence: true,
+    },
+    // A signed-out Antigravity CLI opens on its sign-in menu instead of its input box ("Welcome to the
+    // Antigravity CLI. You are currently not signed in.", "Select login method:", then Google OAuth and
+    // Use a Google Cloud project; agy 1.5.13), also when another agent started the session. The card is
+    // Claude Code's for its own login-method menu: the sign-in happens in the terminal and the browser.
+    NoticeRule {
+        kind: SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+        severity: SessionChatTerminalNoticeSeverity::Info,
+        title: "Sign in to Antigravity",
+        detail: TERMINAL_SIGN_IN_DETAIL_ANTIGRAVITY,
+        blocks_input: true,
+        signatures: &[NoticeSignature {
+            scope: NoticeScope::Dialog,
+            parts: &[NoticePart::Text("Select login method:")],
+            corroborators: &["Google OAuth", "Use a Google Cloud project"],
+        }],
+        // Sign in answers the menu with Enter: its first row is Google OAuth, which opens the browser
+        // on the computer (CDXC:AgentProviders 2026-11-30 in session_chat_agent_sign_in.rs).
+        actions: &[TERMINAL_SIGN_IN, OPEN_TERMINAL],
+        quote_evidence: true,
+    },
+];
 
 pub(super) fn notice_rules(agent: SessionChatOptionAgent) -> &'static [NoticeRule] {
     match agent {

@@ -419,7 +419,11 @@ view from the strip.
   **Open Externally** in the Browser toolbar (the box with an arrow, right after
   the address) opens the page in your system browser, and the toolbar's ⋯ menu
   has **History**, **Page Size**, **Toggle DevTools** and the page appearance
-  (System, Light or Dark).
+  (System, Light or Dark). The appearance is what pages are told you prefer, and
+  it also colours a page that sets no background of its own: in Dark such a page
+  loads dark (#121212) and gets light text (or white under it when its own text is
+  dark), in Light it is white with dark text as in any browser. A site that sets
+  its own background looks the same in both.
   Right-click a link or image in a page to open it in a new tab, save it
   (Save link as / Save image as ask where to save), copy its address, or copy
   the image itself; any page download also asks where to save.
@@ -995,6 +999,9 @@ icon to hide that computer's sessions in that project (every section, Pinned
 included); click it again to show them. A hidden computer's icon is dimmed, and
 carries a status dot while one of the sessions it hides needs you. The choice is
 kept per project and computer across restarts. This is desktop only for now.
+No project is one group for every computer too, with no computer icons on its
+header: its chats from every computer are listed together (one Pinned section),
+each showing its computer's icon, and its New Chat starts on this computer.
 To leave out computers that aren't connected, turn on Hide sessions and
 projects from computers that aren't connected (Settings > Sidebar & Sessions >
 Power User Flags, `sidebarHideDisconnectedMachines`, off by default): such a computer's
@@ -2751,8 +2758,35 @@ coordinator hitting quota also sends one Grok Bot alert when Grok Bot is
 connected. Ghostex never switches Antigravity accounts on its own: at a limit the
 chat waits for the reset, or you switch model. To see Antigravity's limits, add
 Antigravity in Settings > Accounts (below). When Antigravity isn't
-signed in, its chat shows Finish signing in: sign in through Terminal view, then
-send your message. Commands:
+signed in, its chat shows Sign in to Antigravity: Sign in opens Google's
+sign-in page in the browser on the computer, and your message goes out once
+you're signed in. When Google stops a turn until you confirm your account, a
+Native Antigravity chat shows **Verify your Google account**: press **Verify
+account** to open Google's page in your browser, finish there, then come back
+and press **I've verified, continue**, which sends "Continue" for you. Nothing
+is sent until you press it.
+**Private profile** (Settings > Agents > Antigravity, shown while Session mode
+is Native, off by default, Linux computers only for now) starts new Native
+Antigravity chats in a profile of their own, with its own chats and settings and
+only your skills and AGENTS.md (the same files as your own Antigravity's, so a
+skill saved in a profile chat is saved for both). The profile uses this
+computer's Antigravity sign-in, the same Google account as your own Antigravity:
+Antigravity keeps one sign-in per computer. Google and Antigravity variables
+from your environment (such as GEMINI_API_KEY) and your own Antigravity agents,
+plugins, hooks and MCP servers are left out. Turn the switch on; the
+**Profile account** row under it says whether Antigravity is signed in on this
+computer, not which account. If it is not, press **Sign in** there and finish in
+the browser, which signs in your own Antigravity too. To sign out or switch
+account, use Antigravity itself or the Antigravity entry in Settings > Accounts.
+It is a starting point for new Native chats, not a lock: Terminal-based
+Antigravity chats and chats started before you turned it on keep using your own
+Antigravity, and a chat keeps the profile it was started in. Commands the agent
+runs see your config folders through links, and a new config folder they create
+stays in the profile. A profile chat cannot switch to Terminal view. The profile
+needs this computer's keyring, so it is refused over SSH, in a container or WSL,
+or when no keyring is running. The switch is only in the desktop app's Settings:
+you turn it on yourself, and agents, the `ghostex` CLI and the phone cannot
+change it. Setting: `antigravityPrivateProfile`. Commands:
 `ghostex send-session-chat-message`,
 `ghostex answer-session-chat-prompt`,
 `ghostex select-session-chat-model <session> --mode default|accept-edits|auto|plan --defer`.
@@ -3297,10 +3331,15 @@ itself.
 Claude children stay in the Subagents list while the terminal lists them, including
 between monitor events. Idle children are labelled Idle and their clocks pause;
 click a child's name or task to open its transcript.
-The Subagents pill shows for Antigravity, Claude, Codex, OpenCode, Grok, Hermes and
+The Subagents pill shows for Claude, Codex, OpenCode, Grok, Hermes and
 OMP, and for Cursor in Native mode; the sub-agent's name on the tool row that started
-it opens the same transcript. An Antigravity child stays in the list until your next
-message once it is done. Pi has no Subagents pill.
+it opens the same transcript. Pi has no Subagents pill.
+Antigravity's helpers (a sub-agent it starts, or a named swarm of several) show
+as a card in the chat instead, where Antigravity started them: the swarm's name
+or the helper's role, how many helpers are running and done, and one row per
+helper with what it was asked to do and how long it has run. The card stays
+after the turn ends. Click a row to open that helper's transcript; helpers can't
+take messages, so write in the main chat.
 For Codex and Claude, the Subagents list and popup title show the child's latest
 model and effort in compact form, such as Opus 5 High or Astra xHigh. Codex rows
 show the child's name/path beside the model and effort, after a ‣ separator.
@@ -3640,7 +3679,7 @@ started or woken afterwards. Claude only for now. Settings:
 `sessionDetailsClaudeTaskTools`, `workareaHeaderPins` (the header's pins). Command:
 `ghostex read-session-details <selector> [--refresh] --json`.
 
-Idle compaction (Claude Code) and compact before sending: Claude Code compacts a long chat that has
+Idle compaction and compact before sending: Claude Code compacts a long chat that has
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
 doesn't re-read the whole chat uncached. Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
@@ -3651,8 +3690,7 @@ reports and notes that arrive while it compacts (urgent reports that need you or
 through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
-default), Compact chats above (the smallest chat it compacts and the threshold Ghostex uses before
-offering to compact or carrying a session on, 100K to 500K, 200K by default), Offer to compact long
+default), its own Compact chats above (Inherit by default), Offer to compact long
 chats before sending (on by default), Compact workers before a coordinator returns to them (on by
 default; waits for Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
 prompt cache (off by default). When Offer to compact long chats before sending is on and you press
@@ -3668,8 +3706,27 @@ or resumed afterwards. On the phone they are in Settings › Chat › Claude Cod
 picked there (a computer needs this Ghostex version or later). The Session details Cache card shows
 the cache length, when the chat will be compacted if it stays idle, or that a 5-minute cache never
 compacts while idle; a compaction shows in the chat as Context compacted with a note saying it
-happened while idle. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
-`offerCompactBeforeSending`, `compactWorkersBeforeReturn`, `claudeOneHourPromptCache`.
+happened while idle. Antigravity, OpenCode and Grok Build do not compact an idle chat themselves, so
+Ghostex does it for them: a chat of theirs at or above Compact chats above that has sat idle for 25
+minutes (counted from the end of its last turn) gets the agent's own compact command, once, and
+shows the compaction like one you asked for. It raises no notification and leaves the chat read or
+unread as it was. Each of the three has Compact idle chats (on by default) in its row's Context group in
+Settings > Agents; a custom agent that works like one of them follows that agent's settings.
+Compact chats above, under Defaults on Settings > Agents, is the size at and above which a chat
+counts as long for every agent (100K to 500K, 200K by default): idle chats are compacted, and
+Ghostex offers to compact before sending or compacts before carrying a session on. Claude Code,
+Antigravity, OpenCode and Grok Build each also have their own Compact chats above in their row,
+shown while their Compact idle chats is on: Inherit (the default, shown with the shared size, as
+in Inherit (200K)) follows the shared size, and a size chosen there sets when that agent's idle
+chats are compacted. A chat
+idle for more than 30 minutes is left as it is, a Terminal-based chat with text typed in its
+terminal is not touched, and Auto Sleep and Ghostex's own idle stop of a Native chat wait for a
+chat that is about to be compacted. Copilot has no such switch: Ghostex cannot read the size of a
+Copilot chat. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
+`offerCompactBeforeSending`, `compactWorkersBeforeReturn`, `claudeOneHourPromptCache`,
+`antigravityIdleCompaction`, `opencodeIdleCompaction`, `grokIdleCompaction`,
+`claudeCodeIdleCompactAbove`, `antigravityIdleCompactAbove`, `opencodeIdleCompactAbove`,
+`grokIdleCompactAbove`.
 
 Files & Links: More actions > Files & Links (or its shortcut, Option+Ctrl+L
 on macOS and Ctrl+Alt+Shift+L on Windows and Linux, changeable in Settings >
@@ -3933,7 +3990,7 @@ ChatGPT for voice (Details lists the files it reads). **Allow** keeps all of
 that. **Don't allow** turns all of that off, along with the account badges on
 sessions and your Codex sign-in on cloud boxes (boxes already running keep the
 copy they have), and hides your Claude and Codex
-accounts (Cursor, Copilot and Antigravity (on Linux) stay); the rest of Ghostex keeps working, and Allow
+accounts (Cursor, Copilot and Antigravity (on Linux and macOS) stay); the rest of Ghostex keeps working, and Allow
 on the same row turns them back on. Until you choose, Ghostex reads them as
 before. **Read chats from outside
 Ghostex** (on by default) lets Search by Prompt, Import Sessions (Quick Access >
@@ -4015,7 +4072,7 @@ switches a session on them. Cursor signs in in the browser; Copilot
 shows a code to type on GitHub's page. They show their plan's use
 of the billing month, labelled Mo (with Cursor's Auto and API split and extra
 usage spend, and Copilot's chat and premium requests, on the account's page).
-**Antigravity** (Add account > Antigravity, on Linux only for now) shows the 5-hour and weekly limits of the Antigravity CLI (`agy` 1.5.8 or
+**Antigravity** (Add account > Antigravity, on Linux and macOS only for now) shows the 5-hour and weekly limits of the Antigravity CLI (`agy` 1.5.8 or
 newer) signed in on this computer, for Gemini and for Claude and GPT. Ghostex
 never signs in to Google or reads a token for it: about once an hour, while the
 meter shows, it starts agy in the background with none of your MCP servers,
@@ -4299,6 +4356,18 @@ the error, and new sessions and automatic switches skip it until it signs in
 again or one of its sessions answers again. A Claude session on its own login
 (not a saved account) gets Reconnect as `/login` typed into Claude, whose
 sign-in steps then show in the chat.
+A chat whose agent (Claude Code, Codex, Cursor or Antigravity) isn't signed in
+on the computer's own login, not a saved account, says so with **Sign in**,
+which opens the agent's own sign-in page in the browser on the computer, also
+when you press it on your phone. The card then shows **Finish signing in**
+with **Cancel** (and the page's link on the computer, for when the browser
+didn't open). Once the agent is signed in, the chat restarts by itself and your
+held message goes out; a Native Claude Code or Codex message that failed
+because the agent was signed out is sent once more. If you cancel, the sign-in
+fails, or the browser stays open for 15 minutes, the card says **Sign-in didn't
+finish** with **Try again**. A Terminal-based chat showing Antigravity's own
+sign-in menu gets **Sign in** too, which picks the browser sign-in in that
+menu; Codex's sign-in menu is answered in Terminal view.
 Reconnecting a Codex account works while that account's sessions keep running.
 When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and
@@ -4537,7 +4606,7 @@ agent) and default view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
 that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,
-Hermes Agent, Cursor CLI, Pi Agent, OMP and Muse Code), the row also offers
+Hermes Agent, Cursor CLI, Pi Agent, OMP, Kiro CLI and Muse Code), the row also offers
 **Session mode** (`agentSessionMode`): **Native** (default on new Chat-first installs;
 structured host inside `zmx` that is faster, more stable, and survives Ghostex reloads
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
@@ -4645,7 +4714,30 @@ command that one of your Claude ask rules matches is asked; with an ask rule for
 commands, a `cd` followed by other commands is asked too, because Claude does not say
 which part matched. Autopilot answers these cards like any other, except one: a card
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
-with "This removal was flagged as dangerous.") waits for you instead of being approved.
+with "This removal was flagged as dangerous.") is never approved by its rules; it waits
+for you, or goes to Autopilot's supervisor first (Settings > Autopilot, **Removals
+Claude flags as dangerous**).
+Kiro CLI runs Native too (`kiro-cli acp`): the model picker shows Kiro's own models and
+efforts, its Agent button picks the Kiro agent the chat runs (Default, Spec, Plan and the
+ones in `~/.kiro/agents`), Full permissions turns on Kiro's autopilot, and a
+`--agent <name>` in the Kiro command starts the chat on that Kiro agent. fx (0.0.13 or
+newer) runs only Native (`fx acp`): its tab in the model picker has one row per backend,
+which opens that backend's models beside the picker, and its Mode menu offers Auto and
+Full permissions only (new fx chats start in Auto), because fx's Ask can stall when a
+sub-agent needs an answer; in Auto, fx still asks you about anything it refuses on its
+own.
+Any other agent that speaks ACP runs as a Native agent: in Settings > Agents > Add custom
+agent, set Works like to Any ACP agent, give it a name and the command that starts it in
+ACP mode (for example `my-agent acp`), and press Check to see that it answers. It shows
+the robot as its logo, and its chat's model button lists the models the agent offers. From a terminal, `ghostex acp-agents add --name "My Agent"
+--command "my-agent acp"` saves one as `acp-my-agent`,
+`ghostex create-agent acp-my-agent --project-id <id>` starts a chat with it,
+`ghostex acp-agents list` shows the saved ones and `ghostex acp-agents remove my-agent`
+deletes one. These chats run only Native (no Terminal-based switch). Only your own
+computer or phone can save or change such a command (an agent can't). One added with
+`ghostex acp-agents add` stays on this computer; one saved in Settings is part of the agent
+list, which Settings Sync copies to your other computers. To turn one back into a plain
+command, set its Works like to Plain command.
 
 Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
 agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a
@@ -5646,7 +5738,9 @@ moves a chat out of No project.
 Autopilot keeps your agent sessions moving while you are away, until you turn it
 off. Turn it on in **Settings > Autopilot** (on the phone too: Settings ›
 Autopilot, per computer), from the **Autopilot** pill in any coordinator's chat
-(above its chat box, beside Board), or with `ghostex autopilot on`. The top of
+(above its chat box, beside Board), or with `ghostex autopilot on` in your own
+terminal outside Ghostex. Only you turn it on or put a project or a session in
+it; an agent that tries is refused, and can only turn it off or take one out. The top of
 the page picks how much it does: **Off**, **Careful** (answers questions after
 15 minutes and approves safe steps), **Full** (answers questions after 10
 minutes and approves anything that is not a hard limit), or **Custom** (your own
@@ -5683,7 +5777,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   crosses no hard limit). Each card waits a minute for you first, so at your
   desk you answer it yourself. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
-  off the screen, always wait for you. A read-only thread (a coordinator's helper
+  off the screen, always wait for you. In a chat that is not Native, Autopilot
+  approves a card only while the agent's terminal shows a permission prompt for
+  that same request; otherwise it waits for you. A read-only thread (a coordinator's helper
   started with `--read-only`) never waits on Autopilot and stays read-only:
   what only reads (opening a file, searching, fetching a page) is approved, a
   request to stop planning ("Ready to code?") gets **No, keep planning** with a
@@ -5694,6 +5790,22 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   the plan with **Yes, manually approve edits** (or auto-accept edits on **All
   but limits** when Claude offers it, never auto mode) and judges the thread's
   edits and commands like any other session's.
+- **Removals Claude flags as dangerous** (shown on All but limits; on Safe
+  steps these always wait for you): a command like `rm -rf .` that Claude's own safety check
+  stops is never approved by Autopilot's rules. **Leave for me** (the default)
+  leaves the card for you. **Approve dangerous commands after checking with
+  supervisor model** hands it, after the card's minute, to the supervisor with
+  the whole command, the folder it runs in, the project folder and Claude's
+  warning: it approves the card, or declines it and tells the agent the command
+  was flagged as dangerous and to do it another way (for example remove the
+  named files, not a wildcard or the whole folder). If the supervisor can't
+  answer within 10 minutes (at its limit, failing, or Autopilot turned off), the
+  card waits for you. Hard limits and commands too long to read whole are still
+  settled first, as above, and one that reaches your home folder or outside
+  the project waits for you. Only you (from your computer or phone) or the
+  supervisor can approve one of these cards; other agents can decline it but
+  not approve it. Only you can turn the supervisor option on; anyone can turn
+  it off. Also `ghostex autopilot flagged-removals leave|supervisor`.
 - **Use a limit reset when an account hits its limit** (off by default): when a
   session Autopilot covers waits on its Claude account's usage limit and no
   other account has room, Autopilot uses one of that account's limit resets,
@@ -5701,15 +5813,70 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   spent on the weekly limit), once Anthropic confirms the account is at that
   limit. It waits when the limit lifts on its own within 30 minutes. Each use is
   in the security log and the bell. Only you turn it on (here, on the phone or in
-  your own terminal outside Ghostex); an agent that tries is refused, and while
-  it is on, only you can turn Autopilot on.
+  your own terminal outside Ghostex); an agent that tries is refused.
 
 **Hard limits it may cross** show with **All but limits** only, each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
-main, merge pull requests, delete outside the project, post publicly. A prompt that would cross one you
+main, merge pull requests, delete outside the project, change files outside the
+project, post publicly. A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
-log notes it for you.
+log notes it for you. A command counts however it is written (extra spaces,
+quotes, inside a chain or `$(…)`, through a variable the same command sets), for
+every limit it crosses. Autopilot approves a command only when it reads all
+of it, and it reads a small, plain part of the shell: commands one after
+another or joined with `|`, `&&`, `||` and `;`, quotes, `$NAME`, the usual
+redirects (`>`, `>>`, `<`, `2>&1`), `$(…)` around a plain command, a `for` over
+written-out words, and a heredoc with a quoted delimiter handed to a program
+that only reads text or to `python3`, `node` or another interpreter. Anything
+else is declined, and the agent is told what
+Autopilot couldn't read and how to write it instead; the version it sends next
+is judged like any other command. That covers an `if`, any other loop, a `for`
+with a pipe or a redirect on it, `( )` and `{ }` groups, functions, `eval`,
+`${NAME:-x}`, braces such as `{a,b}`, a line carried on with a backslash at its
+end, a script handed to a shell in a heredoc, or to a shell or `python3` through
+a pipe, setting
+`PATH`, `HOME`, `TMPDIR` or another name the shell, git or a tool reads for
+itself (`GIT_…`, `GH_…`, `CARGO_…`, `PYTHONPATH`; `LC_ALL=C` and
+`CARGO_TARGET_DIR` are fine), a shell in any form but `bash -c '…'` or
+`bash file.sh` with plain options (ksh, csh, fish and PowerShell in every form),
+something handed to read to a program Autopilot has no rule for, a file written
+and run in the same command, a program that runs another (`make`, `npx`, `ssh`,
+`sqlite3`, `psql`, `find -exec` with anything but a program that only reads), a
+`ghostex` command that types into a terminal or starts or steers a session
+(`ghostex terminal`, `send-text`, `create-agent`, `send-session-chat-message`;
+`ghostex agents send`, `ghostex coordinator` and the commands that read are
+fine), a
+variable where a program, a git or gh command or a file to write should be, a
+wildcard (`*`, `?`) in a file to write or delete, an `awk`, `sed` or `perl`
+script that does more than print or substitute, an option it does not know on a
+command that writes files, a copy into the home folder without the file's name,
+a copy of a folder's whole contents, an archive unpacked into the project's top
+folder, a patch applied with `git apply`, a `gh` extension, and a call to
+GitHub's API that is not plainly a read. On a Mac, a heredoc inside `$(…)` is
+read only when its text is plain (no quote, bracket or `#`): write
+`git commit -F - <<'EOF'` there. The script a shell is handed with `-c` is read by the same
+rules. After three such declines in
+a row in one session, or twelve in an hour, the next one waits for you. A call to
+GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
+commenting is a public post, moving a branch is a push. **Change files outside
+the project** covers an edit to a file that is not in the project or the
+temporary folder; a shell command that writes there is not held to that switch.
+One more limit has no switch, at either level: Autopilot declines a change to a
+protected file anywhere, a shell startup file such as `~/.bashrc`, git's own
+files (`.git/`), keys and logins (`~/.ssh`, `~/.config/gh`), the computer's own
+settings (`/etc`), the folders programs are installed in (`/usr`,
+`/opt/homebrew`), an agent's or editor's settings (`.claude/`, `.cursor/`,
+`.vscode/`), or Ghostex's own settings, whether an edit asks for it, a shell
+command writes it, or a link leads to it. An edit whose card names no file
+waits for you. A Native Claude chat is the exception to both of these limits:
+when Claude itself flags a request for where it reaches (a file outside the
+project, a sensitive file), Autopilot approves it as it always did, whatever
+the switch says. A Claude chat in a terminal is held to both limits like any
+other agent. Only you can let Autopilot do more (turn on a hard limit,
+raise its level, let it answer approval cards or questions, or answer them
+sooner, turn its check-up on or make it more frequent): an agent that tries is
+refused and told to ask you.
 
 **The supervisor** is an agent that wakes only for judgment calls: a question
 with no recommended choice, or a session the rules could not keep moving. It
@@ -5725,7 +5892,10 @@ started). It keeps notes
 (one running file, and one per session) that every wake reads first, so it
 never starts from scratch, and it acts only through Ghostex: it answers a
 question, tells a session how to carry on, reloads it, or leaves it for you
-with a note. It never approves a prompt itself.
+with a note. It never approves a prompt itself; the one card it answers is a
+removal Claude flagged as dangerous that Autopilot handed it (with **Approve
+dangerous commands after checking with supervisor model**), which Ghostex
+approves or declines on its word.
 
 How often it wakes: only when something needs it. Besides the judgment calls
 above, **Supervisor check-up** under **Advanced** (every 10 minutes by default;
@@ -7392,7 +7562,8 @@ agents, a connection from either side is enough.
   (or this computer) runs Windows, both pages recommend Developer Mode (Windows
   Settings > System > For developers > Developer Mode): without it Windows
   blocks symbolic links, so Ghostex links hooks and skills with junctions and
-  file copies instead. Click the notice's X to fold it to a warning icon.
+  file copies instead. The notice goes away by itself once that machine can
+  make symbolic links; its X hides it for good for that machine only.
 - **Settings sync**: Settings > Sync keeps your computers' settings the same
   whenever two of them are connected to each other: a Remote machine, Easy
   Connect or Tailscale. Nothing goes through a server, and each computer works
@@ -7460,7 +7631,11 @@ agents, a connection from either side is enough.
   Accounts and Remote pages, folders, the glass picture or video, the
   interface scale and zoom, the microphone, automatic folder trust and the
   sync switches. Keyboard shortcuts come along to a computer of the same
-  system. Import settings opens the file and shows how many settings will
+  system. What the voice agent reads out (the six Read-out settings) comes
+  along too, and only your own import changes it: Import settings in the
+  Settings window, or `ghostex settings import` from a terminal outside
+  Ghostex. An import an agent runs in its session leaves those six as they are
+  and says so. Import settings opens the file and shows how many settings will
   change (Show lists which) before anything is saved; Cancel is the default.
   Settings an older Ghostex doesn't have and values it can't use are skipped
   and counted, and a file that isn't a Ghostex settings export is refused.

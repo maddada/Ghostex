@@ -168,7 +168,14 @@ pub fn option_pill_values(
         .filter(|descriptor| !is_mode_button(descriptor))
         .cloned()
         .collect();
-    let icon = catalog.map(|catalog| catalog.model_icon.clone());
+    // An Any ACP agent's catalog is keyed `acp-<id>`, which has no artwork: its pill draws the robot.
+    let icon = catalog.map(|catalog| {
+        if ghostex_gx_protocol::session_chat_agents::is_local_acp_agent_label(&catalog.model_icon) {
+            "acp".to_string()
+        } else {
+            catalog.model_icon.clone()
+        }
+    });
     let codex = icon.as_deref() == Some("codex");
     OptionPillValues {
         model_display: model

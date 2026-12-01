@@ -388,7 +388,7 @@ pub(crate) struct InWindowBubble {
 
 /// The session tooltip bubble's look for a control that floats over content inside its own window,
 /// where nothing can blur what is under it (GPUI blurs only behind a whole window): its opaque
-/// tooltip fill, nearly opaque under window glass so it still sits on the glass.
+/// tooltip fill, and under window glass the work area's colour lifted toward white, solid too.
 ///
 /// CDXC:Tooltips 2026-10-25 DECISION: User, of the chat's floating Copy / Paste in terminal bar over a reply: "this floating terminal/copy thing is too clear bg, please make the bg super blurred like we do in the sidebar tool tips!!" Anything that floats over content takes this bubble's fill (the frosted host's when it draws there), never a faint wash the text underneath reads through.
 /// SEE-ALSO: native_chat/image_viewer/ and native_docs/picture_viewer.rs (the picture toolbars and arrows). The chat's inline command bar and selection bar took the chat menu's look instead on 2026-11-13 (CDXC:SessionChat on `ChatMenuGlass`, native_chat/option_menu/render.rs).
@@ -401,8 +401,11 @@ pub(crate) struct InWindowBubble {
 pub(crate) fn in_window_bubble(glass: bool) -> InWindowBubble {
     let fill = tooltip_background(titlebar_popup_menu_background());
     InWindowBubble {
+        // CDXC:Tooltips 2026-12-01: solid under glass too (`glass_lifted_opaque_surface`, not the
+        // 96% lifted surface), so nothing under a tooltip reads through it (the DECISION is on
+        // `apply_gpui_component_theme` in helpers/titlebar/chrome_colors.rs).
         fill: if glass {
-            crate::app::helpers::glass_lifted_surface(fill.opacity(0.9))
+            crate::app::helpers::glass_lifted_opaque_surface(fill)
         } else {
             fill
         },

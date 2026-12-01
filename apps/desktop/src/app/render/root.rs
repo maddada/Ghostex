@@ -1177,13 +1177,14 @@ impl Render for GhostexGpuiApp {
                 },
             ))
             .on_action(cx.listener(
-                |_this, action: &SetBrowserPageAppearance, window, cx| {
+                |this, action: &SetBrowserPageAppearance, window, cx| {
                     if let Err(error) = cef::set_browser_page_appearance(action.appearance) {
                         window.push_notification(
                             Notification::error(format!("Could not save browser appearance: {error}")),
                             cx,
                         );
                     }
+                    this.refresh_browser_pane_backgrounds(cx);
                     cx.notify();
                 },
             ))

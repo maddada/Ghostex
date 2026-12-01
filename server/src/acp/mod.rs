@@ -21,6 +21,8 @@ use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::session_chat_files::SESSION_CHAT_IMAGE_MAX_BYTES;
 
+pub(crate) mod acp_mirror;
+pub(crate) mod antigravity_profile;
 pub mod approval;
 pub(crate) mod approval_migration;
 pub(crate) mod channel;
@@ -30,6 +32,7 @@ pub(crate) mod claude_chrome;
 mod claude_flagged;
 mod claude_removal;
 mod cli_default;
+pub(crate) mod command_check;
 mod driver_claude;
 mod driver_codex;
 pub(crate) mod driver_cursor;
@@ -38,12 +41,15 @@ pub(crate) mod driver_muse;
 pub(crate) mod driver_opencode;
 mod driver_pi;
 mod elicitation;
+pub(crate) mod family_options;
 pub(crate) mod hermes;
 pub mod host;
 pub(crate) mod host_lock;
 pub(crate) mod host_mode_switching;
 pub(crate) mod ignored_flags;
 mod live_rate_limits;
+pub(crate) mod local_command;
+pub(crate) mod local_command_api;
 mod omp_elicitation;
 pub(crate) mod pending_switch;
 pub(crate) mod spec;
@@ -59,9 +65,48 @@ pub(crate) const CODEX_NETWORK_ASK_REASON: &str =
 /// card's own words for the user, and how Autopilot knows the card (`is_claude_flagged_removal`).
 pub(crate) const CLAUDE_FLAGGED_REMOVAL_NOTE: &str = "This removal was flagged as dangerous.";
 
+/// How the note starts on a Native Claude card that Claude asked about because the request
+/// reaches outside the project folder, and how it starts when Claude's own safety check flagged
+/// it (a write to a sensitive file among them); `CLAUDE_FULL_PERMISSIONS_NOTE` and the two
+/// reasons after it are the same notes at Full permissions (acp/claude_flagged.rs `note`). The
+/// cards' own words for the user, and how Autopilot knows them (`is_claude_flagged_place`).
+pub(crate) const CLAUDE_OUTSIDE_FOLDER_NOTE: &str =
+    "Claude asked because this is outside the project folder.";
+pub(crate) const CLAUDE_SAFETY_CHECK_NOTE: &str = "Claude's own safety check flagged this";
+pub(crate) const CLAUDE_FULL_PERMISSIONS_NOTE: &str =
+    "Full permissions didn't approve this automatically because ";
+pub(crate) const CLAUDE_FULL_OUTSIDE_FOLDER: &str = "it is outside the project folder.";
+pub(crate) const CLAUDE_FULL_SAFETY_CHECK: &str = "Claude's own safety check flagged it";
+
+/// True for an approval card whose note says Claude itself flagged where the request reaches:
+/// outside the project folder, or a place its safety check names.
+pub(crate) fn is_claude_flagged_place(reason: Option<&str>) -> bool {
+    reason.map(str::trim_start).is_some_and(|reason| {
+        reason.starts_with(CLAUDE_OUTSIDE_FOLDER_NOTE)
+            || reason.starts_with(CLAUDE_SAFETY_CHECK_NOTE)
+            || reason
+                .strip_prefix(CLAUDE_FULL_PERMISSIONS_NOTE)
+                .is_some_and(|why| {
+                    why.starts_with(CLAUDE_FULL_OUTSIDE_FOLDER)
+                        || why.starts_with(CLAUDE_FULL_SAFETY_CHECK)
+                })
+    })
+}
+
 /// True for an approval card whose note is a flagged removal's.
 pub(crate) fn is_claude_flagged_removal(reason: Option<&str>) -> bool {
     reason.is_some_and(|reason| reason.trim_start().starts_with(CLAUDE_FLAGGED_REMOVAL_NOTE))
+}
+
+/// The reason on every card a Native fx chat in Auto shows: in Auto fx runs what its own check
+/// allows and forwards only what that check held back. The card's own words for the user, and how
+/// Autopilot knows the card (`is_fx_held_back_ask`).
+pub(crate) const FX_HELD_BACK_ASK_REASON: &str = "fx's own check held this back in Auto.";
+
+/// True for an approval card fx forwarded in Auto after its own check held it back.
+pub(crate) fn is_fx_held_back_ask(reason: Option<&str>) -> bool {
+    // fx's own words follow on the next line when it gives some (host.rs).
+    reason.is_some_and(|reason| reason.trim_start().starts_with(FX_HELD_BACK_ASK_REASON))
 }
 
 /// True for an approval card whose reason is the Codex driver's managed-network one.

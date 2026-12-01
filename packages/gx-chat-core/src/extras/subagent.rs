@@ -294,8 +294,24 @@ pub fn project(chat: &ChatState) -> Value {
             None => subagent_model_label(target.model.as_deref(), target.effort.as_deref()),
         }
     };
+    // CDXC:SessionChat 2026-11-29 DECISION:
+    // User, on the mockup page for the agent GUI picks (Q5522): an Antigravity helper's viewer ends with the line "Helpers can't take messages. Write in the main chat.", on one line (the viewer is a bit wider for it). Antigravity runs a helper as a conversation only it can message.
+    let read_only_note = matches!(
+        chat.session.agent.as_deref(),
+        Some("antigravity" | "antigravity-cli" | "agy")
+    )
+    .then_some("Helpers can't take messages. Write in the main chat.");
+    // A helper opened from its card is titled by its name ("reviewer-2"), as the card's row is;
+    // its model stays in the tooltip.
+    let title = if target.agent_type.as_deref() == Some("helper") && !target.name.is_empty() {
+        target.name.clone()
+    } else {
+        title
+    };
     json!({
         "selector": target.selector,
+        // A line under the transcript saying the reader cannot write to this agent, or null.
+        "readOnlyNote": read_only_note,
         // The header's compact model and effort label; agent types stay in the tooltip.
         "title": title,
         "tooltip": info

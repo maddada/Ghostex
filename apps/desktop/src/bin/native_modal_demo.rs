@@ -14,7 +14,8 @@ Environment:
     GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT=<png>                  (any preview, built with
         --features modal-demo-snapshot: draw offscreen to <png> and quit;
         GHOSTEX_NATIVE_MODAL_DEMO_HOVER=<x>,<y> points at that spot first, for a tooltip;
-        GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y> clicks each spot in turn, for a click-through;
+        GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y> clicks each spot in turn, for a click-through
+            (`hover:<x>,<y>` in the list only points there, for a tooltip after the clicks);
         GHOSTEX_NATIVE_MODAL_DEMO_KEYS=<key>,<key> then presses each key, for a typing check;
         on Linux GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1 draws it with no window at all)
     GHOSTEX_EXPORT_MODAL_DEMO_MODE=handoff|export             (Handoff / Export only)
@@ -461,24 +462,49 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
         }
         // GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y>…: left-click each point in turn (a
         // second apart) before drawing, for a click-through check (a tile, then Back). An entry
-        // `key:<key>` presses that key at its place in the list (click a field, type, click Send).
-        let steps: Vec<Result<gpui::Point<gpui::Pixels>, String>> =
+        // `key:<key>` presses that key at its place in the list (click a field, type, click Send),
+        // and `hover:<x>,<y>` only points there (a tooltip on a page the clicks opened).
+        let steps: Vec<(Result<gpui::Point<gpui::Pixels>, String>, bool)> =
             std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_CLICKS")
                 .unwrap_or_default()
                 .split(';')
                 .filter_map(|spot| {
                     if let Some(key) = spot.strip_prefix("key:") {
-                        return Some(Err(key.to_string()));
+                        return Some((Err(key.to_string()), false));
                     }
+                    let (spot, hover_only) = match spot.strip_prefix("hover:") {
+                        Some(spot) => (spot, true),
+                        None => (spot, false),
+                    };
                     let (x, y) = spot.split_once(',')?;
-                    Some(Ok(point(
-                        px(x.trim().parse().ok()?),
-                        px(y.trim().parse().ok()?),
-                    )))
+                    Some((
+                        Ok(point(
+                            px(x.trim().parse().ok()?),
+                            px(y.trim().parse().ok()?),
+                        )),
+                        hover_only,
+                    ))
                 })
                 .collect();
-        for step in steps {
+        for (step, hover_only) in steps {
             let position = match step {
+                Ok(position) if hover_only => {
+                    let _ = cx.update_window(window.into(), |_, window, cx| {
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                position,
+                                pressed_button: None,
+                                modifiers: gpui::Modifiers::default(),
+                            }),
+                            cx,
+                        );
+                        window.refresh();
+                    });
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1500))
+                        .await;
+                    continue;
+                }
                 Ok(position) => position,
                 Err(key) => {
                     let _ = cx.update_window(window.into(), |_, window, cx| {
@@ -880,6 +906,7 @@ fn main() {
                 cx.quit();
                 return;
             }
+            app::helpers::apply_gpui_component_theme(demo.palette.light, cx);
             // A background or snapshot run never takes focus from the app the user is typing in.
             if env("GHOSTEX_NATIVE_MODAL_DEMO_BACKGROUND") != "1"
                 && env("GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT").is_empty()
@@ -909,7 +936,9 @@ fn headless_snapshot(demo: &DemoEnv) {
     let opened = cx.update(|cx| {
         gpui_component::init(cx);
         ui_fonts::register(cx);
-        open_demo(demo, cx)
+        let opened = open_demo(demo, cx);
+        app::helpers::apply_gpui_component_theme(demo.palette.light, cx);
+        opened
     });
     if !opened {
         return;

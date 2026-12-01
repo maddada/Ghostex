@@ -19,6 +19,23 @@
 //! and lists every past version in Finder's Open With menu (GitHub #738), so each copy is
 //! unregistered with `lsregister -u` (off-thread, best effort) after creation, after launch, at
 //! gxserver startup, and before an unused copy is deleted.
+//! CDXC:Zmx 2026-12-01 WHY: that was not enough. The user still had a clone's Ghostex.app in Open
+//! With: macOS's own privacy daemon registers it again. When a program in a session asks for a
+//! protected place, tccd resolves the responsible zmx to the clone's Ghostex.app (the bundle whose
+//! grants apply) and looks that bundle up in LaunchServices, which registers it: the unified log
+//! of 2026-12-01 00:42:06 shows tccd's "resolves to attributed bundle: .../6960b9638d7a4553/
+//! Ghostex.app" followed within 15 ms by lsd's "registered ... as unit 0x18240 on behalf of pid
+//! 86226" (the user's tccd), and `lsregister -dump` then listed that path as unit 0x18240 with its
+//! document and `ghostex:` claims. Every session that touches Documents, Desktop, Downloads or a
+//! removable volume undoes the last unregister. Editing the clone's Info.plist to drop those claims
+//! is no way out: it breaks the app's code signature ("invalid Info.plist (plist or signature have
+//! been modified)"), and tccd grants by checking that signature against Ghostex's designated
+//! requirement. So gxserver also watches the LaunchServices database change notification and
+//! unregisters the copies again a second after any change (`watch_registrations`). The copy of
+//! GhostexSessions.app inside each clone is unregistered with it: it gets registered too (when a
+//! daemon starts from it, and by tccd), and nothing unregistered it before its clone was deleted,
+//! which left entries for clones that no longer exist. `lsregister -u` on the missing path removes
+//! such an entry (tried on 2026-12-01), so they are cleared once (`clear_deleted_copies`).
 //! SEE-ALSO: `remove_leftover_releases` in server/src/setup.rs (the same rule for the release
 //! folders of a Ghostex server installed without the app), `macos_zmx_bundle_identifier` in
 //! launch.rs (still finds GhostexSessions.app inside the clone).
@@ -95,6 +112,25 @@ pub(crate) fn remove_unused_session_hosts() {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn remove_unused_session_hosts() {}
+
+/// Keeps the app copies out of LaunchServices for the life of gxserver: macOS registers them again
+/// whenever a session's program asks for a protected folder (see the module doc). Also clears, once,
+/// the entries of copies deleted while still registered. Starts at most one watcher per process.
+#[cfg(target_os = "macos")]
+pub(crate) fn watch_session_host_registrations() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("session-host-lsregister-watch".to_string())
+            .spawn(|| {
+                let root = macos::hosts_root();
+                macos::watch_registrations(&root, || macos::clear_deleted_copies(&root));
+            });
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn watch_session_host_registrations() {}
 
 #[cfg(target_os = "macos")]
 mod macos {
@@ -372,17 +408,161 @@ mod macos {
             .spawn(move || unregister_bundle(&app_path));
     }
 
-    /// Unregisters every `.app` bundle directly inside a session-host entry directory.
+    /// Where the app keeps the gxserver package (GhostexSessions.app and GhostexServer.app) inside itself.
+    const GXSERVER_PACKAGE_IN_APP: &str = "Contents/Resources/Web/gxserver";
+
+    /// The `.app` bundles directly in `folder`.
+    fn app_bundles_in(folder: &Path) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
+            .collect()
+    }
+
+    /// Unregisters every `.app` bundle directly inside a session-host entry directory, and the
+    /// bundles of the gxserver package inside it (the GhostexSessions.app daemons run from).
     fn unregister_host_dir_bundles(host_dir: &Path) {
-        let Ok(entries) = fs::read_dir(host_dir) else {
+        for app in app_bundles_in(host_dir) {
+            for nested in app_bundles_in(&app.join(GXSERVER_PACKAGE_IN_APP)) {
+                unregister_bundle(&nested);
+            }
+            unregister_bundle(&app);
+        }
+    }
+
+    #[allow(non_camel_case_types)]
+    type notify_status = u32;
+
+    extern "C" {
+        /// libnotify (part of libSystem): writes the token to `notify_fd` each time `name` is posted.
+        fn notify_register_file_descriptor(
+            name: *const libc::c_char,
+            notify_fd: *mut libc::c_int,
+            flags: libc::c_int,
+            out_token: *mut libc::c_int,
+        ) -> notify_status;
+    }
+
+    /// How long LaunchServices must stay quiet before the copies are unregistered again: a new
+    /// session registers both bundles of its copy within a few milliseconds of each other.
+    const REGISTRATION_SETTLE: Duration = Duration::from_secs(1);
+
+    /// Whether `fd` has data within `timeout` (`None` waits forever).
+    fn wait_readable(fd: libc::c_int, timeout: Option<Duration>) -> bool {
+        let mut poll_fd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let timeout_ms = timeout.map_or(-1, |timeout| {
+            libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX)
+        });
+        loop {
+            let ready = unsafe { libc::poll(&mut poll_fd, 1, timeout_ms) };
+            if ready >= 0 {
+                return ready > 0 && poll_fd.revents & libc::POLLIN != 0;
+            }
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return false;
+            }
+        }
+    }
+
+    /// Unregisters the copies under `root` again after every change to the user's LaunchServices
+    /// database, which is how a copy tccd registered gets out of Open With within a second or two.
+    /// An unregister that finds nothing registered posts no change, so this settles after one extra
+    /// pass. `first` runs once the notification is registered, so no change made meanwhile is
+    /// missed. Returns only if the notification cannot be registered or read.
+    pub(super) fn watch_registrations(root: &Path, first: impl FnOnce()) {
+        let uid = unsafe { libc::getuid() };
+        let Ok(name) = CString::new(format!("user.uid.{uid}.com.apple.LaunchServices.database"))
+        else {
             return;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "app") {
+        let mut fd: libc::c_int = -1;
+        let mut token: libc::c_int = 0;
+        let status =
+            unsafe { notify_register_file_descriptor(name.as_ptr(), &mut fd, 0, &mut token) };
+        if status != 0 || fd < 0 {
+            eprintln!(
+                "[gxserver] session-host copies are unregistered only at start and launch: LaunchServices change notifications are unavailable (notify status {status})"
+            );
+            return;
+        }
+        first();
+        let mut buffer = [0u8; 256];
+        loop {
+            if !wait_readable(fd, None) {
+                return;
+            }
+            // Read what arrived, and keep reading until LaunchServices stays quiet for a moment.
+            loop {
+                if unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) } <= 0 {
+                    return;
+                }
+                if !wait_readable(fd, Some(REGISTRATION_SETTLE)) {
+                    break;
+                }
+            }
+            unregister_existing(root);
+        }
+    }
+
+    /// Marks that `clear_deleted_copies` already ran under this root (a file, which `remove_unused` leaves alone).
+    const DELETED_COPIES_CLEARED_MARKER: &str = ".deleted-copies-unregistered";
+
+    /// Unregisters LaunchServices entries under `root` whose bundle no longer exists: copies
+    /// deleted by builds that unregistered only the outer app, or only before its deletion. Reads
+    /// the bundle table once (`lsregister -dump Bundle`, about 2 s), then leaves a marker so later
+    /// starts skip it; `remove_unused` now unregisters both bundles before it deletes a copy.
+    pub(super) fn clear_deleted_copies(root: &Path) {
+        let marker = root.join(DELETED_COPIES_CLEARED_MARKER);
+        if marker.exists() || !root.is_dir() {
+            return;
+        }
+        let Ok(output) = Command::new(LSREGISTER)
+            .args(["-dump", "Bundle"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return;
+        };
+        if !output.status.success() {
+            return;
+        }
+        let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let text = String::from_utf8_lossy(&output.stdout);
+        for path in registered_paths_under(&text, &[root, &canonical_root]) {
+            if !path.exists() {
                 unregister_bundle(&path);
             }
         }
+        let _ = fs::write(&marker, b"");
+    }
+
+    /// The `path:` lines of an `lsregister -dump` (`path:   /a/b.app (0x1a2e8)`) under one of `roots`.
+    fn registered_paths_under(dump: &str, roots: &[&Path]) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = dump
+            .lines()
+            .filter_map(|line| line.strip_prefix("path:"))
+            .map(|rest| {
+                let rest = rest.trim();
+                match rest.rfind(" (0x") {
+                    Some(id) if rest.ends_with(')') => &rest[..id],
+                    _ => rest,
+                }
+            })
+            .map(PathBuf::from)
+            .filter(|path| roots.iter().any(|root| path.starts_with(root)))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
     }
 
     /// Unregisters every existing session-host app copy under `root` (skipping in-progress partial
@@ -403,7 +583,7 @@ mod macos {
     }
 
     /// Removes every copy but `current` that no running program was started from, and partial copies left by an ended gxserver.
-    /// Unregisters each copy from LaunchServices before deleting it, because `lsregister -u` cannot remove an entry once the bundle is gone.
+    /// Unregisters each copy (both of its bundles) from LaunchServices before deleting it, so no entry outlives its folder.
     pub(super) fn remove_unused(root: &Path, current: Option<&str>) {
         let _guard = CLONE_LOCK
             .lock()
@@ -417,6 +597,9 @@ mod macos {
             .collect();
         let own_partial_suffix = format!(".partial-{}", std::process::id());
         for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
             let name = entry.file_name().to_string_lossy().into_owned();
             if Some(name.as_str()) == current
                 || name.ends_with(&own_partial_suffix)

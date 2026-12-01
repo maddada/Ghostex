@@ -150,6 +150,7 @@ impl SessionChatOptionDetector {
         // Native, with no terminal screen to read (Muse Code), is let through by its channel.
         if crate::session_chat_options::session_chat_option_agent(agent).is_none()
             && !crate::session_chat_composer::has_session_chat_composer_signature(agent)
+            && !crate::acp::family_options::is_acp_option_agent(agent)
             && crate::acp::channel::channel_state(project_id, session_id).is_none()
         {
             return crate::session_chat_options::SessionChatTerminalDetection::default();

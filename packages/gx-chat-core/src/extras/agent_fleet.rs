@@ -78,6 +78,36 @@ pub fn subagent_model_label(model: Option<&str>, effort: Option<&str>) -> String
         .join(" ")
 }
 
+/// The roster the Subagents pill draws: the session's, without the helpers a card in the chat
+/// already lists (`crate::transcript::workflow_card`, Antigravity's helpers cards), so the same
+/// helper never shows twice. `None` when nothing is left.
+pub fn shown_agent_fleet(state: &crate::state::ChatState) -> Option<Value> {
+    let fleet = state.session.agent_fleet.as_ref()?;
+    let in_cards =
+        crate::transcript::workflow_card::helper_card_ids(state.session.workflows.as_ref());
+    if in_cards.is_empty() {
+        return Some(fleet.clone());
+    }
+    let agents: Vec<Value> = fleet
+        .get("agents")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|agent| {
+            !agent
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| in_cards.contains(&id))
+        })
+        .cloned()
+        .collect();
+    if agents.is_empty() {
+        return None;
+    }
+    let mut shown = fleet.clone();
+    shown["agents"] = Value::Array(agents);
+    Some(shown)
+}
+
 /// `sessionChatAgentFleetRows`: the whole strip, or `None` when the roster is absent or empty.
 pub fn agent_fleet_rows(
     fleet: Option<&Value>,

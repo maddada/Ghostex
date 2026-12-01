@@ -26,6 +26,9 @@ use crate::{
 
 use super::{require_owner_presence, routed_json, AppState, RoutedResponse};
 
+mod acp_agent_commands;
+pub(crate) use acp_agent_commands::may_write_acp_agent_command;
+
 /// `Some(response)` when the call must stop here: refused, or waiting for an approval.
 pub(crate) fn gate(
     state: &AppState,
@@ -47,6 +50,18 @@ pub(crate) fn gate(
             if let Some(message) = relayed_card_refusal(caller, endpoint_path, &params) {
                 return Some(forbidden(endpoint_path, request_id, message));
             }
+            if let Some(message) =
+                super::flagged_card_gate::refusal(state, caller, endpoint_path, &params)
+            {
+                return Some(forbidden(endpoint_path, request_id, message));
+            }
+        }
+    }
+    if let Ok(params) = read_domain_rpc_params(body) {
+        if let Some(message) =
+            super::flagged_card_gate::supervisor_refusal(state, caller, endpoint_path, &params)
+        {
+            return Some(forbidden(endpoint_path, request_id, message));
         }
     }
     // Defense-in-depth: enforce accept-all default gating before the early return for
@@ -60,6 +75,13 @@ pub(crate) fn gate(
                 endpoint_path,
                 request_id,
                 "Only your own devices can turn on accept-all defaults.",
+            ));
+        }
+        if acp_agent_commands::refused(state, caller, endpoint_path, &params) {
+            return Some(forbidden(
+                endpoint_path,
+                request_id,
+                acp_agent_commands::REFUSED_MESSAGE,
             ));
         }
     }
@@ -86,10 +108,15 @@ pub(crate) fn gate(
         ));
     }
     if voice_read_out_refused(caller, endpoint_path, body) {
+        // A speed or a call mode sent beside `readOut` is not saved either.
+        let carried_more = read_domain_rpc_params(body).is_ok_and(|params| params.len() > 1);
         return Some(forbidden(
             endpoint_path,
             request_id,
-            VOICE_READ_OUT_ONLY_YOU,
+            &crate::settings_agent_writable::with_nothing_saved(
+                crate::settings_agent_writable::READ_OUT_NOT_CHANGED,
+                carried_more,
+            ),
         ));
     }
     // Guests and extensions keep their own endpoint allow-lists, checked at the auth gate; agents
@@ -453,13 +480,15 @@ fn other_session_rename_refused(caller: &Principal, endpoint_path: &str, body: &
         })
 }
 
-fn requests_mode_change(params: &Map<String, Value>) -> bool {
-    params
-        .get("options")
-        .and_then(Value::as_object)
-        .and_then(|opts| opts.get("mode"))
-        .and_then(Value::as_str)
-        .is_some_and(|mode| !mode.trim().is_empty())
+/// A Mode change, or a Kiro agent pick (which changes what the agent may do without asking).
+pub(super) fn requests_mode_change(params: &Map<String, Value>) -> bool {
+    let options = params.get("options").and_then(Value::as_object);
+    ["mode", "agent"].iter().any(|key| {
+        options
+            .and_then(|opts| opts.get(*key))
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+    })
 }
 
 /*
@@ -829,10 +858,6 @@ fn tracker_sign_in_refused(caller: &Principal, endpoint_path: &str) -> bool {
                 && crate::audit::token_file_names_session()))
 }
 
-/// Says what was not done and where it is done, and nothing about who asked: the check knows a
-/// caller only by what the request carries.
-const VOICE_READ_OUT_ONLY_YOU: &str = "What the voice agent reads out wasn't changed. Change it in Settings > Voice Agent, or in Settings > Voice on your phone.";
-
 /// Whether this caller may not change the read-out settings through `/api/setVoiceAgentSettings`
 /// (its `readOut`); the route's other settings (voice, speed, call mode, language, turn words) stay
 /// open to every caller that reaches it.
@@ -1067,7 +1092,7 @@ fn prompt_action(caller: &Principal, params: &Map<String, Value>) -> Option<Acti
 }
 
 /// Escape and Ctrl-C: what `interrupt-session-chat` and `ghostex send-key escape|ctrl-c` send.
-fn is_interrupt(text: &str) -> bool {
+pub(super) fn is_interrupt(text: &str) -> bool {
     matches!(text, "\u{1b}" | "\u{3}")
 }
 
