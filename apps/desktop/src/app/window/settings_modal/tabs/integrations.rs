@@ -394,6 +394,7 @@ impl IntegrationsTab {
                 // A Settings opened on a remote machine reads its Tools as it follows it.
                 if !page.follow_machine(cx) {
                     page.load_managed_tools(cx);
+                    page.load_remote_integrations(cx);
                 }
                 machine_picker::request_machine_states(&page.store, cx);
             });
@@ -1465,11 +1466,13 @@ impl Render for IntegrationsTab {
             blocks.push(PageBlock::section("machinePicker", picker));
         }
         // A remote machine's integrations answer says its platform; this computer's is the build's.
+        // The notice waits for that answer, which says when the machine can already make symbolic
+        // links (Developer Mode on), so it never flashes before hiding.
         let windows = match &self.shown_machine {
             Some(_) => windows_link_notice::is_windows(self.remote.platform().as_deref()),
             None => cfg!(target_os = "windows"),
         };
-        if windows {
+        if windows && self.remote.can_create_symlinks() == Some(false) {
             let remote_name = self
                 .shown_machine
                 .as_ref()
