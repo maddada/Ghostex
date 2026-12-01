@@ -619,6 +619,7 @@ fn thread_account_choice(
                         why: format!(
                             "the {label} accounts could not be read ({error}), so Ghostex's Account for new sessions rule decides"
                         ),
+                        rule: None,
                     })
                 }
             }

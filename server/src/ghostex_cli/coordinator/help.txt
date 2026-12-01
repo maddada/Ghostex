@@ -206,12 +206,18 @@ THREADS
   CLIProxyAPI hub's name or host (or `hub` when there is one) starts it On the hub.
   Without --account, a Claude or Codex thread starts on that agent's usable account
   (signed in, automatic, not at a limit) with the most room left: the fuller of
-  its 5h and weekly windows decides, then the weekly one. Usage is read fresh
+  its 5h and weekly windows decides, then the weekly one. That is when the
+  user's Account for new sessions rule (Settings > Accounts) is Auto, Most
+  limit remaining or unset; with Most used, Soonest reset or Same as last
+  session, the thread starts on the account that rule picks, and when that one
+  is at or over the cap, on the next one in the rule's own order under it (Same
+  as last session: the most room). Usage is read fresh
   (a reading older than two minutes is read again). An account at or over the
   weekly cap is skipped: --max-weekly <percent> for this thread, else the
   user's cap (setup weekly-cap); --max-weekly off ignores it. When every account
   with a reading is at or over the cap, start-thread refuses and starts nothing.
-  The receipt's "account" says which account it picked and why. Ghostex's own
+  The receipt's "account" says which account it picked and why, and "rule" the
+  user's rule it followed. Ghostex's own
   rule decides instead when the user pinned an account for new sessions in
   Settings > Accounts, when no account has a reading, or when the agent runs on
   its own login; a workspace's own Claude accounts stay its pool. --account is

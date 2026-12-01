@@ -14,6 +14,16 @@
 //! when the agent runs on its own login, and when no account has a reading. A workspace's own
 //! Claude accounts stay its pool. When every read account is at or over the cap it refuses, so the
 //! user's rule holds; --account (an explicit pick) is never capped.
+//!
+//! CDXC:Coordinators 2026-12-01 DECISION:
+//! Ghostex PM, reviewing PR #992: "start-thread should only pick by most room when the user's
+//! 'Account for new sessions' rule is Auto (or unset). If they chose Most used, Soonest reset or
+//! Same as last session, that's their explicit choice: keep it, still skip accounts over the weekly
+//! cap, and say so in the receipt's account field." Most limit remaining is most room already, so
+//! it is picked like Auto. With one of those three rules the thread starts on the account the rule
+//! picks (the roster's `defaultAccounts`); when that one is at or over the cap, on the next account
+//! in the rule's own order (most used first, or soonest reset first; Same as last session has no
+//! order past its one account, so the most room). The receipt names the rule.
 //! SEE-ALSO: server/src/accounts/default_account.rs (the Account for new sessions rule),
 //! server/src/ghostex_cli/coordinator/usage_room.rs (status's Usage room, the same "usable" rule),
 //! server/src/coordinators/playbook.md ("Usage room").
@@ -32,21 +42,32 @@ use crate::ghostex_cli::{
 /// What start-thread does about the account.
 #[derive(Debug, PartialEq)]
 pub(super) enum Choice {
-    /// Start on this account (`number`), for this reason.
-    Picked { number: String, why: String },
+    /// Start on this account (`number`), for this reason; `rule` names the user's Account for new
+    /// sessions rule when the pick follows it.
+    Picked {
+        number: String,
+        why: String,
+        rule: Option<&'static str>,
+    },
     /// Leave it to Ghostex's Account for new sessions rule, saying why.
-    Left { why: String },
+    Left {
+        why: String,
+        rule: Option<&'static str>,
+    },
     /// Nothing to say: the agent has no saved accounts to choose from.
     Nothing,
 }
 
 /// One candidate account as the pick weighs it.
 struct Candidate {
+    id: String,
     number: String,
     /// The 5h window's percent used, `None` without one.
     short: Option<f64>,
     /// The fullest window longer than 5h (the weekly one), `None` without one.
     weekly: Option<f64>,
+    /// When its soonest window resets (Unix seconds), `None` without a reset time.
+    resets: Option<i64>,
 }
 
 impl Candidate {
@@ -61,6 +82,11 @@ impl Candidate {
 
     fn slot(&self) -> u64 {
         self.number.parse().unwrap_or(u64::MAX)
+    }
+
+    /// Under `cap` (no cap: always); with a cap, an account without a reading can't be checked.
+    fn fits(&self, cap: Option<f64>) -> bool {
+        cap.is_none_or(|cap| self.read() && self.weekly.unwrap_or(0.0) < cap)
     }
 
     /// "#1 (5h 3%, weekly 0%)".
@@ -129,7 +155,145 @@ fn candidate(row: &Value, now: DateTime<Utc>) -> Candidate {
         },
         short: fullest(true),
         weekly: fullest(false),
+        resets: windows
+            .iter()
+            .filter_map(|window| window["resetsAt"].as_str().and_then(parse_time))
+            .map(|at| at.timestamp())
+            .min(),
+        id: agents::text(row, "id").to_string(),
     }
+}
+
+/// The most room first: the fuller of the 5h and weekly windows, then the weekly one.
+fn most_room(a: &Candidate, b: &Candidate) -> std::cmp::Ordering {
+    a.fullest()
+        .total_cmp(&b.fullest())
+        .then_with(|| a.weekly.unwrap_or(0.0).total_cmp(&b.weekly.unwrap_or(0.0)))
+}
+
+/// The user's Account for new sessions rule in words, for a rule start-thread keeps (`None` for
+/// Auto, Most limit remaining or unset, which pick by most room).
+fn kept_rule(rule: &str) -> Option<&'static str> {
+    match rule {
+        "mostUsed" => Some("Most used"),
+        "soonestReset" => Some("Soonest reset"),
+        "lastUsed" => Some("Same as last session"),
+        _ => None,
+    }
+}
+
+/// start-thread refuses: every account it could start on is at or over the cap.
+fn over_cap_refusal(label: &str, cap: f64, usable: &[&Candidate]) -> String {
+    let (read, unread): (Vec<&&Candidate>, Vec<&&Candidate>) =
+        usable.iter().partition(|account| account.read());
+    let over_list = read
+        .iter()
+        .map(|account| account.words(label))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let unread_words = if unread.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; {} no reading, so the cap can't be checked",
+            unread
+                .iter()
+                .map(|account| format!("#{}", account.number))
+                .collect::<Vec<_>>()
+                .join(", ")
+                + if unread.len() == 1 { " has" } else { " have" }
+        )
+    };
+    format!(
+        "No thread started: every {label} account with a reading is at or over the {}% weekly cap ({over_list}){unread_words}. Start it on another agent (--agent), name an account the user agreed to (--account <number>, never capped), or raise the cap for this thread (--max-weekly <percent>); the user's cap is set with ghostex coordinator setup weekly-cap.",
+        cap.round()
+    )
+}
+
+/// The pick under the user's own rule `rule` (`name` in words): the account it picks
+/// (`rule_pick`, an account id) while under the cap, else the next in the rule's order under it.
+fn by_user_rule(
+    rule: &str,
+    name: &'static str,
+    label: &str,
+    usable: &[Candidate],
+    rule_pick: Option<&str>,
+    cap: Option<f64>,
+) -> Result<Choice, String> {
+    let rule_words = format!("the user's Account for new sessions rule ({name})");
+    let pick = rule_pick.and_then(|id| usable.iter().find(|account| account.id == id));
+    if let Some(account) = pick.filter(|account| account.fits(cap)) {
+        let mut why = format!("{}: {rule_words} picks it", account.words(label));
+        if let Some(cap) = cap {
+            why.push_str(&format!(", under the {}% weekly cap", cap.round()));
+        }
+        return Ok(Choice::Picked {
+            number: account.number.clone(),
+            why,
+            rule: Some(name),
+        });
+    }
+    let Some(cap) = cap else {
+        // No cap to apply and no pick named: Ghostex's rule decides as it would.
+        return Ok(Choice::Left {
+            why: format!("{rule_words} decides"),
+            rule: Some(name),
+        });
+    };
+    if usable.iter().all(|account| !account.read()) {
+        return Ok(Choice::Left {
+            why: format!(
+                "no {label} account has a usage reading yet, so {rule_words} decides, and the {}% weekly cap could not be checked",
+                cap.round()
+            ),
+            rule: Some(name),
+        });
+    }
+    let mut ranked: Vec<&Candidate> = usable
+        .iter()
+        .filter(|account| account.fits(Some(cap)))
+        .collect();
+    ranked.sort_by(|a, b| {
+        match rule {
+            "mostUsed" => b.fullest().total_cmp(&a.fullest()),
+            "soonestReset" => match (a.resets, b.resets) {
+                (Some(a), Some(b)) => a.cmp(&b),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            },
+            _ => most_room(a, b),
+        }
+        .then_with(|| a.slot().cmp(&b.slot()))
+    });
+    let Some(best) = ranked.first() else {
+        return Err(over_cap_refusal(
+            label,
+            cap,
+            &usable.iter().collect::<Vec<_>>(),
+        ));
+    };
+    let skipped = match pick {
+        Some(pick) => format!(
+            "its pick, {}, is at or over the {}% weekly cap",
+            pick.words(label),
+            cap.round()
+        ),
+        None => format!(
+            "its pick is not one to start on under the {}% weekly cap",
+            cap.round()
+        ),
+    };
+    let order = if rule == "lastUsed" {
+        "the most room under the cap".to_string()
+    } else {
+        format!("next by {rule_words}")
+    };
+    Ok(Choice::Picked {
+        number: best.number.clone(),
+        why: format!("{}: {order}, since {skipped}", best.words(label)),
+        rule: Some(name),
+    })
 }
 
 /// The account a new `provider` ("claude" or "codex") thread starts on, from an `/api/agentAccounts`
@@ -159,6 +323,7 @@ pub(super) fn choose(
             why: format!(
                 "the user pinned an account for new {label} sessions in Settings > Accounts, so it starts on that one"
             ),
+            rule: Some("Pinned account"),
         });
     }
     // A workspace that picked its own Claude accounts keeps the thread in that pool.
@@ -186,7 +351,19 @@ pub(super) fn choose(
             why: format!(
                 "no {label} account is signed in with room it may start on (ghostex accounts), so Ghostex's Account for new sessions rule decides"
             ),
+            rule: None,
         });
+    }
+    // Most used, Soonest reset and Same as last session are the user's explicit choice: kept, with
+    // the cap still applied. Auto, Most limit remaining or no rule: the most room.
+    let rule_id = rule["rule"].as_str().unwrap_or("auto");
+    if let Some(name) = kept_rule(rule_id) {
+        let rule_pick = roster["defaultAccounts"][provider].as_str();
+        let mut choice = by_user_rule(rule_id, name, label, &usable, rule_pick, cap)?;
+        if let (Choice::Picked { why, .. }, false) = (&mut choice, pool.is_empty()) {
+            why.push_str("; from this workspace's accounts");
+        }
+        return Ok(choice);
     }
     let (read, unread): (Vec<&Candidate>, Vec<&Candidate>) =
         usable.iter().partition(|account| account.read());
@@ -198,6 +375,7 @@ pub(super) fn choose(
             why: format!(
                 "no {label} account has a usage reading yet, so Ghostex's Account for new sessions rule decides{capped}"
             ),
+            rule: None,
         });
     }
     let (fits, over): (Vec<&Candidate>, Vec<&Candidate>) = read
@@ -209,31 +387,13 @@ pub(super) fn choose(
         .collect::<Vec<_>>()
         .join(", ");
     let mut ranked = fits.clone();
-    ranked.sort_by(|a, b| {
-        a.fullest()
-            .total_cmp(&b.fullest())
-            .then_with(|| a.weekly.unwrap_or(0.0).total_cmp(&b.weekly.unwrap_or(0.0)))
-            .then_with(|| a.slot().cmp(&b.slot()))
-    });
+    ranked.sort_by(|a, b| most_room(a, b).then_with(|| a.slot().cmp(&b.slot())));
     let Some(best) = ranked.first() else {
         // Every account with a reading is at or over the cap.
-        let cap = cap.unwrap_or(100.0);
-        let unread_words = if unread.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "; {} no reading, so the cap can't be checked",
-                unread
-                    .iter()
-                    .map(|account| format!("#{}", account.number))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-                    + if unread.len() == 1 { " has" } else { " have" }
-            )
-        };
-        return Err(format!(
-            "No thread started: every {label} account with a reading is at or over the {}% weekly cap ({over_list}){unread_words}. Start it on another agent (--agent), name an account the user agreed to (--account <number>, never capped), or raise the cap for this thread (--max-weekly <percent>); the user's cap is set with ghostex coordinator setup weekly-cap.",
-            cap.round()
+        return Err(over_cap_refusal(
+            label,
+            cap.unwrap_or(100.0),
+            &usable.iter().collect::<Vec<_>>(),
         ));
     };
     let mut why = if ranked.len() == 1 && over.is_empty() && unread.is_empty() {
@@ -256,16 +416,23 @@ pub(super) fn choose(
     Ok(Choice::Picked {
         number: best.number.clone(),
         why,
+        rule: None,
     })
 }
 
 /// The receipt's `account` field for a choice, `None` for nothing to say.
 pub(super) fn receipt(choice: &Choice, cap: Option<f64>) -> Option<Value> {
-    let mut out = match choice {
-        Choice::Picked { number, why } => json!({ "picked": format!("#{number}"), "why": why }),
-        Choice::Left { why } => json!({ "picked": null, "why": why }),
+    let (mut out, rule) = match choice {
+        Choice::Picked { number, why, rule } => {
+            (json!({ "picked": format!("#{number}"), "why": why }), rule)
+        }
+        Choice::Left { why, rule } => (json!({ "picked": null, "why": why }), rule),
         Choice::Nothing => return None,
     };
+    // The user's Account for new sessions rule the choice followed, in Settings' words.
+    if let Some(rule) = rule {
+        out["rule"] = json!(rule);
+    }
     if let Some(cap) = cap {
         out["maxWeekly"] = json!(cap);
     }

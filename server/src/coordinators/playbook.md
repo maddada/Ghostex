@@ -208,8 +208,9 @@ arrives is the Escape Ghostex types to deliver it, not the user pausing you: ret
 
 Ghostex moves accounts itself: a thread at a limit goes to another automatic account, new threads
 start on the one with most room, and a thread waits for the reset when none has room. `start-thread`
-without `--account` picks that account itself (newer Ghostex), never one at or over the user's weekly
-cap, and its receipt's `account` says which and why. A user's rule like "keep every account under
+without `--account` picks that account itself (newer Ghostex), or the one the user's own Account for
+new sessions rule picks, never one at or over the user's weekly cap, and its receipt's `account`
+says which and why. A user's rule like "keep every account under
 85% weekly" is that cap: set it with `ghostex coordinator setup weekly-cap 85` (it lasts for every
 coordinator), never only as a memory note. When `start-thread` refuses because every account is
 over the cap, follow your "Setup: when usage runs low" note, or ask. You never
