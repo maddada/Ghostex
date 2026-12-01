@@ -777,12 +777,6 @@ impl SidebarViewModel {
             }
         }
 
-        // A coordinator's threads in its computer's other projects, under it (`thread_fold.rs`);
-        // the Unified sidebar nests across projects itself.
-        if !effective.settings.unified_sidebar {
-            super::thread_fold::fold_cross_project_threads(&mut plans, &mut drawn_focus);
-        }
-
         // Chief of Staff's row, Ask Ghostex AI's chats, and Autopilot's supervisor sessions join
         // the home's group wherever their sessions live (`chief.rs`).
         super::chief::lift_into_home(&mut plans, &mut drawn_focus);
@@ -815,6 +809,14 @@ impl SidebarViewModel {
             }
             project_copies = outcome.copies;
             merged_project_rows = outcome.rows;
+        }
+
+        // A coordinator's threads in its computer's other projects, under it (`thread_fold.rs`):
+        // after the merge, so another computer's threads fold too, and after the home lift, so
+        // Ghostex AI's threads land in the group that draws its row. The Unified sidebar nests
+        // across projects itself.
+        if !effective.settings.unified_sidebar {
+            super::thread_fold::fold_cross_project_threads(&mut plans, &mut drawn_focus);
         }
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).

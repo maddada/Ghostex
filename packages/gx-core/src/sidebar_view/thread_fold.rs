@@ -3,7 +3,9 @@
 //! its own group.
 //!
 //! CDXC:Coordinators 2026-11-16 WHY:
-//! A thread is linked by session (`ghostex coordinator link`, `start-thread --project-id` or `--path`, `agents send --main-coordinator --if-none session`), and the linked session keeps running in its own project, but the Project sidebar nested threads only among the rows of one group, so a thread from another project stayed a plain row in that project while the CLI said it was the coordinator's (reported by the Kiwimake coordinator after linking a madda session). Its row now moves into the group that draws its coordinator, as a thread on another computer already does (`remote_thread_rows` in model.rs) and as the Unified sidebar's tree already nests across projects (`unified_sidebar/tree.rs`). Only the list moves: the session still runs in its own project's folder, and its menu, Files and Changes act on that project. Chief of Staff's sessions in other projects stay in those projects.
+//! A thread is linked by session (`ghostex coordinator link`, `start-thread --project-id` or `--path`, `agents send --main-coordinator --if-none session`), and the linked session keeps running in its own project, but the Project sidebar nested threads only among the rows of one group, so a thread from another project stayed a plain row in that project while the CLI said it was the coordinator's (reported by the Kiwimake coordinator after linking a madda session). Its row now moves into the group that draws its coordinator, as a thread on another computer already does (`remote_thread_rows` in model.rs) and as the Unified sidebar's tree already nests across projects (`unified_sidebar/tree.rs`). Only the list moves: the session still runs in its own project's folder, and its menu, Files and Changes act on that project.
+//! CDXC:Coordinators 2026-12-01 DECISION:
+//! User, of a Ghostex AI thread in the home folder listed under No project: "this thread: Pair Android phone with Sunshine (S1u:P36lw:G4til) is worker thread of this coordinator: m7-arch (in Ghostex AI). thing is we need to show worker threads under their coordinator, not show this thread under No project. please fix". Ghostex AI's chat on each computer (`is_chief`) folds its threads under its row in the Ghostex AI group like any coordinator, from No project and every other project of its computer. The fold runs after the computers are merged (model.rs), so with computers combined another computer's threads fold under that computer's row too. Supersedes "Chief of Staff's sessions in other projects stay in those projects" (the 2026-11-16 WHY above).
 //! CDXC:Coordinators 2026-11-25 SEE-ALSO: the user's decision in server/src/coordinators/thread_shelves.rs ("i want threads that are under a coordinator to not be able to be away from it. they always appear below it"). A thread in a worktree project listed on its own, or in another session group of the coordinator's project, moves under its coordinator too (it was left in its own group before); a thread already in its coordinator's group (a worktree folded into its project by Worktree sessions show in their project) stays where it is.
 //! SEE-ALSO: apps/mobile/app/src/contract/coordinatorTree.ts (the phone's twin nesting).
 
@@ -23,7 +25,7 @@ pub(super) fn fold_cross_project_threads(plans: &mut [GroupPlan], focus: &mut Fo
         .flat_map(|(index, plan)| {
             plan.rows
                 .iter()
-                .filter(|row| row.row.is_coordinator && !row.row.is_chief)
+                .filter(|row| row.row.is_coordinator)
                 .filter_map(move |row| Some((row.row.key.clone()?, index)))
         })
         .collect();
