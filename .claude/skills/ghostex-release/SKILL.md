@@ -103,7 +103,9 @@ only to get a phone JavaScript fix out).
    "that release plus a fix"), each platform's runtime version and what
    ota.ghostex.dev serves it now, and the phone commits since the last update.
    It reports source problems as "a real run would refuse" and dispatches
-   nothing.
+   nothing. Read the printed "What's new": phones show exactly those lines. When
+   one reads like a commit rather than customer words, write your own with
+   `--whats-new "One line a phone user understands"` (same flag on the real run).
 3. `bun run release:ota` runs `release:test`, checks the OTA secrets exist and
    dispatches `.github/workflows/release-mobile-ota.yml` with the checked commit.
    Watch it with `gh run watch`. The run refuses if main moved since the

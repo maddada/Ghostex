@@ -332,30 +332,122 @@ function shortenLine(text) {
   return `${closeAsides(space > 40 ? cut.slice(0, space) : cut).replace(/[\s,;:.(]+$/, '')}…`;
 }
 
+/** Commit types that change nothing a phone user sees; their commits stay out of "What's new". */
+const INTERNAL_COMMIT_TYPES =
+  /^(chore|docs|style|test|tests|ci|build|refactor|revert|release|bump|wip)(\([^)]*\))?!?:/i;
+
+/** Subjects that are bookkeeping, not a change: merges, reverts, version bumps, fixups. */
+function isBookkeeping(subject) {
+  return (
+    /^merge\b/i.test(subject) ||
+    /^revert\b/i.test(subject) ||
+    /^(fixup|squash|amend)!/i.test(subject) ||
+    /^bump\b/i.test(subject) ||
+    /^(release|version)\s+v?\d/i.test(subject) ||
+    /^v?\d+\.\d+\.\d+\S*$/.test(subject) ||
+    INTERNAL_COMMIT_TYPES.test(subject.replace(/^\[[^\]]*\]\s*/, ''))
+  );
+}
+
+/** An issue or PR reference: `#127`, `GH-127`, `PR 127`, `maddada/ghostex-mobile#127`. */
+const REF = String.raw`(?:[\w.-]+\/[\w.-]+)?#\d+|\bGH-\d+\b|\bPR\s*#?\d+\b`;
+/** One of our question tags: Q5593. */
+const QUESTION_TAG = String.raw`\bQ\d+\b`;
+/** A run of tags or refs joined by "and", commas, "+", "/" or "&": `Q5593 and Q5594`, `#12, #13`. */
+const TAG_RUN = new RegExp(
+  String.raw`(?:${QUESTION_TAG}|${REF})(?:\s*(?:,|\+|&|\/|\band\b)\s*(?:${QUESTION_TAG}|${REF}))*`,
+  'gi'
+);
+/** A bracketed or parenthesised aside that names a tag or ref anywhere in it: the whole aside is ours. */
+const TAGGED_ASIDE = new RegExp(String.raw`\s*[(\[][^()\[\]]*(?:${QUESTION_TAG}|${REF})[^()\[\]]*[)\]]`, 'gi');
+
 /**
- * The short "What's new" an update carries (Settings > Updates on the phone shows it): one line per
- * phone commit since the update phones run now, from `git log --oneline` lines. Merges and chores
- * are left out; a subject loses its `type(scope):` prefix and everything after its first `: ` or
- * `; ` (the phone's subjects put the headline first and the details after), and starts upper case.
+ * A word only we would write: a backticked span, a snake_case name, a file name, a branch or path
+ * (`feat/sign-in-code-box`, `src/updates`), or a CDXC tag.
+ */
+const CODE_WORD =
+  /`[^`]*`|\b[A-Za-z0-9]+_[A-Za-z0-9_]+\b|\b[\w-]+\.(?:rs|ts|tsx|js|jsx|mjs|cjs|json|swift|kt|kts|java|md|ya?ml|sh|toml|html|css|plist|gradle)\b|\b(?:feat|fix|hotfix|chore|docs|refactor|release|perf|style|build|ci|test)\/[\w./-]+|\b[\w.-]+\/[\w.-]+\/[\w./-]*|\b[a-z0-9]+(?:-[a-z0-9]+)+\/[\w.-]+|\b[\w.-]+\/[a-z0-9]+(?:-[a-z0-9]+)+|\bCDXC:\w*/;
+
+/**
+ * One commit subject as a phone user would read it, or '' when nothing customer-facing is left.
+ * Drops the `type(scope):` prefix, our question tags (`(Q5593)`, `Q5593:`, `[Q5593]`,
+ * `Q5593 and Q5594`, and any aside that names one), issue and PR references, and everything after
+ * the first `: ` or `; ` (the phone's subjects put the headline first and the details after). A
+ * clause holding a code word (a snake_case name, a file, a branch) is cut off, and the subject is
+ * dropped when its headline itself holds one. Then tidied: single spaces, no trailing punctuation
+ * or dangling "and", upper-case first letter.
+ */
+export function customerLine(subject) {
+  const leadingTags = new RegExp(String.raw`^\s*(?:${TAG_RUN.source})\s*[:\-.,]?\s*`, 'i');
+  let text = subject.trim();
+  // The prefixes come in any order: `[Q5593] fix(chat): ...`, `Q5593: feat: ...`.
+  for (let previous = ''; previous !== text;) {
+    previous = text;
+    text = text
+      .replace(/^\[[^\]]*\]\s*/, '')
+      .replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, '')
+      .replace(leadingTags, '');
+  }
+  text = text
+    .replace(TAGGED_ASIDE, '')
+    // A bare tag takes the word that pointed at it along: "fixed for Q5593", "see #127".
+    .replace(new RegExp(String.raw`(?:\s+(?:for|from|see|per|via|by|and)\b)?\s*(?:${TAG_RUN.source})`, 'gi'), '')
+    .replace(/\(\s*\)|\[\s*\]/g, '');
+  let headline = text.split(/:\s|;\s/)[0];
+  const clauses = headline.split(/(?=,\s)/);
+  const firstCode = clauses.findIndex((clause) => CODE_WORD.test(clause));
+  if (firstCode === 0) return '';
+  if (firstCode > 0) headline = clauses.slice(0, firstCode).join('');
+  headline = headline
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([,.;:!?)])/g, '$1')
+    .replace(/([,;])(?=[A-Za-z])/g, '$1 ')
+    .replace(/\(\s+/g, '(')
+    .replace(/^[\s,;:.\-+&/]+/, '')
+    .replace(/(?:\s*[,;:.\-+&/]|\s+(?:and|or))+$/i, '')
+    .trim();
+  if (headline.length === 0) return '';
+  return headline.charAt(0).toUpperCase() + headline.slice(1);
+}
+
+/**
+ * The short "What's new" an update carries (Settings > Updates on the phone shows it as a bulleted
+ * list under "What's new"): one line per phone commit since the update phones run now, from
+ * `git log --oneline` lines, each made customer-facing by `customerLine`. Merges, reverts, bumps,
+ * chores and other internal commit types (docs, style, test, ci, build, refactor) are left out.
  *
  * CDXC:Updates 2026-11-12 WHY: the user could not tell which update the phone ran ("I can't see the
  * actual OTA update version here"); updates now say what they bring. Built by the dispatcher, which
  * has the phone's full history (the workflow checks the phone app out at depth 1).
+ *
+ * CDXC:Updates 2026-12-01 DECISION: no internal word reaches a phone user. An automatic line went
+ * out as "The chat engine keeps its page file in the documents folder and copies it again when it
+ * is gone (Q5593)" (ghostex-mobile#127) and had to be re-dispatched by hand, so question tags, issue
+ * and PR references, commit types, branch names and code words are stripped here (user: "Yes", Q5594).
  */
 export function whatsNewFromCommits(onelineCommits) {
   const lines = [];
   for (const entry of onelineCommits) {
     const subject = entry.replace(/^[0-9a-f]{6,40}\s+/, '').trim();
-    if (/^merge\b/i.test(subject) || /^chore(\([^)]*\))?!?:/i.test(subject)) continue;
-    const body = subject.replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, '');
-    const headline = body.split(/:\s|;\s/)[0].trim();
-    if (headline.length === 0) continue;
-    const line = shortenLine(headline.charAt(0).toUpperCase() + headline.slice(1));
+    if (isBookkeeping(subject)) continue;
+    const cleaned = customerLine(subject);
+    if (cleaned.length === 0) continue;
+    const line = shortenLine(cleaned);
     if (!lines.includes(line)) lines.push(line);
   }
   if (lines.length <= WHATS_NEW_MAX_LINES) return lines;
   const rest = lines.length - (WHATS_NEW_MAX_LINES - 1);
   return [...lines.slice(0, WHATS_NEW_MAX_LINES - 1), `And ${rest} more changes`];
+}
+
+/**
+ * The dispatcher's `--whats-new` value: a JSON array of lines (what the workflow input carries), or
+ * plain text with one line per line ("Chats start again after the phone clears its cache").
+ */
+export function parseWhatsNewOption(text) {
+  if (text === undefined || text === null || text.trim() === '') return [];
+  if (text.trim().startsWith('[')) return parseWhatsNew(text);
+  return parseWhatsNew(JSON.stringify(text.split('\n')));
 }
 
 /** A "What's new" list handed over as JSON (the workflow input, the export's environment); throws on anything else. */
