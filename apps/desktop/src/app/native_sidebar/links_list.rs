@@ -45,10 +45,19 @@ use ghostex_gx_core::{
     SUGGESTED_SHOWN_FIRST, SessionKey, SessionLink, SessionLinkTone, SessionLinks,
 };
 
-/// How long a × waits for its confirming click.
-/// The `hovered` and `armed` key of the Suggested header's ×, which no link's key can equal.
-const SUGGESTED_HEADER_KEY: &str = "group:suggested";
+/// The `hovered` and `armed` key of a section header's ×, which no link's key can equal.
+/// Pinned (unpin first) and Removed (stays folded with per-link Restore) have no ×.
+fn section_header_key(section: &'static str) -> Option<&'static str> {
+    match section {
+        "open" => Some("group:open"),
+        "loading" => Some("group:loading"),
+        "finished" => Some("group:finished"),
+        "suggested" => Some("group:suggested"),
+        _ => None,
+    }
+}
 
+/// How long a × waits for its confirming click.
 const REMOVE_ARMED_FOR: Duration = Duration::from_secs(3);
 /// How long a removed link stays out of the list without gxserver publishing its removal; past it
 /// the list shows what gxserver says again (the removal failed, and said so in a toast).
@@ -325,30 +334,45 @@ impl SessionLinksList {
         self.click_remove_keys(key.clone(), vec![key], cx);
     }
 
-    /// The × of the Suggested header: removes every suggestion, the hidden ones under "Show all"
-    /// too, on the same two clicks as one row's ×.
+    /// The × of a section header (`open`, `loading`, `finished`, `suggested`): removes every link
+    /// in that section (including suggestions hidden under "Show all") on the same two clicks as
+    /// one row's ×.
     ///
     /// CDXC:SessionLinks 2026-11-09 DECISION:
     /// User (of the Links list's "Suggested 2" header): "add x button that appears here so that i can click twice to remove all the suggested ones". A × at the header's right end, shown while the pointer is on the header (like a row's), arms on the first click (soft red, "Remove all?") and removes every suggestion on the second within three seconds; moving off the header lets go. They go to Removed like one row's ×, so Restore brings each back. Each is the existing `removeSessionLink` of that suggestion (gxserver's `dismiss_suggestion`), sent in turn by `removeSessionLinks`.
-    fn click_remove_all_suggested(&mut self, cx: &mut Context<Self>) {
+    /// CDXC:SessionLinks 2026-12-01 DECISION:
+    /// User (Q5621 "no-x", Q5622 "ship"): extend the same hover two-click × to Open, Loading and Merged / Closed; Pinned (unpin first) and Removed (keeps per-link Restore and auto-relink suppression) stay without one.
+    fn click_remove_all_in_section(&mut self, section: &'static str, cx: &mut Context<Self>) {
+        let Some(header_key) = section_header_key(section) else {
+            return;
+        };
         let keys: Vec<String> = self
             .shown_links()
             .map(|links| {
-                links
-                    .suggested
-                    .iter()
-                    .map(|link| link.key.clone())
-                    .collect()
+                if section == "suggested" {
+                    links
+                        .suggested
+                        .iter()
+                        .map(|link| link.key.clone())
+                        .collect()
+                } else {
+                    links
+                        .items
+                        .iter()
+                        .filter(|item| link_in_group(item, section))
+                        .map(|link| link.key.clone())
+                        .collect()
+                }
             })
             .unwrap_or_default();
         if keys.is_empty() {
             return;
         }
-        self.click_remove_keys(SUGGESTED_HEADER_KEY.to_string(), keys, cx);
+        self.click_remove_keys(header_key.to_string(), keys, cx);
     }
 
     /// A first click on `armed_key` arms it; a second removes `keys` (one link's key, or every
-    /// suggestion's).
+    /// link in a section).
     fn click_remove_keys(&mut self, armed_key: String, keys: Vec<String>, cx: &mut Context<Self>) {
         if self.armed.as_deref() == Some(&armed_key) {
             self.armed = None;
@@ -797,12 +821,16 @@ impl SessionLinksList {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let folded = self.is_folded(section);
-        // Suggested's header carries a × that removes every suggestion, shown while the pointer
-        // is on the header or the × waits for its second click.
-        let clear = (section == "suggested").then(|| {
-            let armed = self.armed.as_deref() == Some(SUGGESTED_HEADER_KEY);
-            let hovered = self.hovered.as_deref() == Some(SUGGESTED_HEADER_KEY);
-            (hovered || armed).then(|| self.render_remove_all_button(armed, cx))
+        // Clearable section headers (Open, Loading, Merged / Closed, Suggested) carry a × that
+        // removes every link in the section, shown while the pointer is on the header or the ×
+        // waits for its second click.
+        let clear = section_header_key(section).map(|header_key| {
+            let armed = self.armed.as_deref() == Some(header_key);
+            let hovered = self.hovered.as_deref() == Some(header_key);
+            (
+                header_key,
+                (hovered || armed).then(|| self.render_remove_all_button(section, armed, cx)),
+            )
         });
         h_flex()
             .id(gpui::SharedString::from(format!(
@@ -837,12 +865,12 @@ impl SessionLinksList {
                     .child(title.to_string())
                     .child(count.to_string()),
             )
-            .when_some(clear, |header, clear| {
+            .when_some(clear, |header, (header_key, button)| {
                 header
-                    .on_hover(cx.listener(|list, hovered: &bool, _, cx| {
+                    .on_hover(cx.listener(move |list, hovered: &bool, _, cx| {
                         if *hovered {
-                            list.hovered = Some(SUGGESTED_HEADER_KEY.to_string());
-                        } else if list.hovered.as_deref() == Some(SUGGESTED_HEADER_KEY) {
+                            list.hovered = Some(header_key.to_string());
+                        } else if list.hovered.as_deref() == Some(header_key) {
                             list.hovered = None;
                         }
                         // Moving off the header lets go of its armed ×.
@@ -852,14 +880,19 @@ impl SessionLinksList {
                         cx.notify();
                     }))
                     .child(div().flex_1())
-                    .children(clear)
+                    .children(button)
             })
             .on_click(cx.listener(move |list, _, _, cx| list.toggle_section(section, cx)))
             .into_any_element()
     }
 
-    /// The Suggested header's ×: the same look as a row's, which turns soft red once armed.
-    fn render_remove_all_button(&self, armed: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// A section header's ×: the same look as a row's, which turns soft red once armed.
+    fn render_remove_all_button(
+        &self,
+        section: &'static str,
+        armed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let red = session_link_tone_color(SessionLinkTone::Closed);
         let label = if armed {
             "Click again to remove all"
@@ -867,7 +900,9 @@ impl SessionLinksList {
             "Remove all"
         };
         h_flex()
-            .id("session-links-suggested-remove-all")
+            .id(gpui::SharedString::from(format!(
+                "session-links-{section}-remove-all"
+            )))
             .flex_shrink_0()
             .h(px(BUTTON_HEIGHT))
             .px(px(4.0))
@@ -896,9 +931,9 @@ impl SessionLinksList {
                     cx,
                 )
             })
-            .on_click(cx.listener(|list, _, _, cx| {
+            .on_click(cx.listener(move |list, _, _, cx| {
                 cx.stop_propagation();
-                list.click_remove_all_suggested(cx);
+                list.click_remove_all_in_section(section, cx);
             }))
             .into_any_element()
     }
