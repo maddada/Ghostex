@@ -289,6 +289,9 @@ pub(crate) mod helpers {
     ///
     /// CDXC:Tooltips 2026-12-01 DECISION:
     /// User, of a Settings info-mark tooltip in a preview picture, a white box with black text over the dark Settings page: "i dont lke the tooltip being white here". The app already draws it in the dark tooltip colour; the preview never applied the app's tooltip theme, so gpui-component kept its stock light theme (`Theme::change(ThemeMode::Light)` in its init) and every tooltip in a preview picture came out white. The preview now applies the app's tooltip colours, so its pictures show what the app draws.
+    /// CDXC:Tooltips 2026-12-01: the app's tooltip is this same solid colour with window glass on
+    /// too (it was the frosted menus' see-through fill there), so the preview matches the app in
+    /// both; the fill is kept at full alpha here as well.
     /// SEE-ALSO: app/helpers/titlebar/chrome_colors.rs (`apply_gpui_component_theme`), app/helpers/window_glass.rs (`tooltip_background`, `TOOLTIP_DARKEN_DARK`).
     pub(crate) fn apply_gpui_component_theme(light: bool, cx: &mut gpui::App) {
         use gpui_component::{Theme, ThemeMode};
@@ -309,6 +312,7 @@ pub(crate) mod helpers {
         } else {
             menu.blend(gpui::black().opacity(0.55))
         }
+        .alpha(1.0)
         .into();
         theme.popover_foreground = rgb(if light { 0x292929 } else { 0xfcfcfc }).into();
         theme.border = theme_role_or("border", light, ink.opacity(0.12));
