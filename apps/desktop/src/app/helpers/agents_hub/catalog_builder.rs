@@ -11,7 +11,6 @@
 // See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
 use std::collections::{HashMap, HashSet};
-use std::env;
 use std::fs;
 use std::path::PathBuf;
 
@@ -133,7 +132,7 @@ impl GpuiAgentsHubCatalogBuilder {
     }
 
     pub(crate) fn valid_catalog_file(&self, candidate_path: &Path) -> Option<PathBuf> {
-        let resolved = fs::canonicalize(candidate_path).ok()?;
+        let resolved = canonicalize_simplified(candidate_path).ok()?;
         if !self.is_allowed_path(&resolved) {
             return None;
         }
@@ -154,7 +153,7 @@ impl GpuiAgentsHubCatalogBuilder {
     }
 
     pub(crate) fn insert_open_path_if_allowed(&mut self, candidate_path: &Path) {
-        let Ok(resolved) = fs::canonicalize(candidate_path) else {
+        let Ok(resolved) = canonicalize_simplified(candidate_path) else {
             return;
         };
         let Ok(metadata) = fs::metadata(&resolved) else {
@@ -197,6 +196,13 @@ impl GpuiAgentsHubCatalogBuilder {
     }
 }
 
+/// The home folder the Hub scans: the same one Agent Sync scans.
+///
+/// CDXC:AgentLauncher 2026-12-01 WHY: Windows sets no `HOME`, only `USERPROFILE`. Reading `HOME` alone left every Hub file tab empty on Windows while Agent Sync, which falls back to `USERPROFILE`, found the skills (issue #951), so the Hub asks Agent Sync's own resolver.
+pub(crate) fn gpui_agents_hub_home() -> Option<PathBuf> {
+    ghostex_agent_sync::scan::default_home()
+}
+
 pub(crate) fn gpui_agents_hub_catalog_message() -> serde_json::Value {
     gpui_agents_hub_catalog_build().message
 }
@@ -206,10 +212,7 @@ pub(crate) fn gpui_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild {
     CDXC:AgentLauncher 2026-06-24-12:26:
     GPUI Agents Hub scans the same machine-local agent/profile/skill/config roots as the macOS native helper, but catalog rows remain metadata-only. File bodies are deliberately omitted here so opening the Hub cannot bridge private instruction/config contents until the user selects a file.
     */
-    let Some(home) = env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|path| !path.as_os_str().is_empty())
-    else {
+    let Some(home) = gpui_agents_hub_home() else {
         return gpui_empty_agents_hub_catalog_build();
     };
     let mut builder = GpuiAgentsHubCatalogBuilder::new(home.clone());
@@ -570,8 +573,7 @@ pub(crate) fn gpui_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild {
             let mut roots: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
             for plugin_file in gpui_agents_hub_walk_files(&cache_root, 7, |candidate| {
                 gpui_file_name_string(candidate) == "SKILL.md"
-                    || gpui_path_string(candidate).ends_with("/.codex-plugin/plugin.json")
-                    || gpui_path_string(candidate).ends_with("/.claude-plugin/plugin.json")
+                    || gpui_agents_hub_is_plugin_manifest(candidate)
             }) {
                 if let Some(root) = gpui_agents_hub_plugin_root(&plugin_file) {
                     roots.entry(root).or_default().push(plugin_file);

@@ -197,7 +197,7 @@ pub(crate) fn gpui_agents_hub_add_merged_skill_groups(
 
 fn gpui_agents_hub_display_path(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
-        Ok(rest) => format!("~/{}", gpui_path_string(rest)),
+        Ok(rest) => format!("~/{}", gpui_path_string(rest).replace('\\', "/")),
         Err(_) => gpui_path_string(path),
     }
 }
