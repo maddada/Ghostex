@@ -56,6 +56,15 @@ pub(crate) struct PendingDraftSend {
     pub(crate) pending_worktree_action: Option<Value>,
 }
 
+/// A keystroke captured while a switched-to chat view was still mounting, replayed in order
+/// once the composer input exists.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PendingChatTypedKey {
+    Text(String),
+    Backspace,
+}
+
 /// The keys of the folds the reader opened (`expanded`) or closed (`collapsed`). Reads go to the
 /// set; every change bumps `revision`, so the fold report to the core (search.rs,
 /// `sync_search_folds`) is rebuilt only when a fold moved, not on every frame.
@@ -999,7 +1008,8 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-10-22 DECISION: The composer lays out each line whose first strong character is right-to-left (Arabic, Hebrew, Persian…) right-to-left and right-aligned, "like it works in text area in the web", i.e. `dir="auto"` per line; left-to-right lines stay as they are. The chat's other text fields do the same.
     pub(crate) fn ensure_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let enter_sends = super::keyboard::enter_sends();
-        if self.input.is_none() {
+        let input_created = self.input.is_none();
+        if input_created {
             let draft = self.draft.clone();
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -1164,20 +1174,112 @@ impl NativeChatView {
             self.focus_requested = false;
             if let Some(input) = &self.input {
                 let composer = input.read(cx).focus_handle(cx);
+                let was_focused = composer.is_focused(window);
+                let mut focused_target = false;
                 // An open secret request card takes a chat box focus the user did not click into
                 // the box for (#648, CDXC:Secrets 2026-11-19 in secret_request.rs).
-                let chosen = composer.is_focused(window)
+                let chosen = was_focused
                     && (self.secret_request_inputs.composer_chosen || !self.secret_request_open());
                 if chosen {
                     composer.focus(window, cx);
-                } else if composer.is_focused(window) || !self.chat_text_field_focused(window, cx) {
+                    focused_target = true;
+                } else if was_focused || !self.chat_text_field_focused(window, cx) {
                     match self.open_secret_field() {
-                        Some(secret) => secret.update(cx, |secret, cx| secret.focus(window, cx)),
-                        None => composer.focus(window, cx),
+                        Some(secret) => {
+                            secret.update(cx, |secret, cx| secret.focus(window, cx));
+                            focused_target = true;
+                        }
+                        None => {
+                            composer.focus(window, cx);
+                            focused_target = true;
+                        }
                     }
+                }
+                // NativeChatView is rendered via `.cached(...)`: if the view was last painted
+                // unfocused (or not painted yet), invalidate it so Textarea::paint runs on this
+                // frame and installs its PlatformInputHandler before the first keystroke arrives.
+                if focused_target
+                    && (input_created
+                        || !was_focused
+                        || !self.composer_focused
+                        || self.last_render.is_none())
+                {
+                    self.notify_composer(cx);
+                    cx.notify();
                 }
             }
         }
+    }
+
+    /// Replays keystrokes captured while this chat view was still mounting, in order, once its
+    /// composer input exists.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn apply_pending_typed_keys(
+        &mut self,
+        keys: Vec<PendingChatTypedKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui::EntityInputHandler as _;
+
+        if keys.is_empty()
+            || self.open_secret_field().is_some()
+            || self.other_chat_text_field_focused(window, cx)
+        {
+            return;
+        }
+        if self.input.is_none() && self.maximized_window.is_none() {
+            self.ensure_input(window, cx);
+        }
+        let Some(input) = self.input.clone() else {
+            return;
+        };
+        self.short_pane_composer_open = true;
+        self.expand_composer(true, cx);
+        input.update(cx, |input, cx| {
+            for key in keys {
+                match key {
+                    PendingChatTypedKey::Text(text) => {
+                        input.replace_text_in_range(None, &text, window, cx);
+                    }
+                    PendingChatTypedKey::Backspace => {
+                        let range = input.selected_range();
+                        if range.start == range.end && range.start > 0 {
+                            let value = input.value().to_string();
+                            let end = range.end.min(value.len());
+                            if value.is_char_boundary(end) {
+                                let prev = value[..end]
+                                    .char_indices()
+                                    .next_back()
+                                    .map(|(idx, _)| idx)
+                                    .unwrap_or(0);
+                                let utf16_start = super::byte_offset_to_utf16_clamped(&value, prev);
+                                let utf16_end = super::byte_offset_to_utf16_clamped(&value, end);
+                                input.replace_text_in_range(
+                                    Some(utf16_start..utf16_end),
+                                    "",
+                                    window,
+                                    cx,
+                                );
+                            }
+                        } else if range.start < range.end {
+                            input.replace_text_in_range(None, "", window, cx);
+                        }
+                    }
+                }
+            }
+        });
+        let next = input.read(cx).value().to_string();
+        if next != self.draft {
+            let before = std::mem::replace(&mut self.draft, next);
+            self.failed_upload_undo
+                .note_input_change(&before, &self.draft);
+            self.draft_revision += 1;
+            self.persist_draft(cx);
+            cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
+        }
+        self.notify_composer(cx);
+        cx.notify();
     }
 
     /// The composer took the keyboard. A second report of the same focus does nothing.
@@ -1603,19 +1705,31 @@ impl NativeChatView {
                 }
                 Some("returnedPrompt") => self.invoke(json!({"type":"applyReturned","text":request["params"]["text"],"current":self.draft}),cx),
                 Some("composerInit") => {
-                    let local_draft = (self.draft_revision > 0).then(|| self.draft.clone());
+                    let live_input = self
+                        .input
+                        .as_ref()
+                        .map(|input| input.read(cx).value().to_string());
+                    let local_draft = live_input
+                        .as_deref()
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            (self.draft_revision > 0 && !self.draft.is_empty())
+                                .then(|| self.draft.clone())
+                        });
                     let entry = &request["params"]["entry"];
                     self.config.client_id = request["params"]["clientId"].as_str().unwrap_or_default().to_string();
                     self.draft_id = entry["version"]["draftId"].as_str().unwrap_or_default().to_string();
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
-                    // Text that went in before the chat box was ready (a review comment pill)
-                    // joins the restored draft the way a later one would.
+                    // Text that went in before the chat box was ready (typed keys or a review
+                    // comment pill) joins the restored draft the way a later one would.
                     let draft = match &local_draft {
                         Some(local) => ghostex_gx_chat_core::composer::review_comments::append_to_draft(&restored, local),
                         None => restored,
                     };
-                    self.input_needs_sync = self.draft != draft;
+                    let current_text = live_input.as_deref().unwrap_or(self.draft.as_str());
+                    self.input_needs_sync = current_text != draft.as_str();
                     self.draft = draft;
                     self.composer_ready = true;
                     self.composer_measurements = None;

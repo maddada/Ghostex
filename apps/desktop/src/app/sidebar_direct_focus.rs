@@ -183,7 +183,13 @@ impl GhostexGpuiApp {
                 self.local_workspace_session_mappings
                     .insert(key.clone(), shell);
                 // A Claude cloud session's chat is its claude.ai page (claude_cloud_chat_page.rs).
+                // A Native chat (`non_cli_mode`) always opens in Chat view.
                 let has_transcript = row.is_draft
+                    || self
+                        .gx_store
+                        .core
+                        .presentation()
+                        .is_native_chat_local_session(&key.project_id, &key.session_id)
                     || row
                         .details
                         .get("claudeCloud")

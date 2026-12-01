@@ -11,7 +11,7 @@ thread_local! {
 }
 
 /// The text a keystroke types when it is not a chord: what the platform would insert through the IME path.
-fn typed_text(keystroke: &gpui::Keystroke) -> Option<&str> {
+pub(crate) fn typed_text(keystroke: &gpui::Keystroke) -> Option<&str> {
     let modifiers = keystroke.modifiers;
     if modifiers.platform || modifiers.control || modifiers.function {
         return None;
@@ -481,6 +481,7 @@ impl NativeChatView {
                 input.read(cx).focus_handle(cx).focus(window, cx);
                 self.composer_bound_key("enter", window, cx);
             }
+            cx.notify();
             return true;
         }
         if let Some(text) = typed_text(keystroke) {
@@ -491,6 +492,10 @@ impl NativeChatView {
                 input.focus(window, cx);
                 input.replace_text_in_range(None, &text, window, cx);
             });
+            // NativeChatView is rendered via `.cached(...)`, so focusing its Textarea must
+            // invalidate the cached view so Textarea::paint installs its PlatformInputHandler
+            // before the next keystroke arrives.
+            cx.notify();
             return true;
         }
         let event = json!({
@@ -509,6 +514,7 @@ impl NativeChatView {
             return false;
         }
         focus_and_replay(&input.read(cx).focus_handle(cx), keystroke, window, cx);
+        cx.notify();
         true
     }
 

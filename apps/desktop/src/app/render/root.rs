@@ -468,11 +468,20 @@ impl Render for GhostexGpuiApp {
                     .focused(cx)
                     .is_none_or(|focused| focused == this.root_action_focus_handle)
                     && let ShellKeyboardOwner::ChatComposer(session_id) = this.shell_keyboard_owner()
-                    && let Some(chat) = this.native_chat_view_for_shell_session(session_id)
-                    && !chat.read(cx).chat_text_field_focused(window, cx)
                 {
-                    chat.update(cx, |chat, cx| chat.composer_key_down(event, window, cx));
-                    return;
+                    if let Some(chat) = this.native_chat_view_for_shell_session(session_id) {
+                        if !chat.read(cx).chat_text_field_focused(window, cx) {
+                            this.flush_pending_session_chat_typed_keys(session_id, window, cx);
+                            chat.update(cx, |chat, cx| chat.composer_key_down(event, window, cx));
+                            return;
+                        }
+                    } else if this.claude_cloud_chat_page_surface(session_id).is_none()
+                        && this.buffer_pending_session_chat_key(session_id, &event.keystroke)
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        return;
+                    }
                 }
                 let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
                     return;

@@ -51,6 +51,8 @@ impl GhostexGpuiApp {
         );
         self.pending_keyboard_handoff = Some(request);
         self.pending_keyboard_handoff_returns_from_modal = false;
+        self.pending_session_chat_typed_keys
+            .retain(|session_id, _| request.session_id == Some(*session_id));
     }
 
     /// Ask for the keyboard to follow the current shell focus. The occupant is resolved when the handoff runs, not now, so a pane that is still mounting or a chat page that is still loading is waited for rather than skipped.
@@ -422,12 +424,26 @@ impl GhostexGpuiApp {
                 self.hold_unfocused_keyboard_on_root(window, cx);
             }
             ShellKeyboardOwner::ChatComposer(session_id) => {
+                if self.agents_chat_mode_sessions.contains(&session_id)
+                    && self
+                        .native_chat_view_for_shell_session(session_id)
+                        .is_none()
+                    && self.claude_cloud_chat_page_surface(session_id).is_none()
+                    && self
+                        .session_account_switch_placeholder_progress(session_id)
+                        .is_none()
+                    && !self.gx_store_selection_is_settling()
+                {
+                    let _ = self.ensure_native_chat(session_id, cx);
+                }
                 if self
                     .native_chat_view_for_shell_session(session_id)
                     .is_none()
+                    && self.claude_cloud_chat_page_surface(session_id).is_none()
                 {
-                    // Native input can take focus before its background runtime restores the draft.
-                    self.hold_unfocused_keyboard_on_root(window, cx);
+                    // Park the keyboard on the root (moving off any outgoing hidden composer) so
+                    // root.rs captures and buffers typed keys until the chat view mounts.
+                    self.park_keyboard_on_root_for_loading_chat(window, cx);
                     return;
                 }
                 self.pending_keyboard_handoff = None;
@@ -494,6 +510,95 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Parks the keyboard on the root while a newly switched-to chat view is not mounted yet.
+    /// Unlike `hold_unfocused_keyboard_on_root`, this also moves focus off a hidden outgoing
+    /// chat composer (whose handle is no longer rendered, so GPUI would otherwise dispatch keys
+    /// above the root listeners and drop them), while leaving live chrome inputs and sidebar
+    /// focus stops untouched and never activating an inactive window.
+    fn park_keyboard_on_root_for_loading_chat(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.main_window_text_field_owns_focus(window, cx)
+            || self.native_sidebar_stop_focused(window)
+        {
+            return;
+        }
+        if window.is_window_active() {
+            self.reclaim_gpui_root_for_native_chat_composer(window);
+        }
+        if window.focused(cx).as_ref() != Some(&self.root_action_focus_handle) {
+            window.focus(&self.root_action_focus_handle, cx);
+        }
+    }
+
+    /// Captures printable text, Shift+Enter newlines, and Backspace typed while `session_id`'s
+    /// chat view is still mounting so they land in order once the composer exists.
+    pub(crate) fn buffer_pending_session_chat_key(
+        &mut self,
+        session_id: TerminalSessionId,
+        keystroke: &gpui::Keystroke,
+    ) -> bool {
+        use crate::app::native_chat::state::PendingChatTypedKey;
+
+        const PENDING_KEYS_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+        let modifiers = keystroke.modifiers;
+        let buffered = if keystroke.key == "backspace"
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.shift
+        {
+            PendingChatTypedKey::Backspace
+        } else if keystroke.key == "enter"
+            && modifiers.shift
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+        {
+            PendingChatTypedKey::Text("\n".to_string())
+        } else if let Some(text) = crate::app::native_chat::edit_shortcuts::typed_text(keystroke) {
+            PendingChatTypedKey::Text(text.to_owned())
+        } else {
+            return false;
+        };
+        let now = std::time::Instant::now();
+        let entry = self
+            .pending_session_chat_typed_keys
+            .entry(session_id)
+            .or_insert_with(|| (now, Vec::new()));
+        if now.duration_since(entry.0) > PENDING_KEYS_TTL {
+            entry.0 = now;
+            entry.1.clear();
+        }
+        entry.1.push(buffered);
+        true
+    }
+
+    /// Replays any keystrokes buffered while `session_id`'s chat view was mounting, in order.
+    pub(crate) fn flush_pending_session_chat_typed_keys(
+        &mut self,
+        session_id: TerminalSessionId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        const PENDING_KEYS_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+        let Some((started_at, keys)) = self.pending_session_chat_typed_keys.remove(&session_id)
+        else {
+            return;
+        };
+        if started_at.elapsed() > PENDING_KEYS_TTL || keys.is_empty() {
+            return;
+        }
+        let Some(view) = self.native_chat_view_for_shell_session(session_id) else {
+            return;
+        };
+        view.update(cx, |view, cx| {
+            view.apply_pending_typed_keys(keys, window, cx);
+        });
+    }
+
     /// Makes the main window key again once an app modal's window is gone.
     ///
     /// CDXC:FocusRouting 2026-09-30 DECISION:
@@ -547,11 +652,14 @@ impl GhostexGpuiApp {
         let Some(view) = self.native_chat_view_for_shell_session(session_id) else {
             return;
         };
-        self.reclaim_gpui_root_for_native_chat_composer(window);
+        if window.is_window_active() {
+            self.reclaim_gpui_root_for_native_chat_composer(window);
+        }
         view.update(cx, |view, cx| {
             view.focus_requested = true;
             view.ensure_input(window, cx);
         });
+        self.flush_pending_session_chat_typed_keys(session_id, window, cx);
         self.deliver_held_session_chat_composer_text(session_id, cx);
     }
 

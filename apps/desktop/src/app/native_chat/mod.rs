@@ -54,7 +54,7 @@ pub(crate) mod dictation;
 mod disclosure_body;
 mod dock_ask_modal;
 mod draft_project_picker;
-mod edit_shortcuts;
+pub(crate) mod edit_shortcuts;
 mod error_card;
 mod file_actions;
 mod file_change_card;
