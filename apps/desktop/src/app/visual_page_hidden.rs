@@ -114,7 +114,13 @@ impl GhostexGpuiApp {
             return;
         };
         page.view.update(cx, |view, cx| view.set_hidden(false, cx));
-        crate::app::ghostex_capture::platform::show_window(native, true);
+        let take_focus = crate::app::window_activation::may_take_keyboard(cx);
+        // On macOS, `show_window(native, false)` calls `orderFrontRegardless`, which would pop the
+        // page over another app; `attach_to_main_window` below orders it relative to the main
+        // window when Ghostex is not frontmost.
+        if take_focus || !cfg!(target_os = "macos") {
+            crate::app::ghostex_capture::platform::show_window(native, take_focus);
+        }
         // It was taken off the main window when hidden (`detach_from_parent`); it moves with the
         // main window again, unless it was left on another display, where it stays a window of its
         // own (CDXC:SessionChat 2026-12-01 in app/window/visual_page_modal/frame.rs).
@@ -125,7 +131,11 @@ impl GhostexGpuiApp {
                 window,
                 main_window_native_view,
             );
-            window.activate_window();
+            crate::app::window_activation::activate_window_if_frontmost(
+                window,
+                cx,
+                "hidden Live page restored",
+            );
             // A hidden page skips the glass check, so a theme, tint or wallpaper changed meanwhile
             // reaches it now rather than on the next check.
             view.update(cx, |view, cx| view.refresh_page_glass(window, cx));

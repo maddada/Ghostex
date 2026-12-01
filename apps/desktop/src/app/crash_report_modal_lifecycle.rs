@@ -48,9 +48,17 @@ impl GhostexGpuiApp {
         facts: SystemFacts,
         cx: &mut gpui::Context<Self>,
     ) {
+        // CDXC:FocusRouting 2026-12-01 (issue #792, PR #937): if the user switched away from
+        // Ghostex during the 1.5s startup delay, hold the crash report until they come back
+        // instead of popping over the other app.
+        if !crate::app::window_activation::may_take_keyboard(cx) {
+            crate::app::window_activation::log_held("crash report");
+            CRASH_REPORT_HELD_FOR_RETURN.with(|held| *held.borrow_mut() = Some((crash, facts)));
+            return;
+        }
         // Another dialog is up (first-run setup, the go back message): the crash stays saved and
         // is offered at the next open instead of replacing it.
-        if self.native_app_modal_kind().is_some() {
+        if self.has_open_app_modal() {
             return;
         }
         let scrub = crate::app::feedback_modal_lifecycle::feedback_scrub_context();
@@ -135,4 +143,20 @@ impl GhostexGpuiApp {
         })
         .detach();
     }
+
+    /// The user came back to Ghostex: offer the startup crash report that waited while another app
+    /// was frontmost.
+    pub(crate) fn open_crash_report_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some((crash, facts)) =
+            CRASH_REPORT_HELD_FOR_RETURN.with(|held| held.borrow_mut().take())
+        {
+            self.open_gpui_crash_report_modal(crash, facts, cx);
+        }
+    }
+}
+
+thread_local! {
+    /// A startup crash report whose 1.5s delay expired while another app was frontmost.
+    static CRASH_REPORT_HELD_FOR_RETURN: std::cell::RefCell<Option<(PendingCrash, SystemFacts)>> =
+        const { std::cell::RefCell::new(None) };
 }

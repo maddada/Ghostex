@@ -351,7 +351,13 @@ impl GhostexGpuiApp {
     ) -> Option<gpui::WeakEntity<GhostexGpuiApp>> {
         let (handle, app) = self.find_other_window_showing_workspace(workspace_id, cx)?;
         cx.defer(move |cx: &mut App| {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "workspace window routing",
+                );
+            });
         });
         Some(app)
     }

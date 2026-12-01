@@ -838,6 +838,15 @@ pub(crate) async fn handle_renderer_command_http(
             );
         }
     }
+    if action == "openSettings" {
+        payload.remove("userInitiated");
+        let is_local_user = matches!(caller, crate::security::Principal::Owner { .. })
+            || (matches!(caller, crate::security::Principal::LocalAgent)
+                && !crate::audit::token_file_names_session());
+        if is_local_user {
+            payload.insert("userInitiated".to_string(), Value::Bool(true));
+        }
+    }
     let answer = if action == "updateSettingsPatch" {
         save_settings_patch(state, payload, timeout_ms).await
     } else {

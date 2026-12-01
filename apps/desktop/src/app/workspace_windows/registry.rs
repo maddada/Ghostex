@@ -402,6 +402,44 @@ pub(crate) fn refresh_web_runtime_views_in_other_windows(skip: gpui::EntityId, c
     }
 }
 
+/// Schedules a deferred pass that releases popups held while another app was frontmost across
+/// every open workspace window. Called whenever any Ghostex window activates (workspace window,
+/// session popup, detached Kanban, native app modal, extension modal, or docs notes window) and
+/// whenever an app modal closes so remaining held modals drain one at a time.
+pub(crate) fn schedule_release_all_popups_held_for_return(cx: &mut App) {
+    cx.defer(|cx| release_all_popups_held_for_return(cx));
+}
+
+pub(crate) fn release_all_popups_held_for_return(cx: &mut App) {
+    if !crate::app::window_activation::may_take_keyboard(cx) {
+        return;
+    }
+    let active_id = active_workspace_window(cx).map(|(_, app)| app.entity_id());
+    let mut apps = WORKSPACE_WINDOWS.with(|windows| {
+        windows
+            .borrow()
+            .iter()
+            .filter(|entry| !entry.closing)
+            .map(|entry| entry.app.clone())
+            .collect::<Vec<_>>()
+    });
+    if let Some(active_id) = active_id
+        && let Some(pos) = apps.iter().position(|app| app.entity_id() == active_id)
+    {
+        let active = apps.remove(pos);
+        apps.insert(0, active);
+    }
+    let mut modal_open = apps.iter().any(|app| {
+        app.upgrade()
+            .is_some_and(|app| app.read(cx).has_open_app_modal())
+    });
+    for app in apps {
+        let _ = app.update(cx, |app, cx| {
+            modal_open |= app.release_popups_held_for_return(modal_open, cx);
+        });
+    }
+}
+
 /// Names the window after its project, so Mission Control, the Dock menu and the Window menu
 /// tell the windows apart. Called while the window draws, so the title is set on the next turn
 /// rather than inside the draw; costs a comparison when nothing changed.

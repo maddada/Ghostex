@@ -499,7 +499,11 @@ impl GhostexGpuiApp {
         let app = cx.weak_entity();
         gpui::App::defer(cx, move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "floating sessions panel",
+                );
                 if let Some(app) = app.upgrade() {
                     app.update(cx, |app, cx| app.focus_floating_reveal_sessions(window, cx));
                 }

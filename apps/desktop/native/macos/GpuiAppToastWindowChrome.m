@@ -4,7 +4,137 @@
 
 extern void GhostexGpuiCEFFocusGpuiRootView(void *nativeView);
 extern NSWindow *GhostexGpuiCarryingWindow(NSWindow *window);
-extern void GhostexGpuiCEFFocusNativeView(void *nativeView);
+extern bool GhostexGpuiCEFFocusNativeView(void *nativeView);
+
+static double gGhostexUserActivationGraceUntil = 0.0;
+
+void GhostexGpuiNoteUserActivationGrace(double durationSeconds) {
+  if (durationSeconds <= 0.0) {
+    return;
+  }
+  double until = CACurrentMediaTime() + durationSeconds;
+  if (until > gGhostexUserActivationGraceUntil) {
+    gGhostexUserActivationGraceUntil = until;
+  }
+}
+
+bool GhostexGpuiMayTakeKeyboard(void) {
+  @autoreleasepool {
+    return NSApp.active || CACurrentMediaTime() < gGhostexUserActivationGraceUntil;
+  }
+}
+
+static char GhostexPendingVisibilityObserversKey;
+
+static void GhostexGpuiOrderChildWhenParentVisible(NSWindow *child,
+                                                   NSWindow *parent) {
+  if (child == nil || parent == nil || child == parent || child.isVisible) {
+    return;
+  }
+  if (parent.isVisible) {
+    child.level = parent.level;
+    if (child.parentWindow != parent) {
+      [parent addChildWindow:child ordered:NSWindowAbove];
+    }
+    [child orderWindow:NSWindowAbove relativeTo:parent.windowNumber];
+    return;
+  }
+  if (objc_getAssociatedObject(child, &GhostexPendingVisibilityObserversKey) !=
+      nil) {
+    return;
+  }
+  NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+  __weak NSWindow *weakChild = child;
+  __weak NSWindow *weakParent = parent;
+  __block NSArray<id> *observers = nil;
+  void (^cleanup)(void) = ^{
+    NSWindow *strongChild = weakChild;
+    if (strongChild != nil) {
+      objc_setAssociatedObject(strongChild,
+                               &GhostexPendingVisibilityObserversKey, nil,
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (observers != nil) {
+      for (id observer in observers) {
+        [center removeObserver:observer];
+      }
+      observers = nil;
+    }
+  };
+  void (^maybeOrderIn)(NSNotification *) = ^(NSNotification *note) {
+    (void)note;
+    NSWindow *strongChild = weakChild;
+    NSWindow *strongParent = weakParent;
+    if (strongChild == nil || strongParent == nil ||
+        strongChild.parentWindow != strongParent) {
+      cleanup();
+      return;
+    }
+    if (strongParent.isVisible) {
+      if (!strongChild.isVisible) {
+        strongChild.level = strongParent.level;
+        [strongChild orderWindow:NSWindowAbove
+                      relativeTo:strongParent.windowNumber];
+      }
+      cleanup();
+    }
+  };
+  void (^onWindowClose)(NSNotification *) = ^(NSNotification *note) {
+    (void)note;
+    cleanup();
+  };
+  id unhideObserver = [center
+      addObserverForName:NSApplicationDidUnhideNotification
+                  object:NSApp
+                   queue:nil
+              usingBlock:maybeOrderIn];
+  id deminiObserver = [center
+      addObserverForName:NSWindowDidDeminiaturizeNotification
+                  object:parent
+                   queue:nil
+              usingBlock:maybeOrderIn];
+  id keyObserver = [center
+      addObserverForName:NSWindowDidBecomeKeyNotification
+                  object:parent
+                   queue:nil
+              usingBlock:maybeOrderIn];
+  id activeObserver = [center
+      addObserverForName:NSApplicationDidBecomeActiveNotification
+                  object:NSApp
+                   queue:nil
+              usingBlock:maybeOrderIn];
+  id childCloseObserver = [center
+      addObserverForName:NSWindowWillCloseNotification
+                  object:child
+                   queue:nil
+              usingBlock:onWindowClose];
+  id parentCloseObserver = [center
+      addObserverForName:NSWindowWillCloseNotification
+                  object:parent
+                   queue:nil
+              usingBlock:onWindowClose];
+  observers = @[
+    unhideObserver, deminiObserver, keyObserver, activeObserver,
+    childCloseObserver, parentCloseObserver
+  ];
+  objc_setAssociatedObject(child, &GhostexPendingVisibilityObserversKey,
+                           observers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+void GhostexGpuiEnsureChildWindowVisibleAboveParent(void *childNativeView,
+                                                   void *parentNativeView) {
+  @autoreleasepool {
+    if (childNativeView == NULL || parentNativeView == NULL) {
+      return;
+    }
+    NSWindow *child = ((__bridge NSView *)childNativeView).window;
+    NSWindow *parent = ((__bridge NSView *)parentNativeView).window;
+    if (child == nil || parent == nil || child == parent) {
+      return;
+    }
+    GhostexGpuiOrderChildWhenParentVisible(child, parent);
+  }
+}
 
 @interface GhostexUsageKeyboardFocus : NSObject
 @property(nonatomic, weak) NSResponder *previous;
@@ -119,6 +249,11 @@ void GhostexGpuiAttachToastPopupToMainWindow(void *toastNativeView,
     if (toastWindow.parentWindow != mainWindow) {
       [mainWindow addChildWindow:toastWindow ordered:NSWindowAbove];
     }
+    if (mainWindow.isVisible) {
+      [toastWindow orderWindow:NSWindowAbove relativeTo:mainWindow.windowNumber];
+    } else {
+      GhostexGpuiOrderChildWhenParentVisible(toastWindow, mainWindow);
+    }
   }
 }
 
@@ -165,7 +300,13 @@ static void GhostexGpuiAttachChildWindow(void *modalNativeView,
                     observer = nil;
                   }
                 }];
-    if (activate) [modalWindow makeKeyAndOrderFront:nil];
+    if (activate && GhostexGpuiMayTakeKeyboard()) {
+      [modalWindow makeKeyAndOrderFront:nil];
+    } else if (mainWindow.isVisible) {
+      [modalWindow orderWindow:NSWindowAbove relativeTo:mainWindow.windowNumber];
+    } else if (activate) {
+      GhostexGpuiOrderChildWhenParentVisible(modalWindow, mainWindow);
+    }
   }
 }
 
@@ -334,7 +475,12 @@ void GhostexGpuiPrepareTitlebarPopupWindow(void *nativeView) {
       ((NSPanel *)window).becomesKeyOnlyIfNeeded = YES;
       window.hidesOnDeactivate = NO;
     }
-    [window orderFrontRegardless];
+    if (GhostexGpuiMayTakeKeyboard()) {
+      [window orderFrontRegardless];
+    } else {
+      window.level = NSNormalWindowLevel;
+      [window orderFront:nil];
+    }
   }
 }
 

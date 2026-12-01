@@ -83,7 +83,7 @@ impl GhostexGpuiApp {
             self.open_path_link_in_file_manager(&resolved, is_directory, cx);
             return;
         }
-        window.activate_window();
+        crate::app::window_activation::activate_window_if_frontmost(window, cx, "path link");
         self.switch_workarea_from_hotkey(TitlebarMode::Manage, window, cx);
         self.mark_project_editor_mode_awake(TitlebarMode::Manage, cx);
         self.focus_project_editor_surface(TitlebarMode::Manage, window, cx);

@@ -157,6 +157,7 @@ impl SessionPopupRoot {
         let activation = cx.observe_window_activation(window, move |_, window, cx| {
             if window.is_window_active() {
                 let _ = active_app.update(cx, |app, _| app.session_popup_note_active(id));
+                crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
             }
         });
         Self {

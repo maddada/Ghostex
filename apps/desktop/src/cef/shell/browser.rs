@@ -689,8 +689,9 @@ impl CefBrowser {
         CDXC:FocusRouting 2026-06-14-16:31:
         Web-page text fields inside CEF must regain both native focus ownership (AppKit first responder / Win32 keyboard focus) and Chromium browser focus after GPUI chrome has been focused. Without this handoff, command shortcuts such as Cmd+A can stay routed to GPUI instead of selecting text in the active page input.
         */
-        platform::focus_native_view(platform::native_view_ptr(host.window_handle()));
-        host.set_focus(1);
+        if platform::focus_native_view(platform::native_view_ptr(host.window_handle())) {
+            host.set_focus(1);
+        }
     }
 
     pub fn blur(&self) {

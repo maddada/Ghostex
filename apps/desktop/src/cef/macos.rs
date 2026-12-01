@@ -59,7 +59,7 @@ unsafe extern "C" {
     fn GhostexGpuiCEFReleaseNativeView(retained_view: *mut c_void);
     fn GhostexGpuiCEFPrepareNativeViewForFocus(native_view: *mut c_void);
     fn GhostexGpuiCEFSetNativeViewPinchZoomDisabled(native_view: *mut c_void, disabled: bool);
-    fn GhostexGpuiCEFFocusNativeView(native_view: *mut c_void);
+    fn GhostexGpuiCEFFocusNativeView(native_view: *mut c_void) -> bool;
     fn GhostexGpuiCEFActivateNativeViewWindow(native_view: *mut c_void);
     fn GhostexGpuiCEFFocusGpuiRootView(native_view: *mut c_void);
     fn GhostexGpuiInstallFirstResponderObserverForNativeView(native_view: *mut c_void);
@@ -332,10 +332,8 @@ pub(super) fn set_native_view_motion_hidden(
     }
 }
 
-pub(super) fn focus_native_view(native_view: *mut c_void) {
-    unsafe {
-        GhostexGpuiCEFFocusNativeView(native_view);
-    }
+pub(super) fn focus_native_view(native_view: *mut c_void) -> bool {
+    unsafe { GhostexGpuiCEFFocusNativeView(native_view) }
 }
 
 pub(super) fn activate_native_view_window(native_view: *mut c_void) {

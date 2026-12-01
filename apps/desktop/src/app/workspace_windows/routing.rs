@@ -66,13 +66,21 @@ impl GhostexGpuiApp {
         {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| {
-                    window.activate_window();
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "session window routing",
+                    );
                     let _ = app.update(cx, |app, cx| activate(app, cx));
                 });
             });
             return;
         }
-        window.activate_window();
+        crate::app::window_activation::activate_window_if_frontmost(
+            window,
+            cx,
+            "session window routing",
+        );
         activate(self, cx);
     }
 
@@ -87,7 +95,11 @@ impl GhostexGpuiApp {
         f: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
         if holds(self) {
-            window.activate_window();
+            crate::app::window_activation::activate_window_if_frontmost(
+                window,
+                cx,
+                "window routing",
+            );
             f(self, window, cx);
             return;
         }
@@ -96,7 +108,11 @@ impl GhostexGpuiApp {
         };
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "window routing",
+                );
                 let _ = app.update(cx, |app, cx| f(app, window, cx));
             });
         });

@@ -159,6 +159,9 @@ pub enum RendererVerb {
     OpenSettings {
         tab: String,
         search_query: Option<String>,
+        /// True when gxserver verified the caller is not an agent session (the user's own CLI
+        /// command or voice), so desktop brings Ghostex forward instead of holding Settings.
+        user_initiated: bool,
     },
     /// `openBrowser` / `openBrowserPane`.
     OpenBrowser {
@@ -340,7 +343,12 @@ pub fn plan_renderer_command(
             let search_query = string(payload, "searchQuery")
                 .map(|query| utf16_prefix(js_trim(query), SETTINGS_SEARCH_MAX_UTF16).to_string())
                 .filter(|query| !query.is_empty());
-            Ok(RendererVerb::OpenSettings { tab, search_query })
+            let user_initiated = payload.get("userInitiated") == Some(&Value::Bool(true));
+            Ok(RendererVerb::OpenSettings {
+                tab,
+                search_query,
+                user_initiated,
+            })
         }
         "openBrowser" | "openBrowserPane" => open_browser(core, payload),
         "listBrowserPages" => Ok(RendererVerb::ListBrowserPages {

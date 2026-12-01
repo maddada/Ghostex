@@ -95,8 +95,13 @@ impl GhostexGpuiApp {
         let toasts = self.app_toasts.clone();
         if let Some(handle) = self.app_toast_window {
             if self.app_toast_window_height == stack_height {
+                let main_window_native_view = self.parent_ns_view;
                 let update_result = handle.update(cx, |toast_window_entity, toast_window, cx| {
                     toast_window_entity.set_toasts(toasts.clone(), cx);
+                    ensure_gpui_child_window_visible_above_parent(
+                        toast_window,
+                        main_window_native_view,
+                    );
                     toast_window.refresh();
                 });
                 if update_result.is_ok() {
@@ -135,7 +140,10 @@ impl GhostexGpuiApp {
             // The anchor is measured from the main window's frame.
             display_id: self.main_window_popup_owner().display_for(bounds, cx),
             focus: false,
-            show: true,
+            // On macOS, GPUI orders a `show: true` PopUp in at NSPopUpMenuWindowLevel before the
+            // closure runs; the AppKit attachment orders it directly above the main window instead
+            // so a toast arriving in the background never flashes over another app.
+            show: !cfg!(target_os = "macos"),
             kind: WindowKind::PopUp,
             is_movable: false,
             is_resizable: false,

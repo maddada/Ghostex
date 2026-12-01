@@ -512,12 +512,19 @@ impl GhostexGpuiApp {
             let another_modal_open = app.read_with(cx, |app, _| {
                 app.native_app_modal.is_some() || app.app_modal_window.is_some()
             });
-            if another_modal_open.unwrap_or(true) || !ghostex_application_is_active() {
+            if another_modal_open.unwrap_or(true)
+                || !cfg!(target_os = "macos")
+                || !crate::app::window_activation::may_take_keyboard(cx)
+            {
                 return;
             }
-            let _ = main.update(cx, |_, window, _| {
+            let _ = main.update(cx, |_, window, cx| {
                 if !window.is_window_active() {
-                    window.activate_window();
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "app modal closed",
+                    );
                 }
             });
         });
@@ -656,19 +663,4 @@ impl GhostexGpuiApp {
             }),
         );
     }
-}
-
-/// Whether Ghostex is the frontmost app. Only macOS leaves the main window un-keyed after a modal
-/// closes, so other platforms never re-activate it.
-#[cfg(target_os = "macos")]
-fn ghostex_application_is_active() -> bool {
-    unsafe extern "C" {
-        fn GhostexGpuiApplicationIsActive() -> bool;
-    }
-    unsafe { GhostexGpuiApplicationIsActive() }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn ghostex_application_is_active() -> bool {
-    false
 }

@@ -480,14 +480,25 @@ impl GhostexGpuiApp {
         self.session_popup_settle(cx);
     }
 
-    /// Brings popup `id`'s window forward.
+    /// Brings popup `id`'s window forward, while Ghostex is the app the user is in.
+    ///
+    /// CDXC:FocusRouting 2026-11-30 WHY (issue #792): a focus also comes from the `ghostex`
+    /// CLI an agent runs and from the voice agent following a session, so the popup's window is
+    /// made key only while Ghostex is in front (a row click, a notification click and Quick
+    /// Access all are, or just asked for it); its tab is selected either way.
     pub(crate) fn session_popup_activate(&mut self, id: SessionPopupId, cx: &mut Context<Self>) {
         let Some(handle) = self.session_popups.get(id).map(|popup| popup.window) else {
             return;
         };
         self.session_popups.last_active = Some(id);
         cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "session popup",
+                );
+            });
         });
     }
 
@@ -559,7 +570,7 @@ impl GhostexGpuiApp {
             window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
             app_id: crate::gpui_platform_window_app_id(),
             icon: crate::gpui_platform_window_icon(),
-            focus: true,
+            focus: crate::app::window_activation::may_take_keyboard(cx),
             show: true,
             ..Default::default()
         };
@@ -754,6 +765,7 @@ impl GhostexGpuiApp {
     /// session leaves its popup, shows in this window's focused pane and this window comes
     /// forward.
     pub(crate) fn bring_back_session_popup(&mut self, row_id: &str, cx: &mut Context<Self>) {
+        let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
         if !self.close_session_popup(row_id, cx) {
             return;
         }
@@ -764,7 +776,13 @@ impl GhostexGpuiApp {
         );
         if let Some(main) = self.main_window_handle {
             cx.defer(move |cx| {
-                let _ = main.update(cx, |_, window, _| window.activate_window());
+                let _ = main.update(cx, |_, window, _| {
+                    crate::app::window_activation::activate_window_if_allowed(
+                        window,
+                        was_frontmost,
+                        "session popup brought back",
+                    );
+                });
             });
         }
     }

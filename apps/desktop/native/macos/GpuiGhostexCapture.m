@@ -580,6 +580,7 @@ bool GhostexGpuiWindowHasParent(void *native_view) {
 /// window's: its child window as every app modal is (`GhostexGpuiAttachAppModalWindowToMainWindow`),
 /// unless it sits on a display a child window cannot be shown on, where it stays a window of its
 /// own carried by the main window (CDXC:SessionChat 2026-12-01 above).
+extern bool GhostexGpuiMayTakeKeyboard(void);
 void GhostexGpuiAttachAppModalWindowToMainWindow(void *modalNativeView, void *mainNativeView);
 void GhostexGpuiAttachPageWindowToMainWindow(void *modalNativeView, void *mainNativeView) {
   @autoreleasepool {
@@ -597,7 +598,11 @@ void GhostexGpuiAttachPageWindowToMainWindow(void *modalNativeView, void *mainNa
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     GhostexGpuiSetDragParent(window, mainWindow);
     window.level = mainWindow.level;
-    [window makeKeyAndOrderFront:nil];
+    if (GhostexGpuiMayTakeKeyboard()) {
+      [window makeKeyAndOrderFront:nil];
+    } else {
+      [window orderFront:nil];
+    }
   }
 }
 

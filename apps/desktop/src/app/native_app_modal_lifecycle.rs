@@ -165,6 +165,7 @@ impl GhostexGpuiApp {
                 cx,
             )
         };
+        let take_focus = crate::app::window_activation::may_take_keyboard(cx);
         let options = WindowOptions {
             kind: crate::app::window::popup_frame::child_window_kind(),
             window_decorations: crate::app::window::popup_frame::child_window_decorations(),
@@ -172,7 +173,7 @@ impl GhostexGpuiApp {
             x11_parent: self.main_window_handle,
             window_bounds: Some(WindowBounds::Windowed(window_bounds)),
             app_id: gpui_platform_window_app_id(),
-            focus: true,
+            focus: take_focus,
             icon: gpui_platform_window_icon(),
             show: true,
             is_resizable: movable,
@@ -202,7 +203,11 @@ impl GhostexGpuiApp {
                 } else {
                     ""
                 });
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    kind.modal_id(),
+                );
                 // An AppKit child of the main window moves with it (CDXC:AppModal 2026-10-04 in
                 // workspace_windows/owned_windows.rs); a no-op elsewhere.
                 if movable {
@@ -227,7 +232,15 @@ impl GhostexGpuiApp {
                 crate::app::window::own_gpui_popup_window(window, main_window_native_view);
                 let view = build(window, cx);
                 *view_out.borrow_mut() = Some(view.clone().into_any());
-                let frame = cx.new(|_| ModalWindowFrame::new(view, palette));
+                let frame = cx.new(|cx| {
+                    cx.observe_window_activation(window, |_, window, cx| {
+                        if window.is_window_active() {
+                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+                        }
+                    })
+                    .detach();
+                    ModalWindowFrame::new(view, palette)
+                });
                 cx.new(|cx| {
                     Root::new(frame, window, cx)
                         .bordered(false)

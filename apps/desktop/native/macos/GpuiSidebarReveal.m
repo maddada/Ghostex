@@ -7,6 +7,7 @@
 
 void GhostexGpuiCEFRefreshSidebarPointerInside(void);
 void GhostexGpuiShowChildWindowAboveParent(NSWindow *child, NSWindow *parent);
+bool GhostexGpuiMayTakeKeyboard(void);
 // The parent, or the one a drag took the window off (GpuiGhostexCapture.m).
 NSWindow *GhostexGpuiCarryingWindow(NSWindow *window);
 
@@ -400,7 +401,7 @@ static double GhostexGpuiRevealEaseOut(double t) {
     self.sidebar.frame = self.originalFrame;
   }
   self.attached = NO;
-  if (wasKey && parent.visible && NSApp.active) [parent makeKeyWindow];
+  if (wasKey && parent.visible && GhostexGpuiMayTakeKeyboard()) [parent makeKeyWindow];
   self.outsideSince = 0;
 }
 @end
@@ -412,7 +413,7 @@ static const void *GhostexGpuiSidebarRevealKey = &GhostexGpuiSidebarRevealKey;
 void GhostexGpuiSidebarRevealFocusEditable(void *sidebarPtr) {
   NSView *sidebar = (__bridge NSView *)sidebarPtr;
   GhostexGpuiSidebarReveal *state = objc_getAssociatedObject(sidebar, GhostexGpuiSidebarRevealKey);
-  if (state.attached) [state.panel makeKeyWindow];
+  if (state.attached && GhostexGpuiMayTakeKeyboard()) [state.panel makeKeyWindow];
 }
 
 void GhostexGpuiSidebarRevealDispose(void *sidebarPtr) {

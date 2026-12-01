@@ -48,6 +48,9 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !crate::app::window_activation::may_take_keyboard(cx) {
+            return;
+        }
         let Some(key) = SessionKey::parse_sidebar_session_id(&session_id) else {
             return;
         };

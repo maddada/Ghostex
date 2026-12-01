@@ -219,21 +219,21 @@ impl GhostexGpuiApp {
                 if let Some((base_sidebar_state, show_intro_video)) =
                     first_launch_setup_sidebar_state
                 {
-                    this.open_gpui_first_launch_setup_with_sidebar_state(
+                    let can_take_keyboard = crate::app::window_activation::may_take_keyboard(cx);
+                    if !can_take_keyboard || this.has_open_app_modal() {
+                        if !can_take_keyboard {
+                            crate::app::window_activation::log_held("onboarding");
+                        }
+                        ONBOARDING_HELD_FOR_RETURN.with(|held| {
+                            *held.borrow_mut() = Some((base_sidebar_state, show_intro_video));
+                        });
+                        return;
+                    }
+                    this.open_first_launch_setup_and_mark_seen(
                         base_sidebar_state,
                         show_intro_video,
                         cx,
                     );
-                    // Only a window that actually exists counts as "this
-                    // revision's setup was presented".
-                    if this.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding)
-                        || this.app_modal_window.is_some()
-                    {
-                        this.persist_gpui_first_run_onboarding_marker(
-                            GpuiFirstRunOnboardingMarker::FirstLaunchSetupSeen,
-                            cx,
-                        );
-                    }
                 }
             });
         })
@@ -668,14 +668,90 @@ impl GhostexGpuiApp {
         self.open_queued_add_computer(cx);
     }
 
+    fn open_first_launch_setup_and_mark_seen(
+        &mut self,
+        base_sidebar_state: serde_json::Value,
+        show_intro_video: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.open_gpui_first_launch_setup_with_sidebar_state(
+            base_sidebar_state,
+            show_intro_video,
+            cx,
+        );
+        // Only a window that actually exists counts as "this
+        // revision's setup was presented".
+        if self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding)
+            || self.app_modal_window.is_some()
+        {
+            self.persist_gpui_first_run_onboarding_marker(
+                GpuiFirstRunOnboardingMarker::FirstLaunchSetupSeen,
+                cx,
+            );
+        }
+    }
+
+    pub(crate) fn open_onboarding_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some((base_sidebar_state, show_intro_video)) =
+            ONBOARDING_HELD_FOR_RETURN.with(|held| held.borrow_mut().take())
+        {
+            self.open_first_launch_setup_and_mark_seen(base_sidebar_state, show_intro_video, cx);
+        }
+    }
+
+    /// Whether this workspace window currently has an app modal open.
+    pub(crate) fn has_open_app_modal(&self) -> bool {
+        self.native_app_modal.is_some() || self.app_modal_window.is_some()
+    }
+
     /// The user came back to Ghostex: what waited for them while they were in another app opens now
-    /// (the notice modal, and Connect a Device after the first reply).
-    pub(crate) fn release_popups_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
+    /// (the notice modal, and at most one held app modal per turn so earlier modals are never
+    /// clobbered; remaining held modals drain one by one when the current modal closes).
+    pub(crate) fn release_popups_held_for_return(
+        &mut self,
+        another_window_has_modal: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !crate::app::window_activation::may_take_keyboard(cx) {
+            return another_window_has_modal || self.has_open_app_modal();
+        }
         self.release_app_notices_held_for_return(cx);
+        if another_window_has_modal || self.has_open_app_modal() {
+            return true;
+        }
+        self.open_onboarding_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
+        self.open_security_notice_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
         self.open_app_modals_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
+        self.open_app_modal_windows_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
+        self.open_cef_deferred_modal_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
+        // Held the same way: it only opens from a draw with Ghostex in front.
+        self.maybe_open_native_mode_intro(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
         if CONNECT_DEVICE_HELD.load(std::sync::atomic::Ordering::Relaxed) {
             self.open_queued_connect_device_after_reply(1, cx);
+            if self.has_open_app_modal() {
+                return true;
+            }
         }
+        self.open_crash_report_held_for_return(cx);
+        self.has_open_app_modal()
     }
 
     /// Connect a Device just closed: Add a computer, when setup queued it and the phone went first.
@@ -740,3 +816,9 @@ static ADD_PROJECT_AFTER_SETTINGS: std::sync::atomic::AtomicBool =
 /// First-run setup ended with "All options" queued while Add Project opened first.
 static THEME_EDITOR_AFTER_ADD_PROJECT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    /// First-run onboarding that finished reading disk while another app was frontmost.
+    static ONBOARDING_HELD_FOR_RETURN: std::cell::RefCell<Option<(serde_json::Value, bool)>> =
+        const { std::cell::RefCell::new(None) };
+}

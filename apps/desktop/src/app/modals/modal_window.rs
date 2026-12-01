@@ -17,6 +17,15 @@ use crate::app::model::*;
 use crate::app::window::*;
 use crate::*;
 
+thread_local! {
+    /// App modals asked for directly (updates ready, sign-in complete, remote install approval,
+    /// extension startup finished) while another app was frontmost: they open when the user comes
+    /// back to Ghostex (`open_app_modal_windows_held_for_return`).
+    static APP_MODAL_OPENS_HELD_FOR_RETURN: std::cell::RefCell<
+        Vec<(GpuiAppModalKind, serde_json::Value)>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn open_gpui_app_modal_from_titlebar(
         &mut self,
@@ -275,6 +284,21 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The user came back to Ghostex: open the next directly-requested app modal that waited while
+    /// another app was frontmost, leaving any remaining queued modals for when this one closes.
+    pub(crate) fn open_app_modal_windows_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
+        while !self.has_open_app_modal() && crate::app::window_activation::may_take_keyboard(cx) {
+            let next = APP_MODAL_OPENS_HELD_FOR_RETURN.with(|held| {
+                let mut held = held.borrow_mut();
+                (!held.is_empty()).then(|| held.remove(0))
+            });
+            let Some((modal, open_message)) = next else {
+                break;
+            };
+            self.open_gpui_app_modal_window(modal, open_message, serde_json::Value::Null, None, cx);
+        }
+    }
+
     pub(crate) fn open_gpui_app_modal_window(
         &mut self,
         modal: GpuiAppModalKind,
@@ -283,6 +307,19 @@ impl GhostexGpuiApp {
         source_window: Option<&mut Window>,
         cx: &mut gpui::Context<Self>,
     ) {
+        // CDXC:FocusRouting 2026-12-01 (issue #792, PR #937): any app modal opened while another
+        // app is frontmost (update download ready, browser sign-in finished, remote install
+        // approval, extension startup finished) waits until the user returns to Ghostex instead
+        // of stealing focus over that app.
+        if !crate::app::window_activation::may_take_keyboard(cx) {
+            crate::app::window_activation::log_held(modal.modal_id());
+            APP_MODAL_OPENS_HELD_FOR_RETURN.with(|held| {
+                let mut held = held.borrow_mut();
+                held.retain(|(kind, _)| *kind != modal);
+                held.push((modal, open_message));
+            });
+            return;
+        }
         /*
         CDXC:Telemetry 2026-08-26:
         This launcher is the single entry point for every app-modal open route
@@ -388,7 +425,7 @@ impl GhostexGpuiApp {
             if !same_modal {
                 self.remove_gpui_app_modal_window_without_focus_restore(cx);
             } else {
-                let update_result = handle.update(cx, |_host, modal_window, _cx| {
+                let update_result = handle.update(cx, |_host, modal_window, cx| {
                     modal_window.resize(window_size);
                     modal_window.set_window_title(
                         if cfg!(any(target_os = "windows", target_os = "linux"))
@@ -399,7 +436,11 @@ impl GhostexGpuiApp {
                             ""
                         },
                     );
-                    modal_window.activate_window();
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        modal_window,
+                        cx,
+                        "extension modal",
+                    );
                     modal_window.refresh();
                 });
                 if update_result.is_ok() {
@@ -428,6 +469,7 @@ impl GhostexGpuiApp {
             self.main_window_bounds.center(),
             window_size,
         ));
+        let take_focus = crate::app::window_activation::may_take_keyboard(cx);
         let options = WindowOptions {
             kind: crate::app::window::popup_frame::child_window_kind(),
             window_decorations: (!modal.has_titlebar())
@@ -437,7 +479,7 @@ impl GhostexGpuiApp {
             x11_parent: self.main_window_handle,
             window_bounds: Some(window_bounds),
             app_id: gpui_platform_window_app_id(),
-            focus: true,
+            focus: take_focus,
             icon: gpui_platform_window_icon(),
             show: true,
             is_resizable: modal.is_resizable(),
@@ -474,8 +516,12 @@ impl GhostexGpuiApp {
                         },
                     );
                 }
-                modal_window.activate_window();
-                GpuiAppModalHostWindow::new(
+                crate::app::window_activation::activate_window_if_frontmost(
+                    modal_window,
+                    cx,
+                    "extension modal",
+                );
+                let host = GpuiAppModalHostWindow::new(
                     modal_window,
                     url,
                     modal,
@@ -483,7 +529,16 @@ impl GhostexGpuiApp {
                     extension_bridge,
                     palette,
                     cx,
-                )
+                );
+                host.update(cx, |_, cx| {
+                    cx.observe_window_activation(modal_window, |_, window, cx| {
+                        if window.is_window_active() {
+                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+                        }
+                    })
+                    .detach();
+                });
+                host
             })
             .ok();
         if let Some(handle) = self.app_modal_window {
@@ -626,6 +681,11 @@ impl GhostexGpuiApp {
     /// A modal never changes shell focus, so shell focus still names that pane; the keyboard handoff re-focuses whatever it holds (terminal, chat composer, browser page, docs page), because the click that opened the modal (the sidebar, a header button) can have moved the physical focus elsewhere.
     /// A command terminal captured at open time wins, and a handoff the modal's own action already requested (Quick Access opening a session, a picker launching an agent) is left to run instead of being replaced.
     pub(crate) fn restore_keyboard_focus_after_app_modal(&mut self, cx: &mut gpui::Context<Self>) {
+        // Schedule the next held modal before activating the main window so a drained modal opens
+        // first and sets `native_app_modal` before `activate_main_window_after_app_modal` checks
+        // `another_modal_open` (on macOS, `activate_window` runs asynchronously and would otherwise
+        // pull key focus away from the newly opened modal).
+        crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
         self.activate_main_window_after_app_modal(cx);
         if let Some(target) = self.app_modal_command_return_focus_target.take()
             && restore_command_pane_app_modal_return_focus(&mut self.command_pane, target)

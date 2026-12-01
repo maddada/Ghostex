@@ -381,11 +381,17 @@ fn gpui_app_modal_open_message_allowed_fields(
 }
 
 impl GhostexGpuiApp {
-    /// The user came back to Ghostex: the dialogs asked for while they were in another app open,
-    /// in the order they were asked for (a later one replaces an earlier one, as it would have).
+    /// The user came back to Ghostex: open the next dialog that waited while another app was
+    /// frontmost, leaving any remaining queued dialogs for when this one closes.
     pub(crate) fn open_app_modals_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
-        let held = DIALOGS_HELD_FOR_RETURN.with(|held| std::mem::take(&mut *held.borrow_mut()));
-        for message in held {
+        while !self.has_open_app_modal() && crate::app::window_activation::may_take_keyboard(cx) {
+            let next = DIALOGS_HELD_FOR_RETURN.with(|held| {
+                let mut held = held.borrow_mut();
+                (!held.is_empty()).then(|| held.remove(0))
+            });
+            let Some(message) = next else {
+                break;
+            };
             self.open_app_modal_from_bridge(message, cx);
         }
     }
