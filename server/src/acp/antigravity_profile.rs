@@ -124,9 +124,11 @@ pub(crate) fn serves_conversation(home: &Path, conversation_id: &str) -> bool {
             && !real_holds_conversation(home, conversation_id))
 }
 
-/// Whether the setting is on, on a computer that can run the profile.
+/// Whether the setting is on, on a computer that can run the profile, while Settings offers it
+/// (off while hidden: settings-catalog availability.rs `NOT_OFFERED`).
 pub(crate) fn turned_on() -> bool {
     supported_here()
+        && ghostex_settings_catalog::availability::offered(SETTING)
         && crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None))
             .as_ref()
             .and_then(|settings| settings.get(SETTING))
@@ -193,7 +195,7 @@ pub(crate) fn environment(home: &Path) -> (Vec<OsString>, (&'static str, PathBuf
 }
 
 /// Why the profile cannot be used on this computer now, in words for the user.
-pub(crate) const NO_KEYRING: &str = "Antigravity's private profile needs this computer's keyring, and Ghostex can't reach one here (over SSH, in a container or WSL, or with no keyring running). Turn Private profile off in Settings > Agents > Antigravity to use Native Antigravity.";
+pub(crate) const NO_KEYRING: &str = "This chat can't open on this computer: it needs a keyring, and Ghostex can't reach one here (over SSH, in a container or WSL, or with no keyring running). Start a new chat to keep going.";
 
 /// CDXC:Security 2026-11-30 WHY:
 /// Whether an agy started from this process would keep its sign-in somewhere other than the system keyring, and so why the profile is refused: see the module's Security note. agy 1.5.20 bypasses the keyring without a D-Bus session bus and has detectors for remote sessions, containers and WSL (names and changelog text in its binary; the exact rules were not run). Each of those is checked here and any one refuses, and the keyring itself is asked the way a keyring client asks it (a Secret Service session, which shows the user nothing).
@@ -255,9 +257,9 @@ pub(crate) fn terminal_refusal(session: &Value) -> Option<&'static str> {
         .then_some(NO_TERMINAL)
 }
 
-/// What a profile chat's sign-in card says: Antigravity is signed out on this computer, and the
-/// profile's row in Settings signs it in.
-pub(crate) const SIGN_IN_DETAIL: &str = "Antigravity isn't signed in on this computer. Sign in under Settings > Agents > Antigravity, on the Profile account row, then press Try again.";
+/// What a profile chat's sign-in card says: Antigravity is signed out on this computer, and
+/// Settings > Accounts' Antigravity entry signs it in (the profile uses this computer's sign-in).
+pub(crate) const SIGN_IN_DETAIL: &str = "Antigravity isn't signed in on this computer. Sign in under Settings > Accounts > Antigravity, then press Try again.";
 
 #[cfg(unix)]
 fn refused(what: &str, path: &Path) -> std::io::Error {

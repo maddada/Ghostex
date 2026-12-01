@@ -509,7 +509,13 @@ impl AgentsTab {
                 // Antigravity's private profile, on the computers gxserver runs it on (Linux:
                 // server/src/acp/antigravity_profile.rs `supported_here`).
                 // It applies to Native chats only, so it shows only while Session mode is Native.
-                if family == "antigravity" && current_mode == "non-cli" && cfg!(target_os = "linux")
+                // Hidden on every computer for now (settings-catalog availability.rs `NOT_OFFERED`).
+                if family == "antigravity"
+                    && current_mode == "non-cli"
+                    && cfg!(target_os = "linux")
+                    && ghostex_settings_catalog::availability::offered(
+                        super::antigravity_profile::PRIVATE_PROFILE,
+                    )
                 {
                     for row in self.antigravity_profile_rows(p, window, cx) {
                         children.push(panel_child(row));

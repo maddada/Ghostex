@@ -2766,29 +2766,7 @@ Native Antigravity chat shows **Verify your Google account**: press **Verify
 account** to open Google's page in your browser, finish there, then come back
 and press **I've verified, continue**, which sends "Continue" for you. Nothing
 is sent until you press it.
-**Private profile** (Settings > Agents > Antigravity, shown while Session mode
-is Native, off by default, Linux computers only for now) starts new Native
-Antigravity chats in a profile of their own, with its own chats and settings and
-only your skills and AGENTS.md (the same files as your own Antigravity's, so a
-skill saved in a profile chat is saved for both). The profile uses this
-computer's Antigravity sign-in, the same Google account as your own Antigravity:
-Antigravity keeps one sign-in per computer. Google and Antigravity variables
-from your environment (such as GEMINI_API_KEY) and your own Antigravity agents,
-plugins, hooks and MCP servers are left out. Turn the switch on; the
-**Profile account** row under it says whether Antigravity is signed in on this
-computer, not which account. If it is not, press **Sign in** there, sign in with
-Google in the browser, and paste the code its last page shows into the box under
-the row; this signs in your own Antigravity too. To sign out or switch
-account, use Antigravity itself or the Antigravity entry in Settings > Accounts.
-It is a starting point for new Native chats, not a lock: Terminal-based
-Antigravity chats and chats started before you turned it on keep using your own
-Antigravity, and a chat keeps the profile it was started in. Commands the agent
-runs see your config folders through links, and a new config folder they create
-stays in the profile. A profile chat cannot switch to Terminal view. The profile
-needs this computer's keyring, so it is refused over SSH, in a container or WSL,
-or when no keyring is running. The switch is only in the desktop app's Settings:
-you turn it on yourself, and agents, the `ghostex` CLI and the phone cannot
-change it. Setting: `antigravityPrivateProfile`. Commands:
+Commands:
 `ghostex send-session-chat-message`,
 `ghostex answer-session-chat-prompt`,
 `ghostex select-session-chat-model <session> --mode default|accept-edits|auto|plan --defer`.

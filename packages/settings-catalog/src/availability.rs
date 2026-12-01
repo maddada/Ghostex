@@ -140,6 +140,17 @@ const ROWS: &[RowAvailability] = &[
 
 const AGENTBOX_PLATFORMS: &[Platform] = &[Platform::MacOs, Platform::Linux];
 
+/// CDXC:AgentProviders 2026-12-01 DECISION:
+/// User: "lets hide the private profile thing for now". Antigravity's Private profile switch (with the Profile account row and its code box under it) leaves Settings > Agents, Settings search, `ghostex settings` and the Help files on every platform. Its code stays; taking the key out of this list brings it all back. While hidden, gxserver reads the switch as off (server/src/acp/antigravity_profile.rs `turned_on`), so someone who had turned it on isn't left on it with no switch: new Native chats use the computer's own Antigravity, and chats already in the profile still resume there.
+/// SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/agents/panel.rs (where the rows are drawn), server/src/acp/antigravity_profile.rs.
+const NOT_OFFERED: &[&str] = &["antigravityPrivateProfile"];
+
+/// Whether the row of setting `key` is offered at all; a row in [`NOT_OFFERED`] is hidden on every
+/// platform.
+pub fn offered(key: &str) -> bool {
+    !NOT_OFFERED.contains(&key)
+}
+
 /// A default that differs from `DEFAULT_GHOSTEX_SETTINGS` on one platform.
 const PLATFORM_DEFAULTS: &[(Platform, &str, J)] =
     &[(Platform::Windows, "windowGlass", J::Str("opaque"))];
@@ -178,7 +189,7 @@ pub fn platform_defaults(key: &str) -> Vec<(Platform, &'static J)> {
 /// Whether the row of setting `key` is left out on `platform`. `read` gives the saved value of another
 /// setting as text; a setting it does not know falls back to the platform's default.
 pub fn row_hidden(platform: Platform, key: &str, read: impl Fn(&str) -> Option<String>) -> bool {
-    if crate::built_in_extensions::key_unavailable_on(platform, key) {
+    if !offered(key) || crate::built_in_extensions::key_unavailable_on(platform, key) {
         return true;
     }
     let Some(row) = ROWS.iter().find(|row| row.key == key) else {
@@ -208,6 +219,7 @@ pub fn hidden_row_keys(
 ) -> Vec<&'static str> {
     ROWS.iter()
         .map(|row| row.key)
+        .chain(NOT_OFFERED.iter().copied())
         .filter(|key| row_hidden(platform, key, &read))
         .collect()
 }

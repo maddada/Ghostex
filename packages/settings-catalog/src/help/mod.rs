@@ -335,7 +335,8 @@ pub fn catalog() -> Catalog {
     let mut entries: Vec<CatalogEntry> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut push = |entry: CatalogEntry, entries: &mut Vec<CatalogEntry>| {
-        if seen.insert(entry.key.clone()) {
+        // A row Settings offers nowhere for now (availability.rs `NOT_OFFERED`) is left out.
+        if crate::availability::offered(&entry.key) && seen.insert(entry.key.clone()) {
             entries.push(entry);
         }
     };
