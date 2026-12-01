@@ -293,6 +293,7 @@ pub(super) async fn route_agents_http(
                             "endedSignInId",
                             "switching",
                             "switchEnded",
+                            "keptAccount",
                             "startedFrom",
                             "codeSent",
                         ] {

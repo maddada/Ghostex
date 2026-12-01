@@ -465,7 +465,13 @@ pub(crate) fn hide_switch_from_phone(status: &mut Value) {
     if status["switching"] != true && status["switchEnded"] != true {
         return;
     }
-    for field in ["url", "signInUrl", "signInId", "endedSignInId"] {
+    for field in [
+        "url",
+        "signInUrl",
+        "signInId",
+        "endedSignInId",
+        "keptAccount",
+    ] {
         if let Some(value) = status.get_mut(field) {
             *value = Value::Null;
         }
