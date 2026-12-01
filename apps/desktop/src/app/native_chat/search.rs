@@ -274,13 +274,17 @@ impl NativeChatView {
         lower
             .match_indices(find.needle.as_str())
             .enumerate()
-            .map(|(occurrence, (start, found))| {
+            .filter_map(|(occurrence, (start, found))| {
+                let end = start + found.len();
+                if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+                    return None;
+                }
                 let background = if Some(occurrence) == active {
                     find.active_background
                 } else {
                     find.background
                 };
-                (start..start + found.len(), background)
+                Some((start..end, background))
             })
             .collect()
     }

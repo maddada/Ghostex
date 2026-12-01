@@ -725,7 +725,7 @@ impl NativeChatView {
             .as_ref()
             .map(|input| input.read(cx).selected_range())
             .unwrap_or(self.draft.len()..self.draft.len());
-        let clamp = |offset: usize| offset.min(self.draft.len());
+        let clamp = |offset: usize| self.draft.floor_char_boundary(offset.min(self.draft.len()));
         let start = self.draft[..clamp(selection.start)].encode_utf16().count();
         let end = self.draft[..clamp(selection.end)].encode_utf16().count();
         (start, end)
