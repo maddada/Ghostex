@@ -89,7 +89,7 @@ impl WaitReason {
         match self {
             Self::Asleep => "Waiting for the session to wake up.",
             Self::Closed => "Waiting for the session to be opened again.",
-            Self::ModelChange => "Waiting for the model change before it to apply.",
+            Self::ModelChange => "Sends once the model change is done.",
             Self::ModelChangeFailed => crate::session_chat_queue::MODEL_CHANGE_FAILED_WAIT_REASON,
             Self::AccountRecovery => "Waiting for the agent's account to be ready again.",
             // The mockup's words for a message held behind the chat's sign-in card

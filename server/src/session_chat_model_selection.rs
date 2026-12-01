@@ -676,6 +676,22 @@ pub(crate) fn agent_turn_running(session: &Value, generated_at: &str) -> bool {
         && !crate::session_status::is_background_only_working(Some(&activity))
 }
 
+/// Whether `selection` changes the model of a Native chat that has no host connected, so it can
+/// only apply once the host is up again: the queue then treats the chat like any Native chat
+/// without a host (scheduler.rs), which starts the host or shows why it can't start. A new chat
+/// that is switching agent keeps the pick's own wait (`hold_for_agent_switch`).
+pub(crate) fn waits_for_native_host(
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+    selection: &PendingModelSelection,
+) -> bool {
+    (!selection.model.is_empty() || !selection.effort.is_empty())
+        && crate::acp::session_is_acp(session)
+        && crate::acp::channel::live(project_id, session_id, "send").is_none()
+        && !crate::agents::draft_agent_switch_in_progress(project_id, session_id)
+}
+
 /// A dialog in front of the input box or a running turn (`agentBusy`), or Codex's running turn
 /// (`TURN_RUNNING_CODE`): waiting clears both.
 fn is_busy(error: &DomainStateError) -> bool {
