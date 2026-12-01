@@ -116,11 +116,12 @@ impl GhostexGpuiApp {
         page.view.update(cx, |view, cx| view.set_hidden(false, cx));
         crate::app::ghostex_capture::platform::show_window(native, true);
         // It was taken off the main window when hidden (`detach_from_parent`); it moves with the
-        // main window again.
+        // main window again, unless it was left on another display, where it stays a window of its
+        // own (CDXC:SessionChat 2026-12-01 in app/window/visual_page_modal/frame.rs).
         let main_window_native_view = self.parent_ns_view;
         let view = page.view.clone();
         let _ = page.window.update(cx, |_, window, cx| {
-            crate::app::window::attach_gpui_app_modal_window_to_main_window(
+            crate::app::window::visual_page_modal::frame::attach_to_main_window(
                 window,
                 main_window_native_view,
             );
