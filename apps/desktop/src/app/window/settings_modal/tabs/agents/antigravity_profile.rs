@@ -74,6 +74,8 @@ impl AgentsTab {
             cx,
         )];
         if !on {
+            // Turned off mid-sign-in: a code typed but not sent goes with the box.
+            forget_code_fields(self, PROFILE_CODE_BOX);
             return rows;
         }
         if self.antigravity_profile.status.is_none() && !self.antigravity_profile.asking {

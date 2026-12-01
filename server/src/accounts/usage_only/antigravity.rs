@@ -182,7 +182,11 @@ pub(crate) fn switch_account(
         crate::agent_sign_in::Start {
             origin: crate::agent_sign_in::Origin::Settings,
             switching: switch,
-            signed_out_only: !switch,
+            if_signed_in: if switch {
+                crate::agent_sign_in::IfSignedIn::Start
+            } else {
+                crate::agent_sign_in::IfSignedIn::Refuse
+            },
             after_sign_in: Some(Box::new(landed)),
         },
     )

@@ -292,6 +292,7 @@ pub(super) async fn route_agents_http(
                             "codeRefused",
                             "endedSignInId",
                             "switching",
+                            "switchEnded",
                             "startedFrom",
                             "codeSent",
                         ] {
@@ -386,6 +387,9 @@ pub(super) async fn route_agents_http(
             // once the code went in anyway.
             if let Some(url) = result.get_mut("signInUrl") {
                 *url = Value::Null;
+            }
+            if accounts_http::caller_is_phone(&caller) {
+                crate::agent_sign_in::hide_switch_from_phone(&mut result);
             }
             routed_json(
                 Some(endpoint.path),

@@ -178,7 +178,13 @@ impl AccountsTab {
                 }
                 self.ensure_antigravity_poll(cx);
             }
-            Some("failed") if id.is_some() && id == flow.sign_in_id => {
+            // Its own press's first answer may already be the end (a Switch agy ends at once):
+            // that failure is this pane's too.
+            Some("failed")
+                if id.is_some()
+                    && (id == flow.sign_in_id
+                        || (flow.pressed && flow.sign_in_id.is_none() && flow.state.is_null())) =>
+            {
                 flow.failed = state["error"].as_str().map(str::to_string);
                 flow.state = state;
                 flow.poll = None;
