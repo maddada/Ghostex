@@ -8,8 +8,12 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::model::{BoardTicket, estimate_to_tshirt, priority_label, ticket_creator_name};
-use super::palette::KanbanPalette;
+use super::filters::KanbanCardStatusColors;
+use super::model::{
+    BLOCKS_DEPENDENCY, BeadsIssue, BoardTicket, estimate_to_tshirt, priority_label,
+    ticket_creator_name,
+};
+use super::palette::{KanbanCardStatusTone, KanbanPalette};
 use super::widgets::CARD_RADIUS;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::titlebar_svg_icon;
@@ -84,6 +88,43 @@ fn issue_type_label(issue_type: &str) -> String {
     }
 }
 
+/// Whether `issue` waits on another open bead (same rule as `gx-core`'s `beads_view/tree.rs`).
+fn has_open_blocker(issue: &BeadsIssue, issues: &[BeadsIssue]) -> bool {
+    if issue.dependencies.is_empty() {
+        return issue.dependency_count.is_some_and(|count| count > 0);
+    }
+    issue.dependencies.iter().any(|dependency| {
+        dependency.kind == BLOCKS_DEPENDENCY
+            && issues
+                .iter()
+                .find(|other| other.id == dependency.depends_on_id)
+                .is_none_or(|other| other.status != "closed")
+    })
+}
+
+/// Which status colour a board card takes when card status colours are enabled.
+fn card_status_tone(ticket: &BoardTicket, issues: &[BeadsIssue]) -> KanbanCardStatusTone {
+    let issue = &ticket.issue;
+    if ticket.board_status == "done" || issue.status == "closed" {
+        return KanbanCardStatusTone::Done;
+    }
+    if issue.status == "blocked"
+        || ticket.board_status == "blocked"
+        || has_open_blocker(issue, issues)
+    {
+        return KanbanCardStatusTone::Blocked;
+    }
+    if ticket.board_status == "in_progress" || issue.status == "in_progress" {
+        return KanbanCardStatusTone::InProgress;
+    }
+    if matches!(ticket.board_status.as_str(), "review" | "test")
+        || matches!(issue.status.as_str(), "review" | "test")
+    {
+        return KanbanCardStatusTone::Review;
+    }
+    KanbanCardStatusTone::Neutral
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn render_native_kanban_card(
         &self,
@@ -102,6 +143,19 @@ impl GhostexGpuiApp {
         let tshirt = estimate_to_tshirt(issue.estimate);
         let link = self.native_kanban.conversation.primary_link_for(&issue.id);
         let done = ticket.board_status == "done" || issue.status == "closed";
+        let status_style = KanbanCardStatusColors::current();
+        let status_tone = card_status_tone(ticket, &self.native_kanban.issues);
+        let status_color = p.status_color(status_tone);
+        let show_dot = status_style == KanbanCardStatusColors::Dot;
+        let show_dot_with_id = show_dot && view.show_id;
+        let show_dot_with_title = show_dot && !view.show_id;
+        let show_stripe = status_style == KanbanCardStatusColors::Stripe;
+        let (card_bg, hover, card_border) = if status_style == KanbanCardStatusColors::Tint {
+            let surface = p.status_tint(status_tone);
+            (surface.bg, surface.hover, surface.border)
+        } else {
+            (p.card, p.card_hover, p.border)
+        };
         let show_top = view.show_id || (view.show_assignee && issue.assignee.is_some());
         let mut meta = Vec::new();
         if view.show_details {
@@ -143,7 +197,6 @@ impl GhostexGpuiApp {
         } else {
             Vec::new()
         };
-        let hover = p.card_hover;
         let drag = KanbanCardDrag {
             ticket_id: id.clone(),
             title: issue.title.clone().into(),
@@ -161,10 +214,24 @@ impl GhostexGpuiApp {
             .flex_col()
             .gap(px(6.0))
             .p(px(12.0))
+            .when(show_stripe, |this| {
+                this.relative()
+                    .overflow_hidden()
+                    .pt(px(13.0))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(2.5))
+                            .bg(status_color),
+                    )
+            })
             .rounded(px(CARD_RADIUS))
-            .bg(p.card)
+            .bg(card_bg)
             .border_1()
-            .border_color(p.border)
+            .border_color(card_border)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -188,14 +255,30 @@ impl GhostexGpuiApp {
                         .min_w_0()
                         .child(
                             div()
-                                .truncate()
-                                .text_size(px(11.0))
-                                .text_color(p.faint)
-                                .child(if view.show_id {
-                                    ticket.display_id.clone()
-                                } else {
-                                    String::new()
-                                }),
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .min_w_0()
+                                .when(show_dot_with_id, |this| {
+                                    this.child(
+                                        div()
+                                            .size(px(6.0))
+                                            .flex_none()
+                                            .rounded_full()
+                                            .bg(status_color),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.0))
+                                        .text_color(p.faint)
+                                        .child(if view.show_id {
+                                            ticket.display_id.clone()
+                                        } else {
+                                            String::new()
+                                        }),
+                                ),
                         )
                         .when_some(
                             issue.assignee.clone().filter(|_| view.show_assignee),
@@ -232,16 +315,33 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .child(
                         div()
+                            .flex()
+                            .items_start()
+                            .gap(px(6.0))
                             .min_w_0()
-                            .text_size(px(13.0))
-                            .line_height(px(18.0))
-                            .text_color(if done {
-                                p.muted
-                            } else {
-                                p.foreground.opacity(0.95)
+                            .when(show_dot_with_title, |this| {
+                                this.child(
+                                    div()
+                                        .size(px(6.0))
+                                        .mt(px(6.0))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(status_color),
+                                )
                             })
-                            .when(done, |this| this.line_through())
-                            .child(issue.title.clone()),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(13.0))
+                                    .line_height(px(18.0))
+                                    .text_color(if done {
+                                        p.muted
+                                    } else {
+                                        p.foreground.opacity(0.95)
+                                    })
+                                    .when(done, |this| this.line_through())
+                                    .child(issue.title.clone()),
+                            ),
                     )
                     .when(view.show_priority, |this| {
                         this.child(
@@ -307,7 +407,7 @@ impl GhostexGpuiApp {
                         .mt(px(2.0))
                         .pt(px(8.0))
                         .border_t_1()
-                        .border_color(p.border)
+                        .border_color(card_border)
                         .flex()
                         .items_center()
                         .justify_between()

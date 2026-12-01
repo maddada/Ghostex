@@ -516,6 +516,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
             ),
             ("THEME_GALLERY", theme_gallery(platform)),
             (
+                "BEADS_CARD_STATUS_COLORS_OPTIONS",
+                BEADS_CARD_STATUS_COLORS_OPTIONS.to_json(),
+            ),
+            (
                 "MARKED_HANDOVERS_OPTIONS",
                 MARKED_HANDOVERS_OPTIONS.to_json(),
             ),

@@ -77,4 +77,23 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|snapshot| snapshot.surface_ids.kanban_board_id.clone())
     }
+
+    /// Saves `beadsCardStatusColors` to shared settings and redraws the board.
+    pub(crate) fn native_kanban_set_card_status_colors(
+        &mut self,
+        style: super::filters::KanbanCardStatusColors,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .clone();
+        settings.insert(
+            super::filters::BEADS_CARD_STATUS_COLORS_SETTING.to_string(),
+            serde_json::Value::String(style.setting_value().to_string()),
+        );
+        if let Ok(result) = crate::shared_settings::write_shared_sidebar_settings_object(settings) {
+            self.refresh_open_gpui_app_modals_after_settings_change(&result.snapshot, cx);
+        }
+        self.native_kanban_notify_appearance(cx);
+    }
 }

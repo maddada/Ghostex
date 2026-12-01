@@ -3184,6 +3184,36 @@
       "agentWritable": true
     },
     {
+      "key": "beadsCardStatusColors",
+      "title": "Card status colours",
+      "subtitle": "Show each bead's status on Beads board cards: Off (neutral cards), Dot (a small dot beside the ticket ID), Stripe (a thin coloured top edge), or Tint (a soft wash over the card). The Board's Card details menu changes this too.",
+      "tab": "tools",
+      "tabTitle": "Files & Links",
+      "section": "fileOpening",
+      "sectionTitle": "File opening",
+      "type": "enum",
+      "default": "off",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "Dot",
+          "value": "dot"
+        },
+        {
+          "label": "Stripe",
+          "value": "stripe"
+        },
+        {
+          "label": "Tint",
+          "value": "tint"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "audioFileOpenTarget",
       "title": "Audio",
       "subtitle": "Choose whether audio files linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .m4a, always open in the system app.",

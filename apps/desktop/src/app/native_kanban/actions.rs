@@ -5,7 +5,7 @@
 use gpui::{Context, Pixels, Point, Window};
 use serde_json::{Value, json};
 
-use super::filters::{CARD_VIEW_FIELDS, KanbanSort, tag_options};
+use super::filters::{CARD_VIEW_FIELDS, KanbanCardStatusColors, KanbanSort, tag_options};
 use super::host::GpuiContextMenu;
 use super::model::{PRIORITY_OPTIONS, TSHIRT_OPTIONS};
 use crate::GhostexGpuiApp;
@@ -50,6 +50,12 @@ impl GhostexGpuiApp {
                 self.native_kanban.invalidate_derived();
             }
             "toggleCardField" => self.native_kanban.card_view.toggle(&text("key")),
+            "openCardStatusColors" => self.show_native_kanban_card_status_colors_menu(window, cx),
+            "setCardStatusColors" => {
+                let style = KanbanCardStatusColors::from_setting(&text("value"));
+                self.native_kanban_set_card_status_colors(style, cx);
+                return;
+            }
             "startWork" => self.native_kanban_start_work(&text("ticketId"), cx),
             "jumpToSession" => self.native_kanban_jump_to_session(&text("ticketId"), cx),
             "openTicket" => self.native_kanban_open_ticket(&text("ticketId"), window, cx),
@@ -186,6 +192,7 @@ impl GhostexGpuiApp {
     ) {
         self.native_kanban_focus(window, cx);
         let card_view = self.native_kanban.card_view;
+        let status_colors = KanbanCardStatusColors::current();
         let menu = CARD_VIEW_FIELDS
             .iter()
             .fold(GpuiContextMenu::new(), |menu, (key, label)| {
@@ -194,7 +201,35 @@ impl GhostexGpuiApp {
                     card_view.field(key),
                     action(json!({ "type": "toggleCardField", "key": key })),
                 )
-            });
+            })
+            .separator()
+            .menu(
+                format!("Card status colours: {}", status_colors.label()),
+                action(json!({ "type": "openCardStatusColors" })),
+            );
+        menu.toggle_below(self.native_kanban.anchors.card_view.get(), window, cx);
+    }
+
+    fn show_native_kanban_card_status_colors_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.native_kanban_focus(window, cx);
+        let current = KanbanCardStatusColors::current();
+        let menu = KanbanCardStatusColors::ALL.into_iter().fold(
+            GpuiContextMenu::new(),
+            |menu, choice| {
+                menu.menu_with_check(
+                    choice.label(),
+                    choice == current,
+                    action(json!({
+                        "type": "setCardStatusColors",
+                        "value": choice.setting_value(),
+                    })),
+                )
+            },
+        );
         menu.toggle_below(self.native_kanban.anchors.card_view.get(), window, cx);
     }
 
