@@ -689,8 +689,8 @@ impl NativeChatView {
                 .as_ref()
                 .map(|input| input.read(cx).selected_range())
                 .unwrap_or(self.draft.len()..self.draft.len());
-            let start = super::utf16_offset_clamped(&self.draft, selection.start);
-            let end = super::utf16_offset_clamped(&self.draft, selection.end);
+            let start = super::byte_offset_to_utf16_clamped(&self.draft, selection.start);
+            let end = super::byte_offset_to_utf16_clamped(&self.draft, selection.end);
             self.invoke(
                 json!({"type":"insertSkill","name":action.command["name"],"text":self.draft,"start":start,"end":end}),
                 cx,
