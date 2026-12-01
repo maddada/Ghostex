@@ -145,6 +145,8 @@ impl AccountsTab {
             "accounts-defaults" | "accounts-rules" => self.pane = Some(Pane::Rules("claude")),
             "accounts-add" => self.pane = Some(Pane::Add("claude")),
             "accounts-add-codex" => self.pane = Some(Pane::Add("codex")),
+            "accounts-add-pick" => self.pane = Some(Pane::AddPick),
+            "accounts-add-antigravity" => self.pane = Some(Pane::AddUsage("antigravity")),
             "accounts-guide" => self.open_guide("claude".into(), window, cx),
             "accounts-uninstall" => {
                 self.helpers.confirm_uninstall = Some("claude".into());
