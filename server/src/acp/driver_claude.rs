@@ -303,6 +303,7 @@ struct ClaudeState {
     native_session_id: Option<String>,
     working: bool,
     last_turn_interrupted: bool,
+    turn_interrupt_requested: bool,
     last_turn_stop_error: Option<String>,
     last_auth_error: Option<String>,
     last_error: Option<(Option<String>, String)>,
@@ -375,6 +376,7 @@ impl ClaudeState {
             native_session_id: None,
             working: false,
             last_turn_interrupted: false,
+            turn_interrupt_requested: false,
             last_turn_stop_error: None,
             last_auth_error: None,
             last_error: None,
@@ -635,6 +637,7 @@ impl Drop for ClaudeExitGuard {
         let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
         s.child_exited = true;
         s.working = false;
+        s.turn_interrupt_requested = false;
     }
 }
 
@@ -661,6 +664,35 @@ fn extract_claude_message_text(msg: &Value) -> String {
             .to_string(),
         _ => String::new(),
     }
+}
+
+/// Whether a Claude `result` represents a normal interrupted turn rather than a failure.
+///
+/// `aborted_streaming` / `aborted_tools` mean the turn was stopped even under a `success`
+/// envelope with `is_error: false`. When Ghostex itself interrupted the running turn (Stop,
+/// Interrupt & Send, play on a queued message, or switch to Terminal), Claude Code can also
+/// finish that turn with `subtype: "error_during_execution"` and `is_error: true` (without an
+/// API error status or code); treat that as a normal interrupted end instead of an error.
+fn claude_result_is_interrupted(
+    terminal_reason: Option<&str>,
+    subtype: Option<&str>,
+    api_error_status: Option<u64>,
+    result_error_code: Option<&str>,
+    turn_interrupt_requested: bool,
+) -> bool {
+    matches!(
+        terminal_reason,
+        Some("aborted_streaming" | "aborted_tools")
+    ) || subtype.is_some_and(|sub| {
+        let lower = sub.to_ascii_lowercase();
+        lower.contains("interrupt")
+            || lower.contains("cancel")
+            || lower.contains("abort")
+            || (turn_interrupt_requested
+                && api_error_status.is_none()
+                && result_error_code.is_none()
+                && lower == "error_during_execution")
+    })
 }
 
 /// What a Claude `result`'s `terminal_reason` means when the turn ended without finishing, or
@@ -1600,6 +1632,7 @@ fn spawn_and_init_claude(
                                         if !s.working {
                                             s.working = true;
                                             s.last_turn_interrupted = false;
+                                            s.turn_interrupt_requested = false;
                                             s.clear_live_turn_output();
                                             true
                                         } else {
@@ -1693,6 +1726,7 @@ fn spawn_and_init_claude(
                                         end_live_segment!(s);
                                         let flipped = if !s.working && !s.last_turn_interrupted {
                                             s.working = true;
+                                            s.turn_interrupt_requested = false;
                                             true
                                         } else {
                                             false
@@ -1816,24 +1850,17 @@ fn spawn_and_init_claude(
                                 {
                                     s.usage_window_size = Some(cw);
                                 }
+                                let turn_interrupt_requested = if s.working {
+                                    std::mem::take(&mut s.turn_interrupt_requested)
+                                } else {
+                                    false
+                                };
                                 let terminal_reason =
                                     msg.get("terminal_reason").and_then(Value::as_str);
                                 let api_error_status =
                                     msg.get("api_error_status").and_then(Value::as_u64);
-                                // `aborted_streaming` / `aborted_tools` mean the turn was stopped,
-                                // even under a `success` envelope with `is_error: false`.
-                                let result_interrupted = matches!(
-                                    terminal_reason,
-                                    Some("aborted_streaming" | "aborted_tools")
-                                ) || msg
-                                    .get("subtype")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|sub| {
-                                        let lower = sub.to_ascii_lowercase();
-                                        lower.contains("interrupt")
-                                            || lower.contains("cancel")
-                                            || lower.contains("abort")
-                                    });
+                                let result_subtype =
+                                    msg.get("subtype").and_then(Value::as_str);
                                 let result_is_error =
                                     msg.get("is_error").and_then(Value::as_bool) == Some(true);
                                 let result_text = extract_claude_message_text(&msg);
@@ -1843,6 +1870,13 @@ fn spawn_and_init_claude(
                                     .map(str::trim)
                                     .filter(|c| !c.is_empty())
                                     .map(str::to_string);
+                                let result_interrupted = claude_result_is_interrupted(
+                                    terminal_reason,
+                                    result_subtype,
+                                    api_error_status,
+                                    result_error_code.as_deref(),
+                                    turn_interrupt_requested,
+                                );
                                 let saw_auth_error = s.turn_saw_auth_error.take();
                                 // Claude Code labels a 403 `authentication_failed` too, but signing
                                 // in again cannot grant access the account lacks: show Claude's
@@ -1870,6 +1904,7 @@ fn spawn_and_init_claude(
                                 }
                                 .or_else(|| {
                                     (!permission_denied
+                                        && !result_interrupted
                                         && result_is_error
                                         && is_claude_auth_error(
                                             result_error_code.as_deref(),
@@ -1892,7 +1927,10 @@ fn spawn_and_init_claude(
                                             .map(|text| (Some("api_error_403".to_string()), text))
                                     })
                                     .or_else(|| {
-                                        (result_is_error && auth_error_text.is_none()).then(|| {
+                                        (result_is_error
+                                            && !result_interrupted
+                                            && auth_error_text.is_none())
+                                        .then(|| {
                                             (
                                                 result_error_code,
                                                 if result_text.is_empty() {
@@ -2220,6 +2258,7 @@ fn drain_or_restart_claude_turn(
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         if s.working {
             s.last_turn_interrupted = true;
+            s.turn_interrupt_requested = true;
         }
         s.working
     };
@@ -2254,6 +2293,7 @@ fn drain_or_restart_claude_turn(
     let (resume_id, model, effort, read_only, level) = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.working = false;
+        s.turn_interrupt_requested = false;
         s.child_pid = 0;
         s.pending_requests.clear();
         s.clear_live_turn_output();
@@ -2539,6 +2579,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         );
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.working = false;
+                        s.turn_interrupt_requested = false;
                         s.last_auth_error = Some(format!(
                             "Failed to authenticate: OAuth session expired ({err})."
                         ));
@@ -2554,6 +2595,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     eprintln!("[Claude Native] Could not restart Claude after OAuth error: {err}");
                     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                     s.working = false;
+                    s.turn_interrupt_requested = false;
                     s.last_auth_error = Some(format!(
                         "Failed to authenticate: OAuth session expired ({err})."
                     ));
@@ -2591,6 +2633,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             let (resume_id, model, effort, read_only, level) = {
                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                 s.working = false;
+                s.turn_interrupt_requested = false;
                 s.compacting = false;
                 s.compacting_started_at = None;
                 s.child_pid = 0;
@@ -3079,6 +3122,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         s.compacting = false;
                         s.compacting_started_at = None;
                         s.last_turn_interrupted = false;
+                        s.turn_interrupt_requested = false;
                         s.last_turn_stop_error = None;
                         s.last_auth_error = None;
                         s.last_error = None;
@@ -3123,6 +3167,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                                 s.working = false;
                                 s.last_turn_interrupted = true;
+                                s.turn_interrupt_requested = false;
                             }
                             activity.sync();
                             ep.ack(id, false, Value::Null, Some(&err));
@@ -3191,10 +3236,13 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     }
                     cancel_all_pending_claude(&proc.transport, &state);
                     if is_working {
-                        state
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .last_turn_interrupted = true;
+                        {
+                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                            if s.working {
+                                s.last_turn_interrupted = true;
+                                s.turn_interrupt_requested = true;
+                            }
+                        }
                         let _ = proc.transport.control_request(
                             json!({ "subtype": "interrupt" }),
                             Duration::from_secs(3),
