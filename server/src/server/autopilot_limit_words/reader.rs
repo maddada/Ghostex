@@ -13,9 +13,13 @@ use std::rc::Rc;
 
 use super::braces::expand_braces;
 use super::folders::Cwd;
+use super::grammar::{grammar, Shape};
 pub(super) use super::names::KEYWORDS;
 pub(in crate::server) use super::names::{assignment, program};
-use super::names::{is_command_flag, is_shell, left_out, runs_its_flag, runs_what_it_reads};
+use super::names::{
+    is_command_flag, is_shell, left_out, runs_its_flag, runs_what_it_reads,
+    surely_reads_its_program,
+};
 use super::unread::{Unread, Unreads};
 use super::variables::{poison_scan, Assigned, Ends, Facts, Place, Shared};
 use super::wrappers::head;
@@ -42,6 +46,19 @@ pub(in crate::server) struct Word {
     pub starts_open: bool,
     /// The word as written, where [`Word::text`] was lowercased (autopilot_hard_limits/asked.rs).
     pub raw: String,
+    /// It holds a `*`, a `?` or a `[` outside quotes, or more `{a,b}` than are followed: which
+    /// files it names is the shell's to say.
+    pub globs: bool,
+    /// Something the shell fills in stands before its first `=`: the name it sets, if it sets
+    /// one, is not in the text.
+    pub name_open: bool,
+}
+
+impl Word {
+    /// Where the file it names lies cannot be told from the text.
+    pub(in crate::server) fn open(&self) -> bool {
+        self.unknown || self.globs
+    }
 }
 
 /// One command: the words between two separators.
@@ -65,6 +82,8 @@ pub(in crate::server) struct Command {
     pub sure: bool,
     /// `xargs` hands the program more words than the text shows.
     pub fed: bool,
+    /// Read out of text a shell on the line runs (`bash -c '…'`): no command of the line itself.
+    pub inner: bool,
 }
 
 /// Everything read from one command line.
@@ -75,6 +94,45 @@ pub(in crate::server) struct Reading {
     pub whole: bool,
     /// Why not, and whether a `source` or an `eval` left the variables after it unknown.
     pub why: Unreads,
+    /// The line's own commands as first read, for comparing with the grammar's (grammar.rs).
+    pub shapes: Vec<Shape>,
+    /// The programs quoted heredocs are handed to in the scripts shells on the line run.
+    pub fed: Vec<String>,
+}
+
+/// The commands a reading found on the line itself, each by its first word that is no
+/// assignment and none of `time` and `do`, how many words it has and how many files its
+/// redirects write.
+pub(super) fn shapes(commands: &[Command]) -> Vec<Shape> {
+    commands
+        .iter()
+        .filter(|command| !command.quoted && !command.inner)
+        .map(|command| {
+            let first = command.words.iter().find(|word| {
+                !matches!(word.text.as_str(), "time" | "do") && assignment(&word.text).is_none()
+            });
+            Shape {
+                first: first
+                    .filter(|word| !word.unknown)
+                    .map(|word| word.text.clone())
+                    .unwrap_or_default(),
+                expands: first.is_some_and(|word| word.unknown),
+                words: command.words.len(),
+                writes: command.writes.len(),
+            }
+        })
+        .collect()
+}
+
+/// Whether the grammar's commands and the reader's are the same ones. Where the grammar saw
+/// something the shell fills in as a command's first word, the reader may know its value.
+pub(in crate::server) fn same_shapes(grammar: &[Shape], reader: &[Shape]) -> bool {
+    grammar.len() == reader.len()
+        && grammar.iter().zip(reader).all(|(grammar, reader)| {
+            grammar.words == reader.words
+                && grammar.writes == reader.writes
+                && (grammar.expands || (!reader.expands && grammar.first == reader.first))
+        })
 }
 
 /// How often a text is read again with what the reading before learned about its variables
@@ -92,11 +150,13 @@ pub(in crate::server) fn read(text: &str) -> Reading {
     let chars: Vec<char> = text.chars().collect();
     let shared = Rc::new(Shared::new(chars.len()));
     poison_scan(&chars, &shared);
-    let (reader, settled) = settle(&chars, Facts::default(), &shared);
+    let (reader, settled, shapes) = settle(&chars, Facts::default(), &shared);
     let mut reading = Reading {
         whole: reader.whole && settled,
         commands: reader.out,
         why: Unreads::default(),
+        shapes,
+        fed: Vec::new(),
     };
     // A loop over plain words (`for V in a b c`) is read once for every word its variable
     // holds, each word put in where the variable stands: what `run-$V.txt` or `git -C $V` name
@@ -125,7 +185,7 @@ pub(in crate::server) fn read(text: &str) -> Reading {
                     picked,
                     ..Facts::default()
                 };
-                let (mut reader, settled) = settle(&chars, facts, &shared);
+                let (mut reader, settled, _) = settle(&chars, facts, &shared);
                 reading.whole &= reader.whole && settled;
                 commands.append(&mut reader.out);
             }
@@ -145,6 +205,7 @@ pub(in crate::server) fn read(text: &str) -> Reading {
         shared.unread(Unread::Long);
     }
     reading.why = shared.why();
+    reading.fed = shared.fed.take();
     reading
 }
 
@@ -152,9 +213,15 @@ pub(in crate::server) fn read(text: &str) -> Reading {
 const MAX_PICKS: usize = 8;
 
 /// Reads the text again and again with what the reading before learned, until one learns
-/// nothing new; whether it got there.
-fn settle<'a>(chars: &'a [char], facts: Facts, shared: &Rc<Shared>) -> (Reader<'a>, bool) {
+/// nothing new; whether it got there, and the commands of the first reading, which knows
+/// nothing yet and so splits the text as written.
+fn settle<'a>(
+    chars: &'a [char],
+    facts: Facts,
+    shared: &Rc<Shared>,
+) -> (Reader<'a>, bool, Vec<Shape>) {
     let mut reader = pass(chars, Rc::new(facts), shared);
+    let first = shapes(&reader.out);
     for _ in 1..MAX_PASSES {
         let learned = reader.learned();
         if learned == *reader.facts || shared.over() {
@@ -163,7 +230,7 @@ fn settle<'a>(chars: &'a [char], facts: Facts, shared: &Rc<Shared>) -> (Reader<'
         reader = pass(chars, Rc::new(learned), shared);
     }
     let settled = reader.learned() == *reader.facts;
-    (reader, settled)
+    (reader, settled, first)
 }
 
 fn pass<'a>(chars: &'a [char], facts: Rc<Facts>, shared: &Rc<Shared>) -> Reader<'a> {
@@ -200,12 +267,17 @@ pub(super) struct Building {
     pub(super) quoted: bool,
     pub(super) unknown: bool,
     pub(super) starts_open: bool,
+    pub(super) globs: bool,
+    /// A `=` stands in it so far.
+    pub(super) equals: bool,
+    pub(super) name_open: bool,
 }
 
 impl Building {
     pub(super) fn push(&mut self, c: char, literal: bool) {
         self.chars.push((c, literal));
         self.started = true;
+        self.equals |= c == '=';
     }
 
     pub(super) fn text(&self) -> String {
@@ -215,6 +287,7 @@ impl Building {
     /// The shell fills in a value the text does not give, here.
     pub(super) fn open(&mut self) {
         self.starts_open |= self.chars.is_empty();
+        self.name_open |= !self.equals;
         self.unknown = true;
         self.expands = true;
     }
@@ -234,6 +307,8 @@ impl Building {
             unknown: self.unknown,
             starts_open: self.starts_open,
             raw: String::new(),
+            globs: self.globs || more,
+            name_open: self.name_open,
         }
     }
 }
@@ -326,6 +401,13 @@ pub(super) struct Reader<'a> {
     pub(super) unseen: Vec<usize>,
     /// The text holds a loop or a function.
     pub(super) repeats: bool,
+    /// A shell or an interpreter that may read its program ran inside a `$(…)`, a loop or a
+    /// block since the last command of the line itself ended: it reads what that command is
+    /// given.
+    pub(super) reads_within: bool,
+    /// The command whose words are being followed is given something to read: so is the
+    /// script a shell among them runs.
+    pub(super) feeding: bool,
     /// What every reading of this command line shares.
     pub(super) shared: Rc<Shared>,
 }
@@ -377,6 +459,8 @@ impl<'a> Reader<'a> {
             here: Place::default(),
             unseen: Vec::new(),
             repeats: false,
+            reads_within: false,
+            feeding: false,
             shared,
         }
     }
@@ -514,7 +598,12 @@ impl<'a> Reader<'a> {
                     }
                 }
                 '\\' => match self.peek(1) {
-                    Some('\n') => self.at += 2,
+                    // A line carried on: what the two lines make together is not followed.
+                    Some('\n') => {
+                        self.at += 2;
+                        self.whole = false;
+                        self.shared.unread(Unread::Text);
+                    }
                     Some(escaped) => {
                         word.push(escaped, true);
                         word.quoted = true;
@@ -553,6 +642,7 @@ impl<'a> Reader<'a> {
                                     word.push(c, false);
                                     word.expands = true;
                                     word.splits = true;
+                                    word.globs = true;
                                 }
                                 other => word.push(other, true),
                             }
@@ -578,6 +668,15 @@ impl<'a> Reader<'a> {
                     word.push(c, false);
                     word.expands = true;
                     word.splits = true;
+                    word.globs = true;
+                    self.at += 1;
+                }
+                // With `HOME` set in the text, `~` is no folder the rules know.
+                '~' if !self.home_holds()
+                    && (!word.started || matches!(word.chars.last(), Some(('=' | ':', false)))) =>
+                {
+                    word.open();
+                    word.push('~', false);
                     self.at += 1;
                 }
                 // `~name`, `~+`, `~-`: another user's home folder, or one the shell remembers.
@@ -773,6 +872,11 @@ impl<'a> Reader<'a> {
         let opens = first.map_or("", |at| words[at].text.as_str());
         let cases = i32::from(opens == "case") - i32::from(opens == "esac");
         self.cased = (self.cased + cases).max(0);
+        // Which of a `case`'s words are patterns is not followed.
+        if cases != 0 && !self.quoted {
+            self.whole = false;
+            self.shared.unread(Unread::Block);
+        }
         let name = words
             .get(head.at)
             .map(|word| program(&word.text).to_ascii_lowercase())
@@ -801,10 +905,26 @@ impl<'a> Reader<'a> {
         // program it runs is not in the command line, so the command waits.
         let from_file = std::mem::take(&mut self.reads_file);
         let fed_a_program = !piped.is_empty() || from_file || self.input_moved;
-        if fed_a_program && (sourced || runs_what_it_reads(&words[head.at.min(words.len())..])) {
+        let run = &words[head.at.min(words.len())..];
+        // Inside a loop, a block or a `$(…)` it reads what the command around it is given,
+        // which may come later in the text (`done < file`).
+        // `command -v name` only says where a program is.
+        let looks_up = words[..head.at.min(words.len())]
+            .windows(2)
+            .any(|pair| pair[0].text == "command" && matches!(pair[1].text.as_str(), "-v" | "-V"));
+        let inherits = !self.scope.is_empty() && !looks_up && surely_reads_its_program(run);
+        let reads = sourced || runs_what_it_reads(run);
+        // One that only may read it (a word of it is filled in) reads it when the command
+        // around it turns out to be given something: a pipe, or a redirect that comes later.
+        self.reads_within |= reads && !looks_up && !self.scope.is_empty();
+        let within = self.scope.is_empty() && std::mem::take(&mut self.reads_within);
+        if (fed_a_program && (reads || within)) || inherits {
             self.whole = false;
             self.shared.unread(Unread::Shell);
         }
+        // The script a shell among its words runs reads the same input; inside a `$(…)` or a
+        // loop, what that is may come later in the text.
+        self.feeding = fed_a_program || !self.scope.is_empty();
         // `exec < file` hands the file to every command after it.
         let execs = words[..(head.at + 1).min(words.len())]
             .iter()
@@ -960,6 +1080,7 @@ impl<'a> Reader<'a> {
                     // With `CDPATH` set, a folder's name does not say where it lies.
                     Some(_) if self.assigned.contains_key("CDPATH") => Cwd::unknown(),
                     None if mover == "pushd" => Cwd::unknown(),
+                    None if !self.home_holds() => Cwd::unknown(),
                     None => self.cwd.enter("~"),
                     Some(folder) if folder.text == "-" || folder.expands => Cwd::unknown(),
                     Some(folder) => self.cwd.enter(&folder.text),
@@ -987,7 +1108,9 @@ impl<'a> Reader<'a> {
             input: std::mem::take(&mut self.inputs),
             quoted: self.quoted,
             cwd,
+            inner: false,
         });
+        self.feeding = false;
         self.link(ends);
         cases
     }
@@ -1019,11 +1142,29 @@ impl<'a> Reader<'a> {
                 facts,
                 self.shared.clone(),
             );
+            // A script this shell certainly runs reads what the command that runs it is given.
+            reader.input_moved = strict && (self.feeding || self.input_moved);
             reader.commands(None);
             reader.heredoc_bodies();
             reader
         };
         let mut reader = read(outer.clone());
+        // Text a shell on the line certainly runs is held to the same grammar as the line
+        // (grammar.rs), and to the same comparison of the commands the two readers saw.
+        if strict && !self.quoted {
+            self.shared.spend(chars.len());
+            let gate = grammar(text);
+            let outside = match gate.outside {
+                Some(outside) => Some(outside.unread()),
+                None if !same_shapes(&gate.shapes, &shapes(&reader.out)) => Some(Unread::Other),
+                None => None,
+            };
+            if let Some(why) = outside {
+                self.whole = false;
+                self.shared.unread(why);
+            }
+            self.shared.fed.borrow_mut().extend(gate.fed);
+        }
         // Text a shell runs sets variables of its own: it is read once more with those.
         if strict && !reader.assigned.is_empty() {
             let mut facts = reader.learned();
@@ -1060,6 +1201,9 @@ impl<'a> Reader<'a> {
         }
         if !strict {
             self.shared.keep_why(why);
+        }
+        for command in &mut reader.out {
+            command.inner = true;
         }
         self.out.append(&mut reader.out);
         for (variable, inner) in reader.assigned {
@@ -1229,6 +1373,9 @@ impl<'a> Reader<'a> {
                 let mut filled = Building::default();
                 reader.double(&mut filled, false);
                 self.whole &= reader.whole;
+                for command in &mut reader.out {
+                    command.inner = true;
+                }
                 self.out.append(&mut reader.out);
                 if self.shell_on_line {
                     if filled.unknown {

@@ -46,7 +46,12 @@ impl<'a> Reader<'a> {
                     return;
                 }
                 '\\' => match self.peek(1) {
-                    Some('\n') => self.at += 2,
+                    // A line carried on: what stands on both sides of it joins (`$` and `(`).
+                    Some('\n') => {
+                        self.at += 2;
+                        self.whole = false;
+                        self.shared.unread(Unread::Text);
+                    }
                     Some(escaped) if matches!(escaped, '"' | '\\' | '$' | '`') => {
                         word.push(escaped, true);
                         self.at += 2;
@@ -207,7 +212,16 @@ impl<'a> Reader<'a> {
         let reads_file = std::mem::take(&mut self.reads_file);
         let writes = std::mem::take(&mut self.writes);
         let inputs = std::mem::take(&mut self.inputs);
+        // A heredoc opened before the `$(` starts after the line around it ends, not at a new
+        // line inside it.
+        let heredocs = std::mem::take(&mut self.heredocs);
         let closed = self.commands(Some(')'));
+        // One opened inside it and left without its text when it closes is not followed.
+        if !self.heredocs.is_empty() {
+            self.whole = false;
+            self.shared.unread(Unread::Heredoc);
+        }
+        self.heredocs = heredocs;
         self.lists = lists;
         self.pattern = pattern;
         self.piped = piped;

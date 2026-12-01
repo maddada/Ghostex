@@ -509,8 +509,9 @@ pub(super) fn git_sub(
         "init" => has_long(&["--template", "--separate-git-dir"]),
         "fetch" | "pull" | "ls-remote" => has_long(&["--upload-pack"]),
         "archive" => has_long(&["--exec", "--remote"]),
-        // A patch may name files outside the work folder once this is given.
-        "apply" | "am" => has_long(&["--unsafe-paths"]),
+        // A patch writes the files it names, which are in its text and not in the words: a
+        // protected file of the project among them.
+        "apply" | "am" => true,
         "grep" => short(&['O'], true) || has_long(&["--open-files-in-pager"]),
         _ => has_long(&["--ext-diff"]),
     };

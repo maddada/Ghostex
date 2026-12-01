@@ -411,11 +411,17 @@ pub(super) fn perl_code_only_substitutes(
             }
         }
     }
-    // The files it reads: Perl opens each the old way, where a name that starts with `|`, `<`
-    // or `>` or ends with `|` is a command to run or a file to write.
+    // The files it reads: Perl opens each the old way, where a name that starts with `|`, `<`,
+    // `>` or `+>` or ends with `|` is a command to run or a file to write. Only a name made of
+    // plain characters is a file for sure.
     after[at.min(after.len())..].iter().all(|file| {
-        let name = file.raw.trim();
-        !file.unknown && !name.starts_with(['|', '<', '>', '-']) && !name.ends_with('|')
+        let name = file.raw.as_str();
+        !file.open()
+            && !name.is_empty()
+            && !name.starts_with(['-', '+'])
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_./~-+,=:@%".contains(c))
     })
 }
 

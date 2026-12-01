@@ -5756,15 +5756,20 @@ redirects (`>`, `>>`, `<`, `2>&1`), `$(…)` around a plain command, a `for` ove
 written-out words, and a heredoc with a quoted delimiter handed to a program
 that only reads text. Anything else is declined, and the agent is told what
 Autopilot couldn't read and how to write it instead; the version it sends next
-is judged like any other command. That covers an `if`, any other loop, `( )`
-and `{ }` groups, functions, `eval`, `${NAME:-x}`, a script handed to a shell
-or to `python3` in a heredoc or a pipe, setting `PATH`, `HOME` or a `GIT_…`
-name, a program that runs another (`make`, `npx`, `ssh`, `find -exec` with
-anything but a program that only reads), a variable where a program, a git or
-gh command or a file to write should be, an `awk`, `sed` or `perl` script that
-does more than print or substitute, an option it does not know on a command
-that writes files, a copy into the home folder without the file's name, and a
-call to GitHub's API that is not plainly a read. After three such declines in
+is judged like any other command. That covers an `if`, any other loop, a `for`
+with a pipe or a redirect on it, `( )` and `{ }` groups, functions, `eval`,
+`${NAME:-x}`, braces such as `{a,b}`, a line carried on with a backslash at its
+end, a script handed to a shell or to `python3` in a heredoc or a pipe, setting
+`PATH`, `HOME`, a `GIT_…` or a `GH_…` name, a program that runs another (`make`,
+`npx`, `ssh`, `find -exec` with anything but a program that only reads), a
+variable where a program, a git or gh command or a file to write should be, a
+wildcard (`*`, `?`) in a file to write or delete, an `awk`, `sed` or `perl`
+script that does more than print or substitute, an option it does not know on a
+command that writes files, a copy into the home folder without the file's name,
+a copy of a folder's whole contents, an archive unpacked into the project's top
+folder, a patch applied with `git apply`, and a call to GitHub's API that is not
+plainly a read. The script a shell is handed with `-c` is read by the same
+rules. After three such declines in
 a row in one session, or twelve in an hour, the next one waits for you. A call to
 GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
 commenting is a public post, moving a branch is a push. **Change files outside

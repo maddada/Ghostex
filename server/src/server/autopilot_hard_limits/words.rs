@@ -146,7 +146,15 @@ pub(super) const PACKAGE_TOOLS: [&str; 6] = ["npm", "pnpm", "bun", "cargo", "yar
 /// Programs that run the command their words hold, or one kept in a file of their own, and
 /// are not among the wrappers whose options are read (autopilot_limit_words/wrappers.rs): what
 /// they run is not judged, so a command that starts one is not read.
-const RUNNERS: [&str; 44] = [
+const RUNNERS: [&str; 52] = [
+    "xcrun",
+    "sandbox-exec",
+    "rlwrap",
+    "setarch",
+    "prlimit",
+    "fakeroot",
+    "proot",
+    "torsocks",
     "caffeinate",
     "arch",
     "script",
@@ -277,7 +285,7 @@ pub(super) fn word_limits(
                 for word in after.iter().filter(|word| !word.text.starts_with('-')) {
                     // A path the shell fills in may lie anywhere.
                     let places = match placed(&command.cwd, &word.raw) {
-                        Some(places) if !word.unknown => places,
+                        Some(places) if !word.open() => places,
                         _ => {
                             found.wait(runs, Unread::Path);
                             vec![word.raw.clone()]
@@ -299,7 +307,7 @@ pub(super) fn word_limits(
                         let lock = lower.contains(".git/") && lower.ends_with(".lock");
                         match found.reach(&path, project_path) {
                             Reach::Protected if !lock => found.limits.add(Limit::WriteProtected),
-                            Reach::Outside if !word.unknown => {
+                            Reach::Outside if !word.open() => {
                                 found.limits.add(Limit::DeleteOutside);
                             }
                             _ => {}
@@ -458,7 +466,7 @@ pub(super) fn find(
         }
         let places = after
             .get(at + 1)
-            .filter(|file| !file.unknown)
+            .filter(|file| !file.open())
             .and_then(|file| placed(&command.cwd, &file.raw));
         match places {
             Some(places) => {
@@ -506,7 +514,7 @@ pub(super) fn find(
     }
     for place in places {
         let paths = match placed(&command.cwd, &place.raw) {
-            Some(paths) if !place.unknown => paths,
+            Some(paths) if !place.open() => paths,
             _ => {
                 found.wait(runs, Unread::Path);
                 continue;

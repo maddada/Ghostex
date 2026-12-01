@@ -23,6 +23,8 @@ pub(super) struct Shared {
     why: Cell<Unreads>,
     limit: usize,
     pub(super) poisoned: RefCell<HashSet<String>>,
+    /// The programs quoted heredocs are handed to in the scripts shells on the line run.
+    pub(super) fed: RefCell<Vec<String>>,
 }
 
 impl Shared {
@@ -35,6 +37,7 @@ impl Shared {
             why: Cell::new(Unreads::default()),
             limit: 48 * length + 4096,
             poisoned: RefCell::new(HashSet::new()),
+            fed: RefCell::new(Vec::new()),
         }
     }
 

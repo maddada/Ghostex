@@ -12,7 +12,7 @@ mod variables;
 mod wrappers;
 
 pub(super) use folders::Cwd;
-pub(in crate::server) use grammar::{grammar, Outside};
-pub(super) use reader::{assignment, program, read, Command, Word};
+pub(in crate::server) use grammar::grammar;
+pub(super) use reader::{assignment, program, read, same_shapes, Command, Word};
 pub(in crate::server) use unread::{Unread, Unreads};
 pub(super) use wrappers::{head, word_options, Read};

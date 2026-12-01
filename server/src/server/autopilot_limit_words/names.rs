@@ -103,16 +103,28 @@ pub(super) fn runs_what_it_reads(words: &[super::reader::Word]) -> bool {
     !input_is_data(&name, shell, &words[1..])
 }
 
+/// Whether such a command reads its program whatever the shell fills in: no word of it is one
+/// the shell may change. Inside a loop or a `$(…)` it then reads what the command around it
+/// is given, which may stand later in the text.
+pub(super) fn surely_reads_its_program(words: &[super::reader::Word]) -> bool {
+    runs_what_it_reads(words) && !words.iter().skip(1).any(|word| word.expands)
+}
+
 /// Whether the words after a shell or an interpreter name its program, so what it reads is
 /// only data to that program.
 fn input_is_data(name: &str, shell: bool, after: &[super::reader::Word]) -> bool {
     let letters = |text: &str, known: &str| {
         text.len() >= 2 && !text.starts_with("--") && text[1..].chars().all(|c| known.contains(c))
     };
+    let mut valued = false;
     for (at, word) in after.iter().enumerate() {
         // A word the shell fills in may be any option.
         if word.expands {
             return false;
+        }
+        // The value of the option before it.
+        if std::mem::take(&mut valued) {
+            continue;
         }
         let text = word.text.as_str();
         let code_follows = after.get(at + 1).is_some();
@@ -154,6 +166,11 @@ fn input_is_data(name: &str, shell: bool, after: &[super::reader::Word]) -> bool
             "python" | "python3" => {
                 if text == "-m" {
                     return code_follows;
+                }
+                // A warning filter or a switch of its own, attached or as the next word.
+                if text.starts_with("-W") || text.starts_with("-X") {
+                    valued = text.len() == 2;
+                    continue;
                 }
                 if !letters(text, "IuBEsSOqbc") {
                     return false;
@@ -197,7 +214,7 @@ fn input_is_data(name: &str, shell: bool, after: &[super::reader::Word]) -> bool
 /// editor a program starts, where its settings lie. One set in the text changes what the same
 /// words mean, so a command line that sets one is not read.
 pub(super) fn protected_name(name: &str) -> bool {
-    const NAMES: [&str; 27] = [
+    const NAMES: [&str; 51] = [
         "HOME",
         "PATH",
         "IFS",
@@ -225,11 +242,53 @@ pub(super) fn protected_name(name: &str) -> bool {
         "TAR_OPTIONS",
         "XDG_CONFIG_HOME",
         "SSH_ASKPASS",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "RUSTC",
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "RUSTDOC",
+        "EXINIT",
+        "VIMINIT",
+        "MANPAGER",
+        "BROWSER",
+        "SHELL",
+        "LESS",
+        "PERL5LIB",
+        "PERLLIB",
+        "RSYNC_RSH",
+        "AWKPATH",
+        "AWKLIBPATH",
+        "POSIXLY_CORRECT",
+        "BASH_COMPAT",
+        "EXECIGNORE",
+        "LESSKEY",
+        "LESSKEYIN",
+        "LESSKEY_CONTENT",
+        "SYSTEM_WGETRC",
+    ];
+    // gh's own switches that change only what it prints.
+    const GH_PLAIN: [&str; 7] = [
+        "GH_NO_HINTS",
+        "GH_PROMPT_DISABLED",
+        "GH_NO_UPDATE_NOTIFIER",
+        "GH_NO_EXTENSION_UPDATE_NOTIFIER",
+        "GH_SPINNER_DISABLED",
+        "GH_MDWIDTH",
+        "GH_FORCE_TTY",
     ];
     NAMES.contains(&name)
-        || ["GIT_", "LD_", "DYLD_", "BASH_FUNC_"]
-            .iter()
-            .any(|start| name.starts_with(start))
+        || (name.starts_with("GH_") && !GH_PLAIN.contains(&name))
+        || [
+            "GIT_",
+            "LD_",
+            "DYLD_",
+            "BASH_FUNC_",
+            "NPM_CONFIG_",
+            "npm_config_",
+        ]
+        .iter()
+        .any(|start| name.starts_with(start))
 }
 
 /// What a command holds that the grammar leaves out by its words, not its shape: a builtin
@@ -274,13 +333,41 @@ pub(super) fn left_out(
         // A file's commands run here, in this shell, and the text does not show them.
         "source" | "." => true,
         "alias" | "unalias" | "shopt" | "set" | "enable" | "read" | "mapfile" | "readarray"
-        | "getopts" | "let" | "unset" | "hash" | "bind" | "complete" | "coproc" => true,
-        // `printf -v NAME` sets a variable.
-        "printf" => after.iter().any(|word| word.text.starts_with("-v")),
-        // A function or a name that stands for another.
-        // Or a name the shell fills in (`export "$NAME"=x`).
+        | "getopts" | "let" | "unset" | "hash" | "bind" | "complete" | "compgen" | "compopt"
+        | "coproc" => true,
+        // `test -v 'a[$(…)]'` works the list's index out, which runs what it holds; `-R` and
+        // `wait -p NAME` read a name the same way.
+        // A word the shell fills in may be that `-v`: one outside quotes, one that starts
+        // with a `-`, or one followed by anything but a comparison or the end.
+        "test" | "[" => after.iter().enumerate().any(|(at, word)| {
+            const COMPARES: [&str; 17] = [
+                "=", "==", "!=", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef",
+                "<", ">", "-a", "-o", "]",
+            ];
+            matches!(word.text.as_str(), "-v" | "-R")
+                || (word.expands && word.text.starts_with('-'))
+                || (word.starts_open
+                    && (word.splits
+                        || after.get(at + 1).is_some_and(|next| {
+                            next.expands || !COMPARES.contains(&next.text.as_str())
+                        })))
+        }),
+        "wait" => after
+            .iter()
+            .any(|word| word.text.starts_with("-p") || word.starts_open),
+        // `printf -v NAME` sets a variable; a first word the shell fills in may be `-v`.
+        "printf" => {
+            after.iter().any(|word| word.text.starts_with("-v"))
+                || after.first().is_some_and(|word| word.starts_open)
+        }
+        // A function, a name that stands for another, a value worked out as arithmetic (which
+        // runs the `$(…)` it holds, from single quotes too), a list. Or a name the shell fills
+        // in (`export "$NAME"=x`, `export H$(…)=x`).
         _ if declares => after.iter().any(|word| {
-            word.text.starts_with('-') && word.text.contains(['f', 'n'])
+            word.text.starts_with(['-', '+']) && word.text.contains(['f', 'n', 'i', 'a', 'A'])
+                || word.name_open
+                // `NAME[…]=value`: the index is worked out, which runs what it holds.
+                || word.text.split('=').next().is_some_and(|name| name.contains('['))
                 || (word.expands && assignment(&word.text).is_none())
         }),
         _ => false,
@@ -294,6 +381,20 @@ pub(super) fn left_out(
     };
     let before = &words[..at.min(words.len())];
     if before.iter().any(sets) || (declares && after.iter().any(sets)) {
+        return Some(Unread::Setting);
+    }
+    // A name the shell fills in, set before a program or handed to `env` or `sudo`.
+    if before
+        .iter()
+        .any(|word| word.name_open && word.text.contains('='))
+    {
+        return Some(Unread::Setting);
+    }
+    // A loop sets its variable to each word in turn.
+    let looped = first
+        .filter(|at| words[*at].text == "for")
+        .and_then(|at| words.get(at + 1));
+    if looped.is_some_and(|word| word.expands || protected_name(&word.text)) {
         return Some(Unread::Setting);
     }
     // `export HOME` and the like hand on a name set some other way: nothing changes.

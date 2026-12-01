@@ -415,7 +415,7 @@ impl<'a> Written<'a> {
     fn of(word: &'a Word) -> Self {
         Written {
             path: word.text.as_str(),
-            open: word.unknown,
+            open: word.open(),
         }
     }
 }
@@ -430,6 +430,14 @@ pub(super) struct Writes<'a> {
     /// One of its options is not one the reader knows for that program, or the program writes
     /// files its words do not name (`patch`): what it writes cannot be told.
     pub unsure: bool,
+    /// What `sed -i.bak` or `perl -pi.bak` adds to the name of each file it edits, for the
+    /// copy it keeps: that copy is a file written too.
+    pub endings: Vec<&'a str>,
+    /// A copy is given a folder's own contents (`dir/`, `dir/.`): what lands in the target has
+    /// names the command line does not show.
+    pub contents: bool,
+    /// It unpacks an archive: the files it writes have names the command line does not show.
+    pub unpacks: bool,
 }
 
 /// Which of a program's plain words it writes.
@@ -752,6 +760,36 @@ pub(super) fn holds_protected(path: &str) -> bool {
         .any(|place| place.len() > parts.len() && place.starts_with(&parts))
 }
 
+/// Whether a path as a command names it is the project's own top folder, which holds protected
+/// places (`.git`, an agent's settings, `.mcp.json`): what is unpacked there by a name the
+/// command line does not show may be one of them.
+pub(super) fn is_project_root(path: &str, project_path: Option<&str>) -> bool {
+    let Some(folder) = project_path.filter(|folder| !folder.trim().is_empty()) else {
+        return false;
+    };
+    let project = normal(folder);
+    let project = project.trim_end_matches('/');
+    let named = at_home(path.trim());
+    let written = folded(&normal(&named));
+    let written = written.trim_end_matches('/');
+    if written.is_empty() || written == project {
+        return true;
+    }
+    let real =
+        crate::acp::approval::resolve_path_with_symlinks(Path::new(&named), Path::new(folder))
+            .map(|real| normal(&real.to_string_lossy()));
+    let followed = std::fs::canonicalize(folder)
+        .ok()
+        .map(|root| normal(&root.to_string_lossy()));
+    real.is_some_and(|real| {
+        let real = real.trim_end_matches('/');
+        real == project
+            || followed
+                .as_deref()
+                .is_some_and(|root| real == root.trim_end_matches('/'))
+    })
+}
+
 /// The name a copy or a download gets under a folder: the last part of its path or address,
 /// without what follows a `?` or a `#`. Empty for a folder's own contents (`dir/.`, `dir/`).
 pub(super) fn base_name(source: &str) -> &str {
@@ -789,6 +827,9 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
         files: command.writes.iter().map(Written::of).collect(),
         copied: Vec::new(),
         unsure: false,
+        endings: Vec::new(),
+        contents: false,
+        unpacks: false,
     };
     let Some(word) = words.get(command.program) else {
         return writes;
@@ -837,9 +878,9 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
                             || (option.len() == 1 && spec.written.contains(option));
                         if written {
                             let open = if is_next {
-                                next.is_some_and(|next| next.unknown)
+                                next.is_some_and(|next| next.open())
                             } else {
-                                word.unknown
+                                word.open()
                             };
                             writes.files.push(Written { path: value, open });
                             targeted = true;
@@ -860,6 +901,10 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
                 operands.len().saturating_sub(1)
             };
             writes.copied.extend(operands[..sources].iter().copied());
+            // BSD `cp` and `rsync` copy what is in a folder named with a `/` after it.
+            writes.contents = operands[..sources]
+                .iter()
+                .any(|source| source.text.ends_with('/') || base_name(&source.text).is_empty());
         }
         match spec.operands {
             Operands::All => writes
@@ -874,6 +919,7 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
             Operands::None => {}
         }
         // An archive is unpacked into the folder after `-d`, or the one `unzip` runs in.
+        writes.unpacks |= name == "unzip";
         if name == "unzip" && !after.iter().any(|word| word.text.starts_with("-d")) {
             writes.files.push(Written {
                 path: ".",
@@ -892,12 +938,12 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
         match name.as_str() {
             "dd" => {
                 // Every word of `dd` is `name=value`: one the shell fills in may be `of=`.
-                writes.unsure |= after.iter().any(|word| word.unknown);
+                writes.unsure |= after.iter().any(|word| word.open());
                 writes.unsure |= after.iter().any(|word| !plain(&word));
                 writes.files.extend(after.iter().filter_map(|word| {
                     word.text.strip_prefix("of=").map(|path| Written {
                         path,
-                        open: word.unknown,
+                        open: word.open(),
                     })
                 }));
             }
@@ -951,7 +997,7 @@ fn unpacked<'a>(after: &'a [Word], writes: &mut Writes<'a>) {
             let value = match attached {
                 Some(value) => Some(Written {
                     path: value,
-                    open: word.unknown,
+                    open: word.open(),
                 }),
                 None if takes => {
                     at += 1;
@@ -1004,7 +1050,7 @@ fn unpacked<'a>(after: &'a [Word], writes: &mut Writes<'a>) {
                 } else {
                     Some(Written {
                         path: rest,
-                        open: word.unknown,
+                        open: word.open(),
                     })
                 };
                 writes.unsure |= value.is_none();
@@ -1029,6 +1075,7 @@ fn unpacked<'a>(after: &'a [Word], writes: &mut Writes<'a>) {
             }
         }
     }
+    writes.unpacks |= mode == 'x';
     match mode {
         'x' if folders.is_empty() => writes.files.push(Written {
             path: ".",
@@ -1072,6 +1119,8 @@ fn downloaded<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
     };
     // wget saves where it runs unless told where; curl with `-O` does.
     let mut here = name == "wget";
+    // The words that are the value of an option naming a file: no address.
+    let mut values: Vec<usize> = Vec::new();
     for (at, word) in after.iter().enumerate() {
         let text = word.text.as_str();
         let value = after.get(at + 1);
@@ -1082,20 +1131,22 @@ fn downloaded<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
             if DOWNLOAD_FILES.contains(&option) {
                 writes.files.push(Written {
                     path: value,
-                    open: word.unknown,
+                    open: word.open(),
                 });
             }
         } else if DOWNLOAD_FILES.contains(&text) {
             writes.files.extend(value.map(Written::of));
+            values.push(at + 1);
         } else if let Some(cluster) = text.strip_prefix('-').filter(|rest| !rest.starts_with('-')) {
             // `-o file`, `-sSLo file`, `-ofile`.
             match cluster.char_indices().find(|(_, c)| letters.contains(c)) {
                 Some((found, c)) if found + c.len_utf8() == cluster.len() => {
                     writes.files.extend(value.map(Written::of));
+                    values.push(at + 1);
                 }
                 Some((found, c)) => writes.files.push(Written {
                     path: &cluster[found + c.len_utf8()..],
-                    open: word.unknown,
+                    open: word.open(),
                 }),
                 None => {}
             }
@@ -1108,10 +1159,30 @@ fn downloaded<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
             path: ".",
             open: false,
         });
-        // Saved under the name its address ends with.
-        writes
-            .copied
-            .extend(after.iter().filter(|word| word.text.contains("://")));
+        // Saved under the name its address ends with; an address needs no `https://`.
+        writes.copied.extend(
+            after
+                .iter()
+                .enumerate()
+                .filter(|(at, word)| {
+                    !values.contains(at) && !(word.text.starts_with('-') && word.text.len() > 1)
+                })
+                .map(|(_, word)| word),
+        );
+    }
+}
+
+/// The ending `sed -i` or `perl -pi` is given for the copy it keeps. One that holds a `*` or a
+/// `/` names the copy some other way (a folder, the name put where the `*` stands), which is
+/// not followed.
+fn ending_of<'a>(ending: &'a str, open: bool, writes: &mut Writes<'a>) {
+    if ending.is_empty() {
+        return;
+    }
+    if open || ending.contains(['*', '/']) {
+        writes.unsure = true;
+    } else {
+        writes.endings.push(ending);
     }
 }
 
@@ -1158,7 +1229,12 @@ fn edited_in_place<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
         if let Some(long) = text.strip_prefix("--") {
             let option = long.split('=').next().unwrap_or(long);
             match option {
-                "in-place" => in_place = true,
+                "in-place" => {
+                    in_place = true;
+                    if let Some((_, ending)) = long.split_once('=') {
+                        ending_of(ending, word.open(), writes);
+                    }
+                }
                 "expression" => {
                     script_given = true;
                     at += usize::from(!long.contains('='));
@@ -1183,11 +1259,16 @@ fn edited_in_place<'a>(name: &str, after: &'a [Word], writes: &mut Writes<'a>) {
                 // What follows `i` in the same word is the ending of the copy it keeps; BSD
                 // sed takes the next word for it when nothing does.
                 in_place = true;
-                let bare = index + letter.len_utf8() == letters.len();
+                let rest = &letters[index + letter.len_utf8()..];
+                let bare = rest.is_empty();
                 if name == "sed" && bare && crate::server::autopilot_hard_limits::BSD_SED {
-                    writes.unsure |= after.get(at).is_none_or(|ending| ending.unknown);
+                    match after.get(at) {
+                        Some(ending) => ending_of(&ending.text, ending.open(), writes),
+                        None => writes.unsure = true,
+                    }
                     at += 1;
                 }
+                ending_of(rest, word.open(), writes);
                 break;
             } else if valued.contains(letter) {
                 script_given |= matches!(letter, 'e' | 'E');

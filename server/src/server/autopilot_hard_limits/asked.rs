@@ -14,11 +14,11 @@ use super::words::{named_program, word_limits};
 use crate::autopilot::HardLimits;
 use crate::server::autopilot_command_phrases::asks;
 use crate::server::autopilot_limit_words::{
-    grammar, read, Command, Cwd, Outside, Unread, Unreads, Word,
+    grammar, read, same_shapes, Command, Cwd, Unread, Unreads, Word,
 };
 use crate::server::autopilot_write_reach::{
-    base_name, changes_files, deletes_files, holds_protected, makes_link, named_paths, reach,
-    written_by, Reach,
+    base_name, changes_files, deletes_files, holds_protected, is_project_root, makes_link,
+    named_paths, reach, written_by, Reach,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,6 +281,7 @@ pub(in crate::server) fn asked(
         // An option of a file program that is not one the reader knows: what it writes cannot
         // be told.
         found.wait(writes.unsure, Unread::Option);
+        found.wait(writes.contents, Unread::Path);
         // `rsync --delete` removes what its source does not hold from where it copies to.
         let removes = command.words.get(command.program).is_some_and(|word| {
             named_program(word) == "rsync"
@@ -289,6 +290,8 @@ pub(in crate::server) fn asked(
                     .any(|word| word.text.starts_with("--del"))
         });
         let copied = std::mem::take(&mut writes.copied);
+        let endings = std::mem::take(&mut writes.endings);
+        let unpacks = writes.unpacks;
         for file in writes.files {
             written += usize::from(!linker);
             // A path the shell fills in, or a relative one after a `cd` to a folder the text
@@ -302,7 +305,14 @@ pub(in crate::server) fn asked(
             };
             for place in places {
                 match found.reach(&place, project_path) {
-                    Reach::Inside => {}
+                    // An archive unpacked into the project's own top folder: what it holds
+                    // lands beside `.git` and the agents' settings by names not shown.
+                    Reach::Inside => {
+                        found.wait(
+                            unpacks && is_project_root(&place, project_path),
+                            Unread::Path,
+                        );
+                    }
                     Reach::Outside => {
                         writes_outside = true;
                         if removes {
@@ -314,13 +324,21 @@ pub(in crate::server) fn asked(
                     }
                     Reach::Protected => found.limits.add(Limit::WriteProtected),
                 }
-                // When it is a folder, each thing copied or saved there keeps its own name.
+                // The copy `sed -i.bak` keeps of it.
+                for ending in &endings {
+                    if found.reach(&format!("{place}{ending}"), project_path) == Reach::Protected {
+                        found.limits.add(Limit::WriteProtected);
+                    }
+                }
+                // When it is a folder, each thing copied or saved there keeps its own name. A
+                // folder's own contents (`dir/`, `dir/.`) and what a wildcard matches land
+                // there under names the command line does not show.
                 for source in &copied {
-                    let name = base_name(&source.text);
-                    if source.unknown {
+                    let name = base_name(source.text.trim_end_matches('/'));
+                    if source.open() || name.is_empty() {
                         found.wait(true, Unread::Path);
-                    } else if !name.is_empty()
-                        && found.reach(&format!("{place}/{name}"), project_path) == Reach::Protected
+                    } else if found.reach(&format!("{place}/{name}"), project_path)
+                        == Reach::Protected
                     {
                         found.limits.add(Limit::WriteProtected);
                     }
@@ -424,21 +442,12 @@ pub(in crate::server) fn asked(
     // program that only reads text, never a script for a shell or an interpreter.
     if shell {
         if let Some(outside) = gate.outside {
-            found.wait(
-                true,
-                match outside {
-                    Outside::Open => Unread::Open,
-                    Outside::Substitution => Unread::Substitution,
-                    Outside::Block => Unread::Block,
-                    Outside::Group => Unread::Group,
-                    Outside::Heredoc => Unread::Heredoc,
-                    Outside::Expansion => Unread::Expansion,
-                    Outside::Redirect => Unread::Redirect,
-                    Outside::Text => Unread::Text,
-                },
-            );
+            found.wait(true, outside.unread());
+        } else {
+            // The two readers split the text into the same commands, or neither is believed.
+            found.wait(!same_shapes(&gate.shapes, &reading.shapes), Unread::Other);
         }
-        for fed in &gate.fed {
+        for fed in gate.fed.iter().chain(&reading.fed) {
             let name = crate::server::autopilot_limit_words::program(fed);
             found.wait(!reads_text(name), Unread::Heredoc);
         }
@@ -504,6 +513,7 @@ pub(super) fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
                 splits: expands,
                 unknown: expands,
                 starts_open: expands,
+                ..Word::default()
             });
         }
     };
@@ -527,6 +537,7 @@ pub(super) fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
                         program: 0,
                         sure: true,
                         fed: false,
+                        inner: false,
                     });
                 }
             }
@@ -544,6 +555,7 @@ pub(super) fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
             program: 0,
             sure: true,
             fed: false,
+            inner: false,
         });
     }
     commands

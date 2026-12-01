@@ -174,6 +174,10 @@ pub(super) fn gh(command: &Command, index: usize, any: bool, found: &mut Found) 
                 }
                 // An alias makes a later `gh <name>` run a command this cannot see.
                 ("alias", "set" | "import") => found.wait(leave, Unread::Gh),
+                // gh's own settings: the editor, the pager and the browser it starts.
+                ("config", "set" | "clear-cache") if !any => {
+                    found.limits.add(Limit::WriteProtected);
+                }
                 _ => {}
             }
         }
