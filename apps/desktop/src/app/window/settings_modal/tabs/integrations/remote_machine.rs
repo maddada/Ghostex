@@ -63,6 +63,14 @@ impl RemoteIntegrations {
             .as_str()
             .map(str::to_string)
     }
+
+    /// Whether the machine's last answer came in and says it can already create symbolic links
+    /// (`Some(true)`); `None` before any answer.
+    pub(super) fn can_create_symlinks(&self) -> Option<bool> {
+        self.status
+            .as_ref()
+            .map(super::super::windows_link_notice::can_create_symlinks)
+    }
 }
 
 impl IntegrationsTab {
@@ -103,8 +111,10 @@ impl IntegrationsTab {
         );
     }
 
+    /// A picked machine's integrations; on Windows also this computer's own answer, which only the
+    /// Developer Mode notice reads (`can_create_symlinks`).
     pub(super) fn load_remote_integrations(&mut self, cx: &mut Context<Self>) {
-        if self.shown_machine.is_some() {
+        if self.shown_machine.is_some() || cfg!(target_os = "windows") {
             self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
         }
     }

@@ -535,16 +535,23 @@ impl Render for AgentsTab {
         ) {
             blocks.push(PageBlock::section("machinePicker", picker));
         }
-        // A remote machine's own CLI answers say its platform; this computer's is the build's.
+        // A remote machine's own CLI answers say its platform; this computer's is the build's. The
+        // notice waits for the machine's answers, which say when it can already make symbolic
+        // links (Developer Mode on), so it never flashes before hiding.
         let windows = match &self.shown_machine {
             Some(_) => self
                 .cli
                 .list
                 .values()
                 .any(|state| windows_link_notice::is_windows(Some(&state.platform))),
-            None => cfg!(target_os = "windows"),
+            None => cfg!(target_os = "windows") && !self.cli.list.is_empty(),
         };
-        if windows {
+        let links_work = self
+            .cli
+            .list
+            .values()
+            .any(|state| state.can_create_symlinks);
+        if windows && !links_work {
             let remote_name = self
                 .shown_machine
                 .as_ref()

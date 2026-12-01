@@ -1,6 +1,7 @@
 //! The Windows Developer Mode notice at the top of Settings > Agents and Settings > Integrations,
 //! shown only while the machine those pages install onto runs Windows (the picked remote machine,
-//! or this computer when Ghostex runs on Windows). It folds to its warning icon in the same spot
+//! or this computer when Ghostex runs on Windows) and its gxserver has answered without saying it
+//! can already create symbolic links (`can_create_symlinks`). It folds to its warning icon in the same spot
 //! and opens again from it; folded or open is one remembered state for both pages
 //! (`windowsLinkNoticeCollapsed` in `settingsModalNavigation`, SettingsStore).
 //!
@@ -44,6 +45,16 @@ pub(crate) fn notice_lines(remote_name: Option<&str>) -> (String, String) {
 /// Whether a gxserver's `platform` (`windows`, `macos`, `linux`) is Windows.
 pub(crate) fn is_windows(platform: Option<&str>) -> bool {
     platform.is_some_and(|platform| platform.eq_ignore_ascii_case("windows"))
+}
+
+/// Whether a gxserver answer says that machine can already create symbolic links (Developer Mode
+/// on, or gxserver running as administrator; `canCreateSymlinks`, server/src/platform/symlinks.rs),
+/// so the notice has nothing to recommend. An older gxserver leaves the field out and keeps it.
+pub(crate) fn can_create_symlinks(answer: &serde_json::Value) -> bool {
+    answer
+        .get("canCreateSymlinks")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
 }
 
 /// The notice, open or folded to its icon. Callers show it only for a Windows machine.
@@ -183,5 +194,10 @@ mod tests {
         assert!(!is_windows(Some("macos")));
         assert!(!is_windows(Some("linux")));
         assert!(!is_windows(None));
+        // A machine that can already make symbolic links (Developer Mode on) hides it; an older
+        // gxserver that does not say keeps it.
+        assert!(can_create_symlinks(&json!({ "canCreateSymlinks": true })));
+        assert!(!can_create_symlinks(&json!({ "canCreateSymlinks": false })));
+        assert!(!can_create_symlinks(&json!({ "platform": "windows" })));
     }
 }
