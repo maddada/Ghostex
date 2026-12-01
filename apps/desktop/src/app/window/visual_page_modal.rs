@@ -643,12 +643,16 @@ impl GpuiVisualPageModalWindow {
                         return None;
                     }
                     let main = main_window_frame(cx)?;
+                    let native = crate::app::helpers::cef_parent_native_view(window).ok()?;
+                    // Left on another display, it is a window of its own there and stays
+                    // (CDXC:SessionChat 2026-12-01 in frame.rs).
+                    let held_by_main =
+                        crate::app::ghostex_capture::platform::has_parent(native as usize);
                     let to = frame::settle(
                         main,
                         frame::shared_frame(window),
-                        &frame::Screens::now(main, cx),
+                        &frame::Screens::now(main, held_by_main, cx),
                     )?;
-                    let native = crate::app::helpers::cef_parent_native_view(window).ok()?;
                     Some((native as usize, to, window.scale_factor()))
                 })
                 .ok()
