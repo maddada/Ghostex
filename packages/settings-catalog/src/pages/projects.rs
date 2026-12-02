@@ -45,8 +45,6 @@ pub(crate) fn global_defaults() -> Section {
         "Global Defaults",
         vec![
             row("globalWorktreeCommand", "Global worktree command", "Worktree command every project uses unless it sets its own."),
-            row("globalTicketKey", "Global ticket key", "Ticket key every project uses unless it sets its own."),
-            row("globalBeadsDirectory", "Global Beads directory", "Beads directory every project uses unless it sets its own."),
             row("globalDocsDirectory", "Global Docs directory", "Extra folder the Files view shows in every project, alongside that project's own docs."),
         ],
     )

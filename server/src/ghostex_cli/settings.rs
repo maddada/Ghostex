@@ -62,6 +62,7 @@ const SETTINGS_MODAL_TABS: &[&str] = &[
     "security",
     "actions",
     "openTargets",
+    "beads",
     "hotkeys",
     "debugging",
     "about",

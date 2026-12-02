@@ -538,11 +538,17 @@ impl IntegrationsTab {
                 None,
             )),
             Some(tools) => {
+                let beads_on = self
+                    .store
+                    .read(cx)
+                    .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
                 // PowerShell 7 has its own row in General > Terminal; a remote machine's Fast
                 // Computer & Browser Use and SpaceO have theirs in their own sections.
                 for tool in tools.iter().filter(|tool| {
+                    let tool_id = id(tool);
                     tool["supported"] == true
-                        && !matches!(id(tool).as_str(), "powershell" | "trycua" | "spaceo")
+                        && !matches!(tool_id.as_str(), "powershell" | "trycua" | "spaceo")
+                        && (beads_on || tool_id != "beads")
                 }) {
                     rows.push(self.managed_tool_row(p, tool, cx));
                     let key = id(tool);

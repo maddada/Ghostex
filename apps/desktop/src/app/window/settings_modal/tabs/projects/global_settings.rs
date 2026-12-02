@@ -4,7 +4,7 @@ use super::super::super::fields::{FieldStates, settings_section, settings_textar
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_section};
 use super::super::super::store::SettingsValues;
-use super::{ProjectsTab, plain_row, ticket_key};
+use super::{ProjectsTab, plain_row};
 use gpui::{AnyElement, Context, IntoElement as _, SharedString, Window};
 
 impl ProjectsTab {
@@ -19,8 +19,6 @@ impl ProjectsTab {
     ) -> Vec<AnyElement> {
         let p = *p;
         let global_command = values.string("globalWorktreeCommand");
-        let global_key = values.string("globalBeadsDisplayKey");
-        let global_beads = values.string("globalBeadsDirectory");
         let global_docs = values.string("globalDocsDirectory");
         let mut sections: Vec<AnyElement> = Vec::new();
 
@@ -115,54 +113,6 @@ impl ProjectsTab {
                     settings_textarea(&p, &command_state, 96.0, false, false, window, cx),
                     cx,
                 ),
-                {
-                    let input = self.setting_input(
-                        &p,
-                        "globalBeadsDisplayKey",
-                        &global_key,
-                        "ZMX",
-                        Some(super::super::super::fields::CONTROL_LANE_WIDTH),
-                        Some(ticket_key),
-                        window,
-                        cx,
-                    );
-                    plain_row(
-                        &p,
-                        &SharedString::from("global-ticket-key"),
-                        "Ticket key",
-                        Some(
-                            "Ticket prefix for every project board unless the project sets its own key.",
-                        ),
-                        None,
-                        false,
-                        input,
-                        cx,
-                    )
-                },
-                {
-                    let input = self.setting_input(
-                        &p,
-                        "globalBeadsDirectory",
-                        &global_beads,
-                        "/Users/you/code/my-repo",
-                        None,
-                        None,
-                        window,
-                        cx,
-                    );
-                    plain_row(
-                        &p,
-                        &SharedString::from("global-beads-directory"),
-                        "Beads directory",
-                        Some(
-                            "Absolute path every Project board reads its Beads workspace (.beads) from unless the project sets its own directory. Leave blank to keep using each project root.",
-                        ),
-                        None,
-                        true,
-                        input,
-                        cx,
-                    )
-                },
                 {
                     let input = self.setting_input(
                         &p,
