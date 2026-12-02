@@ -2313,20 +2313,47 @@ fn stop_claude_turn_or_kill(
         return ClaudeStopOutcome::Stopped;
     }
     let deadline = Instant::now() + wait_timeout;
-    let send_ok = match proc
-        .transport
-        .send_control_request_no_wait(json!({ "subtype": "interrupt" }))
-    {
-        Ok(()) => true,
-        Err(err) => {
-            eprintln!("[Claude Native] Warning: interrupt control_request write failed: {err}");
-            false
+    // Re-check turn state after cancelling pending permissions so we never send a late
+    // `interrupt` into a queued follow-up turn that started while we were cancelling permissions.
+    let should_send_interrupt = {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        if s.child_exited {
+            None
+        } else if !s.working {
+            return ClaudeStopOutcome::Stopped;
+        } else if s.completed_turns != last_seen_turns {
+            if !require_idle {
+                return ClaudeStopOutcome::Stopped;
+            }
+            last_seen_turns = s.completed_turns;
+            s.last_turn_interrupted = true;
+            s.turn_interrupt_requested = true;
+            Some(())
+        } else {
+            Some(())
         }
+    };
+    let send_ok = if should_send_interrupt.is_some() {
+        match proc
+            .transport
+            .send_control_request_no_wait(json!({ "subtype": "interrupt" }))
+        {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("[Claude Native] Warning: interrupt control_request write failed: {err}");
+                false
+            }
+        }
+    } else {
+        false
     };
     if send_ok {
         let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
         loop {
-            if !guard.working || guard.child_exited {
+            if guard.child_exited {
+                break;
+            }
+            if !guard.working {
                 return ClaudeStopOutcome::Stopped;
             }
             if guard.completed_turns != last_seen_turns {
@@ -2338,9 +2365,28 @@ fn stop_claude_turn_or_kill(
                 guard.turn_interrupt_requested = true;
                 drop(guard);
                 cancel_all_pending_claude(&proc.transport, state);
-                let _ = proc
+                let still_live = {
+                    let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                    if s.child_exited {
+                        false
+                    } else if !s.working {
+                        return ClaudeStopOutcome::Stopped;
+                    } else {
+                        true
+                    }
+                };
+                if !still_live {
+                    break;
+                }
+                if let Err(err) = proc
                     .transport
-                    .send_control_request_no_wait(json!({ "subtype": "interrupt" }));
+                    .send_control_request_no_wait(json!({ "subtype": "interrupt" }))
+                {
+                    eprintln!(
+                        "[Claude Native] Warning: follow-up interrupt control_request write failed: {err}"
+                    );
+                    break;
+                }
                 guard = state.lock().unwrap_or_else(|p| p.into_inner());
                 continue;
             }
@@ -2356,8 +2402,9 @@ fn stop_claude_turn_or_kill(
         }
     }
 
-    // The aborted turn's `result` did not arrive in time: kill the wedged Claude process under a
-    // fresh generation so stale events/results can never correlate with future turns.
+    // The aborted turn's `result` did not arrive in time (or the child exited during interrupt):
+    // clean up the old Claude process under a fresh generation so stale events/results can never
+    // correlate with future turns.
     process_gen.fetch_add(1, Ordering::AcqRel);
     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
     stop_claude_gracefully(
@@ -2373,6 +2420,7 @@ fn stop_claude_turn_or_kill(
         s.compacting = false;
         s.compacting_started_at = None;
         s.active_turn_user_msg = None;
+        s.pending_auth_retry = None;
         s.last_error = None;
         s.last_auth_error = None;
         s.last_turn_stop_error = None;
@@ -2869,7 +2917,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             .cloned()
             .unwrap_or_default();
 
-        for cmd in commands {
+        let mut cmd_iter = commands.into_iter();
+        while let Some(cmd) = cmd_iter.next() {
             let id = cmd.get("id").and_then(Value::as_str).unwrap_or_default();
             let kind = cmd.get("kind").and_then(Value::as_str).unwrap_or_default();
             let params = cmd.get("params").cloned().unwrap_or(Value::Null);
@@ -2895,6 +2944,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     activity.sync();
                     ep.ack(id, true, json!({ "aborted": true }), None);
                     if outcome == ClaudeStopOutcome::NeedsRestart {
+                        ep.defer_batched_commands_on_restart(cmd_iter.by_ref());
                         if let Err(err) = restart_claude_after_stop(
                             &mut proc,
                             spec,
@@ -2918,6 +2968,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         } else {
                             activity.sync();
                         }
+                        break;
                     }
                 }
                 "approve" => {

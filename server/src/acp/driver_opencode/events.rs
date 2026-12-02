@@ -433,6 +433,7 @@ fn handle_sse_event(
         "session.execution.failed" => {
             let err_val = data.get("error").unwrap_or(data);
             let (code, msg) = readable_provider_error_message(err_val);
+            let is_abort = is_opencode_abort_error(code.as_deref(), &msg);
             let msg = if msg.is_empty() {
                 "OpenCode failed to complete the turn.".to_string()
             } else {
@@ -447,11 +448,19 @@ fn handle_sse_event(
                 s.clear_live_turn_output();
                 s.live_parts.clear();
                 s.pending_requests.retain(|r| r.session_id != main_sid);
-                if is_auth_error(code.as_deref(), &msg) {
-                    s.last_auth_error = Some(msg.clone());
+                if is_abort || s.last_turn_interrupted {
+                    s.last_turn_interrupted = true;
+                    s.last_error = None;
+                    s.last_turn_stop_error = None;
+                    s.last_auth_error = None;
+                } else {
+                    if is_auth_error(code.as_deref(), &msg) {
+                        s.last_auth_error = Some(msg.clone());
+                    }
+                    s.last_turn_stop_error =
+                        Some(code.clone().unwrap_or_else(|| "error".to_string()));
+                    s.last_error = Some((code, msg));
                 }
-                s.last_turn_stop_error = Some(code.clone().unwrap_or_else(|| "error".to_string()));
-                s.last_error = Some((code, msg));
             }
             reconcile_session(http, state, activity, true);
         }
@@ -603,14 +612,7 @@ fn handle_sse_event(
         "session.step.failed" => {
             if let Some(err) = data.get("error").filter(|v| !v.is_null()) {
                 let (code, msg) = readable_provider_error_message(err);
-                let lower_msg = msg.to_ascii_lowercase();
-                let is_abort = code.as_deref().is_some_and(|c| {
-                    let lc = c.to_ascii_lowercase();
-                    lc.contains("abort") || lc.contains("cancel") || lc.contains("interrupt")
-                }) || lower_msg.contains("aborted")
-                    || lower_msg.contains("cancelled")
-                    || lower_msg.contains("canceled")
-                    || lower_msg.contains("interrupted");
+                let is_abort = is_opencode_abort_error(code.as_deref(), &msg);
                 if !msg.is_empty() && !is_abort {
                     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                     if !s.last_turn_interrupted {
@@ -743,4 +745,15 @@ fn handle_sse_event(
         }
         _ => {}
     }
+}
+
+fn is_opencode_abort_error(code: Option<&str>, msg: &str) -> bool {
+    let lower_msg = msg.to_ascii_lowercase();
+    code.is_some_and(|c| {
+        let lc = c.to_ascii_lowercase();
+        lc.contains("abort") || lc.contains("cancel") || lc.contains("interrupt")
+    }) || lower_msg.contains("aborted")
+        || lower_msg.contains("cancelled")
+        || lower_msg.contains("canceled")
+        || lower_msg.contains("interrupted")
 }

@@ -3770,7 +3770,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 }
             }
         }
-        let stalled_retry = {
+        let stalled_retry_message = {
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             match s.retry_started_at {
                 Some(at) if s.working && at.elapsed() >= CODEX_RETRY_BUDGET => {
@@ -3779,23 +3779,20 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .take()
                         .unwrap_or_else(|| "Codex could not reach the model.".to_string());
                     s.retry_started_at = None;
-                    // Set before the interrupt, so the interrupted `turn/completed` keeps it.
+                    let msg = format!("Codex kept retrying for 10 minutes and gave up: {said}");
                     s.last_turn_stop_error = Some("error".to_string());
-                    s.last_error = Some((
-                        None,
-                        format!("Codex kept retrying for 10 minutes and gave up: {said}"),
-                    ));
-                    true
+                    s.last_error = Some((None, msg.clone()));
+                    Some(msg)
                 }
                 Some(_) if !s.working => {
                     s.retry_started_at = None;
                     s.retry_message = None;
-                    false
+                    None
                 }
-                _ => false,
+                _ => None,
             }
         };
-        if stalled_retry {
+        if let Some(stalled_message) = stalled_retry_message {
             eprintln!("[Codex Native] Retries ran past the budget; ending the turn.");
             interrupt_active_codex_turn(&proc_opt, &state);
             if state.lock().unwrap_or_else(|p| p.into_inner()).working {
@@ -3811,11 +3808,14 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     eprintln!("[Codex Native] Failed to restart after stalled retries: {err}");
                 }
             }
-            // A failed turn, not one the user stopped.
-            state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .last_turn_interrupted = false;
+            // A failed turn, not one the user stopped: re-apply the stalled-retry error after
+            // interrupt/restart cleared interrupted-turn errors.
+            {
+                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                s.last_turn_interrupted = false;
+                s.last_turn_stop_error = Some("error".to_string());
+                s.last_error = Some((None, stalled_message));
+            }
             activity.sync();
         }
         let Some(ep) = endpoint.as_ref() else {
@@ -3897,7 +3897,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             .cloned()
             .unwrap_or_default();
 
-        for cmd in commands {
+        let mut cmd_iter = commands.into_iter();
+        while let Some(cmd) = cmd_iter.next() {
             let id = cmd.get("id").and_then(Value::as_str).unwrap_or_default();
             let kind = cmd.get("kind").and_then(Value::as_str).unwrap_or_default();
             let params = cmd.get("params").cloned().unwrap_or(Value::Null);
@@ -3943,6 +3944,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     activity.sync();
                     ep.ack(id, true, json!({ "aborted": true }), None);
                     if needs_restart {
+                        ep.defer_batched_commands_on_restart(cmd_iter.by_ref());
                         if let Err(err) = restart_codex_process(
                             &mut proc_opt,
                             &spawn_cfg,
@@ -3956,6 +3958,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 "[Codex Native] Warning: could not restart Codex after stop: {err}"
                             );
                         }
+                        break;
                     }
                 }
                 "approve" => {

@@ -327,6 +327,12 @@ pub(crate) async fn send(
             message: "The Native host is reconnecting. Your message will be retried automatically."
                 .to_string(),
         }),
+        Err(ChannelError::Failed(message)) if message == "ACP_AGENT_RESTARTING" => {
+            Err(DomainStateError {
+                code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
+                message: "The Native agent is restarting after an interrupt. Your message is queued and will send as soon as it is ready.".to_string(),
+            })
+        }
         Err(ChannelError::Failed(message)) if message == "ACP_AGENT_BUSY" => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY,
             message: "The agent is currently replying. Your message is queued and delivers when the current reply ends.".to_string(),
@@ -379,6 +385,12 @@ pub(crate) async fn steer(
             message: "The Native host is reconnecting. Your answer will be retried automatically."
                 .to_string(),
         }),
+        Err(ChannelError::Failed(message)) if message == "ACP_AGENT_RESTARTING" => {
+            Err(DomainStateError {
+                code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
+                message: "The Native agent is restarting after an interrupt. Your answer will be retried automatically.".to_string(),
+            })
+        }
         Err(ChannelError::Failed(message)) => Err(DomainStateError {
             code: "invalidState",
             message,
@@ -395,6 +407,9 @@ fn abort_error_means_already_stopped(message: &str) -> bool {
     [
         "no active turn",
         "no turn in progress",
+        "no turn running",
+        "turn is not running",
+        "turn not running",
         "already finished",
         "already completed",
         "already ended",
@@ -402,8 +417,6 @@ fn abort_error_means_already_stopped(message: &str) -> bool {
         "already canceled",
         "already interrupted",
         "already stopped",
-        "not running",
-        "not working",
         "nothing to cancel",
         "nothing to interrupt",
         "nothing to stop",

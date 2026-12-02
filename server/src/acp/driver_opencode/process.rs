@@ -643,8 +643,13 @@ pub(super) fn spawn_and_init_opencode(
     })
 }
 
-pub(super) fn stop_session_shells(http: &OpenCodeHttp, session_id: &str, directory: &str) {
-    let _ = stop_session_shells_counted(http, session_id, directory, None);
+pub(super) fn stop_session_shells(
+    http: &OpenCodeHttp,
+    session_id: &str,
+    directory: &str,
+    deadline: Option<Instant>,
+) {
+    let _ = stop_session_shells_counted_until(http, session_id, directory, None, deadline);
 }
 
 /// Stops the session's running shells (one with `only_shell_id`) and says how many stopped and how
@@ -655,41 +660,64 @@ pub(super) fn stop_session_shells_counted(
     directory: &str,
     only_shell_id: Option<&str>,
 ) -> Result<(usize, usize), String> {
+    stop_session_shells_counted_until(http, session_id, directory, only_shell_id, None)
+}
+
+fn stop_session_shells_counted_until(
+    http: &OpenCodeHttp,
+    session_id: &str,
+    directory: &str,
+    only_shell_id: Option<&str>,
+    deadline: Option<Instant>,
+) -> Result<(usize, usize), String> {
+    let bounded_timeout = || -> Option<Duration> {
+        match deadline {
+            Some(until) => {
+                let remaining = until.saturating_duration_since(Instant::now());
+                (!remaining.is_zero()).then(|| remaining.min(HTTP_TIMEOUT))
+            }
+            None => Some(HTTP_TIMEOUT),
+        }
+    };
     let mut shell_ids = Vec::new();
-    if let Ok(messages) = http.fetch_messages(session_id) {
-        for m in messages {
-            if m["type"] == "shell" && m["status"] == "running" {
-                if let Some(sh) = m["shellID"]
-                    .as_str()
-                    .filter(|id| crate::session_chat_opencode::safe_id(id))
-                {
-                    if only_shell_id.is_none_or(|wanted| wanted == sh)
-                        && !shell_ids.iter().any(|e| e == sh)
+    if bounded_timeout().is_some() {
+        if let Ok(messages) = http.fetch_messages_until(session_id, deadline) {
+            for m in messages {
+                if m["type"] == "shell" && m["status"] == "running" {
+                    if let Some(sh) = m["shellID"]
+                        .as_str()
+                        .filter(|id| crate::session_chat_opencode::safe_id(id))
                     {
-                        shell_ids.push(sh.to_string());
+                        if only_shell_id.is_none_or(|wanted| wanted == sh)
+                            && !shell_ids.iter().any(|e| e == sh)
+                        {
+                            shell_ids.push(sh.to_string());
+                        }
                     }
                 }
             }
         }
     }
-    if let Ok(shells) = http.request_in("GET", "/api/shell", directory, None, HTTP_TIMEOUT) {
-        for sh in shells
-            .get("data")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if sh.pointer("/metadata/sessionID").and_then(Value::as_str) == Some(session_id)
-                && sh["status"] == "running"
+    if let Some(timeout) = bounded_timeout() {
+        if let Ok(shells) = http.request_in("GET", "/api/shell", directory, None, timeout) {
+            for sh in shells
+                .get("data")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
             {
-                if let Some(id) = sh["id"]
-                    .as_str()
-                    .filter(|id| crate::session_chat_opencode::safe_id(id))
+                if sh.pointer("/metadata/sessionID").and_then(Value::as_str) == Some(session_id)
+                    && sh["status"] == "running"
                 {
-                    if only_shell_id.is_none_or(|wanted| wanted == id)
-                        && !shell_ids.iter().any(|e| e == id)
+                    if let Some(id) = sh["id"]
+                        .as_str()
+                        .filter(|id| crate::session_chat_opencode::safe_id(id))
                     {
-                        shell_ids.push(id.to_string());
+                        if only_shell_id.is_none_or(|wanted| wanted == id)
+                            && !shell_ids.iter().any(|e| e == id)
+                        {
+                            shell_ids.push(id.to_string());
+                        }
                     }
                 }
             }
@@ -708,12 +736,15 @@ pub(super) fn stop_session_shells_counted(
     let mut refused = 0;
     let mut first_error = None;
     for sh in &shell_ids {
+        let Some(timeout) = bounded_timeout() else {
+            break;
+        };
         match http.request_in(
             "DELETE",
             &format!("/api/shell/{sh}"),
             directory,
             None,
-            HTTP_TIMEOUT,
+            timeout,
         ) {
             Ok(_) => stopped += 1,
             Err(error) => {
@@ -772,7 +803,7 @@ pub(super) fn interrupt_active_turn(
                 remaining.min(Duration::from_secs(3)),
             );
         }
-        stop_session_shells(http, sid, cwd);
+        stop_session_shells(http, sid, cwd, Some(deadline));
     }
     while Instant::now() < deadline {
         if !state.lock().unwrap_or_else(|p| p.into_inner()).working {
@@ -786,6 +817,8 @@ pub(super) fn interrupt_active_turn(
         s.compacting = false;
         s.compacting_started_at = None;
         s.last_error = None;
+        s.last_turn_stop_error = None;
+        s.last_auth_error = None;
         s.running_shells.clear();
         s.clear_live_turn_output();
     }

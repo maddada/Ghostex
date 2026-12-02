@@ -559,6 +559,28 @@ impl GxserverEndpoint {
         let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(5));
     }
 
+    /// Defer any remaining commands drained in the same poll batch before a slow post-abort
+    /// subprocess restart so stale commands neither run against a dead process nor time out
+    /// waiting on a restart. `send` / `steer` map `"ACP_AGENT_RESTARTING"` to
+    /// `SESSION_CHAT_SESSION_STARTING` in `acp/channel.rs` and retry once the host resumes.
+    pub(super) fn defer_batched_commands_on_restart<I>(&self, remaining: I)
+    where
+        I: Iterator<Item = Value>,
+    {
+        for rem in remaining {
+            let rem_id = rem.get("id").and_then(Value::as_str).unwrap_or_default();
+            let rem_kind = rem.get("kind").and_then(Value::as_str).unwrap_or_default();
+            if rem_id.is_empty() {
+                continue;
+            }
+            if rem_kind == "abort" {
+                self.ack(rem_id, true, json!({ "aborted": true }), None);
+            } else {
+                self.ack(rem_id, false, Value::Null, Some("ACP_AGENT_RESTARTING"));
+            }
+        }
+    }
+
     /// The files and folders this session's coordinator handed it to read, as `(path, is a
     /// folder)` (coordinators/read_grants.rs). Empty when gxserver does not answer.
     pub(super) fn read_grants(&self, family: &str) -> Vec<(PathBuf, bool)> {
