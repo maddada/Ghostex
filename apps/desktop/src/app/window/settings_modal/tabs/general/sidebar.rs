@@ -645,7 +645,7 @@ fn session_cards_section(
         s,
         "cleanUpMergedThreads",
         "Clean up merged threads by themselves",
-        "A coordinator's thread whose pull request is merged has its worktree removed and goes to sleep by itself, but only when the worktree has no uncommitted or unpushed changes and the thread neither works nor waits on you. The coordinator's banner says which ones were cleaned up, with Undo; the rest wait in the banner for Clean up all or Keep.",
+        "A coordinator's thread whose pull request is merged has its worktree removed and goes to sleep by itself, but only when the worktree has no uncommitted or unpushed changes and the thread neither works nor waits on you. The coordinator's Links pop-out (hover the coordinator; Links sheet on the phone) lists which ones were cleaned up, with Undo; the rest wait under Merged worktrees for Clean up or Keep.",
         false,
         cx,
     ));

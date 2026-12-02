@@ -8546,9 +8546,11 @@ uncommitted changes is kept) or Keep, once per PR; `ghostex issues cleanup
 PR badge shows a merge icon and the PR number: click it (tap it on the phone) for
 Clean up and Keep, or right-click the session (long-press on the phone) for Clean
 Up Worktree and Keep Worktree.
-A coordinator's threads share one banner under their coordinator instead: "N merged
-worktrees" with Clean up all and Keep, which answer them all at once (`ghostex issues
-cleanup-threads <coordinator> clean-up|keep`). With **Clean up merged threads by
+A coordinator's merged threads appear instead in a collapsible "Merged worktrees"
+section in the coordinator's Links pop-out (hover the coordinator in the sidebar; open
+its Links sheet on the phone), with Clean up and Keep in the section header to answer
+them all at once (`ghostex issues cleanup-threads <coordinator> clean-up|keep`), plus
+per-worktree Clean up and Keep buttons on each row. With **Clean up merged threads by
 themselves** on (Settings > Session Cards, off by default), Ghostex removes a merged
 thread's worktree and puts the thread to sleep on its own, but only for a thread its
 coordinator started (never one it adopted, and never a coordinator or your own session),
@@ -8560,14 +8562,14 @@ changes git status hides, and no commits outside the merged PR. Build and cache 
 `.pytest_cache`, `coverage`, `.cache`) and `.DS_Store` and `*.tsbuildinfo` files count as
 rebuildable and may go, so a local database kept inside `build/`, `dist/` or `target/` is
 removed with them; keep it elsewhere in the worktree to have the worktree kept. It keeps the branch.
-Clean up and Clean up all keep such worktrees too and say why, and the banner says
-"N kept: <why>". A cleaned-up thread stays where it was: waking it or messaging it is
+Clean up keeps such worktrees too and says why ("Kept: <why>" on each kept worktree's
+row). A cleaned-up thread stays where it was: waking it or messaging it is
 refused (a message to it too, with what to do), never moved onto your own
-checkout; Undo in the banner puts the worktree back on its branch and the thread
-can run again, whether Ghostex cleaned it up or you did. The banner
-says "Cleaned up N worktrees" with Undo (`ghostex issues cleanup-threads <coordinator>
-undo`, or `dismiss` to hide the line); anything it could not clean up stays in the
-banner. Finished threads (PR merged, nothing running or waiting) fold behind the
+checkout; Undo in the Merged worktrees section puts the worktree back on its branch and the thread
+can run again, whether Ghostex cleaned it up or you did. After cleanup, the section
+shows "Cleaned up N worktrees" with Undo (`ghostex issues cleanup-threads <coordinator>
+undo`, or `dismiss` to hide the line); anything it could not clean up stays listed in
+the section. Finished threads (PR merged, nothing running or waiting) fold behind the
 coordinator's "N finished threads" row however recently they ran. Turn **Offer Clean
 up when a PR merges** off in Settings > Session Cards to never get it, which also
 stops the cleanup on its own (on by default). With **Title sessions by their branch** on (same page, in its Power User Flags, off
