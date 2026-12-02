@@ -351,7 +351,7 @@ impl TranscriptTimestampFloor {
     }
 }
 
-fn is_compact_boundary_row(message: &SessionChatMessage) -> bool {
+pub(crate) fn is_compact_boundary_row(message: &SessionChatMessage) -> bool {
     message.role == SessionChatRole::System
         && message.source == SessionChatSource::Transcript
         && message_text(message).trim() == CONTEXT_COMPACTED_STATUS_TEXT
@@ -1063,6 +1063,12 @@ impl SessionChatIncrementalState {
     /// Hands the tail read's newest row time to the append stream. Call AFTER `rebase`.
     pub fn seed_last_message_timestamp(&mut self, timestamp: Option<i64>) {
         self.timestamp_floor.seed(timestamp);
+    }
+
+    /// Hands the tail read's full timestamp floor (including pre-compaction state when the tail
+    /// ends at `compact_boundary`) to the append stream. Call AFTER `rebase`.
+    pub(crate) fn seed_timestamp_floor(&mut self, floor: TranscriptTimestampFloor) {
+        self.timestamp_floor = floor;
     }
 
     /// `true` once this stream has seen a row that moved the conversation onto

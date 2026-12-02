@@ -81,12 +81,7 @@ fn follower_snapshot_drain(
         state
             .incremental
             .seed_codex_thoughts(tail.codex_thoughts.clone());
-        state.incremental.seed_last_message_timestamp(
-            tail.messages
-                .iter()
-                .rev()
-                .find_map(|message| message.timestamp),
-        );
+        state.incremental.seed_timestamp_floor(tail.timestamp_floor);
         // Pick up anything written after consumed_to before we settle.
         let mut appended_lifecycle: Option<SessionChatTurnLifecycle> = None;
         let mut capture_lifecycle =

@@ -558,39 +558,14 @@ pub fn fold_model_effort_pairs(messages: &[ChatRow]) -> Vec<ChatRow> {
 
 /// A bare transcript-decoded `"Context compacted"` system row (Claude's `compact_boundary`,
 /// Codex's `ContextCompaction`, Hermes/Antigravity/Copilot/OpenCode compaction records).
-pub(crate) fn is_bare_compaction_boundary(message: &ChatMessage) -> bool {
+fn is_bare_compaction_boundary(message: &ChatMessage) -> bool {
     message.role == ChatRole::System
         && message.source == ChatSource::Transcript
         && js_trim(&joined_text(&message.blocks)) == CONTEXT_COMPACTED_LABEL
 }
 
-/// Claude's idle-compaction informational notice ("Compacted while idle, before the prompt cache
-/// expired...").
-fn is_idle_compaction_notice(message: &ChatMessage, text: &str) -> bool {
-    message.role == ChatRole::System
-        && message.source == ChatSource::Transcript
-        && text.starts_with(IDLE_COMPACTION_PREFIX)
-}
-
-/// Claude's `/compact` `<local-command-stdout>` row ("Compacted", plus any successful PostCompact
-/// hook receipts).
-pub(crate) fn is_compaction_stdout_message(message: &ChatMessage) -> bool {
-    if message.role != ChatRole::User {
-        return false;
-    }
-    let joined = joined_text(&message.blocks);
-    let text = js_trim(&joined);
-    harness_injected_turn_label(text).as_deref() == Some("Local command output")
-        && is_compaction_command_output(text)
-}
-
-/// A surfaced `/compact` (or `/compact <instructions>`) user bubble recorded in the transcript.
-pub(crate) fn is_compact_command_bubble(message: &ChatMessage) -> bool {
-    if message.role != ChatRole::User || message.source != ChatSource::Transcript {
-        return false;
-    }
-    let joined = joined_text(&message.blocks);
-    let text = js_trim(&joined);
+/// Whether trimmed user text is a surfaced `/compact` (or `/compact <instructions>`) bubble.
+fn is_compact_command_text(text: &str) -> bool {
     let lower = ascii_lower(text);
     lower == "/compact"
         || lower
@@ -605,71 +580,65 @@ pub(crate) fn is_compact_command_bubble(message: &ChatMessage) -> bool {
 /// without a second `"Compaction completed"` row.
 pub fn fold_compaction_pairs(messages: &[ChatRow]) -> Vec<ChatRow> {
     let mut folded: Vec<ChatRow> = Vec::with_capacity(messages.len());
-    for message in messages {
-        let text = js_trim(&joined_text(&message.blocks)).to_string();
-
-        // Idle compaction: `[boundary, idle_notice]` -> `[idle_notice with boundary's counts]`.
-        if is_idle_compaction_notice(message, &text)
-            && folded
-                .last()
-                .is_some_and(|previous| is_bare_compaction_boundary(previous))
+    for (index, message) in messages.iter().enumerate() {
+        if folded
+            .last()
+            .is_some_and(|previous| is_bare_compaction_boundary(previous))
         {
-            let boundary = folded.pop().expect("checked last");
-            let mut merged = message.clone();
-            if merged.compaction.is_none() && boundary.compaction.is_some() {
-                std::sync::Arc::make_mut(&mut merged).compaction = boundary.compaction.clone();
+            // Idle compaction: `[boundary, idle_notice]` -> `[idle_notice with boundary's counts]`.
+            if message.role == ChatRole::System
+                && message.source == ChatSource::Transcript
+                && js_trim(&joined_text(&message.blocks)).starts_with(IDLE_COMPACTION_PREFIX)
+            {
+                let boundary = folded.pop().expect("checked last");
+                let mut merged = message.clone();
+                if merged.compaction.is_none() && boundary.compaction.is_some() {
+                    std::sync::Arc::make_mut(&mut merged).compaction = boundary.compaction.clone();
+                }
+                folded.push(merged);
+                continue;
             }
-            folded.push(merged);
-            continue;
-        }
-
-        // Manual `/compact` output: keep the `"Context compacted"` boundary (with its token pill)
-        // and drop the redundant `<local-command-stdout>` row.
-        if is_compaction_stdout_message(message) {
-            if let Some(last) = folded.last_mut() {
-                if is_bare_compaction_boundary(last) {
-                    if last.compaction.is_none() && message.compaction.is_some() {
-                        std::sync::Arc::make_mut(last).compaction = message.compaction.clone();
+            if message.role == ChatRole::User {
+                let joined = joined_text(&message.blocks);
+                let text = js_trim(&joined);
+                // Manual `/compact` output: keep the `"Context compacted"` boundary (with its
+                // token pill) and drop the redundant `<local-command-stdout>` row.
+                if harness_injected_turn_label(text).as_deref() == Some("Local command output")
+                    && is_compaction_command_output(text)
+                {
+                    if let Some(last) = folded.last_mut() {
+                        if last.compaction.is_none() && message.compaction.is_some() {
+                            std::sync::Arc::make_mut(last).compaction = message.compaction.clone();
+                        }
                     }
                     continue;
                 }
-            }
-            // Older gxservers (or same-millisecond timestamps) place `compact_boundary` ahead of
-            // `/compact`: move the boundary right below `/compact` and drop the stdout row.
-            if folded.len() >= 2
-                && is_bare_compaction_boundary(&folded[folded.len() - 2])
-                && is_compact_command_bubble(&folded[folded.len() - 1])
-            {
-                let command = folded.pop().expect("checked len >= 2");
-                let mut boundary = folded.pop().expect("checked len >= 2");
-                if boundary.compaction.is_none() && message.compaction.is_some() {
-                    std::sync::Arc::make_mut(&mut boundary).compaction = message.compaction.clone();
+                // Older gxservers (or same-millisecond timestamps) place `compact_boundary` ahead
+                // of `/compact`: move the boundary right below `/compact`.
+                // Requiring `command_ts <= boundary_ts` (or both `None`) keeps an earlier
+                // unrelated compaction above a later `/compact`, and skipping when the next row is
+                // itself a bare compaction boundary keeps an earlier auto-compaction above a
+                // queued `/compact` whose own boundary already follows it.
+                let previous_ts = folded.last().expect("checked last").timestamp;
+                let timestamps_match = match (message.timestamp, previous_ts) {
+                    (Some(command_ts), Some(boundary_ts)) => command_ts <= boundary_ts,
+                    (None, None) => true,
+                    _ => false,
+                };
+                if message.source == ChatSource::Transcript
+                    && timestamps_match
+                    && is_compact_command_text(text)
+                    && !messages
+                        .get(index + 1)
+                        .is_some_and(|next| is_bare_compaction_boundary(next))
+                {
+                    let boundary = folded.pop().expect("checked last");
+                    folded.push(message.clone());
+                    folded.push(boundary);
+                    continue;
                 }
-                folded.push(command);
-                folded.push(boundary);
-                continue;
             }
         }
-
-        // Live window before `<local-command-stdout>` lands when `compact_boundary` sorted ahead of
-        // `/compact` with the same (or later) timestamp: place the boundary right below `/compact`.
-        // Requiring `command.timestamp <= boundary.timestamp` ensures an earlier unrelated
-        // compaction (such as an automatic compaction before a later `/compact`) stays above it.
-        if is_compact_command_bubble(message)
-            && folded.last().is_some_and(|previous| {
-                is_bare_compaction_boundary(previous)
-                    && match (message.timestamp, previous.timestamp) {
-                        (Some(command_ts), Some(boundary_ts)) => command_ts <= boundary_ts,
-                        _ => false,
-                    }
-            })
-        {
-            let boundary = folded.pop().expect("checked last");
-            folded.push(message.clone());
-            folded.push(boundary);
-            continue;
-        }
-
         folded.push(message.clone());
     }
     folded
