@@ -29,6 +29,19 @@ pub(crate) fn restrict_dir(path: &Path) {
     let _ = path;
 }
 
+/// `restrict_dir` for a caller that goes on only once the folder is private: the failure, which
+/// is also reported, or `Ok`.
+pub(crate) fn restrict_dir_or_fail(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Some(failure) = protect(path, true) {
+        report_failure(path, true, &failure);
+        return Err(failure);
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
+}
+
 /// On gxserver's start, before anything is restricted: failures are logged to this server's
 /// gxserver.jsonl (its home may be one given on the command line rather than the default).
 pub(crate) fn log_failures_under(paths: &GxserverPaths) {
@@ -78,6 +91,9 @@ fn private_dirs(paths: &GxserverPaths) -> Vec<std::path::PathBuf> {
         paths.app_state_dir.join("grokbot"),
         // Each workspace's gh and gws sign-ins (connectors/cli/tools.rs `config_dir`).
         paths.root_dir.join("connectors").join("cli"),
+        // The Antigravity usage read's own home and status (accounts/usage_only/antigravity.rs
+        // `FOLDER`).
+        paths.app_cache_dir.join("antigravity-usage"),
     ]
 }
 
