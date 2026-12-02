@@ -96,78 +96,6 @@ Projects, coordinators and their threads in one list. Boosts ask the agent to an
 
 Themes, artwork, and how much each screen shows: Chill, Regular or Advanced.
 
-### 💬 Chat or CLI, your call
-
-A proper chat with images, readable diffs and sub-agents in view. The raw terminal is one hotkey away.
-
-<details>
-<summary>See chat and diffs</summary>
-
-![A chat showing an agent's code change as a diff](media/readme/gx-diff.png)
-
-</details>
-
-### 🔀 Any agent, swap mid-task
-
-Claude Code, Codex, OpenCode, Pi, Cursor and more. Pick the model and effort from the chat box, or hand a task to another agent.
-
-<details>
-<summary>See the agent picker</summary>
-
-![The model picker switching between agents](media/readme/gx-agent-picker.png)
-
-</details>
-
-### 🤖 Agents that run agents
-
-The `ghostex` command lets an agent open sessions, prompt others and read their replies. Or let a coordinator keep track of the threads.
-
-![A coordinator and its threads](media/readme/gx-threads.png)
-
-### 📝 Annotate, then send
-
-Mark up plans, HTML and diagrams next to your agent. One click sends every note as numbered feedback.
-
-<details>
-<summary>See annotations</summary>
-
-![Annotations on a Markdown plan](media/readme/gx-annotate.png)
-
-</details>
-
-### 📊 Charts and pages in the chat
-
-Agents answer with charts, tables and stat tiles, or publish a page that opens as a card. Same on desktop, web and phone.
-
-<details>
-<summary>See a visual reply</summary>
-
-![A chat reply with stat tiles, a chart and a table](media/readme/gx-visuals.png)
-
-</details>
-
-### ⏭️ Queue the next prompt
-
-Keep typing while the agent works. Press Tab to queue a prompt; drag to reorder, or play one to interrupt.
-
-<details>
-<summary>See queued prompts</summary>
-
-![Two queued prompts above the chat input](media/readme/gx-queue.png)
-
-</details>
-
-### 🔎 Find any past session
-
-Fuzzy search every prompt you ever sent, across all your agents. Press Enter to resume. Also available as `gx f` in a terminal.
-
-<details>
-<summary>See prompt search</summary>
-
-![Searching past prompts](media/readme/gx-search.png)
-
-</details>
-
 **Also in the box:** an on-demand VS Code editor · remote computers over Easy Connect or SSH · Claude and Codex usage with account switching · worktrees, splits and spaces · automations (scheduled prompts) with menu bar and sound notifications · optional plugins such as the Kanban board.
 
 ## Works with your agent
@@ -268,6 +196,9 @@ Turning off the analytics switch in Onboarding Step 2 or **Settings > About** (`
 
 ## More screenshots:
 
+<details>
+<summary>Expand</summary>
+
 **As minimal as you want it.**
 
 ![A minimal Ghostex workspace](media/readme/gx-hero-2.webp)
@@ -303,5 +234,7 @@ Ask the agent to create one for you at any time! This and Coordinators are the 2
 **Pairing the phone app.**
 
 ![Pairing the phone app, then sessions and a chat on the phone](media/readme/gx-phone.webp)
+
+</details>
 
 Free and open source under the [MIT License](LICENSE).
