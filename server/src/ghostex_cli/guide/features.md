@@ -9650,15 +9650,17 @@ offer Go back.
 
 ## Experience (Settings > Experience: Chill, Regular, Advanced)
 
-Experience sets how many buttons and details Ghostex shows, on the computer and
-on the phone, each device on its own. Chill is a simple chat box (the field,
-the model, the effort, •••, attach, the mic and Send) and a calm chat: in Quiet
-View the turn that is running stays one line that counts its time ("Working ·
-1m 12s") and each line names only its reports. Regular adds the mode picker
-(and Maximize chat box on the computer); the terminal is a Terminal View row in
-the ••• menu. Advanced is for people who use terminals more: the terminal
-button and (on the phone) the context ring in the chat box, and last-active
-times in the sessions list. The sessions list uses the Sidebar's presets (Chill is Minimal,
+Experience sets how much the chat box, chat, sidebar and Settings show, on the
+computer and on the phone, each device on its own. Chill is a minimal chat box
+in Auto mode (the field, the model, the effort, •••, attach, the mic and Send),
+one-line status while agents work (in Quiet View the running turn stays one line
+that counts its time, "Working · 1m 12s", and each line names only its reports),
+and a clean sidebar with names only. Regular is the balanced default: it adds
+the mode picker (and Maximize chat box on the computer), live tool calls in the
+newest turn, and full sidebar icons without extra clutter. Advanced gives full
+control: everything in Regular, plus last-active times on sessions, all Power
+User Flags in Settings on the computer, and the context ring in the chat box on
+the phone. The sessions list uses the Sidebar's presets (Chill is Minimal,
 Regular is Recommended, Advanced is Detailed).
 On the computer the page opens with a small preview of Ghostex (the sessions
 list, a chat and its chat box). Click Chill, Regular or Advanced for the whole

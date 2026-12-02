@@ -42,13 +42,17 @@ impl Preset {
 
     /// What the preset is for, as the first-run card and the Experience page say it.
     ///
-    /// CDXC:Experience 2026-11-24 DECISION:
-    /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Supersedes the terminal-based chat wording of Q3286 while keeping the preset setting tables unchanged so existing users keep their controls.
+    /// CDXC:Experience 2026-12-02 DECISION:
+    /// User picked the new card copy on the Live page (Q5662 to Q5665): Chill, Regular and Advanced
+    /// describe the chat box, chat, sidebar and (for Advanced) Settings Power User Flags, without
+    /// mentioning the Terminal button since it only shows in terminal-based mode and is no longer
+    /// recommended or the default. Supersedes the 2026-11-24 card copy while keeping the preset
+    /// setting tables unchanged.
     pub fn description(self) -> &'static str {
         match self {
-            Preset::Chill => "A simple chat box and a calm chat. Good for checking in on your agents.",
-            Preset::Regular => "Pick the model, mode and effort as you chat, with file attach ready in the chat box.",
-            Preset::Advanced => "Every chat box control and detail on screen, including last-active times, and the Power User Flags in Settings.",
+            Preset::Chill => "Minimal chat box in Auto mode, one-line status while agents work, and a clean sidebar with names only.",
+            Preset::Regular => "Balanced default: mode picker and Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter.",
+            Preset::Advanced => "Full control: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings.",
         }
     }
 

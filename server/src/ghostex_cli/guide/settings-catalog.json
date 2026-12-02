@@ -5,7 +5,7 @@
     {
       "key": "experiencePreset",
       "title": "Experience",
-      "subtitle": "How many buttons and details Ghostex shows. Chill: a simple chat box and a calm chat. Regular: pick the model, the mode and the effort as you chat. Advanced: for people who use terminals more, and it shows the Power User Flags at the bottom of Settings pages. Pick one to try it in the preview first; nothing changes until Apply. Each area below follows it; change one and it says Custom.",
+      "subtitle": "Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box in Auto mode, one-line status while agents work, and a clean sidebar with names only. Regular: mode picker and Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.",
       "tab": "experience",
       "tabTitle": "Experience",
       "section": "experience",
