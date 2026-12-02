@@ -606,12 +606,17 @@ impl AccountsTab {
         });
         let (client, store) = (self.client.clone(), self.store.clone());
         let added = account_id.clone();
+        let this = cx.weak_entity();
+        self.editors.remove(&account_id);
         self.connected = Some((account_id, clear));
         self.client.update(cx, |client_state, cx| {
             client_state.request(
                 json!({ "operation": "list", "refresh": true }),
                 Some(Box::new(move |ok, cx| {
                     if ok {
+                        let _ = this.update(cx, |page, _| {
+                            page.editors.remove(&added);
+                        });
                         show_added_account_in_sidebar(&client, &store, |a| a.id() == added, cx);
                     }
                 })),

@@ -41,6 +41,9 @@ const READ_TIMEOUT: Duration = Duration::from_secs(45);
 const OLDEST_AGY: [u64; 3] = [1, 5, 8];
 /// The one identity of this computer's Antigravity entry: agy's own sign-in, whoever it is.
 const IDENTITY: &str = "antigravity:this-computer";
+/// The row title when agy's status line gave no email (never "Antigravity", which is already the
+/// section header).
+pub(super) const FALLBACK_NAME: &str = "Signed in on this computer";
 /// The folder under gxserver's cache folder the hidden agy runs in.
 const FOLDER: &str = "antigravity-usage";
 /// gxserver's own command the status line runs (server/src/cli.rs).
@@ -91,6 +94,42 @@ pub(super) fn fresh_for() -> Duration {
 /// What the sign-in read, kept for the entry it saves so adding it starts agy once.
 static FIRST_READ: Mutex<Option<Value>> = Mutex::new(None);
 
+/// The signed-in email agy handed its status line, if any.
+fn status_email(status: &Value) -> String {
+    status["email"]
+        .as_str()
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Whether a saved Antigravity entry's name is still one Ghostex picked (blank, the legacy
+/// "Antigravity", the fallback, or the saved account's own email), so it follows whichever email
+/// agy is signed in with. A custom name the user typed stays untouched.
+pub(super) fn is_auto_name(name: &str, saved_email: &str) -> bool {
+    let name = name.trim();
+    name.is_empty()
+        || name.eq_ignore_ascii_case("antigravity")
+        || name.eq_ignore_ascii_case(FALLBACK_NAME)
+        || (!saved_email.trim().is_empty() && name.eq_ignore_ascii_case(saved_email.trim()))
+}
+
+/// The row title for an Antigravity entry: the user's custom name when set, else the signed-in
+/// email, else `FALLBACK_NAME` (never "Antigravity" twice).
+pub(super) fn display_name(name: &str, email: &str) -> String {
+    let name = name.trim();
+    let email = email.trim();
+    if !is_auto_name(name, email) {
+        return name.to_string();
+    }
+    if !email.is_empty() {
+        email.to_string()
+    } else {
+        FALLBACK_NAME.to_string()
+    }
+}
+
 /// Adding Antigravity in Settings > Accounts: no browser and no token, only a first read from agy.
 pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<SignedIn, Failure> {
     if !supported_here() {
@@ -99,10 +138,11 @@ pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<Sign
     progress.saving();
     let status = read_status(paths)?;
     *FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(status.clone());
-    let email = status["email"].as_str().unwrap_or_default().to_string();
+    let email = status_email(&status);
+    let name = display_name("", &email);
     Ok(SignedIn {
         identity: IDENTITY.into(),
-        name: "Antigravity".into(),
+        name,
         email,
         credential: Credential::default(),
     })
@@ -121,10 +161,29 @@ pub(crate) fn read(
     account: &UsageAccount,
 ) -> Result<(Reading, Option<Credential>), Failure> {
     let status = read_status(paths)?;
-    // The entry names whoever agy is signed in as now (Switch account signs in someone else).
-    let email = status["email"].as_str().unwrap_or_default();
-    if !email.is_empty() && email != account.email {
-        let _ = super::store::update(paths, &account.id, |saved| saved.email = email.to_string());
+    // The entry names whoever agy is signed in as now (Switch account signs in someone else),
+    // unless the user gave it a custom name.
+    let email = status_email(&status);
+    let effective_email = if email.is_empty() {
+        account.email.as_str()
+    } else {
+        email.as_str()
+    };
+    let next_name = if is_auto_name(&account.name, &account.email) {
+        display_name("", effective_email)
+    } else {
+        account.name.clone()
+    };
+    if (!email.is_empty() && email != account.email) || next_name != account.name {
+        let _ = super::store::update(paths, &account.id, |saved| {
+            let follow = is_auto_name(&saved.name, &saved.email);
+            if !email.is_empty() {
+                saved.email = email.clone();
+            }
+            if follow {
+                saved.name = display_name("", &saved.email);
+            }
+        });
     }
     Ok((map(&status), None))
 }
@@ -175,7 +234,12 @@ pub(crate) fn switch_account(
         super::forget_reading(&landed_id);
         // The old account's email goes only with the switch; the next read names the new one.
         if switch {
-            let _ = super::store::update(&landed_paths, &landed_id, |saved| saved.email.clear());
+            let _ = super::store::update(&landed_paths, &landed_id, |saved| {
+                if is_auto_name(&saved.name, &saved.email) {
+                    saved.name = FALLBACK_NAME.to_string();
+                }
+                saved.email.clear();
+            });
         }
     };
     let already_signed_in = crate::agent_sign_in::start_antigravity_from_settings(

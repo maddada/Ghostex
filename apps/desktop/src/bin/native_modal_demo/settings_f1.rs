@@ -326,7 +326,7 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
         };
         accounts.push(json!({
             "id": "antigravity-1", "provider": "antigravity", "usageOnly": true,
-            "name": "Antigravity", "email": "you@example.com", "plan": "Google AI Pro",
+            "name": "you@example.com", "email": "you@example.com", "plan": "Google AI Pro",
             "registered": true, "status": if signed_out { "loginRequired" } else { "ready" },
             "usageError": signed_out.then_some("The Antigravity CLI on this computer is signed out. Sign in to Antigravity, then try again."),
             "showInTitlebar": true, "selector": "", "color": "neutral", "eligible": false,

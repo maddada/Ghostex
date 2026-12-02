@@ -166,7 +166,19 @@ impl Account {
     }
 
     pub(crate) fn name(&self) -> String {
-        text(&self.raw, "name")
+        let name = text(&self.raw, "name");
+        // An older remote gxserver may still send "Antigravity" as the row name; show the signed-in
+        // email instead (or a non-duplicate fallback), never "Antigravity" twice.
+        if self.provider() == "antigravity"
+            && (name.trim().is_empty() || name.trim().eq_ignore_ascii_case("antigravity"))
+        {
+            let email = self.email();
+            if !email.trim().is_empty() {
+                return email;
+            }
+            return "Signed in on this computer".into();
+        }
+        name
     }
 
     pub(crate) fn email(&self) -> String {

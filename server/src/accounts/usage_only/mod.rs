@@ -353,13 +353,13 @@ pub(crate) fn rows(
         std::thread::spawn(move || refresh(&paths, &account));
     }
     // A read names the account it found (Antigravity after a sign-in or Switch Google account), so
-    // the emails are read again after the reads above, not from before them.
-    let emails: std::collections::HashMap<String, String> = {
+    // the names and emails are read again after the reads above, not from before them.
+    let identities: std::collections::HashMap<String, (String, String)> = {
         let _lock = store::lock();
         store::read(paths)
             .unwrap_or_default()
             .into_iter()
-            .map(|account| (account.id, account.email))
+            .map(|account| (account.id, (account.name, account.email)))
             .collect()
     };
     accounts
@@ -369,13 +369,22 @@ pub(crate) fn rows(
             let cached = (!account.user_disabled)
                 .then(|| reading(&account.id))
                 .flatten();
+            let (raw_name, email) = identities
+                .get(&account.id)
+                .map(|(name, email)| (name.as_str(), email.as_str()))
+                .unwrap_or((account.name.as_str(), account.email.as_str()));
+            let name = if account.provider == UsageProvider::Antigravity {
+                antigravity::display_name(raw_name, email)
+            } else {
+                raw_name.to_string()
+            };
             json!({
                 "id": account.id,
                 "provider": account.provider,
                 "usageOnly": true,
                 "registered": true,
-                "name": account.name,
-                "email": emails.get(&account.id).unwrap_or(&account.email),
+                "name": name,
+                "email": email,
                 "showInTitlebar": account.show_in_titlebar && !account.user_disabled,
                 "userDisabled": account.user_disabled,
                 "status": if account.user_disabled { "disabled" } else { cached.as_ref().map_or("loading", |c| c.status) },
