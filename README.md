@@ -277,7 +277,7 @@ Turning off the analytics switch in Onboarding Step 2 or **Settings > About** (`
 
 [Discord](https://discord.gg/df7b3G92CS) for help and feature talk · [Issues](https://github.com/maddada/Ghostex/issues) for bugs and ideas · [Contributing](CONTRIBUTING.md) to help with ports, agents, docs and polish.
 
-## Ghostex builds on open source work from these projects and communities, massive credits to them:
+## Ghostex builds on open source work from these projects and communities:
 
 - [T3code](https://github.com/pingdotgg/t3code)
 - [Ghostty](https://github.com/ghostty-org/ghostty) and [Zed / GPUI](https://github.com/zed-industries/zed) for the terminal and native shell
