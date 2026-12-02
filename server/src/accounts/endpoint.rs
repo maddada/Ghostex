@@ -831,6 +831,11 @@ pub(crate) fn dispatch(
             wait,
             user_asked
         ));
+        // What this computer's Add account offers of them, for the phone's Accounts screen
+        // (usage_only::offered_here). New and optional: older phones ignore it.
+        if operation == "list" {
+            value["usageProvidersOffered"] = json!(super::usage_only::offered_here());
+        }
         // CLIProxyAPI hubs and the accounts each pools (accounts/hub/), only while its extension is
         // on (the key is left out while it is off): Settings lists them and the New Thread picker
         // offers On the hub from `list`.

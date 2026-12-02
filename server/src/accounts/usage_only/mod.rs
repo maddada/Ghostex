@@ -298,6 +298,24 @@ pub(crate) enum Wait {
     Always,
 }
 
+/// The usage-only providers this computer's Settings > Accounts > Add account offers, in its order
+/// (the desktop's `offered_usage_providers`): `usageProvidersOffered` in the `list` answer.
+///
+/// CDXC:AgentProviders 2026-12-02 DECISION:
+/// User (Q248, "Yes, for new enough computers"): the phone's Accounts screen shows the Antigravity logo and its "add it in Ghostex on your computer" pointer for a Windows computer only when that computer offers Antigravity in Add account. The phone takes the offer from this list instead of guessing from the computer's system or version; a computer that does not send it (older than this) keeps the phone's old rule, Antigravity on macOS and Linux only.
+/// SEE-ALSO: apps/mobile/app/src/accounts/AccountsScreen.tsx (`offeredUsageProviders`), apps/desktop/src/app/window/settings_modal/tabs/accounts/manager.rs (`offered_usage_providers`).
+pub(crate) fn offered_here() -> Vec<&'static str> {
+    [
+        UsageProvider::Cursor,
+        UsageProvider::Antigravity,
+        UsageProvider::Copilot,
+    ]
+    .into_iter()
+    .filter(|provider| *provider != UsageProvider::Antigravity || antigravity::supported_here())
+    .map(UsageProvider::id)
+    .collect()
+}
+
 /// The rows for `usageAccounts`. `sidebar_only` keeps the accounts shown in the sidebar.
 pub(crate) fn rows(
     paths: &GxserverPaths,
