@@ -55,7 +55,8 @@ const DEFAULT_WORK: [(&str, &str, &str); 3] = [
     ("claude", "sonnet", "high"),
 ];
 
-const KIT_OTHER: &str = "Other / none of these";
+const KIT_OTHER: &str = "Other";
+const LEGACY_KIT_OTHER: &str = "Other / none of these";
 const KIT_SKIPPED: &str = "skipped";
 
 /// Model tiers the interview never offers (the user: never Flash, Lite or Mini tiers, or Cursor
@@ -1627,7 +1628,10 @@ fn setup_from_answers(answers: &Value, agents: &[Agent], base: &Setup, all: &[St
         setup.low = low.to_string();
         setup.rule = if low == "own" {
             if !note.is_empty()
-                && (choice.is_empty() || choice == KIT_OTHER || choice == KIT_SKIPPED)
+                && (choice.is_empty()
+                    || choice == KIT_OTHER
+                    || choice == LEGACY_KIT_OTHER
+                    || choice == KIT_SKIPPED)
             {
                 note.to_string()
             } else {

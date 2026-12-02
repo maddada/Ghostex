@@ -941,7 +941,7 @@ pub(crate) fn card_findings(report: &Value) -> Vec<String> {
             })
             .unwrap_or_default();
         findings.push(format!(
-            "{} lists no <gx-choice>, so older Ghostex versions show its {} cards with no Pick button and the question with only \"Other / none of these\". Write one <gx-choice> per card inside the <gx-question>, in the cards' order, its value exactly the card's data-choice: {}",
+            "{} lists no <gx-choice>, so older Ghostex versions show its {} cards with no Pick button and the question with no choices. Write one <gx-choice> per card inside the <gx-question>, in the cards' order, its value exactly the card's data-choice: {}",
             name(&question),
             choices.len(),
             choices.join(" ")
@@ -952,7 +952,7 @@ pub(crate) fn card_findings(report: &Value) -> Vec<String> {
             .or_else(|| text(&question, "question"))
             .unwrap_or_else(|| "Q1".to_string());
         findings.push(format!(
-            "{} has no choices of its own, so the reader sees only \"Other / none of these\" and cannot pick. Write one <gx-choice value=\"…\">Label<small>one line</small></gx-choice> per option inside the <gx-question>; for option cards above it, also put data-question=\"{asked}\" and data-choice=\"<that choice's value>\" on each card (the element holding its heading). If it asks for words, not a pick, give it type=\"text\".",
+            "{} has no choices of its own, so the reader sees no options to pick. Write one <gx-choice value=\"…\">Label<small>one line</small></gx-choice> per option inside the <gx-question>; for option cards above it, also put data-question=\"{asked}\" and data-choice=\"<that choice's value>\" on each card (the element holding its heading). If it asks for words, not a pick, give it type=\"text\".",
             name(&question)
         ));
     }
@@ -2272,7 +2272,7 @@ mod tests {
             question("Q1", "Which layout?", &["Tabs", "One long page"])
         );
         let expression = r#"(function(){
-          var picks=document.querySelectorAll(".gx-pick"),radios=Array.prototype.slice.call(document.querySelectorAll(".gx-choices .gx-choice")).concat(Array.prototype.slice.call(document.querySelectorAll(".gx-pickbar .gx-other"))),log=[];
+          var picks=document.querySelectorAll(".gx-pick"),radios=Array.prototype.slice.call(document.querySelectorAll(".gx-choices .gx-choice")),log=[];
           function state(){return Array.prototype.map.call(picks,function(p){return p.getAttribute("aria-pressed")+":"+p.textContent;}).concat(Array.prototype.map.call(radios,function(r){return r.getAttribute("aria-checked");}));}
           log.push(state());picks[1].click();log.push(state());picks[1].click();log.push(state());
           radios[0].click();log.push(state());picks[1].click();log.push(state());radios[1].click();log.push(state());
@@ -2282,49 +2282,22 @@ mod tests {
             return;
         };
         let log: Vec<Vec<String>> = serde_json::from_value(log).expect("states");
-        // Order: pick A, pick B, choice a, choice b, Other.
-        assert_eq!(
-            log[0],
-            ["false:Pick", "false:Pick", "false", "false", "false"]
-        );
+        // Order: pick A, pick B, choice a, choice b.
+        assert_eq!(log[0], ["false:Pick", "false:Pick", "false", "false"]);
         assert_eq!(
             log[1],
-            [
-                "false:Pick",
-                "true:\u{2713} Picked",
-                "false",
-                "true",
-                "false"
-            ]
+            ["false:Pick", "true:\u{2713} Picked", "false", "true"]
         );
-        assert_eq!(
-            log[2],
-            ["false:Pick", "false:Pick", "false", "false", "false"]
-        );
+        assert_eq!(log[2], ["false:Pick", "false:Pick", "false", "false"]);
         assert_eq!(
             log[3],
-            [
-                "true:\u{2713} Picked",
-                "false:Pick",
-                "true",
-                "false",
-                "false"
-            ]
+            ["true:\u{2713} Picked", "false:Pick", "true", "false"]
         );
         assert_eq!(
             log[4],
-            [
-                "false:Pick",
-                "true:\u{2713} Picked",
-                "false",
-                "true",
-                "false"
-            ]
+            ["false:Pick", "true:\u{2713} Picked", "false", "true"]
         );
-        assert_eq!(
-            log[5],
-            ["false:Pick", "false:Pick", "false", "false", "false"]
-        );
+        assert_eq!(log[5], ["false:Pick", "false:Pick", "false", "false"]);
         // Every choice has its Pick, so the card shows what was picked instead of its list.
         assert_eq!(log[6], ["true"]);
     }

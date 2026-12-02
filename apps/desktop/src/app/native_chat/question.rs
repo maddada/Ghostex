@@ -101,7 +101,6 @@ impl NativeChatView {
                     multiple,
                     key: (option_index < 9).then(|| (option_index + 1).to_string()),
                     recommended: false,
-                    other: false,
                     enabled: !busy,
                     answered: false,
                     action: json!({"type":"questionOption","index":option_index}),
@@ -254,7 +253,7 @@ impl NativeChatView {
                         .submit_on_enter(true)
                         .auto_grow(1, 4)
                         .auto_text_direction(true)
-                        .placeholder("Or write your own answer…")
+                        .placeholder("Or type your own answer")
                         .default_value(text(&draft, "other"))
                 });
                 self.answer_subscription = Some(cx.subscribe_in(&input,window,|this,input,event:&InputEvent,window,cx| match event {

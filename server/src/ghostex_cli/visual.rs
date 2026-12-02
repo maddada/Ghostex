@@ -301,7 +301,7 @@ fn report_question_form(
             "a text answer".to_string()
         } else {
             format!(
-                "{} {} choice{} plus \"{}\"",
+                "{} {} choice{} (or custom answer)",
                 question.choices.len(),
                 if question.multiple {
                     "multi-pick"
@@ -309,7 +309,6 @@ fn report_question_form(
                     "single-pick"
                 },
                 if question.choices.len() == 1 { "" } else { "s" },
-                ghostex_gx_visual::questions::OTHER_CHOICE
             )
         };
         let tag = if question.tag.is_empty() {
