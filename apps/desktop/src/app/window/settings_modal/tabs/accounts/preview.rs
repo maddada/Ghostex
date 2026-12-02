@@ -41,8 +41,10 @@ impl AccountsTab {
         }) else {
             return;
         };
+        let name = account.name();
         let mut draft = EditorDraft {
-            name: account.name(),
+            name: name.clone(),
+            saved_name: name,
             indicator: account.indicator(),
             eligible: account.eligible(),
             remove: false,

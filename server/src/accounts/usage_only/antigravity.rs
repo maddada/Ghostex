@@ -202,7 +202,7 @@ pub(crate) fn read(
 /// new login exits signed in, and nothing signs it out). Sign in is the signed-out card's: it
 /// starts a login only while agy reads signed out, and follows a Sign in a chat or setup already
 /// runs (agent_sign_in.rs `start_antigravity_from_settings`). Once signed in, the entry reads its
-/// usage again (and after a switch, names the new account then, not before). The answer is the
+/// usage again (and names the signed-in account then, not before). The answer is the
 /// sign-in as Settings draws it.
 pub(crate) fn switch_account(
     paths: &GxserverPaths,
@@ -232,15 +232,14 @@ pub(crate) fn switch_account(
     let landed = move || {
         SWITCHED.store(now_secs(), Ordering::Relaxed);
         super::forget_reading(&landed_id);
-        // The old account's email goes only with the switch; the next read names the new one.
-        if switch {
-            let _ = super::store::update(&landed_paths, &landed_id, |saved| {
-                if is_auto_name(&saved.name, &saved.email) {
-                    saved.name = FALLBACK_NAME.to_string();
-                }
-                saved.email.clear();
-            });
-        }
+        // Any completed sign-in (Switch Google account or the signed-out card) may have landed on
+        // a different Google account; drop the old email so the next read names the new one.
+        let _ = super::store::update(&landed_paths, &landed_id, |saved| {
+            if is_auto_name(&saved.name, &saved.email) {
+                saved.name = FALLBACK_NAME.to_string();
+            }
+            saved.email.clear();
+        });
     };
     let already_signed_in = crate::agent_sign_in::start_antigravity_from_settings(
         &home,
