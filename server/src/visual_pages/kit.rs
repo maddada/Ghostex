@@ -18,7 +18,7 @@
 //! title or tag) and `data-choice` (the choice's value, label or letter), usually the element
 //! holding the variant's title and its mockup, gets a Pick button at the right end of its first
 //! heading's row that picks that choice (and shows it picked, both there and in the question). It
-//! gets no note box (the reader's notes go in the question's own "Or type your own answer" box).
+//! gets no note box (the reader's notes go in the question's own note / custom-answer box).
 //!
 //! ```html
 //! <section data-question="Q1" data-choice="tabs"><h3>A. Tabs</h3>…mockup…</section>
@@ -774,7 +774,9 @@ function question(qe,index,used,changed){
   }
   var list=el("div","gx-choices"),choices=[],legacyOther=false;
   list.setAttribute("role",multiple?"group":"radiogroup");list.setAttribute("aria-labelledby",titleId);
-  var note=el("textarea","gx-note");note.rows=1;note.placeholder="Or type your own answer";note.setAttribute("aria-label","Or type your own answer");
+  var note=el("textarea","gx-note");note.rows=1;
+  function syncNotePlaceholder(){var hint=choices.some(function(c){return c.on();})?"Add a note (optional)":"Or type your own answer";if(note.placeholder!==hint){note.placeholder=hint;note.setAttribute("aria-label",hint);if(note.__gxBox)boxState(note);}}
+  syncNotePlaceholder();
   note.addEventListener("input",function(){legacyOther=false;notify();});
   function choice(nodes,value,recommended,label,picked){
     var button=el("button","gx-choice"),body=el("span","gx-choice-body"),index=choices.length,letter=index<26?String.fromCharCode(97+index):String(index+1);
@@ -783,7 +785,7 @@ function question(qe,index,used,changed){
     nodes.forEach(function(node){body.append(node);});
     if(recommended)body.insertBefore(el("span","gx-rec","Recommended"),body.querySelector(":scope>small"));
     button.append(el("span","gx-mark"),body,el("span","gx-letter",letter));list.append(button);
-    var c={button:button,value:value,label:label,letter:letter,recommended:!!recommended,picked:!!picked,on:function(){return button.getAttribute("aria-checked")==="true";},set:function(v){button.setAttribute("aria-checked",v?"true":"false");}};
+    var c={button:button,value:value,label:label,letter:letter,recommended:!!recommended,picked:!!picked,on:function(){return button.getAttribute("aria-checked")==="true";},set:function(v){button.setAttribute("aria-checked",v?"true":"false");syncNotePlaceholder();}};
     /* A pick toggles; one of N replaces the pick. */
     button.addEventListener("click",function(){legacyOther=false;var on=!c.on();if(on)choices.forEach(function(o){if(!multiple||o.exclusive||c.exclusive)o.set(false);});c.set(on);notify();});
     choices.push(c);return c;

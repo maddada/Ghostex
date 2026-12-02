@@ -288,9 +288,10 @@ mentions `ghostex-answer:`; older versions show plain links.
   `recommended` adds a Recommended badge and opens it already picked. At most
   26 choices.
 - Write only the questions. The chat letters the choices, puts a text box
-  under every choice question ("Or type your own answer", which sends `"Other"`
-  with that text when no choice is picked, or attaches the text as a note to a
-  pick), and adds the Send button. A recommended choice starts picked (every recommended one in a
+  under every choice question ("Or type your own answer" when nothing is
+  picked, switching to "Add a note (optional)" once a choice is picked; typing
+  with no pick sends `"Other"` with that text, or attaches the text as a note
+  to a pick), and adds the Send button. A recommended choice starts picked (every recommended one in a
   pick-any question), so the reader can send your recommendations as they
   are; they pick another or click it again to clear it. A question with no
   recommended choice, or with `"preselect": false`, starts blank. Use
@@ -842,8 +843,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   variant or row, the question shows what was picked as chips and its
   text box, not the choices again (still write the `<gx-choice>` lines for
   tied cards; only rows make their own). The kit letters the choices, puts a
-  text box ("Or type your own answer", which sends `"Other"` with that text
-  when no choice is picked, or adds a note to a pick) under every choice
+  text box ("Or type your own answer" when nothing is picked, switching to
+  "Add a note (optional)" once a choice is picked; typing with no pick sends
+  `"Other"` with that text, or adds a note to a pick) under every choice
   question, ends the page with
   an "Anything else?" box (the reader can type there and paste images) just
   above the send button, and adds the send button. Nothing is preselected

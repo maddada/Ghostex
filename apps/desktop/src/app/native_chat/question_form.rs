@@ -70,7 +70,7 @@ fn error_color(p: &ChatAppearance) -> Hsla {
 /// The form's own notes box's hint; the phone (QuestionForm.tsx) says the same.
 const NOTES_PLACEHOLDER: &str = "Anything else? (optional)";
 
-fn placeholder(question: &Value) -> String {
+fn placeholder(question: &Value, draft: &Value) -> String {
     if question["text"] == true {
         let own = text(question, "placeholder");
         return if own.is_empty() {
@@ -79,7 +79,14 @@ fn placeholder(question: &Value) -> String {
             own
         };
     }
-    "Or type your own answer".to_string()
+    let has_pick = draft["indices"]
+        .as_array()
+        .is_some_and(|indices| !indices.is_empty());
+    if has_pick {
+        "Add a note (optional)".to_string()
+    } else {
+        "Or type your own answer".to_string()
+    }
 }
 
 impl NativeChatView {
@@ -108,7 +115,7 @@ impl NativeChatView {
                 let form_id = id.clone();
                 self.sync_form_input(
                     key,
-                    placeholder(question),
+                    placeholder(question, draft),
                     text(draft, "other"),
                     id,
                     move |text| json!({"type":"formText","form":form_id,"question":index,"text":text}),
@@ -209,7 +216,7 @@ impl NativeChatView {
                 self.sync_form_input_in(
                     true,
                     key,
-                    placeholder(question),
+                    placeholder(question, draft),
                     text(draft, "other"),
                     id,
                     move |text| json!({"type":"formText","form":form_id,"question":index,"text":text}),
