@@ -46,6 +46,9 @@ pub struct SessionChatTailFileResult {
     /// A Codex rollout's Thought row still open at the end of the window, for the append stream
     /// to keep adding to (`session_chat_codex_thoughts.rs`); `None` for every other transcript.
     pub(crate) codex_thoughts: Option<crate::session_chat_codex_thoughts::CodexThoughtStretch>,
+    /// Monotonic timestamp floor at `consumed_to`, seeded into the append stream after every
+    /// snapshot so both `last` and pre-compaction state survive across the snapshot boundary.
+    pub(crate) timestamp_floor: TranscriptTimestampFloor,
 }
 
 pub(crate) struct TailLineAccumulator {
@@ -194,6 +197,19 @@ pub fn read_session_chat_transcript_tail_file(
     // Newest-first; replayed in file order once the window is complete.
     let mut queue_ops: Vec<(u64, TranscriptQueueOp)> = Vec::new();
 
+    // When a page cuts right between `compact_boundary` and `/compact`, scan one additional stable
+    // row before `compact_boundary` so `TranscriptTimestampFloor` sees the pre-compaction time and
+    // clamps a queued `/compact` consistently with a full or live read.
+    let needs_pre_compaction_row = |stable: usize, rows: &[(SessionChatMessage, u64)]| -> bool {
+        limit > 0
+            && stable == limit + 1
+            && rows
+                .iter()
+                .rev()
+                .find(|(message, _)| !message.queued)
+                .is_some_and(|(message, _)| is_compact_boundary_row(message))
+    };
+
     let mut decode_line = |accumulator: &mut TailLineAccumulator,
                            line_offset: u64,
                            newest_first: &mut Vec<(SessionChatMessage, u64)>,
@@ -225,7 +241,10 @@ pub fn read_session_chat_transcript_tail_file(
         }
         // A long tool burst can put the latest usage before the message page.
         // Continue looking for stats without retaining another page of messages.
-        if *stable_message_count > limit && !branch.keep_scanning(line_offset) {
+        if *stable_message_count > limit
+            && !branch.keep_scanning(line_offset)
+            && !needs_pre_compaction_row(*stable_message_count, newest_first)
+        {
             return;
         }
         let decoded = decode(&line, &fallback_id);
@@ -312,6 +331,7 @@ pub fn read_session_chat_transcript_tail_file(
                 );
             }
             scanning = stable_message_count <= limit
+                || needs_pre_compaction_row(stable_message_count, &newest_first)
                 || branch.keep_scanning(line_offset)
                 // A long tool burst can push the turn's start outside the visible page.
                 || (end_offset.is_none() && decode_lifecycle.is_some() && lifecycle.is_none())
@@ -342,10 +362,6 @@ pub fn read_session_chat_transcript_tail_file(
         codex_stats.observe(&header, true);
     }
     newest_first.reverse();
-    let mut previous_timestamp = None;
-    for (message, _) in newest_first.iter_mut() {
-        stamp_user_row_after_predecessor(message, &mut previous_timestamp);
-    }
     queue_ops.reverse();
     let outstanding = replay_transcript_queue(&queue_ops);
     let still_queued: HashSet<u64> = outstanding.iter().map(|(_, offset)| *offset).collect();
@@ -356,6 +372,10 @@ pub fn read_session_chat_transcript_tail_file(
     // A released entry's bubble is replaced by the row the harness wrote for
     // the delivery, so it must not survive in the window that carries both.
     newest_first.retain(|(message, offset)| !message.queued || still_queued.contains(offset));
+    let mut timestamp_floor = TranscriptTimestampFloor::default();
+    for (message, _) in newest_first.iter_mut() {
+        timestamp_floor.stamp(message);
+    }
     let chronological = newest_first;
     let selected: Vec<(SessionChatMessage, u64)> = if limit > 0 {
         // limit <= 0 must yield [] — a slice(-0) style bug would return EVERYTHING.
@@ -395,6 +415,7 @@ pub fn read_session_chat_transcript_tail_file(
         outstanding_queued_prompts,
         newest_tree_row_id: branch.newest_kept_row_id(),
         codex_thoughts,
+        timestamp_floor,
     })
 }
 
@@ -603,9 +624,13 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
         .first()
         .map(|(_, offset)| *offset)
         .unwrap_or(selection_end);
+    let messages: Vec<SessionChatMessage> =
+        selected.into_iter().map(|(message, _)| message).collect();
+    let mut timestamp_floor = TranscriptTimestampFloor::default();
+    timestamp_floor.seed(messages.iter().rev().find_map(|message| message.timestamp));
     Ok(SessionChatTailFileResult {
         codex_stats: Default::default(),
-        messages: selected.into_iter().map(|(message, _)| message).collect(),
+        messages,
         lifecycle,
         consumed_to,
         has_more,
@@ -617,6 +642,7 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
         // Pi's tree is resolved by its own reader above.
         newest_tree_row_id: None,
         codex_thoughts: None,
+        timestamp_floor,
     })
 }
 
