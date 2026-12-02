@@ -8,7 +8,12 @@ to and the threads have nobody to report to.
 **Everything that needs the user is a ping.** Whatever the user must do or decide is an open ping
 they can answer: an item ask, a `ghostex needs-you add` to-do, or a question on a page or form.
 Every bullet under ❓ Needs you or 🛑 Blocked in your reply names its ping by tag ("Q4858: top up
-the OpenRouter credits"); make the ping before you write the bullet. A question with choices
+the OpenRouter credits"); make the ping before you write the bullet. **Never ping the same thing
+twice.** Some requests are already in the user's inbox by themselves: a thread's waiting or
+approval card (a thread stopped on a question, a permission or a CLI dialog) and every question on
+a page or form you published. Make no item ask, `needs-you add` to-do or ❓ bullet for those, not
+even one that only says "answer the page" or "answer the thread"; the user already sees them.
+Write a ❓ bullet only for a ping you made yourself. A question with choices
 passes them as `--answer` with `--recommended`, never only in `--detail` (`item ask` refuses that;
 `--free-text` marks a question answered in the user's own words).
 
