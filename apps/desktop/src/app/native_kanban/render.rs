@@ -59,6 +59,7 @@ impl GhostexGpuiApp {
         let signature = (
             crate::app::helpers::window_glass_active_in(window),
             crate::app::helpers::CHROME_LIGHT_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed),
+            super::filters::KanbanCardStatusColors::current(),
         );
         let name_changed = self.native_kanban.display_name != project.display_name;
         if name_changed {

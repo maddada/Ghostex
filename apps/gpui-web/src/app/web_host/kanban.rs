@@ -237,6 +237,23 @@ impl GhostexGpuiApp {
         None
     }
 
+    /// Updates `beadsCardStatusColors` for this browser page and redraws the board.
+    pub(crate) fn native_kanban_set_card_status_colors(
+        &mut self,
+        style: crate::app::native_kanban::filters::KanbanCardStatusColors,
+        cx: &mut Context<Self>,
+    ) {
+        let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .clone();
+        settings.insert(
+            crate::app::native_kanban::filters::BEADS_CARD_STATUS_COLORS_SETTING.to_string(),
+            serde_json::Value::String(style.setting_value().to_string()),
+        );
+        crate::shared_settings::install(settings);
+        self.native_kanban_notify_appearance(cx);
+    }
+
     /// The board never has a window of its own in a page.
     pub(crate) fn native_kanban_in_own_window(&self, _window: &Window) -> bool {
         false

@@ -7,10 +7,32 @@
 use gpui::{Hsla, Window, rgb};
 
 use crate::app::native_chat::appearance::ChatAppearance;
+use crate::app::native_chat::chat_text_look::user_bubble_blue;
+use crate::app::native_sidebar::status::{FAILED_COLOR, WORKING_COLOR};
+
+/// The Beads cards amber in dark mode (`native_beads/cards.rs`).
+const BEADS_AMBER_DARK: u32 = 0xe7b85b;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum KanbanCardStatusTone {
+    Neutral,
+    InProgress,
+    Review,
+    Blocked,
+    Done,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KanbanCardStatusSurface {
+    pub(crate) bg: Hsla,
+    pub(crate) hover: Hsla,
+    pub(crate) border: Hsla,
+}
 
 #[derive(Clone)]
 pub(crate) struct KanbanPalette {
     pub(crate) glass: bool,
+    pub(crate) light: bool,
     pub(crate) font: String,
     /// The page fill; transparent under glass so the frosted work area shows through.
     pub(crate) page: Hsla,
@@ -31,6 +53,11 @@ pub(crate) struct KanbanPalette {
     pub(crate) danger: Hsla,
     pub(crate) button: Hsla,
     pub(crate) button_text: Hsla,
+    status_neutral: Hsla,
+    status_in_progress: Hsla,
+    status_review: Hsla,
+    status_blocked: Hsla,
+    status_done: Hsla,
 }
 
 fn ink(light: bool, alpha: f32) -> Hsla {
@@ -46,6 +73,19 @@ fn step(color: Hsla, light: bool, amount: f32) -> Hsla {
         },
         ..color
     }
+}
+
+fn blend_rgba(base: Hsla, over: Hsla, share: f32) -> Hsla {
+    let base = gpui::Rgba::from(base);
+    let over = gpui::Rgba::from(over);
+    let mix = |from: f32, to: f32| from + (to - from) * share;
+    gpui::Rgba {
+        r: mix(base.r, over.r),
+        g: mix(base.g, over.g),
+        b: mix(base.b, over.b),
+        a: base.a,
+    }
+    .into()
 }
 
 impl KanbanPalette {
@@ -82,8 +122,10 @@ impl KanbanPalette {
         } else {
             step(control, light, 0.04)
         };
+        let (blue_hex, _) = user_bubble_blue(light);
         Self {
             glass,
+            light,
             font: chat.font.clone(),
             page,
             lane,
@@ -108,6 +150,53 @@ impl KanbanPalette {
             danger: chat.error(),
             button: chat.control_primary,
             button_text: rgb(if light { 0xffffff } else { 0x0d0d0d }).into(),
+            status_neutral: chat.muted,
+            status_in_progress: rgb(blue_hex).into(),
+            status_review: rgb(if light {
+                WORKING_COLOR
+            } else {
+                BEADS_AMBER_DARK
+            })
+            .into(),
+            status_blocked: if light {
+                ChatAppearance::own_error(true)
+            } else {
+                rgb(FAILED_COLOR).into()
+            },
+            status_done: ChatAppearance::own_success(light),
+        }
+    }
+
+    pub(crate) fn status_color(&self, tone: KanbanCardStatusTone) -> Hsla {
+        match tone {
+            KanbanCardStatusTone::Neutral => self.status_neutral,
+            KanbanCardStatusTone::InProgress => self.status_in_progress,
+            KanbanCardStatusTone::Review => self.status_review,
+            KanbanCardStatusTone::Blocked => self.status_blocked,
+            KanbanCardStatusTone::Done => self.status_done,
+        }
+    }
+
+    pub(crate) fn status_tint(&self, tone: KanbanCardStatusTone) -> KanbanCardStatusSurface {
+        if tone == KanbanCardStatusTone::Neutral {
+            return KanbanCardStatusSurface {
+                bg: self.card,
+                hover: self.card_hover,
+                border: self.border,
+            };
+        }
+        let color = self.status_color(tone);
+        if self.glass {
+            KanbanCardStatusSurface {
+                bg: color.opacity(if self.light { 0.09 } else { 0.12 }),
+                hover: color.opacity(if self.light { 0.13 } else { 0.16 }),
+                border: color.opacity(if self.light { 0.22 } else { 0.24 }),
+            }
+        } else {
+            let bg = blend_rgba(self.card, color, if self.light { 0.07 } else { 0.09 });
+            let hover = step(bg, self.light, 0.03);
+            let border = blend_rgba(self.border, color, if self.light { 0.22 } else { 0.20 });
+            KanbanCardStatusSurface { bg, hover, border }
         }
     }
 }

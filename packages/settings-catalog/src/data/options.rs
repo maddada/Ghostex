@@ -731,6 +731,14 @@ pub const SIDEBAR_THEME_SETTING_OPTIONS: &[Opt] = &[
 /// desktop's one-time migration in native_beads/host.rs).
 pub const BEADS_VIEW_LAYOUT_OPTIONS: &[Opt] = &[opt("Tree", "tree"), opt("Board", "board")];
 
+/// How Beads board cards show their status (`beadsCardStatusColors`), in the Settings dropdown's order.
+pub const BEADS_CARD_STATUS_COLORS_OPTIONS: &[Opt] = &[
+    opt("Off", "off"),
+    opt("Dot", "dot"),
+    opt("Stripe", "stripe"),
+    opt("Tint", "tint"),
+];
+
 pub const SIDEBAR_VISIBILITY_MEMORY_OPTIONS: &[Opt] = &[
     opt("Same in every view", "shared"),
     opt("Remembered per view", "perView"),

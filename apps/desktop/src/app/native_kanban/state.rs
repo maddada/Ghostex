@@ -195,8 +195,8 @@ pub(crate) struct NativeKanbanState {
     pub(crate) derived: Option<super::derived::KanbanDerived>,
     /// Built from settings once per appearance change rather than every frame.
     pub(crate) palette: Option<super::palette::KanbanPalette>,
-    /// Window glass and light chrome as last drawn; a change redraws the board.
-    pub(crate) appearance_signature: Option<(bool, bool)>,
+    /// Window glass, light chrome and card status colour style as last drawn; a change redraws the board.
+    pub(crate) appearance_signature: Option<(bool, bool, super::filters::KanbanCardStatusColors)>,
     pub(crate) beads_install: KanbanBeadsInstall,
     /// Per lane key: the lane's card list, which builds only the cards in view.
     pub(crate) lane_lists: HashMap<String, KanbanLaneList>,
