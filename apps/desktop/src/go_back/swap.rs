@@ -133,7 +133,7 @@ fn running_build(app: &std::path::Path) -> Option<String> {
 /// are then stopped before the kept version starts, which starts its own.
 ///
 /// CDXC:Release 2026-11-30 WHY:
-/// The script waited only for Ghostex itself. After the swap the folder moved aside still held GhostexEditor.exe and gxserver.exe: the editor helper of the version gone back from kept running with nobody using it, Windows would not delete a running program's file, and the leftover folder made the next Go back fail to move the app aside. What still runs from the moved folder is now stopped before the kept version starts, found by the path of its program and never by its name, so nothing outside it is touched. Windows goes on reporting the path a program was started from after its folder is renamed, so both the app's path and the moved folder's are looked at; nothing of the kept version runs yet at that point. The session hosts (resources\native\wmx.exe) are the exception: each one holds a session's terminal and its running agent, so they keep running, their folder stays until they end, and a later Go back removes it and moves the app aside under a new name.
+/// The script waited only for Ghostex itself. After the swap the folder moved aside still held GhostexEditor.exe and gxserver.exe: the editor helper of the version gone back from kept running with nobody using it, Windows would not delete a running program's file, and the leftover folder made the next Go back fail to move the app aside. What still runs from the moved folder is now stopped before the kept version starts, found by the path of its program and never by its name, so nothing outside it is touched. Windows goes on reporting the path a program was started from after its folder is renamed, so both the app's path and the moved folder's are looked at; nothing of the kept version runs yet at that point. The session hosts (resources\native\wmx.exe) and the agent hosts and connectors they start (resources\native\ghostex.exe, e.g. `acp-host` and `connectors mcp`) are the exception: they hold a session's terminal and its running agent, so they keep running, their folder stays until they end, and a later Go back removes it and moves the app aside under a new name.
 #[cfg(target_os = "windows")]
 const SWAP_SCRIPT: &str = r#"
 param([int]$ProcessId, [string]$App, [string]$Kept, [string]$Log)
@@ -144,8 +144,9 @@ function RunningFrom($folder) {
   @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) })
 }
 function LeftOver($folder) {
-  $sessionHost = $folder.TrimEnd($sep) + $sep + 'resources' + $sep + 'native' + $sep + 'wmx.exe'
-  @(RunningFrom $folder | Where-Object { -not $_.Path.Equals($sessionHost, [StringComparison]::OrdinalIgnoreCase) })
+  $native = $folder.TrimEnd($sep) + $sep + 'resources' + $sep + 'native' + $sep
+  $keep = @(($native + 'wmx.exe'), ($native + 'ghostex.exe'))
+  @(RunningFrom $folder | Where-Object { $p = $_.Path; -not ($keep | Where-Object { $p.Equals($_, [StringComparison]::OrdinalIgnoreCase) }) })
 }
 Note "going back: $Kept -> $App"
 try { Wait-Process -Id $ProcessId -Timeout 180 -ErrorAction Stop } catch { if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { Note 'Ghostex did not quit; nothing changed'; exit 1 } }
@@ -176,7 +177,7 @@ for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $aside); $i++) {
   Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
   if (Test-Path -LiteralPath $aside) { Start-Sleep -Milliseconds 500 }
 }
-if (Test-Path -LiteralPath $aside) { Note "kept $aside for now: a program still runs from it (session hosts keep their sessions)" }
+if (Test-Path -LiteralPath $aside) { Note "kept $aside for now: a program still runs from it (session and agent hosts keep their sessions)" }
 "#;
 
 /// CDXC:Release 2026-11-30 WHY:
