@@ -7,7 +7,9 @@
 //! writes through `update_setting` / `update_setting_debounced` / `apply_patch`, and it re-renders
 //! when the store notifies (`cx.observe`).
 use super::catalog::settings_catalog;
-use super::model::{SettingsModalCommand, SettingsModalHost, SettingsOpenRequest, SettingsTabId};
+use super::model::{
+    RailTier, SettingsModalCommand, SettingsModalHost, SettingsOpenRequest, SettingsTabId,
+};
 use super::palette::SettingsPalette;
 use super::restore::{OpenFormMemory, request_deep_links};
 use super::search::{GeneralSearch, SectionSearch, TabSearch, extra_tab_search, js_trim};
@@ -275,6 +277,12 @@ pub(crate) struct SettingsStore {
     navigation_task: Option<Task<()>>,
     /// The scroll top restored for each page on its first frame, so it is applied once.
     restored_scroll: HashMap<SettingsTabId, bool>,
+    /// The page last open in each icon-rail group during this Settings window visit
+    /// (in-memory only; never persisted).
+    group_last_tab: HashMap<RailTier, SettingsTabId>,
+    /// The scroll top last seen on each page during this Settings window visit (in-memory only),
+    /// restored when returning to a group or page in the same Settings window.
+    window_scroll_tops: HashMap<SettingsTabId, f32>,
     /// The pages whose Power User Flags fold (Cloud Boxes: Advanced fold) is open (CDXC:Settings
     /// 2026-11-27 in search.rs). Kept here,
     /// not on the page view, so opening it re-renders the whole modal like a setting change: a
@@ -338,6 +346,8 @@ impl SettingsStore {
             pending_patch_task: None,
             navigation_task: None,
             restored_scroll: HashMap::new(),
+            group_last_tab: HashMap::new(),
+            window_scroll_tops: HashMap::new(),
             advanced_folds: HashMap::new(),
             power_user_folds: HashMap::new(),
             closed: false,
@@ -365,6 +375,9 @@ impl SettingsStore {
             .unwrap_or_default()
             .to_string();
         store.active_tab = store.initial_tab();
+        store
+            .group_last_tab
+            .insert(store.active_tab.tier(), store.active_tab);
         if request_deep_links(&store.request) {
             store.open_forms.defer(store.active_tab);
         }
@@ -933,9 +946,35 @@ impl SettingsStore {
         self.resolve_tab(remembered.unwrap_or(requested))
     }
 
+    /// The page last open in icon-rail group `tier` during this Settings window visit, if any.
+    pub(crate) fn group_last_tab(&self, tier: RailTier) -> Option<SettingsTabId> {
+        self.group_last_tab.get(&tier).copied()
+    }
+
     /// `setActiveTab(nextTab)`: remembers where the page was scrolled, switches, and saves the
     /// navigation right away.
     pub(crate) fn set_active_tab(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
+        self.set_active_tab_inner(tab, false, cx);
+    }
+
+    /// Switches to `tab` from an icon-rail group click. When `start_at_top` is true (a group
+    /// never opened yet in this Settings window), the page starts at scroll top 0.0 instead of
+    /// restoring a scroll offset from an earlier Settings open.
+    pub(crate) fn set_active_tab_from_group(
+        &mut self,
+        tab: SettingsTabId,
+        start_at_top: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_active_tab_inner(tab, start_at_top, cx);
+    }
+
+    fn set_active_tab_inner(
+        &mut self,
+        tab: SettingsTabId,
+        start_at_top: bool,
+        cx: &mut Context<Self>,
+    ) {
         let tab = self.resolve_tab(tab);
         if self.page_history.get(self.page_history_index) != Some(&tab) {
             self.page_history.truncate(self.page_history_index + 1);
@@ -944,7 +983,7 @@ impl SettingsStore {
             self.page_history.drain(..overflow);
             self.page_history_index = self.page_history.len() - 1;
         }
-        self.show_tab(tab, cx);
+        self.show_tab(tab, start_at_top, cx);
     }
 
     /// CDXC:Settings 2026-09-28 DECISION:
@@ -966,14 +1005,37 @@ impl SettingsStore {
             if tab != self.active_tab && !hidden {
                 self.page_history_index = index;
                 self.set_search_query(String::new(), cx);
-                self.show_tab(tab, cx);
+                self.show_tab(tab, false, cx);
                 return;
             }
         }
     }
 
-    fn show_tab(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
+    fn show_tab(&mut self, tab: SettingsTabId, start_at_top: bool, cx: &mut Context<Self>) {
+        let prev = self.active_tab;
         self.remember_active_scroll();
+        if prev != tab {
+            // Re-arm scroll restoration for both the page being unmounted and the incoming page:
+            // GPUI drops an unmounted scroll element's live offset, so returning to a page within
+            // the same Settings window must run `take_scroll_restore` again.
+            self.restored_scroll.remove(&prev);
+            self.restored_scroll.remove(&tab);
+            for reset_tab in [prev, tab] {
+                if let Some(tracker) = self.trackers.get(&reset_tab) {
+                    let mut tracker = tracker.borrow_mut();
+                    tracker.restoring = None;
+                    tracker.smooth = None;
+                    tracker.last_offset = None;
+                }
+            }
+        }
+        if start_at_top {
+            self.window_scroll_tops.insert(tab, 0.0);
+            if let Some(handle) = self.scroll_handles.get(&tab) {
+                handle.set_offset(gpui::point(px(0.0), px(0.0)));
+            }
+        }
+        self.group_last_tab.insert(tab.tier(), tab);
         REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
         self.active_tab = tab;
         self.persist_navigation(cx);
@@ -1033,7 +1095,9 @@ impl SettingsStore {
             return;
         }
         if let Some(handle) = self.scroll_handles.get(&tab) {
-            remember_scroll_top(tab, (-f32::from(handle.offset().y)).max(0.0));
+            let top = (-f32::from(handle.offset().y)).max(0.0);
+            self.window_scroll_tops.insert(tab, top);
+            remember_scroll_top(tab, top);
         }
     }
 
@@ -1048,7 +1112,8 @@ impl SettingsStore {
         })
     }
 
-    /// Restores page `tab`'s scroll position the first time it is laid out on this open.
+    /// Restores page `tab`'s scroll position when it is mounted: prefers the scroll offset from
+    /// this Settings window visit (`window_scroll_tops`), else falls back to `initial_scroll_top`.
     pub(crate) fn take_scroll_restore(&mut self, tab: SettingsTabId) -> Option<f32> {
         if self.restored_scroll.insert(tab, true).is_some() {
             return None;
@@ -1057,7 +1122,12 @@ impl SettingsStore {
         if tab == SettingsTabId::Agents && self.request.initial_agents_section.is_some() {
             return None;
         }
-        Some(self.initial_scroll_top(tab))
+        Some(
+            self.window_scroll_tops
+                .get(&tab)
+                .copied()
+                .unwrap_or_else(|| self.initial_scroll_top(tab)),
+        )
     }
 
     /// A page scrolled: remember it and save the navigation once scrolling settles.

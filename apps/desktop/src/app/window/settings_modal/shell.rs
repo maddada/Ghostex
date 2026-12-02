@@ -204,6 +204,27 @@ impl GpuiSettingsModalWindow {
         cx.notify();
     }
 
+    /// An icon-rail group button: reopen the group's last page at its last scroll position, or
+    /// its first page at the top when the group has not been opened yet in this Settings window.
+    pub(crate) fn select_page_from_group(
+        &mut self,
+        tab: SettingsTabId,
+        start_at_top: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev_tier = self.store.read(cx).active_tab().tier();
+        self.ensure_tab_view(tab, window, cx);
+        let store = self.store.clone();
+        store.update(cx, |store, cx| {
+            store.set_active_tab_from_group(tab, start_at_top, cx)
+        });
+        if self.store.read(cx).active_tab().tier() != prev_tier {
+            self.rail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        }
+        cx.notify();
+    }
+
     /// The mouse Back/Forward buttons walk the pages this open visited (`SettingsStore::navigate_page_history`).
     fn navigate_page_history(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();

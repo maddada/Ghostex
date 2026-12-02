@@ -148,7 +148,7 @@ impl RailTier {
     /// The icon shown for this group in the icon rail.
     pub(crate) fn icon(self) -> &'static str {
         match self {
-            RailTier::General => "modals/settings/circle-arrow-up.svg",
+            RailTier::General => "modals/settings/settings.svg",
             RailTier::Interface => "modals/settings/palette.svg",
             RailTier::Working => "modals/settings/message-circle.svg",
             RailTier::KeyboardVoice => "modals/settings/keyboard.svg",

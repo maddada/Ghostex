@@ -596,8 +596,9 @@ fn render_icon_rail_button(
     p: &SettingsPalette,
     tier: RailTier,
     selected: bool,
-    first_tab: SettingsTabId,
+    target_tab: SettingsTabId,
     needs_switch: bool,
+    start_at_top: bool,
     cx: &mut Context<GpuiSettingsModalWindow>,
 ) -> AnyElement {
     let accent = p.raised_hover;
@@ -627,7 +628,7 @@ fn render_icon_rail_button(
         .hover(move |this| this.bg(hsla(accent)).text_color(hsla(foreground)))
         .on_press(cx, move |shell, window, cx| {
             if needs_switch {
-                shell.select_page(first_tab, window, cx);
+                shell.select_page_from_group(target_tab, start_at_top, window, cx);
             }
         })
         .child(settings_icon(tier.icon(), 17.0, icon_color).flex_shrink_0())
@@ -676,14 +677,34 @@ pub(crate) fn render_rail(
         grouped.first().map(|(tier, _)| *tier)
     };
 
+    let remembered_tabs: HashMap<RailTier, SettingsTabId> = {
+        let store = shell.store.read(cx);
+        grouped
+            .iter()
+            .filter_map(|(tier, _)| store.group_last_tab(*tier).map(|tab| (*tier, tab)))
+            .collect()
+    };
+
     let icon_buttons: Vec<AnyElement> = grouped
         .iter()
         .map(|(tier, bucket)| {
             let selected = selected_tier == Some(*tier);
-            let first_tab = bucket[0].tab;
+            let remembered = remembered_tabs.get(tier).copied();
+            let target_tab = remembered
+                .filter(|tab| bucket.iter().any(|page| page.tab == *tab))
+                .unwrap_or(bucket[0].tab);
+            let start_at_top = remembered.is_none();
             let active_in_bucket =
                 active_tier == *tier && bucket.iter().any(|page| page.tab == active_tab);
-            render_icon_rail_button(p, *tier, selected, first_tab, !active_in_bucket, cx)
+            render_icon_rail_button(
+                p,
+                *tier,
+                selected,
+                target_tab,
+                !active_in_bucket,
+                start_at_top,
+                cx,
+            )
         })
         .collect();
 
