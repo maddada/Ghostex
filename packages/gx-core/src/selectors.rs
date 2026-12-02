@@ -147,6 +147,125 @@ impl PresentationStore {
         Loadable::Loaded(sessions)
     }
 
+    /// A coordinator's merged worktrees waiting for Clean up / Keep on its computer, plus any
+    /// auto-cleaned count for Undo when the background setting is on. Follows the same rules as
+    /// `sidebar_view::threads::offer_in_banner`.
+    pub fn coordinator_merged_worktrees(
+        &self,
+        coordinator: &SessionKey,
+    ) -> crate::sidebar_view::CoordinatorMergedWorktrees {
+        let mut out = crate::sidebar_view::CoordinatorMergedWorktrees::default();
+        let Some(machine) = self.machine(&coordinator.machine) else {
+            return out;
+        };
+        let Some(loaded) = machine.loaded() else {
+            return out;
+        };
+        if machine
+            .effective_session(&coordinator.project_id, &coordinator.session_id)
+            .is_none()
+        {
+            return out;
+        }
+        for raw in loaded.server_sessions() {
+            if machine.is_project_hidden(&raw.project_id) {
+                continue;
+            }
+            let Some(session) = machine.effective_session(&raw.project_id, &raw.session_id) else {
+                continue;
+            };
+            if !session.listed_in_sidebar() {
+                continue;
+            }
+            if session.project_id == coordinator.project_id
+                && session.session_id == coordinator.session_id
+            {
+                continue;
+            }
+            if session.coordinator_project_id.as_deref() != Some(coordinator.project_id.as_str())
+                || session.coordinator_session_id.as_deref() != Some(coordinator.session_id.as_str())
+            {
+                continue;
+            }
+            let Some(work) = session.work.as_ref() else {
+                continue;
+            };
+            if work.offer_cleanup && work.offer_cleanup_all {
+                let key = SessionKey {
+                    machine: coordinator.machine.clone(),
+                    project_id: session.project_id.clone(),
+                    session_id: session.session_id.clone(),
+                };
+                let branch = work
+                    .branch
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| {
+                        session
+                            .git_status
+                            .as_ref()
+                            .and_then(|git| git.branch.as_deref())
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                    })
+                    .or_else(|| {
+                        session
+                            .display_title
+                            .as_deref()
+                            .or(session.primary_title.as_deref())
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                    })
+                    .or_else(|| {
+                        let title = session.title.trim();
+                        (!title.is_empty()).then_some(title)
+                    })
+                    .unwrap_or(session.session_id.as_str())
+                    .to_string();
+                let kept_reason = work
+                    .auto_kept
+                    .as_deref()
+                    .map(crate::sidebar_view::CleanupKept::from_code)
+                    .or_else(|| {
+                        session
+                            .git_status
+                            .as_ref()
+                            .is_some_and(|git| git.additions > 0 || git.deletions > 0)
+                            .then_some(crate::sidebar_view::CleanupKept::Uncommitted)
+                    });
+                let kept_detail = work
+                    .auto_kept_detail
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string);
+                out.items.push(crate::sidebar_view::CoordinatorMergedWorktree {
+                    sidebar_session_id: key.to_sidebar_session_id(),
+                    key,
+                    branch,
+                    pr_number: work.pull_request.as_ref().map(|pr| pr.number),
+                    kept_reason,
+                    kept_detail,
+                });
+            }
+            if let Some(auto) = work.auto_cleaned.as_ref() {
+                out.auto_cleaned = out.auto_cleaned.saturating_add(1);
+                if auto.undo {
+                    out.auto_cleaned_undo = out.auto_cleaned_undo.saturating_add(1);
+                }
+            }
+        }
+        out.items.sort_by(|left, right| {
+            right
+                .pr_number
+                .cmp(&left.pr_number)
+                .then_with(|| left.branch.cmp(&right.branch))
+                .then_with(|| left.key.session_id.cmp(&right.key.session_id))
+        });
+        out
+    }
+
     /// Resolves the raw local session id the focus state file holds (it does not name the
     /// project) or a remote-scoped id. `None` when no such session exists right now.
     pub fn resolve_focus_state_session_id(&self, value: &str) -> Option<SessionKey> {

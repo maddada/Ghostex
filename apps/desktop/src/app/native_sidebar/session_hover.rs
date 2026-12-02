@@ -161,8 +161,7 @@ impl GhostexGpuiApp {
             .is_some_and(|snapshot| {
                 snapshot.groups.iter().any(|group| {
                     group.sessions.iter().any(|session| {
-                        session.session_id == id
-                            && self.native_session_links_row(session).hover_card
+                        session.session_id == id && self.session_opens_links_card(session)
                     })
                 })
             });

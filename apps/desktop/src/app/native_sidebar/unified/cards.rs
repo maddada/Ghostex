@@ -289,8 +289,8 @@ impl GhostexGpuiApp {
         // beside it and the hover strip's menus hang under it.
         let view = cx.entity().downgrade();
         let bounds_id = session_id.clone();
-        // A card with links opens the Project sidebar's floating links card on hover.
-        let opens_links_card = self.native_session_links_row(&card.session).hover_card;
+        // A card with links or merged worktrees opens the Project sidebar's floating links card on hover.
+        let opens_links_card = self.session_opens_links_card(&card.session);
         row.on_prepaint(move |bounds, window, app| {
             record_owner(bounds, window, app);
             let Some(view) = view.upgrade() else {

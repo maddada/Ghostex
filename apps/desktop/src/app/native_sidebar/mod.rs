@@ -9,7 +9,6 @@ mod bring_back_fork;
 pub(crate) mod chief;
 pub(crate) mod chief_row_view;
 mod claude_cloud;
-pub(crate) mod cleanup_banner;
 mod cloud_box;
 mod collections;
 pub(crate) mod computer_mark;
@@ -67,7 +66,6 @@ pub(crate) mod status;
 mod sticky;
 pub(crate) mod threads;
 // The Unified store builds the Project sidebar's "N older threads" row for its cards (gx_store/unified_sidebar.rs).
-pub(crate) use cleanup_banner::CleanupBanner;
 pub(crate) use threads::OlderThreadsRow;
 mod screenshot_chip;
 pub(crate) mod tooltips;

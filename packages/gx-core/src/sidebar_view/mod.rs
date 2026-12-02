@@ -149,7 +149,8 @@ pub use view::{
     WorktreeView, RENAME_SHAKE_FRESH_MS,
 };
 pub use work::{
-    CleanupKept, SessionWork, WorkGithubIssue, WorkLinearIssue, WorkLinearProject, WorkPullRequest,
+    CleanupKept, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, SessionWork,
+    WorkGithubIssue, WorkLinearIssue, WorkLinearProject, WorkPullRequest,
 };
 pub use workspaces::{
     project_workspace_id, remote_window_workspace, window_machine_tabs, window_spaces,

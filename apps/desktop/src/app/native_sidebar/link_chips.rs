@@ -275,6 +275,39 @@ impl GhostexGpuiApp {
             .filter(|links| !links.is_empty())
     }
 
+    /// A coordinator's merged worktrees waiting for Clean up / Keep (and any auto-cleaned count for
+    /// Undo), shown in its Links pop-out (links_list.rs).
+    pub(crate) fn merged_worktrees_of(
+        &self,
+        key: &ghostex_gx_core::SessionKey,
+    ) -> ghostex_gx_core::CoordinatorMergedWorktrees {
+        self.gx_store
+            .core
+            .presentation()
+            .coordinator_merged_worktrees(key)
+    }
+
+    /// Whether hovering `session` opens the floating Links card: it has links to show, or it is a
+    /// coordinator with merged worktrees waiting in the pop-out.
+    pub(crate) fn session_opens_links_card(&self, session: &NativeSidebarSession) -> bool {
+        self.native_session_links_row(session).hover_card
+            || session
+                .details
+                .get("coordinatorThreads")
+                .is_some_and(|threads| {
+                    threads
+                        .get("cleanupOffers")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0)
+                        > 0
+                        || threads
+                            .get("autoCleaned")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0)
+                            > 0
+                })
+    }
+
     /// The "Session links in the sidebar" setting.
     pub(crate) fn native_session_links_display(&self) -> SessionLinksDisplay {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();

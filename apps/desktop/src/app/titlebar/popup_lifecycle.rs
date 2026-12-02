@@ -539,6 +539,7 @@ impl GhostexGpuiApp {
                     .clone()
                     .expect("session chosen before opening its links list");
                 let links = self.session_links_of(&key);
+                let merged = self.merged_worktrees_of(&key);
                 // The dropdown follows what the list shows, up to half the window like the card.
                 let max_height = crate::app::native_sidebar::links_list::session_links_max_height(
                     window.bounds().size.height.as_f32(),
@@ -550,6 +551,7 @@ impl GhostexGpuiApp {
                         key,
                         crate::app::native_sidebar::links_list::SessionLinksListHost::Dropdown,
                         links,
+                        merged,
                         max_height,
                         cx,
                     )

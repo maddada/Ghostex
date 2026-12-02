@@ -54,9 +54,11 @@ impl GhostexGpuiApp {
         let Some(key) = SessionKey::parse_sidebar_session_id(&session_id) else {
             return;
         };
-        let Some(links) = self.session_links_of(&key) else {
+        let links = self.session_links_of(&key);
+        let merged = self.merged_worktrees_of(&key);
+        if links.is_none() && merged.is_empty() {
             return;
-        };
+        }
         self.want_session_links_now(&key, cx);
         let Some(row) = self
             .native_sidebar
@@ -73,12 +75,13 @@ impl GhostexGpuiApp {
         let width = SESSION_LINKS_CARD_WIDTH;
         // Past half the window's height the list scrolls inside the card.
         let half_window = session_links_max_height(main.size.height.as_f32());
-        let height = session_links_list_height(
-            Some(&links),
-            &links.folded_groups_on_open(&folded_session_link_groups()),
-        )
-        .min(half_window)
-        .max(80.0);
+        let saved = folded_session_link_groups();
+        let folded = links
+            .as_ref()
+            .map_or(saved.clone(), |links| links.folded_groups_on_open(&saved));
+        let height = session_links_list_height(links.as_ref(), &merged, &folded)
+            .min(half_window)
+            .max(80.0);
         // Beside the sidebar, on the work area's side.
         let sidebar_on_right = sidebar.left().as_f32() > main.size.width.as_f32() / 2.0;
         let left = if sidebar_on_right {
@@ -129,7 +132,8 @@ impl GhostexGpuiApp {
                     main_app,
                     key,
                     SessionLinksListHost::Card,
-                    Some(links),
+                    links,
+                    merged,
                     max_height,
                     cx,
                 )
