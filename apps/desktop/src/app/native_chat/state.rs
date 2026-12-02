@@ -639,6 +639,10 @@ pub(crate) struct NativeChatView {
     /// Whether this chat's composer field itself holds the keyboard, which is what the `@`, `$` and
     /// `/` picker window keys off (`suggestions/window.rs`).
     pub(super) composer_focused: bool,
+    /// Whether `Textarea::paint` for `self.input` has painted while focused (so its
+    /// `PlatformInputHandler` is installed on the window). Cleared on input creation, blur, or
+    /// programmatic focus changes until the composer actually paints focused.
+    pub(super) composer_painted_focused: std::rc::Rc<std::cell::Cell<bool>>,
     /// Whether the user opened the chat box of a short pane (composer_scroll.rs).
     pub(crate) short_pane_composer_open: bool,
     /// Whether a scroll collapsed the chat box, and the wheel gesture deciding it: the chat
@@ -990,6 +994,7 @@ impl NativeChatView {
             last_announced_seq: None,
             active_announcement: None,
             composer_focused: false,
+            composer_painted_focused: Default::default(),
             short_pane_composer_open: false,
             composer_collapse: Default::default(),
             focus_requested: false,
@@ -1005,11 +1010,50 @@ impl NativeChatView {
         }
     }
 
+    pub(crate) fn composer_painted_focused(&self) -> bool {
+        self.composer_painted_focused.get()
+    }
+
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn composer_focus_handle(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
+        self.input.as_ref().map(|input| input.read(cx).focus_handle(cx))
+    }
+
+    /// Marks the chat view and its composer host to render in the current frame (or on the next
+    /// frame when called outside render) so a cached view cannot reuse an unfocused paint without
+    /// installing `Textarea`'s `PlatformInputHandler`.
+    pub(super) fn invalidate_composer_for_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer_painted_focused.set(false);
+        window.render_view_this_frame(cx.entity_id());
+        if let Some(host) = &self.composer_host {
+            window.render_view_this_frame(host.entity_id());
+        }
+        window.refresh();
+    }
+
     /// CDXC:SessionChat 2026-10-22 DECISION: The composer lays out each line whose first strong character is right-to-left (Arabic, Hebrew, Persian…) right-to-left and right-aligned, "like it works in text area in the web", i.e. `dir="auto"` per line; left-to-right lines stay as they are. The chat's other text fields do the same.
     pub(crate) fn ensure_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_input_inner(false, window, cx);
+    }
+
+    pub(super) fn ensure_input_in_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_input_inner(true, window, cx);
+    }
+
+    fn ensure_input_inner(
+        &mut self,
+        in_render: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let enter_sends = super::keyboard::enter_sends();
         let input_created = self.input.is_none();
         if input_created {
+            self.composer_painted_focused.set(false);
             let draft = self.draft.clone();
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -1175,37 +1219,49 @@ impl NativeChatView {
             if let Some(input) = &self.input {
                 let composer = input.read(cx).focus_handle(cx);
                 let was_focused = composer.is_focused(window);
-                let mut focused_target = false;
+                let mut focused_composer = false;
+                let mut focused_secret = false;
                 // An open secret request card takes a chat box focus the user did not click into
                 // the box for (#648, CDXC:Secrets 2026-11-19 in secret_request.rs).
                 let chosen = was_focused
                     && (self.secret_request_inputs.composer_chosen || !self.secret_request_open());
                 if chosen {
                     composer.focus(window, cx);
-                    focused_target = true;
+                    focused_composer = true;
                 } else if was_focused || !self.chat_text_field_focused(window, cx) {
                     match self.open_secret_field() {
                         Some(secret) => {
                             secret.update(cx, |secret, cx| secret.focus(window, cx));
-                            focused_target = true;
+                            focused_secret = true;
                         }
                         None => {
                             composer.focus(window, cx);
-                            focused_target = true;
+                            focused_composer = true;
                         }
                     }
                 }
-                // NativeChatView is rendered via `.cached(...)`: if the view was last painted
-                // unfocused (or not painted yet), invalidate it so Textarea::paint runs on this
-                // frame and installs its PlatformInputHandler before the first keystroke arrives.
-                if focused_target
-                    && (input_created
-                        || !was_focused
-                        || !self.composer_focused
-                        || self.last_render.is_none())
-                {
-                    self.notify_composer(cx);
-                    cx.notify();
+                // NativeChatView is rendered via `.cached(...)`: when focusing outside
+                // `NativeChatView::render`, mark the view and composer host to render this frame
+                // (never `cx.notify()`, which would reuse the unfocused paint on this frame and
+                // schedule a redundant extra frame).
+                if focused_composer {
+                    if !was_focused || input_created {
+                        self.composer_painted_focused.set(false);
+                    }
+                    if !in_render
+                        && (input_created
+                            || !was_focused
+                            || !self.composer_painted_focused.get()
+                            || self.last_render.is_none())
+                    {
+                        self.invalidate_composer_for_focus(window, cx);
+                    }
+                } else if focused_secret {
+                    self.composer_painted_focused.set(false);
+                    if !in_render {
+                        window.render_view_this_frame(cx.entity_id());
+                        window.refresh();
+                    }
                 }
             }
         }
@@ -1228,7 +1284,7 @@ impl NativeChatView {
         {
             return;
         }
-        if self.input.is_none() && self.maximized_window.is_none() {
+        if (self.input.is_none() || self.input_needs_sync) && self.maximized_window.is_none() {
             self.ensure_input(window, cx);
         }
         let Some(input) = self.input.clone() else {
@@ -1278,8 +1334,11 @@ impl NativeChatView {
             self.persist_draft(cx);
             cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
         }
-        self.notify_composer(cx);
-        cx.notify();
+        window.render_view_this_frame(cx.entity_id());
+        if let Some(host) = &self.composer_host {
+            window.render_view_this_frame(host.entity_id());
+        }
+        window.refresh();
     }
 
     /// The composer took the keyboard. A second report of the same focus does nothing.
@@ -1303,6 +1362,7 @@ impl NativeChatView {
 
     /// The composer lost the keyboard. A second report of the same blur does nothing.
     fn composer_focus_lost(&mut self, cx: &mut Context<Self>) {
+        self.composer_painted_focused.set(false);
         if !self.composer_focused {
             return;
         }

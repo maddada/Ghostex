@@ -355,9 +355,29 @@ impl GhostexGpuiApp {
                 .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
-    /// The render-time handoff. Runs once per request: it is dropped when shell focus moved or the requested tab is no longer in front, kept while the occupant is still mounting or loading, and executed exactly once otherwise.
+    /// Executes a pending keyboard handoff outside `GhostexGpuiApp::render` (for example on a
+    /// click or hotkey). An unrendered `NativeChatView` stays parked on the root until render
+    /// puts it in the dispatch tree.
     pub(crate) fn drain_pending_keyboard_handoff(
         &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.drain_pending_keyboard_handoff_inner(false, window, cx);
+    }
+
+    /// The render-time handoff. Runs once per request: it is dropped when shell focus moved or the requested tab is no longer in front, kept while the occupant is still mounting or loading, and executed exactly once otherwise.
+    pub(crate) fn drain_pending_keyboard_handoff_in_render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.drain_pending_keyboard_handoff_inner(true, window, cx);
+    }
+
+    fn drain_pending_keyboard_handoff_inner(
+        &mut self,
+        in_render: bool,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -424,11 +444,21 @@ impl GhostexGpuiApp {
                 self.hold_unfocused_keyboard_on_root(window, cx);
             }
             ShellKeyboardOwner::ChatComposer(session_id) => {
+                if self.claude_cloud_chat_page_expected(session_id) {
+                    if self.claude_cloud_chat_page_surface(session_id).is_none() {
+                        // Keep the handoff queued until reconcile_claude_cloud_chat_pages
+                        // creates the claude.ai CEF surface; never spin up a NativeChatView.
+                        self.park_keyboard_on_root_for_loading_chat(window, cx);
+                        return;
+                    }
+                    self.pending_keyboard_handoff = None;
+                    self.focus_session_chat_composer(session_id, window, cx);
+                    return;
+                }
                 if self.agents_chat_mode_sessions.contains(&session_id)
                     && self
                         .native_chat_view_for_shell_session(session_id)
                         .is_none()
-                    && self.claude_cloud_chat_page_surface(session_id).is_none()
                     && self
                         .session_account_switch_placeholder_progress(session_id)
                         .is_none()
@@ -436,14 +466,18 @@ impl GhostexGpuiApp {
                 {
                     let _ = self.ensure_native_chat(session_id, cx);
                 }
-                if self
+                let chat_ready_for_focus = self
                     .native_chat_view_for_shell_session(session_id)
-                    .is_none()
-                    && self.claude_cloud_chat_page_surface(session_id).is_none()
-                {
+                    .is_some_and(|view| in_render || view.read(cx).last_render.is_some());
+                if !chat_ready_for_focus {
                     // Park the keyboard on the root (moving off any outgoing hidden composer) so
-                    // root.rs captures and buffers typed keys until the chat view mounts.
+                    // root.rs captures and buffers typed keys until the chat view is in the tree.
                     self.park_keyboard_on_root_for_loading_chat(window, cx);
+                    if !in_render
+                        && self.native_chat_view_for_shell_session(session_id).is_some()
+                    {
+                        cx.notify();
+                    }
                     return;
                 }
                 self.pending_keyboard_handoff = None;
@@ -514,8 +548,9 @@ impl GhostexGpuiApp {
     /// Unlike `hold_unfocused_keyboard_on_root`, this also moves focus off a hidden outgoing
     /// chat composer (whose handle is no longer rendered, so GPUI would otherwise dispatch keys
     /// above the root listeners and drop them), while leaving live chrome inputs and sidebar
-    /// focus stops untouched and never activating an inactive window.
-    fn park_keyboard_on_root_for_loading_chat(
+    /// focus stops untouched and never activating an inactive window or churning native focus
+    /// once it is already on the root.
+    pub(crate) fn park_keyboard_on_root_for_loading_chat(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -525,38 +560,70 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        let need_root_gpui_focus =
+            window.focused(cx).as_ref() != Some(&self.root_action_focus_handle);
         if window.is_window_active() {
-            self.reclaim_gpui_root_for_native_chat_composer(window);
+            #[cfg(target_os = "macos")]
+            let needs_native_reclaim =
+                !matches!(self.first_responder_target, FirstResponderTarget::GpuiWindow)
+                    && (need_root_gpui_focus
+                        || matches!(
+                            self.first_responder_target,
+                            FirstResponderTarget::CefSurface(_)
+                        ));
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let needs_native_reclaim = need_root_gpui_focus && {
+                let focus_root = cef_parent_native_view(window).unwrap_or(self.parent_ns_view);
+                !cef::gpui_root_view_has_native_focus(focus_root)
+            };
+            #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+            let needs_native_reclaim = false;
+            if needs_native_reclaim {
+                self.reclaim_gpui_root_for_native_chat_composer(window);
+            }
         }
-        if window.focused(cx).as_ref() != Some(&self.root_action_focus_handle) {
+        if need_root_gpui_focus {
             window.focus(&self.root_action_focus_handle, cx);
         }
     }
 
-    /// Captures printable text, Shift+Enter newlines, and Backspace typed while `session_id`'s
-    /// chat view is still mounting so they land in order once the composer exists.
+    /// Captures plain typing (printable text, Shift+Enter newlines, and Backspace) typed while
+    /// `session_id`'s chat view is still mounting so it lands in order once the composer exists.
+    /// Skips Alt/Option chords, dead keys (`prefer_character_input`), and active IME composition.
     pub(crate) fn buffer_pending_session_chat_key(
         &mut self,
         session_id: TerminalSessionId,
-        keystroke: &gpui::Keystroke,
+        event: &gpui::KeyDownEvent,
     ) -> bool {
         use crate::app::native_chat::state::PendingChatTypedKey;
 
         const PENDING_KEYS_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+        if event.prefer_character_input {
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn GhostexGpuiMacosImeInputSourceActive() -> bool;
+            }
+            if unsafe { GhostexGpuiMacosImeInputSourceActive() } {
+                return false;
+            }
+        }
+        let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        let buffered = if keystroke.key == "backspace"
-            && !modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && !modifiers.shift
-        {
+        if modifiers.platform || modifiers.control || modifiers.alt || modifiers.function {
+            return false;
+        }
+        if matches!(
+            keystroke.key.as_str(),
+            "dead" | "process" | "unidentified"
+        ) {
+            return false;
+        }
+        let buffered = if keystroke.key == "backspace" && !modifiers.shift {
             PendingChatTypedKey::Backspace
-        } else if keystroke.key == "enter"
-            && modifiers.shift
-            && !modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-        {
+        } else if keystroke.key == "enter" && modifiers.shift {
             PendingChatTypedKey::Text("\n".to_string())
         } else if let Some(text) = crate::app::native_chat::edit_shortcuts::typed_text(keystroke) {
             PendingChatTypedKey::Text(text.to_owned())

@@ -162,7 +162,12 @@ impl GhostexGpuiApp {
                         || session.claude_cloud.is_some()
                         || (session.lifecycle_state
                             == ghostex_gx_core::protocol::LifecycleState::Running
-                            && session.agent_id.as_deref() == Some("codex"))
+                            && gpui_sidebar_agent_icon(
+                                session
+                                    .agent_icon
+                                    .as_deref()
+                                    .or(session.agent_id.as_deref()),
+                            ) == Some("codex"))
                         || session
                             .agent_session_id
                             .as_deref()
@@ -220,6 +225,7 @@ impl GhostexGpuiApp {
         // Toggling back to the terminal must always work, even if eligibility
         // inputs (agent icon, session mapping) changed while chat was showing.
         if self.agents_chat_mode_sessions.remove(&session_id) {
+            self.pending_session_chat_typed_keys.remove(&session_id);
             // Chat's CEF child owns keyboard focus while visible. Queue the
             // canonical terminal focus handoff for the exact shell-focused
             // slot so the terminal reclaims first responder as it remounts.

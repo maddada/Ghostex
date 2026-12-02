@@ -273,8 +273,8 @@ impl GhostexGpuiApp {
                         return;
                     }
                     this.focus_agents_pane(pane_id, cx);
-                    if this.native_chat_view_for_shell_session(session_id).is_none()
-                        && this.claude_cloud_chat_page_surface(session_id).is_none()
+                    if !this.claude_cloud_chat_page_expected(session_id)
+                        && this.native_chat_view_for_shell_session(session_id).is_none()
                         && this
                             .session_account_switch_placeholder_progress(session_id)
                             .is_none()

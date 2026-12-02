@@ -455,7 +455,11 @@ impl NativeChatView {
         CDXC:SessionChat 2026-09-24 DECISION:
         User: Cmd+F focuses the find bar, and while the bar is shown typing goes to it until Escape or its close button, then the chat box receives input again. The find bar is the background typing target while it is open, through this same path.
         */
-        if let Some(search) = self.search_input.clone() {
+        let composer_focused = self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
+        if !composer_focused && let Some(search) = self.search_input.clone() {
             return self.background_key_into(&search, keystroke, window, cx);
         }
         let Some(input) = self.input.clone() else {
@@ -481,7 +485,7 @@ impl NativeChatView {
                 input.read(cx).focus_handle(cx).focus(window, cx);
                 self.composer_bound_key("enter", window, cx);
             }
-            cx.notify();
+            self.invalidate_composer_for_focus(window, cx);
             return true;
         }
         if let Some(text) = typed_text(keystroke) {
@@ -495,7 +499,7 @@ impl NativeChatView {
             // NativeChatView is rendered via `.cached(...)`, so focusing its Textarea must
             // invalidate the cached view so Textarea::paint installs its PlatformInputHandler
             // before the next keystroke arrives.
-            cx.notify();
+            self.invalidate_composer_for_focus(window, cx);
             return true;
         }
         let event = json!({
@@ -514,7 +518,7 @@ impl NativeChatView {
             return false;
         }
         focus_and_replay(&input.read(cx).focus_handle(cx), keystroke, window, cx);
-        cx.notify();
+        self.invalidate_composer_for_focus(window, cx);
         true
     }
 

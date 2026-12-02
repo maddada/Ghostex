@@ -161,7 +161,7 @@ impl Render for NativeChatView {
         self.refresh_minimized_pages(cx);
         self.note_drawn_in(window, cx);
         if self.maximized_window.is_none() {
-            self.ensure_input(window, cx);
+            self.ensure_input_in_render(window, cx);
         }
         self.release_held_send(window, cx);
         self.sync_form_inputs(window, cx);
@@ -277,6 +277,9 @@ impl Render for NativeChatView {
             )
         };
         if covered {
+            if !maximized {
+                self.composer_painted_focused.set(false);
+            }
             // The composer is not drawn, so neither is its working card, nor its where pill.
             self.set_where_pill_shows_project(false, cx);
             overlay.set(indicator_overlay::WORKING_LEAD, None);

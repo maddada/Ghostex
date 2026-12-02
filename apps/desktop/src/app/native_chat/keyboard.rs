@@ -392,21 +392,20 @@ impl NativeChatView {
                 return;
             }
         }
-        let input_just_created = this.input.is_none() && this.maximized_window.is_none();
-        if input_just_created {
+        if (this.input.is_none() || this.input_needs_sync) && this.maximized_window.is_none() {
             this.ensure_input(window, cx);
         }
         let Some(input) = this.input.clone() else {
             return;
         };
         let input_focused = input.read(cx).focus_handle(cx).is_focused(window);
-        if input_just_created || !input_focused {
+        if !input_focused || !this.composer_painted_focused() {
             // Another chat field (find bar, note, answer, secret card) owns its own typing.
-            // When `input` was just created during this keyDown, `Textarea::paint` has not
-            // installed its PlatformInputHandler yet, so handle this first key via
-            // `composer_background_key` instead of letting the IME drop it.
+            // Until `Textarea::paint` has actually painted `input` focused, its
+            // PlatformInputHandler is not installed on the window yet, so every key arriving
+            // before that paint routes through `composer_background_key` instead of being dropped.
             if (!input_focused && this.chat_text_field_focused(window, cx))
-                || (input_just_created && this.other_chat_text_field_focused(window, cx))
+                || (input_focused && this.other_chat_text_field_focused(window, cx))
             {
                 return;
             }

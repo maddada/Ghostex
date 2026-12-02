@@ -946,7 +946,20 @@ impl NativeChatView {
                                     this.max_h(px(metrics.expanded_max_height_px * s))
                                 })
                                 .when(maximized, |this| this.h_full().flex_1().min_h_0()),
-                        ),
+                        )
+                        .child({
+                            let painted_focused = self.composer_painted_focused.clone();
+                            let composer_focus =
+                                gpui::Focusable::focus_handle(input.read(cx), cx);
+                            gpui::canvas(
+                                |_, _, _| {},
+                                move |_, _, window, _| {
+                                    painted_focused.set(composer_focus.is_focused(window));
+                                },
+                            )
+                            .absolute()
+                            .size_0()
+                        }),
                     !collapsed && !maximized,
                     p,
                     window,
