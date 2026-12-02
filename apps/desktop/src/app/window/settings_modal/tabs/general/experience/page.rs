@@ -369,7 +369,10 @@ fn level_cards(
         .child(settings_section_heading(
             p,
             "Experience",
-            Some("For the whole app.".into()),
+            Some(
+                "Pick how much the chat box, chat, sidebar and Settings show. Click a card to preview before applying."
+                    .into(),
+            ),
             tried.is_none().then(|| custom_note(p)),
         ))
         .child(
