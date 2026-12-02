@@ -384,7 +384,9 @@ fn open_host(
             #[cfg(all(target_os = "linux", not(ghostex_web)))]
             x11_parent: Some(parent),
             focus: false,
-            show: true,
+            // On macOS, attach_host_window orders the child above its parent at the parent's level
+            // so a tooltip or hover host never flashes at NSPopUpMenuWindowLevel over another app.
+            show: !cfg!(target_os = "macos"),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,

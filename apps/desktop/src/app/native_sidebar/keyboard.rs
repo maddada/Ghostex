@@ -400,7 +400,11 @@ impl GhostexGpuiApp {
         let here = window.window_handle();
         cx.defer(move |cx| {
             let landed = to.update(cx, |_, window, cx| {
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "sidebar keyboard return",
+                );
                 app.update(cx, |app, cx| {
                     app.restore_sidebar_keyboard_focus(handle, window, cx)
                 });

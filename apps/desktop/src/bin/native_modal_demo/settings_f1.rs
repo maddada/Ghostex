@@ -21,13 +21,17 @@
 //! `accounts-editor-actions` (scrolled to its buttons), `accounts-remove` (the Remove
 //! confirmation), `accounts-needs-sign-in` (an account whose login stopped working),
 //! `accounts-antigravity` (the Antigravity entry's pane), `accounts-antigravity-signed-out` (the
-//! same after the Antigravity CLI signed out),
+//! same after the Antigravity CLI signed out), `accounts-antigravity-signed-out-waiting` /
+//! `-signed-out-checking` (its Sign in waiting for the code, then checking it),
+//! `accounts-antigravity-switching` (Switch Google account waiting), `accounts-antigravity-kept`
+//! (a Switch that ended without a page),
 //! `accounts-disabled` (an account the user turned off), `accounts-order` (turned-off
 //! accounts between working ones, which the list shows last),
 //! `accounts-reconnect` (its sign-in waiting), `accounts-code` (waiting with the code box and
 //! Details open), `accounts-connected`, `accounts-wrong` (signed in to another account),
 //! `accounts-blockers` (Codex sessions to pause), `accounts-defaults` / `accounts-rules` (Claude
-//! rules), `accounts-add`, `accounts-add-codex`, `accounts-add-waiting`, `accounts-menu` (the
+//! rules), `accounts-add`, `accounts-add-codex`, `accounts-add-pick` (Add account's provider
+//! list), `accounts-add-antigravity` (Add Antigravity), `accounts-add-waiting`, `accounts-menu` (the
 //! helper's ⋯ menu), `accounts-guide`, `accounts-connect` (a sign-in in progress),
 //! `accounts-uninstall`, `accounts-error`, `accounts-loading`, `accounts-empty` (no saved
 //! accounts), `accounts-swap-missing` (Claude Swap missing and Codex Swap's install failed: the
@@ -311,7 +315,7 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state.starts_with("accounts-antigravity")
         && let Some(accounts) = data["accounts"].as_array_mut()
     {
-        let signed_out = state == "accounts-antigravity-signed-out";
+        let signed_out = state.starts_with("accounts-antigravity-signed-out");
         let window = |id: &str, label: &str, seconds: i64, model: Option<&str>, used: i64| {
             let minutes = if seconds == 18_000 { 134 } else { 5_940 };
             let at = chrono::Utc::now() + chrono::Duration::minutes(minutes);
@@ -326,12 +330,13 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
             "registered": true, "status": if signed_out { "loginRequired" } else { "ready" },
             "usageError": signed_out.then_some("The Antigravity CLI on this computer is signed out. Sign in to Antigravity, then try again."),
             "showInTitlebar": true, "selector": "", "color": "neutral", "eligible": false,
-            "usage": [
+            // Signed out, the CLI reads no usage.
+            "usage": if signed_out { json!([]) } else { json!([
                 window("fiveHour", "5h", 18_000, None, 38),
                 window("sevenDay", "7d", 604_800, None, 19),
                 window("3p-5h", "Claude/GPT 5h", 18_000, Some("Claude/GPT"), 65),
                 window("3p-weekly", "Claude/GPT 7d", 604_800, Some("Claude/GPT"), 0),
-            ],
+            ]) },
         }));
     }
     // A CLIProxyAPI hub (the extension on) with two Claude accounts and a Codex one cooling down.

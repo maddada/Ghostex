@@ -263,6 +263,22 @@ impl AccountsTab {
         );
     }
 
+    /// The usage-only providers Add account offers. Cursor and Copilot sign in through this
+    /// computer's browser profiles and Antigravity reads this computer's agy, so another computer
+    /// offers none of them; Antigravity is offered on Linux and macOS only for now (gxserver's
+    /// `antigravity::supported_here`).
+    pub(crate) fn offered_usage_providers(&self, cx: &gpui::App) -> Vec<&'static str> {
+        if self.shown_machine_name(cx).is_some() {
+            return Vec::new();
+        }
+        super::data::USAGE_PROVIDERS
+            .into_iter()
+            .filter(|provider| {
+                *provider != "antigravity" || cfg!(any(target_os = "linux", target_os = "macos"))
+            })
+            .collect()
+    }
+
     /// Picking a provider in Add account: Claude and Codex start their sign-in at once (once their
     /// helper is there), Cursor, Antigravity and Copilot theirs.
     pub(crate) fn pick_provider(
@@ -339,18 +355,8 @@ impl AccountsTab {
                 .child(trailing)
         };
         let mut body: Vec<AnyElement> = vec![muted(p, "Choose a provider to sign in to.".into())];
-        // Cursor and Copilot sign in through this computer's browser profiles and Antigravity reads
-        // this computer's agy, so another computer offers only Claude and Codex.
         let machine_name = self.shown_machine_name(cx);
-        // Antigravity is offered on Linux only for now (gxserver's `antigravity::supported_here`).
-        let usage_providers: Vec<&'static str> = if machine_name.is_some() {
-            Vec::new()
-        } else {
-            super::data::USAGE_PROVIDERS
-                .into_iter()
-                .filter(|provider| *provider != "antigravity" || cfg!(target_os = "linux"))
-                .collect()
-        };
+        let usage_providers = self.offered_usage_providers(cx);
         for provider in self
             .sign_in_providers(cx)
             .iter()
@@ -473,7 +479,27 @@ impl AccountsTab {
             p,
             match &machine_name {
                 Some(name) => format!("Claude and Codex accounts share their conversations, so a conversation carries on with another account when one hits its limit. The sign-in runs on {name}, and its page opens here."),
-                None => "Claude and Codex accounts share their conversations, so a conversation carries on with another account when one hits its limit. Antigravity, Cursor and Copilot accounts only show their usage.".to_string(),
+                // Names only the providers this computer offers above (Antigravity is not offered on
+                // Windows, and Claude and Codex are not while Don't allow is chosen).
+                None => {
+                    let mut lines = Vec::new();
+                    if !self.sign_in_providers(cx).is_empty() {
+                        lines.push("Claude and Codex accounts share their conversations, so a conversation carries on with another account when one hits its limit.".to_string());
+                    }
+                    let usage: Vec<&str> = usage_providers
+                        .iter()
+                        .map(|provider| provider_label(provider))
+                        .collect();
+                    if let Some((last, rest)) = usage.split_last() {
+                        let names = if rest.is_empty() {
+                            last.to_string()
+                        } else {
+                            format!("{} and {last}", rest.join(", "))
+                        };
+                        lines.push(format!("{names} accounts only show their usage."));
+                    }
+                    lines.join(" ")
+                }
             },
         ));
         v_flex()

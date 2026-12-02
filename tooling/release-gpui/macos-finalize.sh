@@ -26,6 +26,7 @@ mkdir -p "$MOUNT_ROOT"
 MOUNT_POINT="$(mktemp -d "$MOUNT_ROOT/finalize-XXXXXX")"
 hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT_POINT" "$DMG" >/dev/null
 cleanup_mounted_dmg() {
+	release_gpui_forget_mounted_app "$MOUNT_POINT"
 	hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
 	rmdir "$MOUNT_POINT" >/dev/null 2>&1 || true
 }

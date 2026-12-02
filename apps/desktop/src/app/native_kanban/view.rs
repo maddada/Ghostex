@@ -135,6 +135,7 @@ impl GhostexGpuiApp {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             state.revision.hash(&mut hasher);
             state.card_view.hash(&mut hasher);
+            super::filters::KanbanCardStatusColors::current().hash(&mut hasher);
             p.font.hash(&mut hasher);
             for link in &state.conversation.links {
                 link.bead_id.hash(&mut hasher);

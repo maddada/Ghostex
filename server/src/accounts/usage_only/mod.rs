@@ -195,6 +195,11 @@ fn fresh_for(provider: UsageProvider) -> Duration {
 /// under this key is overwritten there.
 pub(crate) const USER_ASKED: &str = "gxUserAsked";
 
+/// The flag `/api/agentAccounts` sets on every request: true when a paired phone asked, which
+/// Switch Google account keeps out (agent_sign_in.rs `hide_switch_from_phone`). Whatever a client
+/// sends under this key is overwritten there.
+pub(crate) const ON_PHONE: &str = "gxOnPhone";
+
 /// Whether an account may be read again right now when asked (Refresh): agy at most once a
 /// minute when the user asked, and on its normal freshness (an hour) when an agent did.
 ///
@@ -347,6 +352,16 @@ pub(crate) fn rows(
         let paths = paths.clone();
         std::thread::spawn(move || refresh(&paths, &account));
     }
+    // A read names the account it found (Antigravity after a sign-in or Switch Google account), so
+    // the emails are read again after the reads above, not from before them.
+    let emails: std::collections::HashMap<String, String> = {
+        let _lock = store::lock();
+        store::read(paths)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|account| (account.id, account.email))
+            .collect()
+    };
     accounts
         .iter()
         .filter(|account| !sidebar_only || (account.show_in_titlebar && !account.user_disabled))
@@ -360,7 +375,7 @@ pub(crate) fn rows(
                 "usageOnly": true,
                 "registered": true,
                 "name": account.name,
-                "email": account.email,
+                "email": emails.get(&account.id).unwrap_or(&account.email),
                 "showInTitlebar": account.show_in_titlebar && !account.user_disabled,
                 "userDisabled": account.user_disabled,
                 "status": if account.user_disabled { "disabled" } else { cached.as_ref().map_or("loading", |c| c.status) },
@@ -371,6 +386,9 @@ pub(crate) fn rows(
                 "usageErrorDetail": cached.as_ref().and_then(|c| c.error_detail.clone()),
                 "usageUpdatedAt": cached.as_ref().and_then(|c| c.updated_at.clone()),
                 "usageStale": cached.as_ref().is_some_and(|c| c.status != "ready" && !c.usage.is_empty()),
+                // The owner's paired phone may sign this Antigravity in (Q230, accounts_http.rs);
+                // a phone that doesn't see this keeps "Sign in again in Ghostex on <computer>".
+                "signInFromPhone": account.provider == UsageProvider::Antigravity,
             })
         })
         .collect()
@@ -429,10 +447,40 @@ pub(crate) fn handle(
     }
     // Only an Antigravity entry that exists may be switched: any other id (a Cursor or Claude one,
     // or one that was never saved) is refused here instead of reaching another handler.
+    let on_phone = params.get(ON_PHONE).and_then(Value::as_bool) != Some(false);
+    let for_caller = |mut sign_in: Value| {
+        if on_phone {
+            crate::agent_sign_in::hide_switch_from_phone(&mut sign_in);
+        }
+        sign_in
+    };
     if matches!(operation, "switchAntigravityAccount" | "signInAntigravity") {
         let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
-        antigravity::switch_account(paths, id, operation == "switchAntigravityAccount")?;
-        return Ok(Handled::Answer(json!({ "ok": true })));
+        let sign_in = for_caller(antigravity::switch_account(
+            paths,
+            id,
+            operation == "switchAntigravityAccount",
+            on_phone,
+        )?);
+        return Ok(Handled::Answer(
+            json!({ "ok": true, "antigravitySignIn": sign_in }),
+        ));
+    }
+    // The Antigravity sign-in Settings > Accounts shows (on the computer and the paired phone),
+    // and its Cancel: one sign-in per computer, so this is also a chat's or setup's.
+    if operation == "antigravitySignInStatus" {
+        let home = crate::resume_lookup::home_dir();
+        return Ok(Handled::Answer(json!({
+            "antigravitySignIn": for_caller(crate::agent_sign_in::antigravity_settings_state(&home)),
+        })));
+    }
+    if operation == "cancelAntigravitySignIn" {
+        crate::agent_sign_in::cancel_antigravity(on_phone)
+            .map_err(DomainStateError::bad_request)?;
+        let home = crate::resume_lookup::home_dir();
+        return Ok(Handled::Answer(json!({
+            "antigravitySignIn": for_caller(crate::agent_sign_in::antigravity_settings_state(&home)),
+        })));
     }
     let Some(id) = params
         .get("id")

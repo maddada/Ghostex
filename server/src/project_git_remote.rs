@@ -4,9 +4,12 @@ use std::{
     time::Instant,
 };
 
+use rusqlite::{params, Connection};
 use serde_json::Value;
 
-use crate::session_git_status::run_project_git_remote_probe_command;
+use crate::session_git_status::{
+    run_project_git_remote_probe_command, run_project_git_remote_probe_command_with_output,
+};
 
 /*
 CDXC:StateSync 2026-07-29-00:00:
@@ -62,10 +65,25 @@ pub const GIT_REMOTE_TTL_MS: i64 = 10 * 60_000;
 /// git spawn per project for that fact.
 pub const NON_REPOSITORY_GIT_REMOTE_TTL_MS: i64 = 30 * 60_000;
 
+/// Initial retry delay when a git probe hits a transient failure (timeout, missing folder, or
+/// spawn failure): keeps any last-known origin intact and retries with exponential backoff up to
+/// `GIT_REMOTE_TRANSIENT_RETRY_MAX_MS`.
+pub const GIT_REMOTE_TRANSIENT_RETRY_MS: i64 = 60_000;
+
+/// Cap for transient probe failure exponential backoff (10 minutes, matching `GIT_REMOTE_TTL_MS`).
+pub const GIT_REMOTE_TRANSIENT_RETRY_MAX_MS: i64 = GIT_REMOTE_TTL_MS;
+
+fn transient_retry_delay_ms(failures: u32) -> i64 {
+    let shift = failures.saturating_sub(1).min(4);
+    GIT_REMOTE_TRANSIENT_RETRY_MS
+        .saturating_mul(1i64 << shift)
+        .min(GIT_REMOTE_TRANSIENT_RETRY_MAX_MS)
+}
+
 /// Upper bound on probes in one pass. Registered projects are far fewer than
 /// session cwds, but a machine restored from a large workspace file still
 /// spreads its first pass over a few minutes instead of spending them all at
-/// once; the oldest entries go first.
+/// once; the oldest entries go first, breaking ties by caller priority order.
 pub const MAX_GIT_REMOTE_PROBES_PER_PASS: usize = 24;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +108,18 @@ pub struct ProjectGitRemote {
     pub repository_root_path: Option<String>,
 }
 
+/// Three-way result of a git remote probe so transient failures (timeouts, spawn errors, signal
+/// kills) are never confused with a clean "not a git repository" answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectGitRemoteProbeOutcome {
+    /// Confirmed git work tree with its resolved origin URL and repository root.
+    Repository(ProjectGitRemote),
+    /// Confirmed not inside a git work tree (git ran and exited cleanly saying so).
+    NotARepository,
+    /// Git timed out, could not spawn, or terminated abnormally; preserve any known value.
+    TransientError,
+}
+
 /*
 The probe surface, injected so the cache's TTL / budget / delta rules are
 testable without spawning git.
@@ -97,12 +127,27 @@ testable without spawning git.
 pub trait ProjectGitRemoteProber {
     /// `None` when the path is not inside a git work tree (or git is unusable).
     fn probe(&self, path: &str) -> Option<ProjectGitRemote>;
+
+    /// Status-aware probe distinguishing a clean non-repository answer from a transient error.
+    fn probe_outcome(&self, path: &str) -> ProjectGitRemoteProbeOutcome {
+        match self.probe(path) {
+            Some(remote) => ProjectGitRemoteProbeOutcome::Repository(remote),
+            None => ProjectGitRemoteProbeOutcome::NotARepository,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 struct ProjectGitRemoteEntry {
     probed_at_ms: i64,
-    /// `None` is the negative entry: probed, and not a git work tree.
+    /// When set, overrides the normal 10m/30m TTL so a transient probe error retries with capped
+    /// exponential backoff without erasing `remote`.
+    retry_after_ms: Option<i64>,
+    /// Consecutive transient probe failures for exponential backoff (reset to 0 on a definitive
+    /// result).
+    transient_failures: u32,
+    /// `None` is the negative entry: probed, and not a git work tree (or an unpersisted in-memory
+    /// transient failure entry for an uncached path).
     remote: Option<ProjectGitRemote>,
 }
 
@@ -137,16 +182,68 @@ impl ProjectGitRemoteCache {
             path.to_string(),
             ProjectGitRemoteEntry {
                 probed_at_ms: monotonic_now_ms,
+                retry_after_ms: None,
+                transient_failures: 0,
                 remote,
             },
         );
     }
 
+    /// Seeds a persisted entry read from SQLite at startup. Already-probed entries win, and
+    /// seeded entries carry a stale timestamp so background passes still verify them while
+    /// unprobed paths (`i64::MIN`) take precedence.
+    pub fn seed_persisted(&mut self, path: &str, remote: Option<ProjectGitRemote>) {
+        let path = path.trim();
+        if path.is_empty() || self.entries.contains_key(path) {
+            return;
+        }
+        self.entries.insert(
+            path.to_string(),
+            ProjectGitRemoteEntry {
+                probed_at_ms: -NON_REPOSITORY_GIT_REMOTE_TTL_MS,
+                retry_after_ms: None,
+                transient_failures: 0,
+                remote,
+            },
+        );
+    }
+
+    /// Records a transient probe failure in memory without persisting it to SQLite. Preserves any
+    /// previously known remote and applies capped exponential backoff; for an uncached path,
+    /// inserts a temporary `None` entry so Spaces sync is not blocked, the 24-per-pass budget is
+    /// not starved, and synchronous delta probes do not repeat on every update.
+    fn record_transient_error(&mut self, path: &str, monotonic_now_ms: i64) {
+        let path = path.trim();
+        if path.is_empty() {
+            return;
+        }
+        match self.entries.get_mut(path) {
+            Some(existing) => {
+                existing.transient_failures = existing.transient_failures.saturating_add(1);
+                existing.probed_at_ms = monotonic_now_ms;
+                existing.retry_after_ms =
+                    Some(transient_retry_delay_ms(existing.transient_failures));
+            }
+            None => {
+                self.entries.insert(
+                    path.to_string(),
+                    ProjectGitRemoteEntry {
+                        probed_at_ms: monotonic_now_ms,
+                        retry_after_ms: Some(transient_retry_delay_ms(1)),
+                        transient_failures: 1,
+                        remote: None,
+                    },
+                );
+            }
+        }
+    }
+
     /*
     Phase one of a pass: drop paths no registered project points at any more,
-    then pick the stale ones, oldest first, up to the per-pass budget. The paths
-    are copied out so the pass can spawn git with the lock RELEASED —
-    presentation reads this cache and must never wait on a subprocess.
+    then pick the stale ones, oldest first (breaking ties by caller priority order),
+    up to the per-pass budget. The paths are copied out so the pass can spawn git
+    with the lock RELEASED: presentation reads this cache and must never wait on
+    a subprocess.
     */
     fn plan_refresh(&mut self, paths: &[String], monotonic_now_ms: i64) -> Vec<String> {
         let mut wanted: Vec<&str> = Vec::new();
@@ -162,18 +259,21 @@ impl ProjectGitRemoteCache {
         }
         self.entries.retain(|path, _| seen.contains(path.as_str()));
 
-        let mut stale: Vec<(i64, String)> = wanted
+        let mut stale: Vec<(i64, usize, String)> = wanted
             .into_iter()
-            .filter_map(|path| match self.entries.get(path) {
-                None => Some((i64::MIN, path.to_string())),
+            .enumerate()
+            .filter_map(|(order_index, path)| match self.entries.get(path) {
+                None => Some((i64::MIN, order_index, path.to_string())),
                 Some(entry) => {
-                    let ttl = if entry.remote.is_some() {
-                        GIT_REMOTE_TTL_MS
-                    } else {
-                        NON_REPOSITORY_GIT_REMOTE_TTL_MS
-                    };
-                    (monotonic_now_ms - entry.probed_at_ms >= ttl)
-                        .then(|| (entry.probed_at_ms, path.to_string()))
+                    let ttl = entry.retry_after_ms.unwrap_or_else(|| {
+                        if entry.remote.is_some() {
+                            GIT_REMOTE_TTL_MS
+                        } else {
+                            NON_REPOSITORY_GIT_REMOTE_TTL_MS
+                        }
+                    });
+                    (monotonic_now_ms.saturating_sub(entry.probed_at_ms) >= ttl)
+                        .then(|| (entry.probed_at_ms, order_index, path.to_string()))
                 }
             })
             .collect();
@@ -181,44 +281,75 @@ impl ProjectGitRemoteCache {
         stale
             .into_iter()
             .take(MAX_GIT_REMOTE_PROBES_PER_PASS)
-            .map(|(_, path)| path)
+            .map(|(_, _, path)| path)
             .collect()
     }
 
     /*
-    Phase three: fold the probe results back in and report which paths actually
-    CHANGED. Projects change their remote approximately never, so a pass over a
-    settled machine returns an empty list and publishes no deltas at all.
+    Phase three: fold probe outcomes back in and report which paths actually
+    CHANGED and which definitive results should be persisted. A transient error
+    never overwrites a known remote and never stores a 30-minute negative entry.
     */
-    fn apply_refresh(
+    fn apply_refresh_outcomes(
         &mut self,
-        results: Vec<(String, Option<ProjectGitRemote>)>,
+        results: Vec<(String, ProjectGitRemoteProbeOutcome)>,
         monotonic_now_ms: i64,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Vec<(String, Option<ProjectGitRemote>)>) {
         let mut changed = Vec::new();
-        for (path, remote) in results {
-            let previous = self
-                .entries
-                .get(&path)
-                .and_then(|entry| entry.remote.clone());
-            if previous != remote {
-                changed.push(path.clone());
+        let mut definitive = Vec::new();
+        for (path, outcome) in results {
+            match outcome {
+                ProjectGitRemoteProbeOutcome::Repository(remote) => {
+                    let previous = self
+                        .entries
+                        .get(&path)
+                        .and_then(|entry| entry.remote.clone());
+                    let next = Some(remote);
+                    if previous != next {
+                        changed.push(path.clone());
+                    }
+                    self.entries.insert(
+                        path.clone(),
+                        ProjectGitRemoteEntry {
+                            probed_at_ms: monotonic_now_ms,
+                            retry_after_ms: None,
+                            transient_failures: 0,
+                            remote: next.clone(),
+                        },
+                    );
+                    definitive.push((path, next));
+                }
+                ProjectGitRemoteProbeOutcome::NotARepository => {
+                    let previous = self
+                        .entries
+                        .get(&path)
+                        .and_then(|entry| entry.remote.clone());
+                    if previous.is_some() {
+                        changed.push(path.clone());
+                    }
+                    self.entries.insert(
+                        path.clone(),
+                        ProjectGitRemoteEntry {
+                            probed_at_ms: monotonic_now_ms,
+                            retry_after_ms: None,
+                            transient_failures: 0,
+                            remote: None,
+                        },
+                    );
+                    definitive.push((path, None));
+                }
+                ProjectGitRemoteProbeOutcome::TransientError => {
+                    self.record_transient_error(&path, monotonic_now_ms);
+                }
             }
-            self.entries.insert(
-                path,
-                ProjectGitRemoteEntry {
-                    probed_at_ms: monotonic_now_ms,
-                    remote,
-                },
-            );
         }
-        changed
+        (changed, definitive)
     }
 }
 
 /*
-One refresh pass over `paths`. The cache lock is taken twice — to plan and to
-merge — and never held while a subprocess runs. Returns the paths whose published
+One refresh pass over `paths`. The cache lock is taken twice (to plan and to
+merge) and never held while a subprocess runs. Returns the paths whose published
 remote changed, which is exactly the set the caller turns into project
 presentation deltas.
 */
@@ -229,36 +360,46 @@ pub fn run_project_git_remote_refresh_pass(
     monotonic_now_ms: i64,
     enabled: bool,
 ) -> Vec<String> {
+    run_project_git_remote_refresh_pass_detailed(cache, paths, prober, monotonic_now_ms, enabled).0
+}
+
+fn run_project_git_remote_refresh_pass_detailed(
+    cache: &Mutex<ProjectGitRemoteCache>,
+    paths: &[String],
+    prober: &dyn ProjectGitRemoteProber,
+    monotonic_now_ms: i64,
+    enabled: bool,
+) -> (Vec<String>, Vec<(String, Option<ProjectGitRemote>)>) {
     /*
     The explicit caller gate sits before `plan_refresh`: when disabled, nothing
     is probed, published, or evicted. Production enables this for both sidebar
     versions because project menus and V2 grouping consume the same URL.
     */
     if !enabled {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let targets = {
         let Ok(mut cache) = cache.lock() else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         cache.plan_refresh(paths, monotonic_now_ms)
     };
     if targets.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
     let results = targets
         .into_iter()
         .map(|path| {
-            let remote = prober.probe(&path);
-            (path, remote)
+            let outcome = prober.probe_outcome(&path);
+            (path, outcome)
         })
         .collect::<Vec<_>>();
 
     let Ok(mut cache) = cache.lock() else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
-    cache.apply_refresh(results, monotonic_now_ms)
+    cache.apply_refresh_outcomes(results, monotonic_now_ms)
 }
 
 // ---------------------------------------------------------------------------
@@ -285,6 +426,206 @@ pub fn refresh_project_git_remote_cache(paths: &[String], enabled: bool) -> Vec<
         monotonic_now_ms(),
         enabled,
     )
+}
+
+/// Runs one refresh pass and also returns the definitive probe outcomes to persist in SQLite.
+pub fn refresh_project_git_remote_cache_with_results(
+    paths: &[String],
+    enabled: bool,
+) -> (Vec<String>, Vec<(String, Option<ProjectGitRemote>)>) {
+    run_project_git_remote_refresh_pass_detailed(
+        project_git_remote_cache(),
+        paths,
+        &SystemProjectGitRemoteProber,
+        monotonic_now_ms(),
+        enabled,
+    )
+}
+
+/// Seeds the in-memory cache from SQLite at startup before `startup_gate.open()`, so the very
+/// first presentation snapshot already carries each project's last-known git origin and root.
+pub fn seed_project_git_remote_cache_from_db(db: &Connection) {
+    let Ok(mut statement) = db.prepare(
+        "SELECT familyRootPath, isGitRepo, originUrl, repositoryRootPath \
+         FROM project_git_remote_cache",
+    ) else {
+        return;
+    };
+    let rows = match statement.query_map([], |row| {
+        let path: String = row.get(0)?;
+        let is_git_repo: i64 = row.get(1)?;
+        let origin_url: Option<String> = row.get(2)?;
+        let repository_root_path: Option<String> = row.get(3)?;
+        Ok((path, is_git_repo != 0, origin_url, repository_root_path))
+    }) {
+        Ok(rows) => rows.filter_map(Result::ok).collect::<Vec<_>>(),
+        Err(_) => return,
+    };
+    let Ok(mut cache) = project_git_remote_cache().lock() else {
+        return;
+    };
+    for (path, is_git_repo, origin_url, repository_root_path) in rows {
+        let remote = is_git_repo.then_some(ProjectGitRemote {
+            origin_url,
+            repository_root_path,
+        });
+        cache.seed_persisted(&path, remote);
+    }
+}
+
+/// Persists changed or missing definitive probe outcomes to SQLite and prunes rows for projects
+/// no longer published (never pruning rows written at or after `pass_started_at`). Skips opening a
+/// write transaction completely when nothing changed.
+pub fn persist_project_git_remote_results_to_db(
+    db: &Connection,
+    results: &[(String, Option<ProjectGitRemote>)],
+    wanted_paths: &[String],
+    pass_started_at: &str,
+) {
+    let wanted: HashSet<&str> = wanted_paths
+        .iter()
+        .map(|path| path.trim())
+        .filter(|path| !path.is_empty())
+        .collect();
+    let stored: HashMap<String, (bool, Option<String>, Option<String>, String)> = db
+        .prepare(
+            "SELECT familyRootPath, isGitRepo, originUrl, repositoryRootPath, updatedAt \
+             FROM project_git_remote_cache",
+        )
+        .and_then(|mut stmt| {
+            let rows = stmt.query_map([], |row| {
+                let path: String = row.get(0)?;
+                let is_git_repo: i64 = row.get(1)?;
+                let origin_url: Option<String> = row.get(2)?;
+                let repository_root_path: Option<String> = row.get(3)?;
+                let updated_at: String = row.get(4)?;
+                Ok((
+                    path,
+                    (
+                        is_git_repo != 0,
+                        origin_url,
+                        repository_root_path,
+                        updated_at,
+                    ),
+                ))
+            })?;
+            Ok(rows.filter_map(Result::ok).collect())
+        })
+        .unwrap_or_default();
+
+    let mut to_upsert: Vec<(&str, i64, Option<&str>, Option<&str>)> = Vec::new();
+    for (path, remote) in results {
+        let trimmed = path.trim();
+        if trimmed.is_empty() || !wanted.contains(trimmed) {
+            continue;
+        }
+        let (is_git_repo, origin_url, repository_root_path) = match remote {
+            Some(remote) => (
+                true,
+                remote.origin_url.as_deref(),
+                remote.repository_root_path.as_deref(),
+            ),
+            None => (false, None, None),
+        };
+        let unchanged =
+            stored
+                .get(trimmed)
+                .is_some_and(|(stored_git, stored_origin, stored_root, _)| {
+                    *stored_git == is_git_repo
+                        && stored_origin.as_deref() == origin_url
+                        && stored_root.as_deref() == repository_root_path
+                });
+        if !unchanged {
+            to_upsert.push((
+                trimmed,
+                i64::from(is_git_repo),
+                origin_url,
+                repository_root_path,
+            ));
+        }
+    }
+
+    let to_delete: Vec<&str> = stored
+        .iter()
+        .filter(|(path, (_, _, _, updated_at))| {
+            !wanted.contains(path.as_str()) && updated_at.as_str() < pass_started_at
+        })
+        .map(|(path, _)| path.as_str())
+        .collect();
+
+    if to_upsert.is_empty() && to_delete.is_empty() {
+        return;
+    }
+
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let Ok(tx) = db.unchecked_transaction() else {
+        return;
+    };
+    for (trimmed, is_git_repo, origin_url, repository_root_path) in to_upsert {
+        let _ = tx.execute(
+            "INSERT OR REPLACE INTO project_git_remote_cache \
+             (familyRootPath, isGitRepo, originUrl, repositoryRootPath, updatedAt) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![trimmed, is_git_repo, origin_url, repository_root_path, now],
+        );
+    }
+    for path in to_delete {
+        let _ = tx.execute(
+            "DELETE FROM project_git_remote_cache WHERE familyRootPath = ?1",
+            params![path],
+        );
+    }
+    let _ = tx.commit();
+}
+
+/// First-sighting warm for a published project, persisting the newly probed entry to SQLite only
+/// when this call actually probed an uncached path and got a definitive answer.
+pub fn ensure_published_project_git_remote_probed_and_persist(
+    db: &Connection,
+    project: &Value,
+    enabled: bool,
+) {
+    if !enabled || !crate::presentation::should_include_presentation_project(project) {
+        return;
+    }
+    let Some(path) = project_git_remote_key(project) else {
+        return;
+    };
+    let already_probed = match project_git_remote_cache().lock() {
+        Ok(cache) => cache.contains(&path),
+        Err(_) => true,
+    };
+    if already_probed {
+        return;
+    }
+    let outcome = SystemProjectGitRemoteProber.probe_outcome(&path);
+    let definitive = match outcome {
+        ProjectGitRemoteProbeOutcome::Repository(remote) => Some(Some(remote)),
+        ProjectGitRemoteProbeOutcome::NotARepository => Some(None),
+        ProjectGitRemoteProbeOutcome::TransientError => {
+            if let Ok(mut cache) = project_git_remote_cache().lock() {
+                cache.record_transient_error(&path, monotonic_now_ms());
+            }
+            None
+        }
+    };
+    let Some(remote) = definitive else {
+        return;
+    };
+    if let Ok(mut cache) = project_git_remote_cache().lock() {
+        cache.set(&path, remote.clone(), monotonic_now_ms());
+    }
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let (is_git_repo, origin_url, repository_root_path) = match remote {
+        Some(remote) => (1i64, remote.origin_url, remote.repository_root_path),
+        None => (0i64, None, None),
+    };
+    let _ = db.execute(
+        "INSERT OR REPLACE INTO project_git_remote_cache \
+         (familyRootPath, isGitRepo, originUrl, repositoryRootPath, updatedAt) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![path, is_git_repo, origin_url, repository_root_path, now],
+    );
 }
 
 /// Read-only cache lookup. Never probes, so it is safe on the request path.
@@ -385,9 +726,22 @@ pub fn ensure_project_git_remote_probed(project: &Value, enabled: bool) {
     // Probed with the lock RELEASED: presentation reads this cache and must
     // never wait on a subprocess. A concurrent first sighting of the same path
     // costs one duplicate probe and nothing else.
-    let remote = SystemProjectGitRemoteProber.probe(&path);
-    if let Ok(mut cache) = project_git_remote_cache().lock() {
-        cache.set(&path, remote, monotonic_now_ms());
+    match SystemProjectGitRemoteProber.probe_outcome(&path) {
+        ProjectGitRemoteProbeOutcome::Repository(remote) => {
+            if let Ok(mut cache) = project_git_remote_cache().lock() {
+                cache.set(&path, Some(remote), monotonic_now_ms());
+            }
+        }
+        ProjectGitRemoteProbeOutcome::NotARepository => {
+            if let Ok(mut cache) = project_git_remote_cache().lock() {
+                cache.set(&path, None, monotonic_now_ms());
+            }
+        }
+        ProjectGitRemoteProbeOutcome::TransientError => {
+            if let Ok(mut cache) = project_git_remote_cache().lock() {
+                cache.record_transient_error(&path, monotonic_now_ms());
+            }
+        }
     }
 }
 
@@ -452,6 +806,91 @@ impl ProjectGitRemoteProber for SystemProjectGitRemoteProber {
             run_project_git_remote_probe_command(&owned_path, args)
         })
     }
+
+    fn probe_outcome(&self, path: &str) -> ProjectGitRemoteProbeOutcome {
+        if !std::path::Path::new(path).is_dir() {
+            return ProjectGitRemoteProbeOutcome::TransientError;
+        }
+        let owned_path = path.to_string();
+        probe_project_git_remote_outcome_at(path, &move |args: &[&str]| {
+            run_project_git_remote_probe_command_with_output(&owned_path, args)
+        })
+    }
+}
+
+/// Status-and-stderr-aware git remote probe: only a clean `"false"` output or a clean exit 128
+/// whose stderr says "not a git repository" yields `NotARepository`. Every other non-zero exit
+/// (Windows shutdown/crash codes, macOS CLT shim errors, dubious ownership, I/O errors) and any
+/// failure in `--show-toplevel` or `--show-prefix` after `--is-inside-work-tree` confirmed `"true"`
+/// returns `TransientError` so an existing cached origin is preserved.
+pub fn probe_project_git_remote_outcome_at(
+    path: &str,
+    run: &dyn Fn(&[&str]) -> Option<(i32, String, String)>,
+) -> ProjectGitRemoteProbeOutcome {
+    let Some((inside_code, inside_stdout, inside_stderr)) =
+        run(&["rev-parse", "--is-inside-work-tree"])
+    else {
+        return ProjectGitRemoteProbeOutcome::TransientError;
+    };
+    let inside_trimmed = inside_stdout.trim();
+    if inside_code == 0 {
+        if inside_trimmed == "false" {
+            return ProjectGitRemoteProbeOutcome::NotARepository;
+        }
+        if inside_trimmed != "true" {
+            return ProjectGitRemoteProbeOutcome::TransientError;
+        }
+    } else if inside_code == 128
+        && inside_stderr
+            .to_ascii_lowercase()
+            .contains("not a git repository")
+    {
+        return ProjectGitRemoteProbeOutcome::NotARepository;
+    } else {
+        return ProjectGitRemoteProbeOutcome::TransientError;
+    }
+
+    let Some((origin_code, origin_stdout, _)) = run(&["config", "--get", "remote.origin.url"])
+    else {
+        return ProjectGitRemoteProbeOutcome::TransientError;
+    };
+    let origin_url = match origin_code {
+        0 => {
+            let trimmed = origin_stdout.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        // `git config --get` exits 1 when the key does not exist.
+        1 => None,
+        _ => return ProjectGitRemoteProbeOutcome::TransientError,
+    };
+
+    let Some((top_code, top_stdout, _)) = run(&["rev-parse", "--show-toplevel"]) else {
+        return ProjectGitRemoteProbeOutcome::TransientError;
+    };
+    if top_code != 0 {
+        return ProjectGitRemoteProbeOutcome::TransientError;
+    }
+    let mut repository_root_path = {
+        let trimmed = top_stdout.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    };
+
+    if repository_root_path.is_some() {
+        let Some((prefix_code, prefix_stdout, _)) = run(&["rev-parse", "--show-prefix"]) else {
+            return ProjectGitRemoteProbeOutcome::TransientError;
+        };
+        if prefix_code != 0 {
+            return ProjectGitRemoteProbeOutcome::TransientError;
+        }
+        if let Some(root) = root_as_typed(path, prefix_stdout.trim()) {
+            repository_root_path = Some(root);
+        }
+    }
+
+    ProjectGitRemoteProbeOutcome::Repository(ProjectGitRemote {
+        origin_url,
+        repository_root_path,
+    })
 }
 
 /*

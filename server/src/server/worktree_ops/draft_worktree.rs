@@ -366,9 +366,12 @@ async fn source_branch(context: &ProjectWorktreeOperationContext) -> Option<Stri
 /// the draft in `projectId` is validated as a draft, and the tray (or `remember` / `folderBranch`)
 /// is read against `targetProjectId` so clients can preview another project's branches and
 /// worktrees before moving the draft on Send.
+/// `from_user`: one of the user's own callers asked (`Principal::is_owner_device`), so the
+/// message is recorded as the user's own send (session_chat_send/sender_mark.rs).
 pub(crate) async fn draft_worktree(
     state: &AppState,
     params: &Map<String, Value>,
+    from_user: bool,
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let project_id = read_project_id(params)?;
     let session_id = read_session_id(params)?;
@@ -399,7 +402,7 @@ pub(crate) async fn draft_worktree(
     }
     if params.get("start").is_some_and(Value::is_object) {
         let request = DraftMoveRequest::read(params)?;
-        start_draft_move(state, request)?;
+        start_draft_move(state, request, from_user)?;
         return Ok(json!({ "move": move_value(&project_id, &session_id) }));
     }
     if params.get("light").and_then(Value::as_bool) == Some(true) {
@@ -654,6 +657,7 @@ pub(super) async fn read_tray(
 fn start_draft_move(
     state: &AppState,
     request: DraftMoveRequest,
+    from_user: bool,
 ) -> std::result::Result<(), DomainStateError> {
     let (project, session) = read_draft(state, &request.project_id, &request.session_id)?;
     if !tray_applies(&project, &session) {
@@ -679,7 +683,7 @@ fn start_draft_move(
     let state = state.clone();
     tokio::spawn(async move {
         let (project_id, session_id) = (request.project_id.clone(), request.session_id.clone());
-        let status = match run_draft_move(&state, &request, &session).await {
+        let status = match run_draft_move(&state, &request, &session, from_user).await {
             Ok((new_project_id, new_session_id)) => DraftMoveStatus::Done {
                 project_id: new_project_id,
                 session_id: new_session_id,
@@ -747,6 +751,7 @@ async fn run_draft_move(
     state: &AppState,
     request: &DraftMoveRequest,
     draft: &Value,
+    from_user: bool,
 ) -> std::result::Result<(String, String), String> {
     let mut context_params = Map::new();
     context_params.insert("projectId".to_string(), json!(request.project_id));
@@ -756,7 +761,7 @@ async fn run_draft_move(
     let result = async {
         let worktree_project =
             prepare_worktree_for_move(state, &context, request, &mut made).await?;
-        start_moved_session(state, &worktree_project, request, draft).await
+        start_moved_session(state, &worktree_project, request, draft, from_user).await
     }
     .await;
     match result {
@@ -896,6 +901,7 @@ async fn start_moved_session(
     worktree_project: &Value,
     request: &DraftMoveRequest,
     draft: &Value,
+    from_user: bool,
 ) -> std::result::Result<(String, String), ProjectWorktreeOperationError> {
     let blocking_state = state.clone();
     let project = worktree_project.clone();
@@ -928,6 +934,16 @@ async fn start_moved_session(
             },
         )
         .await;
+        // The user's own first message: its pills and Boosts go with it as from the chat box
+        // (session_chat_queue_runtime/send.rs `users_own_words`).
+        if from_user {
+            crate::session_chat_send::sender_mark::note_user_send(
+                &state.paths,
+                &project_id,
+                &session_id,
+                &text,
+            );
+        }
         if let Err(error) = crate::session_chat_queue_runtime::send_session_chat_message_internal(
             &state,
             &project_id,
@@ -1107,6 +1123,7 @@ fn finish_draft_move(state: &AppState, project_id: &str, session_id: &str, moved
 
 pub(crate) async fn handle_draft_worktree_http(
     state: &AppState,
+    caller: &crate::security::Principal,
     endpoint_path: String,
     request_id: String,
     body: &Value,
@@ -1115,7 +1132,7 @@ pub(crate) async fn handle_draft_worktree_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    match draft_worktree(state, &params).await {
+    match draft_worktree(state, &params, caller.is_owner_device()).await {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,

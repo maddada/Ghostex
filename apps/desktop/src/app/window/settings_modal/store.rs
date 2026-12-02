@@ -293,9 +293,10 @@ pub(crate) struct SettingsStore {
     /// The remote machine Agents and Integrations show (tabs/machine_picker.rs); `None` is this
     /// computer. Shared by both pages and forgotten when Settings closes.
     picked_machine: Option<String>,
-    /// The Windows Developer Mode notice of Agents and Integrations is folded to its icon
-    /// (`windowsLinkNoticeCollapsed` in `settingsModalNavigation`, tabs/machine_picker.rs).
-    windows_link_notice_collapsed: bool,
+    /// The machines whose Windows Developer Mode notice (Agents and Integrations) was hidden with
+    /// its X (`windowsLinkNoticeHiddenMachines` in `settingsModalNavigation`, keys from
+    /// tabs/windows_link_notice.rs `machine_key`).
+    windows_link_notice_hidden: Vec<String>,
     /// The Extensions page's open tab (`extensionsTab` in `settingsModalNavigation`; ids from
     /// tabs/extensions/page_tabs.rs), reopened next time (User, Q2044).
     extensions_tab: String,
@@ -346,15 +347,21 @@ impl SettingsStore {
             open_forms,
             extensions_group_open: false,
             picked_machine: None,
-            windows_link_notice_collapsed: false,
+            windows_link_notice_hidden: Vec::new(),
             extensions_tab: String::new(),
         };
         store.picked_machine = store.request.initial_machine_id.clone();
-        store.windows_link_notice_collapsed = store
+        // The retired `windowsLinkNoticeCollapsed` (one fold for every machine) is not read, and
+        // the next navigation save drops it.
+        store.windows_link_notice_hidden = store
             .value("settingsModalNavigation")
-            .get("windowsLinkNoticeCollapsed")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+            .get("windowsLinkNoticeHiddenMachines")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
         store.extensions_tab = store
             .value("settingsModalNavigation")
             .get("extensionsTab")
@@ -1160,14 +1167,17 @@ impl SettingsStore {
                 );
             }
         }
-        json!({
+        let mut state = json!({
             "activeTab": self.active_tab.id(),
             "extensionsGroupOpen": self.extensions_group_open,
-            "windowsLinkNoticeCollapsed": self.windows_link_notice_collapsed,
             "extensionsTab": self.extensions_tab,
             "scrollTopByTab": Value::Object(tops),
             "version": 1,
-        })
+        });
+        if !self.windows_link_notice_hidden.is_empty() {
+            state["windowsLinkNoticeHiddenMachines"] = json!(self.windows_link_notice_hidden);
+        }
+        state
     }
 
     /// `persistSettingsModalNavigation`: posts the debounced edit and the page/scroll memory when
@@ -1227,14 +1237,20 @@ impl SettingsStore {
         cx.notify();
     }
 
-    /// The Windows Developer Mode notice is folded to its icon.
-    pub(crate) fn windows_link_notice_collapsed(&self) -> bool {
-        self.windows_link_notice_collapsed
+    /// Whether the Windows Developer Mode notice was hidden for machine `key`
+    /// (tabs/windows_link_notice.rs `machine_key`).
+    pub(crate) fn windows_link_notice_hidden(&self, key: &str) -> bool {
+        self.windows_link_notice_hidden
+            .iter()
+            .any(|hidden| hidden == key)
     }
 
-    /// Folds or opens the Windows Developer Mode notice on both pages, and saves it.
-    pub(crate) fn toggle_windows_link_notice(&mut self, cx: &mut Context<Self>) {
-        self.windows_link_notice_collapsed = !self.windows_link_notice_collapsed;
+    /// Hides the Windows Developer Mode notice for machine `key` on both pages, and saves it.
+    pub(crate) fn hide_windows_link_notice(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.windows_link_notice_hidden(key) {
+            return;
+        }
+        self.windows_link_notice_hidden.push(key.to_string());
         self.persist_navigation(cx);
         cx.notify();
     }

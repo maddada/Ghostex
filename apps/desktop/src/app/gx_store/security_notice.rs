@@ -16,6 +16,12 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Computers not connected for longer than this before the update leave the notice (Q1728).
 const UNUSED_FOR_MS: i64 = 30 * DAY_MS;
 
+thread_local! {
+    /// The notice's rows, read while another app was frontmost (`open_security_notice_held_for_return`).
+    static SECURITY_NOTICE_HELD_FOR_RETURN: std::cell::RefCell<Option<Value>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// "just now", "12 minutes ago", "3 hours ago", "yesterday", "5 days ago".
 pub(crate) fn ago(at_ms: i64, now_ms: i64) -> String {
     let minutes = (now_ms - at_ms).max(0) / 60_000;
@@ -217,9 +223,25 @@ impl GhostexGpuiApp {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
+                // CDXC:FocusRouting 2026-11-30 WHY (issue #792): the notice is due when
+                // gxserver comes up, which is also after it restarts while the user works in
+                // another app. Like every dialog nobody asked for, it waits for them to come back
+                // to Ghostex (`release_popups_held_for_return`) instead of opening over that app.
+                if !crate::app::window_activation::may_take_keyboard(cx) {
+                    crate::app::window_activation::log_held("security notice");
+                    SECURITY_NOTICE_HELD_FOR_RETURN.with(|held| *held.borrow_mut() = Some(view));
+                    return;
+                }
                 this.open_gpui_security_upgrade_modal(&view, cx)
             });
         })
         .detach();
+    }
+
+    /// The user came back to Ghostex: the notice that came due while they were in another app.
+    pub(crate) fn open_security_notice_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(view) = SECURITY_NOTICE_HELD_FOR_RETURN.with(|held| held.borrow_mut().take()) {
+            self.open_gpui_security_upgrade_modal(&view, cx);
+        }
     }
 }

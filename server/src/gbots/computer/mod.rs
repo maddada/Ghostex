@@ -29,6 +29,7 @@ use crate::server::AppState;
 pub(crate) use home::{
     brief_section, forward_home, handle_gbots_remote_http, remember_state, GBOTS_REMOTE_ENDPOINT,
 };
+pub(crate) use link::call as call_computer;
 pub(crate) use ops::{computer_status, handles, run, ComputerCaller};
 pub(crate) use remote_chat::remote_chat_summary;
 pub(crate) use store::{list_remote_chats, Place};

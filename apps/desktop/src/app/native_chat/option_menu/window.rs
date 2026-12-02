@@ -289,12 +289,17 @@ impl ChatOptionMenu {
         let identity = cx.entity_id();
         let pill = self.pill.take();
         cx.defer(move |cx| {
+            let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
             for handle in windows.into_iter().rev() {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
             let _ = source.update(cx, |_, window, cx| {
                 if restore_focus {
-                    window.activate_window();
+                    crate::app::window_activation::activate_window_if_allowed(
+                        window,
+                        was_frontmost,
+                        "chat option menu closed",
+                    );
                     if let Some(focus) = focus {
                         focus.focus(window, cx);
                     }
@@ -418,7 +423,13 @@ impl ChatOptionMenu {
             return false;
         };
         self.rekeys += 1;
-        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        let _ = handle.update(cx, |_, window, cx| {
+            crate::app::window_activation::activate_window_if_frontmost(
+                window,
+                cx,
+                "chat option menu",
+            );
+        });
         true
     }
 
@@ -448,7 +459,13 @@ impl ChatOptionMenu {
         cx.defer(move |cx| {
             // CDXC:ContextMenus 2026-11-12 WHY: The parent takes key status before the submenu's window goes. Removing the key window first left no window of the menu active for a moment, and with the press that shut the submenu still recent that read as a click away, closing the whole menu (the dock row's Snooze).
             if focus_parent && let Some(parent) = parent {
-                let _ = parent.update(cx, |_, window, _| window.activate_window());
+                let _ = parent.update(cx, |_, window, cx| {
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "chat option submenu closed",
+                    );
+                });
             }
             for handle in windows.into_iter().rev() {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());

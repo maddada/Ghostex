@@ -132,7 +132,13 @@ impl GhostexGpuiApp {
         if let Some(detached) = &self.native_kanban.detached {
             let handle = detached.window;
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| window.activate_window());
+                let _ = handle.update(cx, |_, window, cx| {
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "detached board window",
+                    );
+                });
             });
             return;
         }
@@ -164,7 +170,7 @@ impl GhostexGpuiApp {
             )),
             app_id: crate::gpui_platform_window_app_id(),
             icon: crate::gpui_platform_window_icon(),
-            focus: true,
+            focus: crate::app::window_activation::may_take_keyboard(cx),
             show: true,
             ..Default::default()
         };
@@ -175,7 +181,13 @@ impl GhostexGpuiApp {
             // first.
             if let Some(detached) = &app.read(cx).native_kanban.detached {
                 let handle = detached.window;
-                let _ = handle.update(cx, |_, window, _| window.activate_window());
+                let _ = handle.update(cx, |_, window, cx| {
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "detached board window",
+                    );
+                });
                 return;
             }
             let observed = app.clone();
@@ -183,16 +195,24 @@ impl GhostexGpuiApp {
             let opened = cx.open_window(options, move |window, cx| {
                 window.set_window_title(&title);
                 let drawn = Some(kanban_window_signature(observed.read(cx)));
-                let root = cx.new(|cx: &mut Context<KanbanWindowRoot>| KanbanWindowRoot {
-                    app: observed.downgrade(),
-                    drawn,
-                    _subscription: cx.observe(&observed, |root: &mut KanbanWindowRoot, app, cx| {
-                        let signature = Some(kanban_window_signature(app.read(cx)));
-                        if root.drawn != signature {
-                            root.drawn = signature;
-                            cx.notify();
+                let root = cx.new(|cx: &mut Context<KanbanWindowRoot>| {
+                    cx.observe_window_activation(window, |_, window, cx| {
+                        if window.is_window_active() {
+                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
                         }
-                    }),
+                    })
+                    .detach();
+                    KanbanWindowRoot {
+                        app: observed.downgrade(),
+                        drawn,
+                        _subscription: cx.observe(&observed, |root: &mut KanbanWindowRoot, app, cx| {
+                            let signature = Some(kanban_window_signature(app.read(cx)));
+                            if root.drawn != signature {
+                                root.drawn = signature;
+                                cx.notify();
+                            }
+                        }),
+                    }
                 });
                 // The window's own close control puts the board back in the panel.
                 let window_id = window.window_handle().window_id();

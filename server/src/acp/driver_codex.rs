@@ -1277,6 +1277,25 @@ fn approval_level_rank(level: AcpApprovalLevel) -> u8 {
     }
 }
 
+/// Why a Codex that `account/read` reports signed out did not start. "sign in" makes the host
+/// report it as a sign-in failure (`looks_like_auth_error`).
+const CODEX_SIGNED_OUT_MESSAGE: &str =
+    "Codex isn't signed in on this computer (account/read: no account). Codex needs you to sign in.";
+
+/// Whether Codex says it has no account and needs an OpenAI sign-in. `false` when it can't tell.
+fn codex_signed_out(transport: &CodexTransport) -> bool {
+    transport
+        .call(
+            "account/read",
+            json!({ "refreshToken": false }),
+            CODEX_RPC_TIMEOUT,
+        )
+        .is_ok_and(|answer| {
+            answer.get("account").is_some_and(Value::is_null)
+                && answer.get("requiresOpenaiAuth").and_then(Value::as_bool) == Some(true)
+        })
+}
+
 /// Spawn a fresh `codex app-server --stdio` process, run `initialize`/`initialized`, populate
 /// models if needed, and open/resume/fork the thread under the requested profile. Never falls back
 /// to a deny-dropping `sandboxPolicy`: if `thread/resume` fails (other than `"no rollout found"` on
@@ -1415,6 +1434,16 @@ fn spawn_and_init_codex(
         return Err(startup_failure_message(&err, exited, &said));
     }
     let _ = transport.notify("initialized", json!({}));
+
+    // CDXC:AgentProviders 2026-11-30 WHY:
+    // A signed-out Codex opened its thread and failed only on the first message ("unauthorized"). `account/read` says so at start (`account: null`, `requiresOpenaiAuth: true`), so the chat shows its sign-in card before anything is sent and the message waits for the sign-in (session_chat_agent_sign_in.rs). Only the first start asks: a restart mid-chat keeps today's path. A Codex that can't answer `account/read` starts as before.
+    if my_gen == 1 && codex_signed_out(&transport) {
+        process_gen.fetch_add(1, Ordering::AcqRel);
+        *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
+        stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+        return Err(CODEX_SIGNED_OUT_MESSAGE.to_string());
+    }
 
     let need_models = state
         .lock()
@@ -2311,6 +2340,27 @@ fn apply_codex_approval_level(
 /// Extract every mutated path (including `kind.move_path` / `kind.movePath`) from a Codex
 /// `fileChange` `changes` payload. Never falls back to `grantRoot`, so `grantRoot` can never mask
 /// the actual changed file paths during `Auto-edits` evaluation.
+/// What a file-change approval's card shows: every file the edit changes, one a line.
+///
+/// CDXC:NativeApprovals 2026-11-30 DECISION:
+/// User (Q294, "List every file"): "Codex edit cards list every file the edit changes." The card named only the first file of a patch, so a person, and Autopilot, which judges an edit by the paths its card names (server/src/server/autopilot_write_reach.rs), saw `src/a.rs` on a patch that also changed a file outside the project.
+fn codex_file_change_summary(locations: &[Value], reason: Option<&str>) -> String {
+    let paths: Vec<&str> = locations
+        .iter()
+        .filter_map(|location| location.get("path").and_then(Value::as_str))
+        .collect();
+    if paths.is_empty() {
+        // No file is named: the reason is the agent's own words, shown as words, so nothing
+        // reads them as the file the edit changes (server/autopilot_write_reach.rs).
+        match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
+            Some(reason) => format!("File changes: {reason}"),
+            None => "file changes".to_string(),
+        }
+    } else {
+        paths.join("\n")
+    }
+}
+
 fn extract_codex_change_locations(changes: &Value) -> Vec<Value> {
     let mut locations = Vec::new();
     let push_path = |locs: &mut Vec<Value>, raw: &str| {
@@ -2353,6 +2403,11 @@ fn extract_codex_change_locations(changes: &Value) -> Vec<Value> {
                     if let Some(mp) = kind_obj.get(move_key).and_then(Value::as_str) {
                         push_path(&mut locations, mp);
                     }
+                }
+            }
+            for move_key in ["move_path", "movePath"] {
+                if let Some(mp) = val.get(move_key).and_then(Value::as_str) {
+                    push_path(&mut locations, mp);
                 }
             }
         }
@@ -2857,13 +2912,10 @@ fn spawn_codex_stdout_reader(
                                 Some(c) if !c.is_null() => json!({ "changes": c }),
                                 _ => json!({}),
                             };
-                            let summary = locations
-                                .first()
-                                .and_then(|l| l.get("path"))
-                                .and_then(Value::as_str)
-                                .or_else(|| params.get("reason").and_then(Value::as_str))
-                                .unwrap_or("file changes")
-                                .to_string();
+                            let summary = codex_file_change_summary(
+                                &locations,
+                                params.get("reason").and_then(Value::as_str),
+                            );
                             let synthetic = json!({
                                 "toolCall": {
                                     "name": "Edit",
@@ -2883,7 +2935,7 @@ fn spawn_codex_stdout_reader(
                                     println!(
                                         "\r\n[Codex Native] Auto-approved ({}): Edit ({})",
                                         level.label(),
-                                        summary
+                                        summary.replace('\n', ", ")
                                     );
                                     let _ = std::io::stdout().flush();
                                     let _ = t_out.respond(rpc_id, json!({ "decision": "accept" }));

@@ -393,7 +393,7 @@ fn with_idle_compaction(mut status: Value) -> Value {
     {
         cache.insert(
             "idleCompactMinTokens".to_string(),
-            json!(compaction.min_tokens),
+            json!(compaction.idle_min_tokens),
         );
     }
     status

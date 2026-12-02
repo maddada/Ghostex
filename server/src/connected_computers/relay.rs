@@ -47,10 +47,14 @@ pub(crate) fn parse_relay_path(path: &str) -> Option<(&str, &str)> {
 /// included, under this computer's peer token; gxserver's own sync sends it straight to the
 /// other computer (settings_sync/exchange.rs), so an agent here never may (CDXC:Security
 /// 2026-11-29 in server/route_http/dispatch.rs).
+/// `/api/sendCoordinatorThreadNote` names the thread sending the note by its ids, which only the
+/// gxserver of the computer it runs on vouches for (server/coordinator_remote_note.rs), so it is
+/// never relayed either.
 pub(crate) fn relay_forwards(forwarded: &str) -> bool {
     !forwarded.starts_with(RELAY_ROUTE_PREFIX)
         && forwarded != crate::gbots::GBOTS_REMOTE_ENDPOINT
         && forwarded != crate::settings_sync::EXCHANGE_ENDPOINT
+        && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
         && super::scope::is_peer_allowed(forwarded)
 }
 
@@ -99,7 +103,7 @@ impl RelayCall {
         let slow = !self.long_poll && duration_ms >= SLOW_RELAY_CALL_WARN_MS;
         let (level, log_error) = match outcome {
             "ok" | "remoteError" | "refused" if slow => (LogLevel::Warn, None),
-            "ok" | "remoteError" | "refused" => (LogLevel::Info, None),
+            "ok" | "remoteError" | "refused" | "answeredHere" => (LogLevel::Info, None),
             _ => (LogLevel::Error, code),
         };
         let _ = self.state.logger.log_routine(
@@ -247,6 +251,18 @@ pub(crate) async fn relay(
         long_poll: false,
         tracked: false,
     };
+    // A coordinator's calls about its own thread there are answered from this computer's record of
+    // it, and nothing leaves (coordinator_calls.rs).
+    if super::coordinator_calls::ANSWERED_HERE.contains(&forwarded) {
+        if method != Method::POST {
+            return call.refuse(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "methodNotAllowed",
+                format!("{forwarded} requires POST."),
+            );
+        }
+        return answer_here(&call, caller, body, &request_id).await;
+    }
     if !relay_forwards(forwarded) {
         return call.refuse(
             StatusCode::FORBIDDEN,
@@ -294,7 +310,16 @@ pub(crate) async fn relay(
     // Whose thread a session is only this computer knows (thread_scope.rs).
     let refused = {
         let db = crate::storage::open_gxserver_database(paths).ok();
-        super::thread_scope::refusal(db.as_deref(), caller, server_id, forwarded, &bytes)
+        super::thread_scope::refusal(db.as_deref(), caller, server_id, forwarded, &bytes).or_else(
+            || {
+                super::thread_scope::create_marker_refusal(
+                    caller,
+                    server_id_here,
+                    forwarded,
+                    &bytes,
+                )
+            },
+        )
     };
     if let Some(message) = refused {
         return call.refuse(StatusCode::FORBIDDEN, "forbidden", message.to_string());
@@ -449,6 +474,56 @@ pub(crate) async fn relay(
                 request_id,
             )
         }
+    }
+}
+
+/// One of [`super::coordinator_calls::ANSWERED_HERE`], answered on this computer.
+async fn answer_here(
+    call: &RelayCall,
+    caller: &Principal,
+    body: Body,
+    request_id: &str,
+) -> RoutedResponse {
+    use super::coordinator_calls::{answer, Answer};
+    let Ok(bytes) = to_bytes(body, 1024 * 1024).await else {
+        return call.refuse(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payloadTooLarge",
+            "This request is too large.".to_string(),
+        );
+    };
+    let (state, caller) = (call.state.clone(), caller.clone());
+    let (server_id, forwarded) = (call.server_id.clone(), call.forwarded.clone());
+    let answered = tokio::task::spawn_blocking(move || {
+        let db = crate::storage::open_gxserver_database(&state.paths).ok();
+        answer(
+            db.as_deref(),
+            state.metadata.server_id.as_str(),
+            &caller,
+            &server_id,
+            &forwarded,
+            &bytes,
+        )
+    })
+    .await;
+    match answered {
+        Ok(Answer::Result(result)) => {
+            call.finish(StatusCode::OK.as_u16(), "answeredHere", None, None, None);
+            routed_json(
+                Some(RELAY_ROUTE_PREFIX.to_string()),
+                StatusCode::OK,
+                crate::protocol::rpc_success(request_id.to_string(), result),
+            )
+        }
+        Ok(Answer::Refused(message)) => {
+            call.refuse(StatusCode::FORBIDDEN, "forbidden", message.to_string())
+        }
+        Err(_) => call.refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internalError",
+            "This computer's Ghostex failed while answering this request. Try again in a moment."
+                .to_string(),
+        ),
     }
 }
 

@@ -69,6 +69,40 @@ impl AccountsTab {
             "accounts-antigravity" | "accounts-antigravity-signed-out" => {
                 self.pane = Some(Pane::Account("antigravity-1".into()))
             }
+            // The entry's code box: waiting for the code, checking it, a Switch waiting, and a
+            // Switch that agy ended at once without a page.
+            "accounts-antigravity-signed-out-waiting"
+            | "accounts-antigravity-signed-out-checking"
+            | "accounts-antigravity-switching"
+            | "accounts-antigravity-kept" => {
+                self.pane = Some(Pane::Account("antigravity-1".into()));
+                let switch = matches!(
+                    state,
+                    "accounts-antigravity-switching" | "accounts-antigravity-kept"
+                );
+                let answer = json!({
+                    "state": match state {
+                        "accounts-antigravity-signed-out-checking" => "checking",
+                        "accounts-antigravity-kept" => "failed",
+                        _ => "waiting",
+                    },
+                    "signInId": "preview-sign-in",
+                    "url": "https://accounts.google.com/o/oauth2/auth?client_id=preview",
+                    "startedFrom": "settings",
+                    "switching": switch,
+                    "keptAccount": state == "accounts-antigravity-kept",
+                });
+                let failed = (state == "accounts-antigravity-kept").then_some(
+                    "Antigravity kept the same account and showed no sign-in page. To use another account, sign out in Antigravity first.",
+                );
+                self.antigravity_sign_in =
+                    Some(super::antigravity_sign_in::AntigravityFlow::preview(
+                        "antigravity-1",
+                        switch,
+                        answer,
+                        failed,
+                    ));
+            }
             "accounts-hubs" => self.pane = Some(Pane::Hub("hub-preview".into())),
             "accounts-hub-add-account" => {
                 self.pane = Some(Pane::Hub("hub-preview".into()));
@@ -111,6 +145,8 @@ impl AccountsTab {
             "accounts-defaults" | "accounts-rules" => self.pane = Some(Pane::Rules("claude")),
             "accounts-add" => self.pane = Some(Pane::Add("claude")),
             "accounts-add-codex" => self.pane = Some(Pane::Add("codex")),
+            "accounts-add-pick" => self.pane = Some(Pane::AddPick),
+            "accounts-add-antigravity" => self.pane = Some(Pane::AddUsage("antigravity")),
             "accounts-guide" => self.open_guide("claude".into(), window, cx),
             "accounts-uninstall" => {
                 self.helpers.confirm_uninstall = Some("claude".into());

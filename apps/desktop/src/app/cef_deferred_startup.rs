@@ -145,6 +145,16 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn open_gpui_app_modal_deferred_for_cef(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(deferred) = self.app_modal_open_deferred_for_cef.as_ref() else {
+            return;
+        };
+        // CDXC:FocusRouting 2026-12-01 (issue #792, PR #937): CEF startup or web runtime
+        // download can finish after the user switched to another app. Keep the deferred modal
+        // until they return to Ghostex (`open_cef_deferred_modal_held_for_return`).
+        if !crate::app::window_activation::may_take_keyboard(cx) {
+            crate::app::window_activation::log_held(deferred.modal.modal_id());
+            return;
+        }
         let Some(deferred) = self.app_modal_open_deferred_for_cef.take() else {
             return;
         };
@@ -154,5 +164,11 @@ impl GhostexGpuiApp {
             return;
         }
         self.open_gpui_app_modal_window_inner(deferred.modal, deferred.open_message, None, cx);
+    }
+
+    pub(crate) fn open_cef_deferred_modal_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
+        if cef::context_initialized() && self.app_modal_open_deferred_for_cef.is_some() {
+            self.open_gpui_app_modal_deferred_for_cef(cx);
+        }
     }
 }

@@ -111,6 +111,9 @@ impl GhostexGpuiApp {
         // The page window is moved and resized by the reader and opens where they left the last one
         // (CDXC:SessionChat 2026-11-04 DECISION in app/window/visual_page_modal/frame.rs).
         let movable = kind == GpuiAppModalKind::VisualPage;
+        // A page window left on another display opens there, placed against that display and
+        // shown on it (CDXC:SessionChat 2026-12-01 in app/window/visual_page_modal/frame.rs).
+        let mut off_main_display = None;
         let window_bounds = if movable {
             use crate::app::window::visual_page_modal::frame;
             // Placed in the space all displays share, against the displays there are now, and
@@ -124,8 +127,15 @@ impl GhostexGpuiApp {
                         self.main_window_bounds.origin + shift,
                         self.main_window_bounds.size,
                     ));
-            let opening = frame::opening_frame(main, window_size, &frame::Screens::now(main, cx));
-            gpui::Bounds::new(opening.origin - shift, opening.size)
+            let screens = frame::Screens::now(main, false, cx);
+            let opening = frame::opening_frame(main, window_size, &screens);
+            if frame::opens_off_main_display(opening, &screens) {
+                let (bounds, display) = crate::app::window::popup_frame::place_global(opening, cx);
+                off_main_display = Some(display);
+                bounds
+            } else {
+                gpui::Bounds::new(opening.origin - shift, opening.size)
+            }
         } else if kind == GpuiAppModalKind::ThemeEditor {
             // Compact floating Theme Editor opens near the right edge of the main window so the
             // user can see the sidebar and work area update live while dragging it anywhere.
@@ -155,6 +165,7 @@ impl GhostexGpuiApp {
                 cx,
             )
         };
+        let take_focus = crate::app::window_activation::may_take_keyboard(cx);
         let options = WindowOptions {
             kind: crate::app::window::popup_frame::child_window_kind(),
             window_decorations: crate::app::window::popup_frame::child_window_decorations(),
@@ -162,16 +173,17 @@ impl GhostexGpuiApp {
             x11_parent: self.main_window_handle,
             window_bounds: Some(WindowBounds::Windowed(window_bounds)),
             app_id: gpui_platform_window_app_id(),
-            focus: true,
+            focus: take_focus,
             icon: gpui_platform_window_icon(),
             show: true,
             is_resizable: movable,
             window_min_size: movable
                 .then_some(crate::app::window::visual_page_modal::frame::MIN_SIZE),
             is_minimizable: false,
-            display_id: self
-                .main_window_popup_owner()
-                .display_for(window_bounds, cx),
+            display_id: off_main_display.unwrap_or_else(|| {
+                self.main_window_popup_owner()
+                    .display_for(window_bounds, cx)
+            }),
             titlebar: None,
             // Under window glass (including over art themes) the modal blurs what is behind it.
             window_background: modal_window_glass_background_appearance(),
@@ -191,10 +203,21 @@ impl GhostexGpuiApp {
                 } else {
                     ""
                 });
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    kind.modal_id(),
+                );
                 // An AppKit child of the main window moves with it (CDXC:AppModal 2026-10-04 in
                 // workspace_windows/owned_windows.rs); a no-op elsewhere.
-                attach_gpui_app_modal_window_to_main_window(window, main_window_native_view);
+                if movable {
+                    crate::app::window::visual_page_modal::frame::attach_to_main_window(
+                        window,
+                        main_window_native_view,
+                    );
+                } else {
+                    attach_gpui_app_modal_window_to_main_window(window, main_window_native_view);
+                }
                 if movable && let Ok(native) = crate::app::helpers::cef_parent_native_view(window) {
                     crate::app::ghostex_capture::platform::make_resizable(
                         native as usize,
@@ -209,7 +232,15 @@ impl GhostexGpuiApp {
                 crate::app::window::own_gpui_popup_window(window, main_window_native_view);
                 let view = build(window, cx);
                 *view_out.borrow_mut() = Some(view.clone().into_any());
-                let frame = cx.new(|_| ModalWindowFrame::new(view, palette));
+                let frame = cx.new(|cx| {
+                    cx.observe_window_activation(window, |_, window, cx| {
+                        if window.is_window_active() {
+                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+                        }
+                    })
+                    .detach();
+                    ModalWindowFrame::new(view, palette)
+                });
                 cx.new(|cx| {
                     Root::new(frame, window, cx)
                         .bordered(false)

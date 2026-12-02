@@ -22,3 +22,7 @@
 /// charactersIgnoringModifiers); for every other key it is the event's own
 /// charactersIgnoringModifiers. Returns @"" for non-key events, never nil.
 NSString *GhostexGpuiShortcutCharactersForEvent(NSEvent *event);
+
+/// Whether the active macOS input source is a non-ASCII-capable IME input mode
+/// (e.g. Japanese, Chinese, Korean composition).
+bool GhostexGpuiMacosImeInputSourceActive(void);

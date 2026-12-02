@@ -32,7 +32,9 @@ pub(crate) fn schedule_presentation_project_delta(
     before publishing either version so the menu does not appear a pass later.
     */
     if let Some(project) = repository.get_project(project_id)? {
-        project_git_remote::ensure_published_project_git_remote_probed(&project, true);
+        project_git_remote::ensure_published_project_git_remote_probed_and_persist(
+            db, &project, true,
+        );
         /*
         CDXC:Icons 2026-07-29 (discovered icons):
         The project's own icon rides the same first-sighting warm, for the same

@@ -280,6 +280,16 @@ pub(super) async fn deliver(
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     let error = if wait_for_idle {
+        // The user's own answers, queued until the agent is idle: recorded as theirs like the
+        // send below, so the queued send settles what they answer (security review of #996:
+        // only recorded sends act as the user's words, session_chat_queue_runtime/send.rs
+        // `users_own_words`).
+        crate::session_chat_send::sender_mark::note_user_send(
+            &state.paths,
+            &project_id,
+            &session_id,
+            &message,
+        );
         let queue_state = state.clone();
         tokio::task::spawn_blocking(move || {
             let mut params = serde_json::Map::new();

@@ -133,6 +133,59 @@ pub(crate) const CARD_VIEW_FIELDS: [(&str, &str); 7] = [
     ("showLinks", "Conversation links"),
 ];
 
+/// The shared setting key for Beads board card status colours.
+pub(crate) const BEADS_CARD_STATUS_COLORS_SETTING: &str = "beadsCardStatusColors";
+
+/// How Beads board cards show their status (`beadsCardStatusColors`, off by default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum KanbanCardStatusColors {
+    #[default]
+    Off,
+    Dot,
+    Stripe,
+    Tint,
+}
+
+impl KanbanCardStatusColors {
+    pub(crate) const ALL: [Self; 4] = [Self::Off, Self::Dot, Self::Stripe, Self::Tint];
+
+    pub(crate) fn setting_value(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Dot => "dot",
+            Self::Stripe => "stripe",
+            Self::Tint => "tint",
+        }
+    }
+
+    pub(crate) fn from_setting(value: &str) -> Self {
+        match value {
+            "dot" => Self::Dot,
+            "stripe" => Self::Stripe,
+            "tint" => Self::Tint,
+            _ => Self::Off,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Dot => "Dot",
+            Self::Stripe => "Stripe",
+            Self::Tint => "Tint",
+        }
+    }
+
+    pub(crate) fn current() -> Self {
+        crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get(BEADS_CARD_STATUS_COLORS_SETTING)
+            .and_then(serde_json::Value::as_str)
+            .map(Self::from_setting)
+            .unwrap_or_default()
+    }
+}
+
 impl KanbanCardView {
     pub(crate) fn field(&self, key: &str) -> bool {
         match key {

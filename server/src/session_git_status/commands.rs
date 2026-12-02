@@ -233,6 +233,30 @@ pub fn run_project_git_remote_probe_command(cwd: &str, args: &[&str]) -> Option<
     run_git_probe_command_counted(cwd, args, &ABANDONED_PROJECT_GIT_REMOTE_READERS)
 }
 
+/// Status-and-stderr-preserving variant for `project_git_remote`: returns
+/// `Some((code, stdout, stderr))` only when git spawned and exited normally, and `None` on spawn
+/// failure, timeout, signal termination, or abandoned output reader so transient failures never
+/// masquerade as "not a git repository". Forces `LC_ALL=C` so stderr messages are deterministic.
+pub fn run_project_git_remote_probe_command_with_output(
+    cwd: &str,
+    args: &[&str],
+) -> Option<(i32, String, String)> {
+    let mut command = Command::new(crate::platform::git_program::git_for_reads());
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C");
+    let (status, stdout, stderr) = run_command_bounded_with_output(
+        command,
+        GIT_COMMAND_TIMEOUT,
+        COMMAND_READER_GRACE,
+        &ABANDONED_PROJECT_GIT_REMOTE_READERS,
+    )?;
+    status.code().map(|code| (code, stdout, stderr))
+}
+
 fn run_git_probe_command_counted(
     cwd: &str,
     args: &[&str],
@@ -442,6 +466,83 @@ fn run_command_bounded_with_status(
         return None;
     };
     Some((status, String::from_utf8_lossy(&output).trim().to_string()))
+}
+
+const MAX_CAPTURED_STDERR_BYTES: usize = 4096;
+
+/// Bounded run that drains both stdout and stderr concurrently (keeping at most
+/// `MAX_CAPTURED_STDERR_BYTES` of stderr in memory while draining the rest to EOF so the child
+/// can never block on a full pipe).
+fn run_command_bounded_with_output(
+    mut command: Command,
+    timeout: Duration,
+    reader_grace: Duration,
+    abandoned_readers: &'static AtomicUsize,
+) -> Option<(std::process::ExitStatus, String, String)> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut tree = crate::platform::process::ProcessTree::spawn(&mut command).ok()?;
+    let mut stdout = tree.child().stdout.take()?;
+    let mut stderr = tree.child().stderr.take()?;
+
+    let (stdout_tx, stdout_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = stdout.read_to_end(&mut buffer);
+        let _ = stdout_tx.send(buffer);
+    });
+
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut captured = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            match stderr.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    let remaining = MAX_CAPTURED_STDERR_BYTES.saturating_sub(captured.len());
+                    if remaining > 0 {
+                        captured.extend_from_slice(&chunk[..read.min(remaining)]);
+                    }
+                }
+            }
+        }
+        let _ = stderr_tx.send(captured);
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match tree.child().try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    tree.end();
+                    break None;
+                }
+                std::thread::sleep(COMMAND_POLL_INTERVAL);
+            }
+            Err(_) => {
+                tree.end();
+                break None;
+            }
+        }
+    };
+    let status = status?;
+    let Ok(stdout_bytes) = stdout_rx.recv_timeout(reader_grace) else {
+        abandoned_readers.fetch_add(1, Ordering::Relaxed);
+        return None;
+    };
+    let Ok(stderr_bytes) = stderr_rx.recv_timeout(reader_grace) else {
+        abandoned_readers.fetch_add(1, Ordering::Relaxed);
+        return None;
+    };
+    Some((
+        status,
+        String::from_utf8_lossy(&stdout_bytes).trim().to_string(),
+        String::from_utf8_lossy(&stderr_bytes).trim().to_string(),
+    ))
 }
 
 /// Drains the abandoned-reader count so the refresh pass can log it. Zero on a

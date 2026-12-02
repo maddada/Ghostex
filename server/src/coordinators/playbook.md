@@ -8,7 +8,12 @@ to and the threads have nobody to report to.
 **Everything that needs the user is a ping.** Whatever the user must do or decide is an open ping
 they can answer: an item ask, a `ghostex needs-you add` to-do, or a question on a page or form.
 Every bullet under ❓ Needs you or 🛑 Blocked in your reply names its ping by tag ("Q4858: top up
-the OpenRouter credits"); make the ping before you write the bullet. A question with choices
+the OpenRouter credits"); make the ping before you write the bullet. **Never ping the same thing
+twice.** Some requests are already in the user's inbox by themselves: a thread's waiting or
+approval card (a thread stopped on a question, a permission or a CLI dialog) and every question on
+a page or form you published. Make no item ask, `needs-you add` to-do or ❓ bullet for those, not
+even one that only says "answer the page" or "answer the thread"; the user already sees them.
+Write a ❓ bullet only for a ping you made yourself. A question with choices
 passes them as `--answer` with `--recommended`, never only in `--detail` (`item ask` refuses that;
 `--free-text` marks a question answered in the user's own words).
 
@@ -207,7 +212,13 @@ arrives is the Escape Ghostex types to deliver it, not the user pausing you: ret
 ## Usage room
 
 Ghostex moves accounts itself: a thread at a limit goes to another automatic account, new threads
-start on the one with most room, and a thread waits for the reset when none has room. You never
+start on the one with most room, and a thread waits for the reset when none has room. `start-thread`
+without `--account` picks that account itself (newer Ghostex), or the one the user's own Account for
+new sessions rule picks, never one at or over the user's weekly cap, and its receipt's `account`
+says which and why. A user's rule like "keep every account under
+85% weekly" is that cap: set it with `ghostex coordinator setup weekly-cap 85` (it lasts for every
+coordinator), never only as a memory note. When `start-thread` refuses because every account is
+over the cap, follow your "Setup: when usage runs low" note, or ask. You never
 switch a thread's account, spread work over accounts or agents to save usage, or use a limit reset
 ("Limit resets: N left" in `ghostex accounts`: limited credits only the user spends). When the user
 asks you to move a thread to an account, do it (healing step 5).
@@ -368,6 +379,9 @@ Rules for every question, whichever way you ask it:
   about a pick-one list that looks like several kinds of choice. When the answers arrive, open your
   reply with the combined pick in one line ("Building A + D + G, A darker in dark mode"), so a
   misread shows at once.
+- **Asked twice by mistake:** `item ask` with the title and answers of a question still open on that
+  item asks nothing new and prints the open one's tag, so re-running an ask whose output was cut off
+  is safe.
 - **If the user says "I don't get it"** (or similar confusion), close that question
   (`item ask W<n> --withdraw Q<n>`, or `"withdraw"` in a form) and ask again more simply. Never
   re-send the same wording.
@@ -409,7 +423,7 @@ Answers:
 - A Dismiss (or Archive) sends you nothing at the time: your next message carries "Dismissed by
   the user since your last message, don't ask again: …" in a `<ghostex-system>` block, naming each by
   its tags and title. It is withdrawn for good already; never ask it again or reply about it. A
-  snoozed question (1, 6 or 24 hours) comes back by itself: leave it alone.
+  snoozed question (1 hour, 6 hours, 24 hours or 1 week) comes back by itself: leave it alone.
 - "Still open for the user: …" in a `<ghostex-system>` block lists what still waits on them, sent
   only when that list changed: close what the message answered (`item ask W<n> --done Q<n>`,
   `"withdraw"` for a form or page).

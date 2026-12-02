@@ -17,6 +17,7 @@ mod config;
 mod editor;
 mod folder_trust_switch;
 mod hooks_card;
+mod idle_compaction;
 mod inline_input;
 pub(crate) mod logos;
 mod model;
@@ -103,6 +104,9 @@ pub(crate) struct AgentsTab {
     /// A search found Messages sent while it works, so OMP's and Pi's panels show open
     /// (pi_messages.rs `search_opens_pi`).
     search_opens_pi: bool,
+    /// The agents whose Compact idle chats switch a search found, so their panels show open
+    /// (idle_compaction.rs `search_opens`).
+    search_opens_idle_compaction: Vec<&'static str>,
     /// A search found Session mode, so Non-CLI-capable agent panels show open.
     search_opens_session_mode: bool,
     /// `draftAgentIds`: the order after a drop, until the synced roster catches up.
@@ -199,6 +203,7 @@ impl AgentsTab {
             expanded: Vec::new(),
             search_opens_claude: false,
             search_opens_pi: false,
+            search_opens_idle_compaction: Vec::new(),
             search_opens_session_mode: false,
             draft_agent_ids: None,
             synced_agent_ids: Vec::new(),
@@ -501,6 +506,7 @@ impl Render for AgentsTab {
         };
         self.search_opens_claude = claude_context::search_opens_claude(&search);
         self.search_opens_pi = pi_messages::search_opens_pi(&search);
+        self.search_opens_idle_compaction = idle_compaction::search_opens(&search);
         let agent_list_search = search.section("agentList");
         self.search_opens_session_mode = agent_list_search.is_searching
             && (agent_list_search.visible_keys.contains("agentSessionMode")
@@ -529,29 +535,41 @@ impl Render for AgentsTab {
         ) {
             blocks.push(PageBlock::section("machinePicker", picker));
         }
-        // A remote machine's own CLI answers say its platform; this computer's is the build's.
+        // A remote machine's own CLI answers say its platform; this computer's is the build's. The
+        // notice waits for the machine's answers, which say when it can already make symbolic
+        // links (Developer Mode on), so it never flashes before hiding; when this computer's list
+        // read fails without an earlier answer it shows, as if the answer were "can't".
         let windows = match &self.shown_machine {
             Some(_) => self
                 .cli
                 .list
                 .values()
                 .any(|state| windows_link_notice::is_windows(Some(&state.platform))),
-            None => cfg!(target_os = "windows"),
+            None => {
+                cfg!(target_os = "windows")
+                    && (!self.cli.list.is_empty() || self.cli.list_error.is_some())
+            }
         };
-        if windows {
+        let links_work = self
+            .cli
+            .list
+            .values()
+            .any(|state| state.can_create_symlinks);
+        if windows && !links_work {
             let remote_name = self
                 .shown_machine
                 .as_ref()
                 .map(|_| self.cli_machine_label());
-            blocks.push(PageBlock::section(
-                "windowsLinkNotice",
-                windows_link_notice::render_windows_link_notice(
-                    &p,
-                    &self.store.clone(),
-                    remote_name.as_deref(),
-                    cx,
-                ),
-            ));
+            let machine = self.shown_machine.clone();
+            if let Some(notice) = windows_link_notice::render_windows_link_notice(
+                &p,
+                &self.store.clone(),
+                machine.as_deref(),
+                remote_name.as_deref(),
+                cx,
+            ) {
+                blocks.push(PageBlock::section("windowsLinkNotice", notice));
+            }
         }
         if self.shown_machine.is_some() {
             if let Some(section) = self.render_remote_agents(&p, window, cx) {

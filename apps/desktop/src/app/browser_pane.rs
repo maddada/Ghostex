@@ -701,6 +701,8 @@ impl GhostexGpuiApp {
         mode. Keep it in sync on theme changes (`refresh_workarea_page_themes`).
         CDXC:Browser 2026-09-19 DECISION:
         User: the colour behind a Browser page is #0d0d0d in dark mode, not black.
+        Since 2026-11-30 "dark mode" here is the Browser's own (`cef::browser_pane_background`), so
+        this colour and the page's loading colour never disagree.
         */
         let page_profile = profile.clone();
         let surface = match CefSurface::try_new(
@@ -710,7 +712,7 @@ impl GhostexGpuiApp {
             profile,
             pane_prepaint_background_color(),
             true,
-            chrome_color(0x0d0d0d, 0xffffff).into(),
+            cef::browser_pane_background(),
             None,
             initially_visible,
             Some(popup_open_handler),

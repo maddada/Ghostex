@@ -640,6 +640,17 @@ pub const CLAUDE_IDLE_COMPACT_MIN_TOKENS_OPTIONS: &[Opt] = &[
     opt("500K", "500000"),
 ];
 
+/// An agent's own Compact chats above for its idle compaction: the page's size (Inherit) or one of
+/// its own (server/src/agents/idle_compaction.rs). Settings shows the first as "Inherit (200K)".
+pub const AGENT_IDLE_COMPACT_ABOVE_OPTIONS: &[Opt] = &[
+    opt("Inherit", "inherit"),
+    opt("100K", "100000"),
+    opt("200K", "200000"),
+    opt("300K", "300000"),
+    opt("400K", "400000"),
+    opt("500K", "500000"),
+];
+
 /// What a message sent to a busy OMP or Pi does (server/src/session_chat_queue_runtime/pi_channel_send.rs, where the user's decision is).
 pub const PI_MESSAGES_WHILE_WORKING_OPTIONS: &[Opt] =
     &[opt("Steer", "steer"), opt("After yield", "followUp")];
@@ -719,6 +730,14 @@ pub const SIDEBAR_THEME_SETTING_OPTIONS: &[Opt] = &[
 /// The Tree | Board switch saves this; someone who had the Kanban tab saved starts on Board (the
 /// desktop's one-time migration in native_beads/host.rs).
 pub const BEADS_VIEW_LAYOUT_OPTIONS: &[Opt] = &[opt("Tree", "tree"), opt("Board", "board")];
+
+/// How Beads board cards show their status (`beadsCardStatusColors`), in the Settings dropdown's order.
+pub const BEADS_CARD_STATUS_COLORS_OPTIONS: &[Opt] = &[
+    opt("Off", "off"),
+    opt("Dot", "dot"),
+    opt("Stripe", "stripe"),
+    opt("Tint", "tint"),
+];
 
 pub const SIDEBAR_VISIBILITY_MEMORY_OPTIONS: &[Opt] = &[
     opt("Same in every view", "shared"),

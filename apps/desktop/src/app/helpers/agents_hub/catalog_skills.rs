@@ -5,7 +5,6 @@
 //! User: "We really need to deduplicate the skills and not show all these .bak ones. Users basically want the same skill on all their coding agents." The Skills tab lists each skill name once, with every agent that has it as a chip; it flags the row only when the copies' files actually differ, and never lists backup folders (`*.pre-sync-*`, `*.bak` and the like).
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::app::helpers::*;
@@ -32,6 +31,14 @@ pub(crate) fn gpui_agents_hub_is_backup_skill_name(name: &str) -> bool {
             .any(|suffix| lower.ends_with(suffix))
 }
 
+/// Claude desktop's synced skills: `skills/synced/<account>/<skill>/SKILL.md`, one folder per
+/// account it syncs. A skill the user named `synced` has its own `SKILL.md` and stays one skill.
+///
+/// CDXC:AgentSkills 2026-12-02 WHY: the Hub read `synced` as one skill whose files were every synced skill's files; the skills inside it are the ones Claude loads, so they are listed one by one and merged by name like any other copy.
+pub(crate) fn gpui_agents_hub_is_synced_skills_folder(dir: &Path) -> bool {
+    gpui_file_name_string(dir) == "synced" && !dir.join("SKILL.md").is_file()
+}
+
 /// Collect every skill folder under one agent skill root (and its `.system`
 /// folder) without adding rows yet; `gpui_agents_hub_add_merged_skill_groups`
 /// merges them by name once every root has been read.
@@ -46,6 +53,28 @@ pub(crate) fn gpui_agents_hub_collect_skill_root(
     for skill_dir in gpui_agents_hub_list_directories(root) {
         let skill_name = gpui_file_name_string(&skill_dir);
         if skill_name.starts_with('.') && skill_name != ".system" {
+            continue;
+        }
+        if gpui_agents_hub_is_synced_skills_folder(&skill_dir) {
+            for bucket in gpui_agents_hub_list_directories(&skill_dir) {
+                if gpui_file_name_string(&bucket).starts_with('.') {
+                    continue;
+                }
+                for synced_skill in gpui_agents_hub_list_directories(&bucket) {
+                    let name = gpui_file_name_string(&synced_skill);
+                    if name.starts_with('.') || gpui_agents_hub_is_backup_skill_name(&name) {
+                        continue;
+                    }
+                    copies.push(GpuiAgentsHubSkillCopy {
+                        description,
+                        dir: synced_skill,
+                        id_prefix: format!("{id_prefix}-synced"),
+                        name,
+                        profiles: profiles.clone(),
+                        root: bucket.clone(),
+                    });
+                }
+            }
             continue;
         }
         if skill_name == ".system" {
@@ -105,13 +134,14 @@ pub(crate) fn gpui_agents_hub_add_merged_skill_groups(
         let mut seen_real: HashSet<PathBuf> = HashSet::new();
         let distinct_real = copies
             .iter()
-            .filter_map(|copy| fs::canonicalize(&copy.dir).ok())
+            .filter_map(|copy| canonicalize_simplified(&copy.dir).ok())
             .collect::<HashSet<_>>()
             .len();
         for copy in &copies {
-            let Ok(real) = fs::canonicalize(&copy.dir) else {
+            let Ok(real) = canonicalize_simplified(&copy.dir) else {
                 continue;
             };
+            builder.allow_linked_skill_folder(&real);
             if !seen_real.insert(real.clone()) {
                 continue;
             }
@@ -197,12 +227,26 @@ pub(crate) fn gpui_agents_hub_add_merged_skill_groups(
 
 fn gpui_agents_hub_display_path(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
-        Ok(rest) => format!("~/{}", gpui_path_string(rest)),
+        Ok(rest) => format!("~/{}", gpui_path_string(rest).replace('\\', "/")),
         Err(_) => gpui_path_string(path),
     }
 }
 
 impl GpuiAgentsHubCatalogBuilder {
+    /// A skill folder that sits in a scanned skill folder but links elsewhere (Agent Sync's and
+    /// installers' per-skill links, `~/.agents/skills/x -> ~/.x/skills/x`): its target becomes an
+    /// allowed root, so its files list, open and save like any other skill's. `real` is the
+    /// resolved folder of a skill directory read straight out of a skill root, never a path a
+    /// caller supplied.
+    ///
+    /// CDXC:AgentSkills 2026-12-02 WHY: the allowed-root check ran on where a link points, so every linked skill outside the agent folders vanished from the Hub while Agent Sync counted it. Where the link sits decides now. Only the skill folder itself counts (a link deeper inside a skill still has to point inside an allowed root), and only a target holding a `SKILL.md`, so a link to a home folder or a system folder opens nothing; walks stay depth-limited, so a link loop ends.
+    pub(crate) fn allow_linked_skill_folder(&mut self, real: &Path) {
+        if self.is_allowed_path(real) || !real.join("SKILL.md").is_file() {
+            return;
+        }
+        self.allowed_roots.push(real.to_path_buf());
+    }
+
     /// `add_group` for a merged skill row: files of the versions after the
     /// first carry `labelled` names, and the row records how many versions differ.
     #[allow(clippy::too_many_arguments)]
@@ -219,13 +263,17 @@ impl GpuiAgentsHubCatalogBuilder {
     ) {
         let labels = labelled
             .into_iter()
-            .filter_map(|(path, label)| fs::canonicalize(path).ok().map(|real| (real, label)))
+            .filter_map(|(path, label)| {
+                canonicalize_simplified(&path)
+                    .ok()
+                    .map(|real| (real, label))
+            })
             .collect::<HashMap<_, _>>();
         let resolved_files = files
             .into_iter()
             .filter_map(|candidate| {
                 let mut item = self.file_item(&candidate, &root_path)?;
-                let real = fs::canonicalize(&candidate).ok();
+                let real = canonicalize_simplified(&candidate).ok();
                 if let Some(label) = real.and_then(|real| labels.get(&real)) {
                     item["name"] = serde_json::Value::String(label.clone());
                 }

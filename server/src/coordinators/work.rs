@@ -1306,11 +1306,18 @@ fn ask_value(ask: &WorkAsk) -> Value {
         (at.with_timezone(&Utc) > Utc::now()).then_some((until, at))
     }) {
         out["snoozedUntil"] = json!(until);
-        // "3:40 PM", or "Tue 9:40 AM" past today, as the Work panel says it.
-        let label = if at.date_naive() == Local::now().date_naive() {
+        // "3:40 PM" today, "Tue 9:40 AM" within 5 days, or "Wed Dec 9, 3:40 PM" at 6+ days away,
+        // as the Work panel says it.
+        let days_away = at
+            .date_naive()
+            .signed_duration_since(Local::now().date_naive())
+            .num_days();
+        let label = if days_away == 0 {
             at.format("%-I:%M %p").to_string()
-        } else {
+        } else if days_away < 6 {
             at.format("%a %-I:%M %p").to_string()
+        } else {
+            at.format("%a %b %-d, %-I:%M %p").to_string()
         };
         out["snoozedUntilLabel"] = json!(label);
     }
@@ -2076,6 +2083,22 @@ pub fn handle_work_request(
             let detail = param_text(params, "detail").unwrap_or_default();
             let items = list_work_items(db, key)?;
             if params.get("fromThread").is_none() {
+                // The same question still open on this item is not asked twice (issue #971, the
+                // why is at `open_ask_repeat`): the open one's tag comes back, nothing changes.
+                let answers = param_text(params, "answers").unwrap_or_default();
+                match super::ask_guard::open_ask_repeat(&item.asks, &words, &answers) {
+                    Some(super::ask_guard::OpenAskRepeat::Same(tag)) => {
+                        let mut out = answer(&item, threads, db, key);
+                        out["alreadyOpen"] = json!(tag);
+                        return Ok((out, false));
+                    }
+                    Some(super::ask_guard::OpenAskRepeat::OtherAnswers(tag)) => {
+                        return Err(bad(format!(
+                            "{name} already asks this ({tag}, still open) with other answers. To change its answers, withdraw it first (`ghostex coordinator item ask {name} --withdraw {tag}`), then ask again."
+                        )));
+                    }
+                    None => {}
+                }
                 if let Some(refusal) = super::ask_guard::ask_refusal(&words, &detail, &items) {
                     return Err(bad(refusal));
                 }
@@ -2378,7 +2401,7 @@ pub fn handle_work_request(
             item.record("answer", format!("{tag}: {given}").trim_start_matches(": ").to_string(), &now);
             finish_if_only_asking(&mut item, &now);
         }
-        // The user snoozed an open ask for `hours` from its card (1, 6 or 24), or cancelled it:
+        // The user snoozed an open ask for `hours` from its card (1, 6, 24 or 168), or cancelled it:
         // cancelled, it is withdrawn for good and the client tells the coordinator so, as it sends
         // an answer (gx-chat-core `coordinator_board::answer`).
         //

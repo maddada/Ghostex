@@ -529,6 +529,11 @@ pub async fn run_gxserver_foreground(
     }));
     // The config folder's project in the home project's workspace before placement is read.
     crate::workspaces::config_project_follows_home_at_startup(&paths, &metadata.server_id);
+    // Seed last-known git origins and repository roots from SQLite before `startup_gate.open()` so
+    // the very first presentation snapshot carries cross-machine project identity.
+    if let Ok(db) = open_gxserver_database(&paths) {
+        crate::project_git_remote::seed_project_git_remote_cache_from_db(&db);
+    }
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
     startup_gate.step("starting its background runtimes");
@@ -568,6 +573,7 @@ pub async fn run_gxserver_foreground(
     }
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
     session_native_release_sweep::start_session_native_release_sweep(state.clone());
+    session_idle_compaction_sweep::start_session_idle_compaction_sweep(state.clone());
     crate::chief::start_chief_sweep(state.clone());
     // The No project project and the one-time move of Main Hub's chats into it.
     crate::no_project::start_no_project_pass(state.clone());
@@ -673,6 +679,8 @@ pub async fn run_gxserver_foreground(
     crate::zmx::end_stranded_zmx_session_daemons(&logger, &metadata.server_id);
     // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
     crate::zmx::remove_unused_session_hosts();
+    // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.
+    crate::zmx::watch_session_host_registrations();
     /*
     CDXC:RemotePairing 2026-09-01:
     The tailcat sidecar is a child of THIS daemon, so a restart has to bring it
@@ -703,6 +711,7 @@ pub async fn run_gxserver_foreground(
     let agent_metadata_title_sync_task = spawn_agent_metadata_title_sync_task(&state);
     let session_lifecycle_sweep_task = spawn_session_lifecycle_sweep_task(&state);
     let session_git_status_refresh_task = spawn_session_git_status_refresh_task(&state);
+    let project_metadata_refresh_task = spawn_project_metadata_refresh_task(&state);
     let worktree_branch_rename_task = spawn_worktree_branch_rename_task(&state);
     // A coordinator's merged threads cleaned up by themselves (work_cleanup_threads.rs).
     let work_auto_cleanup_task = super::work_cleanup_threads::spawn_work_auto_cleanup_task(&state);
@@ -789,6 +798,7 @@ pub async fn run_gxserver_foreground(
     agent_metadata_title_sync_task.abort();
     session_lifecycle_sweep_task.abort();
     session_git_status_refresh_task.abort();
+    project_metadata_refresh_task.abort();
     worktree_branch_rename_task.abort();
     work_auto_cleanup_task.abort();
     session_chat_follower_sync_task.abort();

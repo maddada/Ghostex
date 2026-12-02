@@ -67,6 +67,9 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !crate::app::window_activation::may_take_keyboard(cx) {
+            return;
+        }
         self.close_main_hub_card(cx);
         let main = window.bounds();
         let sidebar = self.native_sidebar.bounds;

@@ -11,9 +11,10 @@ APP_NAME="${GHOSTEX_GPUI_APP_NAME:-Ghostex}"
 # GPUI source and packaged helper identity should no longer carry the historical phase label. Use one stable GPUI bundle id so CEF helper bundle ids and the lid-sleep helper label match the app's current product identity.
 GPUI_BUNDLE_ID="${GHOSTEX_GPUI_BUNDLE_ID:-com.madda.ghostex.gpui}"
 GPUI_LID_SLEEP_HELPER_LABEL="$GPUI_BUNDLE_ID.LidSleepHelper"
-# Development and release builds carry the installed app's document claims.
-# Keep the complete staging bundle below a .noindex ancestor so Spotlight does
-# not make it known to Launch Services before it is installed or put in a DMG.
+# Only the installed app's build carries the document and URL claims (CDXC:OsIntegration
+# 2026-11-30 at GHOSTEX_GPUI_OPEN_WITH_CLAIMS below). Keep the complete staging
+# bundle below a .noindex ancestor so Spotlight does not make it known to Launch
+# Services before it is installed or put in a DMG.
 APP_BUILD_DIR="$GPUI_DIR/build/macos.noindex"
 APP_PATH="$APP_BUILD_DIR/$APP_NAME.app"
 
@@ -1604,11 +1605,32 @@ info["LSEnvironment"] = {key: os.environ[key] for key in (
     "GHOSTEX_HOME", "GHOSTEX_GXSERVER_DEV_PORT", "GHOSTEX_GPUI_CEF_REMOTE_DEBUGGING_PORT", "GHOSTEX_CODE_SERVER_PORT", "CODE_SERVER_CONFIG",
     "GHOSTEX_GXSERVER_CLI", "GHOSTEX_GXSERVER_BIN",
 )}
-# The separate app must not become a candidate for the production URL scheme.
-info.pop("CFBundleURLTypes", None)
 with open(plist_path, "wb") as file:
     plistlib.dump(info, file)
 PY_ISOLATED_PLIST
+fi
+
+# CDXC:OsIntegration 2026-11-30 WHY: every test copy of the app (a worktree build, `cargo xtask build`,
+# an isolated start in ~/Applications, a release smoke copy such as Ghostex-Smoke.app, a copy a thread
+# made by hand) carried the installed app's document and URL claims, and LaunchServices registers a bundle
+# whenever it is launched, opened in Finder or sits in an Applications folder. Unregistering after the build
+# (the end of this script) did not hold, because launching the copy registered it again: on 2026-11-30 the
+# user's Open With menu for a .txt file listed Ghostex-3, Ghostex-Jay-Preview, Ghostex-Smoke (12.2.0 and
+# 12.1.1), Ghostex-T772, Ghostex-UI-Revamp and an old Ghostex 11.2.2 next to the real Ghostex ("we
+# shouldn't add multiple ghostex there!"), and LaunchServices held 852 Ghostex entries. So a bundle claims
+# documents and ghostex:// only when its builder says it is the app people install:
+# GHOSTEX_GPUI_OPEN_WITH_CLAIMS=1 comes from the release (tooling/release-gpui/macos.sh phase_assemble,
+# which checks the keys are there) and from a plain, not isolated `cargo xtask start` (and so
+# `cargo xtask rebuild`), whose bundle becomes /Applications/Ghostex.app. Every other build leaves both
+# keys out. Opt-in rather than opt-out because the hand-made copies are the ones that leak, and they run this
+# script directly. On a copy, Settings shows the editor, script and ghostex:// rows as not registered
+# (gpui_os_integration_has_* in apps/desktop/src/app/helpers/os_cli/macos_os_integration.rs read this
+# plist); a test of those rows sets the variable for its build. No test relies on ghostex:// reaching a copy:
+# isolated starts already left CFBundleURLTypes out, so the scheme always reaches the real app.
+# An isolated start is a second app next to the real one, so it never claims, even with the variable set.
+if [[ "${GHOSTEX_GPUI_OPEN_WITH_CLAIMS:-0}" != "1" || "${GHOSTEX_GPUI_ISOLATED_START:-0}" == "1" ]]; then
+	/usr/bin/plutil -remove CFBundleDocumentTypes "$APP_PATH/Contents/Info.plist"
+	/usr/bin/plutil -remove CFBundleURLTypes "$APP_PATH/Contents/Info.plist"
 fi
 
 helper_names=(
@@ -1691,8 +1713,8 @@ if [[ "$RUN_APP" == "1" ]]; then
 	open -n "$APP_PATH"
 fi
 
-# CDXC:Build 2026-11-24 WHY: staging bundles under build/macos.noindex/ carry the installed app's
-# document claims; `.noindex` keeps Spotlight out, but LaunchServices can still register them and
+# CDXC:Build 2026-11-24 WHY: staging bundles under build/macos.noindex/ carried the installed app's
+# document claims (a test copy no longer does, CDXC:OsIntegration 2026-11-30 above); `.noindex` keeps Spotlight out, but LaunchServices can still register them and
 # duplicate Ghostex in Finder's Open With menu (GitHub #738). Unregister them best-effort after
 # packaging (and after `open -n`, which registers on launch); `open` and `cargo xtask start` still
 # launch normally afterwards.

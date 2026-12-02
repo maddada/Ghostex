@@ -245,10 +245,15 @@ impl NativeChatView {
         let main_window = self.main_window.filter(|_| focus_composer);
         let chat = cx.weak_entity();
         cx.defer(move |cx| {
+            let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
             let _ = handle.update(cx, |_, window, _| window.remove_window());
             if let Some(main_window) = main_window {
                 let _ = main_window.update(cx, |_, window, cx| {
-                    window.activate_window();
+                    crate::app::window_activation::activate_window_if_allowed(
+                        window,
+                        was_frontmost,
+                        "maximized composer closed",
+                    );
                     let _ = chat.update(cx, |chat, cx| {
                         chat.ensure_input(window, cx);
                         if let Some(input) = &chat.input {

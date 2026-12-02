@@ -452,7 +452,9 @@ impl NativeChatView {
         if let Some(at) = self.board.pending_open_ask_details {
             if at.elapsed().as_secs() > 8 || self.board.dock_modal.is_some() {
                 self.board.pending_open_ask_details = None;
-            } else if let Some(key) = self.first_ask_details_key() {
+            } else if let Some(key) = self.first_ask_details_key()
+                && crate::app::window_activation::may_take_keyboard(cx)
+            {
                 self.board.pending_open_ask_details = None;
                 self.open_dock_ask_modal_cx(&key, cx);
             }
@@ -503,7 +505,13 @@ impl NativeChatView {
             .unwrap_or_default();
         cx.notify();
         if let Some(handle) = self.board.dock_modal_window {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "dock ask panel",
+                );
+            });
             return;
         }
         if self.board.dock_modal_opening {
@@ -547,6 +555,7 @@ impl NativeChatView {
                 return;
             };
             let display_id = popup_owner.display_for(bounds, cx);
+            let take_focus = crate::app::window_activation::may_take_keyboard(cx);
             let result = cx.open_window(
                 WindowOptions {
                     kind: crate::app::window::popup_frame::child_window_kind(),
@@ -557,7 +566,7 @@ impl NativeChatView {
                     display_id,
                     app_id: crate::gpui_platform_window_app_id(),
                     icon: crate::gpui_platform_window_icon(),
-                    focus: true,
+                    focus: take_focus,
                     show: true,
                     is_resizable: true,
                     window_min_size: Some(gpui::size(px(360.0), px(PANEL_MIN_HEIGHT))),
@@ -592,7 +601,11 @@ impl NativeChatView {
                                 gpui::size(px(360.0), px(PANEL_MIN_HEIGHT)),
                             );
                         }
-                        window.activate_window();
+                        crate::app::window_activation::activate_window_if_frontmost(
+                            window,
+                            cx,
+                            "dock ask panel",
+                        );
                         let hold: crate::app::window::popup_frame::PopupHoldState =
                             Default::default();
                         let fallback_hold = hold.clone();
@@ -693,14 +706,15 @@ impl NativeChatView {
         let main_window = self.main_window.filter(|_| !self.pane_hidden);
         let chat = cx.weak_entity();
         cx.defer(move |cx| {
+            let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
             let _ = handle.update(cx, |_, window, _| window.remove_window());
             if let Some(main_window) = main_window {
                 let _ = main_window.update(cx, |_, window, cx| {
                     // The panel also closes on its own when its ask leaves the dock (answered or
                     // withdrawn elsewhere), which must not pull Ghostex in front of another app.
-                    crate::app::window_activation::activate_window_if_frontmost(
+                    crate::app::window_activation::activate_window_if_allowed(
                         window,
-                        cx,
+                        was_frontmost,
                         "dock ask panel closed",
                     );
                     let _ = chat.update(cx, |chat, cx| {

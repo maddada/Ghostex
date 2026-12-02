@@ -15,7 +15,8 @@ USAGE
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator start-thread --title <title> (--task <text> | --body-file <path|->)
                               [--agent <agent-id> [--allow-hidden]] [--model <m>] [--effort <e>]
-                              [--account <number|email|hub> [--user-named]] [--worktree [--base-branch <branch>]]
+                              [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
+                              [--worktree [--base-branch <branch>]]
                               [--project-id <id> | --path <folder>] [--computer <name>]
                               [--read-only] [--chrome] [--coordinator <ref>] [--json]
   ghostex coordinator link <session-ref> [--task <text>] [--coordinator <ref>]
@@ -79,6 +80,7 @@ USAGE
   ghostex coordinator setup show [--json] [--coordinator <ref>]
   ghostex coordinator setup explain [--json] [--browser]
   ghostex coordinator setup suggest [--coordinator <ref>]
+  ghostex coordinator setup weekly-cap [<percent> | off] [--json]
 
 WHAT A COORDINATOR IS
   A coordinator is an agent session with a standing role: it
@@ -202,6 +204,24 @@ THREADS
   needs signing in or is turned off is refused, with the accounts that would work. A
   manual-only account also needs --user-named, only when the user named it. A
   CLIProxyAPI hub's name or host (or `hub` when there is one) starts it On the hub.
+  Without --account, a Claude or Codex thread starts on that agent's usable account
+  (signed in, automatic, not at a limit) with the most room left: the fuller of
+  its 5h and weekly windows decides, then the weekly one. That is when the
+  user's Account for new sessions rule (Settings > Accounts) is Auto, Most
+  limit remaining or unset; with Most used, Soonest reset or Same as last
+  session, the thread starts on the account that rule picks, and when that one
+  is at or over the cap, on the next one in the rule's own order under it (Same
+  as last session: the most room). Usage is read fresh
+  (a reading older than two minutes is read again). An account at or over the
+  weekly cap is skipped: --max-weekly <percent> for this thread, else the
+  user's cap (setup weekly-cap); --max-weekly off ignores it. When every account
+  with a reading is at or over the cap, start-thread refuses and starts nothing.
+  The receipt's "account" says which account it picked and why, and "rule" the
+  user's rule it followed. Ghostex's own
+  rule decides instead when the user pinned an account for new sessions in
+  Settings > Accounts, when no account has a reading, or when the agent runs on
+  its own login; a workspace's own Claude accounts stay its pool. --account is
+  never capped.
   --read-only starts the thread's agent in its read-only mode, for a reviewer
   or a researcher that should not change anything: Codex in its read-only
   sandbox (Read Only), which refuses writes; Claude in Plan mode, which blocks
@@ -332,6 +352,11 @@ WORK ITEMS
   answered, or held by another item's ask or a to-do, is refused). Only the
   answer to its own question settles an ask: with --tag, the chat's form or
   page answer; otherwise its own card, never a form or page that shares the
+  The same question asked again on an item while it is still open (the same
+  title, case and punctuation aside, and the same answers) is not asked twice:
+  item ask prints the open one's tag ("already asks this as Q12") and exits 0,
+  so re-running an ask whose output was cut off is safe. The same title with
+  other answers is refused: withdraw the open one first (--withdraw Q12).
   tag. Asking on a finished item moves it back to Needs you. next-tag prints
   the next free tag, one past every tag the chat, an ask, a to-do or an earlier
   next-tag used, and takes it so no one else gets it: take it after a context
@@ -475,6 +500,10 @@ SETUP
   this chat like ghostex show; it waits under Needs you until the user marks
   it seen. Once they have, on any of their computers, no coordinator offers
   it again.
+  setup weekly-cap prints the user's weekly cap for thread accounts, or sets it
+  (a percent from 1 to 100, or off): start-thread never picks an account at or
+  over it. It is kept with the user's default setup, so every coordinator and
+  their other computers have it, and setup save keeps it.
   setup suggest prints the last question after the setup: which of three
   features the coordinator found for this app should get a short Live page of
   5 questions, for the coordinator to fill in and send.

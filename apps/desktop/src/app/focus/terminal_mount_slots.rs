@@ -25,6 +25,12 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        // A session already in Chat mode must never route a click to the parked terminal behind it.
+        if self.agents_chat_mode_sessions.contains(&slot_id.session_id) {
+            self.focus_agents_pane(slot_id.pane_id, cx);
+            self.drain_pending_keyboard_handoff(window, cx);
+            return;
+        }
 
         let gpui_engine_view = self
             .agents_gpui_engine_terminals
@@ -77,6 +83,7 @@ impl GhostexGpuiApp {
         if !self
             .agents_workspace
             .is_current_terminal_body_mount_slot(slot_id)
+            || self.agents_chat_mode_sessions.contains(&slot_id.session_id)
         {
             return;
         }
@@ -199,6 +206,9 @@ impl GhostexGpuiApp {
                     return None;
                 }
                 let session_id = self.agents_workspace.active_session_in_pane(pane_id)?;
+                if self.agents_chat_mode_sessions.contains(&session_id) {
+                    return None;
+                }
                 let slot_id = AgentsTerminalBodyMountSlotId {
                     pane_id,
                     session_id,

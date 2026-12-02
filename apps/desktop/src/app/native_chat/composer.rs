@@ -178,9 +178,8 @@ impl NativeChatView {
                 .input
                 .as_ref()
                 .map(|input| input.read(cx).selected_range().end)
-                .unwrap_or(self.draft.len())
-                .min(self.draft.len());
-            submission["caret"] = json!(self.draft[..caret].encode_utf16().count());
+                .unwrap_or(self.draft.len());
+            submission["caret"] = json!(super::byte_offset_to_utf16_clamped(&self.draft, caret));
             self.paste_tiles.claim_all();
         }
         self.draft.clear();
@@ -947,7 +946,19 @@ impl NativeChatView {
                                     this.max_h(px(metrics.expanded_max_height_px * s))
                                 })
                                 .when(maximized, |this| this.h_full().flex_1().min_h_0()),
-                        ),
+                        )
+                        .child({
+                            let painted_focused = self.composer_painted_focused.clone();
+                            let composer_focus = gpui::Focusable::focus_handle(input.read(cx), cx);
+                            gpui::canvas(
+                                |_, _, _| {},
+                                move |_, _, window, _| {
+                                    painted_focused.set(composer_focus.is_focused(window));
+                                },
+                            )
+                            .absolute()
+                            .size_0()
+                        }),
                     !collapsed && !maximized,
                     p,
                     window,

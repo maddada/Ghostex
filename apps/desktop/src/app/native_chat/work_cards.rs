@@ -3287,11 +3287,8 @@ impl NativeChatView {
                 .as_ref()
                 .map(|input| input.read(cx).selected_range())
                 .unwrap_or(self.draft.len()..self.draft.len());
-            let utf16 = |at: usize| {
-                self.draft[..at.min(self.draft.len())]
-                    .encode_utf16()
-                    .count()
-            };
+            let start = super::byte_offset_to_utf16_clamped(&self.draft, selection.start);
+            let end = super::byte_offset_to_utf16_clamped(&self.draft, selection.end);
             rows.push(json!({
                 "label": "Reference in chat",
                 "iconPath": "titlebar/quote.svg",
@@ -3299,8 +3296,8 @@ impl NativeChatView {
                     "type": "insertBoardReference",
                     "reference": mention,
                     "text": self.draft,
-                    "start": utf16(selection.start),
-                    "end": utf16(selection.end),
+                    "start": start,
+                    "end": end,
                 },
             }));
         }

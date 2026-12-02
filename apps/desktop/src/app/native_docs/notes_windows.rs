@@ -208,6 +208,7 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
         return;
     }
     if let Some(handle) = handle {
+        let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
         let _ = handle.update(cx, |_, window, _| window.remove_window());
         // A composer closed by the user (the note added or dismissed) gives the keyboard back to
         // the editor.
@@ -216,7 +217,11 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
             && let Some(main) = main
         {
             let _ = main.update(cx, |_, window, cx| {
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_allowed(
+                    window,
+                    was_frontmost,
+                    "docs comment composer closed",
+                );
                 let editor = app
                     .read(cx)
                     .native_docs
@@ -249,6 +254,7 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
     };
     let screen = Bounds::new(origin + frame.origin, frame.size);
     let observed = app.clone();
+    let take_focus = crate::app::window_activation::may_take_keyboard(cx);
     let result = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(screen)),
@@ -256,7 +262,7 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
             titlebar: None,
             kind: crate::app::window::popup_frame::child_window_kind(),
             window_decorations: crate::app::window::popup_frame::child_window_decorations(),
-            focus: true,
+            focus: take_focus,
             show: true,
             is_movable: false,
             is_resizable: false,
@@ -277,7 +283,11 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
             crate::app::window::popup_frame::strip_gpui_popup_window_frame(window);
             // Kept above the main window and made key, so the text field takes the keyboard.
             crate::app::window::attach_gpui_app_modal_window_to_main_window(window, parent);
-            window.activate_window();
+            crate::app::window_activation::activate_window_if_frontmost(
+                window,
+                cx,
+                "docs comment composer",
+            );
             let view = cx.new(|cx| DocsComposerWindowView {
                 app: observed.downgrade(),
                 _observe: cx.observe(&observed, |_, _, cx| cx.notify()),
@@ -286,6 +296,7 @@ fn apply_composer_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App) 
                     |view: &mut DocsComposerWindowView, window, cx| {
                         if window.is_window_active() {
                             view.focus_field(window, cx);
+                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
                         }
                     },
                 ),

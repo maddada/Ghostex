@@ -112,3 +112,17 @@ NSString *GhostexGpuiShortcutCharactersForEvent(NSEvent *event) {
                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   return characters;
 }
+
+bool GhostexGpuiMacosImeInputSourceActive(void) {
+  TISInputSourceRef source = TISCopyCurrentKeyboardInputSource();
+  if (!source) {
+    return false;
+  }
+  CFStringRef sourceType =
+      TISGetInputSourceProperty(source, kTISPropertyInputSourceType);
+  bool isInputMode =
+      sourceType && CFEqual(sourceType, kTISTypeKeyboardInputMode);
+  bool isAsciiCapable = GhostexGpuiInputSourceIsASCIICapable(source);
+  CFRelease(source);
+  return isInputMode && !isAsciiCapable;
+}

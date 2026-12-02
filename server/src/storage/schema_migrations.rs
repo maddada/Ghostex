@@ -1408,4 +1408,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0089_keep_coordinator_threads_under_coordinator",
         sql: include_str!("migrations/0089_keep_coordinator_threads_under_coordinator.sql"),
     },
+    Migration {
+        id: "0090_project_git_remote_cache",
+        sql: include_str!("migrations/0090_project_git_remote_cache.sql"),
+    },
 ];

@@ -18,8 +18,9 @@ use super::super::store::{SettingsStore, post_store_message};
 use gpui::{AnyElement, Context, Entity, IntoElement, Window};
 use serde_json::{Value, json};
 
-/// The select's value for this computer.
-const THIS_COMPUTER: &str = "this-computer";
+/// The select's value for this computer (also the key of its hidden Developer Mode notice,
+/// windows_link_notice.rs).
+pub(crate) const THIS_COMPUTER: &str = "this-computer";
 const PICKER_ID: &str = "settings-machine-picker";
 const PICKER_WIDTH: f32 = 272.0;
 

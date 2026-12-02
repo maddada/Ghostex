@@ -45,21 +45,43 @@ pub fn rename_thread(
                 "Give the thread a one-line title of 1 to {THREAD_TITLE_MAX_CHARS} characters."
             ))
         })?;
-    let thread = read_thread(db, &project_id, &session_id)?
-        .filter(|thread| {
+    // The computer a rename came from, said by gxserver for a connected computer's call
+    // (route_http/sessions.rs), never by the caller.
+    let peer_server = text(super::SENDER_SERVER_ID_PARAM);
+    if peer_server.is_some() && self_rename {
+        return Err(DomainStateError::bad_request(
+            "A thread renames itself on its own computer.",
+        ));
+    }
+    // A thread of a coordinator on this computer; another computer never renames one of those,
+    // whatever else the session carries (security review of #996, finding 4).
+    let local_record = read_thread(db, &project_id, &session_id)?;
+    if peer_server.is_some() && local_record.is_some() {
+        return Err(DomainStateError::not_found(
+            "That session is not a thread of this coordinator, so it was not renamed.",
+        ));
+    }
+    let local_thread = match peer_server {
+        Some(_) => None,
+        None => local_record.filter(|thread| {
             self_rename
                 || (coordinator.0.as_deref() == Some(thread.coordinator_project_id.as_str())
                     && coordinator.1.as_deref() == Some(thread.coordinator_session_id.as_str()))
-        })
-        .ok_or_else(|| {
-            DomainStateError::not_found(if self_rename {
-                "This session is not a coordinator's thread, so rename-self does not apply. Only a thread renames itself this way."
-            } else {
-                "That session is not a thread of this coordinator, so it was not renamed."
-            })
-        })?;
-    let session = repository
-        .get_session(&thread.project_id, &thread.session_id)?
+        }),
+    };
+    let session = repository.get_session(&project_id, &session_id)?;
+    let remote_thread = local_thread.is_none()
+        && session.as_ref().is_some_and(|session| {
+            peer_may_rename(session, peer_server.as_deref(), self_rename, &coordinator)
+        });
+    if local_thread.is_none() && !remote_thread {
+        return Err(DomainStateError::not_found(if self_rename {
+            "This session is not a coordinator's thread, so rename-self does not apply. Only a thread renames itself this way."
+        } else {
+            "That session is not a thread of this coordinator, so it was not renamed."
+        }));
+    }
+    let session = session
         .ok_or_else(|| DomainStateError::not_found("The thread's session no longer exists."))?;
     let current = session["title"].as_str().unwrap_or_default().to_string();
     if user_renamed(&session) {
@@ -76,7 +98,7 @@ pub fn rename_thread(
             },
         });
     }
-    let key = (thread.project_id.clone(), thread.session_id.clone());
+    let key = (project_id.clone(), session_id.clone());
     if current == title {
         return Ok((
             json!({ "changed": false, "title": title, "previousTitle": current }),
@@ -97,8 +119,8 @@ pub fn rename_thread(
     );
     repository.update_session(
         json!({
-            "projectId": thread.project_id,
-            "sessionId": thread.session_id,
+            "projectId": project_id,
+            "sessionId": session_id,
             "title": title,
             "runtimeSettings": runtime,
         })
@@ -117,6 +139,30 @@ fn user_renamed(session: &Value) -> bool {
         .pointer("/runtimeSettings/pendingAgentTitleRequestTitleSource")
         .and_then(Value::as_str)
         == Some("user")
+}
+
+/*
+CDXC:Coordinators 2026-12-01 FIX:
+GitHub #965: a thread a coordinator on another computer started here (`start-thread --computer`) could not rename itself ("This session is not a coordinator's thread"), and its coordinator could not rename it: this computer keeps no thread record for it, only the coordinator the create named (`remoteCoordinatorThreadOf`, launch_env.rs). That field now counts as the thread link for a rename. The thread itself may `rename-self` here, as a thread of a coordinator here may. Another computer (a peer, `senderServerId` set by gxserver from its token) may rename it only when the field names a coordinator on that very computer and the request names the same coordinator, so a connected computer reaches only the sessions its own coordinators started here: never this computer's own threads or sessions, never another computer's threads, and never a self rename. Its relay already passed the call on only from that coordinator's own session (connected_computers/thread_scope.rs). The user's own rename still wins (`user_renamed`).
+*/
+/// Whether a rename may treat `session`, which no coordinator here keeps as a thread, as the thread
+/// of the coordinator on another computer that started it.
+fn peer_may_rename(
+    session: &Value,
+    peer_server: Option<&str>,
+    self_rename: bool,
+    coordinator: &(Option<String>, Option<String>),
+) -> bool {
+    let Some(started_by) = super::remote_coordinator_of_session(session) else {
+        return false;
+    };
+    match (peer_server, coordinator) {
+        (None, _) => self_rename,
+        (Some(server_id), (Some(project_id), Some(session_id))) => {
+            started_by == crate::ids::create_global_session_ref(server_id, project_id, session_id)
+        }
+        _ => false,
+    }
 }
 
 /// The line `ghostex agents send` adds under an orchestrator's message to one of its threads.

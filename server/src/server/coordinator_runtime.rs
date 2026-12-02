@@ -18,7 +18,7 @@ use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 
 use super::coordinator_compaction::{
     enqueue_note_if_holding, run_coordinator_compaction, CompactionStart,
-    CoordinatorCompactionTracker, QueuedCoordinatorNote,
+    CoordinatorCompactionTracker, NoteHold, QueuedCoordinatorNote,
 };
 use super::coordinator_report_retry::{
     announce_round, clear_retry, init_report_retry, pause_for_outage, pause_for_usage_limit,
@@ -3179,6 +3179,32 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             coordinators::COORDINATOR_THREAD_NOTE_MAX_CHARS
         )));
     }
+    // A thread a coordinator on another computer started sends its note there; a connected
+    // computer's note is taken only for such a thread of a coordinator here (GitHub #965,
+    // coordinator_remote_note.rs).
+    let peer_server = match caller {
+        crate::security::Principal::Peer { server_id, .. } => Some(server_id.clone()),
+        _ => None,
+    };
+    if peer_server.is_none() {
+        if let Some(outcome) = super::coordinator_remote_note::forward_to_remote_coordinator(
+            state,
+            &project_id,
+            &session_id,
+            &note,
+        )
+        .await
+        {
+            return match outcome {
+                Ok(result) => routed_json(
+                    Some(endpoint_path.clone()),
+                    StatusCode::OK,
+                    rpc_success(request_id.clone(), result),
+                ),
+                Err(error) => fail(error),
+            };
+        }
+    }
 
     let db_state = state.clone();
     let db_project = project_id.clone();
@@ -3190,6 +3216,15 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             message: format!("SQLite gxserver state error: {error}"),
         })?;
         let repository = DomainRepository::new(&db, db_state.metadata.server_id.as_str());
+        if let Some(server_id) = &peer_server {
+            return super::coordinator_remote_note::prepare_peer_note(
+                &db,
+                &repository,
+                server_id,
+                &db_project,
+                &db_session,
+            );
+        }
         let thread =
             coordinators::read_thread(&db, &db_project, &db_session)?.ok_or_else(|| {
                 DomainStateError::not_found(
@@ -3245,8 +3280,14 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     let body_text = coordinators::note_report_body(&note);
     let message = agent_message(&sender, &body_text);
     let send_request_id = Uuid::new_v4().to_string();
-    let queued_for_compaction =
-        enqueue_note_if_holding(&coordinator_key, message.clone(), send_request_id.clone());
+    let hold = enqueue_note_if_holding(&coordinator_key, message.clone(), send_request_id.clone());
+    if hold == NoteHold::Full {
+        return fail(DomainStateError {
+            code: "tooManyNotes",
+            message: "Your coordinator is compacting and already holds many notes, so this one was not sent. Put it in your final report instead.".to_string(),
+        });
+    }
+    let queued_for_compaction = hold == NoteHold::Queued;
     if !queued_for_compaction {
         if let Err(error) =
             send_to_coordinator(state, &coordinator_key, &message, &send_request_id).await

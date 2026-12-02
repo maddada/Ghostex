@@ -11,7 +11,7 @@
 //! CDXC:SessionChat 2026-11-13 DECISION:
 //! User: "in the desktop's floating Ghostex page window, add a ⋯ (three dots) button next to the close and minimize buttons, and move Export page, Import answers and Open externally (open in browser) into its menu instead of separate buttons. Same menu look as other Ghostex ⋯ menus." Supersedes the round Open in browser button of the 2026-11-04 DECISION in visual_page_modal.rs and the round Export button added the same day as exported pages (server/src/visual_pages/exported.rs). Since 2026-11-26 the Keep open pin sits between the ⋯ button and Hide (the user's "in live page swap pin with 3 dots button pls", the DECISION in visual_page_modal.rs `top_band`).
 //! CDXC:SessionChat 2026-11-13 DECISION:
-//! User: "add snooze to the inline page under the 3 dots menu (top). Also same, we need a snooze button for inline questions (Ghostex Forms)." Snooze is the dock's: For later with an end, 1, 6 or 24 hours (gx-chat-core questions/later.rs `snooze`), sent to the session that published the page (gxserver's `readVisualPageSource` names it), so the page leaves the dock and the unanswered counts until gxserver brings it back, and the agent is told nothing. Snoozing closes the window. The form card's Snooze is apps/desktop/src/app/native_chat/question_form.rs.
+//! User: "add snooze to the inline page under the 3 dots menu (top). Also same, we need a snooze button for inline questions (Ghostex Forms)." Snooze is the dock's: For later with an end, 1 hour, 6 hours, 24 hours or 1 week (gx-chat-core questions/later.rs `snooze`), sent to the session that published the page (gxserver's `readVisualPageSource` names it), so the page leaves the dock and the unanswered counts until gxserver brings it back, and the agent is told nothing. Snoozing closes the window. The form card's Snooze is apps/desktop/src/app/native_chat/question_form.rs.
 //! SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs (the menu look), apps/desktop/src/app/native_chat/coordinator_board.rs `board_card_menu_panel` (the same rows in a host window), server/src/visual_pages/import.rs (Import answers).
 
 use super::more_menu_panel::{
@@ -502,6 +502,9 @@ impl GpuiVisualPageModalWindow {
 ///
 /// CDXC:SessionChat 2026-11-25 DECISION:
 /// User, picking option A of the menu mockup: "A (but bit darker bg in darkmode pls)". Light mode is A's white glass at 70%; dark mode is a step darker than A's grey glass (#3A3A40 at 60%): #2C2C32 at 70%, still grey glass and well above the app's #171717 pop-ups.
+///
+/// CDXC:SessionChat 2026-12-01 DECISION:
+/// User, asking for the Live page ⋯ menu to be darker on Windows and macOS ("please make this kind of dropdown darker on windows and mac"), picked option B (Q5629, "deep-charcoal"): #1A1A1E at 80% on macOS and 88% on Windows (higher alpha on Windows counters DWM Acrylic's grey luminosity wash), solid #1A1A1E without glass. Light mode is unchanged. Supersedes the 2026-11-25 dark-mode #2C2C32 at 70% fill.
 fn menu_ink(light: bool) -> MenuInk {
     let frosted = host_windows_blur();
     if light {
@@ -525,13 +528,18 @@ fn menu_ink(light: bool) -> MenuInk {
             muted: gpui::rgb(0xa6a6ae).into(),
             icon: gpui::rgb(0xd4d4d8).into(),
             hover: gpui::rgba(0xffffff1a).into(),
-            border: gpui::rgba(0xffffff24).into(),
-            line: gpui::rgba(0xffffff17).into(),
-            top_edge: gpui::rgba(0xffffff17).into(),
+            border: gpui::rgba(0xffffff1f).into(),
+            line: gpui::rgba(0xffffff14).into(),
+            top_edge: gpui::rgba(0xffffff13).into(),
             fill: if frosted {
-                gpui::rgba(0x2c2c32b3).into()
+                gpui::rgba(if cfg!(target_os = "windows") {
+                    0x1a1a1ee0
+                } else {
+                    0x1a1a1ecc
+                })
+                .into()
             } else {
-                gpui::rgb(0x2c2c32).into()
+                gpui::rgb(0x1a1a1e).into()
             },
         }
     }

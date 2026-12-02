@@ -413,6 +413,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 CLAUDE_IDLE_COMPACT_MIN_TOKENS_OPTIONS.to_json(),
             ),
             (
+                "AGENT_IDLE_COMPACT_ABOVE_OPTIONS",
+                AGENT_IDLE_COMPACT_ABOVE_OPTIONS.to_json(),
+            ),
+            (
                 "PI_MESSAGES_WHILE_WORKING_OPTIONS",
                 PI_MESSAGES_WHILE_WORKING_OPTIONS.to_json(),
             ),
@@ -511,6 +515,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 TERMINAL_VIEW_WIDTH_PERCENT_STEP.to_json(),
             ),
             ("THEME_GALLERY", theme_gallery(platform)),
+            (
+                "BEADS_CARD_STATUS_COLORS_OPTIONS",
+                BEADS_CARD_STATUS_COLORS_OPTIONS.to_json(),
+            ),
             (
                 "MARKED_HANDOVERS_OPTIONS",
                 MARKED_HANDOVERS_OPTIONS.to_json(),

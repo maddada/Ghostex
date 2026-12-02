@@ -133,6 +133,10 @@ pub(crate) fn queue_gpui_menu_bar_status_project_click(project_id: String) {
     foreground
         .spawn(async move {
             let _ = app.update_in(&mut async_app, |this, window, cx| {
+                crate::app::window_activation::bring_ghostex_forward_for_user(
+                    cx,
+                    "menu bar project click",
+                );
                 window.activate_window();
                 this.dispatch_gpui_menu_bar_project_activation(project_id.as_str(), cx);
             });
@@ -151,6 +155,10 @@ pub(crate) fn queue_gpui_menu_bar_status_session_click(project_id: String, sessi
     foreground
         .spawn(async move {
             let _ = app.update_in(&mut async_app, |this, window, cx| {
+                crate::app::window_activation::bring_ghostex_forward_for_user(
+                    cx,
+                    "menu bar session click",
+                );
                 // The window already showing the session takes the click (app/workspace_windows/).
                 let row_id = crate::app::gx_store::menu_bar_session_focus_id(
                     project_id.as_str(),

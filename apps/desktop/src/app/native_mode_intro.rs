@@ -104,10 +104,14 @@ impl GhostexGpuiApp {
     pub(crate) fn maybe_open_native_mode_intro(&mut self, cx: &mut Context<Self>) {
         if NATIVE_MODE_INTRO_OPENED.load(Ordering::Relaxed)
             || self.native_sidebar.snapshot.is_none()
-            || self.native_app_modal_kind().is_some()
+            || self.has_open_app_modal()
         {
             return;
         }
+        // Check the setting before consulting the OS frontmost state: this runs on every draw of
+        // the main window, and on Linux `may_take_keyboard` queries X11 when no GPUI window is
+        // active. Once the setting is not "pending" (startup migration runs before any draw),
+        // latch the check so later frames skip straight past it.
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         if settings
             .object()
@@ -115,6 +119,13 @@ impl GhostexGpuiApp {
             .and_then(Value::as_str)
             != Some("pending")
         {
+            NATIVE_MODE_INTRO_OPENED.store(true, Ordering::Relaxed);
+            return;
+        }
+        // CDXC:FocusRouting 2026-11-30 WHY (issue #792): an agent's streaming draws the main
+        // window while the user works in another app. The announcement waits for a draw with
+        // Ghostex in front, which coming back to it causes.
+        if !crate::app::window_activation::may_take_keyboard(cx) {
             return;
         }
         NATIVE_MODE_INTRO_OPENED.store(true, Ordering::Relaxed);

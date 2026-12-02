@@ -23,7 +23,7 @@ use crate::session::streaming::{
 };
 use crate::session::terminal::{
     terminal_stream_is_tool, terminal_stream_retired, unreconciled_terminal_statuses,
-    visible_terminal_tool,
+    unsaved_stream, visible_terminal_tool,
 };
 use crate::session::text::{collapse_whitespace, is_js_space, parse_command_envelope};
 use crate::state::ChatState;
@@ -565,7 +565,13 @@ fn compose_after(
     let visible_tool = visible_terminal_tool(state, working);
     // The terminal's live message wins over the hook preview: it is the same bubble, read from the
     // screen the agent is painting instead of a status line.
-    let terminal_stream_text = state.pending.terminal_stream.as_ref().filter(|stream| {
+    // Only what the transcript does not hold yet is the live message (`unsaved_stream`).
+    let terminal_stream = state
+        .pending
+        .terminal_stream
+        .as_ref()
+        .and_then(|stream| unsaved_stream(stream, boundaried));
+    let terminal_stream_text = terminal_stream.as_deref().filter(|stream| {
         (stream.live || working)
             && !visible_tool.is_some_and(|tool| terminal_stream_is_tool(stream, tool))
             && !terminal_stream_retired(stream, boundaried)

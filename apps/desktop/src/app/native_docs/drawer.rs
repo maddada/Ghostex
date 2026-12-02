@@ -436,7 +436,7 @@ impl GhostexGpuiApp {
         let origin = self.native_docs_drawer_origin();
         sync_overlay_window_glass(window, point(-origin.x, -origin.y));
         if let Some(input) = self.native_docs.drawer_focus.take() {
-            window.activate_window();
+            crate::app::window_activation::activate_window_if_frontmost(window, cx, "docs drawer");
             super::actions::focus_and_select_all(&input, window);
         }
         let layout = self.native_docs_sidebar_layout();

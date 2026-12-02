@@ -300,6 +300,8 @@ pub(crate) async fn send(
             message: "The Native agent is still starting up. Your message is queued and will send as soon as it is ready.".to_string(),
         });
     }
+    // Whatever goes out now is newer than the message a sign-in would send again.
+    crate::session_chat_agent_sign_in::forget_sent(&target.project_id, &target.session_id);
     let params = json!({
         "text": text,
         "images": validated_images,

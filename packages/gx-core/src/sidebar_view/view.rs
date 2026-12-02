@@ -695,7 +695,6 @@ pub struct ThreadTally {
     /// The thread sessions the expanded coordinator lists by default: working, waiting, or active
     /// in the last two hours.
     pub total: u16,
-    pub waiting: u16,
     pub working: u16,
     /// Sessions under the coordinator, at any depth, stuck on an approval only the user can grant.
     pub approval: u16,
@@ -704,9 +703,8 @@ pub struct ThreadTally {
 /// What a coordinator row's badge shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CoordinatorBadge {
-    /// The number beside the crew icon: the sessions waiting for approval, else the threads waiting
-    /// on the user, else the working ones, else the coordinator's recent threads. `0` draws no
-    /// number.
+    /// The number beside the crew icon: the sessions waiting for approval, else the working ones,
+    /// else the coordinator's recent threads. `0` draws no number.
     pub count: u16,
     pub tone: CoordinatorBadgeTone,
 }
@@ -716,7 +714,6 @@ pub enum CoordinatorBadgeTone {
     #[default]
     Idle,
     Working,
-    Waiting,
     /// A thread under it (at any depth) waits for approval: red, ahead of every other tone.
     Approval,
 }
@@ -731,9 +728,10 @@ impl RowNesting {
     /// The coordinator row's badge.
     ///
     /// CDXC:Coordinators 2026-10-27 DECISION:
-    /// User (Q1, the order under the new red): "Light blue (waiting), then orange (working)". The badge is the crew icon and one number: how many sessions under it (at any depth) wait for approval, in red; when none, how many threads wait on the user, in light blue; when none, how many threads are working, in orange; when none of these, how many threads the coordinator lists by default (working, waiting or active in the last two hours, worktree threads included; the two-hour rule in `sidebar_view/threads.rs`), neutral, so the number matches the rows under it. The tint always follows the number. Supersedes the 2026-10-04 decision ("in this state the main coordinator should show 2 working not 5"), which put the working count ahead of the waiting one.
     /// User (2026-10-27): "Please for permissions let's show a new red dot so user knows stuff is stuck and waiting on him to approve ... This sub thread for outdated dependeincies audit was stuck on this for a long time and i didn't know!!", which added the red approval count on top.
     /// CDXC:Coordinators 2026-10-29 SEE-ALSO: the sidebars draw no badge while it is `Idle` (the user's "remove this icon when no workers are active pls" in apps/desktop/src/app/native_sidebar/threads.rs `coordinator_badge`).
+    /// CDXC:Coordinators 2026-12-02 DECISION:
+    /// User (Q5654): "we shouldn't show blue worker icon ever ... workers show their status by sending it to the coordinator they are under". Drops the light blue `Waiting` tone everywhere (Project and Unified sidebars on desktop, web and phone): the badge shows red (`Approval`) while a thread at any depth waits for user approval, else orange (`Working`) while threads work, else neutral `Idle` (drawn only on Unified cards). Supersedes the light blue `Waiting` tier of 2026-10-27.
     pub fn coordinator_badge(&self) -> CoordinatorBadge {
         let threads = self.threads;
         if threads.approval > 0 {
@@ -742,21 +740,15 @@ impl RowNesting {
                 tone: CoordinatorBadgeTone::Approval,
             };
         }
+        if threads.working > 0 {
+            return CoordinatorBadge {
+                count: threads.working,
+                tone: CoordinatorBadgeTone::Working,
+            };
+        }
         CoordinatorBadge {
-            count: if threads.waiting > 0 {
-                threads.waiting
-            } else if threads.working > 0 {
-                threads.working
-            } else {
-                threads.total
-            },
-            tone: if threads.waiting > 0 {
-                CoordinatorBadgeTone::Waiting
-            } else if threads.working > 0 {
-                CoordinatorBadgeTone::Working
-            } else {
-                CoordinatorBadgeTone::Idle
-            },
+            count: threads.total,
+            tone: CoordinatorBadgeTone::Idle,
         }
     }
 }
@@ -932,6 +924,12 @@ pub struct SessionRow {
     /// gxserver's `quotaWaitState`: `"blocked"` (red dot + countdown) or `"waiting"` (calm amber
     /// clock + countdown after clicking Wait / Wait for reset or Dismiss).
     pub quota_wait_state: Option<String>,
+    /// While `activity` is `attention`: whether it is a finished turn or waits on the user's answer
+    /// (gxserver's `attention.kind`). `None` on a row without one and from a daemon too old to send
+    /// it. Read only by the Unified sidebar's groups (unified_sidebar/status_groups.rs).
+    pub attention_kind: Option<ghostex_gx_protocol::presentation::AttentionKind>,
+    /// The finished turn's handover has a Blocked or Needs you section (`attention.handoverNeedsYou`).
+    pub attention_handover_needs_you: bool,
     pub agent_icon: Option<String>,
     /// `terminal`, `browser`, or whatever else a newer daemon publishes.
     pub session_kind: Option<String>,
@@ -1244,11 +1242,10 @@ pub struct ShowAllProjectsRow {
 mod tests {
     use super::*;
 
-    fn badge(approval: u16, working: u16, waiting: u16, total: u16) -> CoordinatorBadge {
+    fn badge(approval: u16, working: u16, total: u16) -> CoordinatorBadge {
         RowNesting {
             threads: ThreadTally {
                 total,
-                waiting,
                 working,
                 approval,
             },
@@ -1257,33 +1254,26 @@ mod tests {
         .coordinator_badge()
     }
 
-    /// Red (approval) wins over light blue (waiting), which wins over orange (working); the number
-    /// follows the tone.
+    /// Red (approval) wins over orange (working), which wins over neutral idle; the number follows
+    /// the tone.
     #[test]
     fn coordinator_badge_tone_priority() {
         assert_eq!(
-            badge(2, 3, 1, 6),
+            badge(2, 3, 6),
             CoordinatorBadge {
                 count: 2,
                 tone: CoordinatorBadgeTone::Approval
             }
         );
         assert_eq!(
-            badge(0, 3, 1, 6),
-            CoordinatorBadge {
-                count: 1,
-                tone: CoordinatorBadgeTone::Waiting
-            }
-        );
-        assert_eq!(
-            badge(0, 3, 0, 6),
+            badge(0, 3, 6),
             CoordinatorBadge {
                 count: 3,
                 tone: CoordinatorBadgeTone::Working
             }
         );
         assert_eq!(
-            badge(0, 0, 0, 6),
+            badge(0, 0, 6),
             CoordinatorBadge {
                 count: 6,
                 tone: CoordinatorBadgeTone::Idle

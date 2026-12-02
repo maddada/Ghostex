@@ -721,6 +721,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:SessionChat 2026-11-26 WHY: remote-allowed like readSessionChat: the History pill's list of sent messages reads the transcript of the machine that runs the session (session_chat_sent.rs).
         | "/api/readSessionChatSent"
         | "/api/answerSessionChatPrompt"
+        // CDXC:AgentProviders 2026-12-01 WHY: remote-allowed like answerSessionChatPrompt, so the owner's paired phone can paste the code its sign-in page showed into the computer's running login (Q216). The route itself takes only the user's own devices (route_http/agents.rs), and the body carries an agent id and the code.
+        | "/api/agentSignInCode"
         | "/api/interruptSessionChat"
         | "/api/acknowledgeSessionChatDraftHandoff"
         | "/api/handoffSessionChatDraft"

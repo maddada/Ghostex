@@ -249,6 +249,13 @@ enum Act {
         why: String,
         detail: String,
     },
+    /// Ask the supervisor to check a removal Claude flagged as dangerous; only its answer
+    /// approves the card.
+    Check {
+        why: String,
+        detail: String,
+        check: super::autopilot_judge::FlaggedCheck,
+    },
     Reload,
     Switch,
     Park,
@@ -625,7 +632,7 @@ fn plan_kind(act: &Act) -> Option<Kind> {
         Act::Reload => Some(Kind::Reload),
         Act::Keys { .. } => Some(Kind::CarryOn),
         Act::Answer { .. } | Act::Forms => Some(Kind::Answer),
-        Act::Decline { .. } | Act::Leave { .. } | Act::Judge { .. } => None,
+        Act::Decline { .. } | Act::Leave { .. } | Act::Judge { .. } | Act::Check { .. } => None,
         Act::Switch => Some(Kind::Switch),
         Act::Park => None,
     }
@@ -728,6 +735,7 @@ fn decide(
             PromptAct::Leave { note } => Act::Leave { note },
             PromptAct::Forms => Act::Forms,
             PromptAct::Judge { why, detail } => Act::Judge { why, detail },
+            PromptAct::Check { why, detail, check } => Act::Check { why, detail, check },
         };
         pilot.deciding = super::autopilot_answers::current_fingerprint(&pilot.prompts);
         return plan(prompt.rule, prompt.saw, act);
@@ -1103,6 +1111,31 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                 why: why.clone(),
                 detail: detail.clone(),
             });
+            mark_prompt_done(&memory, &key);
+            finish(&memory, &key, None, now, |_| {});
+            return;
+        }
+        Act::Check { why, detail, check } => {
+            super::autopilot_judge::queue_flagged_check(
+                super::autopilot_judge::JudgmentItem {
+                    key: key.clone(),
+                    title: plan.title.clone(),
+                    project: plan.project.clone(),
+                    why: why.clone(),
+                    detail: detail.clone(),
+                },
+                check.clone(),
+                now,
+            );
+            log(
+                &state,
+                &plan,
+                &format!(
+                    "Asked the supervisor to check it before anything approves it: {}. Until it answers, the card waits.",
+                    check.kind.saw()
+                ),
+                Outcome::Waited,
+            );
             mark_prompt_done(&memory, &key);
             finish(&memory, &key, None, now, |_| {});
             return;

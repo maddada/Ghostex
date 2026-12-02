@@ -7,32 +7,8 @@
 use super::*;
 
 pub(crate) fn apply_browser_page_appearance(browser: &cef::Browser) {
-    let Some(host) = browser.host() else {
-        return;
-    };
     apply_page_color_scheme(browser, browser_page_appearance());
-
-    let mut background_params = match cef::dictionary_value_create() {
-        Some(params) => params,
-        None => return,
-    };
-    let mut color = match cef::dictionary_value_create() {
-        Some(color) => color,
-        None => return,
-    };
-    for (key, shift) in [("r", 16), ("g", 8), ("b", 0)] {
-        let value = ((CEF_BROWSER_PAGE_BACKGROUND_COLOR >> shift) & 0xff) as c_int;
-        color.set_int(Some(&CefString::from(key)), value);
-    }
-    color.set_double(Some(&CefString::from("a")), 1.0);
-    background_params.set_dictionary(Some(&CefString::from("color")), Some(&mut color));
-    host.execute_dev_tools_method(
-        next_page_appearance_devtools_message_id(),
-        Some(&CefString::from(
-            "Emulation.setDefaultBackgroundColorOverride",
-        )),
-        Some(&mut background_params),
-    );
+    apply_browser_page_colours(browser);
 }
 
 pub(crate) fn next_page_appearance_devtools_message_id() -> c_int {
@@ -222,8 +198,9 @@ impl CefBrowser {
             requested_url.as_str()
         };
         let creation_url = cef::CefString::from(creation_url);
+        // The colour a tab shows before its first page draws (browser_page_colours.rs).
         browser_settings.background_color = if uses_system_page_appearance {
-            CEF_BROWSER_PAGE_BACKGROUND_COLOR
+            browser_page_background_color()
         } else {
             background_color
         };
@@ -712,8 +689,9 @@ impl CefBrowser {
         CDXC:FocusRouting 2026-06-14-16:31:
         Web-page text fields inside CEF must regain both native focus ownership (AppKit first responder / Win32 keyboard focus) and Chromium browser focus after GPUI chrome has been focused. Without this handoff, command shortcuts such as Cmd+A can stay routed to GPUI instead of selecting text in the active page input.
         */
-        platform::focus_native_view(platform::native_view_ptr(host.window_handle()));
-        host.set_focus(1);
+        if platform::focus_native_view(platform::native_view_ptr(host.window_handle())) {
+            host.set_focus(1);
+        }
     }
 
     pub fn blur(&self) {
@@ -1116,6 +1094,7 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
         .with(|browsers| browsers.borrow_mut().remove(&(native_view as usize)));
     if let Some(closed) = closed {
         cef_devtools_relay_browser_closed(closed.identifier());
+        forget_browser_page_colours(closed.identifier());
     }
     KEYBOARD_ZOOM_CEF_NATIVE_VIEWS.with(|views| {
         views.borrow_mut().remove(&(native_view as usize));

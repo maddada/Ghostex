@@ -55,6 +55,18 @@ pub(crate) fn gate(
             {
                 return Some(forbidden(endpoint_path, request_id, message));
             }
+            if let Some(message) =
+                super::flagged_card_gate::refusal(state, caller, endpoint_path, &params)
+            {
+                return Some(forbidden(endpoint_path, request_id, message));
+            }
+        }
+    }
+    if let Ok(params) = read_domain_rpc_params(body) {
+        if let Some(message) =
+            super::flagged_card_gate::supervisor_refusal(state, caller, endpoint_path, &params)
+        {
+            return Some(forbidden(endpoint_path, request_id, message));
         }
     }
     // Defense-in-depth: enforce accept-all default gating before the early return for
@@ -522,7 +534,7 @@ fn commandcode_mode_route_refusal(
 }
 
 /// A Mode change, or a Kiro agent pick (which changes what the agent may do without asking).
-fn requests_mode_change(params: &Map<String, Value>) -> bool {
+pub(super) fn requests_mode_change(params: &Map<String, Value>) -> bool {
     let options = params.get("options").and_then(Value::as_object);
     ["mode", "agent"].iter().any(|key| {
         options
@@ -945,7 +957,19 @@ fn coordinator_refusal(
         return None;
     };
     let (project_key, session_key) = match endpoint_path {
-        "/api/linkCoordinatorThread" => ("coordinatorProjectId", "coordinatorSessionId"),
+        "/api/linkCoordinatorThread" | "/api/linkRemoteCoordinatorThread" => {
+            ("coordinatorProjectId", "coordinatorSessionId")
+        }
+        // CDXC:Coordinators 2026-12-01 FIX (security review of #996, finding 3): a session renames
+        // only itself (`rename-self`) or, as their coordinator, its own threads; the thread's own
+        // record is checked in coordinators/rename.rs.
+        "/api/renameCoordinatorThread" => {
+            if params.get("selfRename").and_then(Value::as_bool) == Some(true) {
+                ("projectId", "sessionId")
+            } else {
+                ("coordinatorProjectId", "coordinatorSessionId")
+            }
+        }
         "/api/updateCoordinator" | "/api/setCoordinatorPlaybook" | "/api/promoteCoordinator" => {
             ("projectId", "sessionId")
         }
@@ -1133,7 +1157,7 @@ fn prompt_action(caller: &Principal, params: &Map<String, Value>) -> Option<Acti
 }
 
 /// Escape and Ctrl-C: what `interrupt-session-chat` and `ghostex send-key escape|ctrl-c` send.
-fn is_interrupt(text: &str) -> bool {
+pub(super) fn is_interrupt(text: &str) -> bool {
     matches!(text, "\u{1b}" | "\u{3}")
 }
 

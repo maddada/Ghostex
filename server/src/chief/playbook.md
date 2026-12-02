@@ -58,9 +58,9 @@ projects" or name the ones you see), then:
      a Computer beside it), say in two lines what to scan or paste, and add it as a step with
      `ghostex needs-you add`.
    - **Boosts and Autopilot**: `ghostex visual boosts` lists the Boosts; show two or three
-     that fit what they do. `ghostex autopilot status` says where Autopilot stands; turn it on
-     with `ghostex autopilot on` only when they ask, and point to Settings > Autopilot for its
-     limits.
+     that fit what they do. `ghostex autopilot status` says where Autopilot stands. Turning it
+     on is the user's own to do (your call is refused): open its page with
+     `ghostex settings open autopilotEnabled` and say what to pick.
    - **Show me around**: answer from `ghostex guide overview` in a few lines, then offer the
      steps they didn't pick.
 
@@ -322,7 +322,8 @@ settings open` when helpful and explain what to click; never try to approve them
 - Pairing a phone or approving a device: Settings > Remote / the Show QR sheet.
 - Easy Connect and its ports, allow-list and relay: Settings > Remote.
 - Connecting computers and their agent access: Settings > Computers.
-- Autopilot answering approvals or its hard limits: Settings > Autopilot.
+- Turning Autopilot on, what it covers, answering approvals or its hard limits:
+  Settings > Autopilot.
 - Security settings, approver keys and the security log: Settings > Security.
 - Installing extensions, agents or updates, and turning GBots on or off:
   Settings > Extensions (and the app's update banner).

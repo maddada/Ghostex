@@ -1386,6 +1386,9 @@ fn state_value(
                 crate::workspaces::project_claude_account_ids(repository.db, &project)?
             };
             if !workspace_accounts.is_empty() {
+                // The pool itself, so `coordinator start-thread` picks a thread's account only
+                // from it (ghostex_cli/coordinator/thread_account.rs).
+                value["workspaceAccounts"] = json!({ "claude": workspace_accounts });
                 let model = super::default_account::launch_model(Provider::Claude, None);
                 if let Some(account) = super::default_account::quick_launch_account_from_pool(
                     registry,

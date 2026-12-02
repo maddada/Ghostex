@@ -155,6 +155,54 @@ pub fn without_foreign_agent_blocks(body: &str) -> String {
     ghostex_gx_chat_core::session::appended_notes::neutralised_sender_markers(body)
 }
 
+/// The tags and links a chat or gxserver acts on inside a message, and where a zero-width space
+/// goes to break each (after the `<`, between `](` and `boost:`, or inside a pill's scheme).
+const CONTROL_MARKERS: [(&str, usize); 10] = [
+    ("<ghostex-system>", 1),
+    ("</ghostex-system>", 1),
+    ("<held-note>", 1),
+    ("</held-note>", 1),
+    ("<ghostex-page-answers", 1),
+    ("</ghostex-page-answers>", 1),
+    ("](boost:", 2),
+    // The chat box's pills, which the send expands into the blocks they stand for.
+    ("ghostex-comment:", 8),
+    ("ghostex-terminal:", 8),
+    ("ghostex-quote:", 8),
+];
+
+/*
+CDXC:Coordinators 2026-12-01 FIX:
+Security review of #996, finding 1: a thread's own words (its final message, a note, a question, its last row) went to its coordinator with only the sender-block openers broken, so a `<ghostex-system>` block in them read as Ghostex's own instructions (and hid from every chat view), a `<held-note>` as a held message, a `<ghostex-page-answers>` block marked a Live page or form answered, and a Boost link made Ghostex add the Boost's prompt as if the user had picked it. Every report and note body now goes through [`thread_words`], which breaks those too (any case), so only what gxserver adds itself acts. The send path also skips Boosts and page answers for any message that carries a sender block (session_chat_queue_runtime/send.rs `users_own_words`).
+CDXC:Coordinators 2026-12-01 FIX: second review of #996: the chat box's pills (review comment, terminal output, quote) carry their block encoded and the send expanded them for anyone, so their schemes are broken here too, and the send now expands pills, Boosts and page answers only for text one of the user's own callers sent (`users_own_words`). Agents' messages to other sessions go through this too (session_chat_send/sender_mark.rs `sign_agent_message`).
+*/
+/// A thread's (or any agent's) words as they may go into a report or note: sender-block openers
+/// and every Ghostex control tag or Boost link broken by a zero-width space, so only what gxserver
+/// adds itself is read as Ghostex's.
+pub fn thread_words(text: &str) -> String {
+    let mut text = without_foreign_agent_blocks(text);
+    for (marker, split) in CONTROL_MARKERS {
+        text = with_marker_broken(&text, marker, split);
+    }
+    text
+}
+
+/// `text` with every occurrence of `marker` (ASCII case ignored) broken by a zero-width space
+/// after its first `split` bytes.
+fn with_marker_broken(text: &str, marker: &str, split: usize) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(marker) {
+        let at = from + at;
+        out.push_str(&text[from..at + split]);
+        out.push('\u{200b}');
+        from = at + split;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 /// The body of an agent message, without its sender block (below or above it); any other text comes back unchanged.
 pub fn strip_agent_message_header(text: &str) -> &str {
     split_agent_message(text).map_or(text, |parts| parts.body)
@@ -301,10 +349,7 @@ pub enum StallNudge<'a> {
 /// The body of a push/progress note sent via `ghostex coordinator note`; any foreign sender-block
 /// opener inside the note is broken so only gxserver's sender block names the thread.
 pub fn note_report_body(note: &str) -> String {
-    format!(
-        "Ghostex thread note: {}",
-        without_foreign_agent_blocks(note).trim()
-    )
+    format!("Ghostex thread note: {}", thread_words(note).trim())
 }
 
 /// The body of one report; the sender header names the thread.
@@ -317,6 +362,11 @@ pub fn note_report_body(note: &str) -> String {
 /// so only the block gxserver adds names the sender; for a coordinator's threads and a lead's
 /// linked sessions alike.
 pub fn report_body(report: &ThreadReport<'_>, thread_ref: &str) -> String {
+    // The thread's words in it (its message, question or last row) are read only as words.
+    thread_words(&report_text(report, thread_ref))
+}
+
+fn report_text(report: &ThreadReport<'_>, thread_ref: &str) -> String {
     match report {
         ThreadReport::Finished {
             message: Some(message),

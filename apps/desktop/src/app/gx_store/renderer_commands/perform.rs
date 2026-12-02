@@ -241,10 +241,25 @@ impl GhostexGpuiApp {
             }
             #[cfg(ghostex_web)]
             RendererVerb::AddRemoteMachine { .. } => Err(RendererCommandError::Unsupported),
-            RendererVerb::OpenSettings { tab, search_query } => {
+            RendererVerb::OpenSettings {
+                tab,
+                search_query,
+                user_initiated,
+            } => {
                 // `ghostex settings open [<key>]` lands on the Settings modal with the tab and
                 // search prefilled, the same open message the titlebar Tips rows use, so settings
                 // an agent may not write are one command away for the user.
+                // A call verified by gxserver as coming from the user (outside an agent session)
+                // brings Ghostex forward so Settings opens immediately instead of being held.
+                #[cfg(not(ghostex_web))]
+                if user_initiated {
+                    crate::app::window_activation::bring_ghostex_forward_for_user(
+                        cx,
+                        "ghostex settings open",
+                    );
+                }
+                #[cfg(ghostex_web)]
+                let _ = user_initiated;
                 let mut message = json!({ "initialTab": tab, "modal": "settings", "type": "open" });
                 if let Some(query) = &search_query {
                     message["initialSearchQuery"] = json!(query);

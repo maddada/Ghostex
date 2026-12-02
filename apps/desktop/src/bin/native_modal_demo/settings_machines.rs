@@ -9,7 +9,7 @@
 //! `machines-old` (Agents, Kubuntu VM picked, its gxserver too old for the requests),
 //! `machines-windows` and `machines-windows-integrations` (Agents and Integrations, Kubuntu VM
 //! picked and answering as Windows: the Developer Mode notice; `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS=
-//! '{"settingsModalNavigation":{"windowsLinkNoticeCollapsed":true}}'` shows it folded).
+//! '{"settingsModalNavigation":{"windowsLinkNoticeHiddenMachines":["remote-1"]}}'` shows it hidden).
 //! `machines-accounts` (Accounts, Kubuntu VM picked, as a remote session's Reconnect opens it) and
 //! `machines-accounts-unreachable` (Accounts opened on M5, whose SSH failed: the can't-reach line)
 //! answer Accounts from two real test gxservers instead of a script: `/api/agentAccounts` on this

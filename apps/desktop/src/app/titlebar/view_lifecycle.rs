@@ -72,6 +72,26 @@ impl GhostexGpuiApp {
             cx.notify();
             return;
         }
+        /*
+        CDXC:CodeEditor 2026-12-01 WHY (GitHub #928):
+        Reload only reloaded the Code page when there was one, and otherwise did nothing, so a
+        Code view stuck loading (no page, a launch that never answered, a failure) stayed stuck
+        until the app restarted. Reload now reloads a page that has loaded and otherwise starts a
+        fresh launch, as the card's Retry does.
+        */
+        if mode == TitlebarMode::Source && self.project_editor_shell.is_mode_awake(mode) {
+            let loaded_page = self
+                .project_workarea_runtime_cef_surfaces
+                .get(&self.active_code_editor_slot())
+                .filter(|owned| owned.page_loaded.load(std::sync::atomic::Ordering::Relaxed))
+                .map(|owned| owned.surface.clone());
+            match loaded_page {
+                Some(surface) => surface.update(cx, |surface, _| surface.reload()),
+                None => self.retry_source_code_server_load(cx),
+            }
+            cx.notify();
+            return;
+        }
         let surface = if mode == TitlebarMode::Browser {
             self.browser_surface_for_pane(self.browser_tabs.focused_pane)
         } else {

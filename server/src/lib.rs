@@ -132,6 +132,7 @@ pub(crate) mod session_chat_agent_gone_activity;
 pub(crate) mod session_chat_agent_gone_prompt;
 pub(crate) mod session_chat_agent_restart;
 pub(crate) mod session_chat_agent_restarts;
+pub(crate) mod session_chat_agent_sign_in;
 pub mod session_chat_agent_tasks;
 pub(crate) mod session_chat_agent_tasks_transcript;
 pub(crate) mod session_chat_antigravity_fleet;

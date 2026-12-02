@@ -788,6 +788,18 @@ fn file_opening_section(
         false,
         cx,
     ));
+    rows.extend(page.select(
+        g,
+        s,
+        "beadsCardStatusColors",
+        "Card status colours",
+        "Show each bead's status on Beads board cards: Off (neutral cards), Dot (a small dot beside the ticket ID), Stripe (a thin coloured top edge), or Tint (a soft wash over the card). The Board's Card details menu changes this too.",
+        g.options("BEADS_CARD_STATUS_COLORS_OPTIONS"),
+        None,
+        false,
+        window,
+        cx,
+    ));
     rows.extend(page.bool_choice(
         g,
         s,

@@ -93,6 +93,7 @@ impl NativeChatView {
                     )
                 })
                 .and_then(|(bounds, display_id)| {
+                    let take_focus = crate::app::window_activation::may_take_keyboard(cx);
                     cx.open_window(
                         WindowOptions {
                             kind: crate::app::window::popup_frame::child_window_kind(),
@@ -104,7 +105,7 @@ impl NativeChatView {
                             display_id,
                             app_id: crate::gpui_platform_window_app_id(),
                             icon: crate::gpui_platform_window_icon(),
-                            focus: true,
+                            focus: take_focus,
                             show: true,
                             is_resizable: false,
                             is_minimizable: false,
@@ -134,7 +135,11 @@ impl NativeChatView {
                                     focus.focus(window, cx);
                                     // Key status is what lets Escape reach the preview after a
                                     // click inside the pane opened it (image_viewer/window.rs).
-                                    window.activate_window();
+                                    crate::app::window_activation::activate_window_if_frontmost(
+                                        window,
+                                        cx,
+                                        "table preview",
+                                    );
                                     TablePreviewWindow {
                                         chat,
                                         focus,

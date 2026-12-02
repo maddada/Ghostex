@@ -69,8 +69,10 @@ wrap_task! {
             */
             #[cfg(target_os = "macos")]
             platform::activate_native_view_window(native_view);
-            platform::focus_native_view(native_view);
-            host.set_focus(1);
+            let explicit_focus_granted = platform::focus_native_view(native_view);
+            if explicit_focus_granted {
+                host.set_focus(1);
+            }
             crate::support_logs::append(
                 crate::support_logs::GpuiSupportLog::TerminalFocus,
                 "gpui.cef.nativeViewBrowserRegistered",
@@ -78,7 +80,7 @@ wrap_task! {
                     "browserId": self.browser.identifier(),
                     "isPopup": self.browser.is_popup() != 0,
                     "nativeViewWasNull": native_view.is_null(),
-                    "explicitFocusGranted": !native_view.is_null(),
+                    "explicitFocusGranted": explicit_focus_granted,
                 }),
             );
         }
@@ -383,8 +385,9 @@ fn run_browser_context_menu_command(
     };
     // Editing and navigation act on the page, which gave its keyboard to the menu.
     let focus_page = || {
-        if let Some(host) = browser.host() {
-            platform::focus_native_view(platform::native_view_ptr(host.window_handle()));
+        if let Some(host) = browser.host()
+            && platform::focus_native_view(platform::native_view_ptr(host.window_handle()))
+        {
             host.set_focus(1);
         }
     };

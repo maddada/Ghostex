@@ -95,8 +95,7 @@ impl NativeChatView {
             return;
         };
         let text = input.read(cx).value().to_string();
-        let offset = input.read(cx).cursor().min(text.len());
-        let caret = text[..offset].encode_utf16().count();
+        let caret = super::super::byte_offset_to_utf16_clamped(&text, input.read(cx).cursor());
         if self
             .suggestion_selection
             .as_ref()

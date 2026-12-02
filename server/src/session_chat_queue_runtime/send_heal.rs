@@ -694,6 +694,8 @@ pub(crate) async fn cycle_session_explained(
     session_id: &str,
 ) -> Result<(), CycleFailure> {
     let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
+    // A restarted chat starts clean: no message held for a sign-in to send again.
+    crate::session_chat_agent_sign_in::forget_sent(project_id, session_id);
     for path in ["/api/sleepSession", "/api/wakeSession"] {
         let response = crate::server::handle_zmx_lifecycle_http(
             state,

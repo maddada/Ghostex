@@ -226,6 +226,7 @@ async fn read_from_transcript(
         String::new(),
         &body,
         true,
+        false,
     )
     .await;
     let bytes = axum::body::to_bytes(routed.response.into_body(), usize::MAX)

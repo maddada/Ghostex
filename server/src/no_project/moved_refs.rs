@@ -124,7 +124,8 @@ pub(crate) fn record(
 /// Points a request's old `projectId` + `sessionId` pairs (and `<x>ProjectId` + `<x>SessionId`,
 /// such as a thread's coordinator) at where those sessions moved. Nothing to do on a gxserver
 /// that never moved a session.
-pub(crate) fn follow_moved_refs(body: &mut Value) {
+/// The pairs whose project key is in `skip` are left as they are.
+pub(crate) fn follow_moved_refs(body: &mut Value, skip: &[&str]) {
     let Ok(moves) = moves().read() else {
         return;
     };
@@ -137,6 +138,7 @@ pub(crate) fn follow_moved_refs(body: &mut Value) {
     let project_keys: Vec<String> = params
         .keys()
         .filter(|key| key.as_str() == "projectId" || key.ends_with("ProjectId"))
+        .filter(|key| !skip.contains(&key.as_str()))
         .cloned()
         .collect();
     for project_key in project_keys {

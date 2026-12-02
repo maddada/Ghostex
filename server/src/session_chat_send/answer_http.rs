@@ -787,28 +787,40 @@ async fn answer_session_chat_prompt(
         };
     }
     if kind == "restartAgent" {
+        let action_id = params.get("actionId").and_then(Value::as_str);
         // CDXC:Security 2026-11-30 WHY:
-        // Security review of PR #893, finding 4: closing one of a Native host's notices
-        // (`dismissAgentNote`) takes it off every client of the chat, and a session may answer its
-        // own chat's prompts unasked, so the chat's own agent could have closed "Auto-review
-        // denied a command" before the person saw it. Only one of the person's own devices closes
-        // these; a session's request is answered as done and changes nothing.
-        if params.get("actionId").and_then(Value::as_str)
-            == Some(crate::session_chat_agent_restart::ACTION_DISMISS_AGENT_NOTE)
-            && !caller.is_some_and(crate::security::Principal::is_user_device)
-        {
-            return routed_json(
-                Some(endpoint_path),
-                StatusCode::OK,
-                rpc_success(request_id, json!({ "queued": false })),
-            );
-        }
-        // CDXC:Security 2026-11-30 WHY:
-        // Delta review of PR #885: "I've verified, continue" on Antigravity's "Verify your Google account" card sends "Continue" as the user's own message, and a session's token could send it for any chat, around the sender marks (session_chat_send/sender_mark.rs). Only one of the person's own devices presses it (session_chat_antigravity_turn_error.rs).
-        if params.get("actionId").and_then(Value::as_str)
-            == Some(crate::session_chat_antigravity_turn_error::ACTION_CONTINUE)
-            && !caller.is_some_and(crate::security::Principal::is_user_device)
-        {
+        // These buttons are the person's own: only they press them, at this computer's app, the
+        // `ghostex` CLI in their own terminal, or a paired phone (`is_users_own_caller`); an
+        // agent, in a Ghostex pane or on another computer, can't.
+        // - Close on a Native host's notice (`dismissAgentNote`) takes it off every client of the
+        //   chat, so the chat's own agent can't close "Auto-review denied a command" before the
+        //   person saw it; anyone else's request is answered as done and changes nothing.
+        // - "I've verified, continue" on Antigravity's "Verify your Google account" card sends
+        //   "Continue" as the person's own message (session_chat_antigravity_turn_error.rs).
+        // - Sign in and Cancel on a chat's sign-in card open or stop the agent's sign-in in this
+        //   computer's browser, and its finish restarts the chat (session_chat_agent_sign_in.rs).
+        //   Sign in on a terminal sign-in card answers the agent's sign-in menu with Enter.
+        // - Reconnect and Sign in on a saved account's card (session_chat_account_sign_in.rs).
+        let persons_own = matches!(
+            action_id,
+            Some(
+                crate::session_chat_agent_restart::ACTION_DISMISS_AGENT_NOTE
+                    | crate::session_chat_antigravity_turn_error::ACTION_CONTINUE
+                    | crate::session_chat_agent_sign_in::ACTION_SIGN_IN
+                    | crate::session_chat_agent_sign_in::ACTION_CANCEL
+                    | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
+                    | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
+                    | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN
+            )
+        );
+        if persons_own && !caller.is_some_and(crate::security::Principal::is_users_own_caller) {
+            if action_id == Some(crate::session_chat_agent_restart::ACTION_DISMISS_AGENT_NOTE) {
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(request_id, json!({ "queued": false })),
+                );
+            }
             return domain_error_response(
                 endpoint_path,
                 request_id,
@@ -1012,13 +1024,72 @@ async fn answer_session_chat_prompt(
                 {
                     return domain_error_response(endpoint_path, request_id, error);
                 }
-                let tool_use_id = params.get("toolUseId").and_then(Value::as_str);
+                let named = params
+                    .get("toolUseId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string);
+                // CDXC:Autopilot 2026-11-30 WHY: the host answers whichever open request the id names, or with no id the first approval it holds, even one behind a question, but every check (the flagged-removal gate, Autopilot's rules, the supervisor's check) judges the request the host waits on first. So an approval answer is taken only for that front request, from every caller: the front's own id goes to the host whether or not the caller named one, an id for another request is refused, and so is any answer while a question or nothing is in front. The request in front can change between the gate's read and this one (two Allows sent a few milliseconds apart), so who may answer it is decided again on this read (`native_answer_refusal` in server/flagged_card_gate.rs). The host is asked, not the row's copy, which the chat can clear (acp/waiting_request.rs).
+                let (project_id, session_id) =
+                    (target.project_id.clone(), target.session_id.clone());
+                let front = tokio::task::spawn_blocking(move || {
+                    crate::acp::waiting_request::host_front_request(&project_id, &session_id)
+                })
+                .await
+                .unwrap_or(crate::acp::waiting_request::HostRequest::NoAnswer);
+                let declines = matches!(decision, "deny" | "escape");
+                let refused = |front| {
+                    crate::server::native_answer_refusal(
+                        caller,
+                        front,
+                        declines,
+                        &target.project_id,
+                        &target.session_id,
+                    )
+                    .map(|message| DomainStateError {
+                        code: "forbidden",
+                        message: message.to_string(),
+                    })
+                };
+                let tool_use_id = match front {
+                    crate::acp::waiting_request::HostRequest::Waiting(
+                        prompt @ crate::session_chat::SessionChatInteractivePrompt::Approval {
+                            ..
+                        },
+                    ) => {
+                        if let Some(error) = refused(Some(&prompt)) {
+                            return domain_error_response(endpoint_path, request_id, error);
+                        }
+                        match (prompt.tool_use_id().map(str::to_string), named) {
+                            (Some(front), Some(named)) if front != named => {
+                                return domain_error_response(
+                                    endpoint_path,
+                                    request_id,
+                                    prompt_changed(),
+                                );
+                            }
+                            (Some(front), _) => Some(front),
+                            (None, named) => named,
+                        }
+                    }
+                    crate::acp::waiting_request::HostRequest::Waiting(_)
+                    | crate::acp::waiting_request::HostRequest::Nothing => {
+                        return domain_error_response(endpoint_path, request_id, prompt_changed());
+                    }
+                    crate::acp::waiting_request::HostRequest::NoAnswer => {
+                        if let Some(error) = refused(None) {
+                            return domain_error_response(endpoint_path, request_id, error);
+                        }
+                        named
+                    }
+                };
                 return match crate::acp::channel::answer_permission(
                     &target.project_id,
                     &target.session_id,
                     decision,
                     option_id,
-                    tool_use_id,
+                    tool_use_id.as_deref(),
                 )
                 .await
                 {

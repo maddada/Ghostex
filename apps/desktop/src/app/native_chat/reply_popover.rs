@@ -1208,10 +1208,10 @@ impl ReplyPopover {
         // never told it lost it (the same check as `ChatOptionMenu::settle_key`).
         cx.spawn_in(window, async move |popover, cx| {
             cx.background_executor().timer(OPENING_PRESS).await;
-            let _ = popover.update_in(cx, |popover, window, _| {
+            let _ = popover.update_in(cx, |popover, window, cx| {
                 popover.settling = false;
                 if !window.is_window_active() && !option_menu::key_loss_is_dismissal() {
-                    popover.retake_key(window);
+                    popover.retake_key(window, cx);
                 }
             });
         })
@@ -1281,13 +1281,13 @@ impl ReplyPopover {
         ) {
             self.close(None, false, cx);
         } else {
-            self.retake_key(window);
+            self.retake_key(window, cx);
         }
     }
 
-    fn retake_key(&mut self, window: &mut Window) {
+    fn retake_key(&mut self, window: &mut Window, cx: &Context<Self>) {
         self.rekeys += 1;
-        window.activate_window();
+        crate::app::window_activation::activate_window_if_frontmost(window, cx, "reply popover");
     }
 
     /// Closes the card, then hands the reply to the chat for `action` (none for Escape or a click
@@ -1321,6 +1321,7 @@ impl ReplyPopover {
             }) else {
                 return;
             };
+            let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
             if let Some(handle) = handle {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
@@ -1329,7 +1330,11 @@ impl ReplyPopover {
             };
             let _ = main.update(cx, |_, window, cx| {
                 if to_chat {
-                    window.activate_window();
+                    crate::app::window_activation::activate_window_if_allowed(
+                        window,
+                        was_frontmost,
+                        "reply popover closed",
+                    );
                 }
                 let _ = chat.update(cx, |chat, cx| {
                     if let Some(action) = action {
@@ -1368,8 +1373,7 @@ impl ReplyPopover {
     fn input_text_and_caret(&self, cx: &Context<Self>) -> (String, usize) {
         let input = self.input.read(cx);
         let text = input.value().to_string();
-        let offset = input.cursor().min(text.len());
-        let caret = text[..offset].encode_utf16().count();
+        let caret = super::byte_offset_to_utf16_clamped(&text, input.cursor());
         (text, caret)
     }
 

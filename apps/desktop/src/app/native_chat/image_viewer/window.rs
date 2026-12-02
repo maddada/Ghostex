@@ -217,6 +217,7 @@ impl NativeChatView {
                 })
                 .and_then(|(bounds, owner)| {
                     let display_id = owner.display_for(bounds, cx);
+                    let take_focus = crate::app::window_activation::may_take_keyboard(cx);
                     cx.open_window(
                         WindowOptions {
                             kind: crate::app::window::popup_frame::child_window_kind(),
@@ -228,7 +229,7 @@ impl NativeChatView {
                             display_id,
                             app_id: crate::gpui_platform_window_app_id(),
                             icon: crate::gpui_platform_window_icon(),
-                            focus: true,
+                            focus: take_focus,
                             show: true,
                             is_resizable: false,
                             is_minimizable: false,
@@ -263,7 +264,11 @@ impl NativeChatView {
                                     key event ever reaches it. Taking key status here is what
                                     makes Escape and the arrow keys work in the picture itself.
                                     */
-                                    window.activate_window();
+                                    crate::app::window_activation::activate_window_if_frontmost(
+                                        window,
+                                        cx,
+                                        "image viewer",
+                                    );
                                     ImageViewerWindow {
                                         chat,
                                         focus,

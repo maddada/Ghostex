@@ -261,7 +261,7 @@ impl NativeAutomateView {
             x11_parent: Some(host.window),
             window_bounds: Some(WindowBounds::Windowed(window_bounds)),
             app_id: crate::gpui_platform_window_app_id(),
-            focus: true,
+            focus: crate::app::window_activation::may_take_keyboard(cx),
             icon: crate::gpui_platform_window_icon(),
             show: true,
             is_resizable: false,
@@ -288,7 +288,11 @@ impl NativeAutomateView {
                 crate::app::window::popup_frame::frame_app_modal_window(window, window_border);
                 window.set_window_title("");
                 crate::app::helpers::apply_frosted_menu_blur(window);
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "automation dialog",
+                );
                 crate::app::window::attach_gpui_app_modal_window_to_main_window(
                     window,
                     main_window_native_view,

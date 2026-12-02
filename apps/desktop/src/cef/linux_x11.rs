@@ -717,12 +717,16 @@ pub(super) fn browser_native_close_finished(native_view: *mut c_void) {
 /// Adapter-owned X connection for child-window placement. CEF and gpui each
 /// hold their own display connections; requests on separate connections are
 /// serialized by the X server, so this needs no coordination with them.
+fn try_x11_connection() -> Option<&'static (RustConnection, usize)> {
+    static X11_CONNECTION: OnceLock<Option<(RustConnection, usize)>> = OnceLock::new();
+    X11_CONNECTION
+        .get_or_init(|| x11rb::connect(None).ok())
+        .as_ref()
+}
+
 fn x11_connection() -> &'static (RustConnection, usize) {
-    static X11_CONNECTION: OnceLock<(RustConnection, usize)> = OnceLock::new();
-    X11_CONNECTION.get_or_init(|| {
-        x11rb::connect(None)
-            .expect("failed to connect to the X11 display for CEF child-window placement")
-    })
+    try_x11_connection()
+        .expect("failed to connect to the X11 display for CEF child-window placement")
 }
 
 fn x11_window(native_view: *mut c_void) -> Option<X11Window> {
@@ -1010,27 +1014,111 @@ pub(super) fn order_native_view_front(native_view: *mut c_void) {
     let _ = connection.flush();
 }
 
-pub(super) fn focus_native_view(native_view: *mut c_void) {
-    let Some(window) = x11_window(native_view) else {
-        return;
+fn x11_window_net_wm_pid(connection: &RustConnection, window: X11Window) -> Option<u32> {
+    static NET_WM_PID_ATOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let mut atom = NET_WM_PID_ATOM.load(Ordering::Relaxed);
+    if atom == 0 {
+        let interned = connection
+            .intern_atom(false, b"_NET_WM_PID")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        if interned == 0 {
+            return None;
+        }
+        NET_WM_PID_ATOM.store(interned, Ordering::Relaxed);
+        atom = interned;
+    }
+    let reply = connection
+        .get_property(
+            false,
+            window,
+            atom,
+            x11rb::protocol::xproto::AtomEnum::CARDINAL,
+            0,
+            1,
+        )
+        .ok()?
+        .reply()
+        .ok()?;
+    reply.value32()?.next()
+}
+
+/// Whether X11 input focus currently sits inside any window belonging to this Ghostex process
+/// (including CEF child windows and GPUI windows wrapped by a reparenting window manager).
+pub(crate) fn x11_input_focus_belongs_to_ghostex() -> bool {
+    let Some((connection, _)) = try_x11_connection() else {
+        return false;
     };
-    super::shell::mark_native_view_focused(native_view);
+    let Some(mut current) = connection
+        .get_input_focus()
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|reply| reply.focus)
+    else {
+        return false;
+    };
+    if current <= u32::from(InputFocus::POINTER_ROOT) {
+        return false;
+    }
+    let pid = std::process::id();
+    for _ in 0..32 {
+        if x11_window_net_wm_pid(connection, current) == Some(pid) {
+            return true;
+        }
+        let Some(tree) = connection
+            .query_tree(current)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+        else {
+            return false;
+        };
+        if tree.parent == tree.root || tree.parent == 0 {
+            return false;
+        }
+        current = tree.parent;
+    }
+    false
+}
+
+fn may_move_x11_input_focus() -> bool {
+    crate::app::window_activation::user_asked_recently() || x11_input_focus_belongs_to_ghostex()
+}
+
+pub(super) fn focus_native_view(native_view: *mut c_void) -> bool {
+    let Some(window) = x11_window(native_view) else {
+        return false;
+    };
     // CDXC:FocusRouting 2026-09-18 WHY:
     // Moving X input focus from Chromium's focused widget to its browser parent emits a window blur, dismissing every sidebar menu after the first open. Preserve descendant focus during repeated grants.
     if native_view_owns_first_responder(native_view) {
-        return;
+        super::shell::mark_native_view_focused(native_view);
+        return true;
     }
+    // CDXC:FocusRouting 2026-12-01 (issue #792, PR #937): XSetInputFocus steals keyboard focus
+    // from other applications if called while another app holds focus; only move focus when
+    // Ghostex already owns X11 input focus (including across Ghostex windows) or the user just
+    // asked Ghostex forward.
+    if !may_move_x11_input_focus() {
+        return false;
+    }
+    super::shell::mark_native_view_focused(native_view);
     let (connection, _) = x11_connection();
     let _ = connection.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME);
     let _ = connection.flush();
+    true
 }
 
 pub(super) fn focus_gpui_root_view(native_view: *mut c_void) {
     let Some(window) = x11_window(native_view) else {
         return;
     };
-    super::shell::clear_active_native_view();
     let window = gpui_keyboard_focus_window(window);
+    if !may_move_x11_input_focus() {
+        return;
+    }
+    super::shell::clear_active_native_view();
     let (connection, _) = x11_connection();
     let _ = connection.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME);
     let _ = connection.flush();

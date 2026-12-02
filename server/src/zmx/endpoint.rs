@@ -727,6 +727,18 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                         presentation_session: None,
                     });
                 }
+                // The same wait for a chat Ghostex itself compacts while idle (Antigravity,
+                // OpenCode, Grok): CDXC:SessionSleep 2026-11-30 in agents/idle_compaction.rs.
+                if crate::agents::idle_compaction::session_waiting_for_idle_compaction(
+                    &session,
+                    chrono::Utc::now().timestamp_millis(),
+                ) {
+                    return Ok(ZmxEndpointOutput {
+                        created_workspace_terminal: None,
+                        result: json!({ "declined": "awaitingIdleCompaction", "session": session }),
+                        presentation_session: None,
+                    });
+                }
             }
             let target_lifecycle = if endpoint_path == "/api/sleepSession" {
                 "sleeping"

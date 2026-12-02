@@ -280,8 +280,9 @@ pub(super) async fn run_switch(
     } else {
         false
     };
-    // A new branch must not read like one that is there (CDXC:Git 2026-11-30 DECISION on
-    // `typed_operations::branch_name_skeleton`).
+    // A new branch must not read like one that is there (CDXC:Git 2026-11-30 WHY on
+    // `typed_operations::branch_name_skeleton`). "Too close", not "reads the same": the compare
+    // form also joins names that look a little different (`v3` and `v³`).
     if switch.create {
         let (path, name) = (folder.to_string(), local.clone());
         let twin = tokio::task::spawn_blocking(move || {
@@ -292,7 +293,7 @@ pub(super) async fn run_switch(
         .flatten();
         if let Some(twin) = twin {
             return Ok(failed(format!(
-                "The branch {twin} reads the same as that name. Pick another name."
+                "The branch {twin} is too close to that name. Pick another name."
             )));
         }
     }
@@ -338,8 +339,17 @@ impl FolderSwitch {
             .map(str::trim)
             .unwrap_or_default();
         // Each kind of name Ghostex does not take has its own sentence for the card.
-        if let Some(problem) = crate::typed_operations::git_branch_name_problem(name) {
+        if let Some(problem) =
+            crate::typed_operations::git_branch_name_problem(name, flag("create"))
+        {
             return Err(DomainStateError::bad_request(problem));
+        }
+        // A new branch whose name mixes look-alike letters of two alphabets reads like another
+        // name (`typed_operations::mixes_look_alike_letters`).
+        if flag("create") && crate::typed_operations::mixes_look_alike_letters(name) {
+            return Err(DomainStateError::bad_request(
+                "This name mixes letters of two alphabets that look the same. Pick another name.",
+            ));
         }
         let name = name.to_string();
         Ok(Self {
@@ -457,7 +467,7 @@ pub(crate) async fn switch_session_folder_back(
         .map_err(|_| refused("Could not find this chat's project.".to_string()))?;
     // Said here, with what to do: a card that only said "Could not switch the branch." left the
     // user with nothing (review of PR #943).
-    if let Some(problem) = crate::typed_operations::git_branch_name_problem(branch) {
+    if let Some(problem) = crate::typed_operations::git_branch_name_problem(branch, false) {
         return Err(refused(problem.to_string()));
     }
     let mut params = Map::new();

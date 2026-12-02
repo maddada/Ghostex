@@ -2,14 +2,64 @@
 
 ## Unreleased
 
+## 12.7.0 - 2026-12-02
+
+**Ghostex 12.7.0 is out.** Kiro CLI, fx, Muse Code and any ACP agent now run Native, Settings gets a Built-in and Community themes library, GitLab merge requests and Jira Cloud join the workspace tools, chats can switch branches, fork from any message and insert quote pills, Antigravity usage returns on macOS and Linux, and you can choose what the voice agent reads out and group Unified sessions by status.
+
+### 🤖 Native agents
+
+- **Kiro CLI, fx, Muse Code and any ACP agent now run Native:** Kiro CLI and fx join the model picker with their own models and agent options, you can add any ACP agent from a command and pick its model in the chat, and Muse Code runs Native with its prompts searchable in Find, on the computer and the phone.
+- **Sign in to Claude Code, Codex, Cursor or Antigravity right from the chat:** a signed-out Native chat shows a Sign in card that launches the agent's browser login, with a code box for Antigravity and Claude Code; Antigravity in Settings > Accounts uses the same code box on the computer and the phone.
+- **Idle compaction covers Antigravity, OpenCode and Grok Build, with per-agent limits (#892):** Settings > Agents moves the shared Compact chats above setting under Defaults, and Claude Code, Antigravity, OpenCode and Grok Build each have their own size that inherits it and a Compact idle chats switch, on the computer and the phone.
+- **Native Codex runs Fast and Plan modes per turn, and Antigravity shows helper cards:** Native Codex chats send Fast and Plan mode per turn, match Codex's own sandbox on Keep default and show dropped notices; Antigravity chats show helper cards when Antigravity runs helpers alongside a turn, on the computer and the phone.
+
 ### 💬 Chat
 
-- **Native Claude chats ask about what Claude itself flags.** In Ask, Auto-edits and Auto, a Native Claude Code chat now asks before reading a file outside the project folder, and before writing to a file Claude calls sensitive, such as `.git/config`, even on Auto-edits. A file you attached in the chat is still read without asking, and a thread still reads the brief file its coordinator passed with `--body-file`, with that file's job folder. A read-only thread may still read without a card, because Claude's plan mode can read by itself. In Full permissions a removal of a whole home, system or project folder, such as `rm -rf ~` or `rm -rf .`, is refused, also after a `cd` or inside a longer command, and a command one of your Claude ask rules matches is asked. Before, Full permissions ran all of these, and every mode read any file on the computer without a card. `--add-dir <folder>` in the agent's command (Settings > Agents) now reaches Native chats, so Claude reads that folder freely as it does in Terminal-based mode; only your own computer or phone can save it, and `/` and your home folder are left out. Autopilot answers the new cards like any other, except a removal that was flagged as dangerous: that card waits for you.
-- **Agents can no longer save an agent command that widens what it may do.** A command with `--add-dir`, `--allowedTools`, `--settings`, `--mcp-config`, a permission mode other than default or plan, or a variable in front of it can only be saved from your own computer or phone, like a command with a bypass flag. The same checks apply to a command an agent passes when it starts or changes a session. A command saved by an agent is plain words only (no quotes or shell characters); for Claude, Codex, Kiro and OpenClaude it must run that program itself, and for Claude, Codex, Kiro and OpenClaude an agent can save only the program with a model (and an effort where the CLI takes one). Which conversation to resume can be set on one chat's own command, not on a saved agent. An agent's row keeps its own program and its icon: an agent cannot save it with another agent's program, change its icon, or remove it. A command an agent adds or changes must be the CLI of an agent Ghostex knows with a model and an effort; for anything else (your own script or wrapper) the agent is told to ask you to add or change it in Settings > Agents. Commands you already saved keep working. Kiro's `--trust-all-tools` counts as a bypass flag.
+- **Fork from here works for every agent, and Bring back to parent returns a fork's results:** fork from any message on any agent, follow the Forked from line back to the original chat, and send a fork's summary back to its parent chat, on the computer, the browser build and the phone.
+- **Switch git branches right from the chat's branch chip (#876):** click or tap the branch name above the chat box to search recent, local and remote branches, create a branch, or check one out in the chat's folder, on the computer and the phone.
+- **Quote pills, terminal pills, Capture markup and long-paste files:** Reply and Add to Chat insert draggable quote pills you can preview, expand or jump to, selected terminal text joins the chat box as a pill, attached or viewed pictures open in the Capture editor and save edits in place, and pastes over 32 KB save as a file with a Keep inline choice.
+- **Claude Plan cards, match-jumping search, Stop background work and new shortcuts:** Claude's proposed plans stay in the chat as a collapsible Plan card with Copy and Save to Markdown, chat search opens right at the matching message (with `"quoted phrases"`), running background commands can be stopped from the chat header, Settings > Chat adds Send with Enter or Cmd/Ctrl+Enter (computer and browser build), and new hotkeys add Reopen Closed Session plus Pin, Snooze, Park and Copy Link.
+
+### 📋 GitLab, Jira Cloud and Boards
+
+- **GitLab merge requests join GitHub:** create, view and track GitLab merge requests right from Ghostex, with merge request wording on the computer and the phone.
+- **Jira Cloud joins as a built-in ticket source, and Beads cards can show status colours (#1021):** sign in to Jira Cloud in Settings > Workspaces to list and link Jira issues alongside Linear and GitHub (custom ticket commands are removed), and choose Off, Dot, Stripe or Tint for Beads board cards in Settings > Files & Links or Card details.
+
+### 🧭 Sidebar, Coordinators and Autopilot
+
+- **Group Unified sessions by status and tags:** turn on Group sessions by tags in Sort & Filter or Settings > Sidebar & Sessions to scan Needs you, Question, Error, Finished, Working and Idle chats across projects and reorder tags in Settings, on the computer and the phone, thanks to @cagatay-io.
+- **Mark Unread, app icon unread badges, one No project group and separate Agent needs you sounds:** mark any idle chat unread with an unread badge on the app icon, see every computer's No project chats in one group and each computer's Autopilot supervisor on its own row, and pick a separate Agent needs you sound in Settings > Notifications > Sounds (computer).
+- **Swarm and Auto balance Boosts, GBots on every agent, and new Autopilot choices:** two built-in Boosts guide multi-PR coordinator runs, GBots now run on any agent turned on in Settings > Agents, and Settings > Autopilot adds choices for GitHub commands and for removals Claude flags as dangerous, on the computer and the phone.
 
 ### 📊 Accounts and usage
 
-- **Antigravity usage is back on Linux.** Add account > Antigravity shows the 5-hour and weekly limits of the Antigravity CLI (agy 1.5.8 or newer) signed in on your computer, for Gemini and for Claude and GPT, in Settings > Accounts, the sidebar meter, its popup and the phone's Usage page. Ghostex reads them about once an hour by starting agy in the background without your MCP servers, plugins or skills, and keeps only the numbers agy shows on its own status line; Refresh reads again at once, at most once a minute. It never signs in to Google or reads a token. The entry's menu has **Switch Google account** (agy signs out and opens its sign-in in your browser), and a signed-out entry has **Sign in**. Ghostex never switches accounts by itself. Not on Mac or Windows yet.
+- **Antigravity usage is back on macOS and Linux, and Claude and Codex meters update live:** Add account > Antigravity shows your 5-hour and weekly limits from the signed-in Antigravity CLI without starting MCP servers or plugins (not on Windows yet), and Native Claude and Codex usage meters now move during a turn.
+- **Settings > Accounts adds a "What Ghostex reads" section:** explains which Claude and Codex sign-ins Ghostex reads with one OK across your computers, and adds a switch for reading chat history from outside Ghostex, on the computer, the browser build and the phone.
+
+### 🎨 Themes
+
+- **Built-in and Community themes library in Settings > Themes:** browse, search and filter Built-in and Community themes by All, Dark or Light, apply with one click or submit your own, on the computer and the phone.
+
+### 🎙️ Voice agent
+
+- **Choose what the voice agent reads out:** Settings > Voice Agent > Read-out lets you set whether questions, diffs, commands, code, file paths and long answers are read in full, summarized or omitted, synced in settings export and only changeable by you, on the computer and the phone, thanks to @cagatay-io.
+
+### 🔒 Security
+
+- **Native Claude chats ask about what Claude itself flags:** in Ask, Auto-edits and Auto, Native Claude asks before reading files outside the project or writing sensitive files such as `.git/config`; in Full permissions, removing a whole home, system or project folder (such as `rm -rf ~` or `rm -rf .`) is refused and your Claude ask rules still ask. `--add-dir` in Settings > Agents now carries into Native chats, excluding `/` and your home folder.
+- **Agents can no longer save widening commands or alter saved agent rows:** commands with flags that widen what an agent may do (such as `--add-dir`, `--allowedTools`, `--settings`, `--mcp-config`, non-default permission modes or Kiro's `--trust-all-tools`) can only be saved from your own computer or phone, and saved agent rows keep their program, icon and session folders unless you change them yourself.
+- **Tighter checks on approvals, Codex permissions, Autopilot limits and private files:** approval cards highlight hidden characters, shorten long commands from the middle and answer the agent's live request; Codex chats isolate their permission settings per start; Autopilot checks commands by their words and matches terminal cards to their terminal; Copilot, Cursor, Linear and Jira tokens keep a sealed copy; and Ghostex's private files are owner-only on Windows.
+
+### 📱 On the phone
+
+- **One-tap "Use `<computer>`'s look", shared bottom-sheet pickers, always-visible tab close buttons and pinned-chat ordering:** Settings > Themes can match a connected computer's theme with one tap, multi-choice Settings rows open the shared bottom sheet, every chat tab shows its close X, and pinned sessions can move to top, up, down or bottom from the long-press menu.
+
+### 🩹 Fixes and polish
+
+- **The first keys you type after switching chats are no longer lost (#1014),** and Chinese and other non-ASCII text no longer crashes the desktop app (#1002).
+- **Interrupting a Native Claude turn or running a queued message no longer shows an error (#1016),** a running turn's live message no longer repeats saved text, and Ghostex stops bringing itself forward on its own (#792).
+- **Phone pushes follow "Alert me for" and skip routine Autopilot turns (#1022),** remote threads and their coordinator reach each other again (#965), OpenCode's model picker waits for every provider to load (#966), clicking the header's Jobs popover no longer crashes (#972), the same repository no longer splits into two sidebar groups after restarts, and Make Main Coordinator from a long-press menu no longer freezes iOS, thanks to @cagatay-io.
+- **Windows and remote fixes:** Agents Hub lists Skills, MDs, Hooks and Configs on Windows again and includes Claude's `.claude.json` and synced skills (#951), a Snipping Tool paste attaches one picture instead of two (#968), the web runtime starts from the new version after an update without quitting first (#889), and remote Code view from a Mac starts cleanly and shows Retry on errors (#927).
 
 ## 12.6.0 - 2026-11-29
 

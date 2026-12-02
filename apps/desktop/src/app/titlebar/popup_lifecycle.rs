@@ -510,9 +510,12 @@ impl GhostexGpuiApp {
                     )
                 }))
             }
-            GpuiTitlebarPopupKind::Jobs => GpuiTitlebarPopupContent::Jobs(cx.new(|_| {
-                crate::app::window::jobs_popover::JobsPopoverPanel::new(main_app.clone())
-            })),
+            GpuiTitlebarPopupKind::Jobs => {
+                let rows = self.background_jobs.rows();
+                GpuiTitlebarPopupContent::Jobs(cx.new(|_| {
+                    crate::app::window::jobs_popover::JobsPopoverPanel::new(main_app.clone(), rows)
+                }))
+            }
             GpuiTitlebarPopupKind::CollabShare => {
                 let key = crate::app::render::workarea_header::share_button::share_target()
                     .expect("chat chosen before opening its Share popover");

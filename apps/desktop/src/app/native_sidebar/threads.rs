@@ -28,7 +28,6 @@ use crate::app::helpers::*;
 pub(crate) const THREAD_INDENT: f32 = 16.0;
 /// The coordinator marker and its thread count.
 const COORDINATOR_ICON: &str = "titlebar/users-group.svg";
-const WAITING_COLOR: u32 = 0x95d7f6;
 /// The coordinator's mark: a three-point outline crown, a 24 px line icon with the 2 px round
 /// stroke of the Tabler set beside it, so one drawing reads at every size from 12 px up.
 pub(crate) const COORDINATOR_ROW_ICON: &str = "titlebar/coordinator-crown-points.svg";
@@ -280,13 +279,13 @@ pub(crate) fn is_main_coordinator(session: &NativeSidebarSession) -> bool {
 pub(super) const BADGE_TEXT_SIZE: f32 = 13.55;
 
 /// The coordinator row's marker: the crew icon and its thread count, tinted when a thread waits for
-/// approval (red), waits on someone (light blue) or works (orange), in that order.
+/// approval (red) or works (orange), in that order.
 ///
 /// CDXC:Coordinators 2026-09-30 WHY:
 /// A coordinator looks like any other session of its agent otherwise, and its thread rows alone do not say which row they hang from once the list scrolls (or once the tree is folded). What the numbers mean is gx-core's `RowNesting::coordinator_badge`.
 ///
 /// CDXC:Coordinators 2026-10-29 DECISION:
-/// User, of an idle coordinator's lone crew icon: "remove this icon when no workers are active pls". The Project sidebar's coordinator row shows the badge only while a thread under it waits for approval, waits on the user or works; an idle coordinator (gx-core's `Idle` tone) draws none there. The phone's SessionRow.tsx follows.
+/// User, of an idle coordinator's lone crew icon: "remove this icon when no workers are active pls". The Project sidebar's coordinator row shows the badge only while a thread under it waits for approval or works; an idle coordinator (gx-core's `Idle` tone) draws none there. The phone's SessionRow.tsx follows.
 ///
 /// CDXC:Coordinators 2026-11-11 WHY:
 /// A Unified card's threads are folded by default and the hat folds them (the user's 2026-11-11 decision in gx-core `unified_sidebar/tree.rs`), so its crew count always shows there, grey while idle, as the one sign of what a folded card holds; it is information, not a toggle, except while a pending delayed send or close-after-done owns the hat (CDXC:Coordinators 2026-10-06 in decorations.rs), when the count is the fold toggle so the card stays unfoldable (`render_unified_crew_count`; the phone draws its chevron beside the clock and needs no such case). This supersedes the 2026-11-09 WHY that made the count the toggle. The decision above holds for the Project sidebar and for a Unified thread row without a clock.
@@ -304,7 +303,6 @@ pub(super) fn coordinator_badge(
     let count = threads.get("count").and_then(Value::as_u64).unwrap_or(0);
     let tone = match threads.get("tone").and_then(Value::as_str) {
         Some("approval") => ghostex_gx_core::CoordinatorBadgeTone::Approval,
-        Some("waiting") => ghostex_gx_core::CoordinatorBadgeTone::Waiting,
         Some("working") => ghostex_gx_core::CoordinatorBadgeTone::Working,
         _ => return None,
     };
@@ -313,8 +311,7 @@ pub(super) fn coordinator_badge(
 }
 
 /// What a crew count stands for, in words, for its tooltip: how many threads (a lead's linked
-/// agents) work, wait on the user or wait for approval, and how to show them while they are
-/// folded.
+/// agents) work or wait for approval, and how to show them while they are folded.
 pub(crate) fn crew_badge_label(session: &NativeSidebarSession) -> Option<String> {
     let threads = session.details.get("coordinatorThreads")?;
     let count = threads.get("count").and_then(Value::as_u64).unwrap_or(0);
@@ -330,7 +327,6 @@ pub(crate) fn crew_badge_label(session: &NativeSidebarSession) -> Option<String>
     };
     let state = match threads.get("tone").and_then(Value::as_str) {
         Some("approval") => " waiting for your approval",
-        Some("waiting") => " waiting on you",
         Some("working") => " working",
         _ => "",
     };
@@ -378,7 +374,6 @@ pub(crate) fn crew_tint(
         ghostex_gx_core::CoordinatorBadgeTone::Approval => {
             rgb(super::status::APPROVAL_COLOR).into()
         }
-        ghostex_gx_core::CoordinatorBadgeTone::Waiting => rgb(WAITING_COLOR).into(),
         ghostex_gx_core::CoordinatorBadgeTone::Working => rgb(super::status::WORKING_COLOR).into(),
         ghostex_gx_core::CoordinatorBadgeTone::Idle => appearance.muted,
     }

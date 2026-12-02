@@ -58,7 +58,13 @@ pub(crate) fn observe_agent_activity_result(
         }
     }
     let entered_attention = result.get("enteredAttention").and_then(Value::as_bool) == Some(true);
-    let left_attention = previous == "attention" && next != "attention";
+    // An unread chat Ghostex is compacting on its own keeps its row unread
+    // (CDXC:Notifications 2026-11-30 in server/src/agents/idle_compaction.rs).
+    let left_attention = previous == "attention"
+        && next != "attention"
+        && !result.get("session").is_some_and(|session| {
+            crate::agents::idle_compaction::compaction_turn_keeps_unread(session, previous, next)
+        });
     let explicitly_acknowledged = endpoint_path == "/api/updateAgentActivity"
         && matches!(
             params.get("event").and_then(Value::as_str),
@@ -218,10 +224,15 @@ fn record_attention_row(
     // does not alert (a thread's finished turn, a coordinator's with nothing for the user, an
     // approval Autopilot answers) is written already read and goes to no phone, so the bell, the
     // phone and the computer's sound agree (packages/gx-core/src/alert_rule.rs).
-    let alerts = attention_row_alerts(&db, session, project_id, session_id);
+    // CDXC:Notifications 2026-12-02: phone pushes also follow this computer's `Alert me for`
+    // setting (`attentionAlertsFor`), because the phone's own `attentionAlertsFor` does not reach
+    // gxserver; the bell still keeps every finished row unread. Routine turn ends from Autopilot's
+    // supervisor project (`autopilotSupervisorProject`) never push even under All.
+    let verdict =
+        attention_row_alert_verdict(state, &db, &repository, session, project_id, session_id);
     if worker_news {
         // Workers Silent keeps the row unread without the sound; Sound alerts like any session.
-        if !alerts && workers != crate::worker_alerts::WorkerAlerts::Silent {
+        if !verdict.bell_alerts && workers != crate::worker_alerts::WorkerAlerts::Silent {
             if let Some(id) = row.get("id").and_then(Value::as_str) {
                 super::store::mark_notification_feed_row_read(&db, id)?;
             }
@@ -234,25 +245,29 @@ fn record_attention_row(
             worker_alert_kind,
             crate::push::PushRoute::worker(),
         );
-    } else if alerts {
-        match coordinator.as_ref() {
-            Some((_, coordinator_session_id)) => {
-                let alert_kind = match kind {
-                    NOTIFICATION_FEED_KIND_FINISHED => crate::push::message::AlertKind::Finished,
-                    _ => crate::push::message::AlertKind::NeedsInput,
-                };
-                if kind != NOTIFICATION_FEED_KIND_BELL {
-                    crate::push::announce_feed_row_as(
-                        state,
-                        &repository,
-                        session,
-                        &row,
-                        alert_kind,
-                        crate::push::PushRoute::opens(coordinator_session_id),
-                    );
+    } else if verdict.bell_alerts {
+        if verdict.push_alerts {
+            match coordinator.as_ref() {
+                Some((_, coordinator_session_id)) => {
+                    let alert_kind = match kind {
+                        NOTIFICATION_FEED_KIND_FINISHED => {
+                            crate::push::message::AlertKind::Finished
+                        }
+                        _ => crate::push::message::AlertKind::NeedsInput,
+                    };
+                    if kind != NOTIFICATION_FEED_KIND_BELL {
+                        crate::push::announce_feed_row_as(
+                            state,
+                            &repository,
+                            session,
+                            &row,
+                            alert_kind,
+                            crate::push::PushRoute::opens(coordinator_session_id),
+                        );
+                    }
                 }
+                None => crate::push::announce_feed_row(state, &repository, session, &row),
             }
-            None => crate::push::announce_feed_row(state, &repository, session, &row),
         }
     } else if let Some(id) = row.get("id").and_then(Value::as_str) {
         super::store::mark_notification_feed_row_read(&db, id)?;
@@ -280,14 +295,25 @@ fn announce_quiet_thread_report(state: &AppState, session: &Value) {
     );
 }
 
-/// The same verdict the presentation stamps on this attention (`attention.alerts`), read from the
-/// live session the endpoint just stored.
-fn attention_row_alerts(
+struct RowAlertVerdict {
+    /// Whether this attention alerts at `AttentionAlerts::All` (same as `attention.alerts` on
+    /// presentation snapshots; controls whether the bell row stays unread).
+    bell_alerts: bool,
+    /// Whether this row should push to paired phones (applies this computer's `attentionAlertsFor`
+    /// and suppresses routine turn ends from Autopilot's supervisor project).
+    push_alerts: bool,
+}
+
+/// The same verdict the presentation stamps on this attention (`attention.alerts`), plus the
+/// narrowed verdict for phone pushes, read from the live session the endpoint just stored.
+fn attention_row_alert_verdict(
+    state: &AppState,
     db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
     session: &Value,
     project_id: &str,
     session_id: &str,
-) -> bool {
+) -> RowAlertVerdict {
     let now = crate::presentation::now_iso();
     let mut attention = crate::presentation::attention_state(session, &now);
     let role = crate::presentation::recorded_alert_role(db, project_id, session_id);
@@ -303,14 +329,46 @@ fn attention_row_alerts(
     }
     let awaiting_approval =
         crate::session_approval::session_awaits_reported_approval(session, &now);
-    crate::presentation::attention_state_alerts(
+    let has_question = crate::session_approval::session_has_question(session);
+    let bell_alerts = crate::presentation::attention_state_alerts(
         role,
         &attention,
         awaiting_approval,
-        crate::session_approval::session_has_question(session),
+        has_question,
         project_id,
         session_id,
-    )
+    );
+    if !bell_alerts {
+        return RowAlertVerdict {
+            bell_alerts: false,
+            push_alerts: false,
+        };
+    }
+    let is_supervisor_project = repository
+        .get_project(project_id)
+        .ok()
+        .flatten()
+        .is_some_and(|project| {
+            crate::autopilot::is_supervisor_project_for_paths(&state.paths, &project)
+        });
+    let alerts_for = if is_supervisor_project {
+        ghostex_gx_core::AttentionAlerts::NeedsYou
+    } else {
+        crate::presentation::computer_attention_alerts_for(&state.paths)
+    };
+    let push_alerts = crate::presentation::attention_state_alerts_for(
+        role,
+        &attention,
+        awaiting_approval,
+        has_question,
+        project_id,
+        session_id,
+        alerts_for,
+    );
+    RowAlertVerdict {
+        bell_alerts,
+        push_alerts,
+    }
 }
 
 /// A session row's title (the session's title) and subtitle (its project's name).

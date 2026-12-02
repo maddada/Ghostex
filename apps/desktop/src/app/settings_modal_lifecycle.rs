@@ -408,7 +408,11 @@ impl GhostexGpuiApp {
                     cx,
                     |settings, window, cx| {
                         settings.select_page(SettingsTabId::Accounts, window, cx);
-                        window.activate_window();
+                        crate::app::window_activation::activate_window_if_frontmost(
+                            window,
+                            cx,
+                            "account sign-in finished",
+                        );
                     },
                 );
                 if switched.is_none() {

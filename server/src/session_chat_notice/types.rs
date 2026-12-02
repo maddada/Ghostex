@@ -349,6 +349,11 @@ pub struct SessionChatTerminalNotice {
     pub checkboxes_detail: Option<String>,
     /// The failed queue row this card stands for (session_chat_send_failure.rs).
     pub send_failure_prompt_id: Option<String>,
+    /// The agent's own sign-in this card offers or waits on (`signIn`: `agent`, `state`
+    /// `signedOut`/`waiting`/`didntFinish`, `computerName`, and the page's `url` while waiting),
+    /// from session_chat_agent_sign_in.rs. The chat core words and draws it for the device; older
+    /// clients ignore it and show `title`, `detail` and `actions`, which name the computer.
+    pub sign_in: Option<Value>,
     /// Server-side delivery policy for this particular detected state.
     blocks_input: bool,
     /// The identity of the exact request an OMP approval's rows answer (`omp_request_identity` in
@@ -391,6 +396,7 @@ impl SessionChatTerminalNotice {
             checkboxes: None,
             checkboxes_detail: None,
             send_failure_prompt_id: None,
+            sign_in: None,
             blocks_input: session_chat_notice_kind_blocks_input(kind),
             request_identity: None,
         }
@@ -569,6 +575,7 @@ impl SessionChatTerminalNotice {
                     && self.checkbox == other.checkbox
                     && self.checkboxes == other.checkboxes
                     && self.checkboxes_detail == other.checkboxes_detail
+                    && self.sign_in == other.sign_in
                     && self.same_permission_request(other)
             })
             && (!self.passes_keys_through()
@@ -795,6 +802,9 @@ impl SessionChatTerminalNotice {
         }
         if let Some(prompt_id) = self.send_failure_prompt_id.as_deref() {
             map.insert("sendFailure".to_string(), json!({ "promptId": prompt_id }));
+        }
+        if let Some(sign_in) = self.sign_in.as_ref() {
+            map.insert("signIn".to_string(), sign_in.clone());
         }
         if !self.choices.is_empty() {
             map.insert(

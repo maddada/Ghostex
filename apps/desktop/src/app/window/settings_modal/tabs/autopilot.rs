@@ -346,7 +346,12 @@ impl AutopilotTab {
     ///
     /// CDXC:Autopilot 2026-11-14 DECISION:
     /// User, on the Autopilot design page: layout C, a preset on top with one plain row per situation under it (Q3030), the level merged into those rows (Q3031), and Heal and decide's words fixed rather than its behaviour (Q3032): "Safe steps" says it approves reads, builds, tests, edits and local commits inside the project. SEE-ALSO: server/src/autopilot/config.rs (`Tier`), apps/mobile/app/src/screens/settings/AutopilotPage.tsx.
-    fn allowed_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
+    fn allowed_section(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let config = self.config();
         let mut rows = vec![padded_text(
             p,
@@ -415,6 +420,41 @@ impl AutopilotTab {
                 cx,
             ));
         }
+        // CDXC:Autopilot 2026-11-30 in server/src/autopilot/config.rs (`flagged_removals`, Q248).
+        // Only All but limits hands these to the supervisor, so the row shows only there. An older
+        // gxserver sends no `flaggedRemovals`, so the row stays hidden there.
+        if permission == "all" {
+            if let Some(flagged) = config["flaggedRemovals"].as_str() {
+                let flagged = flagged.to_string();
+                rows.push(select_field(
+                    self,
+                    p,
+                    "autopilotFlaggedRemovals",
+                    RowSpec::new("Removals Claude flags as dangerous")
+                        .description(if flagged == "askSupervisor" {
+                            "After a minute without your answer, the supervisor checks the whole command first: it approves it, or declines it and tells the agent to do it another way. If the supervisor can't answer, the card waits for you."
+                        } else {
+                            "Commands like rm -rf . that Claude's own safety check stops always wait for you."
+                        })
+                        .dependent(),
+                    None,
+                    &[
+                        option("Leave for me", "leaveForMe"),
+                        option(
+                            "Approve dangerous commands after checking with supervisor model",
+                            "askSupervisor",
+                        ),
+                    ],
+                    flagged.as_str(),
+                    Some(520.0),
+                    |page: &mut Self, value, _, cx| {
+                        page.set(json!({ "flaggedRemovals": value }), cx)
+                    },
+                    window,
+                    cx,
+                ));
+            }
+        }
         // CDXC:Autopilot 2026-11-21 in server/src/autopilot/config.rs (`use_limit_resets`): off by
         // default, and only this page, your terminal or your phone turns it on.
         rows.push(toggle_field_with(
@@ -431,7 +471,12 @@ impl AutopilotTab {
         settings_section(p, "What it does", None, None, rows)
     }
 
-    fn limits_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
+    fn limits_section(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let config = self.config();
         // CDXC:Autopilot 2026-11-14 DECISION: user (Q3033, "only full"): the hard limits show and
         // count only with All but limits (server/src/server/autopilot_answers.rs `verdict`).
@@ -450,6 +495,33 @@ impl AutopilotTab {
                 move |page: &mut Self, checked, _, cx| {
                     page.set(json!({ "limits": { *key: checked } }), cx)
                 },
+                cx,
+            ));
+        }
+        // CDXC:Autopilot 2026-12-01 in server/src/autopilot/config.rs (`GhCommands`, Q316): one
+        // dropdown for the gh commands no switch above covers. An older gxserver sends no
+        // `ghCommands`, so the row stays hidden there.
+        if let Some(held) = config["ghCommands"].as_str() {
+            let held = held.to_string();
+            rows.push(select_field(
+                self,
+                p,
+                "autopilotGhCommands",
+                RowSpec::new("GitHub commands").description(match held.as_str() {
+                    "checkSupervisor" => "After a minute without your answer, the supervisor checks each gh command that changes something on GitHub: it approves it, or declines it and tells the agent what to do instead. If the supervisor can't answer, the card waits for you. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
+                    "holdRisky" => "Autopilot declines gh commands that are hard to undo or touch access: deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out. It approves the rest. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
+                    _ => "Autopilot approves the other gh commands: closing or editing pull requests and issues, gists, runs, workflows, secrets, repository settings, deleting. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
+                }),
+                None,
+                &[
+                    option("Allow all", "allowAll"),
+                    option("Check them with the supervisor", "checkSupervisor"),
+                    option("Hold the risky ones", "holdRisky"),
+                ],
+                held.as_str(),
+                Some(300.0),
+                |page: &mut Self, value, _, cx| page.set(json!({ "ghCommands": value }), cx),
+                window,
                 cx,
             ));
         }
@@ -714,6 +786,12 @@ const HARD_LIMITS: &[(&str, &str, &str)] = &[
         "deleteOutsideProject",
         "Delete outside the project",
         "Delete files outside the project and its work folders.",
+    ),
+    // CDXC:Autopilot 2026-11-30 DECISION: user (Q292, "Add a switch"): file changes outside the project get a switch with the same shape as the other hard limits, on the computer and on the phone; protected files get none (server/src/server/autopilot_write_reach.rs). User (Q310, "short"): the row's line is exactly "Edit files outside the project. Never keys or settings files." The exception for what Claude itself flags in a Native Claude chat (Q291) is not on the row; Ghostex Help explains it. Supersedes the longer line that named the exception (Q298, turned down as too long).
+    (
+        "writeOutsideProject",
+        "Change files outside the project",
+        "Edit files outside the project. Never keys or settings files.",
     ),
     (
         "postPublicly",
@@ -1021,13 +1099,13 @@ impl Render for AutopilotTab {
         }
         if enabled
             && shown("allowed")
-            && let Some(section) = self.allowed_section(&p, cx)
+            && let Some(section) = self.allowed_section(&p, window, cx)
         {
             blocks.push(PageBlock::section("allowed", section));
         }
         if enabled
             && shown("allowed")
-            && let Some(section) = self.limits_section(&p, cx)
+            && let Some(section) = self.limits_section(&p, window, cx)
         {
             blocks.push(PageBlock::section("limits", section));
         }

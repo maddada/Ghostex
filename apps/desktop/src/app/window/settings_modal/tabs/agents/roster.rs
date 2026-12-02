@@ -281,6 +281,10 @@ impl AgentsTab {
                 && agent.is_default
                 && agent_id == super::claude_context::CLAUDE_AGENT_ID)
             || (self.search_opens_pi && super::pi_messages::is_pi_like(agent))
+            || (agent.is_default
+                && self
+                    .search_opens_idle_compaction
+                    .contains(&agent_id.as_str()))
             || (self.search_opens_session_mode
                 && super::model::non_cli_mode_family(&agent_id, agent.icon.as_deref()).is_some());
         let cli_agent = self.cli_agent_id(agent);

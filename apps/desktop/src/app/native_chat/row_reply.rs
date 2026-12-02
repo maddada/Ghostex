@@ -45,7 +45,13 @@ impl NativeChatView {
             .filter(|main| *main != window.window_handle())
         {
             cx.defer(move |cx| {
-                let _ = main.update(cx, |_, window, _| window.activate_window());
+                let _ = main.update(cx, |_, window, cx| {
+                    crate::app::window_activation::activate_window_if_frontmost(
+                        window,
+                        cx,
+                        "row reply",
+                    );
+                });
             });
         }
     }

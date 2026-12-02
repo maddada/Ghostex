@@ -1046,10 +1046,10 @@ impl ProjectPickerCard {
             cx.background_executor()
                 .timer(reply_popover::OPENING_PRESS)
                 .await;
-            let _ = card.update_in(cx, |card, window, _| {
+            let _ = card.update_in(cx, |card, window, cx| {
                 card.settling = false;
                 if !window.is_window_active() && !option_menu::key_loss_is_dismissal() {
-                    card.retake_key(window);
+                    card.retake_key(window, cx);
                 }
             });
         })
@@ -1093,13 +1093,17 @@ impl ProjectPickerCard {
         ) {
             self.close(None, cx);
         } else {
-            self.retake_key(window);
+            self.retake_key(window, cx);
         }
     }
 
-    fn retake_key(&mut self, window: &mut Window) {
+    fn retake_key(&mut self, window: &mut Window, cx: &Context<Self>) {
         self.rekeys += 1;
-        window.activate_window();
+        crate::app::window_activation::activate_window_if_frontmost(
+            window,
+            cx,
+            "draft project picker",
+        );
     }
 
     /// Enter: the highlighted project, machine or list row.
@@ -1151,6 +1155,7 @@ impl ProjectPickerCard {
             }) else {
                 return;
             };
+            let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
             if let Some(handle) = handle {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
@@ -1158,7 +1163,11 @@ impl ProjectPickerCard {
                 return;
             };
             let _ = main.update(cx, |_, window, cx| {
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_allowed(
+                    window,
+                    was_frontmost,
+                    "draft project picker closed",
+                );
                 let _ = chat.update(cx, |chat, cx| {
                     chat.focus_composer_from_hotkey(window, cx);
                     match pick {

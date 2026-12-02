@@ -493,6 +493,36 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
+            // The code crosses once in this request and is kept nowhere (window/onboarding/sign_in.rs).
+            OnboardingCommand::AgentSignInCode {
+                agent_id,
+                sign_in_id,
+                code,
+            } => {
+                let params = serde_json::json!({
+                    "agentId": agent_id,
+                    "signInId": sign_in_id,
+                    "code": code.as_str(),
+                });
+                let background = cx.background_executor().clone();
+                cx.spawn(async move |this, cx| {
+                    let answer = background
+                        .spawn(async move {
+                            gpui_gxserver_rpc_result(
+                                "/api/agentSignInCode",
+                                &params,
+                                Duration::from_secs(30),
+                            )
+                        })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        app.update_gpui_onboarding(cx, |view, cx| {
+                            view.receive_agent_sign_in_code(&agent_id, answer, cx)
+                        });
+                    });
+                })
+                .detach();
+            }
             OnboardingCommand::AgentCli {
                 request_id,
                 agent_id,

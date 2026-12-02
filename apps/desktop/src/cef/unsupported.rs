@@ -42,7 +42,9 @@ pub fn init_failed_process_notified() -> bool {
     false
 }
 
-pub fn focus_native_view(_native_view: *mut std::ffi::c_void) {}
+pub fn focus_native_view(_native_view: *mut std::ffi::c_void) -> bool {
+    false
+}
 
 pub fn focus_gpui_root_view(_native_view: *mut std::ffi::c_void) {}
 

@@ -140,8 +140,8 @@ impl NativeChatView {
             let state = input.read(cx);
             let text = state.value().to_string();
             let selected = state.selected_range();
-            let start = text[..selected.start].encode_utf16().count();
-            let end = text[..selected.end].encode_utf16().count();
+            let start = super::byte_offset_to_utf16_clamped(&text, selected.start);
+            let end = super::byte_offset_to_utf16_clamped(&text, selected.end);
             (text, start, end)
         });
         match &target {

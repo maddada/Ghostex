@@ -316,13 +316,32 @@ fn is_post_compact_success(line: &str) -> bool {
     let Some(rest) = rest[space..].strip_prefix('[') else {
         return false;
     };
-    // `.*` is greedy, so the last bracket closes the list.
-    let Some(close) = rest.rfind(']') else {
-        return false;
-    };
-    let tail = &rest[close + 1..];
-    let space = leading_space_len(tail);
-    space > 0 && tail[space..].starts_with("completed successfully:")
+    // `\[.*\]\s+completed successfully:`: any bracket can close the list, so a `]` inside the
+    // hook's command does not hide the one the status follows.
+    rest.match_indices(']').any(|(close, _)| {
+        let tail = &rest[close + 1..];
+        let space = leading_space_len(tail);
+        space > 0 && tail[space..].starts_with("completed successfully:")
+    })
+}
+
+/// Where each PostCompact receipt starts in one line of `/compact`'s output: a `PostCompact`
+/// word, at the start or after a space, followed by spaces and the `[` of its command list.
+fn post_compact_receipt_starts(line: &str) -> Vec<usize> {
+    let lower = ascii_lower(line);
+    lower
+        .match_indices("postcompact")
+        .map(|(at, _)| at)
+        .filter(|&at| {
+            let after_space = lower[..at]
+                .chars()
+                .next_back()
+                .is_none_or(crate::transcript::jsstr::is_js_space);
+            let rest = &lower[at + "postcompact".len()..];
+            let space = leading_space_len(rest);
+            after_space && space > 0 && rest[space..].starts_with('[')
+        })
+        .collect()
 }
 
 /*
@@ -367,10 +386,23 @@ fn hermes_compress_result(text: &str) -> Option<SuppressedTurn> {
     }
 }
 
+/// CDXC:SessionChat 2026-12-01 WHY:
+/// Claude Code 2.1.332 writes `/compact`'s output on one line (`Compacted PostCompact [<command>] completed successfully: {"continue":true}`) where older versions put "Compacted" and each PostCompact receipt on lines of their own; read line by line only, the one-line form showed as a raw command row beside the "Context compacted" row after every compact. Each line is cut where a receipt starts, so both forms (and any number of receipts) read the same.
 fn is_compaction_command_output(text: &str) -> bool {
     let body = strip_ansi(&suppressed_turn_body(text));
     let lines: Vec<&str> = split_newlines(&body)
         .into_iter()
+        .flat_map(|line| {
+            let starts = post_compact_receipt_starts(line);
+            let bounds: Vec<usize> = std::iter::once(0)
+                .chain(starts)
+                .chain(std::iter::once(line.len()))
+                .collect();
+            bounds
+                .windows(2)
+                .map(|pair| &line[pair[0]..pair[1]])
+                .collect::<Vec<_>>()
+        })
         .map(js_trim)
         .filter(|line| !line.is_empty())
         .collect();
@@ -1198,7 +1230,10 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
     }
 
     if kind == "status" && raw_text.starts_with(IDLE_COMPACTION_PREFIX) {
-        return idle_compaction_note(&label, compaction_tokens_detail(message.compaction.as_ref()));
+        return idle_compaction_note(
+            &label,
+            compaction_tokens_detail(message.compaction.as_ref()),
+        );
     }
 
     if kind == "status"

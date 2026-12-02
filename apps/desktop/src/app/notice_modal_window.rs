@@ -29,6 +29,7 @@ impl GhostexGpuiApp {
         let window_size = size(px(NOTICE_MODAL_WIDTH), px(NOTICE_MODAL_INITIAL_HEIGHT));
         let window_bounds =
             gpui::Bounds::centered_at(self.main_window_bounds.center(), window_size);
+        let take_focus = crate::app::window_activation::may_take_keyboard(cx);
         let options = WindowOptions {
             kind: crate::app::window::popup_frame::child_window_kind(),
             window_decorations: crate::app::window::popup_frame::child_window_decorations(),
@@ -36,7 +37,7 @@ impl GhostexGpuiApp {
             x11_parent: self.main_window_handle,
             window_bounds: Some(WindowBounds::Windowed(window_bounds)),
             app_id: gpui_platform_window_app_id(),
-            focus: true,
+            focus: take_focus,
             icon: gpui_platform_window_icon(),
             show: true,
             is_resizable: false,
@@ -62,7 +63,11 @@ impl GhostexGpuiApp {
                 } else {
                     ""
                 });
-                window.activate_window();
+                crate::app::window_activation::activate_window_if_frontmost(
+                    window,
+                    cx,
+                    "notice modal",
+                );
                 attach_gpui_app_modal_window_to_main_window(window, main_window_native_view);
                 // Owned by the main window, never by the modal that was active (CDXC:AppModal
                 // 2026-10-06 in native_app_modal_lifecycle.rs).

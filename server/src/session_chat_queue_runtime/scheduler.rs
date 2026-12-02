@@ -829,7 +829,33 @@ impl SessionChatQueueRuntime {
         // Prompt activity, transcript and stability gates below do not apply to model selection. The serialized driver checks a fresh terminal screen.
         // A Codex pick waits for Codex's turn to end (CDXC:SessionChat 2026-11-18 at `codex_turn_running` in session_chat_codex_picker.rs).
         let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
-        if let Some(selection) = snapshot.pending_model_selection.as_ref() {
+        // CDXC:SessionChat 2026-12-01 WHY: a new chat switched from Claude Code to Antigravity kept
+        // its model pick for Antigravity while Antigravity's host failed to open ("Authentication
+        // required"). The pick retried "The Native host is not connected yet." every 5 seconds for
+        // twelve hours, and the message behind it said "Waiting for the model change" the whole
+        // time: this branch held it before the Native gate below, so nothing restarted the host
+        // and, once a gxserver restart had dropped the host's failed start, no sign-in card came
+        // back. A model pick for a Native chat without a host is not tried; a message behind it
+        // goes to the Native gate (which starts the host, or shows the sign-in or couldn't-start
+        // card and its wait reason), and the pick applies first once the host is up.
+        let pick_waits_for_host = snapshot
+            .pending_model_selection
+            .as_ref()
+            .filter(|selection| selection.state != "failed")
+            .is_some_and(|selection| {
+                crate::session_chat_model_selection::waits_for_native_host(
+                    project_id, session_id, &session, selection,
+                )
+            });
+        if pick_waits_for_host && snapshot.deliverable_head().is_none() {
+            self.reset_gate(key);
+            return Assessment::Skip;
+        }
+        if let Some(selection) = snapshot
+            .pending_model_selection
+            .as_ref()
+            .filter(|_| !pick_waits_for_host)
+        {
             let head = snapshot.deliverable_head();
             // A failed selection is never redelivered, and it keeps holding the prompts behind
             // it: they were written for the model it asked for (2026-09-27 decision in
@@ -936,7 +962,9 @@ impl SessionChatQueueRuntime {
         let acp_mid_turn_ready =
             crate::acp::channel::live(project_id, session_id, "mid_turn_send").is_some();
         let acp_session = crate::acp::session_is_acp(&session) || acp_channel_live;
-        if acp_session && !acp_channel_live {
+        // A pick waiting for the host keeps the row here even if the host connected a moment ago:
+        // the next pass applies the pick before the message.
+        if acp_session && (!acp_channel_live || pick_waits_for_host) {
             self.reset_gate(key);
             // Wake/heal both startup sends and regular sends when a Native host died back to the
             // shell so a crashed `acp-host` recovers automatically instead of holding forever.

@@ -67,6 +67,9 @@ pub struct HardLimits {
     pub merge: bool,
     pub delete_outside_project: bool,
     pub post_publicly: bool,
+    /// Changing files outside the project (server/src/server/autopilot_write_reach.rs). Newer
+    /// than the other six: a client that doesn't know it never sends it, and it stays off.
+    pub write_outside_project: bool,
 }
 
 /// The old two-choice supervisor setting, kept so a file, a phone or a desktop from before
@@ -147,6 +150,52 @@ impl SupervisorPick {
     }
 }
 
+/// What Autopilot does with a removal Claude flagged as dangerous
+/// ([`AutopilotConfig::flagged_removals`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FlaggedRemovals {
+    /// Leave for me: the card waits for the user.
+    #[default]
+    LeaveForMe,
+    /// "Approve dangerous commands after checking with supervisor model".
+    AskSupervisor,
+}
+
+/// What Autopilot does on All but limits with the GitHub CLI (`gh`) commands that change
+/// something on GitHub, beyond the ones a hard limit already covers whatever this says (merging,
+/// creating pull requests and comments, releases, running workflows). A held command is declined
+/// like a hard limit left off (server/src/server/autopilot_hard_limits/github.rs says which
+/// command is which; server/src/server/autopilot_answers.rs reads the choice).
+///
+/// CDXC:Autopilot 2026-12-01 DECISION:
+/// User (Q316, which GitHub CLI commands Autopilot approves): "new toggle about this specifically. let user pick between options u shared here (hold risky, hold all, allow all)". Then, shown the row as a segmented control with those three (Q324 "ship", Q325 default "allow all"): "we need one like \"check commands with supervisor\" <- might replace one of those options you're showing and do a dropdown not a split button". Then, shown the dropdown with four choices and asked whether to keep all four (Q327 "ship", Q328): "drop hold all". So it is one dropdown with three choices: Allow all (the default), Check them with the supervisor, which hands each such command to Autopilot's supervisor the way a removal Claude flags as dangerous is handed to it (server/src/server/autopilot_github_check.rs), and Hold the risky ones. "Hold all of them" was never released; a saved `holdAll` reads as Hold the risky ones, the nearest choice left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GhCommands {
+    /// These commands are approved, as before the choice existed.
+    #[default]
+    AllowAll,
+    /// Each of them is approved only once Autopilot's supervisor has checked it; the
+    /// supervisor may decline it and tell the agent what to do instead.
+    CheckSupervisor,
+    /// Hold the ones that are hard to undo or touch access: deleting anything, a repository
+    /// created, renamed, archived, transferred or edited, secrets and variables, SSH and GPG
+    /// keys, signing out. The rest are approved.
+    #[serde(alias = "holdAll")]
+    HoldRisky,
+}
+
+impl GhCommands {
+    /// Whether going from `before` to this lets Autopilot run a command it would not run
+    /// before, which only the user may choose. Nothing lets more through than Allow all;
+    /// between the supervisor's check and Hold the risky ones each lets through something
+    /// the other does not.
+    pub fn lets_more_than(self, before: Self) -> bool {
+        self != before && before != Self::AllowAll
+    }
+}
+
 /// A project's or a session's own setting, against the scope's default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,14 +228,18 @@ pub struct AutopilotConfig {
     /// CDXC:Autopilot 2026-11-18 DECISION:
     /// User: read-only threads must not get stuck on an approval ("agent is getting stuck on this which i dont want to happen", "we need to fix this"), and "yes do this but add a toggle for it in settings that ppl can toggle on if they want". Off (the default), Autopilot never takes a read-only thread out of read-only and never leaves it waiting either: it approves what only reads, answers a plan exit with "No, keep planning" and a note, and declines edits and commands (server/src/server/autopilot_answers.rs). On, it approves the plan exit with the Yes that fits the tier, and the thread's later cards are judged like any thread's.
     pub read_only_leave_plan: bool,
-    /// Leave a removal that Claude's safety check (or Ghostex's own reading of the command)
-    /// called dangerous to the user, at every level, instead of approving its card like any
-    /// other. On by default, with no row in Settings yet.
-    ///
-    /// CDXC:Autopilot 2026-11-30 WHY:
-    /// The security review of PR #880 found that Autopilot approves a Native Claude card for `rm -rf .`, `rm -rf *` or `rm -rf "$PWD"` after its minute (they are inside the project, so no hard limit), while a chat at Full permissions refuses the same command. The user's rule for flagged cards was "Autopilot can approve those anyways"; whether that covers such removals is their call (question Q248). Until they answer, the safe state is the default: Autopilot leaves these cards, and `{"op":"set","patch":{"leaveFlaggedRemovals":false}}` on `/api/autopilot` gives the old behaviour back. Only an approval becomes a wait: a card Autopilot declines anyway (a hard limit, a read-only thread) is still declined, so a read-only thread is not left waiting on it.
-    /// SEE-ALSO: server/src/server/autopilot_answers.rs (the verdict), server/src/acp/mod.rs `is_claude_flagged_removal`, server/src/server/autopilot_http.rs (turning it off counts as widening).
+    /// The old switch for [`AutopilotConfig::flagged_removals`], kept so an older client still
+    /// reads and sets it: `true` is Leave for me, `false` the supervisor's check. Derived from
+    /// `flagged_removals` on every write.
     pub leave_flagged_removals: bool,
+    /// What Autopilot does with a removal Claude's safety check (or Ghostex's own reading of the
+    /// command) called dangerous, once its card would otherwise be approved. Absent from a file
+    /// written before it: then `leave_flagged_removals` names it.
+    ///
+    /// CDXC:Autopilot 2026-11-30 DECISION:
+    /// User (Q248): "Auto pilot should be able to approve these if user selects ″Approve dangerous commands after checking with supervisor model″. We don't click approve right away the supervisor has to approve this command first or here can reply to the agent that the command is dangerous and to use another command instead etc". Settings > Autopilot gets a choice for these cards: Leave for me (the default) or that option. With it, after the card's minute the rules never approve it: the supervisor gets the whole command, its folder, the project folder and Claude's warning, and either approves the card or declines it and tells the agent to do it another way. A supervisor that can't answer (at its limit, failing, not answering in time, Autopilot turned off) leaves the card for the user. The hard limits and the rule for a cut command still decide first, a card Autopilot declines anyway stays declined, and a read-only thread keeps its rule. Supersedes the 2026-11-30 WHY that left every such card for the user until Q248 was answered (the security review of PR #880: `rm -rf .` inside the project crossed no hard limit); there is no more "approve straight away".
+    /// SEE-ALSO: server/src/server/autopilot_answers.rs (the verdict), server/src/server/autopilot_judge.rs (the supervisor's check and its deadline), server/src/server/autopilot_http.rs (`decide --approve | --decline`, and turning it on counts as widening), server/src/autopilot/notes.rs (the playbook), server/src/acp/mod.rs `is_claude_flagged_removal`.
+    pub flagged_removals: Option<FlaggedRemovals>,
     /// "Use a limit reset when an account hits its limit": while Autopilot is on, a Claude account
     /// that a session Autopilot covers waits on, with no other account that has room, uses one of
     /// its banked limit resets (server/src/accounts/autopilot_reset.rs). Off by default, and only
@@ -195,6 +248,9 @@ pub struct AutopilotConfig {
     /// CDXC:Autopilot 2026-11-21 DECISION:
     /// User: "please add to sessions in ghostex the ability to see the resets for my claude accounts so i can enable this feature in the auto pilot to auto apply the reset." Settings > Accounts already had "Also use expiring Claude resets at a limit", which waits for a reset's last 24 hours; this one uses any reset Anthropic offers, soonest-expiring first, and only one whose grant clears the limit that is used up, so a Fable-only reset is never spent on the weekly limit (server/src/accounts/reset_watch.rs `decide`). It waits when the limit lifts on its own within 30 minutes. Each use goes to the security log and the bell.
     pub use_limit_resets: bool,
+    /// "GitHub commands" under Hard limits: which `gh` commands are held ([`GhCommands`]). A
+    /// client or a file from before it never names it, and it stays on Allow all.
+    pub gh_commands: GhCommands,
     /// The old two-choice setting, derived from `supervisor_pick` ([`SupervisorModel`]).
     pub supervisor: SupervisorModel,
     /// The agent, model and effort the supervisor starts on. Absent from a file written before
@@ -232,7 +288,9 @@ impl Default for AutopilotConfig {
             answer_approvals_set: false,
             read_only_leave_plan: false,
             leave_flagged_removals: true,
+            flagged_removals: None,
             use_limit_resets: false,
+            gh_commands: GhCommands::AllowAll,
             supervisor: SupervisorModel::OpusMedium,
             supervisor_pick: None,
             supervisor_fallbacks: Vec::new(),
@@ -249,7 +307,7 @@ pub fn session_key(project_id: &str, session_id: &str) -> String {
 }
 
 impl AutopilotConfig {
-    fn normalized(mut self) -> Self {
+    pub(crate) fn normalized(mut self) -> Self {
         self.sweep_seconds = self.sweep_seconds.clamp(SWEEP_MIN_SECS, SWEEP_MAX_SECS);
         if !ANSWER_WAITS.contains(&self.answer_after_minutes) {
             self.answer_after_minutes = 10;
@@ -278,6 +336,9 @@ impl AutopilotConfig {
             }
         }
         self.supervisor_fallbacks = fallbacks;
+        let flagged = self.flagged_removals();
+        self.flagged_removals = Some(flagged);
+        self.leave_flagged_removals = flagged == FlaggedRemovals::LeaveForMe;
         if self.tier == Tier::Heal {
             self.tier = Tier::Decide;
             self.answer_questions = false;
@@ -285,6 +346,16 @@ impl AutopilotConfig {
             self.answer_approvals_set = true;
         }
         self
+    }
+
+    /// What Autopilot does with a removal Claude flagged as dangerous.
+    pub fn flagged_removals(&self) -> FlaggedRemovals {
+        self.flagged_removals
+            .unwrap_or(if self.leave_flagged_removals {
+                FlaggedRemovals::LeaveForMe
+            } else {
+                FlaggedRemovals::AskSupervisor
+            })
     }
 
     /// The pick the supervisor starts on.
@@ -489,6 +560,17 @@ pub fn apply_patch(config: &mut AutopilotConfig, patch: &Value) {
                 .and_then(SupervisorModel::pick)
             {
                 next.supervisor_pick = Some(pick);
+            }
+        }
+        // An older client sets the old switch only: `true` is Leave for me, `false` the
+        // supervisor's check.
+        if patch.get("flaggedRemovals").is_none() {
+            if let Some(leave) = patch.get("leaveFlaggedRemovals").and_then(Value::as_bool) {
+                next.flagged_removals = Some(if leave {
+                    FlaggedRemovals::LeaveForMe
+                } else {
+                    FlaggedRemovals::AskSupervisor
+                });
             }
         }
         *config = next;

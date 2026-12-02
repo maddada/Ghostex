@@ -372,7 +372,9 @@ fn publish_cloned_project_presentation(
     either surface receives the URL immediately.
     */
     if let Ok(Some(project)) = repository.get_project(project_id) {
-        crate::project_git_remote::ensure_project_git_remote_probed(&project, true);
+        crate::project_git_remote::ensure_published_project_git_remote_probed_and_persist(
+            &db, &project, true,
+        );
         /*
         CDXC:Icons 2026-07-29 (discovered icons):
         A just-cloned repository has its icon on disk already, so discovering it

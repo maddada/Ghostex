@@ -250,18 +250,19 @@ impl ProjectIconCache {
         }
         self.entries.retain(|path, _| seen.contains(path.as_str()));
 
-        let mut stale: Vec<(i64, String)> = wanted
+        let mut stale: Vec<(i64, usize, String)> = wanted
             .into_iter()
-            .filter_map(|path| match self.entries.get(path) {
-                None => Some((i64::MIN, path.to_string())),
+            .enumerate()
+            .filter_map(|(order_index, path)| match self.entries.get(path) {
+                None => Some((i64::MIN, order_index, path.to_string())),
                 Some(entry) => {
                     let ttl = if entry.icon.is_some() {
                         PROJECT_ICON_TTL_MS
                     } else {
                         MISSING_PROJECT_ICON_TTL_MS
                     };
-                    (monotonic_now_ms - entry.probed_at_ms >= ttl)
-                        .then(|| (entry.probed_at_ms, path.to_string()))
+                    (monotonic_now_ms.saturating_sub(entry.probed_at_ms) >= ttl)
+                        .then(|| (entry.probed_at_ms, order_index, path.to_string()))
                 }
             })
             .collect();
@@ -269,7 +270,7 @@ impl ProjectIconCache {
         stale
             .into_iter()
             .take(MAX_PROJECT_ICON_PROBES_PER_PASS)
-            .map(|(_, path)| path)
+            .map(|(_, _, path)| path)
             .collect()
     }
 
