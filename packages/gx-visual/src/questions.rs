@@ -17,16 +17,16 @@
 //! ```
 //! ````
 //!
-//! The model is the page kit's (`server/src/visual_pages/kit.rs`): a choice question ends with
-//! "Other / none of these" and a note box, a recommended choice starts picked
-//! ([`FormQuestion::preselected`]), and the answers go back to the
+//! The model is the page kit's (`server/src/visual_pages/kit.rs`): a choice question ends with a
+//! note/custom-answer box (typing without picking a choice answers `"Other"` with that text), a
+//! recommended choice starts picked ([`FormQuestion::preselected`]), and the answers go back to the
 //! agent as the same `<ghostex-page-answers>` message a page sends, keyed by each question's `name`
 //! (its title when it has none), a note as `"<key> (note)"`, and a form of two or more questions
 //! ends with a notes box whose text arrives last, as `"Additional notes"` ([`notes_key`]). A question
 //! left blank when the form is sent, text questions too, arrives as the value `"skipped"` ([`SKIPPED`]).
 //!
 //! CDXC:SessionChat 2026-10-11 DECISION:
-//! User: questions an agent asks are answered in a form inside the chat itself (desktop and phone), not one question at a time and not by typing letters: all questions at once, selectable choices with nothing preselected (clicking again clears), the automatic "Other / none of these" with a note box, text questions, and one Send button. Any agent writes it as a ```questions block, the answers go back as a message, and the form then shows as answered. Pages (gx-questions) stay only for questions that need visuals.
+//! User: questions an agent asks are answered in a form inside the chat itself (desktop and phone), not one question at a time and not by typing letters: all questions at once, selectable choices with nothing preselected (clicking again clears), a custom-answer / note box, text questions, and one Send button. Any agent writes it as a ```questions block, the answers go back as a message, and the form then shows as answered. Pages (gx-questions) stay only for questions that need visuals.
 //!
 //! CDXC:SessionChat 2026-10-11 SEE-ALSO:
 //! packages/gx-chat-core/src/transcript/native_markdown.rs marks the fence with this id; packages/gx-chat-core/src/questions/forms.rs keeps the reader's picks and sends them; apps/desktop/src/app/native_chat/question_form.rs and apps/mobile/app/src/chat/native/transcript/QuestionForm.tsx draw it; server/src/ghostex_cli/visual.rs checks a block; server/src/ghostex_cli/visual_guide.md teaches the grammar. Change them together.
@@ -34,8 +34,16 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// The choice every choice question ends with.
-pub const OTHER_CHOICE: &str = "Other / none of these";
+/// The answer value sent when the reader types their own answer without picking a choice.
+pub const OTHER_CHOICE: &str = "Other";
+/// Earlier value sent when choice questions had an explicit "Other / none of these" row; still
+/// accepted when reading saved answers and transcripts.
+pub const LEGACY_OTHER_CHOICE: &str = "Other / none of these";
+
+/// Whether an answer value represents the free-text "Other" answer (current or legacy).
+pub fn is_other_choice(value: &str) -> bool {
+    value == OTHER_CHOICE || value == LEGACY_OTHER_CHOICE
+}
 /// The answer a skipped question sends, whatever kind of question it is.
 ///
 /// CDXC:SessionChat 2026-10-16 DECISION:

@@ -18,7 +18,7 @@
 //! title or tag) and `data-choice` (the choice's value, label or letter), usually the element
 //! holding the variant's title and its mockup, gets a Pick button at the right end of its first
 //! heading's row that picks that choice (and shows it picked, both there and in the question). It
-//! gets no note box (the reader's notes go in the question's own "Note (optional)" box).
+//! gets no note box (the reader's notes go in the question's own note / custom-answer box).
 //!
 //! ```html
 //! <section data-question="Q1" data-choice="tabs"><h3>A. Tabs</h3>…mockup…</section>
@@ -62,8 +62,9 @@
 //! User, on a published page whose sections ran from the window's left edge while its title sat in the centred column, with the Pick button at the far right: "why is the stuff u shared here not centered … pls fix and make future generated ones … not have this issue", then picked the Editorial look and 720/1120 widths. `<gx-wide>` used to span the window, and its auto margins centred only children with their own width, so headings, notes and frame wrappers started at the left edge; it is now a bounded centred band whose content is centred as a group.
 //!
 //! A choice question
-//! (`multiple` for several picks) letters its choices, ends with "Other / none of these", and has
-//! a note box; a `type="text"` question is a text box. A question left blank when the answers are
+//! (`multiple` for several picks) letters its choices and ends with a custom-answer / note box
+//! (typing without picking a choice answers `"Other"` with that text); a `type="text"` question is
+//! a text box. A question left blank when the answers are
 //! sent goes as `"skipped"`, and the kit adds a Skip all button that sends every question as
 //! `"skipped"` at once (see the
 //! SessionChat 2026-10-16 DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs). The kit adds the send button, posts the answers with `ghostex.submit`
@@ -217,8 +218,6 @@ gx-question.gx-answered .gx-choice[aria-checked=true] .gx-mark{border-color:var(
 .gx-letter{flex:none;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;margin-top:1px;border:1px solid color-mix(in srgb,var(--gx-fg) 12%,transparent);border-radius:5px;background:color-mix(in srgb,var(--gx-bg) 50%,transparent);font:500 11px/16px var(--font-mono);color:var(--gx-muted);text-align:center}
 .gx-choice[aria-checked=true] .gx-letter{color:var(--gx-fg)}
 .gx-choice-body{flex:1;min-width:0;font-weight:500}
-.gx-other .gx-choice-body{color:var(--gx-card-muted)}
-.gx-other[aria-checked=true] .gx-choice-body{color:inherit}
 .gx-rec{margin-left:8px;vertical-align:top;margin-top:1px}
 .gx-choice-body small{display:block;color:var(--gx-muted);font-size:13px;font-weight:400;line-height:19px;margin-top:1px}
 .gx-note,.gx-text{display:block;width:0;min-width:100%;box-sizing:border-box;margin:8px 0 0;min-height:34px;resize:vertical;field-sizing:content;font:inherit;font-size:13.5px;line-height:20px;color:var(--gx-fg);background:var(--gx-option);border:1px solid var(--gx-card-border);border-radius:9px;padding:6px 10px}
@@ -400,9 +399,6 @@ gx-question.gx-q-tied>.gx-choices{display:none}
 .gx-picked-chip>.gx-picked-go:only-child{padding-right:6px}
 .gx-picked-none{font-size:12.5px;color:var(--gx-muted)}
 .gx-picked-none>button{border:0;background:none;padding:0;color:var(--gx-fg);font:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
-.gx-pickbar>.gx-other{width:auto;flex:none;margin-left:auto;padding:2px 9px;gap:6px;border-radius:7px;font-size:12px;line-height:20px}
-.gx-pickbar>.gx-other .gx-mark{width:12px;height:12px;margin-top:4px}
-.gx-pickbar>.gx-other .gx-letter{display:none}
 /* The bar at the bottom while a list's rows are on screen: what is picked there, the page's count, Send. It takes the answered pill's place. */
 .gx-rowbar{position:fixed;left:50%;bottom:max(var(--gx-gutter,16px),env(safe-area-inset-bottom,0px));z-index:21;transform:translateX(-50%);box-sizing:border-box;width:min(var(--gx-text-width,720px),calc(100% - 2*var(--gx-gutter,16px)));display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:7px 7px 7px 14px;border-radius:14px;border:1px solid var(--gx-card-border);background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);color:var(--gx-muted);font:13px/18px var(--font-sans);opacity:0;visibility:hidden;transition:opacity .15s,visibility .15s}
 .gx-rowbar.gx-on{opacity:1;visibility:visible}
@@ -466,7 +462,8 @@ gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-col
 /// CDXC:SessionChat 2026-12-01 WHY:
 /// The kit's note and text boxes are `contenteditable` boxes drawn over hidden textareas, so a page's own key handler that skips `input` and `textarea` still takes the reader's keys there. A page with an embedded slide or deck sample that steps on the arrow keys ("GITEX animated deck: plan", reported on Windows) stopped Left and Right from moving the caret in the "Other" note. Each box stops its key events from bubbling past itself, so the page's window and document handlers never see what the reader types; the kit's mention menu still sees them first (it listens while capturing), and Escape and Ctrl or Cmd+Enter (send) still bubble to the kit and the window.
 pub(super) const KIT_SCRIPT: &str = r#"<script>(function(){
-var OTHER="Other / none of these",SKIPPED="skipped",NOTES="Additional notes",OWN_NOTES=/^(anything else|any other|additional notes|other notes|notes|comments?)\b/i;
+var OTHER="Other",LEGACY_OTHER="Other / none of these",SKIPPED="skipped",NOTES="Additional notes",OWN_NOTES=/^(anything else|any other|additional notes|other notes|notes|comments?)\b/i;
+function isOther(v){return v===OTHER||v===LEGACY_OTHER;}
 var IMAGE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 8h.01"/><path d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"/><path d="m3 16 5-5c.928-.893 2.072-.893 3 0l5 5"/><path d="m14 14 1-1c.928-.893 2.072-.893 3 0l3 3"/></svg>';
 var TILE_ICON='<svg class="gx-q-wait" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5 3.6 5.6 5.5 3.6M2.5 10.5l1.1 1.1 1.9-2M8 4.6h5.5M8 10.6h5.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="gx-q-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5V11.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.6 6.2a1.5 1.5 0 1 1 2.1 1.4c-.5.2-.7.5-.7 1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="10" r=".7" fill="currentColor"/></svg><span class="gx-q-badge gx-ask"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3.4 3.6a1.7 1.7 0 1 1 2.4 1.5c-.5.25-.8.55-.8 1.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="5" cy="8.1" r=".8" fill="currentColor"/></svg></span><span class="gx-q-badge gx-check"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5.2 4.2 7.4 8 2.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
@@ -775,10 +772,12 @@ function question(qe,index,used,changed){
       lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(!!area.value.trim());qe.classList.add("gx-outside-preview");area.readOnly=true;area.hidden=!area.value.trim();},
       unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");area.readOnly=false;area.hidden=false;live();}};
   }
-  var list=el("div","gx-choices"),choices=[];
+  var list=el("div","gx-choices"),choices=[],legacyOther=false;
   list.setAttribute("role",multiple?"group":"radiogroup");list.setAttribute("aria-labelledby",titleId);
-  var note=el("textarea","gx-note");note.rows=1;note.setAttribute("aria-label","Note");note.addEventListener("input",notify);
-  function sync(){note.placeholder=other.on()?"What would you prefer instead? (optional)":"Note (optional)";if(note.__gxBox)boxState(note);}
+  var note=el("textarea","gx-note");note.rows=1;
+  function syncNotePlaceholder(){var hint=choices.some(function(c){return c.on();})?"Add a note (optional)":"Or type your own answer";if(note.placeholder!==hint){note.placeholder=hint;note.setAttribute("aria-label",hint);if(note.__gxBox)boxState(note);}}
+  syncNotePlaceholder();
+  note.addEventListener("input",function(){legacyOther=false;notify();});
   function choice(nodes,value,recommended,label,picked){
     var button=el("button","gx-choice"),body=el("span","gx-choice-body"),index=choices.length,letter=index<26?String.fromCharCode(97+index):String(index+1);
     button.type="button";button.setAttribute("role",multiple?"checkbox":"radio");button.setAttribute("aria-checked","false");
@@ -786,25 +785,26 @@ function question(qe,index,used,changed){
     nodes.forEach(function(node){body.append(node);});
     if(recommended)body.insertBefore(el("span","gx-rec","Recommended"),body.querySelector(":scope>small"));
     button.append(el("span","gx-mark"),body,el("span","gx-letter",letter));list.append(button);
-    var c={button:button,value:value,label:label,letter:letter,recommended:!!recommended,picked:!!picked,on:function(){return button.getAttribute("aria-checked")==="true";},set:function(v){button.setAttribute("aria-checked",v?"true":"false");}};
+    var c={button:button,value:value,label:label,letter:letter,recommended:!!recommended,picked:!!picked,on:function(){return button.getAttribute("aria-checked")==="true";},set:function(v){button.setAttribute("aria-checked",v?"true":"false");syncNotePlaceholder();}};
     /* A pick toggles; one of N replaces the pick. */
-    button.addEventListener("click",function(){var on=!c.on();if(on)choices.forEach(function(o){if(!multiple||o.exclusive||c.exclusive)o.set(false);});c.set(on);sync();notify();if(on&&c===other)note.focus();});
+    button.addEventListener("click",function(){legacyOther=false;var on=!c.on();if(on)choices.forEach(function(o){if(!multiple||o.exclusive||c.exclusive)o.set(false);});c.set(on);notify();});
     choices.push(c);return c;
   }
   choiceEls.forEach(function(ce){var label=labelText(ce);choice(kids(ce),(ce.getAttribute("value")||"").trim()||label,ce.hasAttribute("recommended"),label,ce.hasAttribute("picked"));});
-  var other=choice([document.createTextNode(OTHER)],OTHER,false,OTHER);other.button.classList.add("gx-other");
-  has=function(){return choices.some(function(c){return c.on();})||!!note.value.trim();};
-  sync();qe.append(list,note);
-  return{el:qe,title:title,key:key,tag:(tag||"").trim(),multiple:multiple,choices:choices,collect:function(out){var on=choices.filter(function(c){return c.on();}).map(function(c){return c.value;});
-      var written=note.value.trim();out[key]=on.length?(multiple?on:on[0]):written?null:SKIPPED;if(written)out[key+" (note)"]=written;},
+  has=function(){return choices.some(function(c){return c.on();})||!!note.value.trim()||legacyOther;};
+  qe.append(list,note);
+  return{el:qe,title:title,key:key,tag:(tag||"").trim(),multiple:multiple,isChoice:true,choices:choices,collect:function(out){var on=choices.filter(function(c){return c.on();}).map(function(c){return c.value;});
+      var written=note.value.trim();out[key]=on.length?(multiple?on:on[0]):(written||legacyOther)?(multiple?[OTHER]:OTHER):SKIPPED;if(written)out[key+" (note)"]=written;},
     restore:function(answers){var v=answers[key],picked=Array.isArray(v)?v:v==null?[]:[v];
       choices.forEach(function(c){c.set(picked.indexOf(c.value)>=0);});
-      note.value=typeof answers[key+" (note)"]==="string"?answers[key+" (note)"]:"";sync();live();},
-    prefill:function(){var marked=choices.some(function(c){return c.picked;}),blank=(qe.getAttribute("preselect")||"").trim().toLowerCase()==="false",first=true;
-      choices.forEach(function(c){var on=(marked?c.picked:c.recommended&&!blank)&&(multiple||first);if(on)first=false;c.set(on);});sync();live();},
-    lock:function(){answered(choices.some(function(c){return c.on();})||!!note.value.trim());choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;if(!note.value)note.hidden=true;},
-    lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(choices.some(function(c){return c.on();})||!!note.value.trim());qe.classList.add("gx-outside-preview");choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;note.hidden=!note.value.trim();},
-    unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");choices.forEach(function(c){c.button.disabled=false;});note.readOnly=false;note.hidden=false;sync();live();}};
+      note.value=typeof answers[key+" (note)"]==="string"?answers[key+" (note)"]:"";
+      legacyOther=!choices.some(function(c){return c.on();})&&!note.value.trim()&&picked.some(isOther);
+      if(note.__gxBox)boxState(note);live();},
+    prefill:function(){legacyOther=false;var marked=choices.some(function(c){return c.picked;}),blank=(qe.getAttribute("preselect")||"").trim().toLowerCase()==="false",first=true;
+      choices.forEach(function(c){var on=(marked?c.picked:c.recommended&&!blank)&&(multiple||first);if(on)first=false;c.set(on);});live();},
+    lock:function(){answered(has());choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;if(!note.value)note.hidden=true;},
+    lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(has());qe.classList.add("gx-outside-preview");choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;note.hidden=!note.value.trim();},
+    unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");choices.forEach(function(c){c.button.disabled=false;});note.readOnly=false;note.hidden=false;live();}};
 }
 /* The Pick button of one variant: at the right end of its heading's row (or a small head the kit adds when the variant has no heading), it clicks that choice, and shows it picked, here and in the question. `node` carries the picked ring. */
 function attachPick(node,heading,c,q){
@@ -822,10 +822,10 @@ function bindOptions(questions,orphans){
   cardNodes().forEach(function(node){
     var asked=(node.getAttribute("data-question")||"").trim(),wanted=(node.getAttribute("data-choice")||"").trim();
     var q=questions.filter(function(x){return asksFor(asked,x)&&x.choices.length;})[0];
-    var c=q&&q.choices.filter(function(x){return !x.button.classList.contains("gx-other")&&(x.value===wanted||x.label===wanted||x.letter===wanted.toLowerCase());})[0];
+    var c=q&&q.choices.filter(function(x){return x.value===wanted||x.label===wanted||x.letter===wanted.toLowerCase();})[0];
     if(!c){
       if(window.console)console.warn("ghostex: no choice \""+wanted+"\" in question \""+asked+"\"");
-      orphans.push({question:asked,choice:wanted,label:cardLabel(node),found:!!q,tag:q?q.tag:"",title:q?q.title:"",choices:q?q.choices.filter(function(x){return !x.button.classList.contains("gx-other");}).map(function(x){return x.value;}):[]});
+      orphans.push({question:asked,choice:wanted,label:cardLabel(node),found:!!q,tag:q?q.tag:"",title:q?q.title:"",choices:q?q.choices.map(function(x){return x.value;}):[]});
       return;
     }
     var heading=/^H[1-6]$/.test(node.tagName)?node:node.querySelector("h1,h2,h3,h4,h5,h6");
@@ -848,7 +848,7 @@ function autoTie(questions,explicit){
   });
   questions.forEach(function(q){
     var qe=q.el,before=prev;prev=qe;
-    var real=q.choices.filter(function(c){return !c.button.classList.contains("gx-other");});
+    var real=q.choices;
     if(!real.length||tied.indexOf(q)>=0)return;
     function above(n){return(!before||(before.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING))&&(qe.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_PRECEDING)&&!n.contains(qe);}
     var hits=[],lettered=false;
@@ -1020,7 +1020,7 @@ function repeatedLists(questions,tiedQs){
   var report=[],prev=null;
   questions.forEach(function(q){
     var qe=q.el,before=prev;prev=qe;if(tiedQs.indexOf(q)>=0)return;
-    var real=q.choices.filter(function(c){return !c.button.classList.contains("gx-other");});if(real.length<3)return;
+    var real=q.choices;if(real.length<3)return;
     function above(nd){return(!before||(before.compareDocumentPosition(nd)&Node.DOCUMENT_POSITION_FOLLOWING))&&(qe.compareDocumentPosition(nd)&Node.DOCUMENT_POSITION_PRECEDING)&&!nd.contains(qe);}
     var tokens=real.map(function(c){return idToken(c.label)||idToken(c.value);}),texts=[],walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),t;
     while((t=walk.nextNode())){var p=t.parentElement;if(!p||!t.data.trim()||p.closest("gx-question,script,style,textarea,.gx-tally,.gx-rowbar")||!above(t))continue;texts.push(t);}
@@ -1076,22 +1076,22 @@ function rowList(q,rows,changed){
   return L;
 }
 function esc(t){return String(t).replace(/[&<>"]/g,function(ch){return{"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[ch];});}
-/* A question whose every choice has its row or picture shows what was picked as chips (a click goes back to it, × clears it), Other and its note box, not its choices again. A question with any choice that has neither keeps its list, in sync with the rows. */
+/* A question whose every choice has its row or picture shows what was picked as chips (a click goes back to it, × clears it) and its custom-answer / note box, not its choices again. A question with any choice that has neither keeps its list, in sync with the rows. */
 function tidyCards(questions,ties){
   var cards=[];
   questions.forEach(function(q){
-    var real=q.choices.filter(function(c){return !c.button.classList.contains("gx-other");}),mine=ties.filter(function(t){return t.q===q;});
+    var real=q.choices,mine=ties.filter(function(t){return t.q===q;});
     if(!real.length||!real.every(function(c){return mine.some(function(t){return t.c===c;});}))return;
-    var qe=q.el,list=qe.querySelector(".gx-choices"),other=q.choices.filter(function(c){return c.button.classList.contains("gx-other");})[0];
+    var qe=q.el,list=qe.querySelector(".gx-choices");
     // Not "gx-picked": attachPick puts that class on a picked mockup card, and this bar's flex layout squashed the card.
     var bar=el("div","gx-pickbar"),chips=el("span","gx-picked-chips"),rowsOf=mine.some(function(t){return t.node.classList.contains("gx-row");});
-    bar.append(el("span","gx-picked-label",rowsOf?"Picked above":"Picked"),chips);if(other)bar.append(other.button);
+    bar.append(el("span","gx-picked-label",rowsOf?"Picked above":"Picked"),chips);
     list.before(bar);qe.classList.add("gx-q-tied");
     function nodeOf(c){var t=mine.filter(function(t){return t.c===c;})[0];return t&&t.node;}
     function show(node){if(!node)return;node.scrollIntoView({block:"center",behavior:"smooth"});if(node.classList.contains("gx-row"))node.focus({preventScroll:true});}
     cards.push({sync:function(){
       var locked=real.some(function(c){return c.button.disabled;}),on=real.filter(function(c){return c.on();});chips.textContent="";
-      if(!on.length){var none=el("span","gx-picked-none");if(locked||(other&&other.on()))none.textContent="Nothing picked";else{none.append("Nothing yet. ");var go=el("button",null,rowsOf?"Pick on the rows above":"Pick on the designs above");go.type="button";go.addEventListener("click",function(){show(nodeOf(real[0]));});none.append(go);}chips.append(none);}
+      if(!on.length){var none=el("span","gx-picked-none");if(locked)none.textContent="Nothing picked";else{none.append("Nothing yet. ");var go=el("button",null,rowsOf?"Pick on the rows above":"Pick on the designs above");go.type="button";go.addEventListener("click",function(){show(nodeOf(real[0]));});none.append(go);}chips.append(none);}
       on.forEach(function(c){var chip=el("span","gx-picked-chip"),tok=idToken(c.label),text=tok&&c.label.indexOf(tok)===0?tok:c.label,go=el("button","gx-picked-go",text);go.type="button";go.title=c.label;go.addEventListener("click",function(){show(nodeOf(c));});chip.append(go);
         if(!locked){var x=el("button",null,"×");x.type="button";x.setAttribute("aria-label","Clear "+c.label);x.addEventListener("click",function(){c.button.click();});chip.append(x);}chips.append(chip);});
     }});
@@ -1126,7 +1126,7 @@ function setup(root){
     q.unlock=function(){u0();o.note.readOnly=false;};});
   var cards=tidyCards(questions,explicit.concat(auto.options,rowTies));
   options=explicit.concat(auto.options,allRows,lists,cards);
-  var empty=questions.filter(function(q){return q.choices.length&&q.choices.every(function(c){return c.button.classList.contains("gx-other");});}).map(function(q){return{question:q.key,tag:q.tag,title:q.title};});
+  var empty=questions.filter(function(q){return q.isChoice&&!q.choices.length;}).map(function(q){return{question:q.key,tag:q.tag,title:q.title};});
   window.__ghostexKit={tied:explicit.length,auto:auto.report.auto,untied:auto.report.untied,rows:rowTies.length,repeated:repeated,made:made,empty:empty,orphans:orphans,loose:looseCards(root)};syncOptions();
   function refoldAll(){allRows.forEach(function(o){o.refold();});lists.forEach(function(L){L.sync();});}
   if(allRows.length){
@@ -1154,7 +1154,7 @@ function setup(root){
   /* "Anything else?": see the SessionChat 2026-11-04 DECISION on KIT_SCRIPT. */
   var last=questions[questions.length-1],notes=null,notesCard=null,notesTitleEl=null,notesOrigTitle=seen?"Reply about this page":"Anything else?",notesKey=seen?"reply":NOTES;
   for(var copy=2;questions.some(function(q){return q.key===notesKey||q.key+" (note)"===notesKey;});copy++)notesKey=NOTES+" ("+copy+")";
-  if(!(last&&!last.choices.length&&OWN_NOTES.test(last.title))){
+  if(!(last&&!last.isChoice&&!last.choices.length&&OWN_NOTES.test(last.title))){
     notesCard=el("div","gx-notes");var notesHead=el("div","gx-q-head"),notesTitle=el("div","gx-q-title",notesOrigTitle);notesTitle.id="gx-notes-title";notesTitleEl=notesTitle;
     notes=el("textarea","gx-text");notes.setAttribute("aria-labelledby","gx-notes-title");notes.placeholder=seen?"Write a reply about the page, or paste images (optional)":"Write anything more, or paste images (optional)";notes.__gxThumbs=true;
     notes.addEventListener("input",changed);notesHead.append(notesTitle);notesCard.append(notesHead,notes);

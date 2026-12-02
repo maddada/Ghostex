@@ -79,10 +79,13 @@ fn placeholder(question: &Value, draft: &Value) -> String {
             own
         };
     }
-    if draft["otherPicked"] == true {
-        "What would you prefer instead? (optional)".to_string()
+    let has_pick = draft["indices"]
+        .as_array()
+        .is_some_and(|indices| !indices.is_empty());
+    if has_pick {
+        "Add a note (optional)".to_string()
     } else {
-        "Note (optional)".to_string()
+        "Or type your own answer".to_string()
     }
 }
 
@@ -509,23 +512,13 @@ impl NativeChatView {
             return self.ask_card(head, Some(body), Vec::new(), None, p);
         }
         let questions = form["questions"].as_array().cloned().unwrap_or_default();
-        let other_label = text(form, "otherLabel");
         let body = div()
             .flex()
             .flex_col()
             .w_full()
             .min_w_0()
             .children(questions.iter().enumerate().map(|(index, question)| {
-                self.form_question(
-                    id,
-                    index,
-                    question,
-                    &form["drafts"][index],
-                    &other_label,
-                    enabled,
-                    p,
-                    cx,
-                )
+                self.form_question(id, index, question, &form["drafts"][index], enabled, p, cx)
             }))
             .when_some(self.form_notes(id, form, enabled, p, cx), |body, notes| {
                 body.child(notes)
@@ -727,7 +720,6 @@ impl NativeChatView {
         index: usize,
         question: &Value,
         draft: &Value,
-        other_label: &str,
         enabled: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
@@ -826,8 +818,7 @@ impl NativeChatView {
                        detail: String,
                        detail_view: Option<AnyElement>,
                        recommended: bool,
-                       picked: bool,
-                       other: bool| {
+                       picked: bool| {
                 self.ask_option(
                     AskOption {
                         id: format!("question-form-choice:{id}:{index}:{number}").into(),
@@ -839,7 +830,6 @@ impl NativeChatView {
                         // The letter the reader can refer to ("do b"), as a muted keycap at the row's end.
                         key: Some(choice_letter(number)),
                         recommended,
-                        other,
                         enabled,
                         answered,
                         action: json!({"type":"formChoice","form":id,"question":index,"choice":number}),
@@ -878,18 +868,8 @@ impl NativeChatView {
                     detail_view,
                     choice["recommended"] == true,
                     picked.contains(&(choice_index as u64)),
-                    false,
                 ));
             }
-            column = column.child(row(
-                choices.len(),
-                other_label.to_string(),
-                String::new(),
-                None,
-                false,
-                draft["otherPicked"] == true,
-                true,
-            ));
         }
         let written = text(draft, "other");
         let key = format!("{id}:{index}");
@@ -900,10 +880,15 @@ impl NativeChatView {
             _ if !written.trim().is_empty() => {
                 let shown = if question["text"] == true {
                     written
+                } else if picked.is_empty() {
+                    format!("Other: {written}")
                 } else {
                     format!("Note: {written}")
                 };
                 column = column.child(sent_note(shown, p));
+            }
+            _ if draft["otherPicked"] == true && !enabled => {
+                column = column.child(sent_note("Other".to_string(), p));
             }
             _ if skipped && !enabled => {
                 column = column.child(

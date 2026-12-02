@@ -374,9 +374,10 @@ fn shown_pick(text: &str, asked: Option<&FormQuestion>) -> String {
 }
 
 /// The choices a choice answer picked, as the card shows them one pill each, and whether
-/// "Other / none of these" was among them (it is left out of the picks: the question's note holds
-/// the reader's own words). `None` for a text answer, or for a page's answer that is too long or
-/// more than a line to read as a pick (a page's question carries no choices here).
+/// `"Other"` (or legacy `"Other / none of these"`) was among them (it is left out of the picks:
+/// the question's note holds the reader's own words). `None` for a text answer, or for a page's
+/// answer that is too long or more than a line to read as a pick (a page's question carries no
+/// choices here).
 ///
 /// CDXC:SessionChat 2026-11-17 DECISION:
 /// User picked Q3764 B from ~/.local/share/agent-work/Ghostex/answers-card/page.html: each answer on
@@ -394,10 +395,12 @@ fn answer_picks(value: &Value, asked: Option<&FormQuestion>) -> Option<(Vec<Stri
         }
         _ => return None,
     };
-    let other = items.contains(&ghostex_gx_visual::questions::OTHER_CHOICE);
+    let other = items
+        .iter()
+        .any(|item| ghostex_gx_visual::questions::is_other_choice(item));
     let picks: Vec<String> = items
         .into_iter()
-        .filter(|item| *item != ghostex_gx_visual::questions::OTHER_CHOICE)
+        .filter(|item| !ghostex_gx_visual::questions::is_other_choice(item))
         .map(|item| plain_words(&shown_pick(item, asked)))
         .collect();
     let fits = |pick: &String| pick.chars().count() <= MAX_PICK_CHARS && !pick.contains('\n');

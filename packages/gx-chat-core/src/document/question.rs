@@ -56,7 +56,8 @@ pub struct QuestionControls {
 pub struct QuestionDraft {
     pub indices: Vec<u32>,
     pub other: String,
-    /// A question form's "Other / none of these" is picked; `other` is then its note.
+    /// Legacy flag from saved drafts/answers where "Other" was picked explicitly; `other` holds
+    /// the typed answer text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub other_picked: bool,
     /// A question form's question was skipped (Skip all, or left blank when the form was sent): it is sent as `"skipped"`.

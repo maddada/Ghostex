@@ -90,8 +90,6 @@ fn form_height(form: &serde_json::Value) -> f32 {
                         height += DETAIL_LINE * lines(&detail, DETAIL_CHAR, CHOICE_WIDTH);
                     }
                 }
-                // Other / none of these.
-                height += ITEM_GAP + CHOICE_ROW;
             }
             if open {
                 height += ITEM_GAP + NOTE_BOX;

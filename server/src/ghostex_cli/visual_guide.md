@@ -287,9 +287,11 @@ mentions `ghostex-answer:`; older versions show plain links.
   `value` is what you receive (the label when there is none) and
   `recommended` adds a Recommended badge and opens it already picked. At most
   26 choices.
-- Write only the questions. The chat letters the choices, ends every choice
-  question with "Other / none of these" and a note box, and adds the Send
-  button. A recommended choice starts picked (every recommended one in a
+- Write only the questions. The chat letters the choices, puts a text box
+  under every choice question ("Or type your own answer" when nothing is
+  picked, switching to "Add a note (optional)" once a choice is picked; typing
+  with no pick sends `"Other"` with that text, or attaches the text as a note
+  to a pick), and adds the Send button. A recommended choice starts picked (every recommended one in a
   pick-any question), so the reader can send your recommendations as they
   are; they pick another or click it again to clear it. A question with no
   recommended choice, or with `"preselect": false`, starts blank. Use
@@ -343,8 +345,8 @@ mentions `ghostex-answer:`; older versions show plain links.
   {
     "Which layout should I build?": "tabs",
     "Which layout should I build? (note)": "keep search at the top",
-    "Which platforms first?": ["macOS", "Other / none of these"],
-    "Which platforms first? (note)": "Linux too",
+    "Which platforms first?": ["Other"],
+    "Which platforms first? (note)": "Linux only",
     "What should the new page be called?": null,
     "Which color scheme?": "skipped",
     "Additional notes": "ship macOS first, the rest can wait"
@@ -764,7 +766,7 @@ and `data-choice` (first bullet below), which gives it a Pick button:
 - **Every card's choice is written in its question.** For each tied card,
   the `<gx-question>` under it lists a `<gx-choice>` whose `value` is the
   card's `data-choice` (as `tabs` and `one page` above). A question with cards
-  above it and no `<gx-choice>` of its own shows only "Other / none of these"
+  above it and no `<gx-choice>` of its own shows no choices to pick
   in older Ghostex versions, so `ghostex visual check` fails it and prints
   the lines to add. Only rows (`<gx-pick>`, `data-pick`, below) make their own
   choices; cards never replace them. Cards that only compare (Today and a
@@ -838,10 +840,13 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   mark it with `recommended` where it already sits. A question whose choices
   run C, B, A under mockups A, B, C makes the reader pick the wrong one.
 - Write only that markup. When every choice of a question has its tied
-  variant or row, the question shows what was picked as chips, Other and its
-  note box, not the choices again (still write the `<gx-choice>` lines for
-  tied cards; only rows make their own). The kit letters the choices, ends every choice
-  question with "Other / none of these" and a note box, ends the page with
+  variant or row, the question shows what was picked as chips and its
+  text box, not the choices again (still write the `<gx-choice>` lines for
+  tied cards; only rows make their own). The kit letters the choices, puts a
+  text box ("Or type your own answer" when nothing is picked, switching to
+  "Add a note (optional)" once a choice is picked; typing with no pick sends
+  `"Other"` with that text, or adds a note to a pick) under every choice
+  question, ends the page with
   an "Anything else?" box (the reader can type there and paste images) just
   above the send button, and adds the send button. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
@@ -866,8 +871,8 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   {
     "Which layout should I build?": "tabs",
     "Which layout should I build? (note)": "keep search at the top",
-    "Which platforms first?": ["macOS", "Other / none of these"],
-    "Which platforms first? (note)": "Linux too",
+    "Which platforms first?": ["Other"],
+    "Which platforms first? (note)": "Linux only",
     "Additional notes": "keep search at the top [Image #1](/Users/me/…/shot.png)"
   }
   </ghostex-page-answers>
@@ -937,8 +942,8 @@ tied with `data-question` + `data-choice` still need their `<gx-choice>` lines
   and K, Space, O to open a row, N for its note). A row longer than about 16
   lines folds behind Show more, which names what it hides. Don't add any of
   this yourself, and don't shorten an item to fit: write it whole.
-- **The question** under the rows shows what was picked as chips, Other and
-  its note box. Give it the `title`, `tag`, `multiple` and a `<p>`, nothing
+- **The question** under the rows shows what was picked as chips and
+  its text box. Give it the `title`, `tag`, `multiple` and a `<p>`, nothing
   else. A `<gx-choice>` you do write for a row (to give it another label)
   is matched to the row by its value or label.
 - **The answers** have the usual shape: the picked values as a list (one

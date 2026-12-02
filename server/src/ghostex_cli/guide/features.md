@@ -3052,10 +3052,10 @@ there is nothing to install. Pages open in a sandbox and can't reach your
 computer's files or Ghostex.
 When the agent needs your decisions, it asks them in a Ghostex form right in
 the chat on desktop, web, and mobile: every question at once, with choices you click
-and a note box for each. Nothing is picked for you (the agent may mark the
-option it recommends), every choice question has an Other / none of these
-choice, and you can leave any question blank or click a choice again to clear
-it. A question you leave blank is sent to the agent as skipped, so it moves on
+and a box below them where you can add a note or type your own answer. Recommended
+options start picked so you can send them as they are; typing in the box without
+picking a choice sends your text as an "Other" answer, and you can leave any question
+blank or click a choice again to clear it. A question you leave blank is sent to the agent as skipped, so it moves on
 without asking again, and Skip all (or Ctrl+Shift+Enter, Cmd+Shift+Enter on
 macOS) sends right away with every question marked skipped, even ones you already picked. A
 form with more than one question also ends with an optional notes box

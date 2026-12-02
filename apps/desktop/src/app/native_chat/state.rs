@@ -407,6 +407,7 @@ pub(crate) struct NativeChatView {
     pub(super) async_answer_subscription: Option<Subscription>,
     pub(super) async_answer_echo: super::async_questions::AsyncAnswerEcho,
     pub(crate) answer_input: Option<(String, Entity<TextareaState>)>,
+    pub(super) answer_placeholder: &'static str,
     pub(crate) answer_subscription: Option<Subscription>,
     pub(super) terminal_dialog_input: Option<super::terminal_dialog::TerminalDialogInput>,
     /// The sign-in card's code box (notice.rs `sign_in_code_row`).
@@ -890,6 +891,7 @@ impl NativeChatView {
             async_answer_subscription: None,
             async_answer_echo: Default::default(),
             answer_input: None,
+            answer_placeholder: "",
             answer_subscription: None,
             terminal_dialog_input: None,
             sign_in_code: Default::default(),

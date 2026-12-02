@@ -357,8 +357,6 @@ pub(super) struct AskOption {
     /// The keycap at the row's end: a shortcut digit or the option's letter.
     pub key: Option<String>,
     pub recommended: bool,
-    /// "Other / none of these": its label stays muted until it is picked.
-    pub other: bool,
     pub enabled: bool,
     /// The question was answered and sent: a pick reads green, like the answers card.
     pub answered: bool,
@@ -541,7 +539,6 @@ impl NativeChatView {
             multiple,
             key,
             recommended,
-            other,
             enabled,
             action,
             ..
@@ -637,11 +634,7 @@ impl NativeChatView {
                                 div()
                                     .min_w_0()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if other && !picked {
-                                        p.card_muted
-                                    } else {
-                                        p.foreground
-                                    })
+                                    .text_color(p.foreground)
                                     .child(label.clone()),
                             )
                             .when(recommended, |line| line.child(recommended_mark(s, p))),

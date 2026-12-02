@@ -229,7 +229,7 @@ pub(super) fn names_questions(args: &Value) -> bool {
 #[derive(Default)]
 struct Given {
     options: Vec<usize>,
-    /// A free answer: a text question's answer, or "Other / none of these" with this note.
+    /// A free answer: a text question's answer, or `"Other"` with this text as its note.
     text: String,
     note: String,
     skip: bool,
@@ -526,11 +526,12 @@ fn page_answers(asked: &Asked, given: &[Option<&Given>]) -> Value {
         if !given.text.is_empty() {
             picked.push(json!(OTHER_CHOICE));
             note = given.text.clone();
+        } else if picked.is_empty() && !note.is_empty() {
+            picked.push(json!(OTHER_CHOICE));
         }
         let value = match (picked.is_empty(), question.multiple) {
             (false, true) => Value::Array(picked),
             (false, false) => picked.remove(0),
-            (true, _) if !note.is_empty() => Value::Null,
             (true, _) => json!(SKIPPED),
         };
         out.insert(question.key.clone(), value);
