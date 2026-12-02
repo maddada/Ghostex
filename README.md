@@ -241,32 +241,6 @@ Ghostex offers to install Chromium the first time you open the browser or code e
 
 Pair the phone app with Ghostex on your computer using Easy Connect, or use your existing Tailscale tailnet.
 
-## How it compares
-
-<details>
-<summary>Open the feature comparison</summary>
-
-| Feature                   | Ghostex | ChatGPT app | cmux |
-| ------------------------- | ------- | ----------- | ---- |
-| macOS support             | Yes     | Yes         | Yes  |
-| Windows support           | Yes     | Yes         | No   |
-| Linux support             | Yes     | Yes         | No   |
-| Open source               | Yes     | -           | Yes  |
-| Ghostty terminal          | Yes     | -           | Yes  |
-| Chromium Browser          | Yes     | Yes         | No   |
-| Chat GUI view             | Yes     | Yes         | No   |
-| Fully featured IDE        | Yes     | -           | -    |
-| Built-in Computer use     | Yes     | Yes         | -    |
-| Built-in Browser use      | Yes     | Yes         | Yes  |
-| Use any model             | Yes     | -           | Yes  |
-| Cross Model Orchestration | Yes     | -           | Yes  |
-| Rich Prompt Editor        | Yes     | N/A         | -    |
-| iOS                       | Yes     | Yes         | Yes  |
-| Android                   | Yes     | Yes         | Yes  |
-| Automations               | Yes     | Yes         | -    |
-
-</details>
-
 ## Privacy & Telemetry
 
 Ghostex sends minimal, anonymous usage telemetry (event counts, OS/version, and closed-enum feature usage) through your local `gxserver` to PostHog using a random per-install UUIDv4 to help us continue supporting and building Ghostex. It never sends prompts, replies, code, file paths, project names, credentials, third-party account IDs, custom CLI/tool names, custom extension names, or custom Boost names (unknown agents, local extensions, and custom Boosts report only `"custom"` or bucketed counts). PostHog derives country-only GeoIP on ingest and discards raw client IP addresses. On brand-new installs, nothing leaves your machine until first-run onboarding completes or is skipped, and daily/weekly events are strictly activity-gated so an idle daemon never phones home.
