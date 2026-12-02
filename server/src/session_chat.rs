@@ -349,6 +349,7 @@ pub enum SessionChatTranscriptAgent {
     Antigravity,
     Claude,
     Codex,
+    CommandCode,
     Copilot,
     Cursor,
     Dsh,
@@ -374,6 +375,7 @@ pub fn resolve_session_chat_transcript_agent(
         "antigravity" => Some(SessionChatTranscriptAgent::Antigravity),
         "claude" => Some(SessionChatTranscriptAgent::Claude),
         "codex" => Some(SessionChatTranscriptAgent::Codex),
+        "command-code" => Some(SessionChatTranscriptAgent::CommandCode),
         "copilot" => Some(SessionChatTranscriptAgent::Copilot),
         "cursor" => Some(SessionChatTranscriptAgent::Cursor),
         "empryo" => Some(SessionChatTranscriptAgent::Empryo),
@@ -395,6 +397,7 @@ pub fn session_chat_transcript_agent_id(agent: Option<&str>) -> Option<&'static 
         SessionChatTranscriptAgent::Antigravity => Some("antigravity"),
         SessionChatTranscriptAgent::Claude => Some("claude"),
         SessionChatTranscriptAgent::Codex => Some("codex"),
+        SessionChatTranscriptAgent::CommandCode => Some("command-code"),
         SessionChatTranscriptAgent::Copilot => Some("copilot"),
         SessionChatTranscriptAgent::Cursor => Some("cursor"),
         SessionChatTranscriptAgent::Empryo => Some("empryo"),
@@ -418,6 +421,7 @@ pub fn session_chat_line_decoder(agent: SessionChatTranscriptAgent) -> SessionCh
         SessionChatTranscriptAgent::Antigravity => decode_antigravity_transcript_line,
         SessionChatTranscriptAgent::Claude => decode_claude_transcript_line,
         SessionChatTranscriptAgent::Codex => decode_codex_transcript_line,
+        SessionChatTranscriptAgent::CommandCode => decode_commandcode_transcript_line,
         SessionChatTranscriptAgent::Copilot => decode_copilot_transcript_line,
         SessionChatTranscriptAgent::Cursor => decode_cursor_transcript_line,
         SessionChatTranscriptAgent::Empryo => decode_empryo_transcript_line,
@@ -440,6 +444,7 @@ pub fn session_chat_lifecycle_decoder(
         SessionChatTranscriptAgent::Antigravity => Some(decode_antigravity_turn_lifecycle),
         SessionChatTranscriptAgent::Claude => Some(decode_claude_turn_lifecycle),
         SessionChatTranscriptAgent::Codex => Some(decode_codex_turn_lifecycle),
+        SessionChatTranscriptAgent::CommandCode => Some(decode_commandcode_turn_lifecycle),
         SessionChatTranscriptAgent::Copilot => Some(decode_copilot_turn_lifecycle),
         SessionChatTranscriptAgent::Cursor => Some(decode_cursor_turn_lifecycle),
         SessionChatTranscriptAgent::Empryo => Some(decode_empryo_turn_lifecycle),
@@ -529,6 +534,7 @@ pub fn session_chat_lineage_extractor(
         SessionChatTranscriptAgent::Acp
         | SessionChatTranscriptAgent::Antigravity
         | SessionChatTranscriptAgent::Codex
+        | SessionChatTranscriptAgent::CommandCode
         | SessionChatTranscriptAgent::Copilot
         | SessionChatTranscriptAgent::Cursor
         | SessionChatTranscriptAgent::Empryo
@@ -1329,6 +1335,7 @@ pub use crate::session_chat_decode_acp::*;
 pub use crate::session_chat_decode_antigravity::*;
 pub use crate::session_chat_decode_claude::*;
 pub use crate::session_chat_decode_codex::*;
+pub use crate::session_chat_decode_commandcode::*;
 pub use crate::session_chat_decode_copilot::*;
 pub use crate::session_chat_decode_cursor::*;
 pub use crate::session_chat_decode_dsh::*;

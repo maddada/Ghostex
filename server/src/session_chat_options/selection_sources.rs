@@ -659,6 +659,8 @@ fn read_session_chat_transcript_selection(
             SessionChatOptionAgent::Copilot => return None,
             // dsh-tui's status line names the model and the level for the whole session.
             SessionChatOptionAgent::Dsh => return None,
+            // The stored reading below takes Command Code's model and effort from its transcript.
+            SessionChatOptionAgent::CommandCode => return None,
         })?;
     let path = crate::session_chat::resolve_session_chat_transcript_path(
         transcript_agent,
@@ -971,6 +973,11 @@ pub(super) fn read_session_chat_stored_selections(
         ) => crate::session_chat_pi_models::read_pi_family_selection(
             repository, project_id, session_id, agent,
         ),
+        Some(SessionChatOptionAgent::CommandCode) => {
+            crate::session_chat_commandcode_models::read_commandcode_selection(
+                repository, project_id, session_id,
+            )
+        }
         Some(SessionChatOptionAgent::Antigravity) => {
             crate::session_chat_antigravity_status::read_antigravity_context_selection(
                 repository, project_id, session_id,

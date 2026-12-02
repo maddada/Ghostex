@@ -51,6 +51,11 @@ pub(crate) fn gate(
                 return Some(forbidden(endpoint_path, request_id, message));
             }
             if let Some(message) =
+                commandcode_mode_route_refusal(state, caller, endpoint_path, &params)
+            {
+                return Some(forbidden(endpoint_path, request_id, message));
+            }
+            if let Some(message) =
                 super::flagged_card_gate::refusal(state, caller, endpoint_path, &params)
             {
                 return Some(forbidden(endpoint_path, request_id, message));
@@ -478,6 +483,59 @@ fn other_session_rename_refused(caller: &Principal, endpoint_path: &str, body: &
                 _ => true,
             })
         })
+}
+
+/// Whether a chat message's text is Command Code's `/mode` command (`/mode`, `/mode <name>`,
+/// `/mode:<name>`).
+fn is_mode_command(message: &str) -> bool {
+    crate::coordinators::trim_start_as_agents_do(message)
+        .strip_prefix("/mode")
+        .is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == ':')
+        })
+}
+
+/// Why a caller that is not one of the user's own devices may not use this chat route on a Command
+/// Code session, or `None`: the Shift+Tab key walks into Accept edits and Bypass, and a chat or
+/// queued message that starts with `/mode` sets a mode by name (CDXC:Security 2026-11-30 at
+/// `mode_needs_owner` in session_chat_model_selection.rs).
+fn commandcode_mode_route_refusal(
+    state: &AppState,
+    caller: &Principal,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+) -> Option<&'static str> {
+    if caller.is_user_device() {
+        return None;
+    }
+    let message = match endpoint_path {
+        "/api/sendSessionChatMessage"
+            if text(params, "key").is_some_and(|key| key.eq_ignore_ascii_case("shift-tab")) =>
+        {
+            "Only your own devices can raise a session's approval level."
+        }
+        "/api/sendSessionChatMessage"
+        | "/api/queueSessionChatPrompt"
+        | "/api/updateSessionChatQueuedPrompt"
+            if text(params, "text").is_some_and(is_mode_command) =>
+        {
+            "Only your own devices can send /mode to Command Code; an agent can pick Default or Plan instead."
+        }
+        _ => return None,
+    };
+    let (project_id, session_id) = (text(params, "projectId")?, text(params, "sessionId")?);
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return Some(message);
+    };
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    match repository.get_session(project_id, session_id) {
+        Ok(Some(session)) => (!crate::acp::session_is_acp(&session)
+            && crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref()
+                == Some("command-code"))
+        .then_some(message),
+        Ok(None) => None,
+        Err(_) => Some(message),
+    }
 }
 
 /// A Mode change, or a Kiro agent pick (which changes what the agent may do without asking).

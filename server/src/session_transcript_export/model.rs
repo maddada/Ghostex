@@ -241,16 +241,19 @@ pub(super) fn parse_transcript(
     The export is read against the terminal, so it renders the same active
     branch chat does: a rewind leaves its abandoned turns in the file, and
     exporting them put turns in the document that the session no longer has.
-    Claude only: every other agent's transcript is linear.
+    Claude and Command Code (a session tree whose last entry is the current
+    leaf); every other agent's export reads each line.
     */
-    let off_branch = if agent == SessionChatTranscriptAgent::Claude {
-        crate::session_chat_branch::claude_off_branch_line_indices(
-            source_path,
-            lines,
-            crate::session_chat::decode_claude_transcript_line,
-        )
-    } else {
-        std::collections::HashSet::new()
+    let off_branch = match agent {
+        SessionChatTranscriptAgent::Claude => {
+            crate::session_chat_branch::claude_off_branch_line_indices(
+                source_path,
+                lines,
+                crate::session_chat::decode_claude_transcript_line,
+            )
+        }
+        SessionChatTranscriptAgent::CommandCode => session_tree_off_branch_line_indices(lines),
+        _ => std::collections::HashSet::new(),
     };
     for (index, line) in lines.iter().enumerate() {
         if line.trim().is_empty() || off_branch.contains(&index) {
@@ -280,6 +283,7 @@ pub(super) fn parse_transcript(
                 parse_freebuff_record(&mut builder, line)
             }
             SessionChatTranscriptAgent::Dsh => parse_dsh_record(&mut builder, line),
+            SessionChatTranscriptAgent::CommandCode => parse_commandcode_record(&mut builder, line),
             SessionChatTranscriptAgent::OpenCode => parse_opencode_record(&mut builder, line),
             SessionChatTranscriptAgent::Muse => {
                 if let Some(message) = crate::session_chat_muse::decode_line(line, "muse") {
@@ -289,6 +293,40 @@ pub(super) fn parse_transcript(
         }
     }
     builder.finish()
+}
+
+/// The lines of a session tree (`id`, `parentId`) that are not on its active branch: the last
+/// entry and its ancestors, as the chat reader picks it
+/// (`read_pi_session_chat_transcript_tail_file`). Lines without an `id` stay.
+fn session_tree_off_branch_line_indices(lines: &[String]) -> std::collections::HashSet<usize> {
+    let text = |record: &Map<String, Value>, key: &str| {
+        record.get(key).and_then(Value::as_str).map(str::to_string)
+    };
+    let entries: Vec<(usize, String, Option<String>)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| match parse_json_line(line)? {
+            Value::Object(record) => Some((index, text(&record, "id")?, text(&record, "parentId"))),
+            _ => None,
+        })
+        .collect();
+    let parents: std::collections::HashMap<&str, Option<&str>> = entries
+        .iter()
+        .map(|(_, id, parent)| (id.as_str(), parent.as_deref()))
+        .collect();
+    let mut active = std::collections::HashSet::new();
+    let mut cursor = entries.last().map(|(_, id, _)| id.as_str());
+    while let Some(id) = cursor {
+        if !active.insert(id) {
+            break;
+        }
+        cursor = parents.get(id).copied().flatten();
+    }
+    entries
+        .iter()
+        .filter(|(_, id, _)| !active.contains(id.as_str()))
+        .map(|(index, _, _)| *index)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

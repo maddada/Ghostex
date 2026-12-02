@@ -437,6 +437,7 @@ to the file. Read the tree once, then apply the same tail/pagination contract
 as the linear transcript reader to the decoded active branch.
 */
 pub(crate) fn read_pi_session_chat_transcript_tail_file(
+    agent: SessionChatTranscriptAgent,
     file_path: &Path,
     limit: usize,
     include_trailing_line: bool,
@@ -515,6 +516,18 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
         cursor = by_id.get(id).and_then(|entry| entry.parent_id.as_deref());
     }
 
+    // Command Code writes the same tree with its own content blocks (session_chat_decode_commandcode.rs).
+    let (decode_entry, decode_lifecycle): (
+        fn(&str, &str) -> Vec<SessionChatMessage>,
+        SessionChatLifecycleDecoder,
+    ) = if agent == SessionChatTranscriptAgent::CommandCode {
+        (
+            decode_commandcode_transcript_entry,
+            decode_commandcode_turn_lifecycle,
+        )
+    } else {
+        (decode_pi_transcript_entry, decode_pi_turn_lifecycle)
+    };
     let mut chronological = Vec::new();
     // The newest turn boundary on the active branch (`decode_pi_turn_lifecycle`).
     let mut lifecycle = None;
@@ -523,15 +536,19 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
             continue;
         }
         let fallback_id = transcript_fallback_id(file_path, entry.offset);
-        if let Some(next) = decode_pi_turn_lifecycle(&entry.line, &fallback_id) {
+        if let Some(next) = decode_lifecycle(&entry.line, &fallback_id) {
             lifecycle = Some(next);
         }
-        for mut message in decode_pi_transcript_entry(&entry.line, &fallback_id) {
+        for mut message in decode_entry(&entry.line, &fallback_id) {
             message.byte_offset = Some(entry.offset);
             chronological.push((message, entry.offset));
         }
     }
-    let local_slash = crate::session_chat_omp_local::read_local_slash_messages(file_path);
+    let local_slash = if agent == SessionChatTranscriptAgent::Pi {
+        crate::session_chat_omp_local::read_local_slash_messages(file_path)
+    } else {
+        Vec::new()
+    };
     if !local_slash.is_empty() {
         let max_real_ts = chronological
             .iter()
@@ -612,8 +629,12 @@ fn read_session_chat_transcript_tail_file_for_agent(
     end_offset: Option<u64>,
     decode_lifecycle: Option<SessionChatLifecycleDecoder>,
 ) -> std::io::Result<SessionChatTailFileResult> {
-    if agent == SessionChatTranscriptAgent::Pi {
+    if matches!(
+        agent,
+        SessionChatTranscriptAgent::Pi | SessionChatTranscriptAgent::CommandCode
+    ) {
         read_pi_session_chat_transcript_tail_file(
+            agent,
             file_path,
             limit,
             include_trailing_line,

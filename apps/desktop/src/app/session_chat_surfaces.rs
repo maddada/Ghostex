@@ -117,8 +117,10 @@ impl GhostexGpuiApp {
         // CDXC:SessionChat 2026-09-15 WHY:
         // A manually launched Codex can defer its first hook/session identity until the first prompt (reproduced with native Windows Codex 0.154).
         // The live terminal already accepts that prompt, so chat must be able to open before a transcript exists, just as it does for sidebar-created drafts.
+        // Command Code writes its conversation file only with the first message (session_chat_commandcode.rs), so it takes the same path.
         session.is_draft
-            || (session.presentation_state.is_running() && session.agent_icon == Some("codex"))
+            || (session.presentation_state.is_running()
+                && matches!(session.agent_icon, Some("codex" | "command-code")))
             // A Claude cloud session's chat is its claude.ai page (claude_cloud_chat_page.rs).
             || session.agent_icon == Some(ghostex_gx_core::CLAUDE_CLOUD_AGENT_ID)
             || session

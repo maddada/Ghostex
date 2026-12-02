@@ -2810,6 +2810,24 @@ commands and settings stay in the terminal; a session running the Claude or
 Codex kernel shows no chat. Until you finish DeepSeek Harness's first-run guide
 once (in its terminal), each new session opens on that guide, and a chat message
 waits until you finish or skip it.
+Command Code chats show your messages, its replies and thinking, the tools it
+runs with their results and pictures, and its compaction summaries, and they can
+be exported like any other chat. A new session's chat opens right away and takes
+your first message; the conversation shows in it once Command Code has written
+it, which it does with its first reply, and a woken session resumes the same
+conversation. Ghostex's hooks for Command Code tell it which conversation a
+session is in. Without them, a second session in the same folder as an idle one
+that already has a conversation may show an empty chat until the first one is
+used again, and after `/clear` the chat stays on the old conversation; install
+its hooks in Settings > Agents to fix both. The model pill shows the model and
+reasoning effort Command Code is running; its menu lists the models of your
+Command Code plan and the efforts the chosen model offers, and a pick types
+`/model` and `/effort` into the session (Command Code saves them as its defaults
+too). The mode button switches between Default, Accept edits, Plan and Bypass;
+Don't-ask can only be chosen when Command Code starts. Only you, from Ghostex on
+your computer or phone, can pick Accept edits or Bypass or send `/mode` in the
+chat; an agent can pick Default or Plan. Its questions, plan reviews, permission
+prompts and its other commands and settings stay in the terminal.
 GitHub Copilot chats show its replies, the commands it runs, the files it reads,
 creates and edits with their changes, and its thinking when the model shares it.
 When Copilot asks for approval (in Manual Approval mode), the request appears as

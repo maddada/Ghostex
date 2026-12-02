@@ -147,7 +147,7 @@ pub fn native_option_menus(
     let queued_controls = params.non_cli_mode
         || matches!(
             catalog.map(|catalog| catalog.model_icon.as_str()),
-            Some("codex") | Some("claude") | Some("antigravity-cli")
+            Some("codex") | Some("claude") | Some("antigravity-cli") | Some("command-code")
         );
     let caps = OptionCaps {
         can_pick_model: params.can_pick_model,

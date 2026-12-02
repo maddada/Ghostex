@@ -721,10 +721,18 @@ pub(crate) fn is_agent_command_subcommand_name(value: &str) -> bool {
 
 pub(crate) fn get_terminal_title_detected_agent_name(title: &str) -> Option<String> {
     let normalized = normalize_spaces(title);
-    ["antigravity", "claude", "codex", "copilot", "cursor", "pi"]
-        .into_iter()
-        .find(|agent| is_explicit_agent_program_terminal_title(&normalized, agent))
-        .map(str::to_string)
+    [
+        "antigravity",
+        "claude",
+        "codex",
+        "command-code",
+        "copilot",
+        "cursor",
+        "pi",
+    ]
+    .into_iter()
+    .find(|agent| is_explicit_agent_program_terminal_title(&normalized, agent))
+    .map(str::to_string)
 }
 
 pub(crate) fn is_explicit_agent_program_terminal_title(title: &str, agent_name: &str) -> bool {
@@ -734,6 +742,10 @@ pub(crate) fn is_explicit_agent_program_terminal_title(title: &str, agent_name: 
             lower == "agy" || lower == "\u{1f514} agy"
         }
         "claude" => strip_one_leading_title_marker(title).eq_ignore_ascii_case("Claude Code"),
+        // Command Code titles its terminal `⌘ Command Code · <folder> · <model>` until the
+        // conversation has a name. Only that exact start counts: a shell or program whose own
+        // title begins "Command Code…" is not the agent.
+        "command-code" => title.starts_with("\u{2318} Command Code \u{b7} "),
         "codex" => matches!(
             strip_braille_dot_prefix(title)
                 .to_ascii_lowercase()

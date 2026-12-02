@@ -265,7 +265,7 @@ fn model_menu_pick_action(
 
 /// Switches a new chat to `agent_id`, started on `model`.
 ///
-/// CDXC:Drafts 2026-11-30 WHY: The model rides the switch itself for every agent whose launch takes one (gxserver's `launch_plan.rs` `apply_requested_agent_model`), so it reaches the new agent only and stays this chat's choice. Sending it once the chat read the session as the new agent raced the old agent's Native host, which stays connected about 0.3 s after the switch answers: a Cursor model reached Claude and was saved as Cursor's default. Only OpenCode (gxserver refuses its launch model outside a coordinator), and dsh, Kiro and fx (their launches take no model, so gxserver refuses one) still wait for the new agent to run (`settle::deliver_draft_handoff_model`).
+/// CDXC:Drafts 2026-11-30 WHY: The model rides the switch itself for every agent whose launch takes one (gxserver's `launch_plan.rs` `apply_requested_agent_model`), so it reaches the new agent only and stays this chat's choice. Sending it once the chat read the session as the new agent raced the old agent's Native host, which stays connected about 0.3 s after the switch answers: a Cursor model reached Claude and was saved as Cursor's default. Only OpenCode (gxserver refuses its launch model outside a coordinator), and dsh, Kiro, fx and Command Code (their launches take no model, so gxserver refuses one) still wait for the new agent to run (`settle::deliver_draft_handoff_model`).
 fn switch_draft_to(
     state: &mut ChatState,
     context: &ChatContext,
@@ -282,6 +282,7 @@ fn switch_draft_to(
             | ModelPickerProvider::Dsh
             | ModelPickerProvider::Kiro
             | ModelPickerProvider::Fx
+            | ModelPickerProvider::CommandCode
     );
     // Cursor keeps the effort inside its model ids and refuses a launch effort.
     let launch_effort = launch_model && provider != ModelPickerProvider::Cursor;

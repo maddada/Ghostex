@@ -499,6 +499,8 @@ struct CodexPickerPlan {
     hermes_provider: Option<String>,
     /// Empryo only: the session's `session.jsonl`, whose `meta.json` names the tab's model.
     empryo_session_log: Option<std::path::PathBuf>,
+    /// Command Code only: the session's conversation file, which records its own model and effort.
+    commandcode_transcript: Option<std::path::PathBuf>,
     /// The session's activity said its agent was in a turn when the pick was taken
     /// (`agent_turn_running` in session_chat_model_selection.rs).
     agent_working: bool,
@@ -1591,6 +1593,19 @@ pub(crate) async fn handle_select_session_chat_model_http(
                 }
             }
         }
+        if !is_user_device
+            && crate::session_chat_model_selection::mode_needs_owner(
+                &provider,
+                is_acp,
+                parsed_options.mode.as_deref(),
+            )
+        {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                crate::session_chat_model_selection::owner_only_mode_error(),
+            );
+        }
     }
     let result = if defer {
         crate::session_chat_model_selection::enqueue_for_caller(state, &params, is_user_device)
@@ -1960,6 +1975,7 @@ pub(crate) async fn select_session_chat_model(
                 | "dsh"
                 | "kiro"
                 | "fx"
+                | "command-code"
         )
     ) {
         return Err(DomainStateError {
@@ -1972,6 +1988,16 @@ pub(crate) async fn select_session_chat_model(
         false,
         params,
     )?;
+    // Checked where the pick is applied too: a queued pick carries who asked for its mode.
+    if !is_user_device
+        && crate::session_chat_model_selection::mode_needs_owner(
+            agent.as_deref().unwrap_or_default(),
+            false,
+            options.mode.as_deref(),
+        )
+    {
+        return Err(crate::session_chat_model_selection::owner_only_mode_error());
+    }
     let scope = crate::session_chat_model_selection::read_scope(
         agent.as_deref().unwrap_or_default(),
         params,
@@ -2038,6 +2064,10 @@ pub(crate) async fn select_session_chat_model(
         hermes_provider,
         empryo_session_log: empryo_picker::plan_session_log(
             state,
+            agent.as_deref(),
+            &target.session,
+        ),
+        commandcode_transcript: provider_model_picker::commandcode_picker::plan_transcript(
             agent.as_deref(),
             &target.session,
         ),

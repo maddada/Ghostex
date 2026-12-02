@@ -212,6 +212,7 @@ pub async fn run_session_chat_follower(
             let unbound_lineage = match transcript_agent {
                 SessionChatTranscriptAgent::Freebuff => Some("freebuff-chat-folder"),
                 SessionChatTranscriptAgent::Dsh => Some("dsh-session-store"),
+                SessionChatTranscriptAgent::CommandCode => Some("commandcode-session-store"),
                 _ => None,
             };
             if let Some(lineage) = unbound_lineage.filter(|_| identity.agent_session_id.is_none()) {

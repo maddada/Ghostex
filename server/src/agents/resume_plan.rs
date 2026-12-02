@@ -1017,7 +1017,7 @@ pub(crate) fn build_agent_resume_command(
                 })
             }
         }
-        "codebuddy" | "copilot" | "droid" | "dsh" | "qoder" | "zcode" => {
+        "codebuddy" | "command-code" | "copilot" | "droid" | "dsh" | "qoder" | "zcode" => {
             exact_reference.map(|reference| {
                 format!(
                     "{agent_command} --resume {}",
@@ -1386,14 +1386,13 @@ pub(crate) fn build_agent_resume_copy_command(input: &AgentResumeInput) -> Optio
                 quote_shell_double_arg(&reference)
             )
         }),
-        "codebuddy" | "copilot" | "droid" | "dsh" | "hermes-agent" | "qoder" | "zcode" => {
-            exact_reference.map(|reference| {
-                format!(
-                    "{agent_command} --resume {}",
-                    quote_shell_double_arg(&reference)
-                )
-            })
-        }
+        "codebuddy" | "command-code" | "copilot" | "droid" | "dsh" | "hermes-agent" | "qoder"
+        | "zcode" => exact_reference.map(|reference| {
+            format!(
+                "{agent_command} --resume {}",
+                quote_shell_double_arg(&reference)
+            )
+        }),
         "grok" => exact_reference
             .map(|reference| format!("{agent_command} -r {}", quote_shell_double_arg(&reference))),
         "muse" => exact_reference.map(|reference| {
@@ -1573,6 +1572,10 @@ pub(crate) fn get_exact_agent_session_reference(
             .agent_session_id
             .clone()
             .filter(|id| crate::acp::driver_muse::mirror::is_safe_session_id(id)),
+        "command-code" => input
+            .agent_session_id
+            .clone()
+            .filter(|id| crate::session_chat_commandcode::is_safe_commandcode_session_id(id)),
         _ => input.agent_session_id.clone(),
     }
 }

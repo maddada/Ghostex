@@ -196,8 +196,15 @@ pub(crate) fn follower_drain_once(
         || same_size_version_changed
         || current.size < state.incremental.offset
         || (state.incremental.offset > 0 && state.watched_boundary != current_boundary);
-    if agent == SessionChatTranscriptAgent::Pi {
-        let sidecar_len = crate::session_chat_omp_local::sidecar_len_for_transcript(file_path);
+    if matches!(
+        agent,
+        SessionChatTranscriptAgent::Pi | SessionChatTranscriptAgent::CommandCode
+    ) {
+        let sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
+            crate::session_chat_omp_local::sidecar_len_for_transcript(file_path)
+        } else {
+            Default::default()
+        };
         let sidecar_changed = sidecar_len != state.watched_omp_sidecar_len;
         if !want_snapshot
             && !content_replaced
@@ -207,7 +214,8 @@ pub(crate) fn follower_drain_once(
             state.watched_version = Some(current);
             return FollowerDrainOutcome::Idle;
         }
-        let Ok(tail) = read_pi_session_chat_transcript_tail_file(file_path, limit, false, None)
+        let Ok(tail) =
+            read_pi_session_chat_transcript_tail_file(agent, file_path, limit, false, None)
         else {
             return FollowerDrainOutcome::Missing;
         };

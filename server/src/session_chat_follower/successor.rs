@@ -51,6 +51,7 @@ pub(super) async fn detect_and_adopt_successor_transcript(
         // Codex stems are `rollout-<ts>-<uuid>`; only the trailing uuid is it.
         SessionChatTranscriptAgent::Codex => codex_rollout_session_id(stem)?,
         SessionChatTranscriptAgent::Antigravity
+        | SessionChatTranscriptAgent::CommandCode
         | SessionChatTranscriptAgent::Copilot
         | SessionChatTranscriptAgent::Cursor
         | SessionChatTranscriptAgent::Empryo
@@ -194,8 +195,9 @@ pub(super) async fn detect_and_adopt_successor_transcript(
     }
 }
 
-/// Binds a Freebuff or DeepSeek Harness session that has no conversation id yet to the chat its CLI
-/// started (`CDXC:SessionIdentity` in session_chat_freebuff.rs and session_chat_dsh.rs), persisting
+/// Binds a Freebuff, DeepSeek Harness or Command Code session that has no conversation id yet to the
+/// chat its CLI started (`CDXC:SessionIdentity` in session_chat_freebuff.rs, session_chat_dsh.rs and
+/// session_chat_commandcode.rs), persisting
 /// it through the registry first.
 pub(super) async fn adopt_unbound_agent_chat(
     config: &SessionChatFollowerConfig,

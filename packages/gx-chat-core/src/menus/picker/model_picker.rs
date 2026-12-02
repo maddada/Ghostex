@@ -27,6 +27,8 @@ pub enum ModelPickerProvider {
     /// in its own chat only.
     Acp,
     Muse,
+    #[serde(rename = "command-code")]
+    CommandCode,
 }
 
 impl ModelPickerProvider {
@@ -48,6 +50,7 @@ impl ModelPickerProvider {
             Self::Fx => "fx",
             Self::Acp => "acp",
             Self::Muse => "muse",
+            Self::CommandCode => "command-code",
         }
     }
 
@@ -69,6 +72,7 @@ impl ModelPickerProvider {
             "fx" => Some(Self::Fx),
             "acp" => Some(Self::Acp),
             "muse" => Some(Self::Muse),
+            "command-code" => Some(Self::CommandCode),
             _ => None,
         }
     }
@@ -181,6 +185,7 @@ pub fn model_picker_provider(icon: Option<&str>) -> Option<ModelPickerProvider> 
         "kiro" => Some(ModelPickerProvider::Kiro),
         "fx" => Some(ModelPickerProvider::Fx),
         "muse" => Some(ModelPickerProvider::Muse),
+        "command-code" => Some(ModelPickerProvider::CommandCode),
         "acp" => Some(ModelPickerProvider::Acp),
         icon if ghostex_gx_protocol::session_chat_agents::is_local_acp_agent_label(icon) => {
             Some(ModelPickerProvider::Acp)

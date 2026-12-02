@@ -116,6 +116,8 @@ pub(crate) fn read_options(
             "codex" => matches!(mode, "plan" | "default"),
             "claude" => matches!(mode, "bypass" | "auto" | "manual" | "accept-edits" | "plan"),
             "antigravity" => matches!(mode, "default" | "accept-edits" | "auto" | "plan"),
+            // Don't-ask is set only when Command Code starts, so Shift+Tab never reaches it.
+            "command-code" => matches!(mode, "default" | "accept-edits" | "plan" | "bypass"),
             _ => false,
         });
     let valid_permissions = options.permissions.as_deref().is_none_or(|value| {
@@ -148,6 +150,25 @@ pub(crate) async fn selection_requested() {
 
 pub(crate) const SCOPE_SESSION: &str = "session";
 pub(crate) const SCOPE_DEFAULT: &str = "default";
+
+/// CDXC:Security 2026-11-30 DECISION:
+/// User (Q287, asked whether to keep the rule that only your own devices pick Accept edits and Bypass on a Command Code session): "Keep it."
+/// CDXC:Security 2026-11-30 WHY:
+/// Command Code's Shift+Tab reaches every mode in any session, whatever flags it started with, and `/mode` sets one by name. So a mode pick that asks less, the chat's Shift+Tab key and a chat or queued message that starts with `/mode` are taken from the user's own devices only: when the pick is asked for, again when a queued pick is applied, and on those chat routes. Any caller may pick Default or Plan. Bytes typed straight into the terminal are not held to this, as for every agent.
+/// SEE-ALSO: server/src/session_chat_codex_picker.rs (the pick's two checks), server/src/server/security_gates.rs (`commandcode_mode_route_refusal`).
+pub(crate) fn mode_needs_owner(provider: &str, is_acp: bool, mode: Option<&str>) -> bool {
+    !is_acp
+        && provider == "command-code"
+        && matches!(mode.map(str::trim), Some("accept-edits" | "bypass"))
+}
+
+/// What a caller that is not one of the user's own devices is answered (`mode_needs_owner`).
+pub(crate) fn owner_only_mode_error() -> DomainStateError {
+    DomainStateError {
+        code: "forbidden",
+        message: "Only your own devices can raise a session's approval level.".to_string(),
+    }
+}
 
 /// CDXC:SessionChat 2026-09-27 DECISION:
 /// User: a chat model pick can apply to this session alone instead of changing the agent's saved default (2026-09-18), and Codex uses its own session choice too (2026-09-27).
@@ -309,6 +330,7 @@ pub(crate) fn validate_selection(
             | "kiro"
             | "fx"
             | "muse"
+            | "command-code"
     ) && !crate::acp::local_command::is_local_family(provider))
         || !token(model)
         || (!effort.is_empty() && !token(effort))
@@ -454,7 +476,7 @@ fn enqueue_selection(
     } else if (!is_acp
         && !matches!(
             provider.as_str(),
-            "codex" | "claude" | "opencode" | "antigravity"
+            "codex" | "claude" | "opencode" | "antigravity" | "command-code"
         ))
         || !effort.is_empty()
     {

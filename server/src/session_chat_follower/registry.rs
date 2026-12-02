@@ -318,6 +318,23 @@ pub(crate) fn sync_session_chat_follower_for_session(
                 let session = repository
                     .get_session(&context_project_id, &context_session_id)
                     .ok()??;
+                if session.get("agentId").and_then(Value::as_str) == Some("command-code") {
+                    // Its own running Command Code process is the evidence discovery starts from.
+                    let zmx_name = session.get("zmxName")?.as_str()?.to_string();
+                    let process_id = crate::zmx::read_cached_zmx_session_process_identities(
+                        std::slice::from_ref(&zmx_name),
+                        &context_paths.home_dir,
+                    )
+                    .ok()?
+                    .get(&zmx_name)
+                    .filter(|identity| identity.agent_id.as_deref() == Some("command-code"))?
+                    .process_id?;
+                    return crate::session_chat_commandcode::discover_commandcode_session_for_session(
+                        &repository,
+                        &session,
+                        process_id,
+                    );
+                }
                 let sessions = repository.list_presentation_sessions().ok()?;
                 if session.get("agentId").and_then(Value::as_str) == Some("dsh") {
                     return crate::session_chat_dsh::discover_dsh_session_for_session(
