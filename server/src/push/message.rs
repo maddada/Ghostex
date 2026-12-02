@@ -21,6 +21,14 @@ const SILENT_PRIORITY: &str = "normal";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AlertKind {
     Finished,
+    /// An agent waiting for user approval or permission (the red dot): follows `approvals` on the
+    /// phone and rides `needsInput` on the wire so older phones handle taps identically.
+    Approval,
+    /// An agent waiting for an answer to a question (the pink dot): follows `questions` on the
+    /// phone (or `workerQuestions` / `threadReports` for a coordinator's worker) and rides
+    /// `needsInput` on the wire.
+    Question,
+    /// An agent waiting for user input that is neither an approval nor a question.
     NeedsInput,
     Failed,
     /// A sensitive action recorded in the security log (server/src/audit/notify.rs).
@@ -47,7 +55,9 @@ impl AlertKind {
     fn wire(self) -> &'static str {
         match self {
             Self::Finished => "finished",
-            Self::NeedsInput => "needsInput",
+            // Approvals, questions and plain waits share the `needsInput` wire kind so older
+            // phones keep tapping and deduplicating identically.
+            Self::Approval | Self::Question | Self::NeedsInput => "needsInput",
             // CDXC:Notifications 2026-11-08: the red dots ride the phone's existing `failed`
             // kind (its Error switch and Failed section); only the words differ.
             Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
@@ -58,10 +68,11 @@ impl AlertKind {
         }
     }
 
-    fn words(self, has_question: bool) -> &'static str {
+    fn words(self) -> &'static str {
         match self {
             Self::Finished => "Finished",
-            Self::NeedsInput if has_question => "Has a question",
+            Self::Approval => "Waiting for approval",
+            Self::Question => "Has a question",
             Self::NeedsInput => "Waiting for you",
             Self::Failed => "Ended with an error",
             Self::Security => "Security: check this was you",
@@ -77,7 +88,7 @@ impl AlertKind {
     pub(crate) fn enabled(self, kinds: &PushKinds) -> bool {
         match self {
             Self::Finished => kinds.finished,
-            Self::NeedsInput => kinds.waiting,
+            Self::Approval | Self::Question | Self::NeedsInput => kinds.waiting,
             Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
                 kinds.error
             }
@@ -90,10 +101,11 @@ impl AlertKind {
 
     /// How `registration`'s phone wants this kind: its choice when it sent choices, else its switch
     /// for the kind with the sound, as before the choices.
-    /// CDXC:Notifications 2026-11-11 DECISION: the phone's Sound, Silent or Off for each kind
-    /// (apps/mobile/app/src/notifications/settings.ts) decides here, so the computer sends nothing
-    /// the phone would drop and a Silent kind without its sound. The security notice is never Off:
-    /// it takes Needs you's sound, silent when Needs you is Off.
+    /// CDXC:Notifications 2026-11-27 DECISION:
+    /// The phone's Sound, Silent or Off for each kind (apps/mobile/app/src/notifications/settings.ts) decides here, so the computer sends nothing the phone would drop and a Silent kind without its sound.
+    /// Approvals, Questions and Waiting are separate choices on phones that send them; an older registration that sent only `needs_you` uses it for all three.
+    /// The security notice is never Off: it takes Approvals' sound, silent when Approvals is Off.
+    /// This replaces the 2026-11-11 entry, where one Needs you choice covered approvals, questions and waits and the security notice took its sound.
     pub(crate) fn delivery(self, registration: &PushRegistration) -> AlertChoice {
         let Some(alerts) = registration.alerts else {
             return if self.enabled(&registration.kinds) {
@@ -104,12 +116,14 @@ impl AlertKind {
         };
         match self {
             Self::Finished => alerts.finished,
-            Self::NeedsInput => alerts.needs_you,
+            Self::Approval => alerts.approvals_choice(),
+            Self::Question => alerts.questions_choice(),
+            Self::NeedsInput => alerts.waiting_choice(),
             Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
                 alerts.errors
             }
             Self::ThreadReport => alerts.thread_reports,
-            Self::Security => match alerts.needs_you {
+            Self::Security => match alerts.approvals_choice() {
                 AlertChoice::Off => AlertChoice::Silent,
                 choice => choice,
             },
@@ -134,7 +148,8 @@ pub(crate) struct AlertEvent {
     pub(crate) occurred_at_ms: i64,
     /// A coordinator's thread's own news (its finished turn, question, stall, error or memory
     /// stop): it goes by the phone's Workers choice (`threadReports` on the wire) instead of the
-    /// kind's, and a phone older than the choices never gets it (CDXC:Notifications 2026-11-14 in
+    /// kind's (a worker's question also by Questions when the phone includes worker questions),
+    /// and a phone older than the choices never gets it (CDXC:Notifications 2026-11-14 in
     /// server/src/worker_alerts.rs).
     pub(crate) worker: bool,
     /// The session a tap opens when it is not the event's own: a thread's approval opens its
@@ -148,20 +163,63 @@ pub(crate) struct AlertEvent {
 }
 
 impl AlertEvent {
-    /// How `registration`'s phone wants this event: its Workers choice for a worker's news, else
-    /// its choice for the kind.
-    pub(crate) fn delivery(&self, registration: &PushRegistration) -> AlertChoice {
+    /// How `registration`'s phone wants this event as `kind` (its own kind, or for an approval,
+    /// question or waiting event what its session waits on when the push goes out: `Approval`,
+    /// `Question` or `NeedsInput`): its Workers choice for a worker's news (with worker questions
+    /// also following `questions` when `workerQuestions` is on), else its choice for the kind.
+    pub(crate) fn delivery_for_kind(
+        &self,
+        kind: AlertKind,
+        registration: &PushRegistration,
+    ) -> AlertChoice {
         if !self.worker {
-            return self.kind.delivery(registration);
+            return kind.delivery(registration);
         }
-        registration
-            .alerts
-            .map_or(AlertChoice::Off, |alerts| alerts.thread_reports)
+        let Some(alerts) = registration.alerts else {
+            return AlertChoice::Off;
+        };
+        if kind == AlertKind::Question && alerts.worker_questions {
+            return alerts
+                .questions_choice()
+                .more_alerting(alerts.thread_reports);
+        }
+        alerts.thread_reports
+    }
+
+    /// How `registration`'s phone wants this event sent as `kind`, what its session waits on when
+    /// the push goes out (`alert_kind_at_send`): the choice for `kind` when it is the event's own
+    /// kind or ranks above it (a wait that became an approval follows Approvals). When it ranks
+    /// below (an approval or a question answered meanwhile), and for a question on the route to the
+    /// coordinator (a worker's approval or wait, Q3243), at most the choice for the event's own
+    /// kind: a kind the phone turned Off or Silent stays so, and a worker's question reaches no
+    /// phone through Questions alone.
+    pub(crate) fn delivery_at_send(
+        &self,
+        kind: AlertKind,
+        registration: &PushRegistration,
+    ) -> AlertChoice {
+        let at_send = self.delivery_for_kind(kind, registration);
+        let raised = needs_you_rank(kind) > needs_you_rank(self.kind)
+            && !(kind == AlertKind::Question && self.open_session_id.is_some());
+        if kind == self.kind || raised {
+            return at_send;
+        }
+        at_send.less_alerting(self.delivery_for_kind(self.kind, registration))
     }
 
     pub(crate) fn is_valid(&self) -> bool {
         is_printable_id(&self.session_id, SESSION_ID_MAX)
             && is_printable_id(&self.notification_id, NOTIFICATION_ID_MAX)
+    }
+}
+
+/// Approval before question before plain wait, as `classify_needs_input` ranks them; other kinds
+/// are never re-ranked when the push goes out.
+fn needs_you_rank(kind: AlertKind) -> u8 {
+    match kind {
+        AlertKind::Approval => 2,
+        AlertKind::Question => 1,
+        _ => 0,
     }
 }
 
@@ -184,7 +242,7 @@ pub(crate) fn alert_message(
     session_names: bool,
     hide_project_names: bool,
     sound: Option<&str>,
-    has_question: bool,
+    kind: AlertKind,
     ttl_secs: i64,
 ) -> Option<String> {
     let mut message = Map::new();
@@ -201,7 +259,7 @@ pub(crate) fn alert_message(
         event.agent_name.as_str()
     };
     message.insert("title".into(), json!(alert_title(leading_name, project)));
-    message.insert("body".into(), json!(event.kind.words(has_question)));
+    message.insert("body".into(), json!(kind.words()));
     message.insert("data".into(), {
         let mut data = json!({
             "kind": event.kind.wire(),

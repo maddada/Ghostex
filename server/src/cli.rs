@@ -203,7 +203,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 20] = [
+const ENDPOINT_CAPABILITIES: [&str; 21] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -243,12 +243,17 @@ const ENDPOINT_CAPABILITIES: [&str; 20] = [
     crate::live_activity::LIVE_ACTIVITY_PUSH_CAPABILITY,
     // `/api/registerPushToken` takes the phone's Sound, Silent or Off for each kind (`alerts`): a kind
     // that is Off is not sent, a Silent one goes without its sound, a thread's finished turn goes to a
-    // phone that chose Thread reports (CDXC:Notifications 2026-11-11 in push/message.rs); an older
+    // phone that chose Thread reports (CDXC:Notifications 2026-11-27 in push/message.rs); an older
     // daemon refuses the field, so the phone sends it only here.
     "pushAlertChoices",
     // `/api/registerPushToken` takes the sound file the phone chose for each kind (`sounds`), and an
     // alert plays it (push/sounds.rs); an older daemon refuses the field, so the phone sends it only here.
     "pushSounds",
+    // `/api/registerPushToken` takes separate `approvals`, `questions`, `waiting` and
+    // `workerQuestions` choices inside `alerts` (CDXC:Notifications 2026-11-27 in
+    // push/message.rs); an older daemon refuses the extra fields, so the phone sends them only
+    // here and falls back to `needsYou` on older computers.
+    "pushSeparateNeedsYou",
     // `/api/switchSessionCliToAcp` supports mid-reply queueing (`activity == "working"` guard) and
     // cancellation (`cancel: true`); gates the phone's one-time Native announcement sheet and remote
     // Switch to Native offers (CDXC:AgentProviders 2026-11-24).
@@ -1345,6 +1350,7 @@ mod tests {
                 Value::from("liveActivityPush"),
                 Value::from("pushAlertChoices"),
                 Value::from("pushSounds"),
+                Value::from("pushSeparateNeedsYou"),
                 Value::from("nativeModeSwitch"),
                 Value::from("shareLinks"),
                 #[cfg(unix)]
