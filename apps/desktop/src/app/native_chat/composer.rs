@@ -949,8 +949,7 @@ impl NativeChatView {
                         )
                         .child({
                             let painted_focused = self.composer_painted_focused.clone();
-                            let composer_focus =
-                                gpui::Focusable::focus_handle(input.read(cx), cx);
+                            let composer_focus = gpui::Focusable::focus_handle(input.read(cx), cx);
                             gpui::canvas(
                                 |_, _, _| {},
                                 move |_, _, window, _| {

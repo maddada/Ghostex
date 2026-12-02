@@ -474,7 +474,9 @@ impl GhostexGpuiApp {
                     // root.rs captures and buffers typed keys until the chat view is in the tree.
                     self.park_keyboard_on_root_for_loading_chat(window, cx);
                     if !in_render
-                        && self.native_chat_view_for_shell_session(session_id).is_some()
+                        && self
+                            .native_chat_view_for_shell_session(session_id)
+                            .is_some()
                     {
                         cx.notify();
                     }
@@ -564,13 +566,14 @@ impl GhostexGpuiApp {
             window.focused(cx).as_ref() != Some(&self.root_action_focus_handle);
         if window.is_window_active() {
             #[cfg(target_os = "macos")]
-            let needs_native_reclaim =
-                !matches!(self.first_responder_target, FirstResponderTarget::GpuiWindow)
-                    && (need_root_gpui_focus
-                        || matches!(
-                            self.first_responder_target,
-                            FirstResponderTarget::CefSurface(_)
-                        ));
+            let needs_native_reclaim = !matches!(
+                self.first_responder_target,
+                FirstResponderTarget::GpuiWindow
+            ) && (need_root_gpui_focus
+                || matches!(
+                    self.first_responder_target,
+                    FirstResponderTarget::CefSurface(_)
+                ));
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             let needs_native_reclaim = need_root_gpui_focus && {
                 let focus_root = cef_parent_native_view(window).unwrap_or(self.parent_ns_view);
@@ -615,10 +618,7 @@ impl GhostexGpuiApp {
         if modifiers.platform || modifiers.control || modifiers.alt || modifiers.function {
             return false;
         }
-        if matches!(
-            keystroke.key.as_str(),
-            "dead" | "process" | "unidentified"
-        ) {
+        if matches!(keystroke.key.as_str(), "dead" | "process" | "unidentified") {
             return false;
         }
         let buffered = if keystroke.key == "backspace" && !modifiers.shift {

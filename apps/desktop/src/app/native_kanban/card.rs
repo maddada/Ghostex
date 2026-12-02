@@ -215,18 +215,15 @@ impl GhostexGpuiApp {
             .gap(px(6.0))
             .p(px(12.0))
             .when(show_stripe, |this| {
-                this.relative()
-                    .overflow_hidden()
-                    .pt(px(13.0))
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(2.5))
-                            .bg(status_color),
-                    )
+                this.relative().overflow_hidden().pt(px(13.0)).child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(2.5))
+                        .bg(status_color),
+                )
             })
             .rounded(px(CARD_RADIUS))
             .bg(card_bg)

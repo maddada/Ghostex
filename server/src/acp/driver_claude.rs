@@ -680,19 +680,17 @@ fn claude_result_is_interrupted(
     result_error_code: Option<&str>,
     turn_interrupt_requested: bool,
 ) -> bool {
-    matches!(
-        terminal_reason,
-        Some("aborted_streaming" | "aborted_tools")
-    ) || subtype.is_some_and(|sub| {
-        let lower = sub.to_ascii_lowercase();
-        lower.contains("interrupt")
-            || lower.contains("cancel")
-            || lower.contains("abort")
-            || (turn_interrupt_requested
-                && api_error_status.is_none()
-                && result_error_code.is_none()
-                && lower == "error_during_execution")
-    })
+    matches!(terminal_reason, Some("aborted_streaming" | "aborted_tools"))
+        || subtype.is_some_and(|sub| {
+            let lower = sub.to_ascii_lowercase();
+            lower.contains("interrupt")
+                || lower.contains("cancel")
+                || lower.contains("abort")
+                || (turn_interrupt_requested
+                    && api_error_status.is_none()
+                    && result_error_code.is_none()
+                    && lower == "error_during_execution")
+        })
 }
 
 /// What a Claude `result`'s `terminal_reason` means when the turn ended without finishing, or
@@ -1859,8 +1857,7 @@ fn spawn_and_init_claude(
                                     msg.get("terminal_reason").and_then(Value::as_str);
                                 let api_error_status =
                                     msg.get("api_error_status").and_then(Value::as_u64);
-                                let result_subtype =
-                                    msg.get("subtype").and_then(Value::as_str);
+                                let result_subtype = msg.get("subtype").and_then(Value::as_str);
                                 let result_is_error =
                                     msg.get("is_error").and_then(Value::as_bool) == Some(true);
                                 let result_text = extract_claude_message_text(&msg);

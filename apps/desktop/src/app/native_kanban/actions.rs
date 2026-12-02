@@ -217,19 +217,19 @@ impl GhostexGpuiApp {
     ) {
         self.native_kanban_focus(window, cx);
         let current = KanbanCardStatusColors::current();
-        let menu = KanbanCardStatusColors::ALL.into_iter().fold(
-            GpuiContextMenu::new(),
-            |menu, choice| {
-                menu.menu_with_check(
-                    choice.label(),
-                    choice == current,
-                    action(json!({
-                        "type": "setCardStatusColors",
-                        "value": choice.setting_value(),
-                    })),
-                )
-            },
-        );
+        let menu =
+            KanbanCardStatusColors::ALL
+                .into_iter()
+                .fold(GpuiContextMenu::new(), |menu, choice| {
+                    menu.menu_with_check(
+                        choice.label(),
+                        choice == current,
+                        action(json!({
+                            "type": "setCardStatusColors",
+                            "value": choice.setting_value(),
+                        })),
+                    )
+                });
         menu.toggle_below(self.native_kanban.anchors.card_view.get(), window, cx);
     }
 

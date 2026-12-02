@@ -1016,7 +1016,9 @@ impl NativeChatView {
 
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn composer_focus_handle(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
-        self.input.as_ref().map(|input| input.read(cx).focus_handle(cx))
+        self.input
+            .as_ref()
+            .map(|input| input.read(cx).focus_handle(cx))
     }
 
     /// Marks the chat view and its composer host to render in the current frame (or on the next
@@ -1044,12 +1046,7 @@ impl NativeChatView {
         self.ensure_input_inner(true, window, cx);
     }
 
-    fn ensure_input_inner(
-        &mut self,
-        in_render: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn ensure_input_inner(&mut self, in_render: bool, window: &mut Window, cx: &mut Context<Self>) {
         let enter_sends = super::keyboard::enter_sends();
         let input_created = self.input.is_none();
         if input_created {
