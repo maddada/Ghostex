@@ -1,9 +1,10 @@
-//! `SettingsSidebarNavigation`: the left rail with every Settings page under its group's label
-//! (CDXC:Settings 2026-11-11 at `RailTier` in model.rs), the expandable Hotkeys sections (titles
-//! navigate, only the chevrons expand: CDXC:Settings 2026-09-12 DECISION), About last of the System
-//! group, the Extensions page and its folding pages at the bottom (CDXC:Settings 2026-10-27 in
-//! model.rs). The Show Advanced switch that stood in the footer is gone (CDXC:Settings
-//! 2026-10-29 in search.rs): advanced rows fold at the bottom of their page.
+//! `SettingsSidebarNavigation`: the two-column Settings sidebar (CDXC:Settings 2026-12-02 at
+//! `RailTier` in model.rs): a narrow icon rail on the left for the eight groups beside a sub-page
+//! list of the selected group's pages with full labels, plus expandable Hotkeys sections (titles
+//! navigate, only the chevrons expand: CDXC:Settings 2026-09-12 DECISION). The Installed fold is
+//! gone: Extensions lists the Extensions page first followed flatly by each enabled extension's
+//! page. The Show Advanced switch that stood in the footer is gone (CDXC:Settings 2026-10-29 in
+//! search.rs): advanced rows fold at the bottom of their page.
 use super::super::native_modal_kit::*;
 use super::catalog::{module, settings_catalog};
 use super::fields::settings_icon;
@@ -22,8 +23,16 @@ use gpui_component::{h_flex, v_flex};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// `--settings-section-sidebar-width`.
-pub(crate) const RAIL_WIDTH: f32 = 192.0;
+/// Width of the left icon rail column (the 8 group icons + short labels).
+pub(crate) const ICON_RAIL_WIDTH: f32 = 64.0;
+/// Gap between the icon rail and the sub-page list.
+pub(crate) const DUAL_NAV_GAP: f32 = 6.0;
+/// Width of the selected group's page list column (sized so full labels such as
+/// "Sidebar & Sessions" and "Window & Layout" fit without truncation).
+pub(crate) const SUB_RAIL_WIDTH: f32 = 176.0;
+/// Total horizontal width of the dual Settings sidebar (`tabs/extensions/cards.rs` uses this to
+/// size the content column).
+pub(crate) const RAIL_WIDTH: f32 = ICON_RAIL_WIDTH + DUAL_NAV_GAP + SUB_RAIL_WIDTH;
 
 /// A rail section (a Hotkeys section) with its third-level rows.
 pub(crate) struct RailSection {
@@ -201,16 +210,13 @@ fn clone_section(section: &RailSection) -> RailSection {
 }
 
 /// The rail's expanded pages and sections, and the motion of each fold (`crate::fold_motion`),
-/// keyed `page:<tab>`, `section:<tab>:<section>` and `group:extensions`.
+/// keyed `page:<tab>` and `section:<tab>:<section>`.
 #[derive(Default)]
 pub(crate) struct RailState {
     pub(crate) expanded_pages: HashMap<SettingsTabId, bool>,
     pub(crate) expanded_sections: HashMap<String, bool>,
     folds: RefCell<HashMap<String, FoldMotion>>,
 }
-
-/// The fold key of the Extensions group.
-const EXTENSIONS_FOLD: &str = "group:extensions";
 
 impl RailState {
     pub(crate) fn new() -> Self {
@@ -268,31 +274,13 @@ fn rail_fold(
     )
 }
 
-/// A group's label above its pages (CDXC:Settings 2026-11-11 at `RailTier` in model.rs).
-///
-/// CDXC:Settings 2026-11-08 DECISION:
-/// User: "Please more separation here the labels for different sections are blending with the
-/// different pages here". A label sat about as close to the last page of the group above as to its
-/// own first page, so it read as part of that group. A later group's label now opens with the
-/// rail's hairline (the one over the Extensions group at the bottom) and clearly more room above
-/// it than below, and its own pages sit tight under it, so each group reads as one block.
-/// Later: "pls add more gap here between label and the items and make them not capitalized
-/// (sentence case)". The labels are drawn as written, in sentence case ("Agents & accounts"), at
-/// 12px with 4px more room under them, still closer to their own pages than to the group above.
-fn render_tier_label(p: &SettingsPalette, tier: RailTier, spaced: bool) -> AnyElement {
-    if tier == RailTier::Top {
-        return div().into_any_element();
-    }
+/// The selected group's heading at the top of the sub-page list (sentence case, matching
+/// CDXC:Settings 2026-11-08).
+fn render_group_heading(p: &SettingsPalette, tier: RailTier) -> AnyElement {
     div()
         .w_full()
         .min_w_0()
-        .pl(px(10.0))
-        .when(spaced, |this| {
-            this.mt(px(8.0))
-                .pt(px(12.0))
-                .border_t_1()
-                .border_color(hsla(p.hairline))
-        })
+        .pl(px(SUB_RAIL_ROW_PADDING_X))
         .pb(px(4.0))
         .text_size(px(12.0))
         .line_height(px(16.0))
@@ -362,7 +350,7 @@ fn render_page(
                 .flex_1()
                 .min_w_0()
                 .min_h(px(32.0))
-                .px(px(10.0))
+                .px(px(SUB_RAIL_ROW_PADDING_X))
                 .py(px(6.0))
                 .gap(px(8.0))
                 .items_center()
@@ -468,13 +456,13 @@ fn render_page(
                 .min_w_0()
                 .h(px(32.0))
                 .pl(px(24.0))
-                .pr(px(10.0))
+                .pr(px(SUB_RAIL_ROW_PADDING_X))
                 .flex()
                 .items_center()
                 .rounded(px(MODAL_RADIUS_CONTROL))
                 .cursor_pointer()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
+                .text_size(px(13.0))
+                .line_height(px(18.0))
                 .text_color(hsla(if section.active { p.foreground } else { dim }))
                 .when(section.active, |this| this.font_weight(FontWeight::MEDIUM))
                 .when(!section.active, |this| {
@@ -561,14 +549,14 @@ fn render_page(
                             .w_full()
                             .min_w_0()
                             .h(px(32.0))
-                            .pl(px(38.0))
-                            .pr(px(10.0))
+                            .pl(px(34.0))
+                            .pr(px(SUB_RAIL_ROW_PADDING_X))
                             .flex()
                             .items_center()
                             .rounded(px(MODAL_RADIUS_CONTROL))
                             .cursor_pointer()
-                            .text_size(px(14.0))
-                            .line_height(px(20.0))
+                            .text_size(px(13.0))
+                            .line_height(px(18.0))
                             .text_color(hsla(if sub_active { p.foreground } else { dim }))
                             .when(sub_active, |this| this.font_weight(FontWeight::MEDIUM))
                             .when(!sub_active, |this| {
@@ -603,105 +591,61 @@ fn render_page(
     group.into_any_element()
 }
 
-/// The Extensions block at the rail's bottom (CDXC:Settings 2026-10-27 in model.rs): under a
-/// hairline, the Extensions page's own row (`catalog`, drawn like every top-level row), then a quiet
-/// chevron row that only folds the switched-on extensions' pages (`SettingsTabId::EXTENSIONS_GROUP`)
-/// and the pages themselves, indented below it. A search keeps the fold open. Folded over the open
-/// page, the chevron row takes the selected fill.
-fn render_extensions_group(
-    shell: &GpuiSettingsModalWindow,
+/// One button in the narrow left icon rail: neutral icon + short label for a `RailTier`.
+fn render_icon_rail_button(
     p: &SettingsPalette,
-    catalog: Option<AnyElement>,
-    pages: Vec<AnyElement>,
-    open: bool,
-    searching: bool,
-    holds_active: bool,
+    tier: RailTier,
+    selected: bool,
+    first_tab: SettingsTabId,
+    needs_switch: bool,
     cx: &mut Context<GpuiSettingsModalWindow>,
 ) -> AnyElement {
-    let (fraction, present) = shell.rail.fold(EXTENSIONS_FOLD, open);
     let accent = p.raised_hover;
     let foreground = p.foreground;
-    let selected = holds_active && !open;
-    let count = pages.len();
-    // CDXC:Settings 2026-10-29 DECISION: User: make the "3 extension pages" row "just say 'Installed'".
-    let label = "Installed".to_string();
-    let toggle = (count > 0).then(|| {
-        h_flex()
-            .id("rail-extensions-group")
-            .role(gpui::Role::Button)
-            .aria_label(if open {
-                "Hide installed extensions"
-            } else {
-                "Show installed extensions"
-            })
-            .aria_expanded(open)
-            .aria_selected(selected)
-            .accessibility_id("rail-extensions-group")
-            .w_full()
-            .min_w_0()
-            .h(px(28.0))
-            .pl(px(12.0))
-            .gap(px(10.0))
-            .items_center()
-            .rounded(px(MODAL_RADIUS_CONTROL))
-            .cursor_pointer()
-            // CDXC:Settings 2026-10-29 DECISION: User: "please make this font size same as the one above it": the Installed row uses the rail's 14px text, like Extensions above it.
-            .text_size(px(14.0))
-            .line_height(px(20.0))
-            .text_color(hsla(if selected { p.foreground } else { p.muted }))
-            .when(selected, |this| this.bg(hsla(accent)))
-            .hover(move |this| this.bg(hsla(accent)).text_color(hsla(foreground)))
-            .on_press(cx, move |shell, _window, cx| {
-                if searching {
-                    return;
-                }
-                let open = !shell.store.read(cx).extensions_group_open();
-                let duration = rail_fold_duration(shell, cx);
-                shell.rail.fold_toward(EXTENSIONS_FOLD, open, duration);
-                let store = shell.store.clone();
-                store.update(cx, |store, cx| store.toggle_extensions_group(cx));
-            })
-            .child(chevron(fraction, if selected { p.foreground } else { p.muted }).flex_shrink_0())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(label),
-            )
-    });
-    let body = (count > 0 && present).then(|| {
-        rail_fold(
-            shell,
-            EXTENSIONS_FOLD.to_string(),
-            // The gap under the chevron row sits inside the fold, so closing ends flush.
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .pt(px(2.0))
-                .pl(px(8.0))
-                .gap(px(4.0))
-                .children(pages),
-            cx,
-        )
-    });
+    let icon_color = if selected {
+        p.foreground
+    } else {
+        p.foreground_alpha(0.70)
+    };
     v_flex()
+        .id(SharedString::from(format!("rail-group-{}", tier.id())))
+        .role(gpui::Role::Button)
+        .aria_label(tier.title())
+        .aria_selected(selected)
+        .accessibility_id(format!("rail-group-{}", tier.id()))
         .w_full()
-        .min_w_0()
-        .pt(px(8.0))
-        .gap(px(2.0))
-        .border_t_1()
-        .border_color(hsla(p.hairline))
-        .child(render_tier_label(p, RailTier::More, false))
-        .children(catalog)
-        .children(toggle)
-        .children(body)
+        .min_h(px(50.0))
+        .px(px(2.0))
+        .py(px(6.0))
+        .gap(px(4.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(MODAL_RADIUS_CONTROL))
+        .cursor_pointer()
+        .text_color(hsla(icon_color))
+        .when(selected, |this| this.bg(hsla(accent)))
+        .hover(move |this| this.bg(hsla(accent)).text_color(hsla(foreground)))
+        .on_press(cx, move |shell, window, cx| {
+            if needs_switch {
+                shell.select_page(first_tab, window, cx);
+            }
+        })
+        .child(settings_icon(tier.icon(), 17.0, icon_color).flex_shrink_0())
+        .child(
+            div()
+                .max_w(px(ICON_RAIL_WIDTH - ICON_RAIL_PADDING_X * 2.0 - 2.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(9.5))
+                .line_height(px(11.0))
+                .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
+                .child(tier.short_label()),
+        )
         .into_any_element()
 }
 
-/// The rail.
+/// The two-column Settings sidebar: narrow icon rail (8 groups) + selected group's sub-page list.
 pub(crate) fn render_rail(
     shell: &GpuiSettingsModalWindow,
     p: &SettingsPalette,
@@ -709,70 +653,90 @@ pub(crate) fn render_rail(
     active_tab: SettingsTabId,
     cx: &mut Context<GpuiSettingsModalWindow>,
 ) -> AnyElement {
-    let (group_open, searching) = {
-        let store = shell.store.read(cx);
-        (
-            store.is_searching() || store.extensions_group_open(),
-            store.is_searching(),
-        )
-    };
-    let mut groups: Vec<AnyElement> = Vec::new();
-    let mut extension_pages: Vec<AnyElement> = Vec::new();
-    let mut catalog: Option<AnyElement> = None;
-    let mut tier: Option<RailTier> = None;
+    let mut grouped: Vec<(RailTier, Vec<RailPage>)> = RailTier::ALL
+        .into_iter()
+        .map(|tier| (tier, Vec::new()))
+        .collect();
     for page in pages {
-        let tab = page.tab;
-        let element = render_page(shell, p, page, active_tab, cx);
-        if tab == SettingsTabId::Extensions {
-            catalog = Some(element);
-        } else if tab.in_extensions_group() {
-            extension_pages.push(element);
-        } else {
-            // A label opens each group's run of shown pages, so a group whose pages are all hidden
-            // shows none (CDXC:Settings 2026-11-11 at `RailTier` in model.rs).
-            if let Some(label) = RailTier::label_before(tier, tab) {
-                groups.push(render_tier_label(p, label, tier.is_some()));
-            }
-            tier = Some(tab.tier());
-            groups.push(element);
+        if let Some((_, bucket)) = grouped
+            .iter_mut()
+            .find(|(tier, _)| *tier == page.tab.tier())
+        {
+            bucket.push(page);
         }
     }
-    let mut bottom = v_flex()
-        .mt_auto()
-        .pt(px(8.0))
-        .w_full()
-        .min_w_0()
-        .gap(px(4.0));
-    if catalog.is_some() || !extension_pages.is_empty() {
-        bottom = bottom.child(render_extensions_group(
-            shell,
-            p,
-            catalog,
-            extension_pages,
-            group_open,
-            searching,
-            active_tab.in_extensions_group(),
-            cx,
-        ));
+    // Empty groups (hidden by search, Experience/Power User Flags or disabled extensions) hide
+    // their icon from the rail.
+    grouped.retain(|(_, bucket)| !bucket.is_empty());
+
+    let active_tier = active_tab.tier();
+    let selected_tier = if grouped.iter().any(|(tier, _)| *tier == active_tier) {
+        Some(active_tier)
+    } else {
+        grouped.first().map(|(tier, _)| *tier)
+    };
+
+    let icon_buttons: Vec<AnyElement> = grouped
+        .iter()
+        .map(|(tier, bucket)| {
+            let selected = selected_tier == Some(*tier);
+            let first_tab = bucket[0].tab;
+            let active_in_bucket =
+                active_tier == *tier && bucket.iter().any(|page| page.tab == active_tab);
+            render_icon_rail_button(p, *tier, selected, first_tab, !active_in_bucket, cx)
+        })
+        .collect();
+
+    let mut sub_items: Vec<AnyElement> = Vec::new();
+    if let Some(tier) = selected_tier {
+        sub_items.push(render_group_heading(p, tier));
+        if let Some((_, bucket)) = grouped.into_iter().find(|(t, _)| *t == tier) {
+            for page in bucket {
+                sub_items.push(render_page(shell, p, page, active_tab, cx));
+            }
+        }
     }
-    groups.push(bottom.into_any_element());
+
+    let icon_scroll = shell.icon_rail_scroll.clone();
     let list_scroll = shell.rail_scroll.clone();
-    v_flex()
-        .w(px(RAIL_WIDTH))
+
+    let icon_rail = v_flex()
+        .w(px(ICON_RAIL_WIDTH))
         .flex_shrink_0()
         .h_full()
         .mt(px(-1.0))
-        .pl(px(RAIL_PADDING))
-        .py(px(10.0))
-        .gap(px(12.0))
         .rounded(px(MODAL_RADIUS_SECTION))
         .border_1()
         .border_color(hsla(p.hairline))
         .bg(hsla(p.raised))
         .overflow_hidden()
-        // The bar sits beside the scroll area, as on the page (CDXC:Settings 2026-10-08 in page.rs),
-        // and the rows keep a right gutter inside the scroll area (the panel's old right padding),
-        // so the bar never covers a row, its chevron or its hover background.
+        .child(
+            div()
+                .id("settings-icon-rail")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&icon_scroll)
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_h_full()
+                        .px(px(ICON_RAIL_PADDING_X))
+                        .py(px(ICON_RAIL_PADDING_Y))
+                        .gap(px(4.0))
+                        .children(icon_buttons),
+                ),
+        );
+
+    let sub_rail = v_flex()
+        .w(px(SUB_RAIL_WIDTH))
+        .flex_shrink_0()
+        .h_full()
+        .mt(px(-1.0))
+        .rounded(px(MODAL_RADIUS_SECTION))
+        .border_1()
+        .border_color(hsla(p.hairline))
+        .bg(hsla(p.raised))
+        .overflow_hidden()
         .child(
             div()
                 .relative()
@@ -789,22 +753,34 @@ pub(crate) fn render_rail(
                             v_flex()
                                 .w_full()
                                 .min_h_full()
-                                .pr(px(RAIL_SCROLLBAR_GUTTER))
+                                .px(px(SUB_RAIL_PADDING_X))
+                                .py(px(SUB_RAIL_PADDING_Y))
                                 .gap(px(4.0))
-                                .children(groups),
+                                .children(sub_items),
                         ),
                 )
                 .child(app_vertical_scrollbar(&list_scroll)),
-        )
+        );
+
+    h_flex()
+        .flex_shrink_0()
+        .h_full()
+        .gap(px(DUAL_NAV_GAP))
+        .child(icon_rail)
+        .child(sub_rail)
         .into_any_element()
 }
 
-/// The rail panel's side padding.
-const RAIL_PADDING: f32 = 8.0;
-
-/// The rows' right gutter inside the rail's scroll area: room for the scrollbar's thumb, 4px in
-/// from the panel's edge and 8px wide while hovered, plus a 2px gap before the rows.
-const RAIL_SCROLLBAR_GUTTER: f32 = 14.0;
+/// Horizontal padding inside the narrow icon rail.
+const ICON_RAIL_PADDING_X: f32 = 3.0;
+/// Vertical padding inside the narrow icon rail.
+const ICON_RAIL_PADDING_Y: f32 = 8.0;
+/// Horizontal padding inside the sub-page list panel.
+const SUB_RAIL_PADDING_X: f32 = 7.0;
+/// Vertical padding inside the sub-page list panel.
+const SUB_RAIL_PADDING_Y: f32 = 10.0;
+/// Horizontal padding inside each sub-page row.
+const SUB_RAIL_ROW_PADDING_X: f32 = 8.0;
 
 /// `SettingsSearchNoMatchesNotice`: what a page shows when the search leaves nothing on it, with
 /// buttons to the pages that do match.

@@ -82,7 +82,8 @@ pub(crate) fn grid_columns(width: f32) -> usize {
 }
 
 /// The width of the page column the grids fill: the page column, or less in a narrow window
-/// (the Settings body's 16px padding and gap around the 192px rail, and the page's 20px gutters).
+/// (the Settings body's 16px padding and gap around the dual navigation rail, and the page's 20px
+/// gutters).
 /// The Extensions page's cards (Built-in, Installed, Store, Sharing and the user's own views)
 /// stand one to a row (CDXC:Extensions 2026-11-11 in `grid_card`).
 pub(crate) const EXTENSION_LIST_COLUMNS: usize = 1;

@@ -287,9 +287,6 @@ pub(crate) struct SettingsStore {
     closed: bool,
     /// The dialogs and forms the last visit left open (settings_modal/restore.rs).
     open_forms: OpenFormMemory,
-    /// Whether the rail's Extensions group is open (`extensionsGroupOpen` in
-    /// `settingsModalNavigation`; see `SettingsTabId::EXTENSIONS_GROUP`).
-    extensions_group_open: bool,
     /// The remote machine Agents and Integrations show (tabs/machine_picker.rs); `None` is this
     /// computer. Shared by both pages and forgotten when Settings closes.
     picked_machine: Option<String>,
@@ -345,7 +342,6 @@ impl SettingsStore {
             power_user_folds: HashMap::new(),
             closed: false,
             open_forms,
-            extensions_group_open: false,
             picked_machine: None,
             windows_link_notice_hidden: Vec::new(),
             extensions_tab: String::new(),
@@ -369,15 +365,6 @@ impl SettingsStore {
             .unwrap_or_default()
             .to_string();
         store.active_tab = store.initial_tab();
-        store.extensions_group_open = store
-            .value("settingsModalNavigation")
-            .get("extensionsGroupOpen")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-            || store
-                .request
-                .initial_tab
-                .is_some_and(|tab| store.active_tab == tab && tab.in_extensions_group());
         if request_deep_links(&store.request) {
             store.open_forms.defer(store.active_tab);
         }
@@ -987,9 +974,6 @@ impl SettingsStore {
 
     fn show_tab(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
         self.remember_active_scroll();
-        if tab.in_extensions_group() {
-            self.extensions_group_open = true;
-        }
         REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
         self.active_tab = tab;
         self.persist_navigation(cx);
@@ -1169,7 +1153,6 @@ impl SettingsStore {
         }
         let mut state = json!({
             "activeTab": self.active_tab.id(),
-            "extensionsGroupOpen": self.extensions_group_open,
             "extensionsTab": self.extensions_tab,
             "scrollTopByTab": Value::Object(tops),
             "version": 1,
@@ -1208,18 +1191,6 @@ impl SettingsStore {
             },
             cx,
         );
-    }
-
-    /// Whether the rail's Extensions group is open (a search shows it open whatever this says).
-    pub(crate) fn extensions_group_open(&self) -> bool {
-        self.extensions_group_open
-    }
-
-    /// The Extensions group's header: opens or closes the group and saves it.
-    pub(crate) fn toggle_extensions_group(&mut self, cx: &mut Context<Self>) {
-        self.extensions_group_open = !self.extensions_group_open;
-        self.persist_navigation(cx);
-        cx.notify();
     }
 
     /// The Extensions page's open tab id (empty: the first tab).

@@ -82,16 +82,16 @@ hotkeys Every shortcut and its default binding
   back at the next launch.
 - **Quick Access** (Cmd+Shift+P): search every command, pane action, settings
   shortcut, and recent session. Cmd+P opens it on Recent Sessions.
-- **Settings** (Cmd+,): **Updates** first (with how many updates count) and **Experience** under it,
-  then the **Interface** group (Themes, Text & Fonts, Size & Zoom, Window & Layout) and five more
-  labelled groups: **Working** (Chat, Sidebar & Sessions, Terminal, Files & Links,
-  Projects), **Keyboard & voice** (Hotkeys, Dictation, Voice Agent), **Agents & accounts** (Agents,
-  Accounts, Autopilot, Secrets, Integrations), **Connections** (Remote, Sync, Collab) and
-  **System** (Notifications, Power & Sleep, Security, About); a group shows only while one of its
-  pages does. Then **Extensions** at the bottom (the built-in feature
-  switches and the extensions you can install), with a chevron under it that folds the
-  add-on pages (Workspaces, Cloud Boxes, Connectors, Actions, Open In, OS
-  Integration and Debugging while each is shown), and one search box that finds rows on
+- **Settings** (Cmd+,): a narrow icon rail on the left for the eight groups beside a page list
+  for the selected group: **General** (Updates with how many updates count, Experience, About),
+  **Interface** (Themes, Text & Fonts, Size & Zoom, Window & Layout), **Working** (Chat, Boosts,
+  Sidebar & Sessions, Terminal, Files & Links, Browser, Projects), **Keys** / **Keyboard & voice**
+  (Hotkeys, Dictation, Voice Agent), **Agents** / **Agents & accounts** (Agents, Accounts,
+  Autopilot, Secrets, Integrations, Grok Bot), **Connect** / **Connections** (Remote, Sync,
+  Collab, Sharing), **System** (Notifications, Power & Sleep, Security) and **Extensions** (the
+  Extensions catalog first, followed by each enabled extension's page: Workspaces, Cloud Boxes,
+  Connectors, Actions, Open In, Beads, OS Integration and Debugging while each is turned on). A
+  group icon shows only while at least one of its pages does, and one search box finds rows on
   every page. Every page starts with its title and a one-line intro saying what the page is for.
 - **Dialogs** such as Quick Access, Settings and Add Project open
   over the middle of the window and stay open when you click somewhere else. Close
