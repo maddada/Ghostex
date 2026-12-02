@@ -407,12 +407,13 @@ impl Approval {
         }
     }
 
-    /// What stands in for its title and its `waitingOn` while `settings` hide it.
+    /// What stands in for its title and its `waitingOn` while `settings` hide it: the tool is named
+    /// only when [`named_tool`] knows its name, and any other value says "a tool".
     pub(super) fn hidden_title(&self, settings: ReadOut) -> String {
-        let tool = if self.tool.is_empty() {
-            "a tool"
-        } else {
+        let tool = if named_tool(&self.tool) {
             self.tool.as_str()
+        } else {
+            "a tool"
         };
         format!(
             "Approval for {tool} ({} hidden{})",
@@ -439,6 +440,73 @@ pub(super) fn tool_content(tool: &str) -> Content {
         | "str_replace_based_edit_tool" => Content::Change,
         _ => Content::Unknown,
     }
+}
+
+/// Tool names a hidden title says although [`tool_content`] does not classify them, compared
+/// exactly as written.
+///
+/// CDXC:VoiceMode 2026-12-02 WHY: some agents put an approval's own words where its tool's name goes (Grok's Native chat its command, its description or its title; Cursor the title of a tool call whose kind it does not map; Pi a confirmation's title; OMP a yes/no question's title), and the hidden title repeated them to the provider with diffs or commands on Omit. So an entry here is said only when the value equals it exactly, and a value that is not here, that [`tool_content`] does not classify and that is not an MCP tool's name is said as "a tool", also when it is a real tool's name.
+const NAMED_TOOLS: &[&str] = &[
+    // Claude's read and fetch tools (`claude_tool_kind`, acp/driver_claude.rs).
+    "Read",
+    "Glob",
+    "Grep",
+    "LS",
+    "TaskList",
+    "TaskGet",
+    "TodoRead",
+    "WebSearch",
+    "WebFetch",
+    // A plan's approval (acp/driver_grok/approvals.rs, acp/driver_claude.rs).
+    "ExitPlanMode",
+    // Grok's tool variants (`resolve_xai_tool_title`, acp/driver_grok/protocol.rs).
+    "Task",
+    "Monitor",
+    "Task output",
+    // Codex's permissions request (acp/driver_codex.rs) and Cursor's delete
+    // (acp/driver_cursor/permissions.rs).
+    "Permissions",
+    "Delete",
+    // OpenCode's actions as its driver names them (acp/driver_opencode/approvals.rs) and as its
+    // own approval row carries them (session_chat_opencode/prompts.rs).
+    "External Directory",
+    "Web",
+    "external_directory",
+    "webfetch",
+    "websearch",
+    // Muse without a tool name (acp/driver_muse/state.rs) and Pi's web tools
+    // (acp/driver_pi/transport.rs).
+    "Muse Code",
+    "web_fetch",
+    "web_search",
+    // The ACP kinds the host names a call by when it has no name (acp/host.rs).
+    "execute",
+    "delete",
+    // A question that carries no questions, stored as an approval (acp/host.rs).
+    "AskUserQuestion",
+];
+
+/// Whether `tool` is a tool's name a hidden title may say: one [`tool_content`] classifies, one of
+/// [`NAMED_TOOLS`] exactly as written, or an MCP tool's (`mcp__<server>__<tool>`).
+fn named_tool(tool: &str) -> bool {
+    tool_content(tool) != Content::Unknown || NAMED_TOOLS.contains(&tool) || mcp_tool_name(tool)
+}
+
+/// `mcp__<server>__<tool>` of at most 128 characters, the most the Claude API allows a tool's
+/// name, its server and its tool not empty and made of ASCII letters, digits, `_` and `-`.
+fn mcp_tool_name(tool: &str) -> bool {
+    if tool.len() > 128 {
+        return false;
+    }
+    let allowed = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    tool.strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__"))
+        .is_some_and(|(server, name)| allowed(server) && allowed(name))
 }
 
 /// The approval a terminal notice asks for, or `None` when it asks something else (resuming,
