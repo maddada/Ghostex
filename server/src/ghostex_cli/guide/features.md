@@ -8175,7 +8175,7 @@ denied; after a denial, **Open iOS Settings** leads to the system controls.
 **Attention notification sound** and **Alert me for** stay under Sound.
 An alert names the session, or with **Show session names** off (Settings > Live
 Activity) the agent and project, such as **Codex · My project**, with
-**Finished**, **Waiting for you**, **Has a question**, **Ended with an error** or
+**Finished**, **Waiting for approval**, **Waiting for you**, **Has a question**, **Ended with an error** or
 **Reported to its coordinator** under it, never prompt or reply text. Stopping
 an agent yourself does not send an error alert. Alerts and the attention sound
 share a limit of one per session every 20 seconds and eight per minute. Without
