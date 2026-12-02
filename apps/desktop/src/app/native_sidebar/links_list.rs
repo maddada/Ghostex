@@ -42,7 +42,8 @@ use super::tooltips::{SidebarTooltipSpan, sidebar_tooltip, tooltip_with_gap};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 use ghostex_gx_core::{
-    SUGGESTED_SHOWN_FIRST, SessionKey, SessionLink, SessionLinkTone, SessionLinks,
+    CoordinatorMergedWorktree, CoordinatorMergedWorktrees, SUGGESTED_SHOWN_FIRST, SessionKey,
+    SessionLink, SessionLinkTone, SessionLinks,
 };
 
 /// The `hovered` and `armed` key of a section header's ×, which no link's key can equal.
@@ -88,24 +89,42 @@ pub(crate) enum SessionLinksListHost {
 
 /// The list's height for what it shows: a folded group is its header line, an open one its rows
 /// too. The host caps it (half the window for the card).
-pub(crate) fn session_links_list_height(links: Option<&SessionLinks>, folded: &[String]) -> f32 {
-    session_links_list_height_showing(links, folded, false)
+pub(crate) fn session_links_list_height(
+    links: Option<&SessionLinks>,
+    merged: &CoordinatorMergedWorktrees,
+    folded: &[String],
+) -> f32 {
+    session_links_list_height_showing(links, merged, folded, false)
 }
 
 /// `session_links_list_height`, with every suggestion shown (`all_suggested`) or the first
 /// `SUGGESTED_SHOWN_FIRST` and the "Show all" row.
 fn session_links_list_height_showing(
     links: Option<&SessionLinks>,
+    merged: &CoordinatorMergedWorktrees,
     folded: &[String],
     all_suggested: bool,
 ) -> f32 {
-    let Some(links) = links else {
+    if links.is_none() && merged.is_empty() {
         return HEADER_HEIGHT + 60.0;
-    };
+    }
+    let empty_links = SessionLinks::default();
+    let links = links.unwrap_or(&empty_links);
     let open = |group: &str| !folded.iter().any(|folded| folded == group);
     // The body's children, which sit 2px apart.
     let mut children: Vec<f32> = Vec::new();
     for (group, _) in SESSION_LINK_GROUPS {
+        if group == "finished" && !merged.is_empty() {
+            children.push(SECTION_HEIGHT);
+            if open("mergedWorktrees") {
+                for _ in &merged.items {
+                    children.push(ROW_HEIGHT);
+                }
+                if merged.auto_cleaned > 0 {
+                    children.push(ONE_LINE_ROW_HEIGHT);
+                }
+            }
+        }
         let rows: Vec<f32> = links
             .items
             .iter()
@@ -146,7 +165,7 @@ fn session_links_list_height_showing(
             SECTION_HEIGHT
         });
     }
-    if links.items.is_empty() && links.suggested.is_empty() {
+    if links.items.is_empty() && links.suggested.is_empty() && merged.is_empty() {
         children.push(EMPTY_HEIGHT);
     }
     let gaps = children.len().saturating_sub(1) as f32 * 2.0;
@@ -260,24 +279,29 @@ pub(crate) struct SessionLinksList {
     tooltip_delay: Duration,
     /// The list this draws, kept here rather than read from the app while drawing.
     links: Option<SessionLinks>,
+    /// Merged worktrees of a coordinator's threads waiting for Clean up / Keep (and any
+    /// auto-cleaned count for Undo). Empty for non-coordinators or when none remain.
+    merged: CoordinatorMergedWorktrees,
     _observe: Option<gpui::Subscription>,
 }
 
 impl SessionLinksList {
-    /// `links` is the list as the app has it when the list opens.
+    /// `links` and `merged` are the session's state as the app has it when the list opens.
     pub(crate) fn new(
         main_app: gpui::WeakEntity<GhostexGpuiApp>,
         key: SessionKey,
         host: SessionLinksListHost,
         links: Option<SessionLinks>,
+        merged: CoordinatorMergedWorktrees,
         max_height: f32,
         cx: &mut Context<Self>,
     ) -> Self {
         // The list follows the session while it is open: a link the background pass finds, a
-        // check that turns red, a removal.
+        // check that turns red, a removal, or a merged worktree cleaned up or kept.
         let observe = main_app.upgrade().map(|app| {
             cx.observe(&app, |list: &mut Self, app, cx| {
                 let links = app.read(cx).session_links_of(&list.key);
+                let merged = app.read(cx).merged_worktrees_of(&list.key);
                 let folded = folded_session_link_groups();
                 let delay = app.read(cx).configured_tooltip_delay();
                 // A removal gxserver has published needs no holding any more.
@@ -290,8 +314,13 @@ impl SessionLinksList {
                 if list.suggested_open.is_none() && list.links.is_none() {
                     list.suggested_open = suggested_open_on_open(links.as_ref());
                 }
-                if links != list.links || folded != list.folded || delay != list.tooltip_delay {
+                if links != list.links
+                    || merged != list.merged
+                    || folded != list.folded
+                    || delay != list.tooltip_delay
+                {
                     list.links = links;
+                    list.merged = merged;
                     list.folded = folded;
                     list.tooltip_delay = delay;
                     cx.notify();
@@ -313,6 +342,7 @@ impl SessionLinksList {
             scroll: ScrollHandle::new(),
             tooltip_delay: Duration::from_millis(500),
             links,
+            merged,
             _observe: observe,
         }
     }
@@ -754,6 +784,7 @@ impl SessionLinksList {
     pub(crate) fn fitted_height(&self) -> f32 {
         session_links_list_height_showing(
             self.shown_links().as_ref(),
+            &self.merged,
             &self.shown_folded(),
             self.all_suggested,
         )
@@ -966,6 +997,396 @@ impl SessionLinksList {
             .into_any_element()
     }
 
+    /// Collapsible "Merged worktrees N" section header, with neutral Clean up and Keep buttons on
+    /// the right (Q5672 Option B).
+    fn render_merged_worktrees_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let folded = self.is_folded("mergedWorktrees");
+        let count = self.merged.count();
+        let coordinator_id = self.key.to_sidebar_session_id();
+        let clean_up_tip = if count == 1 {
+            "Remove the worktree of this thread and put it to sleep. A worktree with uncommitted changes is kept."
+                .to_string()
+        } else {
+            format!(
+                "Remove the worktrees of these {count} threads and put them to sleep. A worktree with uncommitted changes is kept."
+            )
+        };
+        let keep_tip =
+            "Keep these threads and their worktrees. Ghostex won't ask again for these PRs."
+                .to_string();
+        let clean_up_cmd = json!({
+            "type": "answerWorkCleanupThreads",
+            "sessionId": coordinator_id,
+            "answer": "cleanUp",
+        });
+        let keep_cmd = json!({
+            "type": "answerWorkCleanupThreads",
+            "sessionId": coordinator_id,
+            "answer": "keep",
+        });
+        h_flex()
+            .id("session-links-section-mergedWorktrees")
+            .h(px(SECTION_HEIGHT))
+            .px(px(8.0))
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(11.0))
+            .text_color(chrome_ink().opacity(0.55))
+            .cursor_pointer()
+            .hover(|header| header.text_color(chrome_ink().opacity(0.85)))
+            .role(gpui::Role::Button)
+            .aria_label(if count > 0 {
+                format!("Merged worktrees {count}")
+            } else {
+                "Merged worktrees".to_string()
+            })
+            .child(
+                h_flex()
+                    .gap(px(5.0))
+                    .items_center()
+                    .min_w_0()
+                    .line_height(px(14.0))
+                    .child(titlebar_svg_icon(
+                        if folded {
+                            "titlebar/chevron-right.svg"
+                        } else {
+                            "titlebar/chevron-down.svg"
+                        },
+                        11.0,
+                        chrome_ink().opacity(0.55).into(),
+                    ))
+                    .child("Merged worktrees")
+                    .when(count > 0, |left| left.child(count.to_string())),
+            )
+            .child(div().flex_1())
+            .when(count > 0, |header| {
+                header.child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            h_flex()
+                                .id("session-links-merged-cleanup-all")
+                                .flex_shrink_0()
+                                .h(px(BUTTON_HEIGHT))
+                                .px(px(6.0))
+                                .items_center()
+                                .rounded(px(5.0))
+                                .border_1()
+                                .border_color(chrome_ink().opacity(0.11))
+                                .bg(chrome_ink().opacity(0.08))
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(chrome_ink().opacity(0.82))
+                                .cursor_pointer()
+                                .hover(|btn| {
+                                    btn.bg(chrome_ink().opacity(0.14))
+                                        .text_color(chrome_ink().opacity(0.96))
+                                })
+                                .role(gpui::Role::Button)
+                                .aria_label("Clean up")
+                                .tooltip(move |window, cx| {
+                                    sidebar_style_tooltip(clean_up_tip.clone(), window, cx)
+                                })
+                                .on_click(cx.listener(move |list, _, _, cx| {
+                                    cx.stop_propagation();
+                                    list.send(clean_up_cmd.clone(), cx);
+                                }))
+                                .child("Clean up"),
+                        )
+                        .child(
+                            h_flex()
+                                .id("session-links-merged-keep-all")
+                                .flex_shrink_0()
+                                .h(px(BUTTON_HEIGHT))
+                                .px(px(5.0))
+                                .items_center()
+                                .rounded(px(5.0))
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(chrome_ink().opacity(0.55))
+                                .cursor_pointer()
+                                .hover(|btn| {
+                                    btn.bg(chrome_ink().opacity(0.08))
+                                        .text_color(chrome_ink().opacity(0.88))
+                                })
+                                .role(gpui::Role::Button)
+                                .aria_label("Keep")
+                                .tooltip(move |window, cx| {
+                                    sidebar_style_tooltip(keep_tip.clone(), window, cx)
+                                })
+                                .on_click(cx.listener(move |list, _, _, cx| {
+                                    cx.stop_propagation();
+                                    list.send(keep_cmd.clone(), cx);
+                                }))
+                                .child("Keep"),
+                        ),
+                )
+            })
+            .on_click(cx.listener(|list, _, _, cx| list.toggle_section("mergedWorktrees", cx)))
+            .into_any_element()
+    }
+
+    /// One merged worktree row: neutral merge icon, branch name, "#PR merged · Safe to remove" or
+    /// "#PR merged · Kept: <reason>", and per-worktree Clean up / Keep icon buttons on hover.
+    fn render_merged_worktree_row(
+        &self,
+        worktree: &CoordinatorMergedWorktree,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let row_key = format!("worktree:{}", worktree.sidebar_session_id);
+        let hovered = self.hovered.as_deref() == Some(row_key.as_str());
+        let hover_key = row_key.clone();
+        let detail = worktree.detail_line();
+        let clean_up_id = worktree.sidebar_session_id.clone();
+        let keep_id = worktree.sidebar_session_id.clone();
+        let clean_up_button = h_flex()
+            .id(gpui::SharedString::from(format!(
+                "session-links-worktree-cleanup-{}",
+                worktree.sidebar_session_id
+            )))
+            .flex_shrink_0()
+            .w(px(BUTTON_HEIGHT))
+            .h(px(BUTTON_HEIGHT))
+            .items_center()
+            .justify_center()
+            .rounded(px(5.0))
+            .bg(chrome_ink().opacity(0.08))
+            .cursor_pointer()
+            .hover(|btn| btn.bg(chrome_ink().opacity(0.15)))
+            .role(gpui::Role::Button)
+            .aria_label(format!("Clean up {}", worktree.branch))
+            .child(titlebar_svg_icon(
+                "titlebar/archive.svg",
+                12.0,
+                chrome_ink().opacity(0.78).into(),
+            ))
+            .tooltip(|window, cx| {
+                sidebar_style_tooltip(
+                    "Remove this worktree and put the thread to sleep.".to_string(),
+                    window,
+                    cx,
+                )
+            })
+            .on_click(cx.listener(move |list, _, _, cx| {
+                cx.stop_propagation();
+                list.send(
+                    json!({
+                        "type": "answerWorkCleanup",
+                        "sessionId": clean_up_id,
+                        "answer": "cleanUp",
+                    }),
+                    cx,
+                );
+            }));
+        let keep_button = h_flex()
+            .id(gpui::SharedString::from(format!(
+                "session-links-worktree-keep-{}",
+                worktree.sidebar_session_id
+            )))
+            .flex_shrink_0()
+            .w(px(BUTTON_HEIGHT))
+            .h(px(BUTTON_HEIGHT))
+            .items_center()
+            .justify_center()
+            .rounded(px(5.0))
+            .bg(chrome_ink().opacity(0.08))
+            .cursor_pointer()
+            .hover(|btn| btn.bg(chrome_ink().opacity(0.15)))
+            .role(gpui::Role::Button)
+            .aria_label(format!("Keep {}", worktree.branch))
+            .child(titlebar_svg_icon(
+                "titlebar/x.svg",
+                12.0,
+                chrome_ink().opacity(0.6).into(),
+            ))
+            .tooltip(|window, cx| {
+                sidebar_style_tooltip(
+                    "Keep this thread and its worktree. Ghostex won't ask again for this PR."
+                        .to_string(),
+                    window,
+                    cx,
+                )
+            })
+            .on_click(cx.listener(move |list, _, _, cx| {
+                cx.stop_propagation();
+                list.send(
+                    json!({
+                        "type": "answerWorkCleanup",
+                        "sessionId": keep_id,
+                        "answer": "keep",
+                    }),
+                    cx,
+                );
+            }));
+        let kept_detail = worktree.kept_detail.clone();
+        let row_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+        let row_bounds_writer = row_bounds.clone();
+        h_flex()
+            .id(gpui::SharedString::from(format!(
+                "session-links-worktree-{}",
+                worktree.sidebar_session_id
+            )))
+            .on_prepaint(move |bounds, _, _| row_bounds_writer.set(bounds))
+            .h(px(ROW_HEIGHT))
+            .w_full()
+            .flex_shrink_0()
+            .items_start()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .pt(px(ROW_TOP_PADDING))
+            .rounded(px(6.0))
+            .hover(|row| row.bg(titlebar_popup_menu_hover_color()))
+            .on_hover(cx.listener(move |list, is_hovered: &bool, _, cx| {
+                if *is_hovered {
+                    list.hovered = Some(hover_key.clone());
+                } else if list.hovered.as_deref() == Some(hover_key.as_str()) {
+                    list.hovered = None;
+                }
+                if list.armed.is_some() && list.armed != list.hovered {
+                    list.armed = None;
+                }
+                cx.notify();
+            }))
+            .when_some(kept_detail, |row, tip| {
+                row.tooltip_show_delay(self.tooltip_delay)
+                    .tooltip(move |window, cx| {
+                        let row = row_bounds.get();
+                        let card = sidebar_style_tooltip(tip.clone(), window, cx);
+                        if window.tooltip_presenter_active() {
+                            crate::app::window::frosted_host::anchor_tooltip_below(
+                                card.entity_id(),
+                                row,
+                            );
+                            card
+                        } else {
+                            let (top_gap, bottom_gap) = row_card_gaps(row, &tip, window);
+                            tooltip_with_gap(card, top_gap, bottom_gap, cx)
+                        }
+                    })
+            })
+            .child(div().pt(px(2.0)).flex_shrink_0().child(titlebar_svg_icon(
+                "titlebar/git-merge.svg",
+                14.0,
+                chrome_ink().opacity(0.55).into(),
+            )))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.5))
+                            .text_color(chrome_ink().opacity(0.92))
+                            .child(worktree.branch.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(chrome_ink().opacity(0.55))
+                            .child(detail),
+                    ),
+            )
+            .when(hovered, |row| {
+                row.child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(3.0))
+                        .child(clean_up_button)
+                        .child(keep_button),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Quiet auto-cleaned summary row shown inside Merged worktrees only when the user enabled
+    /// `cleanUpMergedThreads` and gxserver cleaned worktrees up by itself.
+    fn render_auto_cleaned_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let count = self.merged.auto_cleaned;
+        let can_undo = self.merged.auto_cleaned_undo > 0;
+        let coordinator_id = self.key.to_sidebar_session_id();
+        let label = if count == 1 {
+            "Cleaned up 1 worktree".to_string()
+        } else {
+            format!("Cleaned up {count} worktrees")
+        };
+        let undo_cmd = json!({
+            "type": "answerWorkCleanupThreads",
+            "sessionId": coordinator_id,
+            "answer": "undo",
+        });
+        let dismiss_cmd = json!({
+            "type": "answerWorkCleanupThreads",
+            "sessionId": coordinator_id,
+            "answer": "dismiss",
+        });
+        h_flex()
+            .id("session-links-worktrees-auto-cleaned")
+            .h(px(ONE_LINE_ROW_HEIGHT))
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .rounded(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(11.5))
+                    .text_color(chrome_ink().opacity(0.55))
+                    .child(label),
+            )
+            .when(can_undo, |row| {
+                row.child(
+                    h_flex()
+                        .id("session-links-worktrees-undo")
+                        .flex_shrink_0()
+                        .h(px(BUTTON_HEIGHT))
+                        .px(px(6.0))
+                        .items_center()
+                        .rounded(px(5.0))
+                        .border_1()
+                        .border_color(chrome_ink().opacity(0.11))
+                        .bg(chrome_ink().opacity(0.08))
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(chrome_ink().opacity(0.82))
+                        .cursor_pointer()
+                        .hover(|btn| btn.bg(chrome_ink().opacity(0.14)))
+                        .role(gpui::Role::Button)
+                        .aria_label("Undo")
+                        .tooltip(|window, cx| {
+                            sidebar_style_tooltip(
+                                "Put the worktrees back on their branches and keep them."
+                                    .to_string(),
+                                window,
+                                cx,
+                            )
+                        })
+                        .on_click(cx.listener(move |list, _, _, cx| {
+                            cx.stop_propagation();
+                            list.send(undo_cmd.clone(), cx);
+                        }))
+                        .child("Undo"),
+                )
+            })
+            .child(Self::icon_button(
+                "session-links-worktrees-dismiss".to_string(),
+                "titlebar/x.svg",
+                "Hide this line",
+                move |list, _, _, cx| list.send(dismiss_cmd.clone(), cx),
+                cx,
+            ))
+            .into_any_element()
+    }
+
     /// A link the chat only mentioned: its row with Link, which adds it to the session.
     fn render_suggestion(
         &self,
@@ -1065,10 +1486,12 @@ impl Render for SessionLinksList {
             .iter()
             .filter(|item| item.checks.as_deref() == Some("failing"))
             .count();
+        let merged_count = self.merged.count();
         let summary = [
             Some(format!("{open} open")),
             (failing > 0)
                 .then(|| ghostex_gx_protocol::plural(failing, "failing check", "failing checks")),
+            (merged_count > 0).then(|| format!("{merged_count} merged")),
         ]
         .into_iter()
         .flatten()
@@ -1076,6 +1499,17 @@ impl Render for SessionLinksList {
         .join(" · ");
         let mut body = v_flex().w_full().gap(px(2.0));
         for (section, title) in SESSION_LINK_GROUPS {
+            if section == "finished" && !self.merged.is_empty() {
+                body = body.child(self.render_merged_worktrees_header(cx));
+                if !self.is_folded("mergedWorktrees") {
+                    for worktree in &self.merged.items {
+                        body = body.child(self.render_merged_worktree_row(worktree, cx));
+                    }
+                    if self.merged.auto_cleaned > 0 {
+                        body = body.child(self.render_auto_cleaned_row(cx));
+                    }
+                }
+            }
             let items: Vec<&SessionLink> = links
                 .items
                 .iter()
@@ -1111,7 +1545,7 @@ impl Render for SessionLinksList {
         if let Some(removed) = self.render_removed(&links, cx) {
             body = body.child(removed);
         }
-        if links.items.is_empty() && links.suggested.is_empty() {
+        if links.items.is_empty() && links.suggested.is_empty() && self.merged.is_empty() {
             body = body.child(
                 div()
                     .p(px(12.0))

@@ -277,13 +277,9 @@ impl UnifiedRow {
                         nesting: row.nesting_at(spot),
                     });
                 }
-                // The coordinator's end-of-threads line: its older-threads row and its
-                // merged-worktrees banner (the desktop draws whichever it has).
+                // The coordinator's end-of-threads line: its older-threads row.
                 TreeStep::Done(row, spot)
-                    if row
-                        .crew
-                        .as_ref()
-                        .is_some_and(|crew| crew.older_row || crew.has_banner()) =>
+                    if row.crew.as_ref().is_some_and(|crew| crew.older_row) =>
                 {
                     lines.push(UnifiedTreeLine::Older {
                         coordinator: row,

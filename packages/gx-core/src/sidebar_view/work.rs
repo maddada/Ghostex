@@ -75,7 +75,7 @@ impl CleanupKept {
         .collect()
     }
 
-    /// What the banner says after "N kept:".
+    /// What the pop-out says after "Kept:".
     pub fn words(self) -> &'static str {
         match self {
             Self::Uncommitted => "uncommitted changes",
@@ -84,6 +84,51 @@ impl CleanupKept {
             Self::Unmerged => "unmerged commits",
             Self::Other => "other reasons",
         }
+    }
+}
+
+/// One merged worktree belonging to a coordinator's thread, shown in the coordinator's Links
+/// pop-out (apps/desktop/src/app/native_sidebar/links_list.rs, Q5672 Option B).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoordinatorMergedWorktree {
+    pub key: crate::keys::SessionKey,
+    pub sidebar_session_id: String,
+    pub branch: String,
+    pub pr_number: Option<u64>,
+    pub kept_reason: Option<CleanupKept>,
+    pub kept_detail: Option<String>,
+}
+
+impl CoordinatorMergedWorktree {
+    /// Second line of the pop-out row: "#PR merged · Safe to remove" or "#PR merged · Kept: <reason>".
+    pub fn detail_line(&self) -> String {
+        let status = match self.kept_reason {
+            Some(reason) => format!("Kept: {}", reason.words()),
+            None => "Safe to remove".to_string(),
+        };
+        match self.pr_number {
+            Some(pr) => format!("#{pr} merged · {status}"),
+            None => status,
+        }
+    }
+}
+
+/// A coordinator's merged worktrees waiting for Clean up / Keep, plus any auto-cleaned count for
+/// Undo when the background setting is on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CoordinatorMergedWorktrees {
+    pub items: Vec<CoordinatorMergedWorktree>,
+    pub auto_cleaned: u16,
+    pub auto_cleaned_undo: u16,
+}
+
+impl CoordinatorMergedWorktrees {
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.auto_cleaned == 0
+    }
+
+    pub fn count(&self) -> usize {
+        self.items.len()
     }
 }
 

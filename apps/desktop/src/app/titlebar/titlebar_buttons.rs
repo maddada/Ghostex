@@ -141,14 +141,15 @@ impl GhostexGpuiApp {
                 crate::app::window::collab_share::COLLAB_SHARE_POPUP_HEIGHT
             }
             GpuiTitlebarPopupKind::SessionLinks => {
-                let links = self
-                    .native_sidebar
-                    .links_list_session
-                    .as_ref()
-                    .and_then(|key| self.session_links_of(key));
+                let key = self.native_sidebar.links_list_session.as_ref();
+                let links = key.and_then(|key| self.session_links_of(key));
+                let merged = key
+                    .map(|key| self.merged_worktrees_of(key))
+                    .unwrap_or_default();
                 let saved = crate::app::native_sidebar::links_list::folded_session_link_groups();
                 crate::app::native_sidebar::links_list::session_links_list_height(
                     links.as_ref(),
+                    &merged,
                     &links
                         .as_ref()
                         .map_or(saved.clone(), |links| links.folded_groups_on_open(&saved)),

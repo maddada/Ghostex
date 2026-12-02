@@ -230,8 +230,8 @@ impl GhostexGpuiApp {
                     );
                     // The Project list tracks hover with its own probes; here the row does.
                     let hover_id = session.session_id.clone();
-                    // A row with links opens the floating links card on hover, as a card does.
-                    let opens_links_card = self.native_session_links_row(session).hover_card;
+                    // A row with links or merged worktrees opens the floating links card on hover, as a card does.
+                    let opens_links_card = self.session_opens_links_card(session);
                     rows.push(
                         div()
                             .id(gpui::SharedString::from(format!(

@@ -65,9 +65,11 @@ impl GhostexGpuiApp {
         let Some(key) = SessionKey::parse_sidebar_session_id(&session_id) else {
             return;
         };
-        let Some(links) = self.session_links_of(&key) else {
+        let links = self.session_links_of(&key);
+        let merged = self.merged_worktrees_of(&key);
+        if links.is_none() && merged.is_empty() {
             return;
-        };
+        }
         self.want_session_links_now(&key, cx);
         let main_app = cx.weak_entity();
         // Past half the page's height the list scrolls inside the card; the sidebar runs the
@@ -80,7 +82,8 @@ impl GhostexGpuiApp {
                 main_app,
                 key,
                 SessionLinksListHost::Card,
-                Some(links),
+                links,
+                merged,
                 max_height,
                 cx,
             )
