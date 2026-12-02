@@ -375,15 +375,18 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                             s.turn_generation = s.turn_generation.wrapping_add(1);
                             s.working = false;
+                            s.last_error = None;
                             s.wake_prompt_id = None;
                             s.clear_live_turn_output();
-                        }
-                        if let Err(err) = recycle_grok_subprocess(&mut proc, spawned_mode, true) {
-                            eprintln!("[Grok Native] Warning: restart after stop failed: {err}");
                         }
                     }
                     activity.sync();
                     ep.ack(id, true, json!({ "aborted": true }), None);
+                    if was_working {
+                        if let Err(err) = recycle_grok_subprocess(&mut proc, spawned_mode, true) {
+                            eprintln!("[Grok Native] Warning: restart after stop failed: {err}");
+                        }
+                    }
                 }
                 "approve" => {
                     let decision = params
@@ -1143,10 +1146,10 @@ pub(super) fn spawn_grok_prompt_watcher(
             }
             if s.turn_generation == turn_gen {
                 s.working = false;
-                if was_cancelled {
+                if was_cancelled || s.last_turn_interrupted {
                     s.last_turn_interrupted = true;
-                }
-                if let Some(pair) = last_err_pair {
+                    s.last_error = None;
+                } else if let Some(pair) = last_err_pair {
                     s.last_error = Some(pair);
                 }
                 s.clear_live_turn_output();

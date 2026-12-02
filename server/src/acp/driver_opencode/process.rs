@@ -747,15 +747,34 @@ pub(super) fn interrupt_active_turn(
             .collect();
         (s.session_id.clone(), active_children)
     };
+    let deadline = Instant::now() + Duration::from_secs(5);
     for cid in child_ids {
-        let _ = http.session(&cid, "/interrupt", "POST", None, Duration::from_secs(5));
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let _ = http.session(
+            &cid,
+            "/interrupt",
+            "POST",
+            None,
+            remaining.min(Duration::from_secs(3)),
+        );
     }
     if let Some(sid) = sid_opt.as_deref() {
-        let _ = http.session(sid, "/interrupt", "POST", None, Duration::from_secs(5));
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if !remaining.is_zero() {
+            let _ = http.session(
+                sid,
+                "/interrupt",
+                "POST",
+                None,
+                remaining.min(Duration::from_secs(3)),
+            );
+        }
         stop_session_shells(http, sid, cwd);
     }
-    let wait_until = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < wait_until {
+    while Instant::now() < deadline {
         if !state.lock().unwrap_or_else(|p| p.into_inner()).working {
             break;
         }
@@ -766,6 +785,7 @@ pub(super) fn interrupt_active_turn(
         s.working = false;
         s.compacting = false;
         s.compacting_started_at = None;
+        s.last_error = None;
         s.running_shells.clear();
         s.clear_live_turn_output();
     }

@@ -307,12 +307,17 @@ pub(crate) async fn send(
         "images": validated_images,
         "interrupt": interrupt,
     });
+    let timeout = if interrupt {
+        Duration::from_secs(45)
+    } else {
+        Duration::from_secs(20)
+    };
     match request(
         &target.project_id,
         &target.session_id,
         "send",
         params,
-        Duration::from_secs(20),
+        timeout,
     )
     .await
     {
@@ -385,6 +390,29 @@ pub(crate) async fn steer(
     }
 }
 
+fn abort_error_means_already_stopped(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "no active turn",
+        "no turn in progress",
+        "already finished",
+        "already completed",
+        "already ended",
+        "already cancelled",
+        "already canceled",
+        "already interrupted",
+        "already stopped",
+        "not running",
+        "not working",
+        "nothing to cancel",
+        "nothing to interrupt",
+        "nothing to stop",
+        "turn not found",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 /// Cancel an active turn on an ACP session (`session/cancel`).
 pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), DomainStateError> {
     if live(project_id, session_id, "abort").is_none() {
@@ -393,7 +421,7 @@ pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), Doma
             message: "The Native host is not connected.".to_string(),
         });
     }
-    request(
+    match request(
         project_id,
         session_id,
         "abort",
@@ -401,11 +429,14 @@ pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), Doma
         Duration::from_secs(10),
     )
     .await
-    .map(|_| ())
-    .map_err(|error| DomainStateError {
-        code: "sessionInputFailed",
-        message: format!("Could not stop the Native turn: {error}"),
-    })
+    {
+        Ok(_) => Ok(()),
+        Err(ChannelError::Failed(ref msg)) if abort_error_means_already_stopped(msg) => Ok(()),
+        Err(error) => Err(DomainStateError {
+            code: "sessionInputFailed",
+            message: format!("Could not stop the Native turn: {error}"),
+        }),
+    }
 }
 
 /// Stop one (`task_id = Some`) or all (`task_id = None`) running background shells on an active

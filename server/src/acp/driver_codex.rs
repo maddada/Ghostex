@@ -2102,16 +2102,18 @@ fn spawn_and_init_codex(
 }
 
 /// Wait briefly if `turn/start` is still in flight so `active_turn_id` can arrive, then cancel
-/// any pending approvals, send `turn/interrupt`, and wait up to 5s for `turn/completed`.
+/// any pending approvals, send `turn/interrupt`, and wait within a single shared budget for
+/// `turn/completed`.
 fn interrupt_active_codex_turn(proc_opt: &Option<CodexProcess>, state: &Arc<Mutex<CodexState>>) {
-    let id_wait_until = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let id_wait_until = (Instant::now() + Duration::from_secs(1)).min(deadline);
     while Instant::now() < id_wait_until {
         let s = state.lock().unwrap_or_else(|p| p.into_inner());
         if !s.working || s.active_turn_id.is_some() || !s.awaiting_turn_start {
             break;
         }
         drop(s);
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(25));
     }
     if let Some(proc) = proc_opt.as_ref() {
         cancel_all_pending_codex(&proc.transport, state);
@@ -2123,11 +2125,12 @@ fn interrupt_active_codex_turn(proc_opt: &Option<CodexProcess>, state: &Arc<Mute
             (s.thread_id.clone(), s.active_turn_id.clone(), s.working)
         };
         if still_working {
+            let remaining = deadline.saturating_duration_since(Instant::now());
             let interrupted_ok = if let (Some(tid_int), Some(turn_id)) = (tid_opt, turn_id_opt) {
                 if let Err(err) = proc.transport.call(
                     "turn/interrupt",
                     json!({ "threadId": tid_int, "turnId": turn_id }),
-                    Duration::from_secs(5),
+                    remaining.min(Duration::from_secs(3)),
                 ) {
                     eprintln!("[Codex Native] Warning: turn/interrupt failed: {err}");
                     false
@@ -2137,14 +2140,19 @@ fn interrupt_active_codex_turn(proc_opt: &Option<CodexProcess>, state: &Arc<Mute
             } else {
                 false
             };
-            if interrupted_ok {
-                let wait_until = Instant::now() + Duration::from_secs(5);
-                while Instant::now() < wait_until {
-                    if !state.lock().unwrap_or_else(|p| p.into_inner()).working {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(50));
+            // Even when `turn/interrupt` returns an error (for example because the turn finished
+            // just before the RPC arrived), wait briefly for `turn/completed` to clear `working`
+            // before forcing a process restart.
+            let wait_until = if interrupted_ok {
+                deadline
+            } else {
+                (Instant::now() + Duration::from_millis(400)).min(deadline)
+            };
+            while Instant::now() < wait_until {
+                if !state.lock().unwrap_or_else(|p| p.into_inner()).working {
+                    break;
                 }
+                thread::sleep(Duration::from_millis(25));
             }
         }
     }
@@ -2178,6 +2186,8 @@ fn restart_codex_process(
         s.child_pid = 0;
         s.child_exited = false;
         s.fatal_error = None;
+        s.last_error = None;
+        s.last_turn_stop_error = None;
         s.awaiting_turn_start = false;
         s.active_turn_id = None;
         s.file_change_items.clear();
@@ -3225,10 +3235,13 @@ fn spawn_codex_stdout_reader(
                                     s.working = false;
                                     s.compacting = false;
                                     s.compacting_started_at = None;
-                                    if turn_interrupted {
+                                    let was_interrupted =
+                                        turn_interrupted || s.last_turn_interrupted;
+                                    if was_interrupted {
                                         s.last_turn_interrupted = true;
-                                    }
-                                    if let Some((code, msg)) = turn_error {
+                                        s.last_error = None;
+                                        s.last_turn_stop_error = None;
+                                    } else if let Some((code, msg)) = turn_error {
                                         s.last_turn_stop_error = Some(
                                             code.clone().unwrap_or_else(|| "error".to_string()),
                                         );
@@ -3250,10 +3263,12 @@ fn spawn_codex_stdout_reader(
                                 s.working = false;
                                 s.compacting = false;
                                 s.compacting_started_at = None;
-                                if turn_interrupted {
+                                let was_interrupted = turn_interrupted || s.last_turn_interrupted;
+                                if was_interrupted {
                                     s.last_turn_interrupted = true;
-                                }
-                                if let Some((code, msg)) = turn_error {
+                                    s.last_error = None;
+                                    s.last_turn_stop_error = None;
+                                } else if let Some((code, msg)) = turn_error {
                                     s.last_turn_stop_error =
                                         Some(code.clone().unwrap_or_else(|| "error".to_string()));
                                     s.last_error = Some((code, msg));
@@ -3896,7 +3911,38 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 }
                 "abort" => {
                     interrupt_active_codex_turn(&proc_opt, &state);
-                    if state.lock().unwrap_or_else(|p| p.into_inner()).working {
+                    let needs_restart = state.lock().unwrap_or_else(|p| p.into_inner()).working;
+                    if needs_restart {
+                        process_gen.fetch_add(1, Ordering::AcqRel);
+                        *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                        if let Some(mut old) = proc_opt.take() {
+                            cancel_all_pending_codex(&old.transport, &state);
+                            stop_codex_gracefully(
+                                &old.transport,
+                                &mut old.child,
+                                &mut old.lifetime,
+                                &child_pid,
+                            );
+                        }
+                        {
+                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                            s.working = false;
+                            s.compacting = false;
+                            s.compacting_started_at = None;
+                            s.last_turn_interrupted = true;
+                            s.last_error = None;
+                            s.last_turn_stop_error = None;
+                            s.child_pid = 0;
+                            s.awaiting_turn_start = false;
+                            s.active_turn_id = None;
+                            s.file_change_items.clear();
+                            s.pending_requests.clear();
+                            s.clear_live_turn_output();
+                        }
+                    }
+                    activity.sync();
+                    ep.ack(id, true, json!({ "aborted": true }), None);
+                    if needs_restart {
                         if let Err(err) = restart_codex_process(
                             &mut proc_opt,
                             &spawn_cfg,
@@ -3906,12 +3952,11 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            ep.ack(id, false, Value::Null, Some(&err));
-                            continue;
+                            eprintln!(
+                                "[Codex Native] Warning: could not restart Codex after stop: {err}"
+                            );
                         }
                     }
-                    activity.sync();
-                    ep.ack(id, true, json!({ "aborted": true }), None);
                 }
                 "approve" => {
                     let Some(proc) = proc_opt.as_ref() else {

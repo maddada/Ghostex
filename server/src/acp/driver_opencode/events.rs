@@ -603,16 +603,22 @@ fn handle_sse_event(
         "session.step.failed" => {
             if let Some(err) = data.get("error").filter(|v| !v.is_null()) {
                 let (code, msg) = readable_provider_error_message(err);
-                let is_abort = code
-                    .as_deref()
-                    .is_some_and(|c| c.to_ascii_lowercase().contains("abort"))
-                    || msg.to_ascii_lowercase().contains("aborted");
+                let lower_msg = msg.to_ascii_lowercase();
+                let is_abort = code.as_deref().is_some_and(|c| {
+                    let lc = c.to_ascii_lowercase();
+                    lc.contains("abort") || lc.contains("cancel") || lc.contains("interrupt")
+                }) || lower_msg.contains("aborted")
+                    || lower_msg.contains("cancelled")
+                    || lower_msg.contains("canceled")
+                    || lower_msg.contains("interrupted");
                 if !msg.is_empty() && !is_abort {
                     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    if is_auth_error(code.as_deref(), &msg) {
-                        s.last_auth_error = Some(msg.clone());
+                    if !s.last_turn_interrupted {
+                        if is_auth_error(code.as_deref(), &msg) {
+                            s.last_auth_error = Some(msg.clone());
+                        }
+                        s.last_error = Some((code, msg));
                     }
-                    s.last_error = Some((code, msg));
                 }
             }
         }

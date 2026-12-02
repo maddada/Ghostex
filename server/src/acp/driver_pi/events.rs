@@ -148,7 +148,9 @@ pub(super) fn spawn_pi_stdout_reader(
                     "auto_retry_end" => {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.auto_retrying = false;
-                        if msg.get("success").and_then(Value::as_bool) == Some(false) {
+                        if !s.last_turn_interrupted
+                            && msg.get("success").and_then(Value::as_bool) == Some(false)
+                        {
                             if let Some(err) = msg
                                 .get("finalError")
                                 .and_then(Value::as_str)

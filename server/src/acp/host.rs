@@ -4073,20 +4073,21 @@ pub fn run(args: &[String]) -> i32 {
                             stop_reason.to_ascii_lowercase().as_str(),
                             "cancelled" | "canceled" | "interrupted" | "aborted"
                         );
-                        let (is_current_turn, orphaned_perms, streamed_reply) = {
+                        let (is_current_turn, effective_cancelled, orphaned_perms, streamed_reply) = {
                             let mut s = st_turn.lock().unwrap_or_else(|p| p.into_inner());
                             if s.turn_generation == turn_gen {
                                 let reply = s.turn_reply_text.clone();
                                 s.working = false;
-                                if was_cancelled {
+                                let cancelled = was_cancelled || s.last_turn_interrupted;
+                                if cancelled {
                                     s.last_turn_interrupted = true;
                                 }
                                 s.clear_live_turn_output();
                                 let drained: Vec<HostPendingPermission> =
                                     s.pending_permissions.drain(..).collect();
-                                (true, drained, reply)
+                                (true, cancelled, drained, reply)
                             } else {
-                                (false, Vec::new(), String::new())
+                                (false, false, Vec::new(), String::new())
                             }
                         };
                         for entry in orphaned_perms {
@@ -4099,11 +4100,16 @@ pub fn run(args: &[String]) -> i32 {
                                 .unwrap_or_else(|p| p.into_inner())
                                 .as_mut()
                             {
-                                m.end_turn(was_cancelled, res.as_ref().err().map(String::as_str));
+                                let mirror_err = if effective_cancelled {
+                                    None
+                                } else {
+                                    res.as_ref().err().map(String::as_str)
+                                };
+                                m.end_turn(effective_cancelled, mirror_err);
                             }
                         }
                         if is_current_turn
-                            && !was_cancelled
+                            && !effective_cancelled
                             && turn_prompt_text.trim_start().starts_with('/')
                             && !streamed_reply.trim().is_empty()
                         {

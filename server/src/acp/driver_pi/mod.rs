@@ -384,11 +384,17 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
                         }
                         s.held_prompts.clear();
                     }
+                    let deadline = SystemTime::now() + Duration::from_secs(5);
                     cancel_all_pending_requests(&transport, &state);
                     let _ = transport.call("clear_queue", json!({}), PI_CLEAR_QUEUE_TIMEOUT);
-                    let _ = transport.call("abort", json!({}), Duration::from_secs(5));
-                    let wait_until = SystemTime::now() + Duration::from_secs(2);
-                    while SystemTime::now() < wait_until {
+                    if let Ok(remaining) = deadline.duration_since(SystemTime::now()) {
+                        let _ = transport.call(
+                            "abort",
+                            json!({}),
+                            remaining.min(Duration::from_secs(3)),
+                        );
+                    }
+                    while SystemTime::now() < deadline {
                         if !state.lock().unwrap_or_else(|p| p.into_inner()).working {
                             break;
                         }
@@ -398,6 +404,7 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.working = false;
                         s.is_compacting = false;
+                        s.last_error = None;
                         s.clear_live_turn_output();
                     }
                     activity.sync();
