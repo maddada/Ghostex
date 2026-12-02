@@ -258,7 +258,7 @@ impl Render for GhostexGpuiApp {
         self.sync_terminal_search_inputs(window, cx);
         self.sync_composited_terminal_keyboard_owner(window, cx);
         self.sync_browser_page_row_focus(window, cx);
-        self.drain_pending_keyboard_handoff(window, cx);
+        self.drain_pending_keyboard_handoff_in_render(window, cx);
         self.sync_session_chat_pane_focus(window, cx);
         self.refresh_zmx_persistence_focused_terminal_if_changed(cx);
         let sidebar_chrome_visible = gpui_sidebar_chrome_visible(self.sidebar_collapsed);
@@ -464,15 +464,38 @@ impl Render for GhostexGpuiApp {
                 CDXC:FocusRouting 2026-09-27 WHY:
                 Only when nothing in the window holds GPUI focus. A focused field elsewhere (the Docs "Add a comment" box, a view's own inputs) also bubbles its key-downs here, and routing them to the chat stole every keystroke typed into it. The root's own handle, where the keyboard is parked while nothing owns it (`hold_unfocused_keyboard_on_root`), counts as nothing.
                 */
-                if window
-                    .focused(cx)
-                    .is_none_or(|focused| focused == this.root_action_focus_handle)
+                let focused = window.focused(cx);
+                let target_chat_unpainted_composer = match this.shell_keyboard_owner() {
+                    ShellKeyboardOwner::ChatComposer(session_id) => this
+                        .native_chat_view_for_shell_session(session_id)
+                        .is_some_and(|chat| {
+                            let chat = chat.read(cx);
+                            !chat.composer_painted_focused()
+                                && chat
+                                    .composer_focus_handle(cx)
+                                    .is_some_and(|handle| focused.as_ref() == Some(&handle))
+                        }),
+                    _ => false,
+                };
+                if (focused.is_none_or(|focused| focused == this.root_action_focus_handle)
+                    || target_chat_unpainted_composer)
                     && let ShellKeyboardOwner::ChatComposer(session_id) = this.shell_keyboard_owner()
-                    && let Some(chat) = this.native_chat_view_for_shell_session(session_id)
-                    && !chat.read(cx).chat_text_field_focused(window, cx)
                 {
-                    chat.update(cx, |chat, cx| chat.composer_key_down(event, window, cx));
-                    return;
+                    if let Some(chat) = this.native_chat_view_for_shell_session(session_id) {
+                        if target_chat_unpainted_composer
+                            || !chat.read(cx).chat_text_field_focused(window, cx)
+                        {
+                            this.flush_pending_session_chat_typed_keys(session_id, window, cx);
+                            chat.update(cx, |chat, cx| chat.composer_key_down(event, window, cx));
+                            return;
+                        }
+                    } else if !this.claude_cloud_chat_page_expected(session_id)
+                        && this.buffer_pending_session_chat_key(session_id, event)
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        return;
+                    }
                 }
                 let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
                     return;

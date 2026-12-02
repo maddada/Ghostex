@@ -75,6 +75,13 @@ impl GhostexGpuiApp {
         })
     }
 
+    /// Whether this session's chat pane is owned by its embedded claude.ai page (or its
+    /// "starting" placeholder) rather than a native chat view.
+    pub(crate) fn claude_cloud_chat_page_expected(&self, session_id: TerminalSessionId) -> bool {
+        self.claude_cloud_chat_target(session_id)
+            .is_some_and(|target| target.url.is_some() || target.state == "starting")
+    }
+
     /// The embedded page a cloud session's chat pane shows, when it has one.
     pub(crate) fn claude_cloud_chat_page_surface(
         &self,

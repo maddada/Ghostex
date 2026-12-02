@@ -619,6 +619,15 @@ pub struct GhostexGpuiApp {
     /// unknown must never read as "empty" to a pass that destroys pages.
     pub(crate) session_chat_composer_empty_reports: HashMap<TerminalSessionId, bool>,
     pub(crate) pending_session_chat_composer_insert: HashMap<TerminalSessionId, String>,
+    /// Keystrokes typed right after switching to a chat while its view was still mounting,
+    /// drained in order into the composer once it exists.
+    pub(crate) pending_session_chat_typed_keys: HashMap<
+        TerminalSessionId,
+        (
+            std::time::Instant,
+            Vec<crate::app::native_chat::state::PendingChatTypedKey>,
+        ),
+    >,
     /// The Storybook page whose page bridge Annotate's Send is heard on (`app/storybook.rs`).
     pub(crate) storybook_annotation_bridge: Option<gpui::WeakEntity<CefSurface>>,
     /// Chat-to-terminal drafts waiting for the exact terminal owner to remount.

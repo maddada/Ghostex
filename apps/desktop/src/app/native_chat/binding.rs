@@ -244,6 +244,7 @@ impl GhostexGpuiApp {
             .remove(&old_shell_id);
         self.session_chat_composer_empty_reports
             .remove(&old_shell_id);
+        self.pending_session_chat_typed_keys.remove(&old_shell_id);
         if send.from_machine_id == ghostex_gx_core::LOCAL_MACHINE_ID {
             let old_key = GpuiLocalWorkspaceSessionKey {
                 project_id: send.from_project_id.clone(),

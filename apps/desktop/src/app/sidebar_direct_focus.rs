@@ -182,8 +182,15 @@ impl GhostexGpuiApp {
                 }
                 self.local_workspace_session_mappings
                     .insert(key.clone(), shell);
+                let is_native_chat = self
+                    .gx_store
+                    .core
+                    .presentation()
+                    .is_native_chat_local_session(&key.project_id, &key.session_id);
                 // A Claude cloud session's chat is its claude.ai page (claude_cloud_chat_page.rs).
+                // A Native chat (`non_cli_mode`) always opens in Chat view.
                 let has_transcript = row.is_draft
+                    || is_native_chat
                     || row
                         .details
                         .get("claudeCloud")
@@ -194,12 +201,13 @@ impl GhostexGpuiApp {
                         .and_then(serde_json::Value::as_str)
                         .is_some_and(|id| !id.trim().is_empty());
                 let settings = shared_settings::shared_sidebar_settings_snapshot();
-                if has_transcript
+                if (is_native_chat
+                    || (has_transcript
+                        && gpui_effective_preferred_agent_interface_for_agent_icon(
+                            settings.object(),
+                            icon,
+                        ) == GpuiPreferredAgentInterface::Chat))
                     && self.agents_session_chat_transcript_agent(shell).is_some()
-                    && gpui_effective_preferred_agent_interface_for_agent_icon(
-                        settings.object(),
-                        icon,
-                    ) == GpuiPreferredAgentInterface::Chat
                 {
                     self.agents_chat_mode_sessions.insert(shell);
                 }

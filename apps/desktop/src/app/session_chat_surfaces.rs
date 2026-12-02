@@ -135,7 +135,7 @@ impl GhostexGpuiApp {
             return false;
         }
         if let Some(key) = self.agents_chat_local_key_for_session(session_id) {
-            return self
+            if let Some(projected) = self
                 .sidebar_gxserver_presentation_focus_state
                 .active_project_tab_sessions
                 .as_deref()
@@ -144,7 +144,35 @@ impl GhostexGpuiApp {
                         session.key == GpuiWorkspaceTerminalSessionKey::Local(key.clone())
                     })
                 })
-                .is_some_and(Self::gpui_projected_tab_session_is_chat_eligible);
+            {
+                return Self::gpui_projected_tab_session_is_chat_eligible(projected);
+            }
+            // Right after a cross-project sidebar click `active_project_tab_sessions` still
+            // holds the outgoing project until the deferred publish runs, while the presentation
+            // store already knows the clicked session's eligibility.
+            let session_key = ghostex_gx_core::SessionKey::local(&key.project_id, &key.session_id);
+            return self
+                .gx_store
+                .core
+                .presentation()
+                .session(&session_key)
+                .is_some_and(|session| {
+                    session.is_draft
+                        || session.non_cli_mode
+                        || session.claude_cloud.is_some()
+                        || (session.lifecycle_state
+                            == ghostex_gx_core::protocol::LifecycleState::Running
+                            && gpui_sidebar_agent_icon(
+                                session
+                                    .agent_icon
+                                    .as_deref()
+                                    .or(session.agent_id.as_deref()),
+                            ) == Some("codex"))
+                        || session
+                            .agent_session_id
+                            .as_deref()
+                            .is_some_and(|id| !id.trim().is_empty())
+                });
         }
         let Some(key) = self.agents_chat_remote_key_for_session(session_id) else {
             return false;
@@ -197,6 +225,7 @@ impl GhostexGpuiApp {
         // Toggling back to the terminal must always work, even if eligibility
         // inputs (agent icon, session mapping) changed while chat was showing.
         if self.agents_chat_mode_sessions.remove(&session_id) {
+            self.pending_session_chat_typed_keys.remove(&session_id);
             // Chat's CEF child owns keyboard focus while visible. Queue the
             // canonical terminal focus handoff for the exact shell-focused
             // slot so the terminal reclaims first responder as it remounts.
@@ -972,6 +1001,7 @@ impl GhostexGpuiApp {
         self.drop_pending_keyboard_handoff_for_session(session_id);
         self.pending_session_chat_composer_insert
             .remove(&session_id);
+        self.pending_session_chat_typed_keys.remove(&session_id);
         /*
         CDXC:Drafts 2026-08-24:
         A handed-off draft that never reached its terminal is dropped here with
@@ -1022,6 +1052,7 @@ impl GhostexGpuiApp {
         self.pending_session_chat_draft_handoffs.clear();
         self.session_chat_draft_capture_in_flight.clear();
         self.pending_session_chat_received_drafts.clear();
+        self.pending_session_chat_typed_keys.clear();
         for view in self.native_chat_views.values() {
             view.update(cx, |view, cx| view.dismiss_windows_for_hidden_pane(cx));
         }
