@@ -51,6 +51,7 @@ pub(crate) enum SettingsTabId {
     Security,
     Actions,
     OpenTargets,
+    Beads,
     Hotkeys,
     Debugging,
     About,
@@ -113,7 +114,7 @@ impl SettingsTabId {
     /// `RailTier`) ending with About, then the Extensions page (the catalog) at the rail's bottom with the pages
     /// that fold under it ([`Self::EXTENSIONS_GROUP`]). Pages the shell filters (OS Integration,
     /// Connectors, Debugging, the built-in extensions' pages) leave the rail while they are off.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 38] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 39] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -153,6 +154,7 @@ impl SettingsTabId {
         SettingsTabId::Connectors,
         SettingsTabId::Actions,
         SettingsTabId::OpenTargets,
+        SettingsTabId::Beads,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
     ];
@@ -162,12 +164,13 @@ impl SettingsTabId {
     /// CDXC:VoiceMode 2026-10-25 DECISION:
     /// User: "voice agent needs to be moved under extensions in the sidebar of the settings of the gpui app too". Voice agent is the group's first page now that the voice agent is a built-in extension (official_extensions.rs). Deep links (`initialTab: "voiceAgent"`, the voice panel's Open Settings, `ghostex settings open --tab voiceAgent`) open the group like any page in it.
     /// CDXC:VoiceMode 2026-11-08 DECISION: User: "we need to call Voice page in settings "Dictation" and have "Voice Agent" as a separate page"; Q1710: Voice Agent sits right under Dictation, both in the App tier after Power & Sleep. Dictation has the new `dictation` id and `voice` opens it; Voice Agent keeps `voiceAgent` and leaves the rail while its extension is off (`settingsPages` in official_extensions.rs), since Dictation now holds the keys it needs and the Dictation history. Supersedes Q1269's single Voice page (2026-11-05) and the 2026-10-25 move under Extensions. The two pages sit in the rail's Keyboard & voice group, after Hotkeys (CDXC:Settings 2026-11-11 at `RailTier`), Voice Agent still right under Dictation.
-    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 7] = [
+    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 8] = [
         SettingsTabId::Workspaces,
         SettingsTabId::CloudBoxes,
         SettingsTabId::Connectors,
         SettingsTabId::Actions,
         SettingsTabId::OpenTargets,
+        SettingsTabId::Beads,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
     ];
@@ -278,6 +281,7 @@ impl SettingsTabId {
             SettingsTabId::Security => "security",
             SettingsTabId::Actions => "actions",
             SettingsTabId::OpenTargets => "openTargets",
+            SettingsTabId::Beads => "beads",
             SettingsTabId::Hotkeys => "hotkeys",
             SettingsTabId::Debugging => "debugging",
             SettingsTabId::About => "about",
@@ -337,6 +341,7 @@ impl SettingsTabId {
             SettingsTabId::Security => "Security",
             SettingsTabId::Actions => "Actions",
             SettingsTabId::OpenTargets => "Open In",
+            SettingsTabId::Beads => "Beads",
             SettingsTabId::Hotkeys => "Hotkeys",
             SettingsTabId::Debugging => "Debugging",
             SettingsTabId::About => "About",
@@ -382,6 +387,7 @@ impl SettingsTabId {
             SettingsTabId::Security => "modals/settings/shield-check.svg",
             SettingsTabId::Actions => "modals/settings/player-play.svg",
             SettingsTabId::OpenTargets => "modals/settings/external-link.svg",
+            SettingsTabId::Beads => "titlebar/route.svg",
             SettingsTabId::Hotkeys => "modals/settings/keyboard.svg",
             SettingsTabId::Debugging => "modals/settings/bug.svg",
             SettingsTabId::About => "modals/settings/info-circle.svg",

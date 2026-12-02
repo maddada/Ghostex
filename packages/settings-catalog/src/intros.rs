@@ -34,7 +34,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("grokBot", "Control your agents from xAI's Grok Bot on your phone, with a step-by-step setup."),
     ("remote", "Your phone and your other computers."),
     ("sync", "Carry Spaces, settings, skills and agents between your computers."),
-    ("projects", "Per-project worktree command, ticket key, docs folders and cloud box choices."),
+    ("projects", "Per-project worktree command, docs folders and cloud box choices."),
     ("about", "Your version, links and privacy."),
     ("extensions", "Turn built-in features and extensions on or off."),
     ("workspaces", "Separate setups for work and personal projects, each with its colour, Claude account and keys."),
@@ -42,6 +42,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("connectors", "Let agents use your other apps' accounts, with your say on anything that changes something."),
     ("actions", "Buttons that run a command or open a page, for every project or just one."),
     ("openTargets", "The editors and apps a project or file can open in."),
+    ("beads", "How the Beads view opens, how board cards show status, and default ticket key and directory for projects."),
     ("osIntegration", "Make Ghostex the default app for files and links, and check that it worked."),
     ("debugging", "Debug controls and diagnostic logs, for tracking down a problem."),
 ];

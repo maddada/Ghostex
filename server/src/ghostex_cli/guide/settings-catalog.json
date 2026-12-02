@@ -902,7 +902,7 @@
     {
       "key": "sidebarVisibilityMemory",
       "title": "Remember sidebar per view",
-      "subtitle": "Off: hiding the sidebar hides it everywhere. On: Agents and the wide views (Browser, Code, Files, Beads, Automate) each keep their own open or hidden sidebar; the Commands pane follows the same split.",
+      "subtitle": "Off: hiding the sidebar hides it everywhere. On: Agents and the wide views (Browser, VS Code, Files and other side views) each keep their own open or hidden sidebar; the Commands pane follows the same split.",
       "tab": "sidebar",
       "tabTitle": "Sidebar & Sessions",
       "section": "sidebar",
@@ -3162,58 +3162,6 @@
       "agentWritable": true
     },
     {
-      "key": "beadsViewLayout",
-      "title": "Beads view layout",
-      "subtitle": "Choose whether the Beads view opens as a Tree (every bead under its epic) or as the Board. The Tree | Board switch in the view's header changes this too.",
-      "tab": "tools",
-      "tabTitle": "Files & Links",
-      "section": "fileOpening",
-      "sectionTitle": "File opening",
-      "type": "enum",
-      "default": "board",
-      "options": [
-        {
-          "label": "Tree",
-          "value": "tree"
-        },
-        {
-          "label": "Board",
-          "value": "board"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "beadsCardStatusColors",
-      "title": "Card status colours",
-      "subtitle": "Show each bead's status on Beads board cards: Off (neutral cards), Dot (a small dot beside the ticket ID), Stripe (a thin coloured top edge), or Tint (a soft wash over the card). The Board's Card details menu changes this too.",
-      "tab": "tools",
-      "tabTitle": "Files & Links",
-      "section": "fileOpening",
-      "sectionTitle": "File opening",
-      "type": "enum",
-      "default": "off",
-      "options": [
-        {
-          "label": "Off",
-          "value": "off"
-        },
-        {
-          "label": "Dot",
-          "value": "dot"
-        },
-        {
-          "label": "Stripe",
-          "value": "stripe"
-        },
-        {
-          "label": "Tint",
-          "value": "tint"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
       "key": "audioFileOpenTarget",
       "title": "Audio",
       "subtitle": "Choose whether audio files linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .m4a, always open in the system app.",
@@ -3735,7 +3683,7 @@
     {
       "key": "autoSleepProjectEditorIdleMinutes",
       "title": "Project sleeps after",
-      "subtitle": "Choose when inactive Project panes sleep, or turn Auto Sleep off. Off also keeps Files, Beads and Automate awake when more than three views are open.",
+      "subtitle": "Choose when inactive Project panes sleep, or turn Auto Sleep off. Off also keeps Files and other project views awake when more than three views are open.",
       "tab": "system",
       "tabTitle": "Power & Sleep",
       "section": "autoSleep",
@@ -12098,7 +12046,7 @@
     {
       "key": "managedTools",
       "title": "Tools",
-      "subtitle": "Install, update, reinstall or uninstall the tools Ghostex sets up for you: Node.js and npm, uv, Homebrew, Linux system tools, Beads, the GitHub and GitLab CLIs, and Google's Gemini API CLI. Each Install button says how it installs; your own copies are used when you have them.",
+      "subtitle": "Install, update, reinstall or uninstall the tools Ghostex sets up for you: Node.js and npm, uv, Homebrew, Linux system tools, the GitHub and GitLab CLIs, and Google's Gemini API CLI. Each Install button says how it installs; your own copies are used when you have them.",
       "tab": "integrations",
       "tabTitle": "Integrations",
       "section": "integrations",
@@ -12120,10 +12068,6 @@
         {
           "label": "System tools (curl, unzip, git)",
           "value": "systemTools"
-        },
-        {
-          "label": "Beads (bd)",
-          "value": "beads"
         },
         {
           "label": "GitHub CLI (gh)",
@@ -13957,6 +13901,82 @@
       "agentWritable": true
     },
     {
+      "key": "beadsViewLayout",
+      "title": "Beads view layout",
+      "subtitle": "Choose whether the Beads view opens as a Tree (every bead under its epic) or as the Board. The Tree | Board switch in the view's header changes this too.",
+      "tab": "beads",
+      "tabTitle": "Beads",
+      "section": "display",
+      "sectionTitle": "Display",
+      "type": "enum",
+      "default": "board",
+      "options": [
+        {
+          "label": "Tree",
+          "value": "tree"
+        },
+        {
+          "label": "Board",
+          "value": "board"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "beadsCardStatusColors",
+      "title": "Card status colours",
+      "subtitle": "Show each bead's status on Beads board cards: Off (neutral cards), Dot (a small dot beside the ticket ID), Stripe (a thin coloured top edge), or Tint (a soft wash over the card). The Board's Card details menu changes this too.",
+      "tab": "beads",
+      "tabTitle": "Beads",
+      "section": "display",
+      "sectionTitle": "Display",
+      "type": "enum",
+      "default": "off",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "Dot",
+          "value": "dot"
+        },
+        {
+          "label": "Stripe",
+          "value": "stripe"
+        },
+        {
+          "label": "Tint",
+          "value": "tint"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "globalBeadsDisplayKey",
+      "title": "Global ticket key",
+      "subtitle": "Default three-letter ticket prefix shown on Beads cards for every project unless the project sets its own key.",
+      "tab": "beads",
+      "tabTitle": "Beads",
+      "section": "defaults",
+      "sectionTitle": "Project defaults",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "globalBeadsDirectory",
+      "title": "Global Beads directory",
+      "subtitle": "Absolute path every project reads its Beads workspace (.beads) from unless the project sets its own directory. Leave blank to keep using each project root.",
+      "tab": "beads",
+      "tabTitle": "Beads",
+      "section": "defaults",
+      "sectionTitle": "Project defaults",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
       "key": "setDefaultEditor",
       "title": "Set as Default Editor",
       "subtitle": "Make Ghostex the default editor for supported file types.",
@@ -14070,44 +14090,9 @@
       "agentWritable": true
     },
     {
-      "key": "globalTicketKey",
-      "title": "Global ticket key",
-      "subtitle": "Ticket key every project uses unless it sets its own.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "globalDefaults",
-      "sectionTitle": "Global Defaults",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "globalBeadsDirectory",
-      "title": "Global Beads directory",
-      "subtitle": "Beads directory every project uses unless it sets its own.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "globalDefaults",
-      "sectionTitle": "Global Defaults",
-      "type": "string",
-      "default": "",
-      "agentWritable": true
-    },
-    {
       "key": "globalDocsDirectory",
       "title": "Global Docs directory",
       "subtitle": "Extra folder the Files view shows in every project, alongside that project's own docs.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "globalDefaults",
-      "sectionTitle": "Global Defaults",
-      "type": "string",
-      "default": "",
-      "agentWritable": true
-    },
-    {
-      "key": "globalBeadsDisplayKey",
-      "title": "Global ticket key",
-      "subtitle": "Default ticket key prefix shown on Beads cards when a project has none.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "globalDefaults",

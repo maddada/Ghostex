@@ -461,8 +461,12 @@ impl IntegrationsTab {
 
 impl super::HoldsUnsavedInput for IntegrationsTab {
     /// An Uninstall confirmation is open.
-    fn holds_unsaved_input(&self, _cx: &gpui::App) -> bool {
-        self.managed.confirming_uninstall()
+    fn holds_unsaved_input(&self, cx: &gpui::App) -> bool {
+        let beads_on = self
+            .store
+            .read(cx)
+            .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
+        self.managed.confirming_uninstall(beads_on)
     }
 }
 

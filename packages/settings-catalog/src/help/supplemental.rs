@@ -739,17 +739,6 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
-        key: "globalBeadsDisplayKey",
-        tab: PROJECTS,
-        group: None,
-        section: "globalDefaults",
-        section_title: "Global Defaults",
-        title: "Global ticket key",
-        subtitle: "Default ticket key prefix shown on Beads cards when a project has none.",
-        options: &[],
-        user_only: false,
-    },
-    Supplemental {
         key: "hideAccountEmails",
         tab: ACCOUNTS,
         group: None,

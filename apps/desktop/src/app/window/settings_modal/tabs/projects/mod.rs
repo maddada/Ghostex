@@ -161,7 +161,7 @@ fn inherited_placeholder(project_value: &str, global_value: &str, fallback: &str
 /// `InheritedSettingBadge`: a quiet uppercase pill after the field name.
 ///
 /// CDXC:Projects 2026-08-02 SEE-ALSO: the badge marks a field taking its value from Global Defaults and must not compete with the label (`.settings-inherited-badge` in styles/modals.css (deleted 2026-11-06)).
-fn inherited_badge(p: &SettingsPalette, id: &SharedString) -> AnyElement {
+fn inherited_badge(p: &SettingsPalette, id: &SharedString, tooltip: &'static str) -> AnyElement {
     div()
         .id(ElementId::Name(format!("{id}-inherited").into()))
         .flex_shrink_0()
@@ -174,7 +174,7 @@ fn inherited_badge(p: &SettingsPalette, id: &SharedString) -> AnyElement {
         .text_color(hsla(p.foreground))
         .opacity(0.65)
         .whitespace_nowrap()
-        .tooltip(tooltip_text("Using the Global Default set above"))
+        .tooltip(tooltip_text(tooltip))
         .child("INHERITED")
         .into_any_element()
 }
@@ -563,11 +563,17 @@ impl ProjectsTab {
 impl super::HoldsUnsavedInput for ProjectsTab {
     /// The selected project's fields or a view binding were edited and not saved yet.
     fn holds_unsaved_input(&self, cx: &App) -> bool {
-        if self
-            .seeded_from
-            .as_ref()
-            .is_some_and(|(_, saved)| *saved != self.drafts)
-        {
+        let beads_on = self
+            .store
+            .read(cx)
+            .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
+        if self.seeded_from.as_ref().is_some_and(|(_, saved)| {
+            saved.command != self.drafts.command
+                || saved.docs_directory != self.drafts.docs_directory
+                || (beads_on
+                    && (saved.beads_display_key != self.drafts.beads_display_key
+                        || saved.beads_directory != self.drafts.beads_directory))
+        }) {
             return true;
         }
         if self.view_drafts.is_empty() {
@@ -728,7 +734,7 @@ impl ProjectsTab {
         let shows = |id: &str| should_show_section(&search.section(id), None);
         let mut sections = Vec::new();
         if shows("projectSettings") {
-            sections.extend(self.project_settings_section(p, globals, window, cx));
+            sections.extend(self.project_settings_section(p, globals, search, window, cx));
         }
         if shows("issuesWorkflow") {
             let rows = self.work_mode_rows(p, projects, project, window, cx);
@@ -752,10 +758,15 @@ impl ProjectsTab {
         &mut self,
         p: &SettingsPalette,
         globals: [&str; 4],
+        search: &TabSearch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let [global_command, global_key, global_beads, global_docs] = globals;
+        let beads_on = self
+            .store
+            .read(cx)
+            .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
         let drafts = self.drafts.clone();
         let mut rows: Vec<AnyElement> = Vec::new();
 
@@ -815,7 +826,9 @@ impl ProjectsTab {
             &SharedString::from("project-worktree-command-row"),
             "Worktree command",
             Some("Runs in the new worktree folder before the project is added (Useful for .envs/installing dependencies/etc.)"),
-            command_inherited.then(|| inherited_badge(p, &command_id)),
+            command_inherited.then(|| {
+                inherited_badge(p, &command_id, "Using the Global Default set above")
+            }),
             true,
             v_flex()
                 .w_full()
@@ -826,120 +839,135 @@ impl ProjectsTab {
             cx,
         ));
 
-        // CDXC:ProjectBoard 2026-05-23-14:35 SEE-ALSO: the three-letter ticket key shown on the board lives here while Beads keeps hash ids.
-        let key_inherited =
-            drafts.beads_display_key.trim().is_empty() && !global_key.trim().is_empty();
-        let key_input = self.draft_input(
-            p,
-            "project-ticket-key",
-            &drafts.beads_display_key,
-            &inherited_placeholder(&drafts.beads_display_key, global_key, "ZMX"),
-            Some(96.0),
-            |drafts, text| drafts.beads_display_key = text,
-            Some(ticket_key),
-            window,
-            cx,
-        );
-        let key_actions = self.clear_save(
-            p,
-            "project-ticket-key",
-            "Save Ticket Key",
-            |tab, window, cx| {
-                tab.drafts.beads_display_key.clear();
-                tab.set_input_text("project-ticket-key", "", window, cx);
-                cx.notify();
-            },
-            |tab, cx| {
-                let project_id = tab.selected_project_id();
-                if project_id.is_empty() {
-                    return;
-                }
-                tab.post(
-                    json!({
-                        "displayKey": tab.drafts.beads_display_key,
-                        "projectId": project_id,
-                        "type": "setProjectBeadsDisplayKey",
-                    }),
-                    cx,
-                );
-            },
-            cx,
-        );
-        rows.push(plain_row(
-            p,
-            &SharedString::from("project-ticket-key-row"),
-            "Ticket key",
-            Some("Three-letter prefix used for Linear-style ticket numbers on the Project board."),
-            key_inherited.then(|| inherited_badge(p, &SharedString::from("project-ticket-key"))),
-            false,
-            h_flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(key_input)
-                .children(key_actions)
-                .into_any_element(),
-            cx,
-        ));
+        if beads_on && search.row_visible("projectSettings", "ticketKey") {
+            // CDXC:ProjectBoard 2026-05-23-14:35 SEE-ALSO: the three-letter ticket key shown on the board lives here while Beads keeps hash ids.
+            let key_inherited =
+                drafts.beads_display_key.trim().is_empty() && !global_key.trim().is_empty();
+            let key_input = self.draft_input(
+                p,
+                "project-ticket-key",
+                &drafts.beads_display_key,
+                &inherited_placeholder(&drafts.beads_display_key, global_key, "ZMX"),
+                Some(96.0),
+                |drafts, text| drafts.beads_display_key = text,
+                Some(ticket_key),
+                window,
+                cx,
+            );
+            let key_actions = self.clear_save(
+                p,
+                "project-ticket-key",
+                "Save Ticket Key",
+                |tab, window, cx| {
+                    tab.drafts.beads_display_key.clear();
+                    tab.set_input_text("project-ticket-key", "", window, cx);
+                    cx.notify();
+                },
+                |tab, cx| {
+                    let project_id = tab.selected_project_id();
+                    if project_id.is_empty() {
+                        return;
+                    }
+                    tab.post(
+                        json!({
+                            "displayKey": tab.drafts.beads_display_key,
+                            "projectId": project_id,
+                            "type": "setProjectBeadsDisplayKey",
+                        }),
+                        cx,
+                    );
+                },
+                cx,
+            );
+            rows.push(plain_row(
+                p,
+                &SharedString::from("project-ticket-key-row"),
+                "Ticket key",
+                Some("Three-letter prefix used for Linear-style ticket numbers on the Project board."),
+                key_inherited.then(|| {
+                    inherited_badge(
+                        p,
+                        &SharedString::from("project-ticket-key"),
+                        "Using the default in Settings > Beads",
+                    )
+                }),
+                false,
+                h_flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(key_input)
+                    .children(key_actions)
+                    .into_any_element(),
+                cx,
+            ));
+        }
 
-        // CDXC:ProjectBoard 2026-06-13 SEE-ALSO: the Project board launches its Beads workspace from this directory, the project root when blank.
-        let beads_inherited =
-            drafts.beads_directory.trim().is_empty() && !global_beads.trim().is_empty();
-        let beads_input = self.draft_input(
-            p,
-            "project-beads-directory",
-            &drafts.beads_directory,
-            &inherited_placeholder(
+        if beads_on && search.row_visible("projectSettings", "beadsDirectory") {
+            // CDXC:ProjectBoard 2026-06-13 SEE-ALSO: the Project board launches its Beads workspace from this directory, the project root when blank.
+            let beads_inherited =
+                drafts.beads_directory.trim().is_empty() && !global_beads.trim().is_empty();
+            let beads_input = self.draft_input(
+                p,
+                "project-beads-directory",
                 &drafts.beads_directory,
-                global_beads,
-                "/Users/you/code/my-repo",
-            ),
-            None,
-            |drafts, text| drafts.beads_directory = text,
-            None,
-            window,
-            cx,
-        );
-        let beads_actions = self.clear_save(
-            p,
-            "project-beads-directory",
-            "Save Beads Directory",
-            |tab, window, cx| {
-                tab.drafts.beads_directory.clear();
-                tab.set_input_text("project-beads-directory", "", window, cx);
-                cx.notify();
-            },
-            |tab, cx| {
-                let project_id = tab.selected_project_id();
-                if project_id.is_empty() {
-                    return;
-                }
-                tab.post(
-                    json!({
-                        "directory": tab.drafts.beads_directory,
-                        "projectId": project_id,
-                        "type": "setProjectBeadsDirectory",
-                    }),
-                    cx,
-                );
-            },
-            cx,
-        );
-        rows.push(plain_row(
-            p,
-            &SharedString::from("project-beads-directory-row"),
-            "Beads directory",
-            Some("Path to this project's Beads workspace (.beads). Leave blank to use the Global Default or project root."),
-            beads_inherited
-                .then(|| inherited_badge(p, &SharedString::from("project-beads-directory"))),
-            true,
-            v_flex()
-                .w_full()
-                .gap(px(12.0))
-                .child(beads_input)
-                .child(h_flex().w_full().justify_end().gap(px(8.0)).children(beads_actions))
-                .into_any_element(),
-            cx,
-        ));
+                &inherited_placeholder(
+                    &drafts.beads_directory,
+                    global_beads,
+                    "/Users/you/code/my-repo",
+                ),
+                None,
+                |drafts, text| drafts.beads_directory = text,
+                None,
+                window,
+                cx,
+            );
+            let beads_actions = self.clear_save(
+                p,
+                "project-beads-directory",
+                "Save Beads Directory",
+                |tab, window, cx| {
+                    tab.drafts.beads_directory.clear();
+                    tab.set_input_text("project-beads-directory", "", window, cx);
+                    cx.notify();
+                },
+                |tab, cx| {
+                    let project_id = tab.selected_project_id();
+                    if project_id.is_empty() {
+                        return;
+                    }
+                    tab.post(
+                        json!({
+                            "directory": tab.drafts.beads_directory,
+                            "projectId": project_id,
+                            "type": "setProjectBeadsDirectory",
+                        }),
+                        cx,
+                    );
+                },
+                cx,
+            );
+            rows.push(plain_row(
+                p,
+                &SharedString::from("project-beads-directory-row"),
+                "Beads directory",
+                Some("Path to this project's Beads workspace (.beads). Leave blank to use the default in Settings > Beads or the project root."),
+                beads_inherited.then(|| {
+                    inherited_badge(
+                        p,
+                        &SharedString::from("project-beads-directory"),
+                        "Using the default in Settings > Beads",
+                    )
+                }),
+                true,
+                v_flex()
+                    .w_full()
+                    .gap(px(12.0))
+                    .child(beads_input)
+                    .child(h_flex().w_full().justify_end().gap(px(8.0)).children(beads_actions))
+                    .into_any_element(),
+                cx,
+            ));
+        }
 
         // CDXC:Docs 2026-08-09 SEE-ALSO: a project's `docsDirectory` only ever adds a tree beside its own docs; blank uses the Global Default.
         let docs_inherited =
@@ -989,8 +1017,13 @@ impl ProjectsTab {
             &SharedString::from("project-docs-directory-row"),
             "Docs directory",
             Some("Extra folder this project's Files view shows, in addition to the project's own docs. Leave blank to use the Global Default."),
-            docs_inherited
-                .then(|| inherited_badge(p, &SharedString::from("project-docs-directory"))),
+            docs_inherited.then(|| {
+                inherited_badge(
+                    p,
+                    &SharedString::from("project-docs-directory"),
+                    "Using the Global Default set above",
+                )
+            }),
             true,
             v_flex()
                 .w_full()

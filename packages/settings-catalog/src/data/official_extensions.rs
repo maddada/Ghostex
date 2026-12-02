@@ -122,6 +122,19 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("placement", J::Str("view")),
         ("settingsKey", J::Str("kanbanViewTabHidden")),
         ("title", J::Str("Beads")),
+        ("settingsPages", J::Arr(&[J::Str("beads")])),
+        (
+            "settingKeys",
+            J::Arr(&[
+                J::Str("beadsViewLayout"),
+                J::Str("beadsCardStatusColors"),
+                J::Str("globalBeadsDisplayKey"),
+                J::Str("globalBeadsDirectory"),
+                J::Str("ticketKey"),
+                J::Str("beadsDirectory"),
+            ]),
+        ),
+        ("hotkeys", J::Arr(&[J::Str("switchKanbanView")])),
     ]),
     J::Obj(&[
         ("description", J::Str("Turn repeatable project routines into simple workflows you can run whenever you need them.")),

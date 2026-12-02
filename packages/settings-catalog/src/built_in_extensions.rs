@@ -84,9 +84,10 @@ pub const CATCH_ME_UP: &str = "catchMeUp";
 pub const GHOSTEX_APPS: &str = "ghostexApps";
 /// OS Integration (Settings > OS Integration). Experimental, off by default.
 pub const OS_INTEGRATION: &str = "osIntegration";
-/// The Beads view (the view panel's Beads tab, Tree and Board). A view, not a whole feature, so
-/// it is not in [`enabled_features_with`]; gxserver adds it to the phone's `builtInFeatures` while
-/// it is on, and the `ghostex session-chat-rpc` bridge refuses the Beads calls while it is off
+/// The Beads view (the view panel's Beads tab, Tree and Board, its Settings > Beads page, its
+/// per-project fields and its Switch to Beads hotkey). A view, not a whole feature, so it is not
+/// in [`enabled_features_with`]; gxserver adds it to the phone's `builtInFeatures` while it is on,
+/// and the `ghostex session-chat-rpc` bridge refuses the Beads calls while it is off
 /// (server/src/ghostex_cli/sessions/mobile_summary.rs, session_chat_rpc.rs).
 pub const BEADS: &str = "kanban";
 /// Debugging (Settings > Debugging). Listed while its switch is on; never gated.
@@ -273,24 +274,30 @@ pub fn enabled_in_value(settings: Option<&Value>, id: &str) -> bool {
     })
 }
 
-/// The whole-feature entry that owns Settings page `page_id`, if any.
+/// The built-in extension that owns Settings page `page_id`, if any.
 pub fn feature_owning_page(page_id: &str) -> Option<&'static str> {
-    features()
+    GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
         .find(|entry| strings(entry, "settingsPages").any(|page| page == page_id))
         .and_then(|entry| entry.get("id").and_then(J::as_str))
 }
 
-/// The whole-feature entry that owns hotkey `hotkey_id`, if any.
+/// The built-in extension that owns hotkey `hotkey_id`, if any.
 pub fn feature_owning_hotkey(hotkey_id: &str) -> Option<&'static str> {
-    features()
+    GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
         .find(|entry| strings(entry, "hotkeys").any(|owned| owned == hotkey_id))
         .and_then(|entry| entry.get("id").and_then(J::as_str))
 }
 
-/// Every row (setting key) owned by a whole-feature extension that is off or behind a closed
-/// gate, for a Settings search to leave out.
+/// Every row (setting key) owned by a built-in extension that is off or behind a closed gate, for
+/// a Settings search to leave out.
 pub fn hidden_setting_keys_with(read: impl Fn(&str) -> Option<bool>) -> Vec<&'static str> {
-    features()
+    GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
         .filter(|entry| {
             entry
                 .get("id")
