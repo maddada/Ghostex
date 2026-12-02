@@ -610,7 +610,7 @@ Export and import:
 
 Tabs (for --tab):
   settings integrations extensions osIntegration remote projects agents
-  accounts actions openTargets hotkeys debugging about
+  accounts actions openTargets beads hotkeys debugging about
 "
     .to_string()
 }

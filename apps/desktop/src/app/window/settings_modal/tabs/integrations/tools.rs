@@ -60,8 +60,10 @@ pub(super) struct ManagedToolsState {
 }
 
 impl ManagedToolsState {
-    pub(super) fn confirming_uninstall(&self) -> bool {
-        self.confirm_uninstall.is_some()
+    pub(super) fn confirming_uninstall(&self, beads_on: bool) -> bool {
+        self.confirm_uninstall
+            .as_deref()
+            .is_some_and(|tool| beads_on || tool != "beads")
     }
 
     /// A list has come back.

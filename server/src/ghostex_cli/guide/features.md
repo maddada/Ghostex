@@ -6045,9 +6045,10 @@ stays on one line: search is an icon until you press it (then the field takes th
   second monitor; the panel shows a card with **Show Window** and **Bring
   Back**, and closing the window brings it back too.
 
-Related settings: `beadsViewLayout` (Tree or Board; if you had the Kanban tab
-open before it became Beads, the view starts on Board), Settings > Projects (beads directory and display key),
-`globalBeadsDirectory`, `globalBeadsDisplayKey`. Hotkey: Switch to Beads
+Related settings: Settings > Beads (`beadsViewLayout`, `beadsCardStatusColors`,
+`globalBeadsDisplayKey`, `globalBeadsDirectory`; if you had the Kanban tab open
+before it became Beads, the view starts on Board), Settings > Projects
+(per-project ticket key and Beads directory overrides). Hotkey: Switch to Beads
 (`switchKanbanView`).
 
 ## Automations

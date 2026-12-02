@@ -563,11 +563,17 @@ impl ProjectsTab {
 impl super::HoldsUnsavedInput for ProjectsTab {
     /// The selected project's fields or a view binding were edited and not saved yet.
     fn holds_unsaved_input(&self, cx: &App) -> bool {
-        if self
-            .seeded_from
-            .as_ref()
-            .is_some_and(|(_, saved)| *saved != self.drafts)
-        {
+        let beads_on = self
+            .store
+            .read(cx)
+            .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
+        if self.seeded_from.as_ref().is_some_and(|(_, saved)| {
+            saved.command != self.drafts.command
+                || saved.docs_directory != self.drafts.docs_directory
+                || (beads_on
+                    && (saved.beads_display_key != self.drafts.beads_display_key
+                        || saved.beads_directory != self.drafts.beads_directory))
+        }) {
             return true;
         }
         if self.view_drafts.is_empty() {
