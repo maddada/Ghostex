@@ -32,24 +32,29 @@ fn catalog_file() -> Option<(PathBuf, SystemTime)> {
         .max_by_key(|(_, modified)| *modified)
 }
 
-static CATALOG: Mutex<Option<(PathBuf, SystemTime, Option<Value>)>> = Mutex::new(None);
+static CATALOG: Mutex<Option<(PathBuf, SystemTime, Option<String>, Option<Value>)>> =
+    Mutex::new(None);
 
-/// The chat's model catalog for Command Code, rebuilt only when the cached file changes.
+/// The chat's model catalog for Command Code, rebuilt only when the cached file or default model
+/// changes.
 pub(crate) fn commandcode_model_catalog() -> Option<Value> {
     let (path, modified) = catalog_file()?;
+    let default_model = configured_model();
     if let Ok(cache) = CATALOG.lock() {
-        if let Some((cached_path, cached_at, catalog)) = cache.as_ref() {
-            if *cached_path == path && *cached_at == modified {
+        if let Some((cached_path, cached_at, cached_default, catalog)) = cache.as_ref() {
+            if *cached_path == path && *cached_at == modified && *cached_default == default_model {
                 return catalog.clone();
             }
         }
     }
-    let catalog = std::fs::read(&path)
+    let Ok(bytes) = std::fs::read(&path) else {
+        return None;
+    };
+    let catalog = serde_json::from_slice::<Value>(&bytes)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|file| build_catalog(&file, configured_model().as_deref()));
+        .and_then(|file| build_catalog(&file, default_model.as_deref()));
     if let Ok(mut cache) = CATALOG.lock() {
-        *cache = Some((path, modified, catalog.clone()));
+        *cache = Some((path, modified, default_model, catalog.clone()));
     }
     catalog
 }
@@ -203,7 +208,9 @@ pub(crate) fn transcript_model_and_effort(path: &Path) -> RecordedSelection {
         Some(cached) if cached.version.0 < version.0 => (cached.parsed_to, cached.selection),
         _ => (0, (None, None)),
     };
-    let parsed_to = fold_transcript_records(path, start, &mut selection).unwrap_or(start);
+    let Ok(parsed_to) = fold_transcript_records(path, start, &mut selection) else {
+        return selection;
+    };
     if let Ok(mut cache) = RECORDED.lock() {
         let cache = cache.get_or_insert_with(Default::default);
         if cache.len() >= 256 {
@@ -227,13 +234,16 @@ fn fold_transcript_records(
     path: &Path,
     start: u64,
     selection: &mut RecordedSelection,
-) -> Option<u64> {
+) -> std::io::Result<u64> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
-    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut file = std::fs::File::open(path)?;
+    file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    let complete = bytes.iter().rposition(|byte| *byte == b'\n')? + 1;
+    file.read_to_end(&mut bytes)?;
+    let Some(last_newline) = bytes.iter().rposition(|byte| *byte == b'\n') else {
+        return Ok(start);
+    };
+    let complete = last_newline + 1;
     for record in String::from_utf8_lossy(&bytes[..complete])
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -255,7 +265,7 @@ fn fold_transcript_records(
             _ => {}
         }
     }
-    Some(start + complete as u64)
+    Ok(start + complete as u64)
 }
 
 /// The stored reading of a Command Code session: the lineup, and the model and effort in effect.

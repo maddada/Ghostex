@@ -192,23 +192,31 @@ pub(crate) fn discover_commandcode_session_for_session(
     let cli_started_ms = crate::session_chat_fleet_process::process_started_at(process_id).ok()?;
     let root = projects_root();
     // Nothing in the store began with this session's CLI: every other session need not be read.
-    discover_commandcode_session(&root, &cwd, cli_started_ms, &[], &[])?;
+    if !has_commandcode_candidate(&root, &cwd, cli_started_ms) {
+        return None;
+    }
     // Who owns what is decided against every live session, never the few rows a caller holds.
-    let sessions = repository.list_presentation_sessions().ok()?;
+    let sessions = repository.list_sessions_excluding_stopped(None).ok()?;
     let key = |row: &Value| (row.get("projectId").cloned(), row.get("sessionId").cloned());
     let mut claimed = Vec::new();
-    let mut rivals: Vec<(&Value, i64, Option<String>)> = Vec::new();
+    let mut rivals: Vec<(&Value, i64, Option<String>, bool)> = Vec::new();
     for other in &sessions {
         if key(other) == key(session) || !crate::agents::is_active_identity_owner(other) {
             continue;
         }
         let bound = crate::presentation::util::read_runtime_text(other, "agentSessionId");
-        if other.get("agentId").and_then(Value::as_str) == Some("command-code") {
+        let is_commandcode_row =
+            other.get("agentId").and_then(Value::as_str) == Some("command-code");
+        let has_zmx_name = other
+            .get("zmxName")
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.is_empty());
+        if is_commandcode_row || has_zmx_name {
             if let Some((other_cwd, other_created_ms)) =
                 crate::session_chat_freebuff::freebuff_session_context(repository, other)
             {
                 if same_folder(&other_cwd, &cwd) {
-                    rivals.push((other, other_created_ms, bound.clone()));
+                    rivals.push((other, other_created_ms, bound.clone(), is_commandcode_row));
                 }
             }
         }
@@ -226,14 +234,20 @@ pub(crate) fn discover_commandcode_session_for_session(
     .ok()?;
     let peers: Vec<Peer> = rivals
         .iter()
-        .filter_map(|(row, created_ms, bound)| {
+        .filter_map(|(row, created_ms, bound, is_commandcode_row)| {
             let cli = row
                 .get("zmxName")
                 .and_then(Value::as_str)
                 .and_then(|name| processes.get(name))
                 .filter(|identity| identity.agent_id.as_deref() == Some("command-code"))
-                .and_then(|identity| identity.process_id)
-                .and_then(|pid| crate::session_chat_fleet_process::process_started_at(pid).ok());
+                .map(|identity| {
+                    identity
+                        .process_id
+                        .and_then(|pid| {
+                            crate::session_chat_fleet_process::process_started_at(pid).ok()
+                        })
+                        .unwrap_or(*created_ms)
+                });
             let conversation_written_ms = bound.as_deref().and_then(|id| {
                 let supplied =
                     crate::presentation::util::read_runtime_text(row, "agentSessionPath")
@@ -246,41 +260,54 @@ pub(crate) fn discover_commandcode_session_for_session(
                     conversation_written_ms,
                 }),
                 // Its process has not been seen yet: a session just created is about to start one.
-                (None, None) => Some(Peer {
+                (None, None) if *is_commandcode_row => Some(Peer {
                     cli_started_ms: *created_ms,
                     conversation_written_ms: None,
                 }),
                 // No Command Code runs in it now, so it begins nothing.
-                (None, Some(_)) => None,
+                (None, _) => None,
             }
         })
         .collect();
     discover_commandcode_session(&root, &cwd, cli_started_ms, &peers, &claimed)
 }
 
-fn discover_commandcode_session(
-    root: &Path,
-    cwd: &Path,
-    cli_started_ms: i64,
-    peers: &[Peer],
-    claimed: &[String],
-) -> Option<(String, PathBuf)> {
-    let cwd_text = cwd.to_str()?;
-    // macOS reports some folders through a symlink (`/tmp` is `/private/tmp`); the store keys the
-    // folder the way the process saw it.
-    let canonical = fs::canonicalize(cwd)
+fn candidate_folders_for(root: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let mut keys = Vec::new();
+    if let Some(cwd_text) = cwd.to_str() {
+        keys.push(cwd_text.to_string());
+    }
+    if let Some(canonical) = fs::canonicalize(cwd)
         .ok()
-        .and_then(|path| path.to_str().map(str::to_string));
-    let mut keys = vec![cwd_text.to_string()];
-    keys.extend(canonical.filter(|path| path != cwd_text));
+        .and_then(|path| path.to_str().map(str::to_string))
+    {
+        if !keys.iter().any(|key| key == &canonical) {
+            keys.push(canonical);
+        }
+    }
     let mut folders: Vec<String> = keys
         .iter()
         .map(|key| commandcode_project_key(key))
         .collect();
     folders.dedup();
-    let mut candidates = folders
+    folders
+        .into_iter()
+        .map(|folder| root.join(folder))
+        .collect()
+}
+
+fn collect_candidates_in_folders(
+    root: &Path,
+    cwd: &Path,
+    cli_started_ms: i64,
+    peers: &[Peer],
+    claimed: &[String],
+    folders: &[PathBuf],
+    limit: usize,
+) -> Vec<(String, PathBuf)> {
+    folders
         .iter()
-        .filter_map(|folder| fs::read_dir(root.join(folder)).ok())
+        .filter_map(|folder| fs::read_dir(folder).ok())
         .flat_map(|entries| entries.flatten())
         .filter_map(|entry| {
             let path = entry.path();
@@ -292,21 +319,71 @@ fn discover_commandcode_session(
             }
             let path = confined_conversation_file(root, &path)?;
             let header = read_header(&path)?;
-            let same_folder = header
+            let matches_folder = header
                 .cwd
                 .as_deref()
-                .is_some_and(|header_cwd| keys.iter().any(|key| key == header_cwd));
+                .is_some_and(|header_cwd| same_folder(Path::new(header_cwd), cwd));
             (header.id == stem
                 && is_safe_commandcode_session_id(&header.id)
-                && same_folder
+                && matches_folder
                 && began_with_cli(cli_started_ms, header.started_ms)
                 && !peers
                     .iter()
                     .any(|peer| peer_could_have_begun(peer, header.started_ms))
                 && !claimed.contains(&header.id))
             .then_some((header.id, path))
-        });
-    let found = candidates.next()?;
+        })
+        .take(limit)
+        .collect()
+}
+
+fn collect_commandcode_candidates(
+    root: &Path,
+    cwd: &Path,
+    cli_started_ms: i64,
+    peers: &[Peer],
+    claimed: &[String],
+    limit: usize,
+) -> Vec<(String, PathBuf)> {
+    let direct = candidate_folders_for(root, cwd);
+    let found =
+        collect_candidates_in_folders(root, cwd, cli_started_ms, peers, claimed, &direct, limit);
+    if !found.is_empty() {
+        return found;
+    }
+    // A conversation started through a symlink alias (e.g. `/tmp/work` when the session records
+    // `/private/tmp/work`) lives under that alias's store key; fall back to scanning other store
+    // folders and matching canonical folder identity.
+    let other_folders: Vec<PathBuf> = fs::read_dir(root)
+        .ok()
+        .into_iter()
+        .flat_map(|entries| entries.flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && !direct.iter().any(|checked| checked == path))
+        .collect();
+    collect_candidates_in_folders(
+        root,
+        cwd,
+        cli_started_ms,
+        peers,
+        claimed,
+        &other_folders,
+        limit,
+    )
+}
+
+fn has_commandcode_candidate(root: &Path, cwd: &Path, cli_started_ms: i64) -> bool {
+    !collect_commandcode_candidates(root, cwd, cli_started_ms, &[], &[], 1).is_empty()
+}
+
+fn discover_commandcode_session(
+    root: &Path,
+    cwd: &Path,
+    cli_started_ms: i64,
+    peers: &[Peer],
+    claimed: &[String],
+) -> Option<(String, PathBuf)> {
+    let mut found = collect_commandcode_candidates(root, cwd, cli_started_ms, peers, claimed, 2);
     // Two conversations that both fit are not told apart here.
-    candidates.next().is_none().then_some(found)
+    (found.len() == 1).then(|| found.remove(0))
 }

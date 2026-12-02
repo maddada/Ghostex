@@ -524,13 +524,18 @@ fn commandcode_mode_route_refusal(
         _ => return None,
     };
     let (project_id, session_id) = (text(params, "projectId")?, text(params, "sessionId")?);
-    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return Some(message);
+    };
     let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let session = repository.get_session(project_id, session_id).ok()??;
-    (!crate::acp::session_is_acp(&session)
-        && crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref()
-            == Some("command-code"))
-    .then_some(message)
+    match repository.get_session(project_id, session_id) {
+        Ok(Some(session)) => (!crate::acp::session_is_acp(&session)
+            && crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref()
+                == Some("command-code"))
+        .then_some(message),
+        Ok(None) => None,
+        Err(_) => Some(message),
+    }
 }
 
 /// A Mode change, or a Kiro agent pick (which changes what the agent may do without asking).
