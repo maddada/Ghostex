@@ -265,7 +265,7 @@ impl AccountsTab {
 
     /// The usage-only providers Add account offers. Cursor and Copilot sign in through this
     /// computer's browser profiles and Antigravity reads this computer's agy, so another computer
-    /// offers none of them; Antigravity is offered on Linux and macOS only for now (gxserver's
+    /// offers none of them; Antigravity is offered on Linux, macOS and Windows (gxserver's
     /// `antigravity::supported_here`).
     pub(crate) fn offered_usage_providers(&self, cx: &gpui::App) -> Vec<&'static str> {
         if self.shown_machine_name(cx).is_some() {
@@ -274,7 +274,12 @@ impl AccountsTab {
         super::data::USAGE_PROVIDERS
             .into_iter()
             .filter(|provider| {
-                *provider != "antigravity" || cfg!(any(target_os = "linux", target_os = "macos"))
+                *provider != "antigravity"
+                    || cfg!(any(
+                        target_os = "linux",
+                        target_os = "macos",
+                        target_os = "windows"
+                    ))
             })
             .collect()
     }
@@ -479,8 +484,8 @@ impl AccountsTab {
             p,
             match &machine_name {
                 Some(name) => format!("Claude and Codex accounts share their conversations, so a conversation carries on with another account when one hits its limit. The sign-in runs on {name}, and its page opens here."),
-                // Names only the providers this computer offers above (Antigravity is not offered on
-                // Windows, and Claude and Codex are not while Don't allow is chosen).
+                // Names only the providers this computer offers above (Claude and Codex are not
+                // while Don't allow is chosen).
                 None => {
                     let mut lines = Vec::new();
                     if !self.sign_in_providers(cx).is_empty() {

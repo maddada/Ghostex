@@ -4,10 +4,10 @@
 //! sign-in, as itself, and Ghostex only keeps the numbers it prints to its status line.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
-//! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux and macOS for now (`supported_here`).
+//! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux, macOS and Windows (`supported_here`).
 //!
 //! CDXC:AgentProviders 2026-11-29 WHY:
-//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and the plain `agy` 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29; `agy acp` still takes it, which the Native chat and the sign-in use), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds none of the user's plugins, hooks, skills or rules (agy's own settings, logs and built-in skills land in that home's `.gemini/antigravity-cli`; the read keeps its newest five logs), in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
+//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and the plain `agy` 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29; `agy acp` still takes it, which the Native chat and the sign-in use), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds none of the user's plugins, hooks, skills or rules (agy's own settings, logs and built-in skills land in that home's `.gemini/antigravity-cli`; the read keeps its newest five logs), in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS, Credential Manager on Windows), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
 //! SEE-ALSO: server/src/accounts/usage_only/retire.rs (the 2026-11-27 rule this replaced), server/src/cli.rs (`antigravity-usage-status-line`), server/src/server/accounts_http.rs (who may switch or refresh).
 
 use std::io::Read;
@@ -56,14 +56,18 @@ const SIGNED_OUT: &str =
 const NO_USAGE: &str = "The Antigravity CLI didn't report its usage. Ghostex tries again later.";
 const STOPPED: &str = "The Antigravity CLI stopped as soon as it started. Ghostex tries again later; Details shows what it said.";
 const NO_FOLDER: &str = "Ghostex couldn't prepare the folder it reads Antigravity usage in.";
-const NOT_HERE: &str = "Antigravity usage works only on Linux computers and Macs for now.";
+const NOT_HERE: &str = "Antigravity usage works only on Linux, macOS and Windows computers.";
 
 /// Whether this computer reads Antigravity usage at all.
 ///
-/// CDXC:AgentProviders 2026-11-29 WHY:
-/// Linux and macOS. Not on native Windows (the Arch PM, for the user, on Fable's security review item 5): the read is unverified there and no Windows computer was available to try it. What is untried: agy starting with a changed home folder (`HOME` without `USERPROFILE`, so agy may still use the real profile's MCP servers and skills), the status line command's quoting under cmd.exe, and agy's Credential Manager sign-in from a hidden terminal. The entry is hidden there, and Add account and Switch Google account refuse, until a run on that system proves a read that works. macOS was refused until 2026-11-30 (the Mac run of 2026-11-29: with `HOME` set to the read's own folder, `/usr/bin/security` found no keychain, so agy always read as signed out); the read now names the login keychain in its own home (`name_login_keychain`). Switch Google account and the signed-out card's Sign in run agy in the real home, where agy finds its keychain as when the user runs it, so they are on with the read.
+/// CDXC:AgentProviders 2026-12-02 WHY:
+/// Linux, macOS and native Windows. Windows was refused until the Windows run of 2026-12-02 (agy 1.5.21, user choice "Try it here"), which tried the three points left open by Fable's security review item 5. A changed home folder: with `HOME` alone agy does not start at all ("%userprofile% is not defined"), so on Windows the read also points `USERPROFILE`, `APPDATA` and `LOCALAPPDATA` into its own home (`Folder::windows_environment`); agy then used only that home's `.gemini` (MCP config, plugins, skills, logs) and `AppData`, and nothing in the user's real `.gemini` or `%AppData%` changed. The status line's quoting under cmd.exe broke (`write_status_line_launcher` has why and the fix). agy's Credential Manager sign-in (go-keyring's one item, `gemini:antigravity`) loads from the hidden terminal without asking anything, since Credential Manager follows the Windows user, not the profile variables; like the Mac's keychain item, agy rewrites that item in place when it refreshes its token. The read then got agy's quota in about 3 s. macOS was refused until 2026-11-30 (with `HOME` set to the read's own folder, `/usr/bin/security` found no keychain); the read now names the login keychain in its own home (`name_login_keychain`). Switch Google account and the signed-out card's Sign in run agy in the real home, where agy finds its sign-in as when the user runs it, so they are on with the read.
 pub(crate) fn supported_here() -> bool {
-    cfg!(any(target_os = "linux", target_os = "macos"))
+    cfg!(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    ))
 }
 
 /// When Switch Google account last ran, in seconds since the epoch (0: never).
@@ -275,8 +279,32 @@ pub(crate) fn switch_account(
 }
 
 /// CDXC:AgentProviders 2026-11-29 WHY:
-/// Fable's review of the Antigravity usage reader: an agy the usage read starts gets an empty environment plus these, never what gxserver inherited (other API keys, `GH_TOKEN`, `SSH_AUTH_SOCK`, `XDG_*` folders, any `ANTIGRAVITY_`, `AGY_`, `GEMINI_`, `GOOGLE_` or `GHOSTEX_` variable). Kept: language and time zone, the user's names, the temporary folder, the session bus and runtime folder (agy's Linux sign-in is in the Secret Service, reached over D-Bus), TLS certificate folders and proxies (agy talks to Google). The caller sets `HOME`, `PATH` and the updater switch.
+/// Fable's review of the Antigravity usage reader: an agy the usage read starts gets an empty environment plus these, never what gxserver inherited (other API keys, `GH_TOKEN`, `SSH_AUTH_SOCK`, `XDG_*` folders, any `ANTIGRAVITY_`, `AGY_`, `GEMINI_`, `GOOGLE_` or `GHOSTEX_` variable). Kept: language and time zone, the user's names, the temporary folder, the session bus and runtime folder (agy's Linux sign-in is in the Secret Service, reached over D-Bus), TLS certificate folders and proxies (agy talks to Google). On Windows also the system's own folders and names (`SystemRoot`, which Windows networking needs, `ComSpec`, which agy runs its status line with, `PATHEXT`, `TEMP`, the program folders), matched without case as Windows does; never `USERPROFILE`, `APPDATA` or `LOCALAPPDATA`, which the read points at its own home, as it does `TEMP` and `TMP`. The caller sets `HOME`, `PATH` and the updater switch.
 fn kept_variables() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    #[cfg(windows)]
+    const SYSTEM: &[&str] = &[
+        "SystemRoot",
+        "windir",
+        "SystemDrive",
+        "ComSpec",
+        "PATHEXT",
+        "TEMP",
+        "TMP",
+        "USERNAME",
+        "USERDOMAIN",
+        "COMPUTERNAME",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "OS",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "CommonProgramFiles",
+        "ALLUSERSPROFILE",
+    ];
+    #[cfg(not(windows))]
+    const SYSTEM: &[&str] = &[];
     const KEPT: [&str; 20] = [
         "LANG",
         "LANGUAGE",
@@ -302,7 +330,9 @@ fn kept_variables() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     std::env::vars_os()
         .filter(|(key, _)| {
             let key = key.to_string_lossy();
-            KEPT.contains(&key.as_ref()) || key.starts_with("LC_")
+            KEPT.contains(&key.as_ref())
+                || key.starts_with("LC_")
+                || SYSTEM.iter().any(|kept| kept.eq_ignore_ascii_case(&key))
         })
         .collect()
 }
@@ -313,6 +343,7 @@ fn usage_agy_version(program: &str, home: &Path) -> Option<String> {
     command.arg("--version").current_dir(home).env_clear();
     command.envs(kept_variables());
     command.env("HOME", home);
+    #[cfg(not(windows))]
     command.env(
         "PATH",
         crate::agent_hooks::probing::normalize_gxserver_process_path(
@@ -320,6 +351,13 @@ fn usage_agy_version(program: &str, home: &Path) -> Option<String> {
             home,
         ),
     );
+    // agy finds its home through `USERPROFILE` on Windows, and a `.cmd` it is started through
+    // needs a Windows `PATH`.
+    #[cfg(windows)]
+    command
+        .env("USERPROFILE", home)
+        .env("PATH", windows_path(None))
+        .env("NoDefaultCurrentDirectoryInExePath", "1");
     let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
     command.env(key, value);
     crate::agent_hooks::probing::run_command_stdout_with_timeout(command, Duration::from_secs(5))
@@ -352,6 +390,7 @@ fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
         command.env(key, value);
     }
     command.env("HOME", &folder.home);
+    #[cfg(not(windows))]
     command.env(
         "PATH",
         crate::agent_hooks::probing::normalize_gxserver_process_path(
@@ -359,6 +398,8 @@ fn read_status(paths: &GxserverPaths) -> Result<Value, Failure> {
             &home,
         ),
     );
+    #[cfg(windows)]
+    folder.windows_environment(&mut command);
     command.env("NO_COLOR", "1");
     // No `XDG_CONFIG_HOME`: agy's config folder follows the own home too (see `copy_saved_scope`).
     let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
@@ -453,19 +494,90 @@ struct Folder {
     work: PathBuf,
     settings: PathBuf,
     status: PathBuf,
+    /// Windows: the folder of the status line's launcher (`write_status_line_launcher`).
+    #[cfg(windows)]
+    bin: PathBuf,
+    /// Windows: the temporary folder in the read's own home (`TEMP` and `TMP`).
+    #[cfg(windows)]
+    temp: PathBuf,
+    /// Windows: gxserver itself, which the launcher runs.
+    #[cfg(windows)]
+    exe: PathBuf,
+}
+
+/// The launcher agy's status line runs on Windows, named with its extension:
+/// `<read folder>/bin/<name>`, found on `PATH`.
+#[cfg(windows)]
+const STATUS_LINE_LAUNCHER: &str = "ghostex-antigravity-status.cmd";
+/// The variable that hands the launcher gxserver's own path.
+#[cfg(windows)]
+const STATUS_LINE_EXE_VARIABLE: &str = "GHOSTEX_ANTIGRAVITY_STATUS_LINE_EXE";
+
+#[cfg(windows)]
+impl Folder {
+    /// The Windows profile folders point into the read's own home: agy takes its home from
+    /// `USERPROFILE` (`HOME` alone is ignored, and agy refuses to start without it) and its
+    /// config folder from `APPDATA`, as Go's `os.UserHomeDir` and `os.UserConfigDir` do; its
+    /// temporary files go to the home's own temporary folder. `PATH` is the launcher's folder,
+    /// then gxserver's own (`windows_path`), and programs are looked up on `PATH` only.
+    fn windows_environment(&self, command: &mut CommandBuilder) {
+        command.env("USERPROFILE", &self.home);
+        command.env("APPDATA", own_config_dir(&self.home));
+        command.env("LOCALAPPDATA", self.home.join("AppData").join("Local"));
+        command.env("TEMP", &self.temp);
+        command.env("TMP", &self.temp);
+        command.env("PATH", windows_path(Some(&self.bin)));
+        command.env("NoDefaultCurrentDirectoryInExePath", "1");
+        command.env(STATUS_LINE_EXE_VARIABLE, &self.exe);
+    }
+}
+
+/// Windows: `first`, then the absolute entries of gxserver's own `PATH` (the shared PATH builder
+/// joins with `:`, which splits Windows drive letters). An entry that cannot be joined is left
+/// out, so `PATH` is always set.
+#[cfg(windows)]
+fn windows_path(first: Option<&Path>) -> std::ffi::OsString {
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let entries: Vec<PathBuf> = first
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(std::env::split_paths(&inherited).filter(|entry| entry.is_absolute()))
+        .filter(|entry| std::env::join_paths([entry]).is_ok())
+        .collect();
+    std::env::join_paths(entries).unwrap_or_default()
+}
+
+/// CDXC:AgentProviders 2026-12-02 WHY:
+/// On Windows agy runs its status line command through `cmd.exe /c` as one Go argument, so every `"` in it reaches cmd as `\"` and cmd looks for a program named `\"C:\…\gxserver.exe\"` (the Windows run of 2026-12-02: "is not recognized as an internal or external command"); a path with a space cannot go in unquoted either. So the command is one word, the launcher's name with its extension (`ghostex-antigravity-status.cmd`), which cmd finds on `PATH` in the read's own `bin` folder. The launcher names no path itself: gxserver comes from a variable the read sets on agy (agy hands its environment to the command), and the status file sits next to the `bin` folder (`%~dp0`), so a profile folder with spaces or letters outside the console's code page still works; it starts with delayed expansion off, so those values are used as they are. agy's hooks hit the same quoting (CDXC:AgentHooks 2026-10-11 in agent_hooks/windows.rs) and use 8.3 short paths with a PowerShell fallback; the launcher needs neither a short name (a volume can turn them off) nor a PowerShell start on every status line.
+#[cfg(windows)]
+fn write_status_line_launcher(bin: &Path) -> std::io::Result<()> {
+    let body = format!(
+        "@setlocal DisableDelayedExpansion\r\n\
+         @\"%{STATUS_LINE_EXE_VARIABLE}%\" {STATUS_LINE_COMMAND} \"%~dp0..\\status.json\"\r\n"
+    );
+    write_private(&bin.join(STATUS_LINE_LAUNCHER), body.as_bytes())
 }
 
 impl Folder {
     fn prepare(paths: &GxserverPaths, real_home: &Path) -> Option<Self> {
         let root = folder_root(paths);
-        let home = root.join("home");
-        let work = root.join("work");
-        let config = home.join(".gemini").join("config");
-        std::fs::create_dir_all(&config).ok()?;
-        std::fs::create_dir_all(&work).ok()?;
+        std::fs::create_dir_all(&paths.app_cache_dir).ok()?;
+        if let Err(error) = std::fs::create_dir(&root) {
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return None;
+            }
+        }
+        // The read's folder, and the home, work and launcher folders in it, are real folders
+        // private to the user; the read does not start until they are.
+        let root = private_dir_below(&root, &[])?;
+        let home = private_dir_below(&root, &["home"])?;
+        let work = private_dir_below(&root, &["work"])?;
+        #[cfg(windows)]
+        let bin = private_dir_below(&root, &["bin"])?;
+        let config = real_dir_below(&home, &[".gemini", "config"]).ok()?;
         // No MCP servers: only an empty server list. Ghostex writes nothing else into the home, so
         // none of the user's plugins, hooks, skills or rules are there (agy adds its own built-ins).
-        std::fs::write(config.join("mcp_config.json"), "{\"mcpServers\":{}}\n").ok()?;
+        write_private(&config.join("mcp_config.json"), b"{\"mcpServers\":{}}\n").ok()?;
         // An earlier build linked the user's real agy folder in here; drop the link (never what it
         // points at), so nothing agy writes can reach the real folder.
         let old_link = home.join(".gemini").join("antigravity-cli");
@@ -483,6 +595,12 @@ impl Folder {
         }
         let status = root.join("status.json");
         let exe = std::env::current_exe().ok()?;
+        #[cfg(windows)]
+        let temp = {
+            real_dir_below(&home, OWN_CONFIG_PARTS).ok()?;
+            write_status_line_launcher(&bin).ok()?;
+            real_dir_below(&home, &["AppData", "Local", "Temp"]).ok()?
+        };
         let settings = root.join("settings.json");
         let body = json!({
             "statusLine": {
@@ -492,18 +610,33 @@ impl Folder {
             },
             "trustedWorkspaces": [work.to_string_lossy()],
         });
-        std::fs::write(&settings, serde_json::to_vec_pretty(&body).ok()?).ok()?;
+        write_private(&settings, &serde_json::to_vec_pretty(&body).ok()?).ok()?;
         Some(Self {
             home,
             work,
             settings,
             status,
+            #[cfg(windows)]
+            bin,
+            #[cfg(windows)]
+            temp,
+            #[cfg(windows)]
+            exe,
         })
     }
 }
 
+/// `real_dir_below`, then made private to the user (`owner_only::restrict_dir_or_fail`; on Mac
+/// and Linux the folder keeps its mode). `None` when either fails.
+fn private_dir_below(base: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let folder = real_dir_below(base, parts).ok()?;
+    crate::platform::owner_only::restrict_dir_or_fail(&folder).ok()?;
+    Some(folder)
+}
+
 /// The folder Go's `os.UserConfigDir` names for `home`: `$XDG_CONFIG_HOME` (when absolute) or
-/// `~/.config` on Linux, `~/Library/Application Support` on macOS.
+/// `~/.config` on Linux, `~/Library/Application Support` on macOS. On Windows it is `%AppData%`
+/// (`real_config_dir`, `own_config_dir`).
 fn user_config_dir(home: &Path, xdg_config_home: Option<std::ffi::OsString>) -> PathBuf {
     if cfg!(target_os = "macos") {
         return home.join("Library").join("Application Support");
@@ -514,30 +647,76 @@ fn user_config_dir(home: &Path, xdg_config_home: Option<std::ffi::OsString>) -> 
         .unwrap_or_else(|| home.join(".config"))
 }
 
+/// The user's own agy config folder: `%AppData%` on Windows, else `user_config_dir`.
+fn real_config_dir(real_home: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .unwrap_or_else(|| real_home.join("AppData").join("Roaming"));
+    }
+    user_config_dir(real_home, std::env::var_os("XDG_CONFIG_HOME"))
+}
+
+/// The hidden agy's config folder below the read's own home, as `user_config_dir` names it without
+/// `XDG_CONFIG_HOME` (on Windows the `APPDATA` the read sets).
+const OWN_CONFIG_PARTS: &[&str] = if cfg!(windows) {
+    &["AppData", "Roaming"]
+} else if cfg!(target_os = "macos") {
+    &["Library", "Application Support"]
+} else {
+    &[".config"]
+};
+
+/// The hidden agy's config folder in the read's own home (`OWN_CONFIG_PARTS`), the `APPDATA` the
+/// read sets on Windows.
+#[cfg(windows)]
+fn own_config_dir(own_home: &Path) -> PathBuf {
+    OWN_CONFIG_PARTS
+        .iter()
+        .fold(own_home.to_path_buf(), |folder, part| folder.join(part))
+}
+
+/// The largest account scope file the read copies.
+const SCOPE_LIMIT: u64 = 4096;
+
 /// CDXC:AgentProviders 2026-11-29 WHY:
 /// agy finds which Google account's keyring entries are its own through `<config folder>/antigravity/credential-user-scope` (authstore `scopeFilePath` is `filepath.Join(os.UserConfigDir(), "antigravity", "credential-user-scope")` in agy 1.5.19, and `savedScope` reads it), and that config folder follows HOME: `~/Library/Application Support` on macOS, `~/.config` on Linux unless `XDG_CONFIG_HOME` is set. With the read's own home and no copy, agy on a Mac or a Linux without `XDG_CONFIG_HOME` knows no account and reads as signed out. So each read copies that one file (an account scope, not a sign-in token) from the real config folder into the own home's, and runs agy without `XDG_CONFIG_HOME` so agy reads the copy and never writes into the real config folder. Without a real file the copy is removed.
+///
+/// The copy goes only into real folders of the own home (`real_dir_below`), and only a plain file
+/// of at most `SCOPE_LIMIT` bytes is copied.
 fn copy_saved_scope(real_home: &Path, own_home: &Path) {
-    let scope = |config: PathBuf| config.join("antigravity").join("credential-user-scope");
-    let real = scope(user_config_dir(
-        real_home,
-        std::env::var_os("XDG_CONFIG_HOME"),
-    ));
-    let own = scope(user_config_dir(own_home, None));
-    let saved = std::fs::metadata(&real)
-        .ok()
-        .filter(|meta| meta.is_file() && meta.len() <= 4096)
-        .and_then(|_| std::fs::read(&real).ok());
-    match saved {
+    const NAME: &str = "credential-user-scope";
+    let real = real_config_dir(real_home).join("antigravity").join(NAME);
+    let parts = [OWN_CONFIG_PARTS, &["antigravity"]].concat();
+    let Ok(own_folder) = real_dir_below(own_home, &parts) else {
+        return;
+    };
+    let own = own_folder.join(NAME);
+    match read_saved_scope(&real) {
         Some(bytes) => {
-            if let Some(parent) = own.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
             let _ = write_private(&own, &bytes);
         }
         None => {
             let _ = std::fs::remove_file(&own);
         }
     }
+}
+
+/// The user's account scope file, when it is a plain file (not a link) of at most `SCOPE_LIMIT`
+/// bytes.
+fn read_saved_scope(real: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(real).ok()?;
+    if !meta.is_file() || meta.len() > SCOPE_LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(real)
+        .ok()?
+        .take(SCOPE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= SCOPE_LIMIT).then_some(bytes)
 }
 
 /// CDXC:AgentProviders 2026-11-30 WHY:
@@ -621,14 +800,13 @@ fn login_keychain(real_home: &Path) -> Option<String> {
     (!text.chars().any(char::is_control)).then(|| text.to_string())
 }
 
-/// `base/<parts>` as real folders: each one is made when missing, and any that is a link or not a
-/// folder is refused, so nothing written below it can land outside the read's own folder. `base`
-/// itself must be a real folder too.
-#[cfg(target_os = "macos")]
+/// `base/<parts>` as real folders: each one is made when missing, and any that is a link (on
+/// Windows any reparse point, junctions included) or not a folder is refused, so nothing written
+/// below it can land outside the read's own folder. `base` itself must be a real folder too.
 fn real_dir_below(base: &Path, parts: &[&str]) -> std::io::Result<PathBuf> {
     use std::io::{Error, ErrorKind};
     let real_dir = |path: &Path| match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(meta) if meta.is_dir() && !is_reparse_point(&meta) => Ok(true),
         Ok(_) => Err(Error::other(format!(
             "{} is a link or not a folder",
             path.display()
@@ -650,6 +828,21 @@ fn real_dir_below(base: &Path, parts: &[&str]) -> std::io::Result<PathBuf> {
         }
     }
     Ok(folder)
+}
+
+/// Windows: whether the entry is a reparse point (`FILE_ATTRIBUTE_REPARSE_POINT`, as
+/// project_folder_move/fs_ops.rs `is_link` reads it). Elsewhere `symlink_metadata` already tells.
+fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 /// Keeps the newest `keep` files in `home/<parts>` (agy writes a log per start), by name, which
@@ -711,15 +904,13 @@ pub(crate) fn forget_folder(paths: &GxserverPaths) {
     }
 }
 
-/// The status line command: gxserver itself, which keeps the payload in `status`.
+/// The status line command: gxserver itself, which keeps the payload in `status`. On Windows the
+/// launcher's name with its extension (`write_status_line_launcher`), which runs the same.
 fn status_line_command(exe: &Path, status: &Path) -> String {
     #[cfg(windows)]
     {
-        format!(
-            "\"{}\" {STATUS_LINE_COMMAND} \"{}\"",
-            exe.display(),
-            status.display()
-        )
+        let _ = (exe, status);
+        STATUS_LINE_LAUNCHER.to_string()
     }
     #[cfg(not(windows))]
     {
@@ -751,8 +942,9 @@ pub(crate) fn run_status_line_hook(args: Vec<String>) -> std::io::Result<()> {
     std::fs::rename(&temporary, &target)
 }
 
-/// Writes a file only this user may read (0600 on Mac and Linux): the copied account scope and the
-/// status agy hands its status line, which holds the account's email.
+/// Writes a file only this user may read (0600 on Mac and Linux): the copied account scope, the
+/// status agy hands its status line (it holds the account's email), and the read's own settings,
+/// MCP list and launcher.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let _ = std::fs::remove_file(path);
