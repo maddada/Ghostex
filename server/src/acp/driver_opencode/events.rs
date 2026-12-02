@@ -433,7 +433,7 @@ fn handle_sse_event(
         "session.execution.failed" => {
             let err_val = data.get("error").unwrap_or(data);
             let (code, msg) = readable_provider_error_message(err_val);
-            let is_abort = is_opencode_abort_error(code.as_deref(), &msg);
+            let is_abort = is_opencode_abort_error(code.as_deref());
             let msg = if msg.is_empty() {
                 "OpenCode failed to complete the turn.".to_string()
             } else {
@@ -612,7 +612,7 @@ fn handle_sse_event(
         "session.step.failed" => {
             if let Some(err) = data.get("error").filter(|v| !v.is_null()) {
                 let (code, msg) = readable_provider_error_message(err);
-                let is_abort = is_opencode_abort_error(code.as_deref(), &msg);
+                let is_abort = is_opencode_abort_error(code.as_deref());
                 if !msg.is_empty() && !is_abort {
                     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                     if !s.last_turn_interrupted {
@@ -747,13 +747,16 @@ fn handle_sse_event(
     }
 }
 
-fn is_opencode_abort_error(code: Option<&str>, msg: &str) -> bool {
-    let lower_msg = msg.to_ascii_lowercase();
+fn is_opencode_abort_error(code: Option<&str>) -> bool {
     code.is_some_and(|c| {
-        let lc = c.to_ascii_lowercase();
-        lc.contains("abort") || lc.contains("cancel") || lc.contains("interrupt")
-    }) || lower_msg.contains("aborted")
-        || lower_msg.contains("cancelled")
-        || lower_msg.contains("canceled")
-        || lower_msg.contains("interrupted")
+        matches!(
+            c.trim().to_ascii_lowercase().as_str(),
+            "messageabortederror"
+                | "aborterror"
+                | "aborted"
+                | "cancelled"
+                | "canceled"
+                | "interrupted"
+        )
+    })
 }
