@@ -477,9 +477,10 @@ impl EventLoop {
             s.active_turn_id = None;
             s.clear_live_turn_output();
         }
-        let interrupted = matches!(terminal, "interrupted" | "cancelled");
+        let interrupted = matches!(terminal, "interrupted" | "cancelled")
+            || (s.last_turn_interrupted && terminal == "failed");
         s.last_turn_interrupted = interrupted;
-        s.last_error = (terminal == "failed").then(|| {
+        s.last_error = (!interrupted && terminal == "failed").then(|| {
             params
                 .pointer("/error/message")
                 .and_then(Value::as_str)

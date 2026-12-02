@@ -13,7 +13,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -86,6 +86,16 @@ impl ClaudeTransport {
     fn close_stdin(&self) {
         let mut guard = self.stdin.lock().unwrap_or_else(|p| p.into_inner());
         *guard = None;
+    }
+
+    fn send_control_request_no_wait(&self, request: Value) -> Result<(), String> {
+        let req_id = format!("gx-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+        let msg = json!({
+            "type": "control_request",
+            "request_id": req_id,
+            "request": request,
+        });
+        self.write_json(&msg)
     }
 
     fn control_request(&self, request: Value, timeout: Duration) -> Result<Value, String> {
@@ -302,6 +312,7 @@ impl PendingClaudeRequest {
 struct ClaudeState {
     native_session_id: Option<String>,
     working: bool,
+    completed_turns: u64,
     last_turn_interrupted: bool,
     turn_interrupt_requested: bool,
     last_turn_stop_error: Option<String>,
@@ -375,6 +386,7 @@ impl ClaudeState {
         Self {
             native_session_id: None,
             working: false,
+            completed_turns: 0,
             last_turn_interrupted: false,
             turn_interrupt_requested: false,
             last_turn_stop_error: None,
@@ -626,6 +638,7 @@ impl ClaudeActivityReporter {
 
 struct ClaudeExitGuard {
     state: Arc<Mutex<ClaudeState>>,
+    turn_notify: Arc<Condvar>,
     process_gen: Arc<AtomicU64>,
     my_gen: u64,
 }
@@ -634,10 +647,13 @@ impl Drop for ClaudeExitGuard {
         if self.process_gen.load(Ordering::Acquire) != self.my_gen {
             return;
         }
-        let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        s.child_exited = true;
-        s.working = false;
-        s.turn_interrupt_requested = false;
+        {
+            let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            s.child_exited = true;
+            s.working = false;
+            s.turn_interrupt_requested = false;
+        }
+        self.turn_notify.notify_all();
     }
 }
 
@@ -678,19 +694,23 @@ fn claude_result_is_interrupted(
     subtype: Option<&str>,
     api_error_status: Option<u64>,
     result_error_code: Option<&str>,
+    result_is_error: bool,
     turn_interrupt_requested: bool,
 ) -> bool {
-    matches!(terminal_reason, Some("aborted_streaming" | "aborted_tools"))
-        || subtype.is_some_and(|sub| {
-            let lower = sub.to_ascii_lowercase();
-            lower.contains("interrupt")
-                || lower.contains("cancel")
-                || lower.contains("abort")
-                || (turn_interrupt_requested
-                    && api_error_status.is_none()
-                    && result_error_code.is_none()
-                    && lower == "error_during_execution")
-        })
+    let reason_is_abort = terminal_reason.is_some_and(|reason| {
+        let lower = reason.to_ascii_lowercase();
+        lower.contains("abort") || lower.contains("interrupt") || lower.contains("cancel")
+    });
+    let subtype_is_abort = subtype.is_some_and(|sub| {
+        let lower = sub.to_ascii_lowercase();
+        lower.contains("interrupt") || lower.contains("cancel") || lower.contains("abort")
+    });
+    let interrupted_error_result = turn_interrupt_requested
+        && api_error_status.is_none()
+        && result_error_code.is_none()
+        && (result_is_error
+            || subtype.is_some_and(|sub| sub.eq_ignore_ascii_case("error_during_execution")));
+    reason_is_abort || subtype_is_abort || interrupted_error_result
 }
 
 /// What a Claude `result`'s `terminal_reason` means when the turn ended without finishing, or
@@ -1144,6 +1164,7 @@ fn spawn_and_init_claude(
     read_only: bool,
     explicit_approval_level: Option<AcpApprovalLevel>,
     state: &Arc<Mutex<ClaudeState>>,
+    turn_notify: &Arc<Condvar>,
     activity: &ClaudeActivityReporter,
     mode_sync_lock: &Arc<Mutex<()>>,
     child_pid: &Arc<AtomicU32>,
@@ -1288,6 +1309,7 @@ fn spawn_and_init_claude(
     {
         let t_out = transport.clone();
         let st_out = state.clone();
+        let turn_notify_out = turn_notify.clone();
         let act_out = activity.clone();
         let mode_lock_out = mode_sync_lock.clone();
         let grants_out = state
@@ -1300,6 +1322,7 @@ fn spawn_and_init_claude(
         thread::spawn(move || {
             let _exit_guard = ClaudeExitGuard {
                 state: st_out.clone(),
+                turn_notify: turn_notify_out.clone(),
                 process_gen: gen_out.clone(),
                 my_gen,
             };
@@ -1631,6 +1654,11 @@ fn spawn_and_init_claude(
                                             s.working = true;
                                             s.last_turn_interrupted = false;
                                             s.turn_interrupt_requested = false;
+                                            s.last_turn_stop_error = None;
+                                            s.last_auth_error = None;
+                                            s.last_error = None;
+                                            s.turn_saw_auth_error = None;
+                                            s.turn_saw_api_error = None;
                                             s.clear_live_turn_output();
                                             true
                                         } else {
@@ -1725,6 +1753,11 @@ fn spawn_and_init_claude(
                                         let flipped = if !s.working && !s.last_turn_interrupted {
                                             s.working = true;
                                             s.turn_interrupt_requested = false;
+                                            s.last_turn_stop_error = None;
+                                            s.last_auth_error = None;
+                                            s.last_error = None;
+                                            s.turn_saw_auth_error = None;
+                                            s.turn_saw_api_error = None;
                                             true
                                         } else {
                                             false
@@ -1872,15 +1905,18 @@ fn spawn_and_init_claude(
                                     result_subtype,
                                     api_error_status,
                                     result_error_code.as_deref(),
+                                    result_is_error,
                                     turn_interrupt_requested,
                                 );
                                 let saw_auth_error = s.turn_saw_auth_error.take();
+                                let saw_api_error = s.turn_saw_api_error.take();
                                 // Claude Code labels a 403 `authentication_failed` too, but signing
                                 // in again cannot grant access the account lacks: show Claude's
                                 // own text as an API error instead of restarting and asking the
                                 // user to sign in. A revoked sign-in is the one 403 that signing
                                 // in again does fix, so it keeps the sign-in path.
-                                let permission_denied = api_error_status == Some(403)
+                                let permission_denied = !result_interrupted
+                                    && api_error_status == Some(403)
                                     && !claude_text_says_token_revoked(&result_text)
                                     && !saw_auth_error
                                         .as_deref()
@@ -1894,7 +1930,7 @@ fn spawn_and_init_claude(
                                         })
                                     }
                                 });
-                                let auth_error_text = if permission_denied {
+                                let auth_error_text = if result_interrupted || permission_denied {
                                     None
                                 } else {
                                     saw_auth_error
@@ -1916,40 +1952,42 @@ fn spawn_and_init_claude(
                                         }
                                     })
                                 });
-                                let api_error = s
-                                    .turn_saw_api_error
-                                    .take()
-                                    .or_else(|| {
-                                        denied_text
-                                            .map(|text| (Some("api_error_403".to_string()), text))
-                                    })
-                                    .or_else(|| {
-                                        (result_is_error
-                                            && !result_interrupted
-                                            && auth_error_text.is_none())
-                                        .then(|| {
-                                            (
-                                                result_error_code,
-                                                if result_text.is_empty() {
-                                                    "Claude API call failed.".to_string()
-                                                } else {
-                                                    result_text.clone()
+                                let api_error = if result_interrupted {
+                                    None
+                                } else {
+                                    saw_api_error
+                                        .or_else(|| {
+                                            denied_text.map(|text| {
+                                                (Some("api_error_403".to_string()), text)
+                                            })
+                                        })
+                                        .or_else(|| {
+                                            (result_is_error && auth_error_text.is_none()).then(
+                                                || {
+                                                    (
+                                                        result_error_code,
+                                                        if result_text.is_empty() {
+                                                            "Claude API call failed.".to_string()
+                                                        } else {
+                                                            result_text.clone()
+                                                        },
+                                                    )
                                                 },
                                             )
                                         })
-                                    })
-                                    .or_else(|| {
-                                        // Claude can end a turn it could not finish under a
-                                        // `success` envelope with `is_error: false`; its
-                                        // `terminal_reason` says so.
-                                        if auth_error_text.is_some() || result_interrupted {
-                                            return None;
-                                        }
-                                        let reason = terminal_reason?;
-                                        claude_terminal_reason_error(reason).map(|text| {
-                                            (Some(reason.to_string()), text.to_string())
+                                        .or_else(|| {
+                                            // Claude can end a turn it could not finish under a
+                                            // `success` envelope with `is_error: false`; its
+                                            // `terminal_reason` says so.
+                                            if auth_error_text.is_some() {
+                                                return None;
+                                            }
+                                            let reason = terminal_reason?;
+                                            claude_terminal_reason_error(reason).map(|text| {
+                                                (Some(reason.to_string()), text.to_string())
+                                            })
                                         })
-                                    });
+                                };
                                 if !s.working {
                                     (true, Vec::new(), false)
                                 } else if let Some(auth_err) = auth_error_text {
@@ -1968,6 +2006,7 @@ fn spawn_and_init_claude(
                                         (false, s.pending_requests.drain(..).collect(), true)
                                     } else {
                                         s.working = false;
+                                        s.completed_turns = s.completed_turns.wrapping_add(1);
                                         s.compacting = false;
                                         s.compacting_started_at = None;
                                         s.active_turn_user_msg = None;
@@ -1980,6 +2019,7 @@ fn spawn_and_init_claude(
                                     }
                                 } else if let Some((code, err_text)) = api_error {
                                     s.working = false;
+                                    s.completed_turns = s.completed_turns.wrapping_add(1);
                                     s.compacting = false;
                                     s.compacting_started_at = None;
                                     s.active_turn_user_msg = None;
@@ -1991,6 +2031,7 @@ fn spawn_and_init_claude(
                                     (false, s.pending_requests.drain(..).collect(), false)
                                 } else {
                                     s.working = false;
+                                    s.completed_turns = s.completed_turns.wrapping_add(1);
                                     s.compacting = false;
                                     s.compacting_started_at = None;
                                     s.active_turn_user_msg = None;
@@ -2005,6 +2046,9 @@ fn spawn_and_init_claude(
                                     (false, s.pending_requests.drain(..).collect(), false)
                                 }
                             };
+                            if !ignored && !retrying_auth {
+                                turn_notify_out.notify_all();
+                            }
                             if ignored {
                                 return;
                             }
@@ -2229,57 +2273,139 @@ fn spawn_and_init_claude(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClaudeStopOutcome {
+    Stopped,
+    NeedsRestart,
+}
+
 /// Deterministically finish an interrupted Claude turn:
 /// - If already idle, cancels any stale pending permissions and returns immediately.
-/// - Otherwise sends `interrupt` and waits for the aborted turn's `result` (`working == false`).
-/// - If `result` does not arrive within the timeout (or `interrupt` fails), replaces the Claude
-///   process with a fresh resumed process under a new generation so stale events/results can never
-///   correlate with the next turn.
+/// - Otherwise sends `interrupt` without blocking on `control_response` and waits on `turn_notify`
+///   up to `wait_timeout` for the aborted turn's `result`.
+/// - When `require_idle` is false (`abort` / Play on a mid-turn queued message), observing the
+///   active turn finish (`completed_turns` advancing) counts as stopped even if Claude immediately
+///   started a queued follow-up turn within milliseconds, so we never kill the follow-up turn.
+/// - If `result` does not arrive within `wait_timeout`, stops the wedged Claude process under a
+///   fresh generation and returns `NeedsRestart` so the caller can ack `abort` immediately before
+///   spawning the resumed process (or restart before writing a new `send(interrupt: true)` turn).
 #[allow(clippy::too_many_arguments)]
-fn drain_or_restart_claude_turn(
+fn stop_claude_turn_or_kill(
     proc: &mut ClaudeProcess,
-    spec: &AcpAgentSpec,
-    parsed: &HostArgs,
-    cwd: &str,
-    spool_session_id: &str,
-    record_target: Option<&super::child_lifetime::ChildRecordTarget>,
     state: &Arc<Mutex<ClaudeState>>,
-    activity: &ClaudeActivityReporter,
-    mode_sync_lock: &Arc<Mutex<()>>,
+    turn_notify: &Arc<Condvar>,
     child_pid: &Arc<AtomicU32>,
     active_transport: &Arc<Mutex<Option<Arc<ClaudeTransport>>>>,
     process_gen: &Arc<AtomicU64>,
     wait_timeout: Duration,
-) -> Result<(), String> {
-    let was_working = {
+    require_idle: bool,
+) -> ClaudeStopOutcome {
+    let (was_working, mut last_seen_turns) = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         if s.working {
             s.last_turn_interrupted = true;
             s.turn_interrupt_requested = true;
         }
-        s.working
+        (s.working, s.completed_turns)
     };
     cancel_all_pending_claude(&proc.transport, state);
     if !was_working {
-        return Ok(());
+        return ClaudeStopOutcome::Stopped;
     }
-    let interrupt_res = proc
-        .transport
-        .control_request(json!({ "subtype": "interrupt" }), Duration::from_secs(5));
-    if let Err(err) = &interrupt_res {
-        eprintln!("[Claude Native] Warning: interrupt control_request failed: {err}");
-    }
-    let wait_until = Instant::now() + wait_timeout;
-    while Instant::now() < wait_until {
-        if !state.lock().unwrap_or_else(|p| p.into_inner()).working {
-            return Ok(());
+    let deadline = Instant::now() + wait_timeout;
+    // Re-check turn state after cancelling pending permissions so we never send a late
+    // `interrupt` into a queued follow-up turn that started while we were cancelling permissions.
+    let should_send_interrupt = {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        if s.child_exited {
+            None
+        } else if !s.working {
+            return ClaudeStopOutcome::Stopped;
+        } else if s.completed_turns != last_seen_turns {
+            if !require_idle {
+                return ClaudeStopOutcome::Stopped;
+            }
+            last_seen_turns = s.completed_turns;
+            s.last_turn_interrupted = true;
+            s.turn_interrupt_requested = true;
+            Some(())
+        } else {
+            Some(())
         }
-        thread::sleep(Duration::from_millis(50));
+    };
+    let send_ok = if should_send_interrupt.is_some() {
+        match proc
+            .transport
+            .send_control_request_no_wait(json!({ "subtype": "interrupt" }))
+        {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("[Claude Native] Warning: interrupt control_request write failed: {err}");
+                false
+            }
+        }
+    } else {
+        false
+    };
+    if send_ok {
+        let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if guard.child_exited {
+                break;
+            }
+            if !guard.working {
+                return ClaudeStopOutcome::Stopped;
+            }
+            if guard.completed_turns != last_seen_turns {
+                if !require_idle {
+                    return ClaudeStopOutcome::Stopped;
+                }
+                last_seen_turns = guard.completed_turns;
+                guard.last_turn_interrupted = true;
+                guard.turn_interrupt_requested = true;
+                drop(guard);
+                cancel_all_pending_claude(&proc.transport, state);
+                let still_live = {
+                    let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                    if s.child_exited {
+                        false
+                    } else if !s.working {
+                        return ClaudeStopOutcome::Stopped;
+                    } else {
+                        true
+                    }
+                };
+                if !still_live {
+                    break;
+                }
+                if let Err(err) = proc
+                    .transport
+                    .send_control_request_no_wait(json!({ "subtype": "interrupt" }))
+                {
+                    eprintln!(
+                        "[Claude Native] Warning: follow-up interrupt control_request write failed: {err}"
+                    );
+                    break;
+                }
+                guard = state.lock().unwrap_or_else(|p| p.into_inner());
+                continue;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            let (next_guard, _) = turn_notify
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|p| p.into_inner());
+            guard = next_guard;
+        }
     }
 
-    // The aborted turn's `result` did not arrive in time: deterministically restart and resume
-    // Claude under a fresh generation so every future `result` maps 1:1 to a new turn.
-    let new_gen = process_gen.fetch_add(1, Ordering::AcqRel) + 1;
+    // The aborted turn's `result` did not arrive in time (or the child exited during interrupt):
+    // clean up the old Claude process under a fresh generation so stale events/results can never
+    // correlate with future turns.
+    process_gen.fetch_add(1, Ordering::AcqRel);
     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
     stop_claude_gracefully(
         &proc.transport,
@@ -2287,13 +2413,46 @@ fn drain_or_restart_claude_turn(
         &mut proc.lifetime,
         child_pid,
     );
-    let (resume_id, model, effort, read_only, level) = {
+    {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.working = false;
         s.turn_interrupt_requested = false;
+        s.compacting = false;
+        s.compacting_started_at = None;
+        s.active_turn_user_msg = None;
+        s.pending_auth_retry = None;
+        s.last_error = None;
+        s.last_auth_error = None;
+        s.last_turn_stop_error = None;
+        s.turn_saw_api_error = None;
+        s.turn_saw_auth_error = None;
         s.child_pid = 0;
         s.pending_requests.clear();
         s.clear_live_turn_output();
+    }
+    ClaudeStopOutcome::NeedsRestart
+}
+
+#[allow(clippy::too_many_arguments)]
+fn restart_claude_after_stop(
+    proc: &mut ClaudeProcess,
+    spec: &AcpAgentSpec,
+    parsed: &HostArgs,
+    cwd: &str,
+    spool_session_id: &str,
+    record_target: Option<&super::child_lifetime::ChildRecordTarget>,
+    state: &Arc<Mutex<ClaudeState>>,
+    turn_notify: &Arc<Condvar>,
+    activity: &ClaudeActivityReporter,
+    mode_sync_lock: &Arc<Mutex<()>>,
+    child_pid: &Arc<AtomicU32>,
+    active_transport: &Arc<Mutex<Option<Arc<ClaudeTransport>>>>,
+    process_gen: &Arc<AtomicU64>,
+) -> Result<(), String> {
+    let new_gen = process_gen.fetch_add(1, Ordering::AcqRel) + 1;
+    let (resume_id, model, effort, read_only, level) = {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.child_exited = false;
         (
             s.native_session_id.clone(),
             s.current_model.clone(),
@@ -2315,6 +2474,7 @@ fn drain_or_restart_claude_turn(
         read_only,
         level,
         state,
+        turn_notify,
         activity,
         mode_sync_lock,
         child_pid,
@@ -2350,6 +2510,7 @@ fn drain_or_restart_claude_turn(
                 read_only,
                 level,
                 state,
+                turn_notify,
                 activity,
                 mode_sync_lock,
                 child_pid,
@@ -2392,6 +2553,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         parsed.effort.clone(),
     )));
     state.lock().unwrap_or_else(|p| p.into_inner()).gxserver = endpoint.clone();
+    let turn_notify = Arc::new(Condvar::new());
     let mode_sync_lock = Arc::new(Mutex::new(()));
     if !parsed.fork_session {
         if let Some(resume_id) = parsed
@@ -2427,6 +2589,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         parsed.read_only,
         parsed.approval_level,
         &state,
+        &turn_notify,
         &activity,
         &mode_sync_lock,
         &child_pid,
@@ -2553,6 +2716,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 read_only,
                 level,
                 &state,
+                &turn_notify,
                 &activity,
                 &mode_sync_lock,
                 &child_pid,
@@ -2658,6 +2822,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 read_only,
                 level,
                 &state,
+                &turn_notify,
                 &activity,
                 &mode_sync_lock,
                 &child_pid,
@@ -2752,7 +2917,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             .cloned()
             .unwrap_or_default();
 
-        for cmd in commands {
+        let mut cmd_iter = commands.into_iter();
+        while let Some(cmd) = cmd_iter.next() {
             let id = cmd.get("id").and_then(Value::as_str).unwrap_or_default();
             let kind = cmd.get("kind").and_then(Value::as_str).unwrap_or_default();
             let params = cmd.get("params").cloned().unwrap_or(Value::Null);
@@ -2765,30 +2931,44 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     ep.ack(id, true, snap, None);
                 }
                 "abort" => {
-                    match drain_or_restart_claude_turn(
+                    let outcome = stop_claude_turn_or_kill(
                         &mut proc,
-                        spec,
-                        &parsed,
-                        &cwd,
-                        &spool_session_id,
-                        record_target.as_ref(),
                         &state,
-                        &activity,
-                        &mode_sync_lock,
+                        &turn_notify,
                         &child_pid,
                         &active_transport,
                         &process_gen,
-                        Duration::from_secs(5),
-                    ) {
-                        Ok(()) => {
-                            activity.sync();
-                            ep.ack(id, true, json!({ "aborted": true }), None);
-                        }
-                        Err(err) => {
+                        Duration::from_secs(4),
+                        false,
+                    );
+                    activity.sync();
+                    ep.ack(id, true, json!({ "aborted": true }), None);
+                    if outcome == ClaudeStopOutcome::NeedsRestart {
+                        ep.defer_batched_commands_on_restart(cmd_iter.by_ref());
+                        if let Err(err) = restart_claude_after_stop(
+                            &mut proc,
+                            spec,
+                            &parsed,
+                            &cwd,
+                            &spool_session_id,
+                            record_target.as_ref(),
+                            &state,
+                            &turn_notify,
+                            &activity,
+                            &mode_sync_lock,
+                            &child_pid,
+                            &active_transport,
+                            &process_gen,
+                        ) {
+                            eprintln!(
+                                "[Claude Native] Warning: could not restart Claude after stop: {err}"
+                            );
                             state.lock().unwrap_or_else(|p| p.into_inner()).child_exited = true;
                             activity.sync();
-                            ep.ack(id, false, Value::Null, Some(&err));
+                        } else {
+                            activity.sync();
                         }
+                        break;
                     }
                 }
                 "approve" => {
@@ -3091,25 +3271,37 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         continue;
                     }
                     if is_working && interrupt {
-                        if let Err(err) = drain_or_restart_claude_turn(
+                        let outcome = stop_claude_turn_or_kill(
                             &mut proc,
-                            spec,
-                            &parsed,
-                            &cwd,
-                            &spool_session_id,
-                            record_target.as_ref(),
                             &state,
-                            &activity,
-                            &mode_sync_lock,
+                            &turn_notify,
                             &child_pid,
                             &active_transport,
                             &process_gen,
-                            Duration::from_secs(5),
-                        ) {
-                            state.lock().unwrap_or_else(|p| p.into_inner()).child_exited = true;
-                            activity.sync();
-                            ep.ack(id, false, Value::Null, Some(&err));
-                            continue;
+                            Duration::from_secs(4),
+                            true,
+                        );
+                        if outcome == ClaudeStopOutcome::NeedsRestart {
+                            if let Err(err) = restart_claude_after_stop(
+                                &mut proc,
+                                spec,
+                                &parsed,
+                                &cwd,
+                                &spool_session_id,
+                                record_target.as_ref(),
+                                &state,
+                                &turn_notify,
+                                &activity,
+                                &mode_sync_lock,
+                                &child_pid,
+                                &active_transport,
+                                &process_gen,
+                            ) {
+                                state.lock().unwrap_or_else(|p| p.into_inner()).child_exited = true;
+                                activity.sync();
+                                ep.ack(id, false, Value::Null, Some(&err));
+                                continue;
+                            }
                         }
                     }
                     cancel_all_pending_claude(&proc.transport, &state);
@@ -3186,6 +3378,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         &spool_session_id,
                         record_target.as_ref(),
                         &state,
+                        &turn_notify,
                         &activity,
                         &mode_sync_lock,
                         &child_pid,

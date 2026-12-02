@@ -519,6 +519,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.turn_generation = s.turn_generation.wrapping_add(1);
                         s.working = false;
+                        s.last_error = None;
+                        s.last_turn_stop_error = None;
                         s.transcript.finish_turn("aborted", None);
                         s.clear_live_turn_output();
                     }

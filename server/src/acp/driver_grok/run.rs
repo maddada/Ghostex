@@ -323,7 +323,8 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             .cloned()
             .unwrap_or_default();
 
-        for cmd in commands {
+        let mut cmd_iter = commands.into_iter();
+        while let Some(cmd) = cmd_iter.next() {
             let id = cmd.get("id").and_then(Value::as_str).unwrap_or_default();
             let kind = cmd.get("kind").and_then(Value::as_str).unwrap_or_default();
             let params = cmd.get("params").cloned().unwrap_or(Value::Null);
@@ -375,15 +376,20 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                             s.turn_generation = s.turn_generation.wrapping_add(1);
                             s.working = false;
+                            s.last_error = None;
                             s.wake_prompt_id = None;
                             s.clear_live_turn_output();
-                        }
-                        if let Err(err) = recycle_grok_subprocess(&mut proc, spawned_mode, true) {
-                            eprintln!("[Grok Native] Warning: restart after stop failed: {err}");
                         }
                     }
                     activity.sync();
                     ep.ack(id, true, json!({ "aborted": true }), None);
+                    if was_working {
+                        ep.defer_batched_commands_on_restart(cmd_iter.by_ref());
+                        if let Err(err) = recycle_grok_subprocess(&mut proc, spawned_mode, true) {
+                            eprintln!("[Grok Native] Warning: restart after stop failed: {err}");
+                        }
+                        break;
+                    }
                 }
                 "approve" => {
                     let decision = params
@@ -1122,7 +1128,7 @@ pub(super) fn spawn_grok_prompt_watcher(
             }
         };
 
-        let (is_current_turn, orphaned_reqs) = {
+        let (is_current_turn, effective_cancelled, orphaned_reqs) = {
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             s.remove_prompt_waiter(&prompt_id);
             s.remember_completed_prompt_id(&prompt_id);
@@ -1143,17 +1149,18 @@ pub(super) fn spawn_grok_prompt_watcher(
             }
             if s.turn_generation == turn_gen {
                 s.working = false;
-                if was_cancelled {
+                let cancelled = was_cancelled || s.last_turn_interrupted;
+                if cancelled {
                     s.last_turn_interrupted = true;
-                }
-                if let Some(pair) = last_err_pair {
+                    s.last_error = None;
+                } else if let Some(pair) = last_err_pair {
                     s.last_error = Some(pair);
                 }
                 s.clear_live_turn_output();
                 let drained: Vec<GrokPendingRequest> = s.pending_requests.drain(..).collect();
-                (true, drained)
+                (true, cancelled, drained)
             } else {
-                (false, Vec::new())
+                (false, false, Vec::new())
             }
         };
 
@@ -1164,8 +1171,12 @@ pub(super) fn spawn_grok_prompt_watcher(
         if is_current_turn {
             println!("[Native] Turn finished ({stop_reason_label}).");
             let _ = std::io::stdout().flush();
-            if let Some(code) = stop_error_code {
-                activity.sync_with_error(code);
+            if !effective_cancelled {
+                if let Some(code) = stop_error_code {
+                    activity.sync_with_error(code);
+                } else {
+                    activity.sync();
+                }
             } else {
                 activity.sync();
             }

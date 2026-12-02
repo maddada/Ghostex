@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::net::TcpListener;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde_json::Value;
@@ -167,16 +167,34 @@ impl OpenCodeHttp {
     }
 
     pub(super) fn fetch_messages(&self, session_id: &str) -> Result<Vec<Value>, String> {
+        self.fetch_messages_until(session_id, None)
+    }
+
+    pub(super) fn fetch_messages_until(
+        &self,
+        session_id: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Vec<Value>, String> {
         let mut messages = Vec::new();
         let mut query = "?limit=200&order=asc".to_string();
         let mut cursors = HashSet::new();
         loop {
+            let timeout = match deadline {
+                Some(until) => {
+                    let remaining = until.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    remaining.min(HTTP_TIMEOUT)
+                }
+                None => HTTP_TIMEOUT,
+            };
             let page = self.session(
                 session_id,
                 &format!("/message{query}"),
                 "GET",
                 None,
-                HTTP_TIMEOUT,
+                timeout,
             )?;
             let rows = page
                 .get("data")

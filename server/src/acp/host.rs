@@ -559,6 +559,28 @@ impl GxserverEndpoint {
         let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(5));
     }
 
+    /// Defer any remaining commands drained in the same poll batch before a slow post-abort
+    /// subprocess restart so stale commands neither run against a dead process nor time out
+    /// waiting on a restart. `send` / `steer` map `"ACP_AGENT_RESTARTING"` to
+    /// `SESSION_CHAT_SESSION_STARTING` in `acp/channel.rs` and retry once the host resumes.
+    pub(super) fn defer_batched_commands_on_restart<I>(&self, remaining: I)
+    where
+        I: Iterator<Item = Value>,
+    {
+        for rem in remaining {
+            let rem_id = rem.get("id").and_then(Value::as_str).unwrap_or_default();
+            let rem_kind = rem.get("kind").and_then(Value::as_str).unwrap_or_default();
+            if rem_id.is_empty() {
+                continue;
+            }
+            if rem_kind == "abort" {
+                self.ack(rem_id, true, json!({ "aborted": true }), None);
+            } else {
+                self.ack(rem_id, false, Value::Null, Some("ACP_AGENT_RESTARTING"));
+            }
+        }
+    }
+
     /// The files and folders this session's coordinator handed it to read, as `(path, is a
     /// folder)` (coordinators/read_grants.rs). Empty when gxserver does not answer.
     pub(super) fn read_grants(&self, family: &str) -> Vec<(PathBuf, bool)> {
@@ -4073,20 +4095,21 @@ pub fn run(args: &[String]) -> i32 {
                             stop_reason.to_ascii_lowercase().as_str(),
                             "cancelled" | "canceled" | "interrupted" | "aborted"
                         );
-                        let (is_current_turn, orphaned_perms, streamed_reply) = {
+                        let (is_current_turn, effective_cancelled, orphaned_perms, streamed_reply) = {
                             let mut s = st_turn.lock().unwrap_or_else(|p| p.into_inner());
                             if s.turn_generation == turn_gen {
                                 let reply = s.turn_reply_text.clone();
                                 s.working = false;
-                                if was_cancelled {
+                                let cancelled = was_cancelled || s.last_turn_interrupted;
+                                if cancelled {
                                     s.last_turn_interrupted = true;
                                 }
                                 s.clear_live_turn_output();
                                 let drained: Vec<HostPendingPermission> =
                                     s.pending_permissions.drain(..).collect();
-                                (true, drained, reply)
+                                (true, cancelled, drained, reply)
                             } else {
-                                (false, Vec::new(), String::new())
+                                (false, false, Vec::new(), String::new())
                             }
                         };
                         for entry in orphaned_perms {
@@ -4099,11 +4122,16 @@ pub fn run(args: &[String]) -> i32 {
                                 .unwrap_or_else(|p| p.into_inner())
                                 .as_mut()
                             {
-                                m.end_turn(was_cancelled, res.as_ref().err().map(String::as_str));
+                                let mirror_err = if effective_cancelled {
+                                    None
+                                } else {
+                                    res.as_ref().err().map(String::as_str)
+                                };
+                                m.end_turn(effective_cancelled, mirror_err);
                             }
                         }
                         if is_current_turn
-                            && !was_cancelled
+                            && !effective_cancelled
                             && turn_prompt_text.trim_start().starts_with('/')
                             && !streamed_reply.trim().is_empty()
                         {
