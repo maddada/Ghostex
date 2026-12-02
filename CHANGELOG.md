@@ -4,11 +4,12 @@
 
 ## 12.7.0 - 2026-12-02
 
-**Ghostex 12.7.0 is out.** Kiro CLI, fx, Muse Code and any ACP agent now run Native, Settings gets a Built-in and Community themes library, GitLab merge requests and Jira Cloud join the workspace tools, chats can switch branches, fork from any message and insert quote pills, Antigravity usage returns on macOS and Linux, and you can choose what the voice agent reads out and group Unified sessions by status.
+**Ghostex 12.7.0 is out.** Kiro CLI, fx, Muse Code, Command Code and any ACP agent now run Native, Settings gets a Built-in and Community themes library, GitLab merge requests and Jira Cloud join the workspace tools, chats can switch branches, fork from any message and insert quote pills, Antigravity usage returns on macOS and Linux, and you can choose what the voice agent reads out and group Unified sessions by status.
 
 ### 🤖 Native agents
 
 - **Kiro CLI, fx, Muse Code and any ACP agent now run Native:** Kiro CLI and fx join the model picker with their own models and agent options, you can add any ACP agent from a command and pick its model in the chat, and Muse Code runs Native with its prompts searchable in Find, on the computer and the phone.
+- **Command Code runs Native:** start Command Code chats in Ghostex with its transcripts shown in the chat, on the computer and the phone, thanks to @itzmail.
 - **Sign in to Claude Code, Codex, Cursor or Antigravity right from the chat:** a signed-out Native chat shows a Sign in card that launches the agent's browser login, with a code box for Antigravity and Claude Code; Antigravity in Settings > Accounts uses the same code box on the computer and the phone.
 - **Idle compaction covers Antigravity, OpenCode and Grok Build, with per-agent limits (#892):** Settings > Agents moves the shared Compact chats above setting under Defaults, and Claude Code, Antigravity, OpenCode and Grok Build each have their own size that inherits it and a Compact idle chats switch, on the computer and the phone.
 - **Native Codex runs Fast and Plan modes per turn, and Antigravity shows helper cards:** Native Codex chats send Fast and Plan mode per turn, match Codex's own sandbox on Keep default and show dropped notices; Antigravity chats show helper cards when Antigravity runs helpers alongside a turn, on the computer and the phone.
@@ -57,9 +58,10 @@
 ### 🩹 Fixes and polish
 
 - **The first keys you type after switching chats are no longer lost (#1014),** and Chinese and other non-ASCII text no longer crashes the desktop app (#1002).
-- **Interrupting a Native Claude turn or running a queued message no longer shows an error (#1016),** a running turn's live message no longer repeats saved text, and Ghostex stops bringing itself forward on its own (#792).
+- **Sending a message while a Native agent works, or pressing Stop, no longer shows an error, and your new message runs without sending it again (#1016),** a running turn's live message no longer repeats saved text, and Ghostex stops bringing itself forward on its own (#792).
 - **Phone pushes follow "Alert me for" and skip routine Autopilot turns (#1022),** remote threads and their coordinator reach each other again (#965), OpenCode's model picker waits for every provider to load (#966), clicking the header's Jobs popover no longer crashes (#972), the same repository no longer splits into two sidebar groups after restarts, and Make Main Coordinator from a long-press menu no longer freezes iOS, thanks to @cagatay-io.
-- **Windows and remote fixes:** Agents Hub lists Skills, MDs, Hooks and Configs on Windows again and includes Claude's `.claude.json` and synced skills (#951), a Snipping Tool paste attaches one picture instead of two (#968), the web runtime starts from the new version after an update without quitting first (#889), and remote Code view from a Mac starts cleanly and shows Retry on errors (#927).
+- **Claude's `/compact` shows one Context compacted row,** Settings > Accounts shows the signed-in Antigravity email instead of repeating "Antigravity", and Beads settings get their own Settings > Beads page that only shows while the Beads extension is on.
+- **Windows and remote fixes:** Go back to the previous version stops the old version's helpers so its folder can be removed, Agents Hub lists Skills, MDs, Hooks and Configs on Windows again and includes Claude's `.claude.json` and synced skills (#951), a Snipping Tool paste attaches one picture instead of two (#968), the web runtime starts from the new version after an update without quitting first (#889), and remote Code view from a Mac starts cleanly and shows Retry on errors (#927).
 
 ## 12.6.0 - 2026-11-29
 
