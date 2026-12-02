@@ -342,7 +342,17 @@ fn seams(rows: &[ChatRow], summary: bool, grouped: bool) -> Vec<usize> {
     // A message that reached the agent mid-response belongs to the turn before it
     // (`turns::mid_response_rows`), so a chunk never ends there.
     let mid_response = crate::transcript::turns::mid_response_rows(rows);
-    seams.retain(|at| !mid_response.contains(&rows[*at].id));
+    seams.retain(|&at| {
+        !mid_response.contains(&rows[at].id)
+            // Keep a `[compact_boundary, /compact, stdout]` compaction triple in one chunk so
+            // `fold_compaction_pairs` always sees the boundary alongside its `/compact` row.
+            && !(at >= 1
+                && crate::transcript::noise::is_bare_compaction_boundary(&rows[at - 1])
+                && crate::transcript::noise::is_compact_command_bubble(&rows[at])
+                && rows
+                    .get(at + 1)
+                    .is_some_and(|next| crate::transcript::noise::is_compaction_stdout_message(next)))
+    });
     seams
 }
 

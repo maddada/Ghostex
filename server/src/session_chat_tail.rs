@@ -342,9 +342,9 @@ pub fn read_session_chat_transcript_tail_file(
         codex_stats.observe(&header, true);
     }
     newest_first.reverse();
-    let mut previous_timestamp = None;
+    let mut timestamp_floor = TranscriptTimestampFloor::default();
     for (message, _) in newest_first.iter_mut() {
-        stamp_user_row_after_predecessor(message, &mut previous_timestamp);
+        timestamp_floor.stamp(message);
     }
     queue_ops.reverse();
     let outstanding = replay_transcript_queue(&queue_ops);

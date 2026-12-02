@@ -178,7 +178,7 @@ fn incremental_reader_resumes_from_offset() {
 
 /// Claude records a message that reaches it mid-turn where the model took it, after the tool
 /// result it rode in with, but stamped with the time it was queued; the readers stamp it no
-/// earlier than the row before it (`stamp_user_row_after_predecessor`), so clients that order by
+/// earlier than the row before it (`TranscriptTimestampFloor::stamp`), so clients that order by
 /// time keep it after the send it followed.
 #[test]
 fn a_message_delivered_mid_turn_is_stamped_after_the_row_before_it() {

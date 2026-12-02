@@ -284,22 +284,104 @@ fn is_not_queued(queued: &bool) -> bool {
     !queued
 }
 
-/// CDXC:SessionChat 2026-10-31 WHY:
-/// Claude records a message that reaches it mid-turn (a thread report, a send typed while it works) as a `queued_command` row placed where the model took it, after the tool result it rode in with, but stamped with the time it was QUEUED, which is earlier than the rows written before it. Clients order rows by time, so the message moved up into the middle of the turn: gxserver's turn fold (file order) and the client's turns then both claimed the rows in between, and a message the agent sent there was drawn twice (2026-10-31, a sent card above and below "Worked for 38s"). Like `byte_offset`, this is stamped by the readers, since the decoders see one line: a user row takes the time of the row before it in the file when its own is earlier. Rows already in order keep their own time.
-pub(crate) fn stamp_user_row_after_predecessor(
-    message: &mut SessionChatMessage,
-    previous: &mut Option<i64>,
-) {
-    if message.role == SessionChatRole::User {
-        if let (Some(own), Some(before)) = (message.timestamp, *previous) {
-            if own < before {
-                message.timestamp = Some(before);
+/// Tracks the newest transcript timestamp seen so a mid-turn `queued_command` row stamped with its
+/// queue time never jumps above earlier rows, while letting Claude's manual `/compact` command row
+/// keep its real send time ahead of the `compact_boundary` Claude flushes right before it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TranscriptTimestampFloor {
+    last: Option<i64>,
+    /// `Some(floor)` when the immediately preceding row was a bare `compact_boundary`, holding the
+    /// timestamp floor from before the boundary so the `/compact` command Claude writes right after
+    /// it clamps only against what came before the compaction.
+    before_compaction: Option<Option<i64>>,
+}
+
+impl TranscriptTimestampFloor {
+    pub(crate) fn seed(&mut self, timestamp: Option<i64>) {
+        self.last = timestamp;
+        self.before_compaction = None;
+    }
+
+    pub(crate) fn last(&self) -> Option<i64> {
+        self.last
+    }
+
+    /// CDXC:SessionChat 2026-10-31 WHY:
+    /// Claude records a message that reaches it mid-turn (a thread report, a send typed while it works) as a `queued_command` row placed where the model took it, after the tool result it rode in with, but stamped with the time it was QUEUED, which is earlier than the rows written before it. Clients order rows by time, so the message moved up into the middle of the turn: gxserver's turn fold (file order) and the client's turns then both claimed the rows in between, and a message the agent sent there was drawn twice (2026-10-31, a sent card above and below "Worked for 38s"). Like `byte_offset`, this is stamped by the readers, since the decoders see one line: a user row takes the time of the row before it in the file when its own is earlier. Rows already in order keep their own time.
+    ///
+    /// Exception: for a manual `/compact`, Claude writes `compact_boundary` (stamped when
+    /// compaction finished) BEFORE `<command-name>/compact</command-name>` (stamped when the user
+    /// ran `/compact`). Clamping `/compact` onto `compact_boundary`'s completion time sorted the
+    /// boundary above `/compact` and split the boundary from `<local-command-stdout>` behind it.
+    /// Clamp `/compact` against the timestamp before `compact_boundary` instead, so it stays after
+    /// any earlier turn and ahead of its own compaction row.
+    pub(crate) fn stamp(&mut self, message: &mut SessionChatMessage) {
+        if is_compact_boundary_row(message) {
+            self.before_compaction = Some(self.last);
+            if message.timestamp.is_some() {
+                self.last = message.timestamp;
+            }
+            return;
+        }
+        if let Some(floor) = self.before_compaction.take() {
+            if is_claude_compact_command_row(message) {
+                if let (Some(own), Some(before)) = (message.timestamp, floor) {
+                    if own < before {
+                        message.timestamp = Some(before);
+                    }
+                }
+                if let Some(ts) = message.timestamp {
+                    if self.last.is_none_or(|last| ts > last) {
+                        self.last = Some(ts);
+                    }
+                }
+                return;
             }
         }
+        if message.role == SessionChatRole::User {
+            if let (Some(own), Some(before)) = (message.timestamp, self.last) {
+                if own < before {
+                    message.timestamp = Some(before);
+                }
+            }
+        }
+        if message.timestamp.is_some() {
+            self.last = message.timestamp;
+        }
     }
-    if message.timestamp.is_some() {
-        *previous = message.timestamp;
+}
+
+fn is_compact_boundary_row(message: &SessionChatMessage) -> bool {
+    message.role == SessionChatRole::System
+        && message.source == SessionChatSource::Transcript
+        && message_text(message).trim() == CONTEXT_COMPACTED_STATUS_TEXT
+}
+
+fn is_claude_compact_command_row(message: &SessionChatMessage) -> bool {
+    if message.role != SessionChatRole::User || message.source != SessionChatSource::Transcript {
+        return false;
     }
+    let text = message_text(message);
+    let trimmed = text.trim_start();
+    if !trimmed
+        .as_bytes()
+        .get(..9)
+        .is_some_and(|head| head.eq_ignore_ascii_case(b"<command-"))
+    {
+        return false;
+    }
+    let Some(open) = trimmed.find("<command-name") else {
+        return false;
+    };
+    let rest = &trimmed[open + "<command-name".len()..];
+    let Some(gt) = rest.find('>') else {
+        return false;
+    };
+    let after_open = &rest[gt + 1..];
+    let Some(close) = after_open.find("</command-name>") else {
+        return false;
+    };
+    after_open[..close].trim().eq_ignore_ascii_case("/compact")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -895,8 +977,8 @@ pub struct SessionChatIncrementalState {
     leaf_row_id: Option<String>,
     active_branch_changed: bool,
     /// The time of the newest row read so far, which a user row appended after it may not
-    /// precede (`stamp_user_row_after_predecessor`). Seeded from the tail read like the leaf.
-    last_message_timestamp: Option<i64>,
+    /// precede (`TranscriptTimestampFloor::stamp`). Seeded from the tail read like the leaf.
+    timestamp_floor: TranscriptTimestampFloor,
     /// A Codex rollout's open Thought row, seeded from the tail read like the leaf; `None` leaves
     /// every row as it is decoded (`session_chat_codex_thoughts.rs`).
     codex_thoughts: Option<crate::session_chat_codex_thoughts::CodexThoughtStretch>,
@@ -917,7 +999,7 @@ impl SessionChatIncrementalState {
             queued_prompts: VecDeque::new(),
             leaf_row_id: None,
             active_branch_changed: false,
-            last_message_timestamp: None,
+            timestamp_floor: TranscriptTimestampFloor::default(),
             codex_thoughts: None,
         }
     }
@@ -955,7 +1037,7 @@ impl SessionChatIncrementalState {
         self.queued_prompts.clear();
         self.leaf_row_id = None;
         self.active_branch_changed = false;
-        self.last_message_timestamp = None;
+        self.timestamp_floor = TranscriptTimestampFloor::default();
         self.codex_thoughts = None;
     }
 
@@ -980,7 +1062,7 @@ impl SessionChatIncrementalState {
 
     /// Hands the tail read's newest row time to the append stream. Call AFTER `rebase`.
     pub fn seed_last_message_timestamp(&mut self, timestamp: Option<i64>) {
-        self.last_message_timestamp = timestamp;
+        self.timestamp_floor.seed(timestamp);
     }
 
     /// `true` once this stream has seen a row that moved the conversation onto
@@ -1098,7 +1180,7 @@ impl SessionChatIncrementalState {
 
     /// The time of the newest row read so far, for [`Self::seed_last_message_timestamp`].
     pub(crate) fn last_message_timestamp(&self) -> Option<i64> {
-        self.last_message_timestamp
+        self.timestamp_floor.last()
     }
 
     pub fn rebase(&mut self, offset: u64) {
@@ -1193,10 +1275,7 @@ pub fn read_incremental_transcript_messages(
                     }
                     if let Some(mut message) = decoded {
                         message.byte_offset = Some(state.pending_start);
-                        stamp_user_row_after_predecessor(
-                            &mut message,
-                            &mut state.last_message_timestamp,
-                        );
+                        state.timestamp_floor.stamp(&mut message);
                         let mut waiting_in_batch = None;
                         if let Some(stretch) = state.codex_thoughts.as_mut() {
                             let fed = message.id.clone();

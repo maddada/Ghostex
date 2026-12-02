@@ -23,16 +23,15 @@ use crate::transcript::jsstr::{
 };
 use crate::transcript::prose::joined_text;
 
-/// Claude: the row derived from `/compact`'s local-command output.
-const COMPACTION_COMPLETED_LABEL: &str = "Compaction completed";
 /// Hermes: a `/compress` that found nothing to compact.
 const NOTHING_TO_COMPRESS_LABEL: &str = "Nothing to compress";
 /*
-Codex: the row gxserver decodes from the rollout's `ContextCompaction` thread item
+The single user-facing compaction label shared across agents
 (`CONTEXT_COMPACTED_STATUS_TEXT` in server/src/session_chat.rs; keep the two spellings in step).
-Codex has no compaction completion output to parse, so that transcript item is the ONLY durable
-evidence a compaction happened. Matched exactly, and only on a transcript-decoded system turn, so a
-user typing the same words still reads as their own message.
+Codex, Hermes, Antigravity, Copilot, OpenCode and Claude's `compact_boundary` all emit a
+transcript-decoded system row with this text; Claude's `/compact` local-command output uses the
+same label when no `compact_boundary` precedes it. Matched exactly, and only on a
+transcript-decoded system turn, so a user typing the same words still reads as their own message.
 */
 const CONTEXT_COMPACTED_LABEL: &str = "Context compacted";
 
@@ -188,7 +187,7 @@ pub fn suppressed_turn_body(text: &str) -> String {
 
 /*
  * /compact's local-command stdout is just a dim "Compacted" wrapped in ANSI style codes; readers
- * deserve "Compaction completed" instead of a generic "Local command output" marker. Deliberately
+ * deserve "Context compacted" instead of a generic "Local command output" marker. Deliberately
  * lenient: strip SGR sequences (with or without the ESC byte surviving transcript encoding), fold
  * whitespace, and accept the wording variants harnesses have used.
  */
@@ -557,36 +556,121 @@ pub fn fold_model_effort_pairs(messages: &[ChatRow]) -> Vec<ChatRow> {
     folded
 }
 
+/// A bare transcript-decoded `"Context compacted"` system row (Claude's `compact_boundary`,
+/// Codex's `ContextCompaction`, Hermes/Antigravity/Copilot/OpenCode compaction records).
+pub(crate) fn is_bare_compaction_boundary(message: &ChatMessage) -> bool {
+    message.role == ChatRole::System
+        && message.source == ChatSource::Transcript
+        && js_trim(&joined_text(&message.blocks)) == CONTEXT_COMPACTED_LABEL
+}
+
+/// Claude's idle-compaction informational notice ("Compacted while idle, before the prompt cache
+/// expired...").
+fn is_idle_compaction_notice(message: &ChatMessage, text: &str) -> bool {
+    message.role == ChatRole::System
+        && message.source == ChatSource::Transcript
+        && text.starts_with(IDLE_COMPACTION_PREFIX)
+}
+
+/// Claude's `/compact` `<local-command-stdout>` row ("Compacted", plus any successful PostCompact
+/// hook receipts).
+pub(crate) fn is_compaction_stdout_message(message: &ChatMessage) -> bool {
+    if message.role != ChatRole::User {
+        return false;
+    }
+    let joined = joined_text(&message.blocks);
+    let text = js_trim(&joined);
+    harness_injected_turn_label(text).as_deref() == Some("Local command output")
+        && is_compaction_command_output(text)
+}
+
+/// A surfaced `/compact` (or `/compact <instructions>`) user bubble recorded in the transcript.
+pub(crate) fn is_compact_command_bubble(message: &ChatMessage) -> bool {
+    if message.role != ChatRole::User || message.source != ChatSource::Transcript {
+        return false;
+    }
+    let joined = joined_text(&message.blocks);
+    let text = js_trim(&joined);
+    let lower = ascii_lower(text);
+    lower == "/compact"
+        || lower
+            .strip_prefix("/compact")
+            .is_some_and(|rest| rest.starts_with(crate::transcript::jsstr::is_js_space))
+}
+
 /// Claude Code writes a `compact_boundary` system row carrying `compactMetadata` token counts
-/// before its `/compact` `<local-command-stdout>` row or its "Compacted while idle…" notice.
-/// Folding the boundary into the immediately following companion row keeps one compaction row
-/// while carrying the token counts onto it.
+/// alongside either its `/compact` command + `<local-command-stdout>` rows (manual) or its
+/// "Compacted while idle..." notice (idle). Folding the pair leaves a single `"Context compacted"`
+/// row with the token pill placed right below `/compact` (or alone for idle/auto compactions),
+/// without a second `"Compaction completed"` row.
 pub fn fold_compaction_pairs(messages: &[ChatRow]) -> Vec<ChatRow> {
     let mut folded: Vec<ChatRow> = Vec::with_capacity(messages.len());
     for message in messages {
         let text = js_trim(&joined_text(&message.blocks)).to_string();
-        let is_companion = (message.role == ChatRole::User
-            && harness_injected_turn_label(&text).as_deref() == Some("Local command output")
-            && is_compaction_command_output(&text))
-            || (message.role == ChatRole::System
-                && message.source == ChatSource::Transcript
-                && text.starts_with(IDLE_COMPACTION_PREFIX));
-        let previous_is_bare_compaction = is_companion
-            && folded.last().is_some_and(|previous| {
-                previous.role == ChatRole::System
-                    && previous.source == ChatSource::Transcript
-                    && js_trim(&joined_text(&previous.blocks)) == CONTEXT_COMPACTED_LABEL
-            });
-        if previous_is_bare_compaction {
+
+        // Idle compaction: `[boundary, idle_notice]` -> `[idle_notice with boundary's counts]`.
+        if is_idle_compaction_notice(message, &text)
+            && folded
+                .last()
+                .is_some_and(|previous| is_bare_compaction_boundary(previous))
+        {
             let boundary = folded.pop().expect("checked last");
             let mut merged = message.clone();
             if merged.compaction.is_none() && boundary.compaction.is_some() {
                 std::sync::Arc::make_mut(&mut merged).compaction = boundary.compaction.clone();
             }
             folded.push(merged);
-        } else {
-            folded.push(message.clone());
+            continue;
         }
+
+        // Manual `/compact` output: keep the `"Context compacted"` boundary (with its token pill)
+        // and drop the redundant `<local-command-stdout>` row.
+        if is_compaction_stdout_message(message) {
+            if let Some(last) = folded.last_mut() {
+                if is_bare_compaction_boundary(last) {
+                    if last.compaction.is_none() && message.compaction.is_some() {
+                        std::sync::Arc::make_mut(last).compaction = message.compaction.clone();
+                    }
+                    continue;
+                }
+            }
+            // Older gxservers (or same-millisecond timestamps) place `compact_boundary` ahead of
+            // `/compact`: move the boundary right below `/compact` and drop the stdout row.
+            if folded.len() >= 2
+                && is_bare_compaction_boundary(&folded[folded.len() - 2])
+                && is_compact_command_bubble(&folded[folded.len() - 1])
+            {
+                let command = folded.pop().expect("checked len >= 2");
+                let mut boundary = folded.pop().expect("checked len >= 2");
+                if boundary.compaction.is_none() && message.compaction.is_some() {
+                    std::sync::Arc::make_mut(&mut boundary).compaction = message.compaction.clone();
+                }
+                folded.push(command);
+                folded.push(boundary);
+                continue;
+            }
+        }
+
+        // Live window before `<local-command-stdout>` lands when `compact_boundary` sorted ahead of
+        // `/compact` with the same (or later) timestamp: place the boundary right below `/compact`.
+        // Requiring `command.timestamp <= boundary.timestamp` ensures an earlier unrelated
+        // compaction (such as an automatic compaction before a later `/compact`) stays above it.
+        if is_compact_command_bubble(message)
+            && folded.last().is_some_and(|previous| {
+                is_bare_compaction_boundary(previous)
+                    && match (message.timestamp, previous.timestamp) {
+                        (Some(command_ts), Some(boundary_ts)) => command_ts <= boundary_ts,
+                        _ => false,
+                    }
+            })
+        {
+            let boundary = folded.pop().expect("checked last");
+            folded.push(message.clone());
+            folded.push(boundary);
+            continue;
+        }
+
+        folded.push(message.clone());
     }
     folded
 }
@@ -844,13 +928,13 @@ fn idle_compaction_note(label: &str, detail: Option<String>) -> Value {
     })
 }
 
-/// Whether the agent's transcript recorded a finished compaction here: Claude's `/compact` output,
-/// or the "Context compacted" row gxserver decodes for Codex and Hermes.
+/// Whether the agent's transcript recorded a finished compaction here: Claude's `compact_boundary`
+/// or `/compact` output, or the "Context compacted" row gxserver decodes for Codex, Hermes and
+/// other agents.
 pub fn is_compaction_record(message: &ChatMessage) -> bool {
     matches!(
         classify_suppressed_turn(message),
-        Some(SuppressedTurn::Status { ref label, .. })
-            if label == CONTEXT_COMPACTED_LABEL || label == COMPACTION_COMPLETED_LABEL
+        Some(SuppressedTurn::Status { ref label, .. }) if label == CONTEXT_COMPACTED_LABEL
     )
 }
 
@@ -1006,7 +1090,7 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
     }
     if label == "Local command output" && is_compaction_command_output(&text) {
         return Some(SuppressedTurn::Status {
-            label: COMPACTION_COMPLETED_LABEL.to_string(),
+            label: CONTEXT_COMPACTED_LABEL.to_string(),
             tone: None,
         });
     }
@@ -1120,9 +1204,7 @@ fn fits_inline_suppressed_turn(body: &str) -> bool {
 /// `task`, a context `compaction`, or a `setting` the reader changed (model, effort, Fast mode).
 fn status_subject(label: &str) -> &'static str {
     match label {
-        CONTEXT_COMPACTED_LABEL | COMPACTION_COMPLETED_LABEL | NOTHING_TO_COMPRESS_LABEL => {
-            "compaction"
-        }
+        CONTEXT_COMPACTED_LABEL | NOTHING_TO_COMPRESS_LABEL => "compaction",
         _ => "setting",
     }
 }
