@@ -178,7 +178,13 @@ fn save(
     match accounts.iter_mut().find(|account| account.id == id) {
         Some(account) => {
             account.credential = signed_in.credential;
-            if !signed_in.email.is_empty() {
+            if provider == UsageProvider::Antigravity {
+                let follow_name = super::antigravity::is_auto_name(&account.name, &account.email);
+                account.email = signed_in.email;
+                if follow_name {
+                    account.name = super::antigravity::display_name("", &account.email);
+                }
+            } else if !signed_in.email.is_empty() {
                 account.email = signed_in.email;
             }
         }

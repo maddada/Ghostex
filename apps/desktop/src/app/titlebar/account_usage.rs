@@ -466,7 +466,20 @@ pub(crate) fn account_display_name(account: &Value) -> String {
             selector => format!("Account {selector}"),
         };
     }
-    account_display_text(text(account, "name"))
+    let name = text(account, "name");
+    let effective = if text(account, "provider") == "antigravity"
+        && (name.trim().is_empty() || name.trim().eq_ignore_ascii_case("antigravity"))
+    {
+        let email = text(account, "email").trim();
+        if !email.is_empty() {
+            email
+        } else {
+            "Signed in on this computer"
+        }
+    } else {
+        name
+    };
+    account_display_text(effective)
 }
 
 /// CDXC:AgentProviders 2026-09-10 WHY: Account errors can include email addresses too; mask each address while preserving the surrounding explanation in native pickers and usage popups.

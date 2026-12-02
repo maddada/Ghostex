@@ -43,6 +43,9 @@ pub(crate) const DETAIL_INSET: f32 = 16.0;
 #[derive(Clone, Debug)]
 pub(crate) struct EditorDraft {
     pub(crate) name: String,
+    /// The saved name this draft was seeded from (or last resynced to), so a background refresh
+    /// that updates the account's name doesn't make an unedited draft look edited on commit.
+    pub(crate) saved_name: String,
     pub(crate) indicator: String,
     pub(crate) eligible: bool,
     pub(crate) remove: bool,
@@ -52,17 +55,26 @@ pub(crate) struct EditorDraft {
 
 impl AccountsTab {
     pub(crate) fn editor_draft(&mut self, account: &Account) -> EditorDraft {
-        self.editors
+        let current = account.name();
+        let draft = self
+            .editors
             .entry(account.id())
             .or_insert_with(|| EditorDraft {
-                name: account.name(),
+                name: current.clone(),
+                saved_name: current.clone(),
                 indicator: account.indicator(),
                 eligible: account.eligible(),
                 remove: false,
                 advanced: false,
                 swap_target: String::new(),
-            })
-            .clone()
+            });
+        if draft.saved_name != current {
+            if draft.name.trim() == draft.saved_name.trim() {
+                draft.name = current.clone();
+            }
+            draft.saved_name = current;
+        }
+        draft.clone()
     }
 
     pub(crate) fn update_editor(
@@ -90,21 +102,32 @@ impl AccountsTab {
         }) else {
             return;
         };
-        if draft.name.trim().is_empty() {
-            self.update_editor(id, cx, |draft| draft.name = account.name());
+        let current_name = account.name();
+        let name_edited = draft.name.trim() != draft.saved_name.trim();
+        if name_edited && draft.name.trim().is_empty() {
+            self.update_editor(id, cx, |draft| {
+                draft.name = current_name.clone();
+                draft.saved_name = current_name;
+            });
             return;
         }
-        if draft.name.trim() == account.name()
+        let name_changed = name_edited && draft.name.trim() != current_name;
+        if !name_changed
             && draft.indicator == account.indicator()
             && draft.eligible == account.eligible()
         {
             return;
         }
+        let committed_name = if name_changed {
+            draft.name.trim().to_string()
+        } else {
+            current_name
+        };
         self.account_request(
             json!({
                 "operation": "update",
                 "id": id,
-                "name": draft.name.trim(),
+                "name": committed_name,
                 "color": account.color(),
                 "eligible": draft.eligible,
                 "indicator": draft.indicator,

@@ -691,7 +691,7 @@ impl AccountsTab {
                 .map(|plan| status_tag(p, plan, TagTone::Plain))
         };
         let email = account.email();
-        let subtitle = if email.is_empty() || email == account.name() {
+        let subtitle = if email.is_empty() || email.eq_ignore_ascii_case(&account.name()) {
             format!("{} · usage only", provider_label(&provider))
         } else {
             format!("{} · usage only", account_text(&email, hide))
@@ -885,6 +885,14 @@ impl AccountsTab {
             cx,
         );
         self.commit_on_blur(&name_id, &name_input, &id, window, cx);
+        super::widgets::sync_masked(
+            &mut self.masked_inputs,
+            &name_id,
+            &name_input,
+            hide && draft.name.contains('@'),
+            window,
+            cx,
+        );
         let mut rows = vec![setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-name-row")),
