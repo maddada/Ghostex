@@ -196,7 +196,7 @@ impl GhostexGpuiApp {
                 ComponentStoreProgressPhase::Checking,
             ));
         }
-        self.refresh_web_runtime_views(cx);
+        self.refresh_web_runtime_views_in_every_window(cx);
 
         let (progress_tx, mut progress_rx) =
             mpsc::unbounded::<crate::component_store::ComponentStoreProgress>();
@@ -235,7 +235,7 @@ impl GhostexGpuiApp {
                     } else if !percent_changed {
                         return;
                     }
-                    this.refresh_web_runtime_views(cx);
+                    this.refresh_web_runtime_views_in_every_window(cx);
                 });
                 last_phase = Some(phase);
             }
@@ -304,7 +304,7 @@ impl GhostexGpuiApp {
                         this.retry_web_runtime_download_later(cx);
                     }
                 }
-                this.refresh_web_runtime_views(cx);
+                this.refresh_web_runtime_views_in_every_window(cx);
                 installed
             });
             // Required, so it starts as soon as it is on disk, the way an installed runtime is
@@ -413,6 +413,16 @@ impl GhostexGpuiApp {
         }
         self.reload_open_project_browser_tabs_on_startup(cx);
         self.update_active_mode_cef_child_visibility(cx);
+    }
+
+    /// `refresh_web_runtime_views` here and in every other open workspace window: a download runs
+    /// once for the whole app, and each window shows its progress, failure and Try again.
+    fn refresh_web_runtime_views_in_every_window(&mut self, cx: &mut gpui::Context<Self>) {
+        self.refresh_web_runtime_views(cx);
+        crate::app::workspace_windows::repaint_web_runtime_views_in_other_windows(
+            cx.entity_id(),
+            cx,
+        );
     }
 
     /// Redraws everything that shows the runtime's state: the web views' cards, the Settings row

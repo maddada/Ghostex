@@ -221,6 +221,23 @@ pub(crate) fn web_runtime_download_failure_line(
     }
 }
 
+/// What `ghostex browser open` (with or without `--background`) tells an agent while the runtime
+/// is not on this computer: that the download failed (and how it is tried again) when it did,
+/// otherwise that it is still loading.
+pub(crate) fn web_runtime_not_ready_agent_message() -> &'static str {
+    match web_runtime_download_failure() {
+        Some(WebRuntimeDownloadFailure::Offline) => {
+            "The Browser's web runtime could not be downloaded because this computer is offline. Ghostex tries again by itself once it is back online; the user can also press Try again in the Browser."
+        }
+        Some(WebRuntimeDownloadFailure::Other) => {
+            "The Browser's web runtime could not be downloaded. Ghostex tries again by itself in a few minutes; the user can also press Try again in the Browser."
+        }
+        None => {
+            "The Browser's web runtime is still loading; Ghostex installs it on its own. Open the page again in a minute."
+        }
+    }
+}
+
 /// How far the running download is, in whole percent (`u8::MAX` while unknown: not downloading
 /// yet, or the size is not known).
 static WEB_RUNTIME_DOWNLOAD_PERCENT: std::sync::atomic::AtomicU8 =

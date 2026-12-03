@@ -31,7 +31,7 @@ pub(crate) fn web_runtime_details_button_label(shown: bool) -> &'static str {
 /// The failed download's Try again: plain underlined text, not a button, so it stays as calm as
 /// the loading line it replaces. The caller adds its press.
 pub(crate) fn web_runtime_try_again_link(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     color: gpui::Hsla,
     text_size: gpui::Pixels,
 ) -> gpui::Stateful<gpui::Div> {
@@ -138,8 +138,10 @@ impl GhostexGpuiApp {
         }
         let try_again =
             (prompt.action == Some(WebRuntimePromptAction::TryDownloadAgain)).then(|| {
+                // Several cards can show at once (the work area, Files, a titlebar popup), so
+                // the link's id comes from the card's own.
                 web_runtime_try_again_link(
-                    "ghostex-gpui-web-runtime-try-again",
+                    format!("{id}-try-again"),
                     ink.opacity(0.9).into(),
                     px(12.5),
                 )

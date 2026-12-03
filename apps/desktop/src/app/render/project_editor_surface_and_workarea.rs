@@ -510,7 +510,7 @@ impl GhostexGpuiApp {
             .contains(&ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain)
             .then(|| {
                 crate::app::render::web_runtime_prompt::web_runtime_try_again_link(
-                    "ghostex-gpui-web-runtime-try-again",
+                    format!("ghostex-gpui-web-runtime-try-again-{}", mode.element_slug()),
                     chrome_ink().opacity(0.9).into(),
                     px(12.5),
                 )

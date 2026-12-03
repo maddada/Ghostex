@@ -361,11 +361,8 @@ impl GhostexGpuiApp {
                         // After a failed download the Browser says so with Try again
                         // (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs), and the agent
                         // is told the same instead of "still loading".
-                        let error = match crate::app::helpers::web_runtime::web_runtime_download_failure() {
-                            Some(crate::app::helpers::web_runtime::WebRuntimeDownloadFailure::Offline) => "The Browser's web runtime could not be downloaded because this computer is offline. Ghostex tries again by itself once it is back online; the user can also press Try again in the Browser.",
-                            Some(crate::app::helpers::web_runtime::WebRuntimeDownloadFailure::Other) => "The Browser's web runtime could not be downloaded. Ghostex tries again by itself in a few minutes; the user can also press Try again in the Browser.",
-                            None => "The Browser's web runtime is still loading; Ghostex installs it on its own. Open the page again in a minute.",
-                        };
+                        let error =
+                            crate::app::helpers::web_runtime::web_runtime_not_ready_agent_message();
                         return Ok(json!({
                             "accepted": false,
                             "action": action,

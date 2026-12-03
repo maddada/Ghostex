@@ -96,6 +96,9 @@ impl GpuiWebRuntimePromptModalWindow {
             "enter" => match self.content.retry {
                 Some(true) => self.send(WebRuntimePromptModalCommand::Retry, cx),
                 Some(false) => self.send(WebRuntimePromptModalCommand::Install, cx),
+                None if self.content.try_again => {
+                    self.send(WebRuntimePromptModalCommand::TryDownloadAgain, cx)
+                }
                 None => return,
             },
             _ => return,

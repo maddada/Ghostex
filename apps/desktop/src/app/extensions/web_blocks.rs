@@ -207,6 +207,12 @@ impl GhostexGpuiApp {
                     .text_color(appearance.muted);
                 // The failed download, its line and the Try again link, in the block's small type
                 // (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs).
+                let try_again_id = {
+                    use std::hash::{Hash as _, Hasher as _};
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    key.hash(&mut hasher);
+                    hasher.finish()
+                };
                 frame.child(match web_runtime::web_runtime_download_failure() {
                     Some(failure) => notice.child(
                         gpui_component::v_flex()
@@ -226,7 +232,8 @@ impl GhostexGpuiApp {
                             ))
                             .child(
                                 div()
-                                    .id("extension-web-block-try-again")
+                                    // One per block: many blocks can show it at once.
+                                    .id(("extension-web-block-try-again", try_again_id))
                                     .cursor_pointer()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(appearance.foreground)
