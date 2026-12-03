@@ -74,6 +74,11 @@ pub(crate) fn sync(id: &str, command: &str) -> Result<(), String> {
         return Err(format!("\"{id}\" is not a custom agent id."));
     }
     let command = command.trim();
+    // One read-modify-write at a time, so two starts at once never drop each other's entry.
+    static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut commands = list();
     if commands
         .iter()

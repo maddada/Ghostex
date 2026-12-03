@@ -1534,7 +1534,8 @@ fn pin_remembered_agent_model(
         .or_else(|| default_agent_command(family).map(str::to_string))
         .unwrap_or_else(|| family.to_string());
     // A custom agent that runs its own Command starts on the model that command picks
-    // (acp/custom_command.rs, GitHub #1091), unless the start asks for one.
+    // (acp/custom_command.rs, GitHub #1091), unless the start asks for one. Its marker is a
+    // session one, never "learn": its profile's model must not become built-in OMP's default.
     if requested_model.is_none()
         && requested_effort.is_none()
         && agent_id.starts_with("custom-")
@@ -1543,7 +1544,7 @@ fn pin_remembered_agent_model(
     {
         runtime_settings.insert(
             SESSION_PIN_KEY.to_string(),
-            session_marker(ORIGIN_LEARN, None),
+            session_marker(ORIGIN_SESSION, None),
         );
         return Ok(command);
     }
@@ -1879,6 +1880,10 @@ pub(crate) fn gated_owner_command(
 /// host reads it (acp/custom_command.rs). Only the saved agent (`customAgents`) is read, never the
 /// request's `launchSettings` (CDXC:AgentProviders 2026-11-30 below).
 pub(crate) fn native_custom_agent(project: &Value, agent_id: &str, family: &str) -> Option<String> {
+    // A project added after the last agent edit launches from the global list (CDXC:AgentLauncher
+    // 2026-10-17 below), so a fork or wake there still finds the agent.
+    let global_agents_project = project_with_global_agent_list_from_state(project);
+    let project = global_agents_project.as_ref().unwrap_or(project);
     let agent = saved_custom_agent(project, agent_id)?;
     let id = read_text_from_map(agent, "agentId")?;
     let command = read_text_from_map(agent, "command")?;
