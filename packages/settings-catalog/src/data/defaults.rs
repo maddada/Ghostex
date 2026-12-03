@@ -5,6 +5,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Action-completion feedback should use the plain shamisen sound by default;
     // shamisen reverb remains available from Settings for users who prefer it.
     ("actionCompletionSound", J::Str("shamisen")),
+    // CDXC:Languages 2026-12-03 DECISION: the user picked "English until you pick one" (Q5831):
+    // Ghostex starts in English whatever the computer's language is (packages/i18n).
+    ("language", J::Str("en")),
     ("gpuiTitlebarActionCommandByProject", J::Obj(&[])),
     ("gpuiTitlebarOpenTargetByProject", J::Obj(&[])),
     // CDXC:GhostexCapture 2026-09-30 WHY:

@@ -226,7 +226,7 @@ fn settings_select_shared<V: SettingsPage>(
         toggle_select(page, &id, selected, window, cx);
     }
     let label = selected
-        .map(|index| options[index].label.clone())
+        .map(|index| ghostex_i18n::tr(&options[index].label).to_string())
         .unwrap_or_else(|| value.to_string());
     let (open, focus, trigger_bounds, highlight) = {
         let state = page.field_states().select_state(&id, cx);
@@ -388,7 +388,7 @@ fn settings_select_shared<V: SettingsPage>(
                         .text_size(px(13.5))
                         .line_height(px(18.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(option.label.clone()),
+                        .child(tr_text(option.label.clone())),
                 )
                 .child(
                     div()
@@ -396,7 +396,7 @@ fn settings_select_shared<V: SettingsPage>(
                         .text_size(px(11.5))
                         .line_height(px(15.5))
                         .text_color(hsla(p.muted))
-                        .child(desc),
+                        .child(tr_text(desc)),
                 )
                 .into_any_element()
         } else {
@@ -406,13 +406,13 @@ fn settings_select_shared<V: SettingsPage>(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(option.label.clone())
+                .child(tr_text(option.label.clone()))
                 .into_any_element()
         };
         div()
             .id((SharedString::from(format!("{id}-option")), index))
             .role(gpui::Role::ListBoxOption)
-            .aria_label(option.label.clone())
+            .aria_label(tr_text(option.label.clone()))
             .aria_selected(is_selected)
             .w_full()
             .flex_shrink_0()

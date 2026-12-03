@@ -157,14 +157,14 @@ impl AgentsTab {
                             .line_height(px(24.9))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("No agents are on"),
+                            .child(ghostex_i18n::tr("No agents are on")),
                     )
                     .child(
                         div()
                             .text_size(px(13.0))
                             .line_height(px(21.1))
                             .text_color(hsla(p.muted))
-                            .child("Turn one on under More agents, or add a custom agent."),
+                            .child(ghostex_i18n::tr("Turn one on under More agents, or add a custom agent.")),
                     ),
             ));
         } else {
@@ -213,7 +213,7 @@ impl AgentsTab {
                             .pt(px(14.0))
                             .text_size(px(14.0))
                             .text_color(hsla(p.foreground))
-                            .child("New custom agent"),
+                            .child(ghostex_i18n::tr("New custom agent")),
                     )
                     .children(form)
                     .into_any_element(),
@@ -247,14 +247,14 @@ impl AgentsTab {
                 div()
                     .text_size(px(14.0))
                     .text_color(hsla(p.foreground))
-                    .child("Add custom agent"),
+                    .child(ghostex_i18n::tr("Add custom agent")),
             )
             .child(div().flex_1())
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(hsla(p.muted))
-                    .child("Your own command, or a variant of a built-in agent"),
+                    .child(ghostex_i18n::tr("Your own command, or a variant of a built-in agent")),
             )
             .into_any_element()
     }
@@ -351,7 +351,7 @@ impl AgentsTab {
                 .text_size(px(11.0))
                 .line_height(px(15.0))
                 .text_color(hsla(color))
-                .child("Custom")
+                .child(ghostex_i18n::tr("Custom"))
         });
         let toggle_agent = agent_id.clone();
         let main = h_flex()

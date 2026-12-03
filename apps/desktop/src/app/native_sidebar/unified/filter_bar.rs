@@ -376,7 +376,7 @@ impl GhostexGpuiApp {
             .text_color(appearance.muted)
             .overflow_hidden()
             .whitespace_nowrap()
-            .child("All sessions")
+            .child(ghostex_i18n::tr("All sessions"))
             .map(|all| {
                 self.sidebar_focus_stop(
                     all,

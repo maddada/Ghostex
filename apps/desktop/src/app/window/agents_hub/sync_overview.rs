@@ -428,7 +428,7 @@ impl GpuiAgentsHubModalWindow {
                     div()
                         .text_size(px(11.52))
                         .text_color(hsla(rgba_of(hp.muted, hp.muted.a * 0.8)))
-                        .child("Nothing changes until you approve"),
+                        .child(ghostex_i18n::tr("Nothing changes until you approve")),
                 )
         };
         let hero_main = h_flex()
@@ -483,7 +483,7 @@ impl GpuiAgentsHubModalWindow {
             .text_color(hsla(hp.muted))
             .whitespace_nowrap()
             .child(icon(ICON_FOLDER, 14.0, hp.muted))
-            .child("Shared folder")
+            .child(ghostex_i18n::tr("Shared folder"))
             .child(
                 div()
                     .font_family(super::super::native_modal_kit::MODAL_MONO_FONT)
@@ -869,7 +869,7 @@ impl GpuiAgentsHubModalWindow {
             let chevron_kind = kind.clone();
             let hover = hp.raised_hover;
             let agents_note: AnyElement = if agents.is_empty() {
-                div().child("Shared folder").into_any_element()
+                div().child(ghostex_i18n::tr("Shared folder")).into_any_element()
             } else {
                 h_flex()
                     .items_center()

@@ -255,7 +255,7 @@ impl ExtensionsTab {
                     .items_center()
                     .text_size(px(14.0))
                     .text_color(hsla(p.muted))
-                    .child("No additional permissions requested.")
+                    .child(ghostex_i18n::tr("No additional permissions requested."))
                     .into_any_element(),
             ]
         } else {
@@ -937,7 +937,7 @@ impl ExtensionsTab {
             div()
                 .text_size(px(14.0))
                 .text_color(hsla(p.muted))
-                .child("Loading extension details…")
+                .child(ghostex_i18n::tr("Loading extension details…"))
                 .into_any_element()
         } else if let Some(markdown) = self.browser.readme.clone() {
             markdown_view(
@@ -949,7 +949,7 @@ impl ExtensionsTab {
             div()
                 .text_size(px(14.0))
                 .text_color(hsla(p.muted))
-                .child("Extension README could not be loaded.")
+                .child(ghostex_i18n::tr("Extension README could not be loaded."))
                 .into_any_element()
         };
         main.push(
@@ -1077,7 +1077,7 @@ impl ExtensionsTab {
             div()
                 .text_size(px(13.0))
                 .text_color(hsla(m.muted))
-                .child("This extension does not request additional permissions.")
+                .child(ghostex_i18n::tr("This extension does not request additional permissions."))
                 .into_any_element()
         } else {
             let mut items: Vec<AnyElement> = permissions

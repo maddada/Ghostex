@@ -475,7 +475,7 @@ impl GhostexGpuiApp {
                 16.0,
                 p.toolbar_icon,
             ))
-            .tooltip(|window, cx| crate::app::helpers::titlebar_tooltip("Show files", window, cx))
+            .tooltip(|window, cx| crate::app::helpers::titlebar_tooltip(ghostex_i18n::tr("Show files"), window, cx))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.native_docs_schedule_peek(cx);

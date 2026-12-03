@@ -427,7 +427,7 @@ pub(crate) fn quick_access_footer<V: 'static>(
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     on_actions(this, window, cx);
                 }))
-                .child("Actions")
+                .child(ghostex_i18n::tr("Actions"))
                 .child(
                     h_flex()
                         .gap(px(3.0))

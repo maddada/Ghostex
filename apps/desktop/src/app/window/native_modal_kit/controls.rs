@@ -25,14 +25,14 @@ pub(crate) fn modal_header(
             div()
                 .text_size(px(16.0))
                 .line_height(px(20.8))
-                .child(title.into()),
+                .child(tr_text(title)),
         )
         .children(description.map(|description| {
             div()
                 .text_size(px(13.0))
                 .line_height(px(20.15))
                 .text_color(hsla(p.muted))
-                .child(description.into())
+                .child(tr_text(description))
         }))
         .into_any_element()
 }
@@ -44,7 +44,7 @@ pub(crate) fn modal_section_title(p: &ModalPalette, text: impl Into<SharedString
         .line_height(px(17.14))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(tr_text(text))
 }
 
 /// 12px muted helper copy with the 1.45 line height the modals use for hints.
@@ -53,7 +53,7 @@ pub(crate) fn modal_hint(p: &ModalPalette, text: impl Into<SharedString>) -> Div
         .text_size(px(12.0))
         .line_height(px(17.4))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(tr_text(text))
 }
 
 /// `.export-transcript-error` and friends: 12px destructive copy, line-height 1.5.
@@ -62,7 +62,7 @@ pub(crate) fn modal_error(p: &ModalPalette, text: impl Into<SharedString>) -> An
         .text_size(px(12.0))
         .line_height(px(18.0))
         .text_color(hsla(p.destructive))
-        .child(text.into())
+        .child(tr_text(text))
         .into_any_element()
 }
 
@@ -113,14 +113,14 @@ pub(crate) fn modal_panel_row(
                         .text_size(px(13.0))
                         .line_height(px(18.57))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(label.into()),
+                        .child(tr_text(label)),
                 )
                 .children(description.map(|description| {
                     div()
                         .text_size(px(12.0))
                         .line_height(px(17.14))
                         .text_color(hsla(p.muted))
-                        .child(description.into())
+                        .child(tr_text(description))
                 })),
         )
         .child(control)
@@ -433,7 +433,7 @@ pub(crate) fn modal_action_button<V: 'static>(
     modal_action_button_bound(
         p,
         id,
-        label.into(),
+        tr_text(label),
         leading,
         tone,
         disabled,

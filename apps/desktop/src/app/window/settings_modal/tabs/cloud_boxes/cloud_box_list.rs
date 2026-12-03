@@ -186,7 +186,7 @@ impl CloudBoxesTab {
                 None,
                 Some(settings_icon(ICON_BOX, 17.0, p.muted).into_any_element()),
                 "Boxes",
-                Some(div().child("Reading your boxes…").into_any_element()),
+                Some(div().child(ghostex_i18n::tr("Reading your boxes…")).into_any_element()),
                 None,
             )),
             (Some(boxes), None) if boxes.is_empty() => rows.push(info_row(

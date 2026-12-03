@@ -1076,7 +1076,7 @@ impl GpuiOnboardingWindow {
                 .child(
                     sans(s, 17.0, 500.0, hex(0xe5e9f1))
                         .line_height(s.px(17.0))
-                        .child("Ghostex"),
+                        .child(ghostex_i18n::tr("Ghostex")),
                 )
                 .into_any_element(),
         );
@@ -1149,7 +1149,7 @@ impl GpuiOnboardingWindow {
                             .cursor_pointer()
                             .text_color(color)
                             .child(icon(s, "arrowL", 18.0, 1.6, color))
-                            .child(sans(s, 17.0, 400.0, color).child("Back")),
+                            .child(sans(s, 17.0, 400.0, color).child(ghostex_i18n::tr("Back"))),
                         "onboarding-back",
                         interact::Ring::new(0.0, 0.0),
                         interact::Keys::EnterSpace,

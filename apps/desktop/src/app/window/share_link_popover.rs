@@ -583,7 +583,7 @@ impl Render for ShareLinkPopoverWindow {
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(green)
                                                 .child(div().size(px(6.0)).rounded_full().bg(green))
-                                                .child("Live"),
+                                                .child(ghostex_i18n::tr("Live")),
                                         )
                                     }),
                             )
@@ -645,7 +645,7 @@ impl Render for ShareLinkPopoverWindow {
                     .py(px(14.0))
                     .text_size(px(12.5))
                     .text_color(hsla(p.muted))
-                    .child("Checking sharing status…"),
+                    .child(ghostex_i18n::tr("Checking sharing status…")),
             );
         } else if !enabled && active.is_none() {
             body = body
@@ -661,7 +661,7 @@ impl Render for ShareLinkPopoverWindow {
                         .text_size(px(12.5))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child("Sharing is turned off in Settings > Sharing. Turn it on to create public tunnel links from this computer."),
+                        .child(ghostex_i18n::tr("Sharing is turned off in Settings > Sharing. Turn it on to create public tunnel links from this computer.")),
                 )
                 .child(modal_action_button(
                     &p,
@@ -817,7 +817,7 @@ impl Render for ShareLinkPopoverWindow {
                                     div()
                                         .text_size(px(12.5))
                                         .text_color(hsla(p.muted))
-                                        .child("Passcode"),
+                                        .child(ghostex_i18n::tr("Passcode")),
                                 )
                                 .child(
                                     div()

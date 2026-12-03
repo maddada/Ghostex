@@ -366,7 +366,7 @@ impl WorkspacesTab {
                         div()
                             .text_size(px(11.5))
                             .text_color(hsla(p.muted))
-                            .child("Order: Global -> Workspace -> Project (CLAUDE.md / AGENTS.md)"),
+                            .child(ghostex_i18n::tr("Order: Global -> Workspace -> Project (CLAUDE.md / AGENTS.md)")),
                     )
                     .when(!display_path.is_empty(), |row| {
                         let tip = full_path.clone();

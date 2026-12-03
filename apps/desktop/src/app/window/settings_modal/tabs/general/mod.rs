@@ -143,7 +143,8 @@ impl GeneralCx {
     /// The Advanced fold (now Power User Flags) reuses each page's section builders, so a section with both everyday and advanced rows used to show its heading twice ("Sidebar" and "Session Cards" again under Advanced on Sidebar & Sessions). Inside the fold such a section is titled "More <title> settings"; a section whose rows are all advanced keeps its own title, since it shows only once.
     pub(super) fn section_title(&self, anchor: &str, title: &str) -> SharedString {
         if self.shown_above_fold.iter().any(|shown| shown == anchor) {
-            format!("More {title} settings").into()
+            ghostex_i18n::tr_args("More {title} settings", &[("title", ghostex_i18n::tr(title))])
+                .into()
         } else {
             SharedString::from(title.to_string())
         }

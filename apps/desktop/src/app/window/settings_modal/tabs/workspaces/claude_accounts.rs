@@ -262,7 +262,7 @@ impl WorkspacesTab {
             div()
                 .text_size(px(12.5))
                 .text_color(hsla(muted))
-                .child("No active Claude accounts saved yet. Add Claude accounts in Settings > Accounts.")
+                .child(ghostex_i18n::tr("No active Claude accounts saved yet. Add Claude accounts in Settings > Accounts."))
                 .into_any_element()
         } else {
             let clear_workspace = workspace_id.to_string();
@@ -658,7 +658,7 @@ impl WorkspacesTab {
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(hsla(p.muted))
-                                        .child("Not seen in local Claude profile yet. Connect on claude.ai, start a Claude session on this account, then click Refresh."),
+                                        .child(ghostex_i18n::tr("Not seen in local Claude profile yet. Connect on claude.ai, start a Claude session on this account, then click Refresh.")),
                                 )
                             }),
                     )
@@ -715,7 +715,7 @@ impl WorkspacesTab {
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child("Connecting Slack and Linear via claude.ai"),
+                                .child(ghostex_i18n::tr("Connecting Slack and Linear via claude.ai")),
                         ),
                 )
                 .child(guide_line(

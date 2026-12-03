@@ -342,7 +342,7 @@ impl GhostexGpuiApp {
                                     p,
                                 )
                                 .tooltip(|window, cx| {
-                                    titlebar_tooltip("Open in browser", window, cx)
+                                    titlebar_tooltip(ghostex_i18n::tr("Open in browser"), window, cx)
                                 })
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -374,7 +374,7 @@ impl GhostexGpuiApp {
                                     .absolute()
                                     .size_full(),
                                 )
-                                .tooltip(|window, cx| titlebar_tooltip("Open with", window, cx))
+                                .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("Open with"), window, cx))
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| {
                                         this.show_native_docs_open_with_menu(
@@ -435,7 +435,7 @@ impl GhostexGpuiApp {
                                 p,
                             )
                             .tooltip(|window, cx| {
-                                titlebar_tooltip("Open in system app", window, cx)
+                                titlebar_tooltip(ghostex_i18n::tr("Open in system app"), window, cx)
                             })
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
@@ -455,7 +455,7 @@ impl GhostexGpuiApp {
                                 false,
                                 p,
                             )
-                            .tooltip(|window, cx| titlebar_tooltip("Open in browser", window, cx))
+                            .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("Open in browser"), window, cx))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.native_docs_open_page_in_browser(cx);
                             })),
@@ -468,7 +468,7 @@ impl GhostexGpuiApp {
                                 false,
                                 p,
                             )
-                            .tooltip(|window, cx| titlebar_tooltip("Close page", window, cx))
+                            .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("Close page"), window, cx))
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.native_docs_close(&close_path, cx);
@@ -486,7 +486,7 @@ impl GhostexGpuiApp {
                                 p,
                             )
                             .tooltip(|window, cx| {
-                                titlebar_tooltip("Close reply review", window, cx)
+                                titlebar_tooltip(ghostex_i18n::tr("Close reply review"), window, cx)
                             })
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.native_docs_drop_reviews(cx)),

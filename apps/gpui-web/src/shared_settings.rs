@@ -64,6 +64,11 @@ pub fn shared_sidebar_settings_snapshot() -> SharedSidebarSettingsSnapshot {
 fn publish(current: &mut PageSettings) {
     let mut object = current.saved.clone();
     object.extend(current.page.clone());
+    // The computer's Language setting shows the page's own words in it too (CDXC:Languages
+    // 2026-12-03 in packages/i18n).
+    ghostex_i18n::set_language_from_setting(
+        object.get(ghostex_i18n::SETTING_KEY).and_then(Value::as_str),
+    );
     current.snapshot.revision += 1;
     current.snapshot.object = Arc::new(object);
 }

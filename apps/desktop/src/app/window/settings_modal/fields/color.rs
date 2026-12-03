@@ -824,7 +824,7 @@ fn pick_color_dialog<V: SettingsPage>(
                 .text_size(px(16.0))
                 .line_height(px(16.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .child("Pick Color"),
+                .child(ghostex_i18n::tr("Pick Color")),
         )
         .child(
             // The picker's own body: `#202020` behind the square, the hue bar and the inputs.

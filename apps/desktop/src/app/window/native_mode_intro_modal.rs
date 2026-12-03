@@ -191,7 +191,7 @@ impl GpuiNativeModeIntroModalWindow {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.turn_on(window, cx);
             }))
-            .child("Turn on Native mode");
+            .child(ghostex_i18n::tr("Turn on Native mode"));
 
         let secondary = div()
             .id("native-mode-intro-not-now")
@@ -215,7 +215,7 @@ impl GpuiNativeModeIntroModalWindow {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.dismiss(window, cx);
             }))
-            .child("Not now");
+            .child(ghostex_i18n::tr("Not now"));
 
         v_flex()
             .w_full()

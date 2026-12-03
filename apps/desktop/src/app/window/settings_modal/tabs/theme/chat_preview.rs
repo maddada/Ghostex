@@ -149,11 +149,11 @@ pub(super) fn chat_preview(
                 .unwrap_or_else(|| bubble_fill(background, light)))
             .child(
                 line(colors.user_prose(strength))
-                    .child("Can you give this function a clearer name?"),
+                    .child(ghostex_i18n::tr("Can you give this function a clearer name?")),
             ),
     );
     let thinking = line(colors.thinking(muted_thinking))
-        .child("Checking where it's called before renaming it.");
+        .child(ghostex_i18n::tr("Checking where it's called before renaming it."));
     let code = div()
         .flex_shrink_0()
         .px(px(inline_code_padding_x() * scale))
@@ -169,7 +169,7 @@ pub(super) fn chat_preview(
         .flex_wrap()
         .items_center()
         .gap(px(4.0 * scale))
-        .child(line(reply).child("Done. It's now"))
+        .child(line(reply).child(ghostex_i18n::tr("Done. It's now")))
         .child(code)
         .child(line(reply).child("and both callers use it."));
     v_flex()
@@ -257,12 +257,12 @@ pub(super) fn chat_colours_preview(p: &SettingsPalette, values: &SettingsValues)
             .bg(roles
                 .user_message
                 .unwrap_or_else(|| bubble_fill(background, light)))
-            .child(line(colors.user_prose(0)).child("Where do I change the bubble colour?")),
+            .child(line(colors.user_prose(0)).child(ghostex_i18n::tr("Where do I change the bubble colour?"))),
     );
     let reply = h_flex()
         .flex_wrap()
         .gap(px(4.0))
-        .child(line(colors.reply_prose(0)).child("Under"))
+        .child(line(colors.reply_prose(0)).child(ghostex_i18n::tr("Under")))
         .child(line(link).child("Settings \u{203a} Themes"))
         .child(line(colors.reply_prose(0)).child("in Chat colours:"));
     let code = div()

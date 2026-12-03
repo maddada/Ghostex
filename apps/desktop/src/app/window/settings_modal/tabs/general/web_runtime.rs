@@ -100,7 +100,7 @@ impl GeneralTab {
                 TITLE,
                 Some(
                     div()
-                        .child("Checking what is installed…")
+                        .child(ghostex_i18n::tr("Checking what is installed…"))
                         .into_any_element(),
                 ),
                 None,

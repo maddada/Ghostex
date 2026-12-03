@@ -103,6 +103,20 @@ impl SearchPattern {
     /// (a title, choice or search word), not in a description (`prose`), whose passing "a space"
     /// or "empty space" is not about Spaces.
     fn matches(&self, text: &str, prose: bool) -> bool {
+        // CDXC:Languages 2026-12-03 WHY: Settings shows its words in the picked language, so a
+        // search finds them in that language as well as in English (the catalog and the Help stay
+        // English). Chinese and Japanese write no spaces between words, so their text also
+        // matches when it holds the query anywhere.
+        if self.matches_text(text, prose) {
+            return true;
+        }
+        let translated = ghostex_i18n::tr(text);
+        !std::ptr::eq(translated, text)
+            && (self.matches_text(translated, prose)
+                || (!self.raw.is_empty() && translated.to_lowercase().contains(&self.raw)))
+    }
+
+    fn matches_text(&self, text: &str, prose: bool) -> bool {
         if self.words.is_empty() {
             return !self.raw.is_empty() && text.to_lowercase().contains(&self.raw);
         }

@@ -95,7 +95,7 @@ impl GhostexGpuiApp {
                 .hover(|this| this.bg(titlebar_button_hover_color()))
                 .child(titlebar_svg_icon(ICON_CLOUD, 14.0, text))
                 .when(!compact, |this| {
-                    this.child(div().text_size(px(12.0)).text_color(text).child("Cloud"))
+                    this.child(div().text_size(px(12.0)).text_color(text).child(ghostex_i18n::tr("Cloud")))
                 })
                 .child(titlebar_svg_icon(
                     TITLEBAR_ICON_CHEVRON_DOWN,

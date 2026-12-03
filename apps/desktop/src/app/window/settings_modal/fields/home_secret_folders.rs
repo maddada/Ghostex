@@ -185,7 +185,7 @@ pub(crate) fn home_secret_folders_field<V: SettingsPage>(
         div()
             .text_size(px(14.0))
             .text_color(hsla(p.muted))
-            .child("No folders. Agents in your home folder can read everything you can.")
+            .child(ghostex_i18n::tr("No folders. Agents in your home folder can read everything you can."))
             .into_any_element()
     } else {
         v_flex()

@@ -313,7 +313,7 @@ impl GpuiAgentsHubModalWindow {
                         .py(px(12.0))
                         .text_size(px(13.0))
                         .text_color(hsla(hp.muted))
-                        .child("Everything is in sync. There is nothing to change."),
+                        .child(ghostex_i18n::tr("Everything is in sync. There is nothing to change.")),
                 );
             } else {
                 for warning in &plan.warnings {
@@ -376,7 +376,7 @@ impl GpuiAgentsHubModalWindow {
                         .gap(px(6.0))
                         .text_size(px(12.0))
                         .text_color(hsla(hp.muted))
-                        .child("Seed ~/.agents/main.md from:");
+                        .child(ghostex_i18n::tr("Seed ~/.agents/main.md from:"));
                     for (idx, candidate) in plan.seed_candidates.iter().enumerate() {
                         let cid = candidate.agent_id.clone();
                         let active = selected_seed.as_deref() == Some(candidate.agent_id.as_str());
@@ -458,7 +458,7 @@ impl GpuiAgentsHubModalWindow {
                                 div()
                                     .text_size(px(12.0))
                                     .text_color(hsla(hp.muted))
-                                    .child("Existing instruction files"),
+                                    .child(ghostex_i18n::tr("Existing instruction files")),
                             )
                             .child(segmented),
                     );
@@ -494,7 +494,7 @@ impl GpuiAgentsHubModalWindow {
                     .py(px(12.0))
                     .text_size(px(13.0))
                     .text_color(hsla(hp.muted))
-                    .child("Computing the plan…"),
+                    .child(ghostex_i18n::tr("Computing the plan…")),
             );
         }
 

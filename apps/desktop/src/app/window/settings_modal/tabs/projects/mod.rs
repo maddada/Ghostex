@@ -175,7 +175,7 @@ fn inherited_badge(p: &SettingsPalette, id: &SharedString, tooltip: &'static str
         .opacity(0.65)
         .whitespace_nowrap()
         .tooltip(tooltip_text(tooltip))
-        .child("INHERITED")
+        .child(ghostex_i18n::tr("INHERITED"))
         .into_any_element()
 }
 
@@ -612,14 +612,14 @@ fn no_projects(p: &SettingsPalette) -> AnyElement {
                 .text_size(px(16.0))
                 .line_height(px(24.9))
                 .text_color(hsla(p.foreground))
-                .child("No projects"),
+                .child(ghostex_i18n::tr("No projects")),
         )
         .child(
             div()
                 .text_size(px(13.0))
                 .line_height(px(21.1))
                 .text_color(hsla(p.muted))
-                .child("Main projects will appear here."),
+                .child(ghostex_i18n::tr("Main projects will appear here.")),
         )
         .into_any_element()
 }

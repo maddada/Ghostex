@@ -411,7 +411,7 @@ impl Render for OsIntegrationTab {
                         .text_size(px(14.0))
                         .line_height(px(20.0))
                         .text_color(hsla(p.muted))
-                        .child("Ghostex has not checked Launch Services yet."),
+                        .child(ghostex_i18n::tr("Ghostex has not checked Launch Services yet.")),
                 )),
             }
             blocks.extend(

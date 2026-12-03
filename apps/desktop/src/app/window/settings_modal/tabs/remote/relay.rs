@@ -209,7 +209,7 @@ pub(super) fn relay_section(
                 .text_size(px(14.0))
                 .line_height(px(20.0))
                 .text_color(hsla(t.foreground))
-                .child("Relay"),
+                .child(ghostex_i18n::tr("Relay")),
         )
         .child(detail(t, relay_detail(&relay, custom_open), true))
         .child(
@@ -235,7 +235,7 @@ pub(super) fn relay_section(
                         .text_size(px(14.0))
                         .line_height(px(20.0))
                         .text_color(hsla(t.foreground))
-                        .child("Relay hostname"),
+                        .child(ghostex_i18n::tr("Relay hostname")),
                 )
                 .into_any_element(),
             Some(remote_input(

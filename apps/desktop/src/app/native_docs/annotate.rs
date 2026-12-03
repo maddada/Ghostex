@@ -663,7 +663,7 @@ impl GhostexGpuiApp {
                 p,
             )
             .when(!compact || notes > 0, |this| this.w_auto().px(px(7.0)))
-            .tooltip(|window, cx| titlebar_tooltip("Send notes to the agent (S)", window, cx))
+            .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("Send notes to the agent (S)"), window, cx))
             .when(!send_disabled, |this| {
                 this.on_click(cx.listener(|this, _, _, cx| {
                     this.native_docs_annotate_command("send", Value::Null, cx);
@@ -701,7 +701,7 @@ impl GhostexGpuiApp {
                     p,
                 )
                 .child(anchor(&MORE_MENU_ANCHOR))
-                .tooltip(|window, cx| titlebar_tooltip("More", window, cx))
+                .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("More"), window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.show_native_docs_annotate_more_menu(&menu_path, layout, window, cx);
                 }))
@@ -717,7 +717,7 @@ impl GhostexGpuiApp {
                     p,
                 )
                 .child(anchor(&SETTINGS_MENU_ANCHOR))
-                .tooltip(|window, cx| titlebar_tooltip("Annotate settings", window, cx))
+                .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("Annotate settings"), window, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.show_native_docs_annotate_settings_menu(window, cx);
                 }))

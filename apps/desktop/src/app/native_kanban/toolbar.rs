@@ -149,7 +149,7 @@ impl GhostexGpuiApp {
                     p,
                 )
                 .when(columns_open, |this| this.border_color(p.border_strong))
-                .tooltip(|window, cx| crate::app::helpers::titlebar_tooltip("Columns", window, cx))
+                .tooltip(|window, cx| crate::app::helpers::titlebar_tooltip(ghostex_i18n::tr("Columns"), window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if columns_open {
                         this.native_kanban_close_panel(cx);
@@ -169,7 +169,7 @@ impl GhostexGpuiApp {
                 )
                 .relative()
                 .tooltip(|window, cx| {
-                    crate::app::helpers::titlebar_tooltip("Card details", window, cx)
+                    crate::app::helpers::titlebar_tooltip(ghostex_i18n::tr("Card details"), window, cx)
                 })
                 .child(anchor_probe(self.native_kanban.anchors.card_view.clone()))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -198,7 +198,7 @@ impl GhostexGpuiApp {
                         p,
                     )
                     .tooltip(|window, cx| {
-                        crate::app::helpers::titlebar_tooltip("Refresh project", window, cx)
+                        crate::app::helpers::titlebar_tooltip(ghostex_i18n::tr("Refresh project"), window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if loading {

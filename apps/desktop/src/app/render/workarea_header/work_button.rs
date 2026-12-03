@@ -42,7 +42,7 @@ pub(crate) fn work_button(id: &'static str, open: bool) -> gpui::Stateful<gpui::
             "titlebar/layout-board-split.svg",
             text,
         ))
-        .child(div().text_size(px(12.0)).text_color(text).child("Work"))
+        .child(div().text_size(px(12.0)).text_color(text).child(ghostex_i18n::tr("Work")))
         .tooltip(move |window, cx| {
             gpui_component::tooltip::Tooltip::new(if open {
                 "Hide work items"

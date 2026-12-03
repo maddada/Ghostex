@@ -1168,7 +1168,7 @@ impl GpuiThemeEditorWindow {
                     .text_size(px(13.5))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
-                    .child("Theme"),
+                    .child(ghostex_i18n::tr("Theme")),
             );
         h_flex()
             .flex_shrink_0()
@@ -1226,7 +1226,7 @@ impl GpuiThemeEditorWindow {
                         store.update(cx, |store, cx| store.open_theme_settings(cx));
                     }))
                     .child(settings_icon(ICON_SETTINGS, 12.5, p.muted))
-                    .child("All theme settings"),
+                    .child(ghostex_i18n::tr("All theme settings")),
             )
             .child(
                 h_flex()
@@ -1241,7 +1241,7 @@ impl GpuiThemeEditorWindow {
                         editor.reset_to_default(cx);
                     }))
                     .child(settings_icon(ICON_RESET, 11.5, p.muted))
-                    .child("Reset"),
+                    .child(ghostex_i18n::tr("Reset")),
             )
             .into_any_element()
     }
@@ -1631,7 +1631,7 @@ impl GpuiThemeEditorWindow {
                                     .min_w_0()
                                     .text_size(px(11.0))
                                     .text_color(hsla(p.muted))
-                                    .child("No picture chosen yet."),
+                                    .child(ghostex_i18n::tr("No picture chosen yet.")),
                             )
                             .child(
                                 div()
@@ -1649,7 +1649,7 @@ impl GpuiThemeEditorWindow {
                                     .on_click(cx.listener(move |editor, _, _, cx| {
                                         editor.pick_your_image(dark, true, cx);
                                     }))
-                                    .child("Choose picture…"),
+                                    .child(ghostex_i18n::tr("Choose picture…")),
                             )
                             .into_any_element(),
                     );
@@ -2513,7 +2513,7 @@ impl GpuiThemeEditorWindow {
                                 .on_click(cx.listener(move |editor, _, _, cx| {
                                     editor.pick_no_artwork(dark, true, cx);
                                 }))
-                                .child("Use transparency"),
+                                .child(ghostex_i18n::tr("Use transparency")),
                         )
                         .into_any_element(),
                 ],
@@ -2664,7 +2664,7 @@ impl GpuiThemeEditorWindow {
                         .text_size(px(11.0))
                         .line_height(px(14.5))
                         .text_color(hsla(p.muted))
-                        .child("Animated is active in Artwork above. Pick one of these to see through the window instead.")
+                        .child(ghostex_i18n::tr("Animated is active in Artwork above. Pick one of these to see through the window instead."))
                         .into_any_element(),
                 );
             }
@@ -2777,7 +2777,7 @@ impl GpuiThemeEditorWindow {
                     .text_size(px(11.0))
                     .line_height(px(14.5))
                     .text_color(hsla(p.muted))
-                    .child("Transparency is set to Dark only. Pick Always for light mode too.")
+                    .child(ghostex_i18n::tr("Transparency is set to Dark only. Pick Always for light mode too."))
                     .into_any_element(),
             );
         }
@@ -2805,7 +2805,7 @@ impl GpuiThemeEditorWindow {
                         div()
                             .text_size(px(11.5))
                             .text_color(hsla(p.muted))
-                            .child("Chat theme"),
+                            .child(ghostex_i18n::tr("Chat theme")),
                     )
                     .child(self.segmented(
                         p,
@@ -2826,7 +2826,7 @@ impl GpuiThemeEditorWindow {
                         div()
                             .text_size(px(11.5))
                             .text_color(hsla(p.muted))
-                            .child("Terminal theme"),
+                            .child(ghostex_i18n::tr("Terminal theme")),
                     )
                     .child(self.segmented(
                         p,

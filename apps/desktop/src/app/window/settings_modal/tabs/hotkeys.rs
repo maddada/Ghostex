@@ -647,7 +647,7 @@ impl Render for HotkeysTab {
                     .text_size(px(14.0))
                     .line_height(px(20.0))
                     .text_color(hsla(p.muted))
-                    .child("No hotkeys match your search."),
+                    .child(ghostex_i18n::tr("No hotkeys match your search.")),
             ));
         }
         let defaults_for_reset = defaults.clone();

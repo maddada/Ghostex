@@ -682,7 +682,7 @@ impl GrokBotTab {
                 div()
                     .text_size(px(12.5))
                     .text_color(hsla(p.muted))
-                    .child("Click POST to and paste it in the first box, then key in the second (the header field works too). Ghostex keeps the key in a private file and never shows it again."),
+                    .child(ghostex_i18n::tr("Click POST to and paste it in the first box, then key in the second (the header field works too). Ghostex keeps the key in a private file and never shows it again.")),
             )
             .child(div().h(px(4.0)))
             .child(buttons)
@@ -786,7 +786,7 @@ impl GrokBotTab {
                         .min_w_0()
                         .text_size(px(12.5))
                         .text_color(hsla(p.muted))
-                        .child("Building your own instead? Make a new bot named Ghostex and paste these instructions."),
+                        .child(ghostex_i18n::tr("Building your own instead? Make a new bot named Ghostex and paste these instructions.")),
                 )
                 .child(settings_button(
                     p,
@@ -811,10 +811,10 @@ impl GrokBotTab {
                 v_flex()
                     .w_full()
                     .gap(px(8.0))
-                    .child(div().text_size(px(13.0)).child("Add the ready-made Ghostex bot to Grok Bot, then send it any message: it makes its Ghostex reports routine and asks to run ghostex grokbot brief on this computer. Choose Allow once."))
+                    .child(div().text_size(px(13.0)).child(ghostex_i18n::tr("Add the ready-made Ghostex bot to Grok Bot, then send it any message: it makes its Ghostex reports routine and asks to run ghostex grokbot brief on this computer. Choose Allow once.")))
                     .child(buttons)
                     .child(own)
-                    .child(div().text_size(px(12.5)).text_color(hsla(p.muted)).child("Nothing happening? In Grok Bot, Settings > Computer > Execution on this computer must be Ask every time (not Never allow).")),
+                    .child(div().text_size(px(12.5)).text_color(hsla(p.muted)).child(ghostex_i18n::tr("Nothing happening? In Grok Bot, Settings > Computer > Execution on this computer must be Ask every time (not Never allow)."))),
             ));
         }
 
@@ -897,7 +897,7 @@ impl GrokBotTab {
         ));
         let mut body = v_flex().w_full().gap(px(8.0));
         if said_no && !failed {
-            body = body.child(div().text_size(px(13.0)).child("Check that Ghostex reports isn't paused in Grok Bot and that you're looking at the Ghostex bot's chat, then send it again."));
+            body = body.child(div().text_size(px(13.0)).child(ghostex_i18n::tr("Check that Ghostex reports isn't paused in Grok Bot and that you're looking at the Ghostex bot's chat, then send it again.")));
         }
         body = body.children(Self::note_line(p, &self.test_note));
         let buttons = h_flex()

@@ -695,7 +695,7 @@ impl AccountsTab {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.muted))
-                    .child("One-time code"),
+                    .child(ghostex_i18n::tr("One-time code")),
             )
             .child(
                 h_flex()
@@ -776,7 +776,7 @@ impl AccountsTab {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.muted))
-                    .child("If your browser shows a code, paste it here."),
+                    .child(ghostex_i18n::tr("If your browser shows a code, paste it here.")),
             )
             .child(
                 h_flex()
@@ -1041,7 +1041,7 @@ impl AccountsTab {
                 12.0,
                 p.muted,
             ))
-            .child("Details");
+            .child(ghostex_i18n::tr("Details"));
         v_flex()
             .w_full()
             .gap(px(6.0))

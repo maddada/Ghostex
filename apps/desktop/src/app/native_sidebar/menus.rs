@@ -1261,7 +1261,7 @@ impl GhostexGpuiApp {
                         .gap(px(4.0 * scale))
                         .pb(px(6.0 * scale));
                     for (button_index, button) in buttons.iter().enumerate() {
-                        let label = button["label"].as_str().unwrap_or_default().to_owned();
+                        let label = ghostex_i18n::tr(button["label"].as_str().unwrap_or_default()).to_owned();
                         let aria_label = button["ariaLabel"]
                             .as_str()
                             .map_or_else(|| label.clone(), str::to_owned);
@@ -1320,7 +1320,7 @@ impl GhostexGpuiApp {
                     offset += strip_height;
                     continue;
                 }
-                let label = item["label"].as_str().unwrap_or_default().to_owned();
+                let label = ghostex_i18n::tr(item["label"].as_str().unwrap_or_default()).to_owned();
                 let icon = item["icon"]
                     .as_str()
                     .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string());
@@ -1479,14 +1479,14 @@ impl GhostexGpuiApp {
                                                 .text_ellipsis()
                                                 .text_size(px(10.0 * scale))
                                                 .opacity(0.6)
-                                                .child(detail.to_owned()),
+                                                .child(ghostex_i18n::tr(detail).to_owned()),
                                         )
                                     },
                                 ),
                         )
                         // A row's (i) (Remove Active projects' way back): its note as a
                         // tooltip on the icon alone, never a second line under the label.
-                        .when_some(item["info"].as_str().map(str::to_owned), |row, info| {
+                        .when_some(item["info"].as_str().map(|info| ghostex_i18n::tr(info).to_owned()), |row, info| {
                             row.child(self.native_sidebar_menu_info_button(
                                 format!("native-menu-info-{panel_index}-{item_index}"),
                                 info,
@@ -1596,7 +1596,7 @@ impl GhostexGpuiApp {
                             )
                         })
                         .when_some(item.get("secondary"), |row, secondary| {
-                            let label = secondary["label"].as_str().unwrap_or_default().to_owned();
+                            let label = ghostex_i18n::tr(secondary["label"].as_str().unwrap_or_default()).to_owned();
                             let icon_only = label.is_empty();
                             let icon_path =
                                 gpui_sidebar_command_icon_asset_path(secondary["icon"].as_str());

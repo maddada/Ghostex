@@ -452,7 +452,7 @@ impl GpuiSecurityUpgradeModalWindow {
             return base
                 .text_color(hsla(p.muted))
                 .child(modal_icon(ICON_PAIRED, 14.0, p.success))
-                .child("Paired")
+                .child(ghostex_i18n::tr("Paired"))
                 .into_any_element();
         }
         let (label, strong): (String, bool) = match (row.status, pairing) {
@@ -645,7 +645,7 @@ impl GpuiSecurityUpgradeModalWindow {
                     .hover(move |this| this.bg(hsla(fills.hover)))
                     .on_click(cx.listener(|this, _, _window, cx| this.back(cx)))
                     .child(modal_icon(ICON_BACK, 14.0, p.foreground))
-                    .child("Back"),
+                    .child(ghostex_i18n::tr("Back")),
             )
             .child(
                 div()

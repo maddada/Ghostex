@@ -600,7 +600,7 @@ impl GhostexGpuiApp {
                 }),
             )
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, |window, cx| {
-                titlebar_tooltip("Close", window, cx)
+                titlebar_tooltip(ghostex_i18n::tr("Close"), window, cx)
             })
             .into_any_element()
     }

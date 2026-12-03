@@ -1,0 +1,16 @@
+# CDXC:Languages 2026-12-03 WHY:
+# The app's own words in other languages. Pure data and lookups (no gpui, no I/O), so the desktop and
+# the GPUI web build link the same tables. English text is the lookup key: a string with no
+# translation shows in English, so untranslated corners never break.
+[package]
+name = "ghostex-i18n"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ghostex_i18n"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"

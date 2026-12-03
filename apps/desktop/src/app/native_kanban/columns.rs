@@ -182,8 +182,7 @@ impl GhostexGpuiApp {
                         icon_button("delete", "titlebar/trash.svg", busy || cards > 0)
                             .when(cards > 0, |this| {
                                 this.tooltip(|window, cx| {
-                                    crate::app::helpers::titlebar_tooltip(
-                                        "Move its cards out before deleting",
+                                    crate::app::helpers::titlebar_tooltip(ghostex_i18n::tr("Move its cards out before deleting"),
                                         window,
                                         cx,
                                     )

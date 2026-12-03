@@ -86,7 +86,7 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .truncate()
                     .text_color(appearance.muted)
-                    .child("New Chat"),
+                    .child(ghostex_i18n::tr("New Chat")),
             )
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
