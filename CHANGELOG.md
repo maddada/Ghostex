@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## 12.8.0 - 2026-12-03
+
+**Ghostex 12.8.0 is out.** Settings gets an icon rail with a page list, merged worktrees move into the coordinator's Links pop-out, Antigravity usage works on Windows, Claude chats in fast mode show the bolt, and a batch of crash and chat fixes, including terminals on macOS that no longer start by forking the app.
+
+### ⚙️ Settings
+
+- **Settings opens with an icon rail and a page list:** eight groups (General, Interface, Working, Keys, Agents, Connect, System, Extensions) sit in a rail beside their pages, so Settings fits without scrolling, and each group remembers its last page and scroll position.
+
+### 🧭 Sidebar and Coordinators
+
+- **Merged worktrees move into the coordinator's Links pop-out:** hover a coordinator to see its merged worktrees with Clean up and Keep, instead of a strip under its threads, on the computer and the phone.
+- **Coordinators never block on their own question tool:** a coordinator's question goes to your Needs you with its choices as buttons while the coordinator keeps working, and a decision ping without answer buttons is refused.
+- **Inbox rows show Details as an icon button:** a row whose question has details gets the same square button as Reply and Open.
+- **Left rail buttons show their hotkeys:** hover Search, Commands, Settings or Voice Call in the rail to see its key, following your bindings.
+
+### 💬 Chat
+
+- **Claude chats in fast mode show the bolt in the model pill (#1047):** as Codex chats already did, on the computer, the browser build and the phone, and the phone's Session details shows its areas as two folding sections.
+- **Question forms and pages drop the "Other / none of these" row:** the note box under the choices is always ready for your own answer.
+
+### 📊 Accounts and usage
+
+- **Antigravity usage works on Windows:** Settings > Accounts > Add account offers Antigravity on Windows too, and usage now comes from `agy usage --json` (Antigravity 1.5.22 or newer).
+
+### 🩹 Fixes and polish
+
+- **macOS terminals start without forking the app, which fixes Ghostex quitting as a terminal started (#1043),** and pressing Enter in an agent chat right after switching chats no longer crashes Ghostex (#1065).
+- **A sent message shows once and stays until the agent records it (#1049, #1050),** Antigravity sub-agents no longer take over their lead's session (#1048), and Ghostex AI's chat no longer jumps to another project while you type (#1061).
+- **Windows opens remote Mac sessions with long or non-Latin titles (#1046),** a terminal that can't start says why, and Settings stays on screen on Hyprland with mixed-scale monitors (#1051).
+- **The Updates list shows why an update failed when you point at its icon,** and agents installed by Linux's package manager (such as Omarchy's Claude and Codex) are no longer updated with the wrong command.
+- **Hidden voice approvals name only known tools,** thanks to @cagatay-io.
+
 ## 12.7.0 - 2026-12-02
 
 **Ghostex 12.7.0 is out.** Kiro CLI, fx, Muse Code, Command Code and any ACP agent now run Native, Settings gets a Built-in and Community themes library, GitLab merge requests and Jira Cloud join the workspace tools, chats can switch branches, fork from any message and insert quote pills, Antigravity usage returns on macOS and Linux, and you can choose what the voice agent reads out and group Unified sessions by status.
