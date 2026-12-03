@@ -1,5 +1,6 @@
 //! `/api/restorePreviousSession`: bring a closed session back as a new session that carries the
-//! closed one's agent, conversation id, persistence name, tag, sidebar place, title and saved
+//! closed one's agent, conversation id, persistence name, tag, sidebar place (its order, creation
+//! time and last activity), title and saved
 //! launch (launch settings, account, model and commands), then drop the closed history row. The
 //! agent itself comes back when a client attaches: the attach plan is built from those fields, for
 //! every agent the same way.
@@ -340,6 +341,23 @@ fn create_params(
     ] {
         if let Some(value) = text(row, key) {
             runtime_settings.insert(key.to_string(), json!(value));
+        }
+    }
+    // Same place in the list (CDXC:Sessions 2026-12-03 in domain/normalize/session.rs): the
+    // closed row's creation time, and its last meaningful activity as the new row's last active
+    // time, which the Last activity order reads once the activity it came from stays behind.
+    // Bringing it back is the user taking it out again, so the tidy pass treats it as one it parked
+    // for that quiet stretch (server/session_auto_park.rs `autoPark.activityAt`) and leaves it
+    // until it is used again; otherwise an old chat reopened would be parked on the next sweep.
+    if let Some(stored) = stored {
+        if let Some(created) = stored.get("createdAt").and_then(Value::as_str) {
+            create.insert("createdAt".into(), json!(created));
+        }
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let active = crate::presentation::session_meaningful_activity_at(stored, &now);
+        if !active.is_empty() {
+            create.insert("lastActiveAt".into(), json!(active));
+            runtime_settings.insert("autoPark".into(), json!({ "activityAt": active }));
         }
     }
     if !runtime_settings.is_empty() {
