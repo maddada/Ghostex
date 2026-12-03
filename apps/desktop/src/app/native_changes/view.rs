@@ -301,6 +301,8 @@ pub(crate) struct ChangesView {
     pub(crate) compare_commit: Option<String>,
     /// What the compare picker offers, read when it opens (`load_compare_refs`).
     pub(crate) compare_refs: Option<CompareRefs>,
+    /// Why the compare picker could not be read; opening it again tries again.
+    pub(crate) compare_refs_error: Option<String>,
     pub(crate) split: bool,
     pub(crate) wrap: bool,
     pub(crate) hide_whitespace: bool,
@@ -399,6 +401,7 @@ impl ChangesView {
             compare_branch: None,
             compare_commit: None,
             compare_refs: None,
+            compare_refs_error: None,
             split: false,
             wrap: true,
             hide_whitespace: false,
@@ -562,6 +565,7 @@ impl ChangesView {
         self.compare_branch = memory.compare_branch;
         self.compare_commit = memory.compare_commit;
         self.compare_refs = None;
+        self.compare_refs_error = None;
         self.collapsed = memory.collapsed;
         self.viewed = memory.viewed;
         self.comments = memory.comments;
@@ -826,6 +830,7 @@ impl ChangesView {
         input.update(cx, |input, cx| input.set_value("", window, cx));
         input.update(cx, |input, cx| input.focus(window, cx));
         if self.compare_refs.is_none() {
+            self.compare_refs_error = None;
             self.load_compare_refs(cx);
         }
         cx.notify();
@@ -865,10 +870,11 @@ impl ChangesView {
                 if this.target.as_ref().map(|t| &t.project_key) != Some(&target.project_key) {
                     return;
                 }
-                if let Ok(answer) = answer {
-                    this.compare_refs = Some(CompareRefs::from_answer(&answer));
-                    cx.notify();
+                match answer {
+                    Ok(answer) => this.compare_refs = Some(CompareRefs::from_answer(&answer)),
+                    Err(error) => this.compare_refs_error = Some(error.message),
                 }
+                cx.notify();
             });
         })
         .detach();

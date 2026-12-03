@@ -9,12 +9,12 @@ use serde_json::{Value, json};
 
 use super::gx_rpc;
 use super::gx_rpc_with_timeout;
+use crate::GhostexGpuiApp;
+use crate::app::model::{GpuiBrowserRendererOpenReuse, GpuiSidebarOpenBrowserUrlMessage};
 
 /// A merge or a Fix task runs several `gh` calls on the server (the repo's merge method, the
 /// failing logs), each allowed up to 45 seconds.
 const PULL_REQUEST_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
-use crate::GhostexGpuiApp;
-use crate::app::model::{GpuiBrowserRendererOpenReuse, GpuiSidebarOpenBrowserUrlMessage};
 
 impl GhostexGpuiApp {
     /// Answers `openSessionLink {url, sessionId}`, `removeSessionLink {sessionId, key}`, `removeSessionLinks {sessionId, keys}`,

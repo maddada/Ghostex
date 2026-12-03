@@ -567,7 +567,11 @@ impl ChangesView {
                     .py(px(6.0))
                     .text_size(px(SMALL_SIZE))
                     .text_color(hsla(s.muted))
-                    .child("Loading\u{2026}")
+                    .child(
+                        self.compare_refs_error
+                            .clone()
+                            .unwrap_or_else(|| "Loading\u{2026}".to_string()),
+                    )
                     .into_any_element(),
             );
             return rows;
