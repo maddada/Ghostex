@@ -399,7 +399,11 @@ impl NativeChatView {
             return;
         };
         let input_focused = input.read(cx).focus_handle(cx).is_focused(window);
-        if !input_focused || !this.composer_painted_focused() {
+        // A background Enter that `composer_background_key` forwards here after focusing the
+        // composer is the composer's own Enter: routing it back there would recurse (#1065).
+        if !super::edit_shortcuts::forwarding_background_enter()
+            && (!input_focused || !this.composer_painted_focused())
+        {
             // Another chat field (find bar, note, answer, secret card) owns its own typing.
             // Until `Textarea::paint` has actually painted `input` focused, its
             // PlatformInputHandler is not installed on the window yet, so every key arriving
