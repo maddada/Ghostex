@@ -390,8 +390,19 @@ impl GhostexGpuiApp {
                 row.child(super::bots::bot_status_dot(status, appearance))
             })
             .when(!hovered && bot_status.is_none(), |row| {
+                // The status dots' ring is the fill the header sits on (status.rs
+                // `session_row_ring`): the sidebar, a collapsed active project's selection or a
+                // drop target's blue.
+                let base = titlebar_background();
+                let ring = if self.native_sidebar_group_drop_target(&id) {
+                    base.blend(rgb(0x60a5fa).opacity(0.18).into())
+                } else if collapsed_active {
+                    base.blend(appearance.selected)
+                } else {
+                    base
+                };
                 row.children(super::project_status::project_status(
-                    group, hud, appearance,
+                    group, hud, appearance, ring,
                 ))
             })
             .when(hovered, |row| {
