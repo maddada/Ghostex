@@ -26,7 +26,8 @@ With --json, each account includes structured `windows` (with `resetsAt`) and `l
 use: no CLI command spends them.
 
 Then the accounts Ghostex reads only for their usage (Settings > Accounts): Antigravity (the
-Antigravity CLI signed in on this computer, read from its own status line), Cursor and Copilot, with
+Antigravity CLI signed in on this computer, read from its own status line), Grok Build (the Grok
+Build CLI signed in on this computer, read with its own sign-in), Cursor and Copilot, with
 their state (ready, needsSignIn,
 unavailable, disabled, loading in --json as status) and usage per window with reset times.
 --json lists them under usageAccounts.
@@ -124,6 +125,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     // accounts have no number (they never run or switch a session).
     for (provider, heading) in [
         ("antigravity", "ANTIGRAVITY (from the Antigravity CLI)"),
+        ("grok", "GROK BUILD (from the Grok Build CLI)"),
         ("cursor", "CURSOR"),
         ("copilot", "COPILOT"),
     ] {
@@ -525,6 +527,7 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
     }
     for (provider, heading) in [
         ("antigravity", "Antigravity"),
+        ("grok", "Grok Build"),
         ("cursor", "Cursor"),
         ("copilot", "Copilot"),
     ] {

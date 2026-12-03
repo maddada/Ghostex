@@ -1,0 +1,306 @@
+//! Grok Build: the plan usage of the Grok Build CLI (`grok`) signed in on this computer, read the
+//! way Grok Build reads it for its own `/usage`: its billing service, with the sign-in Grok Build
+//! keeps in `~/.grok/auth.json`. Ghostex never signs in to xAI for it, never renews, writes or keeps
+//! a copy of that sign-in: each read takes the current token from Grok Build's file and drops it.
+//!
+//! CDXC:AgentProviders 2026-12-03 DECISION:
+//! User: "we need to get usage for cursor account and show it please but from grok build instead
+//! check online for a repo to do this ... i still wanna show cursor usage/ grok build usage in the
+//! sidebar". Cursor became Grok Build on 2026-11-30. The Cursor meter (cursor.rs) is a Cursor
+//! sign-in of Ghostex's own against Cursor's dashboard service; Grok Build signs in to xAI
+//! (`auth.x.ai`), a different account system and endpoint, so it can't read through the Cursor
+//! meter and gets an entry of its own, named "Grok Build" like the agent. A Cursor plan merged into
+//! The X Subscription is one shared pool, which this entry shows. One entry per computer, like
+//! Antigravity: it reports whoever Grok Build is signed in as.
+//!
+//! CDXC:AgentProviders 2026-12-03 WHY:
+//! `grok usage --json` prints the plan's limit only on Grok's daemon route; on the shell route
+//! (grok 1.0.103, the Mac on 2026-12-03) it exits 1 with "can't show your plan's usage here yet".
+//! So the read calls the service `/usage` calls: `GET {cli-chat-proxy}/billing?format=credits`
+//! (seen in grok 1.0.103's binary and its log line "billing: fetched credits config"). The request,
+//! the `auth.json` entry choice (the `https://auth.x.ai::` OIDC scope, then the legacy
+//! `https://accounts.x.ai/sign-in`) and the answer's fields follow CodexBar
+//! (https://github.com/steipete/CodexBar, MIT, Sources/CodexBarCore/Providers/Grok/GrokAuth.swift
+//! and GrokCreditsProxyFetcher.swift) and OpenUsage (https://github.com/robinebers/openusage, MIT,
+//! Sources/OpenUsage/Providers/Grok/). An expired or refused token is never renewed here: renewing
+//! would spend Grok Build's refresh token, so the entry asks the user to open Grok Build, which
+//! renews it itself.
+//! SEE-ALSO: server/src/accounts/usage_only/antigravity.rs (the other CLI signed in on this computer).
+
+use std::path::PathBuf;
+
+use serde_json::{Map, Value};
+
+use super::http::{self, agent, answer, Failure};
+use super::signin::{Progress, SignedIn};
+use super::store::{Credential, UsageAccount};
+use super::{Detail, Reading};
+use crate::accounts::model::UsageWindow;
+
+const NAME: &str = "Grok Build";
+/// Grok Build's own default for `GROK_CLI_CHAT_PROXY_BASE_URL` (its docs, 02-authentication.md).
+const PROXY: &str = "https://cli-chat-proxy.grok.com/v1";
+/// The `auth.json` scope `grok login` writes for an xAI (SuperGrok) sign-in.
+const OIDC_SCOPE: &str = "https://auth.x.ai::";
+/// The scope older `grok login` flows wrote.
+const LEGACY_SCOPE: &str = "https://accounts.x.ai/sign-in";
+/// The one identity of this computer's Grok Build entry: Grok Build's own sign-in, whoever it is.
+const IDENTITY: &str = "grok:this-computer";
+/// The row title when Grok Build's sign-in names no email.
+pub(super) const FALLBACK_NAME: &str = "Signed in on this computer";
+
+const SIGNED_OUT: &str =
+    "Grok Build isn't signed in on this computer. Run `grok login`, then try again.";
+const EXPIRED: &str = "Grok Build's sign-in on this computer has expired. Open Grok Build so it renews it, then Refresh.";
+const TEAM: &str = "This Grok Build sign-in is a team's, which has no personal usage limit.";
+const NO_USAGE: &str = "Grok Build didn't report this plan's usage.";
+
+/// Grok Build's folder: `GROK_HOME`, else `~/.grok`.
+fn grok_home() -> PathBuf {
+    std::env::var_os("GROK_HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::resume_lookup::home_dir().join(".grok"))
+}
+
+/// The billing service's base: Grok Build's own proxy override when the user set one.
+fn proxy() -> String {
+    std::env::var("GROK_CLI_CHAT_PROXY_BASE_URL")
+        .ok()
+        .map(|base| base.trim().trim_end_matches('/').to_string())
+        .filter(|base| base.starts_with("https://") || base.starts_with("http://127.0.0.1"))
+        .unwrap_or_else(|| PROXY.to_string())
+}
+
+/// What a read takes from Grok Build's sign-in. The token lives only for the read.
+struct Login {
+    token: String,
+    email: String,
+    name: String,
+}
+
+/// Grok Build's current sign-in from `auth.json`, never kept or written back.
+fn login() -> Result<Login, Failure> {
+    let text = match std::fs::read_to_string(grok_home().join("auth.json")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(Failure::NeedsSignIn(SIGNED_OUT.into()))
+        }
+        Err(_) => {
+            return Err(Failure::Unavailable(
+                "Ghostex couldn't read Grok Build's sign-in on this computer.".into(),
+            ))
+        }
+    };
+    let root: Map<String, Value> = serde_json::from_str(&text).map_err(|_| {
+        Failure::Unavailable("Grok Build's sign-in file on this computer can't be read.".into())
+    })?;
+    // Only an entry that holds a token counts: a partial OIDC record must not hide a good legacy one.
+    let mut oidc = None;
+    let mut legacy = None;
+    for (scope, entry) in &root {
+        let Some(key) = entry["key"].as_str().filter(|key| !key.trim().is_empty()) else {
+            continue;
+        };
+        if scope.starts_with(OIDC_SCOPE) {
+            oidc = Some((entry, key));
+        } else if scope == LEGACY_SCOPE || scope.contains("/sign-in") {
+            legacy = Some((entry, key));
+        }
+    }
+    let (entry, key) = oidc
+        .or(legacy)
+        .ok_or_else(|| Failure::NeedsSignIn(SIGNED_OUT.into()))?;
+    let expired = entry["expires_at"]
+        .as_str()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .is_some_and(|at| at.timestamp_millis() <= http::now_ms());
+    if expired {
+        return Err(Failure::NeedsSignIn(EXPIRED.into()));
+    }
+    let text = |field: &str| entry[field].as_str().unwrap_or_default().trim().to_string();
+    let name = [text("first_name"), text("last_name")]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(Login {
+        token: key.trim().to_string(),
+        email: text("email"),
+        name,
+    })
+}
+
+fn get(path: &str, token: &str) -> Result<http::Answer, Failure> {
+    answer(
+        agent()
+            .get(&format!("{}{path}", proxy()))
+            .header("Authorization", &format!("Bearer {token}"))
+            .header("X-XAI-Token-Auth", "xai-grok-cli")
+            .header("Accept", "application/json")
+            .call(),
+        NAME,
+    )
+}
+
+/// Adds this computer's Grok Build entry: nothing to sign in to, only a first read that proves
+/// Grok Build is signed in and its plan reports usage.
+pub(crate) fn sign_in(progress: &Progress) -> Result<SignedIn, Failure> {
+    progress.saving();
+    let login = login()?;
+    read_with(&login)?;
+    Ok(SignedIn {
+        identity: IDENTITY.to_string(),
+        name: display_name(&login.email, &login.name),
+        email: login.email,
+        credential: Credential::default(),
+    })
+}
+
+/// The entry's row title: the email Grok Build's sign-in names, else its name.
+pub(super) fn display_name(email: &str, name: &str) -> String {
+    [email.trim(), name.trim()]
+        .into_iter()
+        .find(|text| !text.is_empty())
+        .unwrap_or(FALLBACK_NAME)
+        .to_string()
+}
+
+pub(crate) fn read(_account: &UsageAccount) -> Result<(Reading, Option<Credential>), Failure> {
+    read_with(&login()?)
+}
+
+fn read_with(login: &Login) -> Result<(Reading, Option<Credential>), Failure> {
+    let billing = get("/billing?format=credits", &login.token)?;
+    if billing.refused() {
+        return Err(Failure::NeedsSignIn(EXPIRED.into()));
+    }
+    if billing.status == 412
+        && billing.body["error"]
+            .as_str()
+            .is_some_and(|error| error.to_ascii_lowercase().contains("no personal team"))
+    {
+        return Err(Failure::Unavailable(TEAM.into()));
+    }
+    if !billing.ok() {
+        return Err(billing.unavailable(NAME));
+    }
+    let tier = billing.body["config"]["subscriptionTier"]
+        .as_str()
+        .or_else(|| billing.body["subscriptionTier"].as_str())
+        .map(str::to_string)
+        .or_else(|| {
+            // The billed tier, when the billing answer names none (CodexBar's GrokSettingsReader).
+            get("/settings", &login.token)
+                .ok()
+                .filter(|reply| reply.ok())
+                .and_then(|reply| {
+                    reply.body["subscription_tier_display"]
+                        .as_str()
+                        .map(str::to_string)
+                })
+        });
+    Ok((map(&billing.body, tier.as_deref())?, None))
+}
+
+/// `SUPERGROK_HEAVY`, `SuperGrok Heavy` and `supergrok-heavy` all read "SuperGrok Heavy".
+fn plan_name(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let compact: String = raw
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    match compact.as_str() {
+        "" => None,
+        "supergrokheavy" | "heavy" => Some("SuperGrok Heavy".into()),
+        "supergrok" => Some("SuperGrok".into()),
+        _ => Some(raw.to_string()),
+    }
+}
+
+/// Dollars from the service's `{ "val": <cents> }` amounts.
+fn cents(amount: &Value) -> Option<f64> {
+    if amount.as_object().is_some_and(Map::is_empty) {
+        // proto3 JSON leaves out a zero `val`: an empty amount is $0.
+        return Some(0.0);
+    }
+    http::number(&amount["val"]).filter(|cents| *cents >= 0.0)
+}
+
+fn dollars(cents: f64) -> String {
+    format!("${:.2}", cents / 100.0)
+}
+
+fn instant(value: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    chrono::DateTime::parse_from_rfc3339(value.as_str()?.trim()).ok()
+}
+
+/// CDXC:AgentProviders 2026-12-03 DECISION:
+/// Grok Build's plan is one shared credit pool per period (`currentPeriod`, weekly for SuperGrok),
+/// so it gets one window: `7d` like Claude's and Antigravity's weekly limit, or `Mo` like Cursor's
+/// when the period is a month, resetting at the period's end. Pay-as-you-go spend and the prepaid
+/// balance are details under it, as Cursor's extra usage is.
+fn map(body: &Value, tier: Option<&str>) -> Result<Reading, Failure> {
+    let config = &body["config"];
+    if !config.is_object() {
+        return Err(Failure::Unavailable(NO_USAGE.into()));
+    }
+    let period = &config["currentPeriod"];
+    let (start, end) = match (instant(&period["start"]), instant(&period["end"])) {
+        (Some(start), Some(end)) => (Some(start), Some(end)),
+        _ => (
+            instant(&config["billingPeriodStart"]),
+            instant(&config["billingPeriodEnd"]),
+        ),
+    };
+    let on_demand_cap = cents(&config["onDemandCap"]).filter(|cap| *cap > 0.0);
+    let on_demand_used = cents(&config["onDemandUsed"]);
+    let percent = match &config["creditUsagePercent"] {
+        // proto3 JSON leaves out a zero: a period with no percent is 0% used.
+        Value::Null if end.is_some() => Some(0.0),
+        Value::Null => on_demand_cap
+            .zip(on_demand_used)
+            .map(|(cap, used)| used / cap * 100.0),
+        value => http::number(value),
+    };
+    let seconds = start
+        .zip(end)
+        .map(|(start, end)| (end - start).num_seconds())
+        .filter(|seconds| *seconds > 0);
+    let monthly = period["type"].as_str() == Some("USAGE_PERIOD_TYPE_MONTHLY")
+        || seconds.is_some_and(|seconds| seconds > 8 * 86_400);
+    let mut windows = Vec::new();
+    if let Some(percent) = percent {
+        windows.push(UsageWindow {
+            id: if monthly { "month" } else { "sevenDay" }.into(),
+            label: if monthly { "Mo" } else { "7d" }.into(),
+            used_percent: http::clamp_percent(percent),
+            limit_window_seconds: (!monthly).then_some(7 * 86_400),
+            resets_at: end.map(|end| end.with_timezone(&chrono::Utc).to_rfc3339()),
+            model: None,
+        });
+    }
+    let mut details = Vec::new();
+    if let Some(cap) = on_demand_cap {
+        details.push(Detail::new(
+            "Pay as you go",
+            format!(
+                "{} of {}",
+                dollars(on_demand_used.unwrap_or(0.0)),
+                dollars(cap)
+            ),
+        ));
+    }
+    if let Some(balance) = cents(&config["prepaidBalance"]).filter(|balance| *balance > 0.0) {
+        details.push(Detail::new("Prepaid balance", dollars(balance)));
+    }
+    if windows.is_empty() && details.is_empty() {
+        return Err(Failure::Unavailable(NO_USAGE.into()));
+    }
+    Ok(Reading {
+        usage: windows,
+        plan: tier.and_then(plan_name),
+        details,
+    })
+}
