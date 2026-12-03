@@ -803,6 +803,11 @@ impl TerminalModel {
         })
     }
 
+    /// Clear the line typed at the prompt (Cmd+Backspace on a Mac keyboard): Ctrl-U, as Ghostty's macOS keybind sends it. The browser build's model asks gxserver for the session shell's own clear instead.
+    pub fn write_line_clear(&self) -> std::io::Result<()> {
+        self.write_input(b"\x15")
+    }
+
     /// Encode a key event against the terminal's live keyboard modes and
     /// write it to the PTY. Returns true when the event produced bytes (the
     /// caller should treat the key as handled), false when the encoder had
