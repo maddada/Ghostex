@@ -222,9 +222,7 @@ fn library_name(dir: &Path) -> Result<String, String> {
     }
     let library = value["library"]
         .as_str()
-        .filter(|name| {
-            !name.is_empty() && !name.contains(['/', '\\']) && !name.contains("..")
-        })
+        .filter(|name| !name.is_empty() && !name.contains(['/', '\\']) && !name.contains(".."))
         .ok_or_else(|| format!("{} names no library", path.display()))?;
     Ok(library.to_string())
 }
