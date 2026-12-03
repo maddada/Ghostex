@@ -186,7 +186,7 @@ fn mentioned_links(project_id: &str, session_id: &str) -> Vec<SessionLinkRef> {
 
 /// What was last read about a PR: by its URL first, then by number in the session's checkout (how
 /// work mode asks about a hand-set number).
-fn pull_request_info(
+pub(crate) fn pull_request_info(
     link: &SessionLinkRef,
     cwd: Option<&str>,
 ) -> Option<crate::work_mode::WorkPullRequestInfo> {
@@ -273,7 +273,12 @@ fn entry_value(
                 if !finished {
                     insert_text(&mut output, "checks", info.checks);
                     insert_text(&mut output, "review", info.review);
+                    // Q5403: a conflicting branch shows Resolve on the PR's row.
+                    if info.conflicts == Some(true) {
+                        output.insert("conflicts".to_string(), json!(true));
+                    }
                 }
+                insert_text(&mut output, "base", info.base_ref.as_deref());
                 insert_text(&mut output, "title", info.title.as_deref());
                 insert_text(&mut output, "branch", info.head_ref.as_deref());
             }
@@ -400,6 +405,8 @@ pub(crate) fn session_links_read_snapshot(links: &Value) -> Map<String, Value> {
             "url",
             "finished",
             "branch",
+            "base",
+            "conflicts",
         ] {
             if let Some(value) = item.get(field) {
                 read.insert(field.to_string(), value.clone());
@@ -519,6 +526,13 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
             .is_some_and(|key| stored.is_pinned(key));
         if pinned {
             item["pinned"] = json!(true);
+        }
+        let watched = item
+            .get("key")
+            .and_then(Value::as_str)
+            .is_some_and(|key| stored.is_watched(key));
+        if watched {
+            item["watched"] = json!(true);
         }
     }
     items.sort_by_key(|(index, item)| {

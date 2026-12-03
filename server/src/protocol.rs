@@ -926,6 +926,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/removeSessionLink"
         | "/api/restoreSessionLink"
         | "/api/pinSessionLink"
+        // CDXC:SessionLinks 2026-12-03 WHY: Watch, Merge, Ready, Close, Fix and Resolve are clicks on a link row, which a sidebar or phone showing a remote machine's sessions draws too; they take opaque ids and a link key and act with that machine's own gh login.
+        | "/api/watchSessionLink"
+        | "/api/sessionPullRequestAction"
+        | "/api/sessionPullRequestTask"
         | "/api/refreshSessionLinks"
         | "/api/readSessionLinks"
         /*
