@@ -180,6 +180,9 @@ impl GhostexGpuiApp {
             // Raised only by the app's note after Canvas's boards became drawings
             // (app/canvas/note.rs), which a page does not get.
             GpuiAppToastAction::OpenCanvas => {}
+            // Raised only by the app's note that Cursor CLI is now Grok Build
+            // (app/cursor_retired_note.rs), which a page does not get.
+            GpuiAppToastAction::SetUpGrokBuild => {}
             GpuiAppToastAction::OpenAgentSettings => self.dispatch_gpui_workspace_action_toast(
                 "info",
                 "Not in the browser",

@@ -35,6 +35,7 @@ pub mod platform_text;
 pub mod power_user_flags;
 pub mod rows;
 mod search_keywords;
+pub mod setups;
 pub mod spaces;
 pub mod theme_colours;
 pub mod theme_roles;

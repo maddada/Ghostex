@@ -113,6 +113,9 @@ jobs:
       # And the language files (release-gpui-languages.yml, tooling/i18n/seal-languages.sh).
       GHOSTEX_LANGUAGES_SEAL: '1'
       GHOSTEX_LANGUAGES_OPTIONAL: ${{ inputs.build_only && '1' || '0' }}
+      # Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).
+      GHOSTEX_CODE_GRAMMARS_SEAL: '1'
+      GHOSTEX_CODE_GRAMMARS_OPTIONAL: ${{ inputs.build_only && '1' || '0' }}
       LINUX_ARCH: ${{ inputs.arch }}
       LINUX_DEB_ARCH: ${{ inputs.arch == 'arm64' && 'arm64' || 'amd64' }}
       LINUX_RPM_ARCH: ${{ inputs.arch == 'arm64' && 'aarch64' || 'x86_64' }}

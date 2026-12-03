@@ -9,7 +9,7 @@ use serde_json::Value;
 pub(crate) const PROVIDERS: [&str; 2] = ["claude", "codex"];
 
 /// The providers Ghostex only shows the usage of (server/src/accounts/usage_only/).
-pub(crate) const USAGE_PROVIDERS: [&str; 3] = ["cursor", "antigravity", "copilot"];
+pub(crate) const USAGE_PROVIDERS: [&str; 4] = ["grok", "cursor", "antigravity", "copilot"];
 
 /// `providerLabel`.
 pub(crate) fn provider_label(provider: &str) -> &'static str {
@@ -18,6 +18,7 @@ pub(crate) fn provider_label(provider: &str) -> &'static str {
         "cursor" => "Cursor",
         "antigravity" => "Antigravity",
         "copilot" => "Copilot",
+        "grok" => "Grok Build",
         _ => "Codex",
     }
 }

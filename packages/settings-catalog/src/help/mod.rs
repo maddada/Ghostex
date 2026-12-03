@@ -251,8 +251,12 @@ fn number_range(key: &str) -> Option<NumberRange> {
         "terminalPaneHorizontalPaddingPx" | "terminalPaneVerticalPaddingPx" => {
             range(MIN_TERMINAL_PANE_PADDING_PX, MAX_TERMINAL_PANE_PADDING_PX)
         }
-        "windowArtDim" => stepped(MIN_WINDOW_ART_DIM, MAX_WINDOW_ART_DIM, 1.0),
-        "windowArtBlur" => stepped(MIN_WINDOW_ART_BLUR, MAX_WINDOW_ART_BLUR, 1.0),
+        "windowArtDim" | "windowArtDimLight" => {
+            stepped(MIN_WINDOW_ART_DIM, MAX_WINDOW_ART_DIM, 1.0)
+        }
+        "windowArtBlur" | "windowArtBlurLight" => {
+            stepped(MIN_WINDOW_ART_BLUR, MAX_WINDOW_ART_BLUR, 1.0)
+        }
         "terminalViewWidthPercent" => stepped(
             MIN_TERMINAL_VIEW_WIDTH_PERCENT,
             MAX_TERMINAL_VIEW_WIDTH_PERCENT,

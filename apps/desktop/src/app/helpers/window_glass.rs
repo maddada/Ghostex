@@ -280,20 +280,20 @@ fn load_glass_alpha(source: &AtomicU8) -> f32 {
 pub(crate) fn refresh_window_glass(object: &serde_json::Map<String, serde_json::Value>) -> bool {
     let light = CHROME_LIGHT_APPEARANCE.load(Ordering::Relaxed);
     // A setting never saved takes the platform's default (Never on Windows, Dark only elsewhere).
-    let wanted = match object
-        .get("windowGlass")
-        .and_then(serde_json::Value::as_str)
-        .or_else(|| {
-            ghostex_settings_catalog::availability::default_value_on(
-                ghostex_settings_catalog::Platform::current(),
-                "windowGlass",
-            )
-            .and_then(ghostex_settings_catalog::J::as_str)
-        }) {
-        Some("frosted") => true,
-        Some("opaque") => false,
-        _ => !light,
-    };
+    // On or off in each setup (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs).
+    let wanted = ghostex_settings_catalog::setups::window_glass_on(
+        object
+            .get("windowGlass")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| {
+                ghostex_settings_catalog::availability::default_value_on(
+                    ghostex_settings_catalog::Platform::current(),
+                    "windowGlass",
+                )
+                .and_then(ghostex_settings_catalog::J::as_str)
+            }),
+        light,
+    );
     let sidebar_dark = store_sidebar_glass_percent(
         object,
         "windowGlassSidebarOpacityDark",
@@ -354,7 +354,7 @@ pub(crate) fn refresh_window_glass(object: &serde_json::Map<String, serde_json::
     WINDOW_GLASS_BLUR_RADIUS.store(
         read_blur_radius(
             object,
-            "windowGlassBlurRadius",
+            ghostex_settings_catalog::setups::setup_key("windowGlassBlurRadius", light),
             WINDOW_GLASS_BLUR_RADIUS_DEFAULT,
         ),
         Ordering::Relaxed,
@@ -373,7 +373,7 @@ pub(crate) fn refresh_window_glass(object: &serde_json::Map<String, serde_json::
     WINDOW_GLASS_MENU_BLUR_RADIUS.store(
         read_blur_radius(
             object,
-            "windowGlassMenuBlurRadius",
+            ghostex_settings_catalog::setups::setup_key("windowGlassMenuBlurRadius", light),
             FROSTED_MENU_BLUR_RADIUS as u8,
         ),
         Ordering::Relaxed,

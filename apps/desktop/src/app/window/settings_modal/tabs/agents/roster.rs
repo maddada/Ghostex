@@ -314,6 +314,9 @@ impl AgentsTab {
                 .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.foreground))
                 .into_any_element(),
         );
+        if let Some(target) = agent.retired_for.clone() {
+            return self.render_retired_agent_row(p, agent, grip, &target, cx);
+        }
         let subtitle = if agent.enabled {
             agent
                 .command
