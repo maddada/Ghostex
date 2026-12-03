@@ -9648,6 +9648,24 @@ turn, so it runs the new version without losing the conversation (a session
 you put to sleep stays asleep). Droid's updater stops running Droid sessions,
 so Ghostex waits until they are idle.
 
+**Agents from Linux's package manager.** On Linux, an agent CLI that came from
+the system's package manager (pacman, apt or dnf: for example Claude Code or
+Codex from Arch's or Omarchy's repositories) shows "Agent · pacman" and updates
+through that package manager: Update opens the system password prompt (on
+Omarchy its heading says, for example, "Ghostex: update Claude (claude-code) to
+2.1.335-1"), then the package manager installs the newer package from its
+repository with its own signature check. Update all asks for the password once
+for all of them. Cancel, or a prompt nobody answers for two minutes, puts the
+card back as it was. Ghostex offers it only when nothing else on the computer has
+to change first; otherwise the card says to run a full system update (for
+example `sudo pacman -Syu`) in a terminal. The prompt opens only for a click in
+the Ghostex app on that computer while someone is at it (unlocked): from the
+phone, another computer's Ghostex, Ghostex in a browser or the `ghostex` CLI,
+and on a computer where no password prompt can open (one you only reach over
+SSH), the card shows the update command with Copy command and Run in terminal
+instead (`ghostex shown-command open agentSystemUpdate:<agent>`). These agents
+have no Update automatically.
+
 A version that is really a build id (the VS Code view's code-server) shows no
 number on its pill; point at the pill to see it whole.
 
