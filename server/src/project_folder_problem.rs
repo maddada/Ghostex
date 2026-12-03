@@ -136,7 +136,16 @@ pub(crate) fn published_path_state(project: &Value) -> (ProjectPathState, Option
     let read = match how {
         WatchRead::Read => true,
         WatchRead::WhileMissing => was_missing,
-        WatchRead::Never => was_missing && moved_mount(last.as_ref(), mount.as_deref()),
+        // Never read here, even once: a folder marked missing that now sits on a newly mounted
+        // share is handed to the watch, which reads it once on its next pass (GitHub #1130).
+        WatchRead::Never => {
+            if was_missing && moved_mount(last.as_ref(), mount.as_deref()) {
+                if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
+                    recheck_project_folder(project_id);
+                }
+            }
+            false
+        }
     };
     if !read {
         return match (last_state, last) {
