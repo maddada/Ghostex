@@ -51,16 +51,16 @@ impl GhostexGpuiApp {
             Some(prompt) => WebRuntimePromptModalContent {
                 title: prompt.title.unwrap_or_else(|| format!("Opening {name}")),
                 message: prompt.message,
-                retry: prompt
-                    .action
-                    .map(|action| action == WebRuntimePromptAction::Retry),
+                retry: (prompt.action == Some(WebRuntimePromptAction::Retry)).then_some(true),
                 details_shown: prompt.details_shown,
+                try_again: prompt.action == Some(WebRuntimePromptAction::TryDownloadAgain),
             },
             None => WebRuntimePromptModalContent {
                 title: format!("Opening {name}"),
                 message: "Starting the web runtime…".to_string(),
                 retry: None,
                 details_shown: None,
+                try_again: false,
             },
         }
     }
@@ -88,6 +88,9 @@ impl GhostexGpuiApp {
         match command {
             WebRuntimePromptModalCommand::Install => self.install_web_runtime(false, cx),
             WebRuntimePromptModalCommand::Retry => self.retry_web_runtime(cx),
+            WebRuntimePromptModalCommand::TryDownloadAgain => {
+                self.try_web_runtime_download_again(cx)
+            }
             WebRuntimePromptModalCommand::ToggleDetails => self.toggle_web_runtime_details(cx),
             WebRuntimePromptModalCommand::Dismiss => {
                 if let Some(kind) = self.gpui_app_modal_deferred_for_cef_kind() {

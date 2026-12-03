@@ -708,3 +708,10 @@ impl CommandPaneTabSleepScope {
         }
     }
 }
+
+/// The Try again link an extension's web block shows while the browser component's download has
+/// failed (app/extensions/web_blocks.rs): the block draws without the app's context, so its press
+/// reaches the app as this action (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct TryWebRuntimeDownloadAgain;

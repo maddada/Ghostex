@@ -402,6 +402,23 @@ pub(crate) fn refresh_web_runtime_views_in_other_windows(skip: gpui::EntityId, c
     }
 }
 
+/// Repaints the web-runtime cards, dialogs and page windows of every other open workspace window
+/// while the runtime downloads (its progress, a failed download and Try again), so they read the
+/// same state as the window that runs the download. Skips `skip`, the window already updating.
+pub(crate) fn repaint_web_runtime_views_in_other_windows(skip: gpui::EntityId, cx: &mut App) {
+    let apps = WORKSPACE_WINDOWS.with(|windows| {
+        windows
+            .borrow()
+            .iter()
+            .filter(|entry| entry.app.entity_id() != skip)
+            .map(|entry| entry.app.clone())
+            .collect::<Vec<_>>()
+    });
+    for app in apps {
+        let _ = app.update(cx, |app, cx| app.refresh_web_runtime_views(cx));
+    }
+}
+
 /// Schedules a deferred pass that releases popups held while another app was frontmost across
 /// every open workspace window. Called whenever any Ghostex window activates (workspace window,
 /// session popup, detached Kanban, native app modal, extension modal, or docs notes window) and

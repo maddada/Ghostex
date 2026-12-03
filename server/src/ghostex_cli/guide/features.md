@@ -477,10 +477,12 @@ view from the strip.
   that needs a new Chromium version) it downloads in the background right after
   Ghostex opens, with nothing to press. Until it is in, the Browser, the VS Code
   view, website and extension views, Live pages and HTML, drawing and media
-  files in Files say "The browser component is loading…" and show the page once
-  it is ready, and web links and saved Browser actions open in the system
-  browser. A download that fails (offline, for example) is tried again quietly
-  a little later and at the next launch. It is kept apart from the app, so an
+  files in Files say "The browser component is loading…" (with how far the
+  download is) and show the page once it is ready, and web links and saved
+  Browser actions open in the system browser. If the download fails (offline,
+  for example), those places say "Couldn't download the browser component" with
+  a Try again link; Ghostex also tries again by itself a few minutes later (when
+  you are back online) and at the next launch. It is kept apart from the app, so an
   app update does not download it again unless it needs a new Chromium version.
   Once installed, the runtime starts quietly a few seconds after Ghostex opens,
   so pages open fast. Settings > Browser > Web runtime (Chromium runtime (CEF))
@@ -8579,7 +8581,9 @@ Runs, Branch).
 several repos when its folder holds several git repos (a folder of repos), when
 it is opened from a `.code-workspace` file whose folders are repos, or when its
 repo has submodules. Its header in the sidebar shows a stacked-folders icon and
-how many repos it has ("3 repos"). In a new chat with **New worktree** picked,
+how many repos it has ("3 repos"). Your home folder (Main Hub) is never a folder
+of repos: it holds all your other projects, so it shows no Git state unless it
+is a git checkout itself. In a new chat with **New worktree** picked,
 the bar gets one more part, **2 of 3 repos**: its menu, "Repos in the new
 worktree", ticks the repos the worktree session gets, each one from the base
 branch you picked or, when a repo has no such branch, from its own default

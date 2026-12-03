@@ -23,6 +23,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::app::helpers::web_runtime;
 use crate::*;
 
 /// Which page a block shows: one per block of each extension's surface (and session).
@@ -195,18 +196,62 @@ impl GhostexGpuiApp {
                 frame.child(div().absolute().size_full().child(surface))
             })
             .when_some(failed, |frame, error| {
-                frame.child(
-                    div()
-                        .absolute()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .px(px(8.0 * scale))
-                        .text_size(px(11.5 * scale))
-                        .text_color(appearance.muted)
-                        .child(error),
-                )
+                let notice = div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(8.0 * scale))
+                    .text_size(px(11.5 * scale))
+                    .text_color(appearance.muted);
+                // The failed download, its line and the Try again link, in the block's small type
+                // (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs).
+                let try_again_id = {
+                    use std::hash::{Hash as _, Hasher as _};
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    key.hash(&mut hasher);
+                    hasher.finish()
+                };
+                frame.child(match web_runtime::web_runtime_download_failure() {
+                    Some(failure) => notice.child(
+                        gpui_component::v_flex()
+                            .items_center()
+                            .gap(px(3.0 * scale))
+                            .text_center()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(appearance.foreground)
+                                    .child(ghostex_i18n::tr(
+                                        web_runtime::WEB_RUNTIME_DOWNLOAD_FAILED_TITLE,
+                                    )),
+                            )
+                            .child(ghostex_i18n::tr(
+                                web_runtime::web_runtime_download_failure_line(failure),
+                            ))
+                            .child(
+                                div()
+                                    // One per block: many blocks can show it at once.
+                                    .id(("extension-web-block-try-again", try_again_id))
+                                    .cursor_pointer()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(appearance.foreground)
+                                    .underline()
+                                    .hover(|this| this.opacity(0.8))
+                                    .child(ghostex_i18n::tr(web_runtime::WEB_RUNTIME_TRY_AGAIN))
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(
+                                            Box::new(
+                                                crate::app::actions::TryWebRuntimeDownloadAgain,
+                                            ),
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                    ),
+                    None => notice.child(error),
+                })
             })
             .into_any_element()
     }
@@ -221,10 +266,10 @@ impl GhostexGpuiApp {
             if crate::app::helpers::web_runtime::web_runtime_available() {
                 cef::request_runtime();
             } else {
-                let message = match crate::app::helpers::web_runtime::web_runtime_state() {
-                    crate::app::helpers::web_runtime::WebRuntimeState::Unavailable(message)
-                    | crate::app::helpers::web_runtime::WebRuntimeState::Failed(message) => message,
-                    _ => crate::app::helpers::web_runtime::WEB_RUNTIME_LOADING_MESSAGE.to_string(),
+                let message = match web_runtime::web_runtime_state() {
+                    web_runtime::WebRuntimeState::Unavailable(message)
+                    | web_runtime::WebRuntimeState::Failed(message) => message,
+                    _ => web_runtime::web_runtime_loading_message(),
                 };
                 for (key, _) in wanted {
                     self.extension_web_blocks

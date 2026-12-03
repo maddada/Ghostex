@@ -23,14 +23,8 @@ fn resolve(reference: &str, flags: &Flags) -> CliResult<Value> {
         });
     }
     let flags = identity::inventory_flags(flags, reference)?;
-    // A full ref of this computer's own session reads as `--server local`.
-    let elsewhere =
-        flags.contains("computer") || flags.text("server").is_some_and(|server| server != "local");
-    if elsewhere {
-        return Err(CliError::Other(
-            "Lead links work on this computer only; that ref names another computer's session."
-                .into(),
-        ));
+    if names_another_computer(&flags) {
+        return Err(CliError::Other(ANOTHER_COMPUTER.into()));
     }
     let rows = sessions::fetch_session_list(&flags, false)?;
     let session = selector::resolve_one_listed_session(reference, &rows, &flags)?;
@@ -41,6 +35,30 @@ fn resolve(reference: &str, flags: &Flags) -> CliResult<Value> {
     }
     Ok(session)
 }
+
+/// The session `agents unlink` names: a live one first, else a closed one.
+///
+/// CDXC:LeadLinks 2026-12-03 WHY: GitHub #985: a closed session keeps its link (a lead's message
+/// resumes it and its turn still reports), but `agents unlink <its ref>` looked only among the
+/// live sessions and answered "No matching session found", so the link could not be ended.
+fn resolve_linked(reference: &str, flags: &Flags) -> CliResult<Value> {
+    if reference == "self" {
+        return resolve(reference, flags);
+    }
+    let flags = identity::inventory_flags(flags, reference)?;
+    if names_another_computer(&flags) {
+        return Err(CliError::Other(ANOTHER_COMPUTER.into()));
+    }
+    selector::resolve_live_or_closed_session(reference, &flags)
+}
+
+/// A full ref of this computer's own session reads as `--server local`.
+fn names_another_computer(flags: &Flags) -> bool {
+    flags.contains("computer") || flags.text("server").is_some_and(|server| server != "local")
+}
+
+const ANOTHER_COMPUTER: &str =
+    "Lead links work on this computer only; that ref names another computer's session.";
 
 fn local_flags(flags: &Flags) -> Flags {
     let mut flags = flags.clone();
@@ -143,7 +161,7 @@ pub(super) fn unlink(args: &Arguments) -> CliResult<Value> {
         )?;
         return Ok(json!({ "ok": true, "status": "unlinked", "count": result["unlinked"] }));
     }
-    let linked = resolve(&args.positional[0], &args.flags)?;
+    let linked = resolve_linked(&args.positional[0], &args.flags)?;
     let result = call_gxserver_rpc(
         crate::agents::lead_links::LEAD_LINKS_ENDPOINT,
         &json!({ "op": "unlink", "projectId": linked["projectId"], "sessionId": linked["sessionId"] }),
