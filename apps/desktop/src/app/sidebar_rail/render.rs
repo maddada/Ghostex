@@ -661,10 +661,15 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let label = face.label.clone();
-        let tooltip = if look.temporary {
+        let name = if look.temporary {
             format!("{label} (not pinned)")
         } else {
             label.clone()
+        };
+        // The chord goes last, where the tooltip draws a trailing "(⌘P)" as key caps.
+        let tooltip = match rail_item_hotkey(&key) {
+            Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
+            None => name,
         };
         let color = if look.on {
             appearance.foreground

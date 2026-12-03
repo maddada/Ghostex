@@ -117,6 +117,25 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
     }
 }
 
+/// The hotkey that does what item `key`'s click does, for its tooltip; None for items without one
+/// (links and extension views too).
+///
+/// CDXC:Sidebar 2026-12-03 DECISION:
+/// User: "let's please show hotkeys when hovering over the buttons in the rail on the left". A rail
+/// button's tooltip ends with the hotkey of the action its click runs, read from the current
+/// bindings (`titlebar_tooltip_label`), so a rebinding in Settings > Hotkeys shows there and an
+/// unbound one leaves the plain name. Search and Commands use the hotkeys the Classic sidebar's
+/// buttons show (gx_store/sidebar_list.rs); Toggle sidebar already had its own.
+pub(crate) fn rail_item_hotkey(key: &str) -> Option<&'static str> {
+    match key {
+        "search" => Some("openSessionSearchPalette"),
+        "commands" => Some("openCommandPalette"),
+        "settings" => Some("openSettings"),
+        "voiceCall" => Some("toggleVoiceAgent"),
+        _ => None,
+    }
+}
+
 /// The icon's size in its 20pt box. Outline icons fill the box; the solid logos fill their square
 /// edge to edge and look heavier, so they are drawn smaller (the header's rule, header_pins_look.rs).
 pub(crate) fn rail_item_icon_size(key: &str) -> f32 {
