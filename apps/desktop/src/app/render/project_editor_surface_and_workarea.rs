@@ -505,6 +505,29 @@ impl GhostexGpuiApp {
         }
         let has_title = title.is_some();
         let project_view = matches!(mode, TitlebarMode::Extension(id) if gpui_custom_view(id).is_some_and(|v| v.definition.get("source").is_some()));
+        // The failed download's Try again is a link under the message, not a button in the row.
+        let try_again = actions
+            .contains(&ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain)
+            .then(|| {
+                crate::app::render::web_runtime_prompt::web_runtime_try_again_link(
+                    "ghostex-gpui-web-runtime-try-again",
+                    chrome_ink().opacity(0.9).into(),
+                    px(12.5),
+                )
+                .mt(px(10.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.try_web_runtime_download_again(cx);
+                    }),
+                )
+            });
+        let actions: Vec<_> = actions
+            .into_iter()
+            .filter(|action| *action != ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain)
+            .collect();
         let has_actions = !actions.is_empty();
         // A loading state carries at most a progress title ("Starting Storybook…", "Loading source...") and no explanation; it is drawn as the view's skeleton. Errors, prompts, and explanations keep their words and buttons.
         let loading = message.is_empty()
@@ -556,6 +579,7 @@ impl GhostexGpuiApp {
                         crate::app::helpers::web_runtime::web_runtime_details_shown(),
                     ),
                 ),
+                ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain => continue,
             };
             action_row = action_row.child(
                 view_card_button(label.to_string())
@@ -621,6 +645,9 @@ impl GhostexGpuiApp {
                                 }
                                 ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails => {
                                     this.toggle_web_runtime_details(cx);
+                                }
+                                ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain => {
+                                    this.try_web_runtime_download_again(cx);
                                 }
                             }
                         }),
@@ -698,6 +725,7 @@ impl GhostexGpuiApp {
                                 .child(message),
                         )
                     })
+                    .children(try_again)
                     .when(has_actions, |this| this.child(action_row)),
             )
             .into_any_element()

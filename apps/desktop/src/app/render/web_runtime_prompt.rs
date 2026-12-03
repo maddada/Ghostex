@@ -1,6 +1,7 @@
 //! What a web view shows in place of its page while the web runtime is still loading (only its
-//! short loading line) or failed to start (with Retry and Details)
-//! (CDXC:CefRuntime 2026-12-03 in app/helpers/web_runtime.rs).
+//! short loading line), its download failed (with a Try again link) or it failed to start (with
+//! Retry and Details) (CDXC:CefRuntime 2026-12-03 in app/helpers/web_runtime.rs and
+//! app/web_runtime_install.rs).
 
 use gpui::AnyElement;
 use gpui::FontWeight;
@@ -27,6 +28,24 @@ pub(crate) fn web_runtime_details_button_label(shown: bool) -> &'static str {
     if shown { "Hide details" } else { "Details" }
 }
 
+/// The failed download's Try again: plain underlined text, not a button, so it stays as calm as
+/// the loading line it replaces. The caller adds its press.
+pub(crate) fn web_runtime_try_again_link(
+    id: &'static str,
+    color: gpui::Hsla,
+    text_size: gpui::Pixels,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .text_size(text_size)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .underline()
+        .hover(|this| this.opacity(0.8))
+        .child(ghostex_i18n::tr(WEB_RUNTIME_TRY_AGAIN).to_string())
+}
+
 impl GhostexGpuiApp {
     /// Details / Hide details on a failed web runtime card: every view that shows it follows.
     pub(crate) fn toggle_web_runtime_details(&mut self, cx: &mut gpui::Context<Self>) {
@@ -46,6 +65,9 @@ impl GhostexGpuiApp {
                 actions.push(ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails);
             }
             actions.push(ProjectEditorPlaceholderAction::RetryWebRuntime);
+        }
+        if prompt.action == Some(WebRuntimePromptAction::TryDownloadAgain) {
+            actions.push(ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain);
         }
         Some(ProjectEditorPlaceholderSignature {
             mode,
@@ -114,6 +136,23 @@ impl GhostexGpuiApp {
                     ),
             );
         }
+        let try_again =
+            (prompt.action == Some(WebRuntimePromptAction::TryDownloadAgain)).then(|| {
+                web_runtime_try_again_link(
+                    "ghostex-gpui-web-runtime-try-again",
+                    ink.opacity(0.9).into(),
+                    px(12.5),
+                )
+                .mt(px(10.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.try_web_runtime_download_again(cx);
+                    }),
+                )
+            });
         let has_title = prompt.title.is_some();
         div()
             .id(id)
@@ -154,6 +193,7 @@ impl GhostexGpuiApp {
                             .text_color(ink.opacity(0.55))
                             .child(prompt.message),
                     )
+                    .children(try_again)
                     .child(buttons),
             )
             .into_any_element()

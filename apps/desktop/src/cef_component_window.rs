@@ -955,7 +955,7 @@ fn install_and_verify_cef_component(
 #[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
 pub(crate) fn install_and_verify_cef_component_phases(
     reinstall: bool,
-    progress_tx: mpsc::UnboundedSender<component_store::ComponentStoreProgressPhase>,
+    progress_tx: mpsc::UnboundedSender<component_store::ComponentStoreProgress>,
 ) -> Result<(), String> {
     let store = on_demand_component_store()?.ok_or_else(|| {
         "This build has no sealed component manifest, so the web runtime cannot be downloaded."
@@ -976,7 +976,7 @@ pub(crate) fn install_and_verify_cef_component_phases(
         store.uninstall(CEF_COMPONENT, &current.version)?;
     }
     let mut report_progress = |progress: component_store::ComponentStoreProgress| {
-        let _ = progress_tx.unbounded_send(progress.phase);
+        let _ = progress_tx.unbounded_send(progress);
     };
     let installed = store.install(CEF_COMPONENT, &mut report_progress)?;
     verify_cef_runtime_dir(&installed.path).map_err(String::from)

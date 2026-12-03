@@ -189,26 +189,55 @@ impl GhostexGpuiApp {
             self.plugin_settings_action_progress
                 .insert("cef", ComponentStoreProgressPhase::Checking);
         } else {
+            // A new download: the web views go back from the failed download to the loading line.
+            set_web_runtime_download_failure(None);
+            set_web_runtime_download_percent(None);
             set_web_runtime_state(WebRuntimeState::Installing(
                 ComponentStoreProgressPhase::Checking,
             ));
         }
         self.refresh_web_runtime_views(cx);
 
-        let (progress_tx, mut progress_rx) = mpsc::unbounded();
+        let (progress_tx, mut progress_rx) =
+            mpsc::unbounded::<crate::component_store::ComponentStoreProgress>();
         cx.spawn(async move |this, cx| {
-            while let Some(phase) = progress_rx.next().await {
+            let mut last_phase = None;
+            while let Some(progress) = progress_rx.next().await {
+                let phase = progress.phase;
                 let _ = this.update(cx, |this, cx| {
                     if this.cef_component_install_generation != generation {
                         return;
                     }
                     if started {
-                        this.plugin_settings_action_progress.insert("cef", phase);
-                    } else {
+                        if last_phase != Some(phase) {
+                            this.plugin_settings_action_progress.insert("cef", phase);
+                            this.refresh_web_runtime_views(cx);
+                        }
+                        return;
+                    }
+                    // A report read after the result came in must not turn a failed download
+                    // back into a running one.
+                    if !matches!(web_runtime_state(), WebRuntimeState::Installing(_)) {
+                        return;
+                    }
+                    // The download reports every chunk; the views redraw when the phase or the
+                    // whole percentage they show changes. No "0%" while it is still connecting.
+                    let percent = (phase == ComponentStoreProgressPhase::Downloading
+                        && progress.size_bytes > 0
+                        && progress.downloaded_bytes > 0)
+                        .then(|| {
+                            (progress.downloaded_bytes.saturating_mul(100) / progress.size_bytes)
+                                .min(100) as u8
+                        });
+                    let percent_changed = set_web_runtime_download_percent(percent);
+                    if last_phase != Some(phase) {
                         set_web_runtime_state(WebRuntimeState::Installing(phase));
+                    } else if !percent_changed {
+                        return;
                     }
                     this.refresh_web_runtime_views(cx);
                 });
+                last_phase = Some(phase);
             }
         })
         .detach();
@@ -263,7 +292,14 @@ impl GhostexGpuiApp {
                         this.plugin_settings_action_errors
                             .insert("cef", web_runtime_install_failure_notice(&error));
                     }
-                    Err(_) => {
+                    Err(error) => {
+                        set_web_runtime_download_failure(Some(
+                            if crate::component_store::is_no_connection_failure(&error) {
+                                WebRuntimeDownloadFailure::Offline
+                            } else {
+                                WebRuntimeDownloadFailure::Other
+                            },
+                        ));
                         set_web_runtime_state(WebRuntimeState::NotInstalled);
                         this.retry_web_runtime_download_later(cx);
                     }
@@ -284,7 +320,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:CefRuntime 2026-12-03 DECISION:
-    /// User: a failed or offline download stays quiet ("without showing the user like a big message or anything like that"). The web views keep saying the browser component is loading, nothing pops up, and the download is tried again after `WEB_RUNTIME_RETRY_DELAYS` while Ghostex runs and at the next launch. The reason is in the host log (`gpui.cefRuntime.installFailed`).
+    /// User: no off switch for the background download ("no it always downloads", Q351); when it fails, say so with a Try again link ("yes but show me how", then "ok fine" on the approved page, Q352). Every web view that says the browser component is loading says instead "Couldn't download the browser component", that Ghostex tries again by itself in a few minutes (or, offline, when you're back online), and a plain Try again link that starts a download now; nothing pops up and no size is shown. The download is still tried again after `WEB_RUNTIME_RETRY_DELAYS` while Ghostex runs and at the next launch, and the reason is in the host log (`gpui.cefRuntime.installFailed`). Supersedes the earlier 2026-12-03 decision that a failed download stays quiet behind the loading line.
     fn retry_web_runtime_download_later(&mut self, cx: &mut gpui::Context<Self>) {
         use std::sync::atomic::Ordering;
         if WEB_RUNTIME_RETRY_WAITING.swap(true, Ordering::Relaxed) {
@@ -307,6 +343,14 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// The failed download's Try again link: a download starts now, and the quiet retry already
+    /// waiting keeps its time (CDXC:CefRuntime 2026-12-03 above).
+    pub(crate) fn try_web_runtime_download_again(&mut self, cx: &mut gpui::Context<Self>) {
+        if web_runtime_download_failure().is_some() {
+            self.install_web_runtime(false, cx);
+        }
     }
 
     /// Retry on a web view: install the runtime when none is on disk, download a clean copy
