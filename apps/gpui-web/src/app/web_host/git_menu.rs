@@ -104,8 +104,10 @@ impl GhostexGpuiApp {
         }
         let trigger = self.web_host.git_button_bounds.get()?;
         let mut rows: Vec<AnyElement> = Vec::new();
+        // While a read or an action runs the state it has stays drawn, as on the desktop
+        // (`CDXC:Git 2026-12-03`, titlebar/popup_menu_builders.rs).
         match self.titlebar_git_menu_state.as_ref() {
-            Some(state) if !state.is_busy && state.is_repo => {
+            Some(state) if state.is_repo => {
                 rows.push(Self::web_git_menu_heading("Status"));
                 rows.push(
                     self.web_git_menu_row(

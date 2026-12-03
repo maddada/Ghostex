@@ -142,10 +142,15 @@ impl GhostexGpuiApp {
             titlebar_popup_menu_with_scroll_behavior(menu, width, max_height, scrollable)
                 .check_side(Side::Right);
 
+        // CDXC:Git 2026-12-03 WHY: user: "when i click on the button there it always shows like
+        // this [Loading Git state...] <- why does it take long to load!! (even tho it was showing
+        // down arrow 4 before i clicked on it". While a read or an action runs the menu keeps
+        // drawing the state it has, its actions disabled as "Git action already running.", and
+        // redraws in place when the read answers; only a project never read yet says Loading.
         let Some(state) = self
             .titlebar_git_menu_state
             .as_ref()
-            .filter(|state| !state.is_busy)
+            .filter(|state| !state.is_busy || state.is_repo)
         else {
             return menu.menu_element_with_disabled(
                 Box::new(CopyGpuiTitlebarGitBranch),

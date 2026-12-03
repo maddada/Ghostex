@@ -720,9 +720,18 @@ fn changed_paths(repo: &std::path::Path) -> Vec<String> {
 }
 
 /// Whether a repo has commits to push: ahead of its upstream, or, with none, commits its default
-/// branch lacks.
-fn repo_has_unpushed_work(repo: &std::path::Path) -> bool {
+/// branch lacks. A submodule detached at the commit its project records (`submodule_of`) has none
+/// of its own (`CDXC:Git 2026-12-03`, multi_repo/sync.rs).
+fn repo_has_unpushed_work(
+    repo: &std::path::Path,
+    submodule_of: Option<(&std::path::Path, &crate::multi_repo::RepoEntry)>,
+) -> bool {
     use crate::multi_repo::git;
+    if submodule_of.is_some_and(|(root, entry)| {
+        crate::multi_repo::sync::detached_at_recorded_commit(root, entry)
+    }) {
+        return false;
+    }
     if let Some(counts) = git::read(
         repo,
         &["rev-list", "--count", "--left-right", "@{upstream}...HEAD"],
@@ -734,16 +743,7 @@ fn repo_has_unpushed_work(repo: &std::path::Path) -> bool {
             .unwrap_or(0)
             > 0;
     }
-    let Some(default) = git::default_branch(repo) else {
-        return false;
-    };
-    if git::current_branch(repo).as_deref() == Some(default.as_str()) {
-        return false;
-    }
-    git::read(repo, &["rev-list", "--count", &format!("{default}..HEAD")])
-        .and_then(|count| count.parse::<u64>().ok())
-        .unwrap_or(0)
-        > 0
+    crate::multi_repo::sync::commits_beyond_default_branch(repo)
 }
 
 /// `runGitShipWorkflow` for a project with several repos. Each repo with picked files (every
@@ -800,6 +800,22 @@ async fn run_multi_repo_ship(
         }
     }
     let sends = flags.push || flags.sync || flags.pull_request;
+    use crate::multi_repo::RepoKind;
+    let root_path = set
+        .repos
+        .iter()
+        .find(|repo| repo.kind == RepoKind::Root)
+        .map(|repo| std::path::PathBuf::from(&repo.path));
+    let submodules: Vec<crate::multi_repo::RepoEntry> = set
+        .repos
+        .iter()
+        .filter(|repo| repo.kind == RepoKind::Submodule)
+        .cloned()
+        .collect();
+    let mut submodule_outcomes: Vec<(
+        crate::multi_repo::RepoEntry,
+        crate::multi_repo::sync::SubmoduleOutcome,
+    )> = Vec::new();
     let mut results: Vec<Value> = Vec::new();
     let (mut tried, mut failed) = (0usize, 0usize);
     let mut any_committed = false;
@@ -844,19 +860,61 @@ async fn run_multi_repo_ship(
             }
         }
         if sends && error.is_none() {
+            // CDXC:Git 2026-12-03: Sync syncs every repo with a branch that is ahead of or
+            // behind its upstream, and always the project's own repo (its pull fetches, as one
+            // repo's does); a detached submodule is brought along by that pull instead
+            // (multi_repo/sync.rs).
             let path = std::path::PathBuf::from(&repo.path);
-            let has_work = tokio::task::spawn_blocking(move || repo_has_unpushed_work(&path))
-                .await
-                .unwrap_or(false);
+            let entry = repo.clone();
+            let root = root_path.clone();
+            let sync = flags.sync;
+            let has_work = tokio::task::spawn_blocking(move || {
+                if sync {
+                    entry.kind == RepoKind::Root
+                        || crate::multi_repo::sync::has_branch_to_sync(&path)
+                } else {
+                    let submodule_of = root
+                        .as_deref()
+                        .filter(|_| entry.kind == RepoKind::Submodule)
+                        .map(|root| (root, &entry));
+                    repo_has_unpushed_work(&path, submodule_of)
+                }
+            })
+            .await
+            .unwrap_or(false);
             if has_work {
                 if paths.is_none() {
                     tried += 1;
                 }
+                let moves_submodules =
+                    flags.sync && repo.kind == RepoKind::Root && !submodules.is_empty();
+                let before = match moves_submodules {
+                    true => {
+                        let root = std::path::PathBuf::from(&repo.path);
+                        let submodules = submodules.clone();
+                        tokio::task::spawn_blocking(move || {
+                            crate::multi_repo::sync::submodules_before(&root, &submodules)
+                        })
+                        .await
+                        .unwrap_or_default()
+                    }
+                    false => Vec::new(),
+                };
                 let pushed = if flags.sync {
                     sync_current_branch(&all_projects, repo_id).await
                 } else {
                     push_current_branch(&all_projects, repo_id).await
                 };
+                if pushed.is_ok() && !before.is_empty() {
+                    let root = std::path::PathBuf::from(&repo.path);
+                    submodule_outcomes.extend(
+                        tokio::task::spawn_blocking(move || {
+                            crate::multi_repo::sync::update_moved_submodules(&root, before)
+                        })
+                        .await
+                        .unwrap_or_default(),
+                    );
+                }
                 match pushed {
                     Ok(()) => {
                         row["pushed"] = json!(true);
@@ -894,6 +952,40 @@ async fn run_multi_repo_ship(
             results.push(row);
         }
     }
+    // The submodules the project's pull moved: brought along, or kept with the reason.
+    for (entry, outcome) in submodule_outcomes {
+        use crate::multi_repo::sync::SubmoduleOutcome;
+        let (updated, problem) = match outcome {
+            SubmoduleOutcome::Updated => (true, None),
+            SubmoduleOutcome::Kept(reason) | SubmoduleOutcome::Failed(reason) => {
+                (false, Some(reason))
+            }
+        };
+        let row = match results
+            .iter_mut()
+            .find(|row| row.get("rel").and_then(Value::as_str) == Some(entry.rel.as_str()))
+        {
+            Some(row) => row,
+            None => {
+                results.push(json!({
+                    "name": entry.name,
+                    "rel": entry.rel,
+                    "committed": false,
+                    "pushed": false,
+                    "pullRequest": Value::Null,
+                    "error": Value::Null,
+                }));
+                results.last_mut().expect("just pushed")
+            }
+        };
+        if updated {
+            row["submoduleUpdated"] = json!(true);
+        }
+        if let Some(problem) = problem.filter(|_| row["error"].is_null()) {
+            row["error"] = json!(problem);
+            failed += 1;
+        }
+    }
     // Back in the project's order for the list the client shows.
     results.sort_by_key(|row| {
         set.repos
@@ -904,7 +996,10 @@ async fn run_multi_repo_ship(
     // Even when every repo failed the answer is the list, so the client shows each repo's
     // reason with Try again (Q5276); `failed` says how many.
     if commit.is_none() && sends && tried == 0 {
-        return Err(failure("No repo has commits to push."));
+        return Err(failure(match flags.sync {
+            true => "No repo has commits to sync.",
+            false => "No repo has commits to push.",
+        }));
     }
     Ok(json!({
         "committed": any_committed,

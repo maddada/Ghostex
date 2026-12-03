@@ -31,6 +31,7 @@ pub mod git;
 pub mod note;
 pub mod record;
 pub mod session_folder;
+pub mod sync;
 
 use serde::{Deserialize, Serialize};
 
