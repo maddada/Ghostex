@@ -136,7 +136,7 @@ fn monospace_width(text: &str) -> usize {
 /// show in a monospace box, so its columns stay straight when pasted there.
 ///
 /// CDXC:SessionChat 2026-12-03 DECISION:
-/// User picked "Build now" for "Copy a table as a picture or for chat apps" (Q5380, 28 Nov proposal: "A small menu on tables with For chat apps and As picture"). For chat apps pastes "Lined-up columns in a code block" (options page Q5872, recommended): the header, a dashed rule, then one line per row, two spaces between columns, columns the delimiter row aligns right padded on the left.
+/// User picked "Build now" for "Copy a table as a picture or for chat apps" (Q5380, 28 Nov proposal: "A small menu on tables with For chat apps and As picture"). For chat apps pastes "Lined-up columns in a code block" (options page Q5872, the user's pick): the header, a dashed rule, then one line per row, two spaces between columns, columns the delimiter row aligns right padded on the left.
 pub(crate) fn table_chat_text(source: &str) -> String {
     let rows = table_rows(source);
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);

@@ -521,7 +521,7 @@ const TABLE_MENU_TRIGGER: &str = "chat-table-more";
 /// The rows of a table's ⋯ copy menu: For chat apps, then As picture where this host can draw one.
 ///
 /// CDXC:SessionChat 2026-12-03 DECISION:
-/// User picked "Build now" for "Copy a table as a picture or for chat apps" (Q5380; the 28 Nov proposal: "A small menu on tables with For chat apps and As picture, drawn from the existing table preview"). The options page recommended "MD and CSV stay, a ... button holds the new two" (Q5870), the picture "As it looks in the chat" (Q5871) and For chat apps "Lined-up columns in a code block" (Q5872); built that way while the page waits for the user's picks.
+/// User picked "Build now" for "Copy a table as a picture or for chat apps" (Q5380; the 28 Nov proposal: "A small menu on tables with For chat apps and As picture, drawn from the existing table preview"). On the options page (3 Dec) the user picked "MD and CSV stay, a ... button holds the new two" (Q5870, "more menu"), the picture "As it looks in the chat" (Q5871, "as on screen") and For chat apps "Lined-up columns in a code block" (Q5872, "code block"). The phone has the same menu (Q5876, "both").
 fn table_menu_rows(source: &str) -> Vec<Value> {
     let mut rows = vec![json!({
         "label": "Copy for chat apps",

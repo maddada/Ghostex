@@ -2,7 +2,7 @@
 //! RaTeX (`math_render.rs`) and drawn inside the answer's text view as Markdown plugins.
 //!
 //! CDXC:SessionChat 2026-12-03 DECISION:
-//! User picked "Build now" for "Maths formulas" (Q5381; the 28 Nov proposal: "Render each formula to a picture and cache it, the way diagrams already are"; the 3 Dec card: "Docs already typesets maths (native_docs/blocks.rs), which the chat can reuse"). Built with the options page's recommended looks while it waits for the user's picks: formulas on their own line and inside sentences are both typeset (Q5873), one on its own line sits centred with no frame and shows a copy button for its LaTeX on hover (Q5874), and there is no setting, since a formula that cannot be typeset shows as written (Q5875). Copying the answer still copies the LaTeX, because each formula keeps its source as its Markdown.
+//! User picked "Build now" for "Maths formulas" (Q5381; the 28 Nov proposal: "Render each formula to a picture and cache it, the way diagrams already are"; the 3 Dec card: "Docs already typesets maths (native_docs/blocks.rs), which the chat can reuse"). The user's picks on the options page (3 Dec): formulas on their own line and inside sentences are both typeset (Q5873, "both"), one on its own line sits in a card like code blocks, a Formula header with Copy (Q5874, "card"; the page recommended centred with no frame), and there is no setting, since a formula that cannot be typeset shows as written (Q5875, "always on"). Copying the answer still copies the LaTeX, because each formula keeps its source as its Markdown.
 //!
 //! A `$` pair only counts as a formula the way Pandoc reads it: the opening `$` has a character
 //! right after it, the closing one a character right before it and no digit after it, so prices
@@ -89,6 +89,8 @@ struct MathPlugin {
     color: Hsla,
     muted: Hsla,
     border: Hsla,
+    /// A fenced code block's fill, which a formula's card takes too.
+    fill: Hsla,
     /// The answer's text size in logical pixels, which a formula on its own line is set from.
     text_size: f32,
     scale: f32,
@@ -161,38 +163,44 @@ impl MarkdownPlugin for MathPlugin {
         let id = hash.finish();
         let copied = latex.clone();
         let hover = self.border;
+        // The card a fenced code block sits in (`markdown_style::text_style`): the code fill, the
+        // chat's border, 12px corners, and a header row with its label and Copy
+        // (`code_block::header`).
         div()
             .id(("chat-math", id))
-            .group("chat-math-block")
-            .relative()
             .w_full()
-            .py(px(4.0 * s))
-            .overflow_x_scroll()
             .flex()
-            .justify_center()
-            .child(
-                img(typeset.image.clone())
-                    .flex_none()
-                    .w(px(typeset.width))
-                    .h(px(typeset.height)),
-            )
+            .flex_col()
+            .bg(self.fill)
+            .border_1()
+            .border_color(self.border)
+            .rounded(px(12.0 * s))
+            .overflow_hidden()
             .child(
                 div()
-                    .id(("chat-math-copy", id))
-                    .absolute()
-                    .right_0()
-                    .top_0()
-                    .bottom_0()
                     .flex()
                     .items_center()
-                    .opacity(0.0)
-                    .group_hover("chat-math-block", |style| style.opacity(1.0))
+                    .justify_between()
+                    .gap(px(8.0 * s))
+                    .w_full()
+                    .pl(px(12.0 * s))
+                    .pr(px(6.0 * s))
+                    .py(px(2.0 * s))
+                    .border_b(px(1.0))
+                    .border_color(self.border)
                     .child(
                         div()
-                            .id(("chat-math-copy-button", id))
+                            .text_size(px(11.0 * s))
+                            .text_color(self.muted)
+                            .child("Formula"),
+                    )
+                    .child(
+                        div()
+                            .id(("chat-math-copy", id))
                             .role(gpui::Role::Button)
                             .aria_label("Copy LaTeX")
                             .flex()
+                            .flex_shrink_0()
                             .items_center()
                             .justify_center()
                             .size(px(22.0 * s))
@@ -216,6 +224,23 @@ impl MarkdownPlugin for MathPlugin {
                                     cx,
                                 );
                             }),
+                    ),
+            )
+            .child(
+                // A formula wider than the card scrolls sideways inside it.
+                div()
+                    .id(("chat-math-body", id))
+                    .w_full()
+                    .overflow_x_scroll()
+                    .px(px(12.0 * s))
+                    .py(px(10.0 * s))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        img(typeset.image.clone())
+                            .flex_none()
+                            .w(px(typeset.width))
+                            .h(px(typeset.height)),
                     ),
             )
             .into_any_element()
@@ -251,6 +276,7 @@ pub(super) fn extensions(color: Hsla, text_size: f32, p: &ChatAppearance) -> Mar
         color,
         muted: p.muted,
         border: p.border,
+        fill: super::markdown_style::fenced_code_fill(p),
         text_size: text_size * p.scale,
         scale: p.scale,
     };

@@ -20,6 +20,12 @@ ghostex-gx-chat-json = { path = "../gx-chat-json" }
 ghostex-gx-cloud = { path = "../gx-cloud" }
 # CDXC:ProjectBoard 2026-11-13 WHY: the phone's Beads screen arranges beads with the desktop's Tree rules (`beads_view::json_api::tree`).
 ghostex-gx-core = { path = "../gx-core" }
+# CDXC:SessionChat 2026-12-03 WHY: the phone's chat typesets maths formulas here (`typesetMath`, src/math.rs) with RaTeX, the engine the desktop chat uses; ratex-svg's embedded KaTeX fonts write each glyph as an outline path, so the phone needs no maths fonts.
+ratex-parser = "0.1.16"
+ratex-layout = "0.1.16"
+ratex-types = "0.1.16"
+ratex-svg = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
+serde_json = "1"
 
 [profile.release]
 # wasm32 cannot unwind: a panic traps the instance, and the page treats that as every core gone.
