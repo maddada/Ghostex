@@ -59,7 +59,7 @@ fn segmented<V: 'static>(
         div()
             .id(SharedString::from(format!("{id}-segment-{index}")))
             .role(gpui::Role::RadioButton)
-            .aria_label(option.label.clone())
+            .aria_label(tr_text(option.label.clone()))
             .aria_toggled(a11y_toggled(pressed))
             .flex_shrink_0()
             .h_full()
@@ -82,7 +82,7 @@ fn segmented<V: 'static>(
                     on_select(this, value.clone(), window, cx);
                 }
             })
-            .child(option.label.clone())
+            .child(tr_text(option.label.clone()))
     });
     h_flex()
         .id(SharedString::from(format!("{id}-segmented")))
@@ -197,6 +197,6 @@ pub(crate) fn custom_note(p: &SettingsPalette) -> AnyElement {
     div()
         .text_size(px(13.0))
         .text_color(hsla(p.muted))
-        .child("Custom")
+        .child(ghostex_i18n::tr("Custom"))
         .into_any_element()
 }

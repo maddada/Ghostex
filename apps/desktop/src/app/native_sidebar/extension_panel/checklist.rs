@@ -61,7 +61,13 @@ impl GhostexGpuiApp {
                         .path(gpui_sidebar_command_icon_asset_path(Some("plus")))
                         .text_color(appearance.muted),
                 )
-                .child(div().flex_1().min_w_0().truncate().child("Add item"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(ghostex_i18n::tr("Add item")),
+                )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     cx.stop_propagation();
                     app.begin_native_panel_item_editor(

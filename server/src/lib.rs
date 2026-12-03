@@ -82,6 +82,8 @@ pub(crate) mod http_agent;
 pub mod http_client;
 pub mod identity;
 pub mod ids;
+/// The language files gxserver downloads for the app (CDXC:Languages 2026-12-03).
+pub(crate) mod languages;
 pub(crate) mod live_activity;
 pub mod logging;
 pub(crate) mod machine_extensions;

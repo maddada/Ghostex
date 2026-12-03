@@ -202,6 +202,8 @@ prepare_cef_component() {
 	mkdir -p "$APP_DIR/resources"
 	# Collab, the sharing extension gxserver downloads when the owner installs it (server/src/collab_shim/install.rs); release builds only.
 	"$REPO_ROOT/tooling/collab/seal-component.sh" "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
+	# The language files gxserver downloads when the Language setting picks one (server/src/languages.rs); release builds only.
+	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
 	node "$REPO_ROOT/tooling/release-gpui/on-demand-manifest.mjs" seal \
 		--build-manifest "$build_manifest" \
 		--component-manifest "$component_manifest" \

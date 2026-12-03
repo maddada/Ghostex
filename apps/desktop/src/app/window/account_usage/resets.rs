@@ -56,7 +56,7 @@ impl AccountUsagePanel {
                                         }
                                     },
                                 ))
-                                .child("Use"),
+                                .child(ghostex_i18n::tr("Use")),
                         )
                     })
                     .into_any_element()
@@ -184,7 +184,7 @@ impl AccountUsagePanel {
                                     this.cancel_reset(cx);
                                 }
                             }))
-                            .child("Cancel"),
+                            .child(ghostex_i18n::tr("Cancel")),
                     ),
             )
             .into_any_element()

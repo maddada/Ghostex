@@ -617,7 +617,7 @@ impl ProjectsTab {
                 div()
                     .text_size(px(13.0))
                     .text_color(gpui::Hsla::from(p.muted))
-                    .child("This project has no .env files."),
+                    .child(ghostex_i18n::tr("This project has no .env files.")),
             );
         }
         for file in files {

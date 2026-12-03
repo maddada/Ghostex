@@ -218,7 +218,7 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .truncate()
                     .font_weight(gpui::FontWeight::LIGHT)
-                    .child("New bot"),
+                    .child(ghostex_i18n::tr("New bot")),
             )
             .on_click(cx.listener(|app, _, _, cx| {
                 cx.stop_propagation();

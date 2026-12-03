@@ -226,7 +226,7 @@ impl AgentsTab {
                         // CDXC:AgentHooks 2026-11-13 WHY: Claude Code, Codex and OpenCode need no
                         // hook (server/src/agent_hooks/hook_free.rs), so the card no longer says
                         // hooks are what make resume work; Use agent hooks is in the Advanced fold.
-                        .child("Claude Code, Codex and OpenCode need no hook. Other agents use one to resume the exact conversation after sleep, reload or restart."),
+                        .child(ghostex_i18n::tr("Claude Code, Codex and OpenCode need no hook. Other agents use one to resume the exact conversation after sleep, reload or restart.")),
                 )
                 .child(small(summary));
             if let Some(status) = &status {
@@ -307,7 +307,7 @@ impl AgentsTab {
                     16.0,
                     p.foreground,
                 ))
-                .child("Copy hook folder")
+                .child(ghostex_i18n::tr("Copy hook folder"))
         });
         let row = h_flex()
             .id("agents-hooks-uninstall-all")
@@ -332,7 +332,7 @@ impl AgentsTab {
                 cx.notify();
             })
             .child(settings_icon(icons::TRASH, 16.0, p.foreground))
-            .child("Uninstall all");
+            .child(ghostex_i18n::tr("Uninstall all"));
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)

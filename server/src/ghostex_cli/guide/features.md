@@ -9800,6 +9800,38 @@ with Regular picked. Settings keys: `chatComposerModePicker`,
 `chatQuietViewCalm`, plus the Quiet View and Card details keys; open the page
 with `ghostex settings open --tab experience`.
 
+## Language (Settings > Experience > Language)
+
+Ghostex's own words can show in English, Bahasa Indonesia, Русский (Russian),
+简体中文 (Chinese, Simplified), 日本語 (Japanese), Français, Deutsch, Português
+(Brasil), Español, Polski or Türkçe. Pick one in the Language row, the first row
+of Settings > Experience; the computer and the browser build switch at once.
+The phone has its own Language row at the top of its Settings > Experience.
+Ghostex starts in English on every computer and phone, whatever the system's
+language, until you pick one, and it never asks. What is translated: Settings
+(its pages, rows, explanations, buttons and search), the dialogs, the
+sidebar's menus, tooltips and the menu bar on the computer, and the phone's
+Settings and its shared screens. Chats, what agents write, and names of
+projects, sessions and files stay as they are; anything not translated yet
+shows in English. Settings search finds rows by their English words too.
+Settings key: `language` (`en`, `id`, `ru`, `zh-CN`, `ja`, `fr`, `de`,
+`pt-BR`, `es`, `pl`, `tr`; default `en`), for example
+`ghostex settings set language de`.
+
+English is built in; every other language downloads when you pick it (about
+150 to 200 KB, one file per language), so the app download carries none of
+them. A status line under the Language row says "Downloading Deutsch (170
+KB)…" until it arrives and the words switch. Offline or failed, it says
+"Couldn't download Deutsch, so Ghostex stays in English." with Try again, and
+it tries again at the next start too. The computer's files come from Ghostex's
+components repository, checked against the size, fingerprint and Ghostex
+signature sealed into the release (like the Code editor and Collab); the
+phone's come from its update server and are checked against the fingerprint in
+its signed update. After an app update, a language whose words changed
+downloads again in the background at the first start while the old file stays
+in use; nothing downloads when nothing changed, and old files are removed. The
+CLI and the browser build use the same download.
+
 ## Appearance and app
 
 Reset all settings to defaults (Settings > About) puts every setting and the app

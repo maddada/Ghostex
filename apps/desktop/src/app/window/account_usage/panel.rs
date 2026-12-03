@@ -631,7 +631,7 @@ impl AccountUsagePanel {
                             .text_color(chrome_ink().opacity(0.90))
                             .hover(|this| this.underline())
                             .on_click(ignore(row, false))
-                            .child("Undo"),
+                            .child(ghostex_i18n::tr("Undo")),
                     )
             })
             .collect::<Vec<_>>();
@@ -684,7 +684,7 @@ impl AccountUsagePanel {
                             key_run(cx);
                         }
                     })
-                    .child("Sign in again"),
+                    .child(ghostex_i18n::tr("Sign in again")),
                 )
                 .child(
                     div()

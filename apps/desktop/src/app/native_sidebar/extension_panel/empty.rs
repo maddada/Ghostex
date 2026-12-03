@@ -45,7 +45,7 @@ impl GhostexGpuiApp {
                 .border_color(appearance.foreground.opacity(0.12))
                 .text_size(px(12.0 * scale))
                 .hover(|button| button.bg(appearance.hover))
-                .child("Open")
+                .child(ghostex_i18n::tr("Open"))
                 .on_click(cx.listener(move |app, _, window, cx| {
                     cx.stop_propagation();
                     app.run_native_panel_action(

@@ -893,7 +893,7 @@ fn icon_picker_popover<V: SettingsPage>(
             .text_size(px(12.0))
             .text_center()
             .text_color(hsla(p.muted))
-            .child("No matching icons")
+            .child(ghostex_i18n::tr("No matching icons"))
             .into_any_element()
     } else {
         v_flex()
@@ -1126,7 +1126,7 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                                 .text_size(px(14.0))
                                 .line_height(px(18.9))
                                 .text_color(hsla(p.foreground))
-                                .child("Tag filter list"),
+                                .child(ghostex_i18n::tr("Tag filter list")),
                         )
                         .child(
                             div()
@@ -1325,7 +1325,7 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(hsla(p.muted))
-                                            .child("Status"),
+                                            .child(ghostex_i18n::tr("Status")),
                                     )
                                 }),
                         ),

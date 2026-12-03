@@ -356,7 +356,7 @@ impl GpuiOnboardingWindow {
                             .text_size(s.px(17.0))
                             .font_weight(gpui::FontWeight(500.0))
                             .text_color(hex(0xeef1f7))
-                            .child("Looking for agents"),
+                            .child(ghostex_i18n::tr("Looking for agents")),
                     )
                     .child(
                         div()
@@ -374,10 +374,10 @@ impl GpuiOnboardingWindow {
                             .map(|this| {
                                 if scanning {
                                     this.child(spinner(s, 18.0, 2.0, self.opened_at, now))
-                                        .child("Scanning...")
+                                        .child(ghostex_i18n::tr("Scanning..."))
                                 } else {
                                     this.child(icon(s, "checkCircle", 16.0, 1.6, hex(0x3be3a2)))
-                                        .child("Complete")
+                                        .child(ghostex_i18n::tr("Complete"))
                                 }
                             }),
                     )
@@ -432,7 +432,7 @@ impl GpuiOnboardingWindow {
                             } else {
                                 icon(s, "refresh", 15.0, 1.6, color)
                             })
-                            .child("Rescan");
+                            .child(ghostex_i18n::tr("Rescan"));
                         // A disabled button is out of the tab order.
                         if rescan_enabled {
                             self.control(

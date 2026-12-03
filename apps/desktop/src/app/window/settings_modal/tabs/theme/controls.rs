@@ -310,7 +310,7 @@ pub(super) fn appearance_card(
                 .line_height(px(18.57))
                 .text_color(hsla(if selected { p.foreground } else { p.muted }))
                 .when(selected, |this| this.font_weight(gpui::FontWeight::MEDIUM))
-                .child(label.to_string()),
+                .child(ghostex_i18n::tr(label).to_string()),
         )
         .into_any_element()
 }

@@ -758,7 +758,7 @@ impl GpuiAddProjectModalWindow {
                 .py(px(10.0))
                 .text_size(px(12.0))
                 .text_color(hsla(skin.muted()))
-                .child("Loading your GitHub repositories…")
+                .child(ghostex_i18n::tr("Loading your GitHub repositories…"))
                 .into_any_element(),
             RepoList::Failed(detail) => v_flex()
                 .gap(px(8.0))
@@ -1007,7 +1007,7 @@ impl GpuiAddProjectModalWindow {
                         this.submit_clone_sheet(window, cx);
                     }))
                     .child(div().flex_shrink_0().child(modal_icon(ICON_GITHUB, 13.0, skin.muted())))
-                    .child(div().flex_shrink_0().child("Clone"))
+                    .child(div().flex_shrink_0().child(ghostex_i18n::tr("Clone")))
                     .child(
                         div()
                             .min_w_0()
@@ -1021,7 +1021,7 @@ impl GpuiAddProjectModalWindow {
                             .flex_shrink_0()
                             .text_size(px(11.5))
                             .text_color(hsla(skin.muted()))
-                            .child("Enter"),
+                            .child(ghostex_i18n::tr("Enter")),
                     ),
             )
             .child(
@@ -1032,7 +1032,7 @@ impl GpuiAddProjectModalWindow {
                     .text_size(px(11.5))
                     .line_height(px(15.0))
                     .text_color(hsla(skin.muted()))
-                    .child("Not one of your repositories. Ghostex looks it up on GitHub when you pick it."),
+                    .child(ghostex_i18n::tr("Not one of your repositories. Ghostex looks it up on GitHub when you pick it.")),
             )
             .into_any_element()
     }

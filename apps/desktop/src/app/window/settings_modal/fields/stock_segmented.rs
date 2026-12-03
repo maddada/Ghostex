@@ -35,7 +35,7 @@ pub(crate) fn stock_segmented<V: 'static>(
         h_flex()
             .id((id.clone(), index))
             .role(gpui::Role::RadioButton)
-            .aria_label(label.clone())
+            .aria_label(tr_text(label.clone()))
             .aria_toggled(a11y_toggled(pressed))
             .when(stretch, |this| this.flex_1().flex_basis(px(0.0)).min_w_0())
             .when(!stretch, |this| this.flex_shrink_0())
@@ -69,7 +69,7 @@ pub(crate) fn stock_segmented<V: 'static>(
                     }
                 })
             })
-            .child(label.clone())
+            .child(tr_text(label.clone()))
     });
     h_flex()
         .id(id.clone())

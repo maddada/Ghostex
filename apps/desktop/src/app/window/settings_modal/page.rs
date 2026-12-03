@@ -84,7 +84,7 @@ fn with_page_header(
                 .line_height(px(26.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(hsla(p.foreground))
-                .child(tab.title()),
+                .child(ghostex_i18n::tr(tab.title())),
         )
         .when_some(intro, |header, intro| {
             header.child(
@@ -92,7 +92,7 @@ fn with_page_header(
                     .text_size(px(13.5))
                     .line_height(px(19.0))
                     .text_color(hsla(p.muted))
-                    .child(intro),
+                    .child(ghostex_i18n::tr(&intro).to_string()),
             )
         });
     let mut blocks = blocks;

@@ -222,7 +222,7 @@ fn ssh_row(
             Some(
                 row_value(t)
                     .child(spinner("current-machine-ssh-checking", 14.0, t.muted, 900))
-                    .child("Checking…")
+                    .child(ghostex_i18n::tr("Checking…"))
                     .into_any_element(),
             ),
         ),
@@ -231,7 +231,7 @@ fn ssh_row(
             Some(
                 row_value(t)
                     .child(settings_icon(ICON_CIRCLE_CHECK_FILLED, 14.0, t.success))
-                    .child("On")
+                    .child(ghostex_i18n::tr("On"))
                     .into_any_element(),
             ),
         ),
@@ -243,7 +243,7 @@ fn ssh_row(
                 Some(
                     row_value(t)
                         .child(settings_icon(ICON_ALERT, 14.0, t.warn))
-                        .child("Off")
+                        .child(ghostex_i18n::tr("Off"))
                         .into_any_element(),
                 ),
             ))
@@ -297,18 +297,18 @@ pub(super) fn ssh_status_line(
                 t.muted,
                 900,
             ))
-            .child("Checking SSH access…")
+            .child(ghostex_i18n::tr("Checking SSH access…"))
             .into_any_element();
     };
     if enabled {
         return line
             .child(settings_icon(ICON_CIRCLE_CHECK_FILLED, 14.0, t.success))
-            .child("SSH access is on")
+            .child(ghostex_i18n::tr("SSH access is on"))
             .into_any_element();
     }
     let link_color = t.foreground;
     line.child(settings_icon(ICON_ALERT, 14.0, t.warn))
-        .child("SSH access is off:")
+        .child(ghostex_i18n::tr("SSH access is off:"))
         .child(
             div()
                 .id(SharedString::from(format!("{id}-link")))

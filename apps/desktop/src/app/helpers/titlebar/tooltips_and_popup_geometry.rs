@@ -14,6 +14,7 @@ pub(crate) fn titlebar_svg_icon(
 /// CDXC:Titlebar 2026-09-19 DECISION:
 /// User: a titlebar button tooltip names the button and then the hotkey assigned to it in Settings > Hotkeys, so rebinding the action there changes the tooltip too. Actions left unassigned show the label alone.
 pub(crate) fn titlebar_tooltip_label(label: &str, action_id: &str) -> gpui::SharedString {
+    let label = ghostex_i18n::tr(label);
     match gpui_configured_hotkey_label(action_id) {
         Some(shortcut) if !shortcut.is_empty() => format!("{label} ({shortcut})").into(),
         _ => label.to_string().into(),

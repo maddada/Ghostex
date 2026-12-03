@@ -628,7 +628,9 @@ pub(crate) trait DocsPictureHost: Sized + 'static {
                 false,
                 p,
             )
-            .tooltip(|window, cx| titlebar_tooltip("Open in picture viewer", window, cx))
+            .tooltip(|window, cx| {
+                titlebar_tooltip(ghostex_i18n::tr("Open in picture viewer"), window, cx)
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.docs_open_picture_viewer(&open_path, cx);
             }))
