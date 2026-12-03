@@ -2004,6 +2004,17 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     };
     let command = with_codex_no_daemon(agent_id, icon, &command);
     let command = with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace);
+    // A coordinator starts without its agent's own question tool where the agent can turn one
+    // off (CDXC:Coordinators 2026-12-03 in coordinators/question_ping.rs).
+    let command = if coordinator {
+        let family = default_agent_session_title_name(agent_id)
+            .map(|_| agent_id.to_string())
+            .or_else(|| icon.and_then(default_agent_icon_to_id).map(str::to_string))
+            .or_else(|| infer_agent_id_from_command_executable(&command));
+        crate::coordinators::coordinator_question_tool_off(family.as_deref(), &command)
+    } else {
+        command
+    };
     let command = crate::connectors::with_connector_tools(agent_id, icon, &command);
     // Last, so the steps above still read the program's own name (agent_cli/launch_path.rs).
     let command = crate::agent_cli::launch_path::with_reachable_program(&command);

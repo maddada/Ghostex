@@ -484,6 +484,44 @@ pub(crate) fn add_ghostex_item(
     Ok(item.tag)
 }
 
+/// A question a coordinator asked with its own question tool, filed as the to-do `ghostex
+/// needs-you add` would make of it: the same checks, its choices as answer buttons, and the
+/// recommended one starred (coordinators/question_ping.rs). Returns its tag, or the check's refusal.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_question_item(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+    answers: Vec<String>,
+    recommended: &str,
+) -> Result<String, DomainStateError> {
+    let free_text = answers.is_empty();
+    let new = NewItem {
+        title: title.to_string(),
+        detail: detail.to_string(),
+        command: String::new(),
+        answers,
+        recommended: recommended.to_string(),
+        free_text,
+    }
+    .checked()?;
+    crate::session_chat_open_questions::read_up_to_date(
+        state, db, repository, project_id, session_id,
+    );
+    let _lock = store::write_lock();
+    let session = session_of(repository, project_id, session_id)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let floor = tag_floor(db, project_id, session_id);
+    let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
+    store::write(db, project_id, session_id, &record)?;
+    changed(state, db, repository, project_id, session_id, &record);
+    Ok(item.tag)
+}
+
 /// Updates an open to-do [`add_ghostex_item`] made in place, keeping its tag, ask time,
 /// notification flag and snooze. Returns whether it was still open.
 pub(crate) fn update_ghostex_item(

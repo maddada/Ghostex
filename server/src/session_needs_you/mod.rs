@@ -27,10 +27,10 @@ pub(crate) const ASKS_GROUP_NAME: &str = "Pings";
 pub(crate) const INBOX_FULL_NAME: &str = "Session Inbox";
 
 pub(crate) use api::{
-    add_ghostex_item, drop_ghostex_item, ghostex_item_open, handle_needs_you_request, highest_tag,
-    hold_tags, insert_needs_you, needs_you_identity, reserve_tag, route_board_answer,
-    settle_chat_answers, todo_pill_answers, todo_question, todo_tags, turn_ended,
-    update_ghostex_item, SESSION_NEEDS_YOU_ENDPOINT,
+    add_ghostex_item, add_question_item, drop_ghostex_item, ghostex_item_open,
+    handle_needs_you_request, highest_tag, hold_tags, insert_needs_you, needs_you_identity,
+    reserve_tag, route_board_answer, settle_chat_answers, todo_pill_answers, todo_question,
+    todo_tags, turn_ended, update_ghostex_item, SESSION_NEEDS_YOU_ENDPOINT,
 };
 pub(crate) use runner::handle_board_command_op;
 pub(crate) use store::{had_open_since as had_open_todo_since, open_count, paste_refusal};
