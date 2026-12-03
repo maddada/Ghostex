@@ -10464,6 +10464,7 @@
         "toggleViewPanel": "cmd+alt+b",
         "expandViewPanel": "cmd+ctrl+e",
         "expandViewPanelFully": "cmd+ctrl+shift+e",
+        "popOutSidePanel": "",
         "renameActiveSession": "cmd+r",
         "openBrowserPane": "cmd+t",
         "switchAgentsView": "",
@@ -16258,6 +16259,13 @@
       "description": "Expand the side panel over the Agents Panel and hide the sidebar, or bring both back.",
       "defaultKey": "cmd+ctrl+shift+e",
       "terminalDefaultKey": "cmd+ctrl+shift+e"
+    },
+    {
+      "id": "popOutSidePanel",
+      "title": "Pop Out Side Panel",
+      "description": "Move the side panel, with all its tabs, into a window of its own, or bring it back.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
     },
     {
       "id": "renameActiveSession",

@@ -206,7 +206,7 @@ impl GhostexGpuiApp {
     /// pop-out and its expand control never drop to a row of their own. This supersedes the
     /// 2026-09-20 rule that an expanded panel moved the strip under the header.
     pub(crate) fn workarea_header_hosts_view_tab_strip(&self) -> bool {
-        self.view_panel_open()
+        self.view_panel_open() && !self.side_panel_popped_out()
     }
 
     /// CDXC:CommandPane 2026-09-20 WHY:

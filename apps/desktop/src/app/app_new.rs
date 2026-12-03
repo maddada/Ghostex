@@ -558,6 +558,7 @@ impl GhostexGpuiApp {
                 canvas: Default::default(),
                 native_kanban: Default::default(),
                 session_popups: Default::default(),
+                side_panel_windows: crate::app::side_panel_window::SidePanelWindows::load(),
                 native_beads: None,
                 floating_reveal: Default::default(),
                 ghostex_capture: Default::default(),

@@ -947,6 +947,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("toggleViewPanel", J::Str("cmd+alt+b")),
             ("expandViewPanel", J::Str("cmd+ctrl+e")),
             ("expandViewPanelFully", J::Str("cmd+ctrl+shift+e")),
+            ("popOutSidePanel", J::Str("")),
             ("renameActiveSession", J::Str("cmd+r")),
             ("openBrowserPane", J::Str("cmd+t")),
             ("switchAgentsView", J::Str("")),

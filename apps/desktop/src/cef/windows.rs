@@ -35,10 +35,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClientRect, GetForegroundWindow, GetParent, GetWindowLongPtrW,
     GetWindowThreadProcessId, HC_ACTION, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, KillTimer,
     LWA_ALPHA, MOUSEHOOKSTRUCT, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, USER_DEFAULT_SCREEN_DPI, WH_KEYBOARD, WH_MOUSE,
-    WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCDESTROY, WM_RBUTTONDOWN, WM_SIZE, WM_TIMER,
-    WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetParent, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, USER_DEFAULT_SCREEN_DPI,
+    WH_KEYBOARD, WH_MOUSE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCDESTROY, WM_RBUTTONDOWN,
+    WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
 };
 
 const PUMP_WINDOW_CLASS_NAME: &str = "GhostexGpuiCefMessagePump";
@@ -699,6 +699,27 @@ pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
 /// Not read on Windows: a Code window switch there waits out its fixed hold.
 pub(super) fn native_view_content_identity(_native_view: *mut c_void) -> u64 {
     0
+}
+
+/// Moves the page's child window into `parent` (another Ghostex window's HWND), keeping the page
+/// running: the side panel's own window (app/side_panel_window/). With `from`, only a page that is
+/// in `from`'s window moves.
+pub(super) fn reparent_pane_native_view(
+    view: *mut c_void,
+    parent: *mut c_void,
+    from: *mut c_void,
+) -> bool {
+    let hwnd: HWND = view.cast();
+    let parent: HWND = parent.cast();
+    if hwnd.is_null() || parent.is_null() {
+        return false;
+    }
+    let current = unsafe { GetParent(hwnd) };
+    if current == parent || (!from.is_null() && current != from as HWND) {
+        return false;
+    }
+    unsafe { SetParent(hwnd, parent) };
+    true
 }
 
 pub(super) fn order_native_view_front(native_view: *mut c_void) {

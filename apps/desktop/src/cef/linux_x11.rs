@@ -695,6 +695,39 @@ pub(super) fn detach_native_views_from_parent(parent: *mut c_void) {
     }
 }
 
+/// Moves the page's embed host into `parent` (another Ghostex window's X11 window), keeping the
+/// page running: the side panel's own window (app/side_panel_window/). With `from`, only a page
+/// whose host is in `from` moves. The host keeps its mapped state; the next frame places it.
+pub(super) fn reparent_pane_native_view(
+    view: *mut c_void,
+    parent: *mut c_void,
+    from: *mut c_void,
+) -> bool {
+    let (Some(cef_window), Some(parent)) = (x11_window(view), x11_window(parent)) else {
+        return false;
+    };
+    let Some(host) = embed_host_for_cef_window(cef_window) else {
+        return false;
+    };
+    let (connection, _) = x11_connection();
+    let current = connection
+        .query_tree(host)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|tree| tree.parent);
+    if current == Some(parent) {
+        return false;
+    }
+    if let Some(from) = x11_window(from)
+        && current != Some(from)
+    {
+        return false;
+    }
+    let _ = connection.reparent_window(host, parent, 0, 0);
+    let _ = connection.flush();
+    true
+}
+
 pub(super) fn browser_native_close_finished(native_view: *mut c_void) {
     let Some(cef_window) = x11_window(native_view) else {
         return;

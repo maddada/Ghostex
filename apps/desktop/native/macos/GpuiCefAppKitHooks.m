@@ -1056,6 +1056,22 @@ void GhostexGpuiCEFRefreshNativeViewWorkAreaCardCorners(void *nativeView, double
                                           radius);
 }
 
+/// Drops the card clip from a page in a window that draws no work area card (a popped-out side
+/// panel, the Floating layout), so a clip made in another window can't cut it.
+void GhostexGpuiCEFClearNativeViewWorkAreaCardCorners(void *nativeView) {
+  NSView *view = (__bridge NSView *)nativeView;
+  if (!view) {
+    return;
+  }
+  CAShapeLayer *mask = objc_getAssociatedObject(view, &GhostexGpuiNativeCornerMaskKey);
+  if (mask && view.layer.mask == mask) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    view.layer.mask = nil;
+    [CATransaction commit];
+  }
+}
+
 void GhostexGpuiCEFLogResizeDiagnostic(int browserId, int width, int height,
                                        uint64_t frameUs, uint64_t wasResizedUs,
                                        uint64_t totalUs) {
