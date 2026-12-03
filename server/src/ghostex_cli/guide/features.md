@@ -2567,7 +2567,10 @@ lists the rest by name, in the order of the ⋯ under a message: Copy reference
 and Reference in chat (a message with an ID), Jump to message and Put back in the
 chat box, then Rewind to here and Fork from here where the message's own ⋯ menu
 offers them. On the phone, tap a card to put it in the chat box and hold it for
-Copy, Jump to message and the rest as named buttons.
+Copy, Jump to message and the rest as named buttons. Answers you sent from a Live
+page or a question form show as one line, Answered “Receipt layout” page (or
+Answered “<form>”), and clicking or tapping that card opens the page again (a
+form shows in its popup); search finds them by the page's or form's title.
 Questions, work items and Live pages have the same two rows, **Copy reference**
 and **Reference in chat**: in the ⋯ and right-click menus of the rows above the
 chat box and of Needs you, on a card in the Work panel, on a question in a form

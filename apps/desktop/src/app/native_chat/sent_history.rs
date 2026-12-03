@@ -76,15 +76,17 @@ enum CardMenuRow {
     Separator,
 }
 
-/// A card's estimated height (unscaled): its time line, up to three lines of words and the row of
-/// pictures and files.
+/// A card's estimated height (unscaled): its time line, a line per page or form it answered, up to
+/// three lines of words and the row of pictures and files.
 fn card_height(item: &Value) -> f32 {
     let preview = text(item, "preview");
+    let answered = item["answered"].as_array().map_or(0, Vec::len);
     let lines: usize = preview
         .lines()
         .map(|line| line.chars().count().div_ceil(LINE_CHARS).max(1))
         .sum::<usize>()
-        .clamp(1, 3);
+        .clamp(usize::from(answered == 0), 3)
+        + answered;
     let attached = item["images"].as_array().is_some_and(|all| !all.is_empty())
         || item["files"].as_array().is_some_and(|all| !all.is_empty());
     CARD_PAD_Y * 2.0
@@ -538,8 +540,9 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// One card: its time and (on hover) its buttons, up to three lines of its words, and its
-    /// pictures and files. A click anywhere else on it puts the message in the chat box.
+    /// One card: its time and (on hover) its buttons, a line per page or form it answered, up to
+    /// three lines of its words, and its pictures and files. A click anywhere else on it opens the
+    /// page it answered (the core's `answered`), or puts the message in the chat box.
     fn sent_history_card(
         &mut self,
         index: usize,
@@ -587,6 +590,18 @@ impl NativeChatView {
                 .into_any_element()
         }));
         let draft = text(&item, "draft");
+        let answered: Vec<Value> = item["answered"].as_array().cloned().unwrap_or_default();
+        let open_answered = answered.first().map(|first| first["open"].clone());
+        let preview = text(&item, "preview");
+        let aria_label = match answered.first() {
+            Some(first) => format!("Open: {}", text(first, "label")),
+            None => format!("Put in the chat box: {preview}"),
+        };
+        let answered_lines: Vec<AnyElement> = answered
+            .iter()
+            .enumerate()
+            .map(|(index, line)| self.sent_answered_line(&id, index, line, p, cx))
+            .collect();
         let menu_open = self.sent_history_card_menu.as_deref() == Some(id.as_str());
         let menu = menu_open.then(|| self.sent_card_menu(&item, p, cx));
         div()
@@ -596,7 +611,7 @@ impl NativeChatView {
                     .id(SharedString::from(format!("sent-card:{id}")))
                     .group(group.clone())
                     .role(gpui::Role::Button)
-                    .aria_label(format!("Put in the chat box: {}", text(&item, "preview")))
+                    .aria_label(aria_label)
                     .w_full()
                     .flex()
                     .flex_col()
@@ -615,7 +630,10 @@ impl NativeChatView {
                     .relative()
                     .on_click(cx.listener(move |chat, _, _, cx| {
                         chat.close_pill_menu(cx);
-                        chat.append_to_draft(&draft, false, cx);
+                        match &open_answered {
+                            Some(open) => chat.invoke(open.clone(), cx),
+                            None => chat.append_to_draft(&draft, false, cx),
+                        }
                     }))
                     .child(
                         div()
@@ -649,16 +667,27 @@ impl NativeChatView {
                                     .children(self.sent_card_buttons(&item, menu_open, p, cx)),
                             ),
                     )
-                    .child(
-                        div()
-                            .mt(px(4.0 * s))
-                            .text_size(px(13.0 * s))
-                            .line_height(px(TEXT_LINE * s))
-                            .text_color(p.primary)
-                            .line_clamp(3)
-                            .text_ellipsis()
-                            .child(text(&item, "preview")),
-                    )
+                    .when(!answered_lines.is_empty(), |card| {
+                        card.child(
+                            div()
+                                .mt(px(4.0 * s))
+                                .flex()
+                                .flex_col()
+                                .children(answered_lines),
+                        )
+                    })
+                    .when(!preview.is_empty() || answered.is_empty(), |card| {
+                        card.child(
+                            div()
+                                .mt(px(4.0 * s))
+                                .text_size(px(13.0 * s))
+                                .line_height(px(TEXT_LINE * s))
+                                .text_color(p.primary)
+                                .line_clamp(3)
+                                .text_ellipsis()
+                                .child(preview),
+                        )
+                    })
                     .when(!attachments.is_empty(), |card| {
                         card.child(
                             div()
@@ -691,6 +720,51 @@ impl NativeChatView {
                         )
                     }),
             )
+            .into_any_element()
+    }
+
+    /// One page or form a card's message answered, in place of the answers' envelope: the answered
+    /// tick list (the Resources list's form glyph) and `Answered “Receipt layout” page`. Pressing
+    /// it opens that page (or shows the form), as the transcript's answers card does.
+    fn sent_answered_line(
+        &self,
+        id: &str,
+        index: usize,
+        line: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let label = text(line, "label");
+        let open = line["open"].clone();
+        div()
+            .id(SharedString::from(format!(
+                "sent-card-answered:{id}:{index}"
+            )))
+            .role(gpui::Role::Button)
+            .aria_label(format!("Open: {label}"))
+            .h(px(TEXT_LINE * s))
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(6.0 * s))
+            .text_size(px(13.0 * s))
+            .text_color(p.primary)
+            .chat_cursor_pointer()
+            .on_click(cx.listener(move |chat, _, _, cx| {
+                cx.stop_propagation();
+                chat.close_pill_menu(cx);
+                chat.invoke(open.clone(), cx);
+            }))
+            .child(
+                svg()
+                    .path("titlebar/list-check.svg")
+                    .flex_shrink_0()
+                    .size(px(14.0 * s))
+                    .text_color(super::page_answers::answered_color(p)),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(label))
             .into_any_element()
     }
 
@@ -793,18 +867,20 @@ impl NativeChatView {
                 json!({"type": "appendToDraft", "text": pill, "inline": true}),
             ));
         }
-        let reuse = vec![
-            CardMenuRow::Action(
-                "Jump to message",
-                "titlebar/arrow-up-right.svg",
-                json!({"type": "sentHistoryJump", "messageId": id, "timestamp": timestamp}),
-            ),
-            CardMenuRow::Action(
+        let mut reuse = vec![CardMenuRow::Action(
+            "Jump to message",
+            "titlebar/arrow-up-right.svg",
+            json!({"type": "sentHistoryJump", "messageId": id, "timestamp": timestamp}),
+        )];
+        // A message that only answered a page has no words of its own to put back.
+        let draft = text(item, "draft");
+        if !draft.is_empty() {
+            reuse.push(CardMenuRow::Action(
                 "Put back in the chat box",
                 "titlebar/pencil.svg",
-                json!({"type": "appendToDraft", "text": text(item, "draft")}),
-            ),
-        ];
+                json!({"type": "appendToDraft", "text": draft}),
+            ));
+        }
         let mut branch = Vec::new();
         if !self.in_subagent
             && self.snapshot["rewindAvailable"] == true
