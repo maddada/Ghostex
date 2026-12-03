@@ -520,7 +520,6 @@ impl GhostexGpuiApp {
             .justify_center()
             .gap(px(8.0));
         for action in actions {
-            let hide_view_tab_label;
             let (id, label) = match action {
                 ProjectEditorPlaceholderAction::ProjectViewRetry => {
                     ("project-view-retry", "Start / Retry")
@@ -548,16 +547,6 @@ impl GhostexGpuiApp {
                     "ghostex-gpui-source-close-port-holder",
                     "Close it and retry",
                 ),
-                ProjectEditorPlaceholderAction::HideViewTab => {
-                    hide_view_tab_label = format!("Hide “{}” tab", mode.tab_label());
-                    (
-                        "ghostex-gpui-web-runtime-hide-view-tab",
-                        hide_view_tab_label.as_str(),
-                    )
-                }
-                ProjectEditorPlaceholderAction::InstallWebRuntime => {
-                    ("ghostex-gpui-web-runtime-install", "Install")
-                }
                 ProjectEditorPlaceholderAction::RetryWebRuntime => {
                     ("ghostex-gpui-web-runtime-retry", "Retry")
                 }
@@ -575,7 +564,6 @@ impl GhostexGpuiApp {
                         matches!(
                             action,
                             ProjectEditorPlaceholderAction::InstallSourceComponent
-                                | ProjectEditorPlaceholderAction::InstallWebRuntime
                         ),
                         |this| this.bg(chrome_ink().opacity(0.14)),
                     )
@@ -627,13 +615,6 @@ impl GhostexGpuiApp {
                                 }
                                 ProjectEditorPlaceholderAction::CloseSourcePortHolderAndRetry => {
                                     this.close_source_code_server_port_holder_and_retry(cx);
-                                }
-                                ProjectEditorPlaceholderAction::HideViewTab => {
-                                    let _ = this
-                                        .set_project_workarea_titlebar_mode_hidden(mode, true, cx);
-                                }
-                                ProjectEditorPlaceholderAction::InstallWebRuntime => {
-                                    this.install_web_runtime(false, cx);
                                 }
                                 ProjectEditorPlaceholderAction::RetryWebRuntime => {
                                     this.retry_web_runtime(cx);

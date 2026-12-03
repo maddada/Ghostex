@@ -337,7 +337,7 @@ fn tailscale_body(
                 .items_center()
                 .justify_between()
                 .gap(px(10.0))
-                .child(div().flex_shrink_0().child("Password"))
+                .child(div().flex_shrink_0().child(ghostex_i18n::tr("Password")))
                 .child(detail(t, "Your login password", false)),
         );
         if host.is_none() && ip.is_none() {
@@ -401,7 +401,7 @@ fn tailscale_body(
                 .text_size(px(13.0))
                 .line_height(px(19.5))
                 .text_color(hsla(t.muted))
-                .child("Your phone joins your tailnet and connects over SSH. Nothing to enable here; follow the checklist, then scan the code at the end with the app."),
+                .child(ghostex_i18n::tr("Your phone joins your tailnet and connects over SSH. Nothing to enable here; follow the checklist, then scan the code at the end with the app.")),
         )
         .child(steps)
         .into_any_element()

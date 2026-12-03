@@ -432,7 +432,9 @@ impl ThemeTab {
                     .text_size(px(12.0))
                     .line_height(px(17.14))
                     .text_color(hsla(p.muted))
-                    .child("No picture is chosen on this computer, so the window stays solid."),
+                    .child(ghostex_i18n::tr(
+                        "No picture is chosen on this computer, so the window stays solid.",
+                    )),
             )
             .child(settings_sized_button(
                 p,
@@ -650,7 +652,7 @@ impl ThemeTab {
                             .text_size(px(13.0))
                             .line_height(px(19.0))
                             .text_color(hsla(p.foreground))
-                            .child("Artwork"),
+                            .child(ghostex_i18n::tr("Artwork")),
                     )
                     .child(
                         div()

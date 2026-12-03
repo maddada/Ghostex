@@ -341,7 +341,7 @@ impl SecretsTab {
                     div()
                         .text_size(px(12.5))
                         .text_color(hsla(p.muted))
-                        .child("The account is its sign-in address, email or ID; run op account list in a terminal to see them."),
+                        .child(ghostex_i18n::tr("The account is its sign-in address, email or ID; run op account list in a terminal to see them.")),
                 )
                 .when_some(self.add_error.clone(), |form, error| {
                     form.child(

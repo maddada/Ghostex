@@ -103,6 +103,8 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::EditDraft => edit_draft(state, action, context),
         ActionKind::SaveDraft => save_draft(state, action),
         ActionKind::RecallHistory => recall_history(state, action),
+        ActionKind::AcceptNextMessage => crate::composer::next_message::accept(state),
+        ActionKind::DismissNextMessage => crate::composer::next_message::dismiss(state),
         ActionKind::OpenComposerReference => open_reference(state, action),
         ActionKind::RefreshComposerChrome => refresh_chrome(state, action),
         ActionKind::Stash => stash(state, action),
@@ -810,8 +812,11 @@ fn open_reference(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     if let Some(item) = crate::extras::coordinator_board::board_item(href) {
         return crate::extras::coordinator_board::show_item(state, item);
     }
-    // What a Reply in chat box answers: a label, never a place to open.
-    if crate::questions::answer_pills::parse_href(href).is_some() {
+    // What a Reply in chat box answers, or a model picked in the `@` list: a label, never a
+    // place to open.
+    if crate::questions::answer_pills::parse_href(href).is_some()
+        || crate::composer::model_mentions::is_model_href(href)
+    {
         return Vec::new();
     }
     // A mention of another session switches to it, as its pill does in the transcript.

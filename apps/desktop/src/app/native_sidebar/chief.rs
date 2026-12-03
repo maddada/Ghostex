@@ -401,7 +401,7 @@ impl GhostexGpuiApp {
                         .flex_shrink_0()
                         .text_size(px(12.0 * scale))
                         .text_color(appearance.muted)
-                        .child("Start here"),
+                        .child(ghostex_i18n::tr("Start here")),
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     cx.stop_propagation();

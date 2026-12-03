@@ -327,7 +327,7 @@ impl GpuiQuickAccessWindow {
                 .py(px(8.0))
                 .text_size(px(QUICK_ACCESS_ITEM_FONT_SIZE))
                 .text_color(hsla(p.muted))
-                .child("No matching actions")
+                .child(ghostex_i18n::tr("No matching actions"))
         });
         let surface = v_flex()
             .id("quick-access-context-menu")

@@ -44,7 +44,7 @@ impl GhostexGpuiApp {
             .text_size(px(11.5 * scale))
             .text_color(tone)
             .child(titlebar_svg_icon("titlebar/camera.svg", 12.0 * scale, tone))
-            .child("Screenshot mode")
+            .child(ghostex_i18n::tr("Screenshot mode"))
             .managed_tooltip(|window, cx| {
                 super::link_chips::sidebar_style_tooltip(
                     "Account names, account tiles and other workspaces are hidden. Click to turn off."

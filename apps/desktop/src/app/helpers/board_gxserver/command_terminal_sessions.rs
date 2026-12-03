@@ -202,12 +202,56 @@ pub(crate) fn gpui_prepare_command_terminal_attach_plan(
         input.startup_text.as_deref(),
         None,
     ) {
-        Ok(plan) => Ok(plan),
+        Ok(plan) => {
+            // The plan started the shell, so the text can wait for its prompt here, before the
+            // terminal opens on it.
+            if let Some(text) = input.typed_text.as_deref() {
+                gpui_type_at_new_shell_prompt(
+                    |path, params| gpui_gxserver_rpc_result(path, params, Duration::from_secs(10)),
+                    &key.project_id,
+                    &key.session_id,
+                    text,
+                );
+            }
+            Ok(plan)
+        }
         Err(message) => {
             gpui_close_command_terminal_gxserver_session(&key);
             Err(message)
         }
     }
+}
+
+/// Types `text` at a just-started shell's prompt without pressing Enter, through `rpc` (this
+/// computer's gxserver or a remote one). It waits up to 5 s for the screen to show something, the
+/// prompt of a plain shell: text typed before the shell reads its line is echoed above it too.
+/// Blocks, so only for callers off the main thread. A failure leaves the terminal at its prompt.
+///
+/// CDXC:SessionChat 2026-12-03 DECISION: User, of a Needs you command's Paste in terminal on Windows: "when i click on this button to run a terminal command i always see the terminal show up empty ... also i see that we're running the command right away, we should actually just paste it in terminal and then user needs to hit enter so he can edit it if he wants". A new Commands panel tab took the command as its session's startup command, which runs before the shell shows any prompt and is never echoed, so the pane stayed blank until the command printed, and it had run. Paste now starts a plain shell and types the command at its prompt, the steps `ghostex run-in-terminal --paste` and the phone take; Run keeps the startup command.
+/// SEE-ALSO: server/src/ghostex_cli/run_in_terminal.rs (`wait_for_prompt`), apps/desktop/src/app/gx_store/create/command_terminal.rs, apps/mobile/app/src/chat/native/sessionShell.ts.
+pub(crate) fn gpui_type_at_new_shell_prompt(
+    rpc: impl Fn(&str, &serde_json::Value) -> Result<serde_json::Value, String>,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+) {
+    const PROMPT_POLLS: usize = 33;
+    const PROMPT_POLL: Duration = Duration::from_millis(150);
+    let ids = serde_json::json!({ "projectId": project_id, "sessionId": session_id });
+    for _ in 0..PROMPT_POLLS {
+        let shown = rpc("/api/readSessionText", &ids).ok().and_then(|read| {
+            read.get("text")
+                .and_then(serde_json::Value::as_str)
+                .map(|text| !text.trim().is_empty())
+        });
+        if shown == Some(true) {
+            break;
+        }
+        thread::sleep(PROMPT_POLL);
+    }
+    let mut typed = ids;
+    typed["text"] = serde_json::json!(text);
+    let _ = rpc("/api/sendSessionText", &typed);
 }
 
 pub(crate) fn gpui_reusable_command_terminal_gxserver_session_key(

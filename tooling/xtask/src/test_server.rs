@@ -403,7 +403,10 @@ impl Server {
             }
         }
         command.envs(self.environment());
-        let path = std::env::var("PATH").unwrap_or_default();
+        let mut path = std::env::var("PATH").unwrap_or_default();
+        if self.has_isolated_home() {
+            path = without_agent_account_dispatchers(&path);
+        }
         command.env("PATH", format!("{}:{path}", self.bin().display()));
         command
     }
@@ -434,6 +437,12 @@ impl Server {
                 "for gxts_name in $(env | awk -F= '$1 ~ /_API_KEY$/ || $1 ~ /^OP_SESSION_/ {print $1}'); do unset \"$gxts_name\"; done; unset gxts_name"
                     .to_string(),
             );
+            lines.push(format!(
+                "# Drop every PATH folder ending in {AGENT_ACCOUNT_DISPATCHER_SUFFIX} (is_login_store_path_entry)."
+            ));
+            lines.push(format!(
+                "gxts_path=; gxts_rest=\"$PATH:\"; while [ -n \"$gxts_rest\" ]; do gxts_dir=${{gxts_rest%%:*}}; gxts_rest=${{gxts_rest#*:}}; case \"$gxts_dir\" in *{AGENT_ACCOUNT_DISPATCHER_SUFFIX}|*{AGENT_ACCOUNT_DISPATCHER_SUFFIX}/) ;; *) gxts_path=${{gxts_path:+$gxts_path:}}$gxts_dir ;; esac; done; PATH=$gxts_path; unset gxts_path gxts_rest gxts_dir"
+            ));
         }
         for (key, value) in self.environment() {
             lines.push(format!("export {key}={}", shell_quote(&value)));
@@ -959,11 +968,31 @@ const INHERITED_PREFIXES: [&str; 5] = ["GHOSTEX_", "ZMX_", "CLAUDE_", "CLAUDECOD
 
 /// What `command` and `env.sh` drop for a server with its own HOME: `LOGIN_STORE_VARIABLES`, every
 /// `*_API_KEY` (ANTHROPIC_, OPENAI_, GEMINI_, GOOGLE_, OPENROUTER_, XAI_, CURSOR_ and the rest an
-/// agent reads), and the 1Password CLI's signed-in `OP_SESSION_*`.
+/// agent reads), and the 1Password CLI's signed-in `OP_SESSION_*`; from PATH they drop the agent
+/// account dispatcher folders (`is_login_store_path_entry`).
 fn is_login_store_variable(key: &str) -> bool {
     LOGIN_STORE_VARIABLES.contains(&key)
         || key.ends_with("_API_KEY")
         || key.starts_with("OP_SESSION_")
+}
+
+/// The PATH folders `command` and `env.sh` drop for a server with its own HOME: Omarchy's agent
+/// account dispatchers (`~/.local/share/omarchy/agent-accounts/bin`), which run `claude`, `codex`
+/// and the rest on the user's real logins.
+const AGENT_ACCOUNT_DISPATCHER_SUFFIX: &str = "/agent-accounts/bin";
+
+/// WHY: `omarchy-agent-account-exec` strips only `$HOME`'s dispatcher folder before it looks the agent up again, so with the own HOME it finds the real home's dispatcher and execs itself forever (one process at ~50% CPU per account check, about one a minute).
+fn is_login_store_path_entry(entry: &str) -> bool {
+    entry
+        .trim_end_matches('/')
+        .ends_with(AGENT_ACCOUNT_DISPATCHER_SUFFIX)
+}
+
+fn without_agent_account_dispatchers(path: &str) -> String {
+    path.split(':')
+        .filter(|entry| !is_login_store_path_entry(entry))
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 fn is_inherited_variable(key: &str) -> bool {
@@ -1045,6 +1074,26 @@ fn print_isolation(server: &Server) -> Res {
             login_dropped.len(),
             login_dropped.join(", "),
             login_leaked.join(", ")
+        );
+        let caller_path = std::env::var("PATH").unwrap_or_default();
+        let path_dropped = caller_path
+            .split(':')
+            .filter(|entry| is_login_store_path_entry(entry))
+            .collect::<Vec<_>>();
+        let path_seen = String::from_utf8_lossy(&seen.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("PATH=").map(str::to_string))
+            .unwrap_or_default();
+        let path_leaked = path_seen
+            .split(':')
+            .filter(|entry| is_login_store_path_entry(entry))
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        println!(
+            "  agent account dispatcher folders dropped from PATH: {} [{}]; left on the server's PATH: [{}]",
+            path_dropped.len(),
+            path_dropped.join(", "),
+            path_leaked.join(", ")
         );
     }
     let seen_text = String::from_utf8_lossy(&seen.stdout);

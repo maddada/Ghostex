@@ -176,10 +176,9 @@ impl GpuiOnboardingWindow {
                     .border_1()
                     .border_dashed()
                     .border_color(white(0.14))
-                    .child(
-                        sans(s, 11.5, 400.0, hex(0x7c8598))
-                            .child("No alerts: you only find out when you look."),
-                    )
+                    .child(sans(s, 11.5, 400.0, hex(0x7c8598)).child(ghostex_i18n::tr(
+                        "No alerts: you only find out when you look.",
+                    )))
                     .into_any_element()
             } else if frame == 1 || frame == 2 {
                 let started = cycle.frame_at(1, 1300).max(mounted);
@@ -205,8 +204,13 @@ impl GpuiOnboardingWindow {
                     .child(agent_logo(s, &self.catalog, "codex", 14.0))
                     .child(
                         sans(s, 10.5, 400.0, hex(0xc9d0dc))
-                            .child(sans(s, 11.5, 700.0, gpui::white()).child("Codex needs you"))
-                            .child("Keep the global fixtures, or inline them?"),
+                            .child(
+                                sans(s, 11.5, 700.0, gpui::white())
+                                    .child(ghostex_i18n::tr("Codex needs you")),
+                            )
+                            .child(ghostex_i18n::tr(
+                                "Keep the global fixtures, or inline them?",
+                            )),
                     )
                     .into_any_element()
             } else {
@@ -357,7 +361,7 @@ impl GpuiOnboardingWindow {
                             .child(format!("Helper in {file}"))
                             .into_any_element(),
                         None => sans(s, 12.0, 500.0, hex(0x8fabff))
-                            .child("Built in")
+                            .child(ghostex_i18n::tr("Built in"))
                             .into_any_element(),
                     })
             }));
@@ -514,7 +518,7 @@ impl GpuiOnboardingWindow {
                     .text_size(s.px(12.0))
                     .text_color(hex(0xc9d0dc))
                     .child(lights(s, true))
-                    .child("Calendar"),
+                    .child(ghostex_i18n::tr("Calendar")),
             )
             .child(small_label(20.0, 48.0, "Title"))
             .child(
@@ -522,7 +526,7 @@ impl GpuiOnboardingWindow {
                     .when_some(typed, |this, typed| this.child(typed)),
             )
             .child(small_label(20.0, 112.0, "When"))
-            .child(field(128.0, false).child("Friday · 15:00"))
+            .child(field(128.0, false).child(ghostex_i18n::tr("Friday · 15:00")))
             .child(
                 div()
                     .absolute()
@@ -542,7 +546,7 @@ impl GpuiOnboardingWindow {
                     .font_weight(FontWeight(500.0))
                     .text_size(s.px(13.0))
                     .text_color(hex(0xeef1f7))
-                    .child("Save"),
+                    .child(ghostex_i18n::tr("Save")),
             )
             .child(
                 div()
@@ -668,7 +672,7 @@ impl GpuiOnboardingWindow {
                         sans(s, 12.0, 400.0, hex(0x8fabff))
                             .ml_auto()
                             .whitespace_nowrap()
-                            .child("Open"),
+                            .child(ghostex_i18n::tr("Open")),
                     )
                 });
             match open.filter(|_| active) {

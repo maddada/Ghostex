@@ -587,7 +587,7 @@ fn wait_card<V: 'static>(
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.ink(0.94))
-                                .child("Waiting for your approval"),
+                                .child(ghostex_i18n::tr("Waiting for your approval")),
                         )
                         .child(
                             div()
@@ -1004,7 +1004,7 @@ fn invite_row<V: 'static>(
                                 .min_w_0()
                                 .text_size(px(12.5))
                                 .text_color(p.ink(0.6))
-                                .child("Link and code hidden"),
+                                .child(ghostex_i18n::tr("Link and code hidden")),
                         )
                         .child(button(
                             p,
@@ -1077,7 +1077,7 @@ pub(crate) fn render_share_popover<V: 'static>(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink(0.96))
                 .whitespace_nowrap()
-                .child("Share this chat"),
+                .child(ghostex_i18n::tr("Share this chat")),
         );
     let surface = model.surface.unwrap_or_else(|| p.fallback_surface());
     let mut panel = v_flex()
@@ -1229,10 +1229,10 @@ pub(crate) fn render_share_popover<V: 'static>(
                         .text_size(px(11.5))
                         .text_color(p.ink(0.6))
                         .child(icon(p, ICON_WORLD, 12.0, 0.6))
-                        .child("Opens in any browser")
+                        .child(ghostex_i18n::tr("Opens in any browser"))
                         .child(div().w(px(8.0)))
                         .child(icon(p, ICON_LOCK, 12.0, 0.6))
-                        .child("Plus an eight-digit code"),
+                        .child(ghostex_i18n::tr("Plus an eight-digit code")),
                 )
                 .child(lifetime_row(p, model, on, cx));
             panel
@@ -1462,7 +1462,7 @@ fn lifetime_row<V: 'static>(
         .justify_between()
         .text_size(px(12.0))
         .text_color(p.ink(0.62))
-        .child("Link lasts")
+        .child(ghostex_i18n::tr("Link lasts"))
         .child(chip);
     if !model.lifetime_menu_open {
         return row.into_any_element();

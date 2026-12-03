@@ -75,6 +75,8 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
                     object.remove("plan");
                 }
             }
+            // On Regular a Native chat's cards offer no way to Terminal-based (native_switch.rs).
+            crate::extras::native_switch::strip_switch_to_terminal(state, &mut decorated);
             Tri::Value(decorated)
         }
         _ => Tri::Null,

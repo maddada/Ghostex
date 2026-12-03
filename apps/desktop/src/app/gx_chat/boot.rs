@@ -218,6 +218,10 @@ pub(super) fn chat_settings() -> ChatSettings {
                 terminal_button: switch("chatComposerTerminalButton"),
                 context_ring: switch("chatComposerContextRing"),
                 maximize: switch("chatComposerMaximize"),
+                // Regular offers no Switch to Terminal-based (CDXC:Experience 2026-12-03 in
+                // packages/settings-catalog/src/experience.rs).
+                switch_to_terminal_based:
+                    ghostex_settings_catalog::experience::offers_switch_to_terminal_based(object),
             }
         }),
         offer_compact_before_sending: (!object.is_empty()).then(|| {

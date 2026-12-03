@@ -121,7 +121,8 @@ impl ThemeTab {
         if self.library.search.is_some() {
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search themes"));
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(ghostex_i18n::tr("Search themes")));
         let subscription = cx.subscribe_in(
             &input,
             window,

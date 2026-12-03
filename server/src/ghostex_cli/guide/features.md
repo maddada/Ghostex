@@ -401,8 +401,8 @@ view from the strip.
   are not kept after quitting Ghostex. Middle-click or Cmd/Ctrl-click on a web
   link in VS Code opens it where Open links in says (a Browser tab or the system
   browser) without replacing the editor; a remote project's localhost link opens
-  on that computer. The editor and the web runtime (see Browser) are both
-  optional installs; the VS Code view offers each one the first time it opens.
+  on that computer. The editor is an optional install the VS Code view offers
+  the first time it opens; the web runtime (see Browser) installs on its own.
   Once installed, an app update that brings a new version of the editor
   updates it by itself the next time the VS Code view opens (it shows
   Updating VS Code IDE component with its progress), without asking again.
@@ -472,21 +472,20 @@ view from the strip.
   when you switch to it. The agent's browser tools then work in that page: they
   only use pages of the agent's own project (unless the agent names another page),
   and switching tabs by hand never moves the agent onto your tab.
-  The Browser runs on the web runtime (Chromium), an optional one-time install
-  that Ghostex does not need for anything else: until it is installed the
-  Browser, the VS Code view, website and extension views, and HTML, drawing and
-  media files in Files show an Install button instead of the page (or Hide tab
-  to remove the view), and web links and saved Browser actions open in the
-  system browser. Nothing is downloaded until you press Install; once installed,
-  the runtime starts quietly a few seconds after Ghostex opens, so pages open
-  fast. When an app update brings a new version of the runtime, an installed
-  runtime updates by itself in the background after Ghostex opens (web views
-  show Updating web runtime until it is done). Settings > Browser > Web
-  runtime (Chromium runtime (CEF))
-  installs, reinstalls or uninstalls it; the Install button on the first view
-  that needs it does the same. Uninstall while the runtime is running removes
-  it the next time Ghostex starts (Keep installed undoes that until then); on
-  Windows a Reinstall while it runs is done at the next start too. If the
+  The Browser runs on the web runtime (Chromium), which Ghostex needs and
+  installs on its own: when it is missing (the first launch, or an app update
+  that needs a new Chromium version) it downloads in the background right after
+  Ghostex opens, with nothing to press. Until it is in, the Browser, the VS Code
+  view, website and extension views, Live pages and HTML, drawing and media
+  files in Files say "The browser component is loading…" and show the page once
+  it is ready, and web links and saved Browser actions open in the system
+  browser. A download that fails (offline, for example) is tried again quietly
+  a little later and at the next launch. It is kept apart from the app, so an
+  app update does not download it again unless it needs a new Chromium version.
+  Once installed, the runtime starts quietly a few seconds after Ghostex opens,
+  so pages open fast. Settings > Browser > Web runtime (Chromium runtime (CEF))
+  shows its state and Reinstall, which downloads a clean copy; on Windows a
+  Reinstall while it runs is done at the next start. If the
   runtime does not start, the view says why: Retry downloads a clean copy and
   starts it, Details shows the exact reason, and a notice without Retry
   (Browser features unavailable) says what to do and needs Ghostex restarted.
@@ -2213,6 +2212,8 @@ the text as a code block under "Terminal output:". It goes to the chat of the
 terminal's own agent session (which switches to its chat), else to the chat
 you used last on screen; the row shows only while a chat can take it. A chat
 of a session on another computer gets the code block as text instead of a pill.
+A terminal's right-click menu also has Copy, Paste and Select All, which selects
+the whole scrollback and screen.
 On the computer, pointing at a command in a
 reply shows Copy and Paste in terminal at the command's bottom right.
 **Tips on new chats**: a new chat shows a card of tips under "What should we
@@ -2984,8 +2985,8 @@ it was); Cmd+Z (Ctrl+Z on Windows and Linux) right after turns it back into the 
 Right-click the pill for Expand (the same as a double-click), Edit Boost (opens that Boost in
 Settings > Boosts to change it for every message) and Remove. Settings > Boosts turns Boosts on or off,
 edits or resets the instruction of every Boost, and adds, edits, reorders and deletes
-your own Boosts; select words in a message or the chat box and choose Save as Boost (on
-the small bar by the selection, or in the right-click menu) to start one from them. All of it is kept on this computer for every chat and device that
+your own Boosts; select words in one of your own messages or in the chat box and choose Save as Boost (on
+the small bar by the selection, or in the right-click menu) to start one from them (the agent's replies don't offer it). All of it is kept on this computer for every chat and device that
 uses it. `ghostex visual boosts` lists them, and `ghostex visual boosts reset <id>`
 resets one (`on` or `off` shows or hides Boosts).
 
@@ -4736,7 +4737,8 @@ about anything its own rules don't allow, Auto lets it decide when to ask, and F
 allows everything; a write to a protected file always asks. Muse Code is hidden in the agent list
 until you turn it on in Settings > Agents, and installs with its official installer.
 For a Native session, **Switch to Terminal-based** lives in the chat's
-More actions (`•••`) menu instead of the composer toolbar; choosing it asks
+More actions (`•••`) menu instead of the composer toolbar (not on Experience >
+Regular, which offers only Switch to Native); choosing it asks
 first and explains that switching is not instant and interrupts any active turn
 before reopening the conversation in Terminal-based mode. On a Terminal-based chat for those
 agents, chat-first users also see a dismissible **Switch to Native** chip in the
@@ -9787,6 +9789,9 @@ each page keeps together in a collapsed section at its bottom. Chill or Regular 
 them again, except on a page where one of them differs from its default, so you never
 lose a setting you changed. Settings search finds a flag only while its page shows it.
 Picking a level for one area (Chat box, Chat, Sessions list) does not change it.
+While the whole app is on Regular, a Native chat offers no **Switch to Terminal-based**
+(not in its `•••` menu, not on its cards, not by shortcut); a Terminal-based chat
+still offers **Switch to Native**. Chill, Advanced and Custom offer both.
 While the terminal button is off the chat box, the ••• button turns red when
 the terminal has a problem, and pointing at it says why. With the mode picker
 off, new Claude sessions on that computer start in Auto, or in Full
@@ -9795,6 +9800,38 @@ with Regular picked. Settings keys: `chatComposerModePicker`,
 `chatComposerTerminalButton`, `chatComposerContextRing`, `chatComposerMaximize`,
 `chatQuietViewCalm`, plus the Quiet View and Card details keys; open the page
 with `ghostex settings open --tab experience`.
+
+## Language (Settings > Experience > Language)
+
+Ghostex's own words can show in English, Bahasa Indonesia, Русский (Russian),
+简体中文 (Chinese, Simplified), 日本語 (Japanese), Français, Deutsch, Português
+(Brasil), Español, Polski or Türkçe. Pick one in the Language row, the first row
+of Settings > Experience; the computer and the browser build switch at once.
+The phone has its own Language row at the top of its Settings > Experience.
+Ghostex starts in English on every computer and phone, whatever the system's
+language, until you pick one, and it never asks. What is translated: Settings
+(its pages, rows, explanations, buttons and search), the dialogs, the
+sidebar's menus, tooltips and the menu bar on the computer, and the phone's
+Settings and its shared screens. Chats, what agents write, and names of
+projects, sessions and files stay as they are; anything not translated yet
+shows in English. Settings search finds rows by their English words too.
+Settings key: `language` (`en`, `id`, `ru`, `zh-CN`, `ja`, `fr`, `de`,
+`pt-BR`, `es`, `pl`, `tr`; default `en`), for example
+`ghostex settings set language de`.
+
+English is built in; every other language downloads when you pick it (about
+150 to 200 KB, one file per language), so the app download carries none of
+them. A status line under the Language row says "Downloading Deutsch (170
+KB)…" until it arrives and the words switch. Offline or failed, it says
+"Couldn't download Deutsch, so Ghostex stays in English." with Try again, and
+it tries again at the next start too. The computer's files come from Ghostex's
+components repository, checked against the size, fingerprint and Ghostex
+signature sealed into the release (like the Code editor and Collab); the
+phone's come from its update server and are checked against the fingerprint in
+its signed update. After an app update, a language whose words changed
+downloads again in the background at the first start while the old file stays
+in use; nothing downloads when nothing changed, and old files are removed. The
+CLI and the browser build use the same download.
 
 ## Appearance and app
 

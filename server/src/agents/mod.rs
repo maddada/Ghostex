@@ -3,6 +3,7 @@ pub mod activity;
 mod bypass_consent;
 pub(crate) mod claude_idle_compaction;
 mod claude_launch_ultracode;
+pub(crate) mod claude_prompt_suggestions;
 pub(crate) mod cli_missing;
 mod codex_daemon;
 pub(crate) mod codex_lean;

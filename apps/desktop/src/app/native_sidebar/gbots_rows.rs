@@ -105,7 +105,7 @@ pub(crate) fn opened_by_chief_tag(
             .border_color(appearance.muted.opacity(0.35))
             .text_size(px(10.0 * scale))
             .text_color(appearance.muted)
-            .child("Chief")
+            .child(ghostex_i18n::tr("Chief"))
             .into_any_element(),
     )
 }
@@ -300,7 +300,7 @@ impl GhostexGpuiApp {
                 row.bg(chrome_ink().opacity(0.06))
                     .text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.58))
             })
-            .child("GBots")
+            .child(ghostex_i18n::tr("GBots"))
             .when(hovered, |row| {
                 row.child(titlebar_svg_icon(
                     if collapsed {
@@ -580,7 +580,7 @@ impl GhostexGpuiApp {
                         .flex_shrink_0()
                         .text_size(px(11.0 * scale))
                         .text_color(appearance.muted)
-                        .child("Paused"),
+                        .child(ghostex_i18n::tr("Paused")),
                 )
             })
             .when(busy, |row| row.child(status))
@@ -650,7 +650,7 @@ impl GhostexGpuiApp {
             .rounded(px(5.0 * scale))
             .text_color(appearance.muted)
             .hover(|row| row.bg(appearance.hover))
-            .child("New Chat")
+            .child(ghostex_i18n::tr("New Chat"))
             .on_click(cx.listener(move |app, _, window, cx| {
                 cx.stop_propagation();
                 app.run_native_sidebar_gbots_command(&command, window, cx);

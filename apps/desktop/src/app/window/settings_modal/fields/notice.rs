@@ -61,7 +61,7 @@ pub(crate) fn service_unreachable_state<V: 'static>(
                 .line_height(px(20.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(p.foreground))
-                .child("Can't reach Ghostex's service"),
+                .child(ghostex_i18n::tr("Can't reach Ghostex's service")),
         )
         .child(
             div()

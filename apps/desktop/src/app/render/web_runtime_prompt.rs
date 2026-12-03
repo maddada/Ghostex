@@ -1,6 +1,6 @@
-//! What a web view shows in place of its page while the optional web runtime is not installed,
-//! being installed or failed: the Code view prompt's card, with Install (or Retry) and the view's
-//! Hide tab button (CDXC:CefRuntime 2026-09-28 in app/helpers/web_runtime.rs).
+//! What a web view shows in place of its page while the web runtime is still loading (only its
+//! short loading line) or failed to start (with Retry and Details)
+//! (CDXC:CefRuntime 2026-12-03 in app/helpers/web_runtime.rs).
 
 use gpui::AnyElement;
 use gpui::FontWeight;
@@ -39,23 +39,13 @@ impl GhostexGpuiApp {
         &self,
         mode: TitlebarMode,
     ) -> Option<ProjectEditorPlaceholderSignature> {
-        let subject = format!("The {} view", mode.tab_label());
-        let prompt = web_runtime_install_prompt(&subject)?;
+        let prompt = web_runtime_install_prompt()?;
         let mut actions = Vec::new();
-        match prompt.action {
-            Some(WebRuntimePromptAction::Install) => {
-                if titlebar_mode_view_tab_hidden_settings_key(mode).is_some() {
-                    actions.push(ProjectEditorPlaceholderAction::HideViewTab);
-                }
-                actions.push(ProjectEditorPlaceholderAction::InstallWebRuntime);
+        if prompt.action == Some(WebRuntimePromptAction::Retry) {
+            if prompt.details_shown.is_some() {
+                actions.push(ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails);
             }
-            Some(WebRuntimePromptAction::Retry) => {
-                if prompt.details_shown.is_some() {
-                    actions.push(ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails);
-                }
-                actions.push(ProjectEditorPlaceholderAction::RetryWebRuntime);
-            }
-            None => {}
+            actions.push(ProjectEditorPlaceholderAction::RetryWebRuntime);
         }
         Some(ProjectEditorPlaceholderSignature {
             mode,
@@ -109,25 +99,19 @@ impl GhostexGpuiApp {
                     ),
             );
         }
-        if let Some(action) = prompt.action {
+        if prompt.action == Some(WebRuntimePromptAction::Retry) {
             buttons = buttons.child(
-                view_card_button(match action {
-                    WebRuntimePromptAction::Install => "Install",
-                    WebRuntimePromptAction::Retry => "Retry",
-                })
-                .id("ghostex-gpui-web-runtime-install")
-                .bg(ink.opacity(0.14))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        match action {
-                            WebRuntimePromptAction::Install => this.install_web_runtime(false, cx),
-                            WebRuntimePromptAction::Retry => this.retry_web_runtime(cx),
-                        }
-                    }),
-                ),
+                view_card_button("Retry")
+                    .id("ghostex-gpui-web-runtime-retry")
+                    .bg(ink.opacity(0.14))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.retry_web_runtime(cx);
+                        }),
+                    ),
             );
         }
         let has_title = prompt.title.is_some();

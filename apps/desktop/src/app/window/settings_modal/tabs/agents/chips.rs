@@ -74,7 +74,7 @@ impl AgentsTab {
                 div()
                     .text_size(px(14.0))
                     .text_color(hsla(p.foreground))
-                    .child("More agents"),
+                    .child(ghostex_i18n::tr("More agents")),
             )
             .child(
                 div()
@@ -263,7 +263,7 @@ impl AgentsTab {
                             div()
                                 .text_size(px(12.5))
                                 .text_color(hsla(p.muted))
-                                .child("Turning them off keeps the New session menu short. They stay one click away under More agents."),
+                                .child(ghostex_i18n::tr("Turning them off keeps the New session menu short. They stay one click away under More agents.")),
                         )
                         .child(
                             h_flex()

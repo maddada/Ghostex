@@ -32,19 +32,8 @@ impl PluginsModalStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PluginsModalAction {
-    InstallCodeServer,
-    UninstallCodeServer,
-    InstallWebRuntime,
-    UninstallWebRuntime,
-    HideCodeViewTab,
-    ShowCodeViewTab,
-}
-
 #[derive(Clone)]
 struct PluginsModalRow {
-    actions: Vec<PluginsModalAction>,
     status: PluginsModalStatus,
     version: String,
 }
@@ -56,10 +45,8 @@ struct PluginStatusAppState {
     code_installing: bool,
     code_failure: Option<SourceCodeServerRuntimeFailure>,
     code_install_progress: Option<component_store::ComponentStoreProgressPhase>,
-    code_view_hidden: bool,
     action_progress: HashMap<&'static str, component_store::ComponentStoreProgressPhase>,
     action_errors: HashMap<&'static str, String>,
-    web_runtime_started_in_process: bool,
 }
 
 impl PluginStatusAppState {
@@ -69,10 +56,8 @@ impl PluginStatusAppState {
                 == SourceCodeServerRuntimeLaunchState::Installing,
             code_failure: app.source_code_server_runtime.failure,
             code_install_progress: app.source_code_server_runtime.install_progress,
-            code_view_hidden: gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Source),
             action_progress: app.plugin_settings_action_progress.clone(),
             action_errors: app.plugin_settings_action_errors.clone(),
-            web_runtime_started_in_process: app.web_runtime_started_in_process(),
         }
     }
 }
@@ -154,17 +139,6 @@ impl GhostexGpuiApp {
             _ => {}
         }
     }
-
-    /// Settings' Uninstall for a runtime component; only the web runtime offers it there.
-    pub(super) fn uninstall_plugin_from_settings(
-        &mut self,
-        plugin_id: &str,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if plugin_id == "cef" {
-            self.uninstall_web_runtime(cx);
-        }
-    }
 }
 
 fn code_server_row(
@@ -181,22 +155,15 @@ fn code_server_row(
     {
         set_first_warning(warning, failure.placeholder_message().to_string());
     }
-    let mut actions = Vec::new();
     let mut version = "Unavailable".to_string();
     let mut installed = false;
-    let mut managed_component = false;
-    let mut managed_installed = false;
 
     if let Some(store) = store
         && let Some(component) = store.component(CODE_SERVER_COMPONENT)
     {
-        managed_component = true;
         version = component.component_version.clone();
         match source_code_server_local_component_installed(store) {
-            Ok(component_installed) => {
-                installed = component_installed;
-                managed_installed = component_installed;
-            }
+            Ok(component_installed) => installed = component_installed,
             Err(error) => set_first_warning(warning, error),
         }
     }
@@ -233,24 +200,7 @@ fn code_server_row(
         PluginsModalStatus::NotInstalled
     };
 
-    if !installing && managed_component && (!installed || managed_installed) {
-        actions.push(if managed_installed {
-            PluginsModalAction::UninstallCodeServer
-        } else {
-            PluginsModalAction::InstallCodeServer
-        });
-    }
-    actions.push(if app.code_view_hidden {
-        PluginsModalAction::ShowCodeViewTab
-    } else {
-        PluginsModalAction::HideCodeViewTab
-    });
-
-    PluginsModalRow {
-        actions,
-        status,
-        version,
-    }
+    PluginsModalRow { status, version }
 }
 
 fn source_code_server_checkout_version(repo_root: &Path) -> Option<String> {
@@ -312,12 +262,6 @@ fn plugin_settings_status(app: &PluginStatusAppState) -> serde_json::Value {
             let pending_change = (id == "cef")
                 .then(crate::app::helpers::web_runtime_pending::pending_web_runtime_change)
                 .flatten();
-            let can_uninstall = row
-                .actions
-                .contains(&PluginsModalAction::UninstallWebRuntime)
-                && pending_change.is_none()
-                && (crate::app::helpers::web_runtime_pending::PENDING_CHANGES_SUPPORTED
-                    || !app.web_runtime_started_in_process);
             let can_reinstall = match id {
                 "code" => store
                     .as_ref()
@@ -332,7 +276,9 @@ fn plugin_settings_status(app: &PluginStatusAppState) -> serde_json::Value {
             let (status, status_label) = plugin_settings_status_wire(row.status);
             serde_json::json!({
                 "canReinstall": can_reinstall,
-                "canUninstall": can_uninstall,
+                // The web runtime is required (CDXC:CefRuntime 2026-12-03 in
+                // app/helpers/web_runtime.rs), so Settings offers no Uninstall.
+                "canUninstall": false,
                 "errorMessage": error_message,
                 "pendingChange": pending_change.map(|change| change.wire()),
                 "id": id,
@@ -365,28 +311,22 @@ fn plugin_settings_status_wire(status: PluginsModalStatus) -> (&'static str, Str
     (wire, status.label())
 }
 
-/// The web runtime's row: its state comes from app/helpers/web_runtime.rs, and it offers Install
-/// and Uninstall like the Code editor, because it is an optional component
-/// (CDXC:CefRuntime 2026-09-28 there).
+/// The web runtime's row: its state comes from app/helpers/web_runtime.rs. It is required and
+/// installs on its own, so it offers no Install or Uninstall (CDXC:CefRuntime 2026-12-03 there);
+/// Settings keeps Reinstall as a repair.
 fn cef_row(
     store: Option<&component_store::ComponentStore>,
     warning: &mut Option<String>,
 ) -> PluginsModalRow {
     use crate::app::helpers::web_runtime::{WebRuntimeState, web_runtime_state};
     let state = web_runtime_state();
-    let bundled_path = bundled_cef_runtime_path();
     let mut version = compiled_cef_version();
-    let mut managed_installed = false;
-    let managed = store
-        .and_then(|store| store.component(CEF_COMPONENT))
-        .is_some();
     if let Some(store) = store
         && let Some(component) = store.component(CEF_COMPONENT)
     {
         version = component.component_version.clone();
-        match store.installed_current(CEF_COMPONENT) {
-            Ok(installed) => managed_installed = installed,
-            Err(error) => set_first_warning(warning, error),
+        if let Err(error) = store.installed_current(CEF_COMPONENT) {
+            set_first_warning(warning, error);
         }
     }
     let status = match state {
@@ -396,20 +336,7 @@ fn cef_row(
         WebRuntimeState::Installed | WebRuntimeState::Running => PluginsModalStatus::Installed,
         WebRuntimeState::NotInstalled => PluginsModalStatus::NotInstalled,
     };
-    let mut actions = Vec::new();
-    if !matches!(status, PluginsModalStatus::Installing(_)) {
-        if managed && !managed_installed && bundled_path.is_none() {
-            actions.push(PluginsModalAction::InstallWebRuntime);
-        }
-        if managed_installed && bundled_path.is_none() {
-            actions.push(PluginsModalAction::UninstallWebRuntime);
-        }
-    }
-    PluginsModalRow {
-        actions,
-        status,
-        version,
-    }
+    PluginsModalRow { status, version }
 }
 
 fn set_first_warning(warning: &mut Option<String>, message: String) {
@@ -423,29 +350,4 @@ fn compiled_cef_version() -> String {
     std::str::from_utf8(&bytes[..bytes.len().saturating_sub(1)])
         .unwrap_or("Unknown")
         .to_string()
-}
-
-#[cfg(target_os = "macos")]
-fn bundled_cef_runtime_path() -> Option<PathBuf> {
-    let resources = gpui_app_bundle_resources_dir()?;
-    let path = resources
-        .parent()?
-        .join("Frameworks/Chromium Embedded Framework.framework");
-    path.is_dir().then_some(path)
-}
-
-#[cfg(target_os = "windows")]
-fn bundled_cef_runtime_path() -> Option<PathBuf> {
-    let executable_dir = env::current_exe().ok()?.parent()?.to_path_buf();
-    [executable_dir.join("resources"), executable_dir.clone()]
-        .into_iter()
-        .find(|path| path.join("libcef.dll").is_file())
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn bundled_cef_runtime_path() -> Option<PathBuf> {
-    let executable_dir = env::current_exe().ok()?.parent()?.to_path_buf();
-    [executable_dir.join("lib"), executable_dir.clone()]
-        .into_iter()
-        .find(|path| path.join("libcef.so").is_file())
 }

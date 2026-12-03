@@ -203,6 +203,7 @@ pub(crate) fn gpui_create_remote_command_terminal(
     project: &GpuiRemoteProjectReference,
     title: &str,
     startup_text: Option<&str>,
+    typed_text: Option<&str>,
 ) -> Result<
     (
         GpuiRemoteAttachSessionReference,
@@ -274,6 +275,17 @@ pub(crate) fn gpui_create_remote_command_terminal(
         &provider_params,
         Duration::from_secs(30),
     )?;
+    // A chat's Paste in terminal: typed at the started shell's prompt, Enter left to the user.
+    if let Some(text) = typed_text {
+        gpui_type_at_new_shell_prompt(
+            |path, params| {
+                gpui_remote_gxserver_rpc_result(target, path, params, Duration::from_secs(10))
+            },
+            &reference.project_id,
+            &reference.session_id,
+            text,
+        );
+    }
     /*
     CDXC:RemoteMachines 2026-08-29:
     The provider was just started with the Action command as its startup text,

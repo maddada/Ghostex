@@ -286,7 +286,7 @@ fn render_group_heading(p: &SettingsPalette, tier: RailTier) -> AnyElement {
         .line_height(px(16.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
-        .child(tier.title())
+        .child(ghostex_i18n::tr(tier.title()))
         .into_any_element()
 }
 
@@ -378,7 +378,7 @@ fn render_page(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(tab.title()),
+                        .child(ghostex_i18n::tr(tab.title())),
                 )
                 // CDXC:Updates 2026-11-05 DECISION: User (Q1360): the Updates row shows how many updates count (the top bar's number), muted at the row's end.
                 .when_some(updates_count, |this, count| {
@@ -477,7 +477,7 @@ fn render_page(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(section.title.clone()),
+                        .child(tr_text(section.title.clone())),
                 );
             let key_for_toggle = section_key.clone();
             let section_row =
@@ -571,7 +571,7 @@ fn render_page(
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
-                                    .child(sub_title),
+                                    .child(tr_text(sub_title)),
                             ),
                     );
                 }
@@ -641,7 +641,7 @@ fn render_icon_rail_button(
                 .text_size(px(9.5))
                 .line_height(px(11.0))
                 .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
-                .child(tier.short_label()),
+                .child(ghostex_i18n::tr(tier.short_label())),
         )
         .into_any_element()
 }
@@ -845,7 +845,7 @@ pub(crate) fn render_no_matches(
                     .items_center()
                     .justify_center()
                     .gap(px(8.0))
-                    .child("Matches on:")
+                    .child(ghostex_i18n::tr("Matches on:"))
                     .children(others.into_iter().map(|tab| {
                         let on_select = on_select.clone();
                         let fills = neutral_button_fills(p.light);
@@ -868,7 +868,7 @@ pub(crate) fn render_no_matches(
                             .active(move |this| this.bg(hsla(fills.pressed)))
                             .on_click(move |_: &ClickEvent, window, cx| on_select(tab, window, cx))
                             .child(settings_icon(tab.icon(), 16.0, p.foreground))
-                            .child(tab.title())
+                            .child(ghostex_i18n::tr(tab.title()))
                     })),
             )
         })

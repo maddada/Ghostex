@@ -800,7 +800,7 @@ impl Render for RemoteSitesPanel {
             .child(resource_header()
                 .child(resource_heading()
                     .child(site_icon(BROWSER_ICON_WORLD, 18.0).text_color(chrome_ink().opacity(0.96)))
-                    .child(div().truncate().child("Dev servers")))
+                    .child(div().truncate().child(ghostex_i18n::tr("Dev servers"))))
                 .child(toolbar_segment("remote-sites-info").px_0().w(px(TITLEBAR_POPUP_READING_HEADER_HEIGHT))
                     .cursor_pointer().hover(|this| this.bg(chrome_ink().opacity(0.14)))
                     .when(self.info_open, |this| this.bg(chrome_ink().opacity(0.14)))
@@ -819,7 +819,7 @@ impl Render for RemoteSitesPanel {
                     .child(format!("{connected} remote"))))
             .when(self.info_open, |panel| panel.child(div().flex_shrink_0().p(px(10.0)).border_b_1()
                 .border_color(chrome_ink().opacity(0.14)).bg(chrome_color(0x3a3a3a, 0xf0f0f0)).text_size(px(12.0)).line_height(px(16.2)).text_color(chrome_ink().opacity(0.62))
-                .child("Dev servers on this computer appear first and update automatically. Remote computers follow below. Open browses through the computer running that server; Copy URL copies its localhost address. Recheck all refreshes discovery and web checks.")))
+                .child(ghostex_i18n::tr("Dev servers on this computer appear first and update automatically. Remote computers follow below. Open browses through the computer running that server; Copy URL copies its localhost address. Recheck all refreshes discovery and web checks."))))
             .child(div().relative().w_full().min_h_0().flex_1()
                 .child(v_flex().id("remote-sites-scroll").size_full().overflow_y_scroll().track_scroll(&self.scroll)
                     .p(px(10.0)).pt(px(8.0)).gap(px(8.0))
@@ -827,7 +827,7 @@ impl Render for RemoteSitesPanel {
                 .child(Scrollbar::vertical(&self.scroll).thickness(px(TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH))))
             .child(h_flex().flex_shrink_0().px(px(12.0)).py(px(7.0)).gap(px(8.0)).items_center()
                 .border_t_1().border_color(chrome_ink().opacity(0.12)).text_size(px(11.0)).text_color(chrome_ink().opacity(0.52))
-                .child(div().flex_1().min_w_0().truncate().child("Local first · Remote sites use their computer"))
+                .child(div().flex_1().min_w_0().truncate().child(ghostex_i18n::tr("Local first · Remote sites use their computer")))
                 .child(format!("{total} locations · {freshness}"))))
     }
 }

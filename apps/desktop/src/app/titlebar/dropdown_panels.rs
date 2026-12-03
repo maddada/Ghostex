@@ -89,12 +89,7 @@ impl GhostexGpuiApp {
             return div().size_0().into_any_element();
         };
         let web_runtime_prompt = waiting_for_web_runtime
-            .then(|| {
-                crate::app::helpers::web_runtime::web_runtime_install_prompt(&format!(
-                    "The {} extension",
-                    TitlebarMode::Extension(id).tab_label()
-                ))
-            })
+            .then(crate::app::helpers::web_runtime::web_runtime_install_prompt)
             .flatten()
             .map(|prompt| {
                 self.render_web_runtime_prompt_card(
@@ -166,7 +161,7 @@ impl GhostexGpuiApp {
                                         .justify_center()
                                         .text_size(px(12.0))
                                         .text_color(titlebar_inactive_text_color())
-                                        .child("Starting extension…"),
+                                        .child(ghostex_i18n::tr("Starting extension…")),
                                 )
                             }
                         }),

@@ -1,7 +1,7 @@
 //! Where a chat page card opens its page (Settings > Chat > Open Ghostex pages in), and the open and
 //! close plumbing for the floating window, the default.
 //! SEE-ALSO: apps/desktop/src/app/window/visual_page_modal.rs (the window entity), apps/desktop/src/app/native_docs/published_page.rs (the page in the Files view), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), apps/desktop/src/app/cef_deferred_startup.rs (an open that waits for the web runtime).
-use crate::app::helpers::web_runtime::web_runtime_available;
+use crate::app::helpers::web_runtime::{web_runtime_available, web_runtime_loading};
 use crate::app::helpers::*;
 use crate::app::visual_page_hidden::same_page;
 use crate::app::window::*;
@@ -214,8 +214,10 @@ impl GhostexGpuiApp {
     /// Opens the floating window for the `visualPage` open message the chat's page card sends
     /// (`url`, `title`, and the published file's name as `file`). The window opens at once; its
     /// page needs the web runtime, so when the runtime is installed but not running yet it is
-    /// started and the page created once it is up (`sync_visual_page_modal_with_web_runtime`).
-    /// When it is not installed the open is held behind the install prompt instead.
+    /// started and the page created once it is up (`sync_visual_page_modal_with_web_runtime`);
+    /// while it is still downloading the window says the browser component is loading and gets
+    /// its page the same way once it is in. When it failed the open is held behind its Retry
+    /// dialog instead.
     pub(crate) fn open_gpui_visual_page_modal(
         &mut self,
         message: &serde_json::Value,
@@ -236,7 +238,7 @@ impl GhostexGpuiApp {
             return;
         };
         let web_runtime_ready = cef::context_initialized();
-        if !web_runtime_ready && !web_runtime_available() {
+        if !web_runtime_ready && !web_runtime_available() && !web_runtime_loading() {
             visual_page_modal::open_timing::finish("webRuntimeNotInstalled");
             self.defer_gpui_app_modal_open_for_cef(
                 GpuiAppModalKind::VisualPage,
@@ -278,7 +280,6 @@ impl GhostexGpuiApp {
         });
         let kind = GpuiAppModalKind::VisualPage;
         let (width, height) = self.chat_preview_modal_size(cx);
-        let open_message = message.clone();
         self.open_native_app_modal(
             kind,
             width,
@@ -288,7 +289,6 @@ impl GhostexGpuiApp {
                     GpuiVisualPageModalWindow::new(
                         url,
                         title,
-                        open_message,
                         palette,
                         host,
                         key,
@@ -309,22 +309,15 @@ impl GhostexGpuiApp {
     }
 
     /// The web runtime changed (`refresh_web_runtime_views`): a page window opened before it was
-    /// up gets its page now, or says why it failed. A runtime that turned out not to be installed
-    /// closes the window for the install prompt, which opens the page once it is installed.
+    /// up gets its page now, says why it failed, or keeps saying it is loading.
     pub(crate) fn sync_visual_page_modal_with_web_runtime(&mut self, cx: &mut gpui::Context<Self>) {
-        let reopen = self
-            .update_native_app_modal(
-                GpuiAppModalKind::VisualPage,
-                cx,
-                |modal: &mut GpuiVisualPageModalWindow, window, cx| {
-                    modal.web_runtime_changed(window, cx)
-                },
-            )
-            .flatten();
-        if let Some(message) = reopen {
-            self.close_native_app_modal_from_bridge(cx);
-            self.defer_gpui_app_modal_open_for_cef(GpuiAppModalKind::VisualPage, message, cx);
-        }
+        let _ = self.update_native_app_modal(
+            GpuiAppModalKind::VisualPage,
+            cx,
+            |modal: &mut GpuiVisualPageModalWindow, window, cx| {
+                modal.web_runtime_changed(window, cx)
+            },
+        );
     }
 
     /// Closes the right-click menu open over the page window `page_window`, if one is

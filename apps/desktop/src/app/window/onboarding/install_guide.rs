@@ -599,7 +599,7 @@ impl GpuiOnboardingWindow {
                 .text_color(guide_color)
                 .cursor_pointer()
                 .child(icon(s, "external", 14.0, 1.6, guide_color))
-                .child("Full install guide"),
+                .child(ghostex_i18n::tr("Full install guide")),
             "guide-full",
             interact::Ring::new(0.0, 0.0),
             interact::Keys::EnterSpace,

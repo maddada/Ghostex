@@ -842,7 +842,9 @@ impl ThemeTab {
                     .text_size(px(12.0))
                     .line_height(px(17.14))
                     .text_color(hsla(p.muted))
-                    .child("Animations are drawn in your theme colours."),
+                    .child(ghostex_i18n::tr(
+                        "Animations are drawn in your theme colours.",
+                    )),
             );
         let ring = p.ring;
         let hover_border = p.foreground_alpha(0.22);
@@ -988,7 +990,9 @@ impl ThemeTab {
                 .text_size(px(12.0))
                 .line_height(px(17.14))
                 .text_color(hsla(p.muted))
-                .child("Videos are chosen in the Ghostex desktop app.")
+                .child(ghostex_i18n::tr(
+                    "Videos are chosen in the Ghostex desktop app.",
+                ))
                 .into_any_element()
         };
         h_flex()

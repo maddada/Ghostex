@@ -2590,6 +2590,7 @@ dependencies = [
  "ghostex-gx-client",
  "ghostex-gx-core",
  "ghostex-gx-protocol",
+ "ghostex-i18n",
  "ghostex-owner-keys",
  "ghostex-paths",
  "ghostex-settings-catalog",
@@ -2716,6 +2717,13 @@ name = "ghostex-gx-visual"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ghostex-i18n"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 

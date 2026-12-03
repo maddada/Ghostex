@@ -707,7 +707,7 @@ impl ThemeTab {
                                 .text_size(px(13.0))
                                 .line_height(px(19.0))
                                 .text_color(hsla(p.foreground))
-                                .child("Your themes"),
+                                .child(ghostex_i18n::tr("Your themes")),
                         )
                         .child(
                             div()

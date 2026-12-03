@@ -857,6 +857,7 @@ impl Render for GpuiQuickAccessWindow {
                         |this: &mut Self, window, cx| {
                             this.open_actions_panel(window, cx);
                         },
+                        window,
                         cx,
                     )),
             )

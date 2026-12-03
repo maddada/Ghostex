@@ -295,12 +295,6 @@ impl GhostexGpuiApp {
                     self.reinstall_plugin_from_settings(plugin_id, cx);
                 }
             }
-            "uninstallPlugin" => {
-                if let Some(plugin_id) = command.get("pluginId").and_then(serde_json::Value::as_str)
-                {
-                    self.uninstall_plugin_from_settings(plugin_id, cx);
-                }
-            }
             "cancelPluginChange" => {
                 if command.get("pluginId").and_then(serde_json::Value::as_str) == Some("cef") {
                     self.cancel_web_runtime_pending_change(cx);

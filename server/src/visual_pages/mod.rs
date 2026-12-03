@@ -15,6 +15,7 @@ mod images;
 mod import;
 mod kit;
 mod linked;
+mod media;
 mod mentions;
 mod notice;
 mod pick_markdown;

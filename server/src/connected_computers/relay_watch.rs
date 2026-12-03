@@ -640,18 +640,26 @@ impl StartWatchRun {
                 ))
                 .await;
         }
-        if self.watch.link {
-            self.link(&created).await;
-        }
+        // A link that failed is said in the one line the coordinator gets, whatever it says.
+        let link_note = match self.watch.link {
+            true => self.link(&created).await.err().map(|why| {
+                format!("It is not linked to you ({why}); link it with `ghostex coordinator link {reference}`.")
+            }),
+            false => None,
+        };
+        let with_link_note = |line: String| match &link_note {
+            Some(note) => format!("{line} {note}"),
+            None => line,
+        };
         if self.start == Some(StartEndpoint::AgentSession) {
             if let Err(error) = self
                 .relayed("/api/startSessionProvider", session.clone())
                 .await
             {
                 return self
-                    .tell_coordinator(format!(
+                    .tell_coordinator(with_link_note(format!(
                         "{thread} ({reference}) was created on {computer}, but its agent did not start: {error} Check ghostex coordinator status; do not start another."
-                    ))
+                    )))
                     .await;
             }
         }
@@ -671,19 +679,29 @@ impl StartWatchRun {
             }
             if let Err(error) = self.relayed("/api/queueSessionChatPrompt", params).await {
                 return self
-                    .tell_coordinator(format!(
+                    .tell_coordinator(with_link_note(format!(
                         "{thread} ({reference}) started on {computer}, but its task was not delivered: {error} Send it with ghostex agents send {reference} --body-file <file>; do not start another."
-                    ))
+                    )))
                     .await;
             }
         }
+        // CDXC:Coordinators 2026-12-03 WHY:
+        // A `start-thread --computer` that answered "starting" printed no ref, so its coordinator could not message the thread or check it, and the late start said nothing once it went well. It now names the thread's ref when the start ends, as a start the CLI waited for prints it.
+        let linked = match (self.watch.link, &link_note) {
+            (true, None) => ", linked to you as your thread",
+            _ => "",
+        };
+        self.tell_coordinator(with_link_note(format!(
+            "{thread} started on {computer} as {reference}{linked}; its task is queued."
+        )))
+        .await;
     }
 
     /// Links the thread to its coordinator, as `/api/linkRemoteCoordinatorThread` does with
     /// `onlyIfCoordinator` (coordinators/remote_threads.rs).
-    async fn link(&self, created: &CreatedSessionInfo) {
+    async fn link(&self, created: &CreatedSessionInfo) -> Result<(), String> {
         let Some(coordinator) = self.watch.coordinator.clone() else {
-            return;
+            return Ok(());
         };
         let state = self.state.clone();
         let key = (
@@ -692,12 +710,13 @@ impl StartWatchRun {
             created.session_id.clone(),
         );
         let (task, title) = (self.watch.task.clone(), self.watch.title.clone());
-        let _ = tokio::task::spawn_blocking(move || {
-            let db = open_gxserver_database(&state.paths).ok()?;
+        tokio::task::spawn_blocking(move || {
+            let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
             crate::coordinators::read_coordinator(&db, &coordinator.0, &coordinator.1)
-                .ok()
-                .flatten()?;
-            crate::coordinators::link_remote_thread(&db, &key, &coordinator, &task, &title).ok()?;
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| "your session is no longer a coordinator".to_string())?;
+            crate::coordinators::link_remote_thread(&db, &key, &coordinator, &task, &title)
+                .map_err(|error| error.to_string())?;
             let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
             let _ = schedule_presentation_session_delta(
                 &state,
@@ -706,9 +725,10 @@ impl StartWatchRun {
                 &coordinator.0,
                 &coordinator.1,
             );
-            Some(())
+            Ok(())
         })
-        .await;
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     /// One call to the other computer through the relay, as the caller that asked for the watch.

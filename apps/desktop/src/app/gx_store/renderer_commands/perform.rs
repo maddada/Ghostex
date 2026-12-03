@@ -361,7 +361,7 @@ impl GhostexGpuiApp {
                         return Ok(json!({
                             "accepted": false,
                             "action": action,
-                            "error": "The Browser's web runtime is not installed. Press Install in Ghostex's Browser, then open the page again.",
+                            "error": "The Browser's web runtime is still loading; Ghostex installs it on its own. Open the page again in a minute.",
                             "ok": false,
                         }));
                     }
