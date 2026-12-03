@@ -951,6 +951,9 @@ pub struct GhostexGpuiApp {
     /// The grid the latest released Agents viewer was shown at: the spawn size of a viewer whose
     /// session has none of its own yet (`GpuiTerminalViewerRecipe::grid`).
     pub(crate) agents_terminal_last_shown_grid: Option<(u16, u16)>,
+    /// Why an Agents tab's terminal could not start, shown on its "Terminal startup failed" card;
+    /// runtime-only, cleared when a terminal starts for that tab.
+    pub(crate) agents_terminal_spawn_failures: HashMap<TerminalSessionId, GpuiTerminalSpawnFailure>,
     pub(crate) terminal_viewer_reconcile_pending: bool,
     pub(crate) retiring_gpui_terminal_viewers:
         HashMap<GpuiTerminalViewerOwner, GpuiRetiringTerminalViewer>,

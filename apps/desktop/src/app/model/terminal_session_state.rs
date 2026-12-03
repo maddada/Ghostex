@@ -96,9 +96,7 @@ impl TerminalSessionPresentationState {
             Self::Mounting => {
                 "Startup or materialization is pending until the terminal runtime and surface are ready. Clicking only focuses this pending terminal and does not mark it running."
             }
-            Self::StartupFailed => {
-                "The terminal runtime did not start. Retry keeps this tab in place and returns it to startup pending without storing private launch details."
-            }
+            Self::StartupFailed => GpuiTerminalSpawnFailure::Other.placeholder_message(),
             Self::RestoredUnmounted => {
                 "This restored tab remains in the workspace tree while its runtime surface is unmounted. Activate it to enter materialization pending."
             }
@@ -116,6 +114,28 @@ impl TerminalSessionPresentationState {
             Self::StartupFailed => "Retry",
             Self::RestoredUnmounted => "Materialize",
             Self::PoppedOutPlaceholder => "Reattach",
+        }
+    }
+}
+
+/// Why a terminal could not start on this computer, for the "Terminal startup failed" card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GpuiTerminalSpawnFailure {
+    /// Windows refuses a process whose command line is longer than 32,767 characters.
+    CommandTooLong,
+    Other,
+}
+
+impl GpuiTerminalSpawnFailure {
+    /// Windows' `CreateProcessW` limit for a whole command line, program included.
+    pub(crate) const WINDOWS_COMMAND_LINE_MAX_UTF16: usize = 32_767;
+
+    pub(crate) fn placeholder_message(self) -> &'static str {
+        match self {
+            Self::CommandTooLong => {
+                "Windows could not start this terminal because the command that opens it is too long. Give it a shorter name, then select Retry."
+            }
+            Self::Other => "Ghostex could not start this terminal. Select Retry to try again.",
         }
     }
 }

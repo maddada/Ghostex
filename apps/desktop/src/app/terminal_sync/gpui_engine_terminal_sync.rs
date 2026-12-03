@@ -240,6 +240,25 @@ impl GhostexGpuiApp {
                     self.agents_gpui_engine_terminals
                         .insert(slot_id.session_id, record);
                     cx.notify();
+                } else if matches!(
+                    self.workspace_terminal_key_for_shell_session(slot_id.session_id),
+                    Some(GpuiWorkspaceTerminalSessionKey::Remote(_))
+                ) {
+                    /*
+                    CDXC:RemoteMachines 2026-12-03 WHY (GitHub #1046):
+                    A remote session's tab that cannot start its terminal here stays open on the "Terminal startup failed" card, which says why; its Retry asks the remote machine again. Closing it moved the selection to another session after a few seconds with no message, which looked like a sidebar bug.
+                    */
+                    if self
+                        .agents_workspace
+                        .transition_terminal_session_presentation_state(
+                            slot_id.session_id,
+                            TerminalSessionPresentationState::Running,
+                            TerminalSessionPresentationState::StartupFailed,
+                        )
+                    {
+                        self.persist_shell_layout_state();
+                        cx.notify();
+                    }
                 } else if self
                     .agents_workspace
                     .close_tab(slot_id.pane_id, slot_id.session_id)
@@ -720,7 +739,27 @@ impl GhostexGpuiApp {
             .iter()
             .map(|argument| argument.encode_utf16().count() + 1)
             .sum::<usize>();
-        let mut model = match terminal_model::TerminalModel::spawn(spawn_config, sink) {
+        let command_line_utf16_length =
+            argument_utf16_length + spawn_config.program.encode_utf16().count() + 2;
+        let spawn_result = terminal_model::TerminalModel::spawn(spawn_config, sink);
+        if let GpuiEngineTerminalEventTarget::Agents(session_id) = target {
+            if spawn_result.is_ok() {
+                self.agents_terminal_spawn_failures.remove(&session_id);
+            } else {
+                self.agents_terminal_spawn_failures.insert(
+                    session_id,
+                    if cfg!(windows)
+                        && command_line_utf16_length
+                            > GpuiTerminalSpawnFailure::WINDOWS_COMMAND_LINE_MAX_UTF16
+                    {
+                        GpuiTerminalSpawnFailure::CommandTooLong
+                    } else {
+                        GpuiTerminalSpawnFailure::Other
+                    },
+                );
+            }
+        }
+        let mut model = match spawn_result {
             Ok(model) => model,
             Err(error) => {
                 let os_error = error
