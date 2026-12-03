@@ -30,6 +30,8 @@ pub(crate) mod login_expired;
 pub(crate) mod model;
 pub(crate) mod model_fallback;
 mod process_login;
+mod usage_prices;
+mod usage_summary;
 #[cfg(unix)]
 pub(crate) use process_login::process_arguments;
 pub(crate) use process_login::process_launch;

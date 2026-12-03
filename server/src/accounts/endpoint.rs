@@ -68,6 +68,18 @@ pub(crate) fn dispatch(
     if operation == "redeemReset" {
         return super::reset_claim::redeem(state, params);
     }
+    // The Usage window (usage_summary.rs): this computer's buckets, and the user's own prices.
+    if operation == "usageSummary" {
+        return Ok(state.accounts.usage_summary.summary(
+            &state.paths,
+            crate::agent_data_access::session_scope(&state.paths),
+            params,
+        ));
+    }
+    if operation == "usageSetPrice" {
+        return super::usage_prices::set_override(&state.paths, params)
+            .map_err(DomainStateError::bad_request);
+    }
     if operation == "readUsageNow" {
         // A usage-only account (the Antigravity entry) is read by its own reader.
         if let super::usage_only::Handled::Answer(answer) =

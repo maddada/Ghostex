@@ -75,6 +75,7 @@ pub(crate) mod titlebar_panels;
 pub(crate) mod titlebar_popup_chrome;
 pub(crate) mod toast;
 pub(crate) mod update_available_modal;
+pub(crate) mod usage_window;
 pub(crate) mod visual_page_modal;
 pub(crate) mod web_runtime_prompt_modal;
 pub(crate) mod work_link_picker_modal;

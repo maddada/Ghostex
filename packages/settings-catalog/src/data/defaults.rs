@@ -531,7 +531,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarSpaceSwitchBehavior", J::Str("restore")),
     ("sidebarView", J::Str("project")),
     ("sidebarLayout", J::Str("rail")),
-    // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
+    // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Usage, at the rail's foot over the Account usage switch since 2026-12-03); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
     (
         "sidebarRailPins",
         J::Arr(&[
@@ -542,6 +542,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("hermes"),
             J::Str("claude"),
             J::Str("grok"),
+            J::Str("usage"),
             J::Str("settings"),
         ]),
     ),
@@ -941,6 +942,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("openCommandsPanel", J::Str("cmd+j")),
             ("openCommandsPanelSecondKey", J::Str("shift+escape")),
             ("openSettings", J::Str("cmd+,")),
+            ("toggleUsageWindow", J::Str("")),
             ("openExtensions", J::Str("")),
             ("openGhostexHelp", J::Str("")),
             ("toggleScreenshotMode", J::Str("")),

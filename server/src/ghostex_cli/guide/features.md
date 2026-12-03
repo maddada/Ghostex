@@ -9073,6 +9073,23 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Claude and Codex histories stay separate. Switching account buttons changes
   the live limits; the shared history remains the same. Totals come from saved
   conversation logs, so they may omit usage whose logs are missing.
+- The **Usage window** shows Claude and Codex usage from this computer and every
+  connected computer together. Open it with the line chart at the rail's foot
+  (third from the bottom, over the Account usage switch; pinned by default, unpin
+  it from its right-click menu and pin it again from ⋯), **Open Usage** in
+  Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
+  default); the same opens and closes it. Pick Today (by hour), 7, 30 or 90 days
+  on the left, and Cost, Tokens or Limits at the top (keys C, T and L). Cost is what the same tokens would cost at
+  the public API prices, also on a subscription. It shows the total and sessions,
+  a row per agent and per computer, a line per agent on the chart (hover for each
+  day's figures), token totals with cache savings, cost or tokens by type, and a
+  breakdown by model, day or computer; click a model for its card (cost, tokens,
+  price per million tokens, cache hit). A model the public price list lacks shows
+  as Unpriced: set your own prices per million tokens under Set price, saved on
+  every computer. Filter by computer and by agent. Limits lists your accounts'
+  limits with a mark where even spending would be. With CLIProxyAPI the same
+  window counts the records Claude and Codex keep on each computer. A computer
+  with an older Ghostex says to update it.
 - An extension you install from Settings > Extensions opens where it says on its card. A view
   extension (Canvas, Tower) gets a view tab in the view picker. A terminal-pane
   extension, such as Lazygit, opens its command in a terminal split beside the

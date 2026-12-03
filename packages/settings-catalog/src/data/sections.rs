@@ -118,6 +118,7 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("openCommandsPanel"),
                 J::Str("openCommandsPanelSecondKey"),
                 J::Str("openSettings"),
+                J::Str("toggleUsageWindow"),
                 J::Str("openExtensions"),
                 J::Str("openGhostexHelp"),
                 J::Str("toggleScreenshotMode"),
