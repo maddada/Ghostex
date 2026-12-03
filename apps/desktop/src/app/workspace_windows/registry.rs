@@ -585,6 +585,10 @@ impl GhostexGpuiApp {
             self.native_app_modal
                 .as_ref()
                 .map(|modal| modal.window.window_id()),
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            self.cef_component_window
+                .as_ref()
+                .map(|handle| handle.window_id()),
         ];
         owned.contains(&Some(window_id))
     }

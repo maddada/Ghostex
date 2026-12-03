@@ -232,7 +232,7 @@ MEMBERS="$(unsquashfs -o "$OFFSET" -lc "$APPIMAGE" | sed 's|^squashfs-root||')"
 for required in /AppRun /.ghostex-appimage /ghostex.desktop /ghostex.png /.DirIcon \
 	"/usr/share/metainfo/$APPSTREAM_ID.metainfo.xml" \
 	/opt/ghostex/Ghostex /opt/ghostex/ghostex-gpui-runtime /opt/ghostex/gxserver/bin/gxserver \
-	/opt/ghostex/gxserver/bin/ghostex \
+	/opt/ghostex/gxserver/bin/ghostex /opt/ghostex/gxserver/bin/tailcat \
 	/opt/ghostex/resources/on-demand-resources.json \
 	/opt/ghostex/gxserver/skills/ghostex/SKILL.md /opt/ghostex/libxkbcommon-x11.so.0; do
 	grep -qxF "$required" <<<"$MEMBERS" || {
@@ -242,10 +242,6 @@ for required in /AppRun /.ghostex-appimage /ghostex.desktop /ghostex.png /.DirIc
 done
 if grep -q '^/opt/ghostex/libcef\.so$' <<<"$MEMBERS"; then
 	echo "AppImage bundles libcef.so; CEF must stay an on-demand component" >&2
-	exit 1
-fi
-if grep -qxF /opt/ghostex/gxserver/bin/tailcat <<<"$MEMBERS"; then
-	echo "AppImage bundles tailcat; it must stay the sealed tailcat component" >&2
 	exit 1
 fi
 EMBEDDED="$(node "$SCRIPT_DIR/appimage-update-info.mjs" read "$APPIMAGE")"

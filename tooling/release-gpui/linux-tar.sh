@@ -77,19 +77,14 @@ trap 'rm -f "$FILE_LIST"' EXIT
 # decoding about 130 MB.
 
 MEMBERS="$(zstd -dc "$TARBALL" | tar -tf -)"
-for required in ./opt/ghostex/Ghostex ./opt/ghostex/ghostex-gpui-runtime ./usr/bin/ghostex ./usr/bin/gx \
-	./opt/ghostex/gxserver/skills/ghostex/SKILL.md \
+for required in ./opt/ghostex/Ghostex ./usr/bin/ghostex ./usr/bin/gx \
+	./opt/ghostex/gxserver/bin/tailcat ./opt/ghostex/gxserver/skills/ghostex/SKILL.md \
 	./usr/share/applications/ghostex.desktop ./usr/share/icons/hicolor/256x256/apps/ghostex.png; do
 	grep -qxF "$required" <<<"$MEMBERS" || {
 		echo "Linux tarball is missing $required" >&2
 		exit 1
 	}
 done
-# The Easy Connect helper is a download (CDXC:RemotePairing 2026-12-03 in linux-stage.sh).
-if grep -qxF ./opt/ghostex/gxserver/bin/tailcat <<<"$MEMBERS"; then
-	echo "Linux tarball bundles tailcat; it must stay the sealed tailcat component" >&2
-	exit 1
-fi
 if grep -q '^\./DEBIAN' <<<"$MEMBERS"; then
 	echo "Linux tarball leaked DEBIAN/ control metadata" >&2
 	exit 1
@@ -99,10 +94,6 @@ fi
 DETAILED="$(zstd -dc "$TARBALL" | tar -tvf -)"
 grep -qE '^l.* \./usr/bin/gx -> ghostex$' <<<"$DETAILED" || {
 	echo "Linux tarball did not preserve usr/bin/gx as a symlink" >&2
-	exit 1
-}
-grep -qE '^l.* \./opt/ghostex/Ghostex -> ghostex-gpui-runtime$' <<<"$DETAILED" || {
-	echo "Linux tarball did not keep opt/ghostex/Ghostex as a link to the program" >&2
 	exit 1
 }
 

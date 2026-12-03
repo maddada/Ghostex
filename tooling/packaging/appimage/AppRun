@@ -15,11 +15,6 @@
 # APPIMAGE_INSTALL_STAMP in apps/desktop/src/linux_updater.rs (update checks).
 set -euo pipefail
 
-# What the user's folders get is private until Ghostex starts; Ghostex itself
-# runs with the umask it was started with.
-ORIGINAL_UMASK="$(umask)"
-umask 077
-
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 PAYLOAD="$HERE/opt/ghostex"
 STAMP_NAME=".ghostex-appimage"
@@ -39,12 +34,6 @@ DATA_BASE="${XDG_DATA_HOME:-}"
 [[ "$DATA_BASE" == /* ]] || DATA_BASE="${HOME:?HOME is not set}/.local/share"
 INSTALL="$DATA_BASE/ghostex/appimage"
 
-# The copy is started from here, so it has to be a real folder of this user,
-# never a link that points somewhere else.
-for owned in "$DATA_BASE/ghostex" "$INSTALL" "$DATA_BASE/ghostex/appimage.lock"; do
-	[[ -L "$owned" ]] && fail "$owned is a link; remove it and start Ghostex again"
-done
-
 installed_id() {
 	cat "$INSTALL/$STAMP_NAME" 2>/dev/null || true
 }
@@ -56,14 +45,6 @@ list_entries() {
 sync_payload() {
 	mkdir -p "$INSTALL" || fail "could not create $INSTALL"
 	rm -f "$INSTALL/$STAMP_NAME"
-	# Where the payload has a folder, the copy must have a real one: a link or a
-	# file there is removed first, so nothing is written through it.
-	local folder
-	while IFS= read -r folder; do
-		if [[ -L "$INSTALL/$folder" || (-e "$INSTALL/$folder" && ! -d "$INSTALL/$folder") ]]; then
-			rm -f -- "$INSTALL/$folder" || fail "could not replace $INSTALL/$folder"
-		fi
-	done < <(list_entries "$PAYLOAD" -type d)
 	cp -R -P --preserve=mode,timestamps,links --remove-destination "$PAYLOAD/." "$INSTALL/" ||
 		fail "could not copy Ghostex into $INSTALL (is the disk full?)"
 	# Drop what the previous version had and this one does not.
@@ -74,10 +55,8 @@ sync_payload() {
 	while IFS= read -r stale; do
 		rmdir -- "$INSTALL/$stale" 2>/dev/null || true
 	done < <(LC_ALL=C comm -23 <(list_entries "$INSTALL" -type d) <(list_entries "$PAYLOAD" -type d) | LC_ALL=C sort -r)
-	local stamp_tmp
-	stamp_tmp="$(mktemp "$INSTALL/$STAMP_NAME.XXXXXX")" || fail "could not write in $INSTALL"
-	printf '%s\n' "$PAYLOAD_ID" >"$stamp_tmp"
-	mv -f "$stamp_tmp" "$INSTALL/$STAMP_NAME"
+	printf '%s\n' "$PAYLOAD_ID" >"$INSTALL/$STAMP_NAME.tmp"
+	mv -f "$INSTALL/$STAMP_NAME.tmp" "$INSTALL/$STAMP_NAME"
 }
 
 # CDXC:Release 2026-10-28 WHY:
@@ -94,17 +73,10 @@ install_desktop_entry() {
 	local applications="$DATA_BASE/applications"
 	local icons="$DATA_BASE/icons/hicolor/256x256/apps"
 	mkdir -p "$applications" "$icons" 2>/dev/null || return 0
-	cp --remove-destination "$HERE/ghostex.png" "$icons/ghostex.png" 2>/dev/null || true
-	local entry_tmp
-	entry_tmp="$(mktemp "$applications/.ghostex.desktop.XXXXXX" 2>/dev/null)" || return 0
-	if sed -e "s|^Exec=.*|Exec=\"$INSTALL/ghostex-gpui-runtime\" %U|" -e '/^X-AppImage-/d' \
-		"$HERE/ghostex.desktop" >"$entry_tmp" 2>/dev/null; then
-		chmod 644 "$entry_tmp" 2>/dev/null || true
-		mv -f "$entry_tmp" "$applications/ghostex.desktop" || return 0
-	else
-		rm -f -- "$entry_tmp"
-		return 0
-	fi
+	cp -f "$HERE/ghostex.png" "$icons/ghostex.png" 2>/dev/null || true
+	sed -e "s|^Exec=.*|Exec=\"$INSTALL/Ghostex\" %U|" -e '/^X-AppImage-/d' \
+		"$HERE/ghostex.desktop" >"$applications/ghostex.desktop.tmp" 2>/dev/null &&
+		mv -f "$applications/ghostex.desktop.tmp" "$applications/ghostex.desktop" || return 0
 	if command -v update-desktop-database >/dev/null 2>&1; then
 		update-desktop-database "$applications" >/dev/null 2>&1 || true
 	fi
@@ -132,14 +104,10 @@ fi
 # past this point, so drop every inherited descriptor but stdio first. One
 # compound command: bash reads it whole before the mount can go away (fd 255 is
 # bash's own handle on this script).
-# The program itself, not the `Ghostex` link beside it.
-[[ -f "$INSTALL/ghostex-gpui-runtime" && ! -L "$INSTALL/ghostex-gpui-runtime" ]] ||
-	fail "the copy in $INSTALL is incomplete; start the AppImage again"
-umask "$ORIGINAL_UMASK"
 {
 	for fd_path in "/proc/$$/fd/"*; do
 		fd="${fd_path##*/}"
 		[[ "$fd" =~ ^[0-9]+$ ]] && ((fd > 2 && fd != 255)) && eval "exec $fd>&-" 2>/dev/null || true
 	done
-	exec "$INSTALL/ghostex-gpui-runtime" "$@"
+	exec "$INSTALL/Ghostex" "$@"
 }

@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### 🩹 Fixes and polish
-
-- **Linux: smaller downloads, and Easy Connect is more secure:** the packages are about 15 MB smaller, with no separate setup program. Ghostex downloads its own checked Easy Connect helper when you first use Easy Connect. If that gives Easy Connect a new address, a one-time notice lists your devices with Reconnect for each.
-
 ## 12.9.0 - 2026-12-03
 
 **Ghostex 12.9.0 is out.** Ghostex speaks 10 more languages, Themes gets separate Dark and Light setups, a new Usage window adds up cost and tokens from all your computers, the chat box suggests your next message and mentions models and pull requests, Grok Build usage shows in the sidebar, and a round of chat, terminal and Windows fixes.

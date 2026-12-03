@@ -52,8 +52,7 @@ fn read_elf_section(file: &mut File, name: &str) -> Result<Option<Vec<u8>>, Stri
     let section_header_size = u16_at(&header, 0x3a) as u64;
     let section_count = u16_at(&header, 0x3c) as u64;
     let names_index = u16_at(&header, 0x3e) as u64;
-    // ELF64 section headers are 64 bytes, so the table is at most 65535 * 64 bytes.
-    if section_header_size != 64 || names_index >= section_count {
+    if section_header_size < 64 || names_index >= section_count {
         return Err("its section table is malformed".to_string());
     }
     let table = read_at(
@@ -92,19 +91,7 @@ fn read_elf_section(file: &mut File, name: &str) -> Result<Option<Vec<u8>>, Stri
     Ok(None)
 }
 
-/// `length` bytes at `offset`, refused before allocating when they would run past the end of the
-/// file.
 fn read_at(file: &mut File, offset: u64, length: u64) -> Result<Vec<u8>, String> {
-    let file_length = file
-        .metadata()
-        .map_err(|error| format!("it cannot be read ({error})"))?
-        .len();
-    if offset
-        .checked_add(length)
-        .is_none_or(|end| end > file_length)
-    {
-        return Err("it is truncated".to_string());
-    }
     let mut bytes = vec![0u8; length as usize];
     file.seek(SeekFrom::Start(offset))
         .and_then(|_| file.read_exact(&mut bytes))
