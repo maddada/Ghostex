@@ -33,7 +33,9 @@ pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT};
 pub(crate) use page::page_id;
 
 use super::native_modal_kit::*;
-use crate::app::helpers::web_runtime::{WebRuntimeState, web_runtime_state};
+use crate::app::helpers::web_runtime::{
+    WEB_RUNTIME_LOADING_MESSAGE, WebRuntimeState, web_runtime_loading, web_runtime_state,
+};
 use crate::app::helpers::*;
 use crate::*;
 use gpui::{
@@ -165,8 +167,6 @@ pub(crate) struct GpuiVisualPageModalWindow {
     title_known: bool,
     /// What the page is loaded from: `url` with the app's theme and `gx-floating=1`.
     page_url: String,
-    /// The card's open message, for opening it again behind the web runtime's install prompt.
-    open_message: serde_json::Value,
     surface: Option<Entity<CefSurface>>,
     /// The microphone the page's text boxes dictate with (app/page_dictation.rs).
     dictation: Option<crate::app::page_dictation::PageDictation>,
@@ -226,7 +226,6 @@ impl GpuiVisualPageModalWindow {
     pub(crate) fn new(
         url: String,
         title: Option<String>,
-        open_message: serde_json::Value,
         palette: ModalPalette,
         host: VisualPageModalHost,
         key: u64,
@@ -294,7 +293,6 @@ impl GpuiVisualPageModalWindow {
             title_known: title.is_some(),
             title: title.unwrap_or_else(|| "Live page".to_string()),
             page_url,
-            open_message,
             surface: None,
             dictation: None,
             loaded: false,
@@ -335,34 +333,28 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// The web runtime the window is waiting for changed (`refresh_web_runtime_views`): once it
-    /// is up the page is created; when it failed the window says why. Returns the card's open
-    /// message when the runtime turned out not to be installed, for the app to show its install
-    /// prompt instead of this window.
-    pub(crate) fn web_runtime_changed(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<serde_json::Value> {
+    /// is up the page is created; when it failed the window says why; while it is still loading
+    /// the window keeps saying so (CDXC:CefRuntime 2026-12-03 in app/helpers/web_runtime.rs).
+    pub(crate) fn web_runtime_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.surface.is_some() || self.error.is_some() {
-            return None;
+            return;
         }
         if cef::context_initialized() {
             open_timing::mark("webRuntimeReady");
             self.create_surface(window, cx);
-            return None;
+            return;
         }
         match web_runtime_state() {
             WebRuntimeState::Failed(message) | WebRuntimeState::Unavailable(message) => {
                 open_timing::finish("webRuntimeFailed");
                 self.error = Some(message);
-                cx.notify();
-                None
             }
-            WebRuntimeState::NotInstalled | WebRuntimeState::Installing(_) => {
-                Some(self.open_message.clone())
-            }
-            WebRuntimeState::Installed | WebRuntimeState::Running => None,
+            WebRuntimeState::NotInstalled
+            | WebRuntimeState::Installing(_)
+            | WebRuntimeState::Installed
+            | WebRuntimeState::Running => {}
         }
+        cx.notify();
     }
 
     /// Creates the page's browser under the header.
@@ -959,7 +951,11 @@ impl Render for GpuiVisualPageModalWindow {
                     .justify_center()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr("Opening the page…"))
+                    .child(ghostex_i18n::tr(if web_runtime_loading() {
+                        WEB_RUNTIME_LOADING_MESSAGE
+                    } else {
+                        "Opening the page…"
+                    }))
             })
             .when_some(self.error.clone(), |this, error| {
                 this.flex()

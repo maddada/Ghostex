@@ -109,7 +109,6 @@ impl GhostexGpuiApp {
             | "requestOSIntegrationStatus"
             | "requestPluginSettingsStatus"
             | "reinstallPlugin"
-            | "uninstallPlugin"
             | "cancelPluginChange"
             | "setOSIntegrationDefaults"
             | "requestGhostexFolderStats"
