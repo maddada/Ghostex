@@ -21,10 +21,12 @@ use crate::platform::process::{run_bounded, Keep, RunLimits};
 pub(crate) const STATUS_COMMAND_PAYLOAD_KEY: &str = "ghostex_status_command";
 
 const STATUS_COMMAND_SETTING: &str = "chatStatusLineCommand";
+const CHAT_STATUS_LINE_SETTING: &str = "chatStatusLineEnabled";
 const STATUS_COMMAND_TIME_LIMIT: Duration = Duration::from_millis(1500);
 const STATUS_COMMAND_MAX_CHARS: usize = 120;
 
-/// The command Settings > Chat > Status line command holds, `None` while it is empty. Unit tests
+/// The command Settings > Chat > Status line command holds, `None` while it is empty or the
+/// Chat Status Line extension is off. Unit tests
 /// read no settings file, so they never run a developer's own command.
 pub(crate) fn configured_status_command() -> Option<String> {
     if cfg!(test) {
@@ -32,6 +34,10 @@ pub(crate) fn configured_status_command() -> Option<String> {
     }
     let settings =
         crate::shared_settings_file::read_shared_settings(&crate::paths::get_gxserver_paths(None))?;
+    // Off by default; while the Chat Status Line is off its Settings row is hidden too.
+    if settings.get(CHAT_STATUS_LINE_SETTING) != Some(&serde_json::Value::Bool(true)) {
+        return None;
+    }
     let command = settings.get(STATUS_COMMAND_SETTING)?.as_str()?.trim();
     (!command.is_empty()).then(|| command.to_string())
 }
@@ -55,22 +61,23 @@ pub(crate) fn run_status_command(command: &str, input: &str) -> Option<String> {
     first_display_line(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// The first non-empty line without ANSI escapes or control characters, at most
-/// [`STATUS_COMMAND_MAX_CHARS`] characters.
+/// The first non-empty line without terminal escapes or control characters, at most
+/// [`STATUS_COMMAND_MAX_CHARS`] characters. Escapes are removed from the whole output first, so
+/// one that holds a line break (an OSC title) never splits into two lines.
 fn first_display_line(output: &str) -> Option<String> {
-    output
+    strip_escapes(output)
         .lines()
-        .map(|line| strip_escapes(line).trim().to_string())
+        .map(str::trim)
         .find(|line| !line.is_empty())
         .map(|line| line.chars().take(STATUS_COMMAND_MAX_CHARS).collect())
 }
 
-fn strip_escapes(line: &str) -> String {
-    let mut text = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
+fn strip_escapes(output: &str) -> String {
+    let mut text = String::with_capacity(output.len());
+    let mut chars = output.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            match chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
                 // CSI: parameters up to a final byte in @..~.
                 Some('[') => {
                     for c in chars.by_ref() {
@@ -79,8 +86,8 @@ fn strip_escapes(line: &str) -> String {
                         }
                     }
                 }
-                // OSC (hyperlinks, titles): up to BEL or ESC \.
-                Some(']') => {
+                // OSC, DCS, SOS, PM, APC: a string up to BEL or ESC \.
+                Some(']' | 'P' | 'X' | '^' | '_') => {
                     while let Some(c) = chars.next() {
                         if c == '\u{7}' {
                             break;
@@ -91,12 +98,20 @@ fn strip_escapes(line: &str) -> String {
                         }
                     }
                 }
+                // `ESC ( B` and the like: intermediate bytes, then one final byte.
+                Some(' '..='/') => {
+                    for c in chars.by_ref() {
+                        if !(' '..='/').contains(&c) {
+                            break;
+                        }
+                    }
+                }
                 _ => {}
-            }
-        } else if c == '\t' {
-            text.push(' ');
-        } else if !c.is_control() {
-            text.push(c);
+            },
+            '\n' => text.push('\n'),
+            '\t' => text.push(' '),
+            c if !c.is_control() => text.push(c),
+            _ => {}
         }
     }
     text
