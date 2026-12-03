@@ -671,6 +671,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
+    // CDXC:SessionChat 2026-12-03 SEE-ALSO: the user's words on the Branch changed card, off by
+    // default, are on `branch_changed_card` in packages/gx-chat-core/src/extras/composer_cards.rs.
+    ("chatBranchChangedCard", J::Bool(false)),
     ("chatPageOpenTarget", J::Str("popup")),
     // CDXC:SessionChat 2026-11-26 SEE-ALSO: the Live page window's Keep open pin, remembered for
     // every page window after it and synced to all the user's computers; the user decision is on

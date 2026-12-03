@@ -70,6 +70,7 @@ pub const PAGES: &[PageFlags] = &[
         page: "chat",
         keys: &[
             "chatCopyOnSelect",
+            "chatBranchChangedCard",
             "sessionChatCustomTranscriptWidthEnabled",
             "sessionChatTranscriptWidthPercent",
             "chatComposerMatchesTranscriptWidth",

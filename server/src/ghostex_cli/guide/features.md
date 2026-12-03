@@ -8458,9 +8458,10 @@ folder stays put and the line under the bar offers New worktree from that
 branch instead. If the folder has uncommitted changes it asks first: Switch and
 take them (git carries them along, or says why it can't), New worktree from that
 branch, or Cancel. Idle sessions of the project simply find the new branch on
-their next turn. When you open a chat whose folder is now on another branch than
-the one its last turn ended on (something else switched it), a "Branch changed"
-card above the chat box names both, with Switch back to check the old branch out
+their next turn. With Settings > Chat > Branch changed card on (a Power User
+Flag, `chatBranchChangedCard`, off by default), when you open a chat whose
+folder is now on another branch than the one its last turn ended on (something
+else switched it), a "Branch changed" card above the chat box names both, with Switch back to check the old branch out
 again (refused while a chat is working in that folder or the folder has
 uncommitted changes) and a close button; closed, it stays away until the folder
 moves to yet another branch. It does not show for a switch you made from that

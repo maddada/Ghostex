@@ -136,6 +136,7 @@ pub(super) fn chat_settings() -> ChatSettings {
         // packages/settings-catalog/src/data/official_extensions.rs).
         session_details: Some(true),
         send_on_pick: object.get("chatSendOnPick").and_then(Value::as_bool),
+        branch_changed_card: object.get("chatBranchChangedCard").and_then(Value::as_bool),
         answers_wait_for_idle: object
             .get("chatAnswersWaitForIdle")
             .and_then(Value::as_bool),

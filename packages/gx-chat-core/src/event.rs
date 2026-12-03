@@ -338,6 +338,9 @@ pub struct ChatSettings {
     /// The Send when you pick an answer setting (`chatSendOnPick`), the same way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_on_pick: Option<bool>,
+    /// The Branch changed card setting (`chatBranchChangedCard`), the same way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_changed_card: Option<bool>,
     /// Whether answers wait for the agent's turn to end; the phone learns this from each read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_wait_for_idle: Option<bool>,

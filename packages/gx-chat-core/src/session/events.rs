@@ -171,6 +171,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(send_on_pick) = settings.send_on_pick {
                 state.core.send_on_pick_enabled = send_on_pick;
             }
+            if let Some(enabled) = settings.branch_changed_card {
+                state.core.branch_changed_card_enabled = enabled;
+            }
             if let Some(wait) = settings.answers_wait_for_idle {
                 state.core.answers_wait_for_idle = wait;
             }
@@ -324,6 +327,9 @@ pub fn boot_read(
         }
         if let Some(send_on_pick) = settings.send_on_pick {
             state.core.send_on_pick_enabled = send_on_pick;
+        }
+        if let Some(enabled) = settings.branch_changed_card {
+            state.core.branch_changed_card_enabled = enabled;
         }
         if let Some(wait) = settings.answers_wait_for_idle {
             state.core.answers_wait_for_idle = wait;

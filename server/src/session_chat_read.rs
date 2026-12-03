@@ -679,6 +679,15 @@ pub(crate) async fn handle_read_session_chat_http(
             "chatSendOnPick"
         )),
     );
+    // The Branch changed card switch rides every read too, so the phone and the web follow the
+    // computer's value (gx-chat-core `extras/composer_cards.rs`).
+    result.insert(
+        "branchChangedCard".to_string(),
+        json!(crate::session_chat_catch_up::chat_setting_enabled(
+            &state.paths,
+            "chatBranchChangedCard"
+        )),
+    );
     // Varied thinking words rides every read too, so the phone's working strip says Thinking or the
     // stint's word as the computer does (gx-chat-core `extras/working_strip.rs`).
     result.insert(

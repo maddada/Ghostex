@@ -196,6 +196,19 @@ fn force_stop_card(state: &ChatState, context: &ChatContext) -> Option<Value> {
 }
 
 fn branch_changed_card(state: &ChatState) -> Option<Value> {
+    // CDXC:SessionChat 2026-12-03 DECISION:
+    // User, first: "i opened a worker thread on arch pm but it showed me the card about the session
+    // being on another branch and that i can switch back the branch. let's please not show this
+    // card for worker threads." Then, widening it: "i actually don't know why this card is shown
+    // in all cases btw.. let's please make ti a power user thing in settings under chat. i dont
+    // think it's needed for 99% of people". So the card shows only while Settings > Chat > Branch
+    // changed card (`chatBranchChangedCard`, a Power User Flag, off by default) is on, for every
+    // session, a coordinator's threads included. Supersedes the always-on card of CDXC:Git
+    // 2026-11-28 (server/src/session_branch_change.rs), which keeps sending `branchChange`: the
+    // branch chip still reads its `folderBranch`.
+    if !state.core.branch_changed_card_enabled {
+        return None;
+    }
     let change = state.session.branch_change.as_ref()?;
     let (last, current) = (text(change, "lastBranch"), text(change, "currentBranch"));
     if last.is_empty() || current.is_empty() || last == current {
