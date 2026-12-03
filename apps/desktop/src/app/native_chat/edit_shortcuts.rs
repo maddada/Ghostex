@@ -8,6 +8,15 @@ thread_local! {
     static KILL_BUFFER: RefCell<String> = const { RefCell::new(String::new()) };
     /// Set while a background keystroke is being replayed into the focused composer.
     static REPLAYING: Cell<bool> = const { Cell::new(false) };
+    /// Set while `composer_background_key` runs the composer's own Enter handling for a
+    /// background Enter (`composer_key_down` reads it through `forwarding_background_enter`).
+    static FORWARDING_ENTER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the key being handled is a background Enter that `composer_background_key` already
+/// focused the composer for and is now running through the composer's own Enter handling.
+pub(super) fn forwarding_background_enter() -> bool {
+    FORWARDING_ENTER.with(Cell::get)
 }
 
 /// The text a keystroke types when it is not a chord: what the platform would insert through the IME path.
@@ -482,8 +491,19 @@ impl NativeChatView {
                     input.replace_text_in_range(None, "\n", window, cx);
                 });
             } else {
+                /*
+                CDXC:SessionChat 2026-12-03 WHY:
+                GitHub #1065: the composer just took focus here but has not painted focused yet,
+                so `composer_key_down` sent this Enter straight back to this function, which
+                called `composer_key_down` again, until the main thread ran out of stack and
+                Ghostex crashed (Enter in an agent chat right after a focus handoff or chat view
+                switch). The flag lets `composer_key_down` run the focused composer's Enter
+                (send, compact, suggestions, notices) for this one forwarded key.
+                */
                 input.read(cx).focus_handle(cx).focus(window, cx);
+                FORWARDING_ENTER.with(|flag| flag.set(true));
                 self.composer_bound_key("enter", window, cx);
+                FORWARDING_ENTER.with(|flag| flag.set(false));
             }
             self.invalidate_composer_for_focus(window, cx);
             return true;
