@@ -510,6 +510,7 @@ impl GhostexGpuiApp {
                 app_toast_id_counter: 0,
                 app_notices: Default::default(),
                 security_upgrade_notice_checked: false,
+                easy_connect_helper_notice: Default::default(),
                 security_notice_code_shown: false,
                 security_notice_computer_pairing: Vec::new(),
                 agents_terminal_runtime_osc_states: HashMap::new(),

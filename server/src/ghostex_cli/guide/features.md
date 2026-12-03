@@ -7068,7 +7068,13 @@ agents, a connection from either side is enough.
   65 MB) and builds the helper on this computer once, which takes a few
   minutes; the window shows each step (downloading with a percentage,
   unpacking, building, finishing) and the code appears in the same window when
-  it is done. The install keeps going if you close the window. A failed
+  it is done. On Linux, Ghostex downloads its own checked copy of the helper
+  instead of building one, and runs Easy Connect only with that copy, never
+  another `tailcat` on the computer. If that gives a computer that already
+  used Easy Connect a new address, Ghostex shows "Easy Connect is more secure"
+  once, listing the phones and computers that need to pair again, each with
+  Reconnect (it opens Connect a device with a new code); a row reads
+  Reconnected once that device has paired again. The install keeps going if you close the window. A failed
   install says why in plain words (for example that the computer seems
   offline) with Try again; meanwhile, phones on Tailscale or on your own
   network can still connect. Turning Easy Connect on any other way (its

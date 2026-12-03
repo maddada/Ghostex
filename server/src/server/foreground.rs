@@ -690,6 +690,8 @@ pub async fn run_gxserver_foreground(
     until someone reopens Settings.
     */
     startup_gate.step("starting remote access");
+    // Before the helper starts and replaces the record of which one hosted (tailcat/helper_notice.rs).
+    crate::tailcat::helper_notice::snapshot_before_helper_start(&paths);
     start_tailcat_from_persisted_state(&paths, &state.tailcat_runtime);
     #[cfg(target_os = "linux")]
     crate::tailcat::install::install_helper_missing_at_start(&paths, &state.tailcat_runtime);

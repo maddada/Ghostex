@@ -924,6 +924,10 @@ pub struct GhostexGpuiApp {
     pub(crate) app_notices: crate::app::notice_modal_host::AppNotices,
     /// The 11.0.1 security notice was asked for this run (gx_store/security_notice.rs).
     pub(crate) security_upgrade_notice_checked: bool,
+    /// The Linux Easy Connect helper notice was asked for this run, and whether its Reconnect
+    /// opened Connect a device over it (easy_connect_helper_notice_lifecycle.rs).
+    pub(crate) easy_connect_helper_notice:
+        crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
     /// The open security notice's Easy Connect computer pairings, by Settings > Remote id.

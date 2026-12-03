@@ -27,7 +27,7 @@ fn tailcat_binary_candidates() -> Vec<PathBuf> {
 /// computer's keys. There only `GHOSTEX_TAILCAT_BIN` and Ghostex's own checked install count; a
 /// copy still beside gxserver is one an older tarball left behind (extracting a newer one deletes
 /// nothing), so it is not used either.
-fn other_helpers_allowed() -> bool {
+pub(crate) fn other_helpers_allowed() -> bool {
     static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ALLOWED.get_or_init(|| {
         !(cfg!(target_os = "linux")
