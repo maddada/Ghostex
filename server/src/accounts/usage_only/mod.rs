@@ -1,6 +1,6 @@
-//! Usage-only accounts: Cursor and Copilot logins Ghostex signs in to itself, and the Antigravity CLI
-//! signed in on this computer, only to show their usage beside the Claude and Codex accounts
-//! (Settings > Accounts, the sidebar meters, the phone).
+//! Usage-only accounts: Cursor and Copilot logins Ghostex signs in to itself, and the Antigravity and
+//! Grok Build CLIs signed in on this computer, only to show their usage beside the Claude and Codex
+//! accounts (Settings > Accounts, the sidebar meters, the phone).
 //!
 //! CDXC:AgentProviders 2026-11-05 DECISION:
 //! User picked "Usage only for now" for Cursor (Q1336) and asked: "lets do gemini and copilot usage also ... just to show usage". These accounts never run, switch or pick a session, so they are kept apart from the Claude and Codex registry (`model::Provider`, which every launch and switch rule reads) and answered under their own `usageAccounts` key, which the launcher, the switch menus and the new-thread picker never read.
@@ -9,6 +9,7 @@
 mod antigravity;
 mod copilot;
 mod cursor;
+mod grok;
 mod http;
 mod retire;
 mod sealed;
@@ -41,6 +42,8 @@ pub(crate) enum UsageProvider {
     Gemini,
     Copilot,
     Antigravity,
+    /// The Grok Build CLI signed in on this computer (grok.rs).
+    Grok,
 }
 
 impl UsageProvider {
@@ -50,6 +53,7 @@ impl UsageProvider {
             Self::Gemini => "gemini",
             Self::Copilot => "copilot",
             Self::Antigravity => "antigravity",
+            Self::Grok => "grok",
         }
     }
     fn parse(text: &str) -> Option<Self> {
@@ -57,6 +61,7 @@ impl UsageProvider {
             "cursor" => Some(Self::Cursor),
             "copilot" => Some(Self::Copilot),
             "antigravity" => Some(Self::Antigravity),
+            "grok" => Some(Self::Grok),
             _ => None,
         }
     }
@@ -94,7 +99,7 @@ pub(crate) fn provider_counts(paths: &GxserverPaths) -> Option<Vec<(&'static str
 
 /// Whether an account id is one of these accounts' (they are named after their provider).
 pub(crate) fn owns_id(id: &str) -> bool {
-    ["cursor-", "gemini-", "copilot-", "antigravity-"]
+    ["cursor-", "gemini-", "copilot-", "antigravity-", "grok-"]
         .iter()
         .any(|prefix| id.starts_with(prefix))
 }
@@ -230,6 +235,7 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
         UsageProvider::Cursor => cursor::read(account),
         UsageProvider::Copilot => copilot::read(account),
         UsageProvider::Antigravity => antigravity::read(paths, account),
+        UsageProvider::Grok => grok::read(account),
         UsageProvider::Gemini => Err(http::Failure::Unavailable(retire::RETIRED.to_string())),
     };
     let previous = reading(&account.id);
@@ -306,6 +312,7 @@ pub(crate) enum Wait {
 /// SEE-ALSO: apps/mobile/app/src/accounts/AccountsScreen.tsx (`offeredUsageProviders`), apps/desktop/src/app/window/settings_modal/tabs/accounts/manager.rs (`offered_usage_providers`).
 pub(crate) fn offered_here() -> Vec<&'static str> {
     [
+        UsageProvider::Grok,
         UsageProvider::Cursor,
         UsageProvider::Antigravity,
         UsageProvider::Copilot,
@@ -393,6 +400,8 @@ pub(crate) fn rows(
                 .unwrap_or((account.name.as_str(), account.email.as_str()));
             let name = if account.provider == UsageProvider::Antigravity {
                 antigravity::display_name(raw_name, email)
+            } else if account.provider == UsageProvider::Grok && raw_name.trim().is_empty() {
+                grok::display_name(email, "")
             } else {
                 raw_name.to_string()
             };
