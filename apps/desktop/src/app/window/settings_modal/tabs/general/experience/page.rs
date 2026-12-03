@@ -189,8 +189,60 @@ fn language_section(
         window,
         cx,
     );
-    settings_section(&g.p, "", None, None, vec![row])
+    let mut rows = vec![row];
+    rows.extend(language_file_status_line(&g.p, cx));
+    settings_section(&g.p, "", None, None, rows)
         .map(|section| PageBlock::section("experienceLanguage", section))
+}
+
+/// Under the Language row while its file downloads or after it failed (gx_store/language_files.rs).
+///
+/// CDXC:Languages 2026-12-03 DECISION:
+/// The user picked "Language row while downloading: status line": "Downloading Deutsch (220 KB)…"
+/// while it downloads, and "Couldn't download Deutsch, so Ghostex stays in English." with a "Try
+/// again" button when it failed (offline, or the file did not check out).
+fn language_file_status_line(
+    p: &SettingsPalette,
+    cx: &mut Context<GeneralTab>,
+) -> Option<AnyElement> {
+    use crate::app::gx_store::language_files::{self, LanguageFileStatus};
+    let status = language_files::status()?;
+    let failed = matches!(status, LanguageFileStatus::Failed { .. });
+    let text = language_files::status_text(&status);
+    Some(
+        h_flex()
+            .id("experience-language-file-status")
+            .w_full()
+            .px(px(ROW_PADDING_X))
+            .py(px(10.0))
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(13.0))
+                    .line_height(px(18.0))
+                    .text_color(hsla(if failed { p.destructive } else { p.muted }))
+                    .child(text),
+            )
+            .when(failed, |this| {
+                this.child(settings_button(
+                    p,
+                    "experience-language-file-try-again",
+                    "Try again",
+                    None,
+                    ButtonVariant::Default,
+                    false,
+                    None,
+                    |_page: &mut GeneralTab, _window, cx| {
+                        language_files::try_again();
+                        cx.notify();
+                    },
+                    cx,
+                ))
+            })
+            .into_any_element(),
+    )
 }
 
 /// The preview, what it is trying, and Cancel and Apply.

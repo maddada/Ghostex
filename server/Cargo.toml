@@ -20,6 +20,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 ghostex-paths = { path = "../packages/paths" }
 ghostex-spaceo-heal = { path = "../packages/spaceo-heal" }
 ghostex-gx-protocol = { path = "../packages/gx-protocol" }
+# The languages Ghostex offers and the short ids its language files use (server/src/languages.rs).
+ghostex-i18n = { path = "../packages/i18n" }
 ghostex-gx-cloud = { path = "../packages/gx-cloud" }
 ghostex-docs = { path = "../packages/project-docs" }
 ghostex-find = { path = "../packages/find" }

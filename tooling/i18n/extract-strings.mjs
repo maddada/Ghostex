@@ -2,7 +2,8 @@
 // Lists the English words the translated surfaces draw, for packages/i18n/locales/*.json.
 //
 // CDXC:Languages 2026-12-03 WHY:
-// The English text is each translation's key (packages/i18n/src/lib.rs), so the list is every
+// The English text names each translation (its short id, packages/i18n/src/lib.rs, is made from
+// it; tooling/i18n/build-language-files.mjs builds the downloaded files), so the list is every
 // plain string literal in the code that draws a translated surface: Settings, the native modals,
 // the sidebar's menus, the work area header, the menu bar and the Settings catalog. Literals with
 // `{` (format templates), log and error lines, and lower-case identifiers are left out.

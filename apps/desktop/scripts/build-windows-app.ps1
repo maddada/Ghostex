@@ -481,6 +481,16 @@ if ($OnDemandComponents -or ($WslCodeServerArchive -and (Test-Path $WslCodeServe
         & $GitBash (Join-Path $RepoRoot "tooling/collab/seal-component.sh") "windows-$ReleaseArch" $ComponentManifest
         if ($LASTEXITCODE -ne 0) { throw "Could not record the Collab component" }
     }
+    # The language files gxserver downloads when the Language setting picks one
+    # (server/src/languages.rs); release builds only (GHOSTEX_LANGUAGES_SEAL=1).
+    if ($env:GHOSTEX_LANGUAGES_SEAL -eq "1") {
+        if (!(Test-Path $ComponentManifest)) {
+            New-Item -ItemType Directory -Force -Path $ComponentRoot | Out-Null
+            [IO.File]::WriteAllText($ComponentManifest, '{"components":{}}' + "`n", [Text.UTF8Encoding]::new($false))
+        }
+        & $GitBash (Join-Path $RepoRoot "tooling/i18n/seal-languages.sh") $ComponentManifest
+        if ($LASTEXITCODE -ne 0) { throw "Could not record the language files" }
+    }
     & node (Join-Path $RepoRoot "tooling/release-gpui/on-demand-manifest.mjs") seal `
         --build-manifest $OnDemandBuildManifest `
         --component-manifest $ComponentManifest `
