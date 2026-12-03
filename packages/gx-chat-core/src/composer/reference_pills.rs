@@ -76,6 +76,9 @@ pub enum ReferenceKind {
     /// Text added from a terminal, `[Terminal, 18 lines](ghostex-terminal:…)`
     /// (`terminal_snippets.rs`).
     Terminal,
+    /// A model picked in the `@` list, `[Sonnet 5.5](model:claude/claude-sonnet-5-5)`
+    /// (`model_mentions.rs`).
+    Model,
 }
 
 impl ReferenceKind {
@@ -98,6 +101,7 @@ impl ReferenceKind {
             Self::PageRef => "pageRef",
             Self::Quote => "quote",
             Self::Terminal => "terminal",
+            Self::Model => "model",
         }
     }
 }
@@ -393,6 +397,7 @@ pub fn reference_display_label(label: &str, path: &str, kind: ReferenceKind) -> 
         || kind == ReferenceKind::Boost
         || kind == ReferenceKind::QuestionRef
         || kind == ReferenceKind::PageRef
+        || kind == ReferenceKind::Model
     {
         return crate::transcript::session_mentions::pill_label(label);
     }
@@ -831,6 +836,18 @@ pub fn composer_references(text: &str) -> Vec<ComposerReference> {
                 kind,
                 label,
                 path: pointed.to_string(),
+                start: indexed.offset(start),
+            });
+            continue;
+        }
+        // A model picked in the `@` list: its name in a pill (`model_mentions.rs`).
+        if crate::composer::model_mentions::is_model_href(&destination.path) {
+            references.push(ComposerReference {
+                end: indexed.offset(destination.end),
+                identity: format!("model:{}", destination.path.trim()),
+                kind: ReferenceKind::Model,
+                label,
+                path: destination.path.trim().to_string(),
                 start: indexed.offset(start),
             });
             continue;

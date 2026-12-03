@@ -1000,6 +1000,12 @@ pub fn detect_session_chat_terminal_state(
             hermes_status: hermes_sel.and_then(|sel| sel.hermes_status),
             pi_status,
             model_catalog,
+            prompt_suggestion: (family == "claude")
+                .then(|| acp_state.get("promptSuggestion").and_then(Value::as_str))
+                .flatten()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string),
             ..SessionChatDetectedSelection::default()
         };
         let options = Some(SessionChatDetectedOptions::new(selection));

@@ -644,6 +644,26 @@ impl NativeChatView {
             // Escape cancels Dictate's recording or transcription first (the recording is kept).
             cx.stop_propagation();
             window.prevent_default();
+        } else if (key.key == "tab" || key.key == "escape")
+            && !key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.control
+            && !key.modifiers.platform
+            && this.draft.trim().is_empty()
+            && this.snapshot["composerNextMessage"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+        {
+            // The suggested next message (gx-chat-core composer/next_message.rs): Tab puts it in
+            // the box, Escape hides it.
+            let action = if key.key == "tab" {
+                "acceptNextMessage"
+            } else {
+                "dismissNextMessage"
+            };
+            this.invoke(json!({ "type": action }), cx);
+            cx.stop_propagation();
+            window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift {
             // Shift+Esc opens the Commands panel (openCommandsPanelSecondKey), never an interrupt.
             if this.maximized_window.is_some() {

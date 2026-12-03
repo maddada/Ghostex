@@ -92,7 +92,9 @@ impl Render for SuggestionPanel {
         let heading = data["heading"].as_str().unwrap_or_default().to_uppercase();
         // The list's heading, and a section's inside the `/` list (skills, custom commands, the
         // agent's built-in commands): small capitals in the muted colour.
-        let heading_row = |id: gpui::ElementId, text: String| {
+        // The `@` list's model headings lead with their agent's logo (gx-chat-core
+        // model_mentions.rs).
+        let heading_row = |id: gpui::ElementId, text: String, icon: Option<&str>| {
             // GPUI text has no letter spacing, so React's `tracking-[0.14em]` is laid out one
             // glyph at a time, each followed by the same advance CSS adds after every letter.
             div()
@@ -100,7 +102,20 @@ impl Render for SuggestionPanel {
                 .role(gpui::Role::Heading)
                 .aria_label(text.clone())
                 .flex()
+                .items_center()
                 .overflow_hidden()
+                .when_some(icon, |row, icon| {
+                    let (logo, color) =
+                        super::super::markdown_links::session_pill_icon(icon, false, &p);
+                    row.child(
+                        gpui::svg()
+                            .path(logo)
+                            .size(px(spec.heading_font_size_px * s))
+                            .flex_shrink_0()
+                            .mr(px(5.0 * s))
+                            .text_color(color),
+                    )
+                })
                 .px(inline)
                 .pt(px(spec.heading_padding_top_px * s))
                 .pb(px(spec.heading_padding_bottom_px * s))
@@ -129,7 +144,11 @@ impl Render for SuggestionPanel {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .p(px(spec.list_padding_px * s))
-            .child(heading_row("suggestion-heading".into(), heading.clone()));
+            .child(heading_row(
+                "suggestion-heading".into(),
+                heading.clone(),
+                data["headingIcon"].as_str(),
+            ));
         if let Some(status) = data["status"].as_str() {
             let retry = data["retry"] == true;
             body = body.child(
@@ -216,6 +235,9 @@ impl Render for SuggestionPanel {
                         )
                     });
             let section = row["section"].as_str().map(str::to_uppercase);
+            let section_icon = row["sectionIcon"].as_str().map(str::to_owned);
+            // A model under its agent's heading draws no file icon.
+            let file_row = files && !row["agentIcon"].is_string();
             let option = div()
                 .id(("suggestion", index))
                 .role(gpui::Role::ListBoxOption)
@@ -244,7 +266,7 @@ impl Render for SuggestionPanel {
                             .text_color(super::super::boosts::accent(p.light)),
                     )
                 })
-                .when(files, |row| {
+                .when(file_row, |row| {
                     row.child(
                         gpui::svg()
                             .path("titlebar/file.svg")
@@ -350,7 +372,11 @@ impl Render for SuggestionPanel {
                         .flex()
                         .flex_col()
                         .w_full()
-                        .child(heading_row(("suggestion-section", index).into(), section))
+                        .child(heading_row(
+                            ("suggestion-section", index).into(),
+                            section,
+                            section_icon.as_deref(),
+                        ))
                         .child(option),
                 ),
                 None => body.child(option),

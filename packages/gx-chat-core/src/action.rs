@@ -144,6 +144,8 @@ action_kinds! {
     EditDraft => "editDraft",
     SaveDraft => "saveDraft",
     RecallHistory => "recallHistory",
+    AcceptNextMessage => "acceptNextMessage",
+    DismissNextMessage => "dismissNextMessage",
     OpenComposerReference => "openComposerReference",
     OpenMarkdownLink => "openMarkdownLink",
     ReviewFileChanges => "reviewFileChanges",

@@ -43,6 +43,8 @@ const ACCOUNT_DEFAULT_TTL: Duration = Duration::from_secs(10);
 struct ChromeFlags {
     chrome: bool,
     no_chrome: bool,
+    /// `--prompt-suggestions`, which Native Claude passes (driver_claude.rs `PROMPT_SUGGESTION_ENV`).
+    prompt_suggestions: bool,
 }
 
 type HelpCacheKey = PathBuf;
@@ -284,6 +286,12 @@ fn read_claude_in_chrome_default_enabled(path: &Path) -> bool {
         == Some(true)
 }
 
+/// Whether the installed `claude` CLI accepts `--prompt-suggestions`; one older than it would
+/// refuse to start with it.
+pub(crate) fn claude_cli_supports_prompt_suggestions(prog_hint: Option<&str>) -> bool {
+    claude_cli_chrome_flags(prog_hint).prompt_suggestions
+}
+
 /// Whether the installed `claude` CLI accepts `--chrome`.
 pub(crate) fn claude_cli_supports_chrome(prog_hint: Option<&str>) -> bool {
     claude_cli_chrome_flags(prog_hint).chrome
@@ -393,5 +401,6 @@ fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {
     ChromeFlags {
         chrome: lists("--chrome"),
         no_chrome: lists("--no-chrome"),
+        prompt_suggestions: lists("--prompt-suggestions"),
     }
 }

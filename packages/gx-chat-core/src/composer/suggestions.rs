@@ -79,6 +79,9 @@ pub struct SuggestionRow {
     /// built-in commands, the `*` list's tabs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
+    /// The agent logo drawn before `section`: the `@` list's model headings (`model_mentions.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_icon: Option<String>,
     /// A `+` row's computer, by its gxserver id, whose icon ends the row; set only while the list
     /// holds sessions of more than one computer (CDXC:SessionChat 2026-12-03 on `session_choices`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,6 +100,9 @@ pub struct SuggestionPopup {
     pub selected: usize,
     pub send_on_enter: bool,
     pub heading: String,
+    /// The agent logo drawn before `heading`, when the list starts with an agent's models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading_icon: Option<String>,
     /// The loading, empty or error line, or `null`.
     pub status: Option<String>,
     pub retry: bool,
@@ -139,6 +145,8 @@ pub struct SuggestionSources {
     pub messages: Vec<crate::transcript::message_numbers::MessageChoice>,
     /// The Boosts the `*` list offers: `(id, label, description)` (`extras/boosts.rs`).
     pub boosts: Vec<(String, String, String)>,
+    /// The models the `@` list offers under the files (`model_mentions.rs`).
+    pub models: Vec<crate::composer::model_mentions::ModelMention>,
     /// The agent the skills list was read for, so a switch re-reads it.
     pub skills_agent: Option<String>,
     /// The skills read in flight, so a late answer to a retired one is dropped.
@@ -171,6 +179,7 @@ impl Default for SuggestionSources {
             sessions: Vec::new(),
             messages: Vec::new(),
             boosts: Vec::new(),
+            models: Vec::new(),
             skills_agent: None,
             skills_request: None,
             files_request: None,
@@ -218,6 +227,8 @@ pub struct SuggestionMatches {
     pub file_query: Option<String>,
     pub file_matches: Vec<String>,
     pub file_picker_active: bool,
+    /// The models listed under the files, agent by agent.
+    pub model_matches: Vec<crate::composer::model_mentions::ModelMention>,
     pub file_open: bool,
     pub session_matches: Vec<SessionChoice>,
     pub session_open: bool,
@@ -320,8 +331,16 @@ pub fn composer_suggestions(
         _ => Vec::new(),
     };
     let file_picker_active = file_query.is_some() && !dismissed.file && !slash_open;
+    let model_matches = match &file_query {
+        Some(query) if file_picker_active => {
+            crate::composer::model_mentions::filter_model_mentions(&sources.models, query)
+        }
+        _ => Vec::new(),
+    };
     let file_open = file_picker_active
-        && (!file_matches.is_empty() || (sources.files_loading && sources.files.is_none()));
+        && (!file_matches.is_empty()
+            || !model_matches.is_empty()
+            || (sources.files_loading && sources.files.is_none()));
     // The `+` list comes from the host's session list, already here: it opens only with a match,
     // so a `+word` that names no session stays plain typing.
     let session_matches = match &trigger {
@@ -371,6 +390,7 @@ pub fn composer_suggestions(
         file_query,
         file_matches,
         file_picker_active,
+        model_matches,
         file_open,
         session_matches,
         session_open,
@@ -644,12 +664,11 @@ pub fn suggestion_popup(
     let slash = slash_rows(matches);
     let skill_rows: Vec<SlashRow> = matches.skill_matches.iter().map(SlashRow::Skill).collect();
     let (section_heading, row_sections) = match kind {
-        SuggestionKind::Slash => sections(&slash, sources),
-        SuggestionKind::Skill => sections(&skill_rows, sources),
-        SuggestionKind::Boost => boost_sections(&matches.boost_matches),
-        SuggestionKind::Session | SuggestionKind::File | SuggestionKind::Message => {
-            (None, Vec::new())
-        }
+        SuggestionKind::Slash => without_icons(sections(&slash, sources)),
+        SuggestionKind::Skill => without_icons(sections(&skill_rows, sources)),
+        SuggestionKind::Boost => without_icons(boost_sections(&matches.boost_matches)),
+        SuggestionKind::File => model_sections(matches),
+        SuggestionKind::Session | SuggestionKind::Message => (None, Vec::new()),
     };
     let row_label = |row: &SlashRow| match row {
         SlashRow::Skill(skill) => (format!("/{}", skill.name), skill_detail(skill)),
@@ -670,6 +689,12 @@ pub fn suggestion_popup(
                     file_directory(path).to_string(),
                 )
             })
+            .chain(
+                matches
+                    .model_matches
+                    .iter()
+                    .map(|model| (model.label.clone(), String::new())),
+            )
             .collect(),
         SuggestionKind::Session => matches
             .session_matches
@@ -716,12 +741,31 @@ pub fn suggestion_popup(
                     detail,
                     round_top,
                     round_bottom,
-                    agent_icon: choice(row_index).and_then(|choice| choice.agent_icon.clone()),
+                    agent_icon: choice(row_index)
+                        .and_then(|choice| choice.agent_icon.clone())
+                        .or_else(|| {
+                            // A model row names its agent's logo; its heading draws it.
+                            (kind == SuggestionKind::File)
+                                .then(|| {
+                                    row_index
+                                        .checked_sub(matches.file_matches.len())
+                                        .and_then(|model| matches.model_matches.get(model))
+                                        .map(|model| model.icon.clone())
+                                })
+                                .flatten()
+                        }),
                     coordinator: choice(row_index).is_some_and(|choice| choice.coordinator),
                     main_coordinator: choice(row_index)
                         .is_some_and(|choice| choice.coordinator && choice.main_coordinator),
                     working: choice(row_index).is_some_and(|choice| choice.working),
-                    section: row_sections.get(row_index).cloned().flatten(),
+                    section: row_sections
+                        .get(row_index)
+                        .and_then(|section| section.as_ref())
+                        .map(|(name, _)| name.clone()),
+                    section_icon: row_sections
+                        .get(row_index)
+                        .and_then(|section| section.as_ref())
+                        .and_then(|(_, icon)| icon.clone()),
                     server_id: choice(row_index).and_then(|choice| row_server(choice, marked)),
                     computer: choice(row_index).and_then(|choice| row_computer(choice, marked)),
                 }
@@ -730,16 +774,22 @@ pub fn suggestion_popup(
         selected,
         send_on_enter,
         heading: match kind {
-            SuggestionKind::Slash | SuggestionKind::Skill => {
-                section_heading.unwrap_or_else(|| skills_heading(sources))
-            }
-            SuggestionKind::File => FILE_SUGGESTION_HEADING.to_string(),
+            SuggestionKind::Slash | SuggestionKind::Skill => section_heading
+                .as_ref()
+                .map(|(name, _)| name.clone())
+                .unwrap_or_else(|| skills_heading(sources)),
+            SuggestionKind::File => section_heading
+                .as_ref()
+                .map(|(name, _)| name.clone())
+                .unwrap_or_else(|| FILE_SUGGESTION_HEADING.to_string()),
             SuggestionKind::Session => SESSION_SUGGESTION_HEADING.to_string(),
             SuggestionKind::Message => MESSAGE_SUGGESTION_HEADING.to_string(),
             SuggestionKind::Boost => section_heading
-                .map(|tab| format!("{BOOST_SUGGESTION_HEADING} \u{b7} {tab}"))
+                .as_ref()
+                .map(|(tab, _)| format!("{BOOST_SUGGESTION_HEADING} \u{b7} {tab}"))
                 .unwrap_or_else(|| BOOST_SUGGESTION_HEADING.to_string()),
         },
+        heading_icon: section_heading.and_then(|(_, icon)| icon),
         status: match kind {
             SuggestionKind::Skill => {
                 if sources.skills_loading {
@@ -775,6 +825,45 @@ pub fn suggestion_popup(
             | SuggestionKind::Boost => false,
         },
     })
+}
+
+/// A heading and the logo drawn before it.
+type Section = (String, Option<String>);
+
+/// Section headings that draw no logo.
+fn without_icons(
+    (first, rows): (Option<String>, Vec<Option<String>>),
+) -> (Option<Section>, Vec<Option<Section>>) {
+    (
+        first.map(|name| (name, None)),
+        rows.into_iter()
+            .map(|row| row.map(|name| (name, None)))
+            .collect(),
+    )
+}
+
+/// The `@` list's headings: none over the files (the popup's own "Project files"), then each
+/// agent's logo and name over its first model. With no file listed, the first agent's heading is
+/// the popup's own.
+fn model_sections(matches: &SuggestionMatches) -> (Option<Section>, Vec<Option<Section>>) {
+    let mut first = None;
+    let mut rows: Vec<Option<Section>> = vec![None; matches.file_matches.len()];
+    let mut previous: Option<&str> = None;
+    for model in &matches.model_matches {
+        if previous == Some(model.provider.as_str()) {
+            rows.push(None);
+            continue;
+        }
+        previous = Some(model.provider.as_str());
+        let section = (model.agent_name.clone(), Some(model.icon.clone()));
+        if matches.file_matches.is_empty() && first.is_none() {
+            first = Some(section);
+            rows.push(None);
+        } else {
+            rows.push(Some(section));
+        }
+    }
+    (first, rows)
 }
 
 /// The `*` list's first tab (named in its heading, "Boosts · Show") and the tab label each later
@@ -823,10 +912,13 @@ pub fn suggestion_replacement(
     match kind {
         SuggestionKind::Slash => None,
         SuggestionKind::Skill => matches.skill_matches.get(index).map(linked_skill_mention),
-        SuggestionKind::File => matches
-            .file_matches
-            .get(index)
-            .map(|path| file_mention(path, next_file_reference_index(text))),
+        SuggestionKind::File => match matches.file_matches.get(index) {
+            Some(path) => Some(file_mention(path, next_file_reference_index(text))),
+            None => matches
+                .model_matches
+                .get(index - matches.file_matches.len())
+                .map(crate::composer::model_mentions::model_link),
+        },
         SuggestionKind::Session => matches.session_matches.get(index).map(choice_mention),
         SuggestionKind::Message => matches.message_matches.get(index).map(|choice| {
             crate::transcript::message_numbers::message_link_named(
@@ -902,6 +994,7 @@ pub fn reply_mention_popup(
                         main_coordinator: false,
                         working: false,
                         section: row_sections.get(index).cloned().flatten(),
+                        section_icon: None,
                         server_id: None,
                         computer: None,
                     }
@@ -943,6 +1036,7 @@ pub fn reply_mention_popup(
                         main_coordinator: choice.coordinator && choice.main_coordinator,
                         working: choice.working,
                         section: None,
+                        section_icon: None,
                         server_id,
                         computer,
                     }
@@ -996,6 +1090,7 @@ pub fn reply_mention_popup(
                         main_coordinator: false,
                         working: false,
                         section: row_sections.get(index).cloned().flatten(),
+                        section_icon: None,
                         server_id: None,
                         computer: None,
                     }

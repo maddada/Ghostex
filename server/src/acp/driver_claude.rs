@@ -358,6 +358,9 @@ struct ClaudeState {
     resume_session_at: Option<String>,
     /// Id of the empty conversation a rewind to the first prompt started, until its first turn.
     fresh_session_id: Option<String>,
+    /// Claude's guess at the user's next message after the last turn (`prompt_suggestion`), until
+    /// the next turn starts (see [`PROMPT_SUGGESTION_ENV`]).
+    prompt_suggestion: Option<String>,
 }
 
 impl ClaudeState {
@@ -426,10 +429,12 @@ impl ClaudeState {
             ask_rules_unanswered: false,
             resume_session_at: None,
             fresh_session_id: None,
+            prompt_suggestion: None,
         }
     }
 
     fn clear_live_turn_output(&mut self) {
+        self.prompt_suggestion = None;
         self.live_stream_text.clear();
         self.live_stream_started_at = None;
         self.live_thought_text.clear();
@@ -529,6 +534,7 @@ impl ClaudeState {
             "pendingPermissionCount": self.pending_requests.len(),
             "liveActivity": self.live_activity_json(),
             "contextUsage": self.context_usage_json(),
+            "promptSuggestion": self.prompt_suggestion,
             "lastEventAtMs": self.last_event_at_ms,
             "transcriptPath": transcript_path,
             "childPid": self.child_pid,
@@ -1151,6 +1157,11 @@ fn stop_claude_gracefully(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// CDXC:SessionChat 2026-12-03 DECISION:
+/// User (build page Q5820 "faint", Q5821 ["claude"]; note: "Keep in mind all care about is native chat no need support this for terminal based"): after a reply, a Native chat shows the agent's guess at the next message as faint text in the empty chat box, Tab puts it in the box and Esc dismisses it, for Claude only (Codex would need an extra request per reply). Native Claude asks Claude Code for it with `--prompt-suggestions true`, and it arrives as a `prompt_suggestion` message after each `result`. Claude Code also drops it when the account's `promptSuggestionEnabled` setting is false, so this variable turns it on for the Claude Ghostex starts in Native chats only; Terminal-based chats are left alone.
+/// SEE-ALSO: `promptSuggestion` in server/src/session_chat_options/detection.rs, packages/gx-chat-core/src/composer/next_message.rs.
+const PROMPT_SUGGESTION_ENV: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
+
 fn spawn_and_init_claude(
     spec: &AcpAgentSpec,
     parsed: &HostArgs,
@@ -1242,6 +1253,13 @@ fn spawn_and_init_claude(
     if super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog) {
         argv.push("--chrome".to_string());
     }
+    let prompt_suggestions =
+        super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(&prog));
+    if prompt_suggestions {
+        // The value is required: a bare flag takes the next argument as its value.
+        argv.push("--prompt-suggestions".to_string());
+        argv.push("true".to_string());
+    }
     // A coordinator's Claude starts without its own question tool: a question goes to the user's
     // Needs you instead (CDXC:Coordinators 2026-12-03 in coordinators/question_ping.rs).
     if crate::coordinators::launched_as_coordinator() {
@@ -1262,6 +1280,9 @@ fn spawn_and_init_claude(
             .any(|(key, _)| key == "MCP_CONNECTION_NONBLOCKING")
     {
         command.env("MCP_CONNECTION_NONBLOCKING", "0");
+    }
+    if prompt_suggestions {
+        command.env(PROMPT_SUGGESTION_ENV, "1");
     }
     let mut child = super::child_lifetime::end_with_host(&mut command)
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
@@ -1862,6 +1883,21 @@ fn spawn_and_init_claude(
                                         },
                                     ));
                                 }
+                            }
+                        }
+                        "prompt_suggestion" => {
+                            let suggestion = msg
+                                .get("suggestion")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|text| !text.is_empty())
+                                .map(str::to_string);
+                            let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            // A guess that lands after the next turn started is stale.
+                            if !s.working && suggestion.is_some() {
+                                s.prompt_suggestion = suggestion;
+                                drop(s);
+                                act_out.sync();
                             }
                         }
                         "result" => {
