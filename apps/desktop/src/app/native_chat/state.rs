@@ -398,6 +398,8 @@ pub(crate) struct NativeChatView {
     /// The draft's markdown references, and the draft they were parsed from.
     pub(super) composer_references: Vec<super::composer_references::ComposerReference>,
     pub(super) composer_reference_draft: Option<String>,
+    /// The chat box's code panels and code colours (`composer_code.rs`).
+    pub(super) composer_code: super::composer_code::ComposerCode,
     pub(super) composer_reference_click: u64,
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
     /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
@@ -892,6 +894,7 @@ impl NativeChatView {
             input_caret: None,
             composer_references: Vec::new(),
             composer_reference_draft: None,
+            composer_code: Default::default(),
             composer_reference_click: 0,
             composer_reference_task: None,
             quote_drag: None,

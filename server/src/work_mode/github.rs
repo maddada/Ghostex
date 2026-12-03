@@ -333,7 +333,7 @@ pub(super) fn parse_pull_request_value(value: &Value) -> Option<WorkPullRequestI
 }
 
 /// One word for all of a PR's checks: any failure fails it, anything unfinished keeps it pending.
-pub(super) fn checks_state(rollup: &Value) -> Option<&'static str> {
+pub(crate) fn checks_state(rollup: &Value) -> Option<&'static str> {
     let items = rollup.as_array()?;
     if items.is_empty() {
         return None;
