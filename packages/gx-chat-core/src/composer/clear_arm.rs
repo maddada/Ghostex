@@ -6,8 +6,7 @@
 //! `/clear` no longer clears at once. The chat box says "Your next message starts a fresh
 //! session" with Keep this session to undo; the next message sends `/clear` first and goes once
 //! the clear is taken, under a New session divider (the `/clear` marker, `session/markers.rs`).
-//! The look is the options page's recommended pick (Q5902 A, a line on top of the chat box); the
-//! user's answer may change it.
+//! User (Q5902, "Line on the chat box"): the waiting state is a line on top of the chat box.
 //! - Only Claude Code and Codex, the agents whose `/clear` Ghostex knows (gxserver's
 //!   session_clear_http.rs), and only in a chat that has a conversation to lose.
 //! - Only a host that draws the waiting line arms it: the Send action carries `clearArm: true`.

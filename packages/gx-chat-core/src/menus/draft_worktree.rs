@@ -226,11 +226,15 @@ fn note_steps(state: &mut ChatState, value: &Value) {
 CDXC:Worktrees 2026-12-03 DECISION:
 User (Q5409, Build now): a new chat's move into a worktree lists each setup step with its time and
 the setup command's last lines (gxserver's words are on server/src/worktree_setup_progress.rs).
+Q5903, "Steps with output", with the note "A but make it look like B by default until i click on
+chevron to expand the current step": the card starts as steps only, and the running step's
+chevron opens its last 3 lines of output. So a running step's `tail` comes with `tailFolded`, and
+the host shows it only once opened; a failed step's output always shows, under that step.
 The card is the Cloud Box start card's shape (`{title, message, steps: [{label, state, seconds,
 detail}]}`) plus each step's `tail`, so a client that draws the boot card draws this one, and one
 that does not know `tail` still shows the steps. A failed move keeps its card under the reason, so
-the failed step's output stays readable next to Try again. It goes when the chat opens, as the
-tray does (the options page's recommended Q5904 A).
+the failed step's output stays readable next to Try again. The card goes when the chat opens; the
+"Worktree ready" line that stays is the new chat's (Q5904, transcript/worktree_ready.rs).
 */
 /// The setup card of a worktree move, or `Null` while gxserver has reported no steps.
 fn setup_card(label: &str, steps: Option<&Value>) -> Value {
@@ -252,12 +256,14 @@ fn setup_card(label: &str, steps: Option<&Value>) -> Value {
                 .filter(|line| line.is_string())
                 .cloned()
                 .collect();
+            let folded = state == "running" && !tail.is_empty();
             json!({
                 "label": text(step, "label").unwrap_or_default(),
                 "state": state,
                 "seconds": step.get("seconds").and_then(Value::as_f64),
                 "detail": text(step, "detail"),
                 "tail": tail,
+                "tailFolded": folded,
             })
         })
         .collect();

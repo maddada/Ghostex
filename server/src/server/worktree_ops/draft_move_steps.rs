@@ -56,6 +56,11 @@ struct Step {
 
 struct Plan {
     steps: Vec<Step>,
+    /// The branch a new worktree is made from, once known; `None` when opening one.
+    base: Option<String>,
+    /// The move opens an existing worktree rather than making one.
+    opens_existing: bool,
+    started: Instant,
     updated: Instant,
 }
 
@@ -73,6 +78,19 @@ fn with_plan(project_id: &str, session_id: &str, change: impl FnOnce(&mut Vec<St
         if let Some(plan) = plans.get_mut(&key(project_id, session_id)) {
             change(&mut plan.steps);
             plan.updated = Instant::now();
+        }
+    }
+}
+
+/// A new worktree's base branch, once the move has read it (the draft may not have named one):
+/// its step and its ready line say where it came from.
+pub(crate) fn name_base(project_id: &str, session_id: &str, base: &str) {
+    if let Ok(mut plans) = plans().lock() {
+        if let Some(plan) = plans.get_mut(&key(project_id, session_id)) {
+            plan.base = Some(base.to_string());
+            if let Some(step) = plan.steps.iter_mut().find(|step| step.id == STEP_WORKTREE) {
+                step.label = format!("Create worktree from {base}");
+            }
         }
     }
 }
@@ -161,6 +179,9 @@ pub(crate) fn plan(
             key(&request.project_id, &request.session_id),
             Plan {
                 steps,
+                base: request.base_branch.clone(),
+                opens_existing: request.mode == DraftWorktreeMode::ExistingWorktree,
+                started: now,
                 updated: now,
             },
         );
@@ -227,6 +248,50 @@ pub(crate) fn fail(project_id: &str, session_id: &str, message: &str) {
             step.detail = Some(message.to_string());
         }
     });
+}
+
+/*
+CDXC:Worktrees 2026-12-03 DECISION:
+User (Q5904, "One line stays"): once setup works, one line stays at the top of the new chat,
+"Worktree ready from main in 27 s", as a record of how long setup took, and clicking it shows the
+steps again. The finished move writes this record into the new session's
+`runtimeSettings.worktreeSetup`, which `/api/sessionForkBranches` hands the chat with its
+"Forked from" line (presentation/fork_branches.rs, gx-chat-core transcript/worktree_ready.rs).
+Only labels and times are kept, never the setup command's output.
+*/
+/// The ready line's record of a finished move: `{label, readyAtMs, steps: [{label, seconds}]}`.
+pub(crate) fn ready_record(project_id: &str, session_id: &str) -> Option<Value> {
+    let plans = plans().lock().ok()?;
+    let plan = plans.get(&key(project_id, session_id))?;
+    let seconds = plan.started.elapsed().as_secs_f64();
+    let took = if seconds < 10.0 {
+        format!("{seconds:.1} s")
+    } else {
+        format!("{seconds:.0} s")
+    };
+    let label = match (&plan.base, plan.opens_existing) {
+        (_, true) => format!("Worktree opened in {took}"),
+        (Some(base), false) => format!("Worktree ready from {base} in {took}"),
+        (None, false) => format!("Worktree ready in {took}"),
+    };
+    let ready_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_millis() as i64)
+        .unwrap_or(0);
+    let steps: Vec<Value> = plan
+        .steps
+        .iter()
+        .map(|step| {
+            let seconds = match (step.started, step.finished) {
+                (Some(started), Some(finished)) => {
+                    Some(finished.saturating_duration_since(started).as_secs_f64())
+                }
+                _ => None,
+            };
+            json!({ "label": step.label, "state": step.state.as_wire(), "seconds": seconds })
+        })
+        .collect();
+    Some(json!({ "label": label, "readyAtMs": ready_at_ms, "steps": steps }))
 }
 
 /// The steps as `move.steps`, or nothing for a move without a plan (a Cloud Box start).

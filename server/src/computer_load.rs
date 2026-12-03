@@ -6,15 +6,15 @@
 //! 3 Dec: "The memory reading exists; many agents plus worktrees can fill a laptop"): the server
 //! watches memory pressure and free disk, and the app shows a small warning that opens Resources.
 //! Memory is low at the system's own warning level (macOS memory pressure yellow or red, Linux
-//! PSI or under 10% available; `memory_guard/pressure.rs`). Disk is low under 10 GB free on the
-//! volume of the home folder, where projects and their worktrees live (the options page's
-//! recommended pick, Q5901; the user's answer may change it). Windows reads neither yet.
+//! PSI or under 10% available; `memory_guard/pressure.rs`). Disk is low under 20 GB free on the
+//! volume of the home folder, where projects and their worktrees live (User, Q5901: "Under 20 GB
+//! free"). Windows reads neither yet.
 //! SEE-ALSO: apps/desktop/src/app/computer_load_warning.rs (the chip).
 
 use serde_json::{json, Value};
 
 /// Free disk under this is low.
-pub(crate) const LOW_DISK_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+pub(crate) const LOW_DISK_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 
 /// Free bytes on the volume holding `path`, for this user (`f_bavail`).
 #[cfg(unix)]

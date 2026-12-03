@@ -190,6 +190,7 @@ pub struct ComposeKey {
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
+    pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
     pub preview_text: Option<String>,
     pub sends: Vec<crate::state::PendingSend>,
     pub markers: Vec<crate::state::CommandMarker>,
@@ -276,6 +277,7 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
+        worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
         preview_text: preview_text.map(str::to_string),
         sends: state.pending.sends.clone(),
         markers: state.pending.markers.clone(),
@@ -328,6 +330,7 @@ pub struct TranscriptPartKey {
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
+    pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
 }
 
 /// The composed list's head as the last composition built it: what from, how many rows, and a
@@ -412,6 +415,7 @@ fn compose_after(
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
+        worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
     };
     let kept = state
         .messages
@@ -434,6 +438,9 @@ fn compose_after(
             && part.key.async_questions_since == key.async_questions_since
             && part.key.agent_restarted_at == key.agent_restarted_at
             && part.key.forked_from == key.forked_from
+            && part.key.worktree_ready == key.worktree_ready
+            // The ready line also waits for the first rows.
+            && (key.worktree_ready.is_none() || part.len > 0)
             // An empty head drew no line, which the first rows must bring.
             && (key.forked_from.is_none() || part.len > 0)
             // The line sits by time too, so a new row older than the fork is placed by a full build.
@@ -491,15 +498,18 @@ fn compose_after(
             )
         }
         (None, None) => {
-            let mut transcript = crate::transcript::forked_from::with_forked_from_row(
-                crate::transcript::agent_restarts::with_agent_restart_rows(
-                    crate::transcript::local_command::without_shell_echo_queue_rows(
-                        reconcile_local_command_output(boundaried, &state.session.app_commands),
-                        &pending_messages,
+            let mut transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
+                crate::transcript::forked_from::with_forked_from_row(
+                    crate::transcript::agent_restarts::with_agent_restart_rows(
+                        crate::transcript::local_command::without_shell_echo_queue_rows(
+                            reconcile_local_command_output(boundaried, &state.session.app_commands),
+                            &pending_messages,
+                        ),
+                        &state.session.agent_restarted_at,
                     ),
-                    &state.session.agent_restarted_at,
+                    key.forked_from.as_ref(),
                 ),
-                key.forked_from.as_ref(),
+                key.worktree_ready.as_ref(),
             );
             retire_async_questions(state, &mut transcript);
             let len = transcript.len();

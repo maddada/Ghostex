@@ -173,6 +173,9 @@ pub fn classify_system_card(message: &ChatMessage, markdown: &str) -> Value {
     if let Some(card) = crate::transcript::forked_from::forked_from_card(message) {
         return card;
     }
+    if let Some(card) = crate::transcript::worktree_ready::worktree_ready_card(message) {
+        return card;
+    }
     // A sent `/clear`'s New session divider (session/markers.rs): the fork divider's rule and words.
     if message.custom_message.as_ref().is_some_and(|custom| {
         custom.custom_type == crate::session::markers::NEW_SESSION_CUSTOM_TYPE

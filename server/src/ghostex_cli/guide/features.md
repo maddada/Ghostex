@@ -6978,7 +6978,7 @@ agents, a connection from either side is enough.
   between two remote ones. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that
   computer's own sessions. When this computer is low on memory (memory
-  pressure at the system's warning level) or has under 10 GB of disk free, a
+  pressure at the system's warning level) or has under 20 GB of disk free, a
   chip in the sidebar's top row says so ("Memory low", "Disk almost full"),
   with the reason on hover; click it to open Resources. It goes by itself once
   there is room again.
@@ -8520,9 +8520,11 @@ the title when Ghostex already knows it), else its first words. If the worktree
 cannot be made, nothing is sent and the message stays in the box with the
 reason and Try again. While the worktree is made the bar lists each step
 (create the worktree, the project's setup command when it has one, start the
-agent) with its time, and the setup command's last three lines of output under
-it, so a long setup shows it is moving; a step that fails keeps its output under
-the reason. Each project remembers the last choice.
+agent) with its time; the chevron on the running step shows the setup command's
+last three lines of output, so a long setup shows it is moving, and a step that
+fails shows its output under the reason. Once it works, the new chat starts with
+a "Worktree ready from main in 27 s" line; click it to see the steps again.
+Each project remembers the last choice.
 
 On a narrow chat the path moves to two lines lined up like a grid (project and
 computer over where and branch) and sits in the middle of the bar; a name too

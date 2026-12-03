@@ -7,8 +7,9 @@
 //! a chat in a new worktree shows each setup step (create the worktree, the project's setup
 //! command, start the agent) with its time and the last lines of output, instead of the one line
 //! "Creating a worktree from main", because a long setup command looked frozen. The look is the
-//! Cloud Box start card's, with the last 3 lines of output under the running step (the options
-//! page's recommended pick, Q5903 A; the user's answer may change it).
+//! Cloud Box start card's, steps only at first, with a chevron on the running step that opens its
+//! last 3 lines of output (User, Q5903 "Steps with output": "A but make it look like B by default
+//! until i click on chevron to expand the current step").
 //! Only the tail is kept, never the whole output, and only while the command runs plus a short
 //! while after, so nothing here grows with a chatty command.
 

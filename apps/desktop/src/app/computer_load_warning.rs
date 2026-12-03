@@ -3,9 +3,9 @@
 //! Q5399 pick is quoted); this file asks it every 30 seconds and keeps what the chip says.
 //!
 //! CDXC:Resources 2026-12-03 DECISION:
-//! The chip sits in the sidebar's top row, left of its buttons, and goes by itself once the
-//! computer has room again (the options page's recommended pick, Q5900 A; the user's answer may
-//! change it). Its tooltip says what is short and what it does to the agents.
+//! User (Q5900, "Sidebar chip"): the chip sits in the sidebar's top row, left of its buttons, and
+//! goes by itself once the computer has room again. Its tooltip says what is short and what it
+//! does to the agents.
 
 use std::sync::Mutex;
 use std::time::Duration;
