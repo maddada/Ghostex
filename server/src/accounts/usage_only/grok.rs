@@ -19,10 +19,10 @@
 //! So the read calls the service `/usage` calls: `GET {cli-chat-proxy}/billing?format=credits`
 //! (seen in grok 1.0.103's binary and its log line "billing: fetched credits config"). The request,
 //! the `auth.json` entry choice (the `https://auth.x.ai::` OIDC scope, then the legacy
-//! `https://accounts.x.ai/sign-in`) and the answer's fields follow CodexBar
-//! (https://github.com/steipete/CodexBar, MIT, Sources/CodexBarCore/Providers/Grok/GrokAuth.swift
-//! and GrokCreditsProxyFetcher.swift) and OpenUsage (https://github.com/robinebers/openusage, MIT,
-//! Sources/OpenUsage/Providers/Grok/). An expired or refused token is never renewed here: renewing
+//! `https://accounts.x.ai/sign-in`), the answer's fields, the plan names and the team rule follow
+//! CodexBar (https://github.com/steipete/CodexBar, MIT, Sources/CodexBarCore/Providers/Grok/:
+//! GrokAuth.swift, GrokCreditsProxyFetcher.swift, GrokPlan.swift, GrokWebBillingFetcher.swift and
+//! GrokProviderDescriptor.swift). An expired or refused token is never renewed here: renewing
 //! would spend Grok Build's refresh token, so the entry asks the user to open Grok Build, which
 //! renews it itself.
 //! SEE-ALSO: server/src/accounts/usage_only/antigravity.rs (the other CLI signed in on this computer).
@@ -77,6 +77,8 @@ struct Login {
     token: String,
     email: String,
     name: String,
+    /// `principal_type: "team"`: a team's sign-in rather than a person's (CodexBar's GrokAuth).
+    team: bool,
 }
 
 /// Grok Build's current sign-in from `auth.json`, never kept or written back.
@@ -128,6 +130,7 @@ fn login() -> Result<Login, Failure> {
         token: key.trim().to_string(),
         email: text("email"),
         name,
+        team: text("principal_type").eq_ignore_ascii_case("team"),
     })
 }
 
@@ -175,14 +178,18 @@ fn read_with(login: &Login) -> Result<(Reading, Option<Credential>), Failure> {
     if billing.refused() {
         return Err(Failure::NeedsSignIn(EXPIRED.into()));
     }
-    if billing.status == 412
-        && billing.body["error"]
-            .as_str()
-            .is_some_and(|error| error.to_ascii_lowercase().contains("no personal team"))
-    {
-        return Err(Failure::Unavailable(TEAM.into()));
-    }
     if !billing.ok() {
+        // A team's sign-in has no personal credits: xAI refuses with "no personal team"
+        // (CodexBar's GrokWebBillingFetcher.isTeamBillingUnavailable).
+        let no_personal_team = ["error", "message"].iter().any(|field| {
+            billing.body[*field].as_str().is_some_and(|text| {
+                let text = text.trim().to_ascii_lowercase();
+                text == "no personal team" || text == "no personal team."
+            })
+        });
+        if login.team && no_personal_team {
+            return Err(Failure::Unavailable(TEAM.into()));
+        }
         return Err(billing.unavailable(NAME));
     }
     let tier = billing.body["config"]["subscriptionTier"]
@@ -247,22 +254,28 @@ fn map(body: &Value, tier: Option<&str>) -> Result<Reading, Failure> {
         return Err(Failure::Unavailable(NO_USAGE.into()));
     }
     let period = &config["currentPeriod"];
-    let (start, end) = match (instant(&period["start"]), instant(&period["end"])) {
-        (Some(start), Some(end)) => (Some(start), Some(end)),
-        _ => (
+    // The start matches the chosen end, so two different periods are never mixed (CodexBar).
+    let (start, end) = match instant(&period["end"]) {
+        Some(end) => (instant(&period["start"]), Some(end)),
+        None => (
             instant(&config["billingPeriodStart"]),
             instant(&config["billingPeriodEnd"]),
         ),
     };
     let on_demand_cap = cents(&config["onDemandCap"]).filter(|cap| *cap > 0.0);
     let on_demand_used = cents(&config["onDemandUsed"]);
-    let percent = match &config["creditUsagePercent"] {
-        // proto3 JSON leaves out a zero: a period with no percent is 0% used.
-        Value::Null if end.is_some() => Some(0.0),
-        Value::Null => on_demand_cap
-            .zip(on_demand_used)
-            .map(|(cap, used)| used / cap * 100.0),
-        value => http::number(value),
+    let now = chrono::Utc::now();
+    let active_period = instant(&period["start"])
+        .zip(instant(&period["end"]))
+        .is_some_and(|(start, end)| start <= now && now < end);
+    let percent = match http::number(&config["creditUsagePercent"]).filter(|p| p.is_finite()) {
+        Some(percent) => Some(percent),
+        None => match on_demand_cap.zip(on_demand_used) {
+            Some((cap, used)) => Some(used / cap * 100.0),
+            // proto3 JSON leaves out a zero, so a missing percent inside the current period
+            // reads 0% used (CodexBar's implicit zero, which it allows only for an active period).
+            None => active_period.then_some(0.0),
+        },
     };
     let seconds = start
         .zip(end)
