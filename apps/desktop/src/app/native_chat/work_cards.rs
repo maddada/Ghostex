@@ -1967,9 +1967,9 @@ impl NativeChatView {
         // Reply always shows: it is the one answer that takes anything, so a row keeps it one
         // click away.
         let reply_width = reply_answer.as_ref().map_or(0.0, |_| icon_width + 6.0);
-        // Quiet "Details" button beside the answers when the question has longer details.
+        // Details icon button beside the answers when the question has longer details.
         let details_width = if has_details_button {
-            dock_button_width("Details", false, false, p, cx) + 6.0
+            icon_width + 6.0
         } else {
             0.0
         };
