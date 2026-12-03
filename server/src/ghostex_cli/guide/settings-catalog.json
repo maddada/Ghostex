@@ -4184,8 +4184,8 @@
     },
     {
       "key": "sidebarTheme",
-      "title": "Appearance",
-      "subtitle": "Follow the system appearance by default, or choose Light or Dark.",
+      "title": "Ghostex uses",
+      "subtitle": "Dark shows the Dark setup, Light the Light setup, and Auto follows your computer's light or dark mode.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4204,7 +4204,7 @@
           "value": "plain-light"
         },
         {
-          "label": "System",
+          "label": "Auto",
           "value": "system"
         }
       ],
@@ -4421,9 +4421,37 @@
       "agentWritable": true
     },
     {
+      "key": "themeSidebarContrastLight",
+      "title": "Sidebar colourfulness in light mode",
+      "subtitle": "How much of the theme colour shows in the sidebar, from Subtle (deeper, nearly neutral) through Vivid (lighter, more colourful) to Full, which shows the colour you picked itself. Colourfulness sets the sidebar and work area together, and how deep a custom colour is. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 0,
+      "agentWritable": true
+    },
+    {
       "key": "themeWorkAreaContrast",
       "title": "Work area colourfulness",
       "subtitle": "How much of the theme colour shows in the work area (chat, terminals and views), from Subtle to Full. Colourfulness sets the sidebar and work area together.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 0,
+      "agentWritable": true
+    },
+    {
+      "key": "themeWorkAreaContrastLight",
+      "title": "Work area colourfulness in light mode",
+      "subtitle": "How much of the theme colour shows in the work area (chat, terminals and views), from Subtle to Full. Colourfulness sets the sidebar and work area together. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4644,9 +4672,43 @@
       "agentWritable": true
     },
     {
+      "key": "windowArtDimLight",
+      "title": "Art dimming in light mode",
+      "subtitle": "How much the artwork is darkened, in percent, so text over it stays easy to read. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 45,
+      "min": 0,
+      "max": 90,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "windowArtBlur",
       "title": "Art blur",
       "subtitle": "How soft the artwork looks, in points. 0 keeps it sharp.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
+      "key": "windowArtBlurLight",
+      "title": "Art blur in light mode",
+      "subtitle": "How soft the artwork looks, in points. 0 keeps it sharp. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4689,9 +4751,51 @@
       "agentWritable": true
     },
     {
+      "key": "windowArtStyleLight",
+      "title": "Art style in light mode",
+      "subtitle": "How the artwork is drawn behind the window: Picture (the picture itself), ASCII (characters over a soft blurred copy of it) or Dither (halftone dots). ASCII and Dither rise from the bottom of the window and fade out toward the top, and a chat's text sits on a soft panel of the theme's colour. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "enum",
+      "default": "picture",
+      "options": [
+        {
+          "label": "Picture",
+          "value": "picture"
+        },
+        {
+          "label": "ASCII",
+          "value": "ascii"
+        },
+        {
+          "label": "Dither",
+          "value": "dither"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "windowArtMonochrome",
       "title": "Black and white art",
       "subtitle": "Draw the artwork without its own colours: a Picture in greys, ASCII characters and Dither dots in the theme's text colour. Only the artwork changes; the theme colour laid over it keeps its colour. Off draws it in its own colours.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "windowArtMonochromeLight",
+      "title": "Black and white art in light mode",
+      "subtitle": "Draw the artwork without its own colours: a Picture in greys, ASCII characters and Dither dots in the theme's text colour. Only the artwork changes; the theme colour laid over it keeps its colour. Off draws it in its own colours. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4747,7 +4851,7 @@
     {
       "key": "windowGlass",
       "title": "Transparency",
-      "subtitle": "Let your desktop show through the window: Off, Dark only (light mode stays solid) or Always.",
+      "subtitle": "Let your desktop show through the window, on or off in the Dark setup and the Light setup apart: Off, Dark only, Light only or Always.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4760,6 +4864,10 @@
         {
           "label": "Dark only",
           "value": "auto"
+        },
+        {
+          "label": "Light only",
+          "value": "lightOnly"
         },
         {
           "label": "Always",
@@ -5034,6 +5142,20 @@
       "agentWritable": true
     },
     {
+      "key": "windowGlassLiveSpeedLight",
+      "title": "Animated background speed in light mode",
+      "subtitle": "How fast the Animated background moves, from a quarter of its pace to twice as fast. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 1,
+      "agentWritable": true
+    },
+    {
       "key": "windowGlassLiveBrightness",
       "title": "Animated background brightness",
       "subtitle": "How bright the Animated background glows behind the glass. Lower keeps it a subtle glow.",
@@ -5048,9 +5170,38 @@
       "agentWritable": true
     },
     {
+      "key": "windowGlassLiveBrightnessLight",
+      "title": "Animated background brightness in light mode",
+      "subtitle": "How bright the Animated background glows behind the glass. Lower keeps it a subtle glow. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 50,
+      "agentWritable": true
+    },
+    {
       "key": "windowGlassBlurRadius",
       "title": "Blur",
       "subtitle": "How soft what shows behind the window looks, in points. 0 shows it sharp. On Windows and Linux, Fully transparent uses the system blur, so this sets the wallpaper, picture and video blur; on Windows, Blur on Windows picks that system blur.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 4,
+      "agentWritable": true,
+      "availability": "Not shown on Windows while the window is Fully transparent."
+    },
+    {
+      "key": "windowGlassBlurRadiusLight",
+      "title": "Blur in light mode",
+      "subtitle": "How soft what shows behind the window looks, in points. 0 shows it sharp. On Windows and Linux, Fully transparent uses the system blur, so this sets the wallpaper, picture and video blur; on Windows, Blur on Windows picks that system blur. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -5095,6 +5246,22 @@
       "key": "windowGlassMenuBlurRadius",
       "title": "Menu blur",
       "subtitle": "How soft what shows behind menus, panels, dialogs and tooltips looks, in points. Menus, panels and dialogs blur a quarter more than this number; tooltips use it as is. 0 shows it sharp.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 17,
+      "powerUserFlag": true,
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "windowGlassMenuBlurRadiusLight",
+      "title": "Menu blur in light mode",
+      "subtitle": "How soft what shows behind menus, panels, dialogs and tooltips looks, in points. Menus, panels and dialogs blur a quarter more than this number; tooltips use it as is. 0 shows it sharp. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -9386,9 +9553,51 @@
       "agentWritable": true
     },
     {
+      "key": "terminalBackgroundModeLight",
+      "title": "Terminal background in light mode",
+      "subtitle": "Only changes the terminal panes. Black / white is pure black in dark mode and pure white in light mode. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "enum",
+      "default": "theme",
+      "options": [
+        {
+          "label": "Black / white",
+          "value": "pure"
+        },
+        {
+          "label": "Follow theme",
+          "value": "theme"
+        },
+        {
+          "label": "Custom color",
+          "value": "custom"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "workspaceBackgroundColor",
       "title": "Terminal background color",
       "subtitle": "Custom terminal background, painted behind terminal text in dark and light mode.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "workspaceBackgroundColorLight",
+      "title": "Terminal background color in light mode",
+      "subtitle": "Custom terminal background, painted behind terminal text in dark and light mode. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -9867,6 +10076,20 @@
       "key": "workspaceActivePaneBorderColor",
       "title": "Active pane outline colour",
       "subtitle": "Color of the outline around the currently focused pane.",
+      "tab": "windowLayout",
+      "tabTitle": "Window & Layout",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "string",
+      "default": "#5581a9",
+      "agentWritable": true
+    },
+    {
+      "key": "workspaceActivePaneBorderColorLight",
+      "title": "Active pane outline colour in light mode",
+      "subtitle": "Color of the outline around the currently focused pane. Kept apart for the Light setup.",
       "tab": "windowLayout",
       "tabTitle": "Window & Layout",
       "group": "appearance",

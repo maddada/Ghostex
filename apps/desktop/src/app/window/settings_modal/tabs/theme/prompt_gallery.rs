@@ -16,7 +16,6 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{SettingsValues, post_store_message, store_gxserver_rpc};
 use super::ThemeTab;
-use super::colours::preview_scheme_dark;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Image, ImageFormat, IntoElement, ObjectFit, ParentElement as _,
@@ -397,13 +396,15 @@ impl ThemeTab {
             return;
         };
         // No theme names a font (CDXC:Theming 2026-11-21 in theme_gallery.rs): the user's fonts stay.
-        let mut changes = theme.apply_changes();
-        let values = self.store.read(cx).values();
-        if !theme.dark {
-            self.picked_light = true;
-        } else if !preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark) {
-            changes.insert("sidebarTheme".into(), json!("dark-2"));
-        }
+        // The library lists only the setup on show's themes, so the theme fills that setup and
+        // Ghostex uses stays as it is (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs).
+        let raw = self.store.read(cx).raw_values();
+        let mut changes = ghostex_settings_catalog::setups::setup_changes(
+            &theme.apply_changes(),
+            !theme.dark,
+            raw.map(),
+        );
+        changes.remove("sidebarTheme");
         self.theme_call(
             id,
             json!({ "op": "set", "changes": changes }),
