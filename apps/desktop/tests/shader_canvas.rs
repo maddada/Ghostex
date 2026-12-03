@@ -24,6 +24,8 @@ mod shared_settings;
 #[path = "../src/support_logs.rs"]
 mod support_logs;
 #[cfg(target_os = "macos")]
+#[path = "../src/spawn_without_fork.rs"]
+mod spawn_without_fork;
 #[path = "../src/terminal_environment.rs"]
 mod terminal_environment;
 #[cfg(target_os = "macos")]

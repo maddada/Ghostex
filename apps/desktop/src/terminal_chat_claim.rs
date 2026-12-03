@@ -74,10 +74,12 @@ impl TerminalChatClaim {
             command.env(key, value);
         }
         crate::terminal_environment::apply_color_capable_terminal_command_builder(&mut command);
-        let child = pair
-            .slave
-            .spawn_command(command)
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        let child = crate::spawn_without_fork::spawn_pty_command(
+            pair.master.as_ref(),
+            pair.slave.as_ref(),
+            command,
+        )
+        .map_err(|error| io::Error::other(error.to_string()))?;
         drop(pair.slave);
         let stopped = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));

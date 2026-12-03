@@ -44,6 +44,8 @@ mod crash_report {
 }
 #[path = "../terminal_element.rs"]
 mod terminal_element;
+#[path = "../spawn_without_fork.rs"]
+mod spawn_without_fork;
 #[path = "../terminal_environment.rs"]
 mod terminal_environment;
 #[path = "../terminal_model.rs"]

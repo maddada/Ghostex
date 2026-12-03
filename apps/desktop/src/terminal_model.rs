@@ -416,7 +416,11 @@ impl TerminalModel {
         }
         crate::terminal_environment::apply_color_capable_terminal_command_builder(&mut command);
 
-        let child = pair.slave.spawn_command(command)?;
+        let child = crate::spawn_without_fork::spawn_pty_command(
+            pair.master.as_ref(),
+            pair.slave.as_ref(),
+            command,
+        )?;
         // Drop our slave handle so the master sees EOF once the child exits.
         drop(pair.slave);
 
