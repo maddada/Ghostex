@@ -2984,8 +2984,8 @@ it was); Cmd+Z (Ctrl+Z on Windows and Linux) right after turns it back into the 
 Right-click the pill for Expand (the same as a double-click), Edit Boost (opens that Boost in
 Settings > Boosts to change it for every message) and Remove. Settings > Boosts turns Boosts on or off,
 edits or resets the instruction of every Boost, and adds, edits, reorders and deletes
-your own Boosts; select words in a message or the chat box and choose Save as Boost (on
-the small bar by the selection, or in the right-click menu) to start one from them. All of it is kept on this computer for every chat and device that
+your own Boosts; select words in one of your own messages or in the chat box and choose Save as Boost (on
+the small bar by the selection, or in the right-click menu) to start one from them (the agent's replies don't offer it). All of it is kept on this computer for every chat and device that
 uses it. `ghostex visual boosts` lists them, and `ghostex visual boosts reset <id>`
 resets one (`on` or `off` shows or hides Boosts).
 
