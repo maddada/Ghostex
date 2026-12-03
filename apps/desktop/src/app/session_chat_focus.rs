@@ -36,11 +36,14 @@ impl GhostexGpuiApp {
         let ShellKeyboardOwner::ChatComposer(owner_session_id) = self.shell_keyboard_owner() else {
             return;
         };
+        // Side panel chats are drawn in this window too (see `sync_session_chat_pane_focus`).
         let Some(lost_session_id) = self
             .native_chat_views
-            .iter()
-            .find(|(_, view)| view.read(cx).chat_text_field_focused(window, cx))
-            .map(|(session_id, _)| *session_id)
+            .values()
+            .chain(self.side_panel_chat_views())
+            .map(|view| view.read(cx))
+            .find(|view| view.chat_text_field_focused(window, cx))
+            .map(|view| view.config.shell_session_id)
         else {
             return;
         };

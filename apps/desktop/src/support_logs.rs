@@ -168,7 +168,12 @@ pub fn append(log: GpuiSupportLog, event: &str, details: serde_json::Value) {
     if !important {
         let settings = shared_settings::shared_sidebar_settings_snapshot();
         let debug_ui_on = settings.debugging_mode();
-        note_area_silenced(log, debug_ui_on, &settings);
+        note_area_silenced(
+            log,
+            log.scenario().map(GpuiDiagnosticScenario::scenario_id),
+            debug_ui_on,
+            &settings,
+        );
         if !debug_ui_on {
             return;
         }
@@ -182,38 +187,46 @@ pub fn append(log: GpuiSupportLog, event: &str, details: serde_json::Value) {
 }
 
 /// CDXC:Diagnostics 2026-12-03 WHY:
-/// A diagnostic area can stay on in the settings file while "Show debug UI controls" is off, and then its log stays empty although the area reads as on (#1116: two areas on for 44 hours, both logs silent). The first routine event such an area drops writes one warning line naming it (once per run until the switch is back on), so a support report says why its log is empty. gxserver does the same (`note_diagnostic_areas_silenced` in server/src/logging/logger.rs).
+/// A diagnostic area can stay on in the settings file while "Show debug UI controls" is off, and then its log stays empty although the area reads as on (#1116: two areas on for 44 hours, both logs silent). The first routine event each such area drops writes one warning line naming it into the log it was dropped from (once per area and log per run, until the switch is back on), so every empty log in a support report says why. gxserver does the same (`note_diagnostic_areas_silenced` in server/src/logging/logger.rs).
 fn note_area_silenced(
     log: GpuiSupportLog,
+    scenario_id: Option<&str>,
     debug_ui_on: bool,
     settings: &shared_settings::SharedSidebarSettingsSnapshot,
 ) {
+    use std::collections::HashSet;
     use std::sync::atomic::{AtomicBool, Ordering};
-    static ANNOUNCED: AtomicBool = AtomicBool::new(false);
+    use std::sync::{Mutex, OnceLock};
+    static ANY_ANNOUNCED: AtomicBool = AtomicBool::new(false);
+    static ANNOUNCED: OnceLock<Mutex<HashSet<(&'static str, String)>>> = OnceLock::new();
+    let announced = || {
+        ANNOUNCED
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    };
     if debug_ui_on {
-        if ANNOUNCED.load(Ordering::Relaxed) {
-            ANNOUNCED.store(false, Ordering::Relaxed);
+        if ANY_ANNOUNCED.swap(false, Ordering::Relaxed) {
+            announced().clear();
         }
         return;
     }
-    if ANNOUNCED.load(Ordering::Relaxed) {
-        return;
-    }
-    let Some(scenario) = log.scenario() else {
+    let Some(scenario_id) = scenario_id else {
         return;
     };
-    if !scenario_id_enabled_in(settings, scenario.scenario_id())
-        || ANNOUNCED.swap(true, Ordering::Relaxed)
+    if !scenario_id_enabled_in(settings, scenario_id)
+        || !announced().insert((log.file_name(), scenario_id.to_string()))
     {
         return;
     }
+    ANY_ANNOUNCED.store(true, Ordering::Relaxed);
     append_unconditionally(
         log,
         "gpui.diagnostics.areaSilenced",
         serde_json::json!({
             "level": "warning",
             "reason": "debugUiControlsOff",
-            "area": scenario.scenario_id(),
+            "area": scenario_id,
         }),
     );
 }
@@ -231,7 +244,9 @@ pub fn append_for_scenario(
     let important = is_important_diagnostic(log, event, &details);
     if !important {
         let settings = shared_settings::shared_sidebar_settings_snapshot();
-        if !settings.debugging_mode() || !scenario_id_enabled_in(&settings, scenario_id) {
+        let debug_ui_on = settings.debugging_mode();
+        note_area_silenced(log, Some(scenario_id), debug_ui_on, &settings);
+        if !debug_ui_on || !scenario_id_enabled_in(&settings, scenario_id) {
             return;
         }
     }
