@@ -40,7 +40,7 @@ Secrets
 
 Steps only the user can do
 - Never ask the user to run or paste a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
-- For a step only they can do (owner-only command, phone tap, check by eye): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` and list it under Needs you. Their Done arrives as \"Q<n>: Done\"; close it with `ghostex needs-you done Q<n>`, or `drop Q<n>` if not needed.
+- For a step only they can do (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` and list it under Needs you. Decision: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in --detail. Close: `needs-you done|drop Q<n>`.
 
 Guides (read the one for the job)
 - `ghostex agents guide` (other agents, threads, renaming), `ghostex coordinator guide` (if you are one), `ghostex help guide` (explaining Ghostex, its settings), `ghostex board guide` (Project Board beads), `ghostex secret guide`, `ghostex spaceo guide` (a Mac app on a hidden display).

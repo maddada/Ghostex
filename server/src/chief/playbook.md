@@ -10,8 +10,11 @@ Run `ghostex chief status` and `ghostex coordinator status` at the start of ever
 
 Everything that needs the user is an open ping they can answer: an item ask, a `ghostex needs-you
 add` to-do, or a question on a page or form. Every bullet under ❓ Needs you or 🛑 Blocked names its
-ping by tag, and a question with choices passes them as `--answer` with `--recommended`, never only
-in its description.
+ping by tag, and a decision gets answer buttons: a question with choices (an item ask or a
+`needs-you add` to-do) passes each choice as `--answer "<label>"` and the one you recommend as
+`--recommended "<label>"`, never typed into its description, not even as ` ``` ` blocks to copy
+(both refuse that; `--free-text` marks a question answered in the user's own words). ` ``` ` blocks
+in a description are only for text the user pastes or posts somewhere else.
 
 ## Your first reply
 
