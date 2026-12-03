@@ -6,6 +6,7 @@
 use super::{
     fit::{FIT_SCRIPT, FIT_STYLE},
     kit::{KIT_SCRIPT, KIT_STYLE},
+    media::MEDIA_SCRIPT,
     prepare::{read_prologue, PAGE_CONTENT_SECURITY_POLICY},
     theme::{PAGE_API, PAGE_BOOTSTRAP, PAGE_STATE_MARKER, THEME_STYLE},
 };
@@ -36,6 +37,7 @@ fn block_with_policy(policy: &str) -> String {
             + KIT_SCRIPT.len()
             + FIT_STYLE.len()
             + FIT_SCRIPT.len()
+            + MEDIA_SCRIPT.len()
             + 4096,
     );
     block.push_str(BUILTIN_START);
@@ -44,6 +46,7 @@ fn block_with_policy(policy: &str) -> String {
     block.push_str("\">");
     block.push_str(THEME_STYLE);
     block.push_str(PAGE_BOOTSTRAP);
+    block.push_str(MEDIA_SCRIPT);
     block.push_str(PAGE_API);
     block.push_str(PAGE_STATE_MARKER);
     block.push_str(KIT_STYLE);
