@@ -54,8 +54,8 @@ process.stdout.write(component.componentVersion);
 # CDXC:Release 2026-10-19 WHY:
 # A build-only release run (release-gpui.yml `build_only`) produces packages as
 # Actions artifacts and publishes nothing, the components repository included:
-# neither the CEF component nor the code-server component. Both calls below
-# share one mode (COMPONENT_PUBLISH_MODE), so a build-only run only writes
+# not the CEF, Easy Connect helper (tailcat) or code-server component. Every call
+# below shares one mode (COMPONENT_PUBLISH_MODE), so a build-only run only writes
 # their sealed metadata and uploads no archive. The sealed manifest already
 # records each archive's digest, so a tester serves the uploaded archives
 # through GHOSTEX_ON_DEMAND_BASE_URL instead.
