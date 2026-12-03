@@ -148,6 +148,11 @@ export type GxserverEndpointPath =
    */
   | '/api/machineExtensions'
   /**
+   * CDXC:AgentProviders 2026-12-03 SEE-ALSO: Claude Code's auto memory and Codex's memories on
+   * that computer (server/src/agent_memory.rs), for the Memory group in Settings > Agents.
+   */
+  | '/api/agentMemory'
+  /**
    * CDXC:AgentBox 2026-10-01 SEE-ALSO:
    * agentbox readiness, the box list, box web app / screen URLs, stop/destroy, and the setup
    * commands the Cloud Boxes page runs (server/src/agentbox/endpoint.rs).

@@ -51,6 +51,19 @@ pub(super) async fn route_control_http(
         "/api/draftFeedback" | "/api/sendFeedback" => {
             handle_feedback_http(endpoint.path, request_id, &body_json).await
         }
+        crate::agent_memory::AGENT_MEMORY_ENDPOINT => {
+            match crate::domain::read_domain_rpc_params(&body_json) {
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+                Ok(params) => match crate::agent_memory::dispatch(&state, &caller, &params).await {
+                    Ok(result) => routed_json(
+                        Some(endpoint.path),
+                        StatusCode::OK,
+                        rpc_success(request_id, result),
+                    ),
+                    Err(error) => domain_error_response(endpoint.path, request_id, error),
+                },
+            }
+        }
         crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => {
             match crate::domain::read_domain_rpc_params(&body_json) {
                 Err(error) => domain_error_response(endpoint.path, request_id, error),

@@ -30,6 +30,9 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
         // Hub, GBots, CLIProxyAPI); its gxserver lets only the owner's apps flip them
         // (server/src/machine_extensions.rs).
         "/api/machineExtensions" => &["action", "id", "on"],
+        // The Memory group in Settings › Agents with that machine picked (tabs/agents/memory.rs):
+        // that computer's Claude and Codex memory settings (server/src/agent_memory.rs).
+        "/api/agentMemory" => &["action", "agent", "on"],
         // The Session resume hooks card with that machine picked (tabs/agents/remote_hooks.rs).
         "/api/readAgentHookStatus" | "/api/installAgentHooks" | "/api/uninstallAgentHooks" => {
             &["agentIds"]
@@ -164,7 +167,8 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
             }
             Value::Bool(_) => {
                 matches!(key.as_str(), "fresh" | "includeDesktopControl")
-                    || (path == "/api/machineExtensions" && key == "on")
+                    || (matches!(path, "/api/machineExtensions" | "/api/agentMemory")
+                        && key == "on")
                     || (accounts && ACCOUNT_SWITCHES.contains(&key.as_str()))
             }
             // Dictate's settings patch; gxserver checks every field and the overall size above

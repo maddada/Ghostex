@@ -20,6 +20,7 @@ mod hooks_card;
 mod idle_compaction;
 mod inline_input;
 pub(crate) mod logos;
+mod memory;
 mod model;
 mod panel;
 mod pi_messages;
@@ -144,6 +145,8 @@ pub(crate) struct AgentsTab {
     folder_trust_switch: folder_trust_switch::FolderTrustSwitch,
     /// Antigravity's private profile: its account row (antigravity_profile.rs).
     antigravity_profile: antigravity_profile::ProfileAccount,
+    /// Claude's and Codex's memory on the picked computer (memory.rs).
+    memory: memory::MemoryState,
     /// The Uninstall hooks for all agents? confirmation is open (shares `confirm_focus`).
     confirming_uninstall_hooks: bool,
     confirm_focus: FocusHandle,
@@ -223,6 +226,7 @@ impl AgentsTab {
             confirming_bypass: false,
             folder_trust_switch: Default::default(),
             antigravity_profile: Default::default(),
+            memory: Default::default(),
             confirming_uninstall_hooks: false,
             confirm_focus: cx.focus_handle(),
             cli: cli::CliModel::default(),
@@ -272,6 +276,8 @@ impl AgentsTab {
             self.confirming_bypass = false;
             self.confirming_uninstall_hooks = false;
             self.hooks_menu_open = false;
+            // Read again on the next visit: a file may have changed meanwhile.
+            self.reset_memory();
             self.cli_reset();
             self.dropdowns.clear();
             self.last_targeted_section = None;
@@ -317,6 +323,7 @@ impl AgentsTab {
         }
         self.shown_machine = machine;
         self.expanded.clear();
+        self.reset_memory();
         self.cli_reset();
         self.cli_list_refresh(cx);
         self.remote_hooks = None;
@@ -404,7 +411,8 @@ impl AgentsTab {
         };
         match state.as_str() {
             "agents-expanded" => self.expanded = vec!["codex".into(), "claude".into()],
-            "agents-off" => self.expanded = vec!["codex".into()],
+            "agents-off" | "machines-memory-codex" => self.expanded = vec!["codex".into()],
+            "machines-memory" | "machines-memory-remote" => self.expanded = vec!["claude".into()],
             "agents-antigravity" | "agents-antigravity-agent-flag" => {
                 self.expanded = vec!["antigravity".into()]
             }
@@ -507,6 +515,8 @@ impl Render for AgentsTab {
         self.search_opens_claude = claude_context::search_opens_claude(&search);
         self.search_opens_pi = pi_messages::search_opens_pi(&search);
         self.search_opens_idle_compaction = idle_compaction::search_opens(&search);
+        self.search_opens_idle_compaction
+            .extend(memory::search_opens(&search));
         let agent_list_search = search.section("agentList");
         self.search_opens_session_mode = agent_list_search.is_searching
             && (agent_list_search.visible_keys.contains("agentSessionMode")

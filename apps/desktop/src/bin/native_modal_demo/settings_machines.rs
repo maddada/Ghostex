@@ -20,6 +20,10 @@
 //! on this computer with the picker open) send Kubuntu VM's `/api/machineExtensions` to the real test
 //! gxserver `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names, with its token file, as the app's tunnel
 //! to a connected computer does.
+//! `machines-memory` and `machines-memory-codex` (Agents on this computer, Claude Code's or Codex's
+//! row open) and `machines-memory-remote` (Agents, Kubuntu VM picked, Claude Code's row open) send
+//! `/api/agentMemory` to the real test gxservers `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV` and
+//! `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` name, with their token files.
 use serde_json::{Map, Value, json};
 
 pub(super) fn owns(state: &str) -> bool {
@@ -55,6 +59,10 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             json!({ "initialTab": "extensions", "initialMachineId": "remote-1" })
         }
         "machines-extensions-open" => json!({ "initialTab": "extensions" }),
+        "machines-memory" | "machines-memory-codex" => json!({ "initialTab": "agents" }),
+        "machines-memory-remote" => {
+            json!({ "initialTab": "agents", "initialMachineId": "remote-1" })
+        }
         "machines-accounts-unreachable" => {
             json!({ "initialTab": "accounts", "initialMachineId": "remote-2" })
         }
@@ -176,16 +184,41 @@ pub(super) fn forwards_extensions(state: &str, path: &str) -> bool {
 /// names, posted with its token file (what the app's tunnel to a connected computer carries).
 /// Blocks, so call it off the main thread.
 pub(super) fn forward_extensions(params: &Value) -> Result<Value, String> {
-    let env_var = "GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV";
+    forward_post(
+        "GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV",
+        "/api/machineExtensions",
+        params,
+    )
+}
+
+/// Whether `state` sends `/api/agentMemory` to the test gxservers (see the header).
+pub(super) fn forwards_memory(state: &str, path: &str) -> bool {
+    state.starts_with("machines-memory") && path == "/api/agentMemory"
+}
+
+/// `/api/agentMemory` on this computer's (`remote: false`) or Kubuntu VM's test gxserver.
+/// Blocks, so call it off the main thread.
+pub(super) fn forward_memory(remote: bool, params: &Value) -> Result<Value, String> {
+    let env_var = if remote {
+        "GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV"
+    } else {
+        "GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV"
+    };
+    forward_post(env_var, "/api/agentMemory", params)
+}
+
+/// `path` on the test gxserver whose env.sh `env_var` names, posted with its token file.
+fn forward_post(env_var: &str, path: &str, params: &Value) -> Result<Value, String> {
     let env_file =
         std::env::var(env_var).map_err(|_| format!("Set {env_var} to a test server's env.sh."))?;
     let body = json!({ "protocolVersion": 1, "params": params }).to_string();
     let output = std::process::Command::new("/bin/sh")
         .arg("-c")
-        .arg(r#". "$1" && exec curl -s -X POST -H "Authorization: Bearer $(cat "$GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")" -H 'content-type: application/json' --data-binary "$2" "$GHOSTEX_GXSERVER_BASE_URL/api/machineExtensions""#)
+        .arg(r#". "$1" && exec curl -s -X POST -H "Authorization: Bearer $(cat "$GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")" -H 'content-type: application/json' --data-binary "$2" "$GHOSTEX_GXSERVER_BASE_URL$3""#)
         .arg("sh")
         .arg(&env_file)
         .arg(&body)
+        .arg(path)
         .output()
         .map_err(|error| error.to_string())?;
     let answer: Value = serde_json::from_slice(&output.stdout)

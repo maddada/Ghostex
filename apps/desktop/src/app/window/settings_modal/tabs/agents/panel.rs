@@ -629,6 +629,15 @@ impl AgentsTab {
         } else {
             children.push(off_note(p, &agent.name));
         }
+        // Claude Code's and Codex's own memory on this computer (memory.rs). It changes the
+        // agent's own files, so it shows whether or not the agent is on in Ghostex.
+        if agent.is_default
+            && let Some(memory_agent) = super::memory::memory_agent(&agent_id)
+        {
+            children.push(group_title(p, "Memory"));
+            let rows = self.memory_rows(p, memory_agent, cx);
+            children.extend(rows.into_iter().map(panel_child));
+        }
         if let Some(controls) = self.render_cli_controls(p, cli_agent, window, cx) {
             children.push(group_title(p, "CLI"));
             children.push(controls);

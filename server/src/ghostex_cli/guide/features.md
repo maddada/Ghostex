@@ -3676,6 +3676,21 @@ started or woken afterwards. Claude only for now. Settings:
 `sessionDetailsClaudeTaskTools`, `workareaHeaderPins` (the header's pins). Command:
 `ghostex read-session-details <selector> [--refresh] --json`.
 
+Agent memory: Claude Code saves notes about you and your projects and reads them back at the
+start of every new chat (on unless something turns it off), and Codex has the same as its
+memories feature (off by default). Expand Claude Code's or Codex's row in Settings > Agents: its
+Memory group has Claude memory or Codex memories, a switch for the computer picked at the top of
+the page (this computer or a connected remote one). The switch shows what that computer's files
+say and changes nothing until you flip it; flipped, Ghostex writes `"autoMemoryEnabled"` into the
+settings.json of every Claude account there (your Claude folder, each Claude Swap account and each
+profile, writing through a linked file) or `[features] memories` into every Codex config there,
+touching no other line, so it applies to the agent run outside Ghostex too. While memory is on for
+any account there, or a project in Ghostex turns it back on with its own `.claude/settings.json`,
+`.claude/settings.local.json` or `.codex/config.toml`, the agent's row says Memory is on with a
+yellow triangle and the Memory group names the accounts and projects. A Claude settings file whose
+`env` sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY` wins over the switch; the notice says so. Dismiss
+hides the notice and the triangle on that computer for good, even if memory stays on.
+
 Idle compaction and compact before sending: Claude Code compacts a long chat that has
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
 doesn't re-read the whole chat uncached. Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)

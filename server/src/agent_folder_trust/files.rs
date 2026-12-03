@@ -8,7 +8,7 @@ use std::{
 use serde_json::{Map, Value};
 
 /// The file's text, or `None` when it does not exist.
-pub(super) fn read_text(path: &Path) -> io::Result<Option<String>> {
+pub(crate) fn read_text(path: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -60,7 +60,7 @@ pub(crate) fn write_json_object(path: &Path, file: &JsonFile) -> io::Result<()> 
 /// permissions (Claude's `.claude.json` holds a login). A symlinked config is written through to
 /// its target: xswap links every Codex account's `config.toml` to `~/.codex/config.toml`, and a
 /// rename onto the link would cut that account off from the shared file.
-pub(super) fn write_atomically(path: &Path, contents: &str) -> io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, contents: &str) -> io::Result<()> {
     let target: PathBuf = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let parent = target
         .parent()
@@ -114,7 +114,7 @@ pub(crate) fn dedupe_files(files: Vec<PathBuf>) -> Vec<PathBuf> {
 
 /// A configuration folder named by an environment variable when it holds an absolute path,
 /// otherwise the folder under home.
-pub(super) fn env_folder_or(env_key: &str, fallback: PathBuf) -> PathBuf {
+pub(crate) fn env_folder_or(env_key: &str, fallback: PathBuf) -> PathBuf {
     std::env::var_os(env_key)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
