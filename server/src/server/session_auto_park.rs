@@ -59,12 +59,14 @@ pub(crate) fn auto_park_settings(settings: Option<&Value>) -> Option<AutoParkSet
     if get("enableSessionParking").and_then(Value::as_bool) == Some(false) {
         return None;
     }
-    let idle_days = match get("autoParkIdleSessionsAfterDays") {
+    // Settings > Sidebar > Park idle sessions after: "never", or a whole number of days as text
+    // (AUTO_PARK_IDLE_OPTIONS in packages/settings-catalog). A number is read too.
+    let idle_days = match get("autoParkIdleSessions") {
         None => Some(DEFAULT_AUTO_PARK_IDLE_DAYS),
-        Some(value) => value
-            .as_f64()
-            .filter(|days| days.is_finite() && *days > 0.0),
-    };
+        Some(Value::String(text)) => text.trim().parse::<f64>().ok(),
+        Some(value) => value.as_f64(),
+    }
+    .filter(|days| days.is_finite() && *days > 0.0);
     let on_merge = get("autoParkWhenPullRequestMerges")
         .and_then(Value::as_bool)
         .unwrap_or(DEFAULT_AUTO_PARK_ON_MERGE);
@@ -158,7 +160,9 @@ fn merged_pull_request(project: Option<&Value>, session: &Value) -> Option<Strin
     let pull_request = presentation_session_work(project?, session)?
         .get("pullRequest")
         .cloned()
-        .filter(|pull_request| pull_request.get("state").and_then(Value::as_str) == Some("merged"))?;
+        .filter(|pull_request| {
+            pull_request.get("state").and_then(Value::as_str) == Some("merged")
+        })?;
     Some(work_cleanup_pull_request_key(
         pull_request
             .get("number")

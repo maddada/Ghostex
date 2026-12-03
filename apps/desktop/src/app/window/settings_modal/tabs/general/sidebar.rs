@@ -447,6 +447,29 @@ fn sidebar_section(
             true,
             cx,
         ));
+        // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs (Q5429, tidy idle
+        // chats; the two rows under parking are the options page's recommended layout, Q5883).
+        rows.extend(page.select(
+            g,
+            s,
+            "autoParkIdleSessions",
+            "Park idle sessions after",
+            "Move a session to Parked when nothing has happened in it for this long. Never a session that is working or waiting for you, pinned, snoozed, or a coordinator's.",
+            g.options("AUTO_PARK_IDLE_OPTIONS"),
+            Some(160.0),
+            true,
+            window,
+            cx,
+        ));
+        rows.extend(page.toggle(
+            g,
+            s,
+            "autoParkWhenPullRequestMerges",
+            "Park a session when its pull request merges",
+            "Move a session to Parked when the pull request shown on its row is merged.",
+            true,
+            cx,
+        ));
     }
     // CDXC:Settings 2026-11-14 DECISION (AGENTS.md; Q3110, user: "fix all these too but make sure ux makes sense after fix"; supersedes the 2026-09-12 decision that kept it under parking, ↳ and all, while parking was off): the tag menu serves Park and Snooze, and Snooze works with parking off (packages/gx-core/src/sidebar_menu/session.rs). So the parking half hides with parking: while it is on the row is "↳ Ask for a tag when parking or snoozing" under it; while it is off the row is a plain "Ask for a tag when snoozing", the only thing it still does.
     if parking_on {

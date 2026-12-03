@@ -311,6 +311,7 @@ impl GhostexGpuiApp {
             ),
             coordinator,
             None,
+            Some(&request.session),
             cx,
         ))
     }

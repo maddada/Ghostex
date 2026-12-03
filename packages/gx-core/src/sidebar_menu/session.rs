@@ -20,6 +20,9 @@ use super::item::MenuItem;
 use super::layout::{self, SessionMenuSpot};
 use super::text::transcript_agent;
 
+/// The Snooze submenu's Pick a time… row: the desktop opens its Snooze until window.
+pub const SNOOZE_PICK_TIME_ACTION: &str = "snoozePickTime";
+
 /// The four snooze presets and their labels.
 const SNOOZE_PRESETS: [(&str, &str); 4] = [
     ("oneHour", "1 Hour"),
@@ -258,6 +261,17 @@ fn action_rows(
                     }
                 }
             })
+            .chain([
+                MenuItem::separator(),
+                // CDXC:Sessions 2026-12-03 DECISION: User (Q5401, "Build now" on 3 Dec): "Snooze gets a
+                // Custom row with a small date and time picker." It opens the Snooze until window
+                // (apps/desktop window/snooze_until_modal.rs), which snoozes like a preset.
+                MenuItem::row(
+                    "Pick a time…",
+                    "alarm",
+                    MenuCommand::snooze_pick_time(id),
+                ),
+            ])
             .collect()
     };
     let sleeping = row.lifecycle_state == "sleeping";

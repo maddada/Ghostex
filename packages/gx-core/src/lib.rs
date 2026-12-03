@@ -188,6 +188,7 @@ pub use crate::sidebar_actions::{
 pub use crate::sidebar_actions::{
     close_confirmation, close_source, sidebar_close_targets, CloseConfirmation,
 };
+pub use crate::sidebar_actions::{plan_sidebar_undo, sidebar_undo_title, SidebarUndoStep};
 pub use crate::sidebar_actions::{
     delayed_send_seed, group_sessions_by_tags_list, normalize_remote_machine_settings,
     owns_agent_run_command, owns_delayed_send_command, owns_group_working_sessions_command,
@@ -237,7 +238,7 @@ pub use crate::sidebar_menu::{
     FocusedSessionMenuAction, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON,
     COMMANDS_ACTION, EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS,
     MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION,
-    NEW_ORCHESTRATOR_BENEFITS, UNIFIED_TOGGLE_GROUPS_ACTION,
+    NEW_ORCHESTRATOR_BENEFITS, SNOOZE_PICK_TIME_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).

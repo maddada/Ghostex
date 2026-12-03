@@ -91,6 +91,9 @@ pub(crate) fn sidebar() -> Section {
             row("closeEmptySessionsOnNew", "Close empty sessions when starting a new one", "When you start a new session, close this project's other sessions that have nothing typed, drafted or queued. Only applies when Chat is the default view for that agent; with Terminal it never runs."),
             row("enableSessionParking", "Enable session parking", "Move deferred sessions into a collapsible Parked section at the bottom of the sidebar."),
             row("sleepSessionWhenParking", "Sleep session when parking", "Sleep a session automatically when it is moved into the Parked section."),
+            // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs.
+            row("autoParkIdleSessions", "Park idle sessions after", "Move a session to Parked when nothing has happened in it for this long. Never a session that is working or waiting for you, pinned, snoozed, or a coordinator's.").options(AUTO_PARK_IDLE_OPTIONS),
+            row("autoParkWhenPullRequestMerges", "Park a session when its pull request merges", "Move a session to Parked when the pull request shown on its row is merged."),
             row("showTagMenuWhenParking", "Ask for a tag when parking or snoozing", "Open the Tag as menu when a session is parked or snoozed so it can be tagged right away."),
             row("unparkAfterSendingMessage", "Unpark after sending a message", "Move a parked session out of the Parked section when you send it a message."),
             row("renameSessionOnDoubleClick", "Double-click session cards to rename", "Makes clicking on a session respond a bit slower so we can detect the double click"),

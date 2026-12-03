@@ -766,6 +766,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/countSessionTranscriptTurns"
         | "/api/handoffToExistingSession"
         | "/api/listSessionHandovers"
+        | "/api/recordSessionHandover"
         | "/api/sendSessionText"
         | "/api/sendSessionMessage"
         | "/api/sendSessionEnter"

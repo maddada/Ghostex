@@ -165,6 +165,11 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // The Snooze submenu's Pick a time… row opens the Snooze until window
+        // (snooze_until_modal_lifecycle.rs, Q5401).
+        if self.gx_store_run_snooze_pick_time(&command, cx) {
+            return;
+        }
         // Move to project on a chat in No project (move_to_project.rs): a gxserver call of its
         // own, then the moved chat opens.
         if command["type"] == "command" && command["message"]["type"] == "moveSessionToProject" {
@@ -187,6 +192,11 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // Undo for chat list actions (undo.rs): the reverse is read from the row as it is drawn
+        // now, before the action changes it, and remembered once the action goes ahead (after a
+        // Close's confirmation below).
+        #[cfg(not(ghostex_web))]
+        let undo = self.sidebar_undo_before(&command);
         // A pin call that carries a place in Pinned (a pinned drop in either sidebar, gx-core
         // sidebar_drag/pinned_order.rs) moves the local row first, on whichever machine the
         // session is, so the row lands under the pointer before gxserver answers.
@@ -205,6 +215,10 @@ impl GhostexGpuiApp {
         // here once confirmed (gx_store/sidebar_close_confirm.rs).
         if self.gx_store_ask_before_sidebar_close(&command, cx) {
             return;
+        }
+        #[cfg(not(ghostex_web))]
+        if let Some(undo) = undo {
+            self.sidebar_undo_record(undo, cx);
         }
         // A row's context menu is built for the row the user opened, and since M4c the store
         // builds it: the panel is filled in this frame instead of after a round trip through the

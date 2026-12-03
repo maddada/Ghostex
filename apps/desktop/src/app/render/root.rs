@@ -403,6 +403,7 @@ impl Render for GhostexGpuiApp {
             // Space holds Talk in a voice call while nothing has the keyboard, and the hold's key coming
             // up ends it (voice_agent/hold_to_talk.rs); both run before any field or terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.sidebar_undo_note_key(event);
                 if this.voice_agent_space_down(event, window, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
@@ -510,6 +511,13 @@ impl Render for GhostexGpuiApp {
                 };
                 if this.send_text_to_focused_terminal_surface(text, cx) {
                     window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            // Cmd+Z undoes the chat list's last action while its notice shows and nothing was typed
+            // since, before the focused text field sees it (native_sidebar/undo.rs).
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Undo, _window, cx| {
+                if this.run_sidebar_undo(None, cx) {
                     cx.stop_propagation();
                 }
             }))
