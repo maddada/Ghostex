@@ -44,6 +44,8 @@ struct AttachMetadata {
     attach_command: String,
     cwd: String,
     zmx_name: String,
+    /// What a `clearLine` control types: the session shell's own line clear (`session_line_clear_input`).
+    line_clear: String,
 }
 
 struct SpawnedTerminal {
@@ -131,6 +133,7 @@ pub(crate) async fn handle_terminal_socket(
         }
     };
     let zmx_name = metadata.zmx_name.clone();
+    let line_clear = metadata.line_clear.clone();
     let mut spawn = tokio::task::spawn_blocking(move || spawn_terminal(metadata, cols, rows));
     let spawned = tokio::select! {
         biased;
@@ -161,7 +164,16 @@ pub(crate) async fn handle_terminal_socket(
             return;
         }
     };
-    run_terminal_socket(socket, spawned, zmx_name, cols, rows, device_socket).await;
+    run_terminal_socket(
+        socket,
+        spawned,
+        zmx_name,
+        line_clear,
+        cols,
+        rows,
+        device_socket,
+    )
+    .await;
 }
 
 fn resolve_attach_metadata(
@@ -182,6 +194,12 @@ fn resolve_attach_metadata(
             format!("Unable to read gxserver agent settings: {error}"),
         )
     })?;
+    let line_clear = repository
+        .get_session(&project_id, &session_id)
+        .ok()
+        .flatten()
+        .map(|session| crate::zmx::session_line_clear_input(&session))
+        .unwrap_or_else(|| "\u{15}".to_string());
     let mut params = Map::new();
     params.insert("projectId".to_string(), Value::String(project_id));
     params.insert("sessionId".to_string(), Value::String(session_id));
@@ -222,6 +240,7 @@ fn resolve_attach_metadata(
         attach_command: required_attach_text(attach, "attachCommand")?,
         cwd: required_attach_text(attach, "cwd")?,
         zmx_name: required_attach_text(attach, "zmxName")?,
+        line_clear,
     })
 }
 
@@ -303,6 +322,7 @@ async fn run_terminal_socket(
     socket: WebSocket,
     spawned: SpawnedTerminal,
     zmx_name: String,
+    line_clear: String,
     cols: u16,
     rows: u16,
     device_socket: Option<DeviceSocket>,
@@ -320,7 +340,7 @@ async fn run_terminal_socket(
         _ = DeviceSocket::revoked(device_socket.as_ref()) => false,
         sent = send_json(
             &mut socket_sender,
-            json!({"type": "ready", "zmxName": zmx_name, "cols": cols, "rows": rows}),
+            json!({"type": "ready", "zmxName": zmx_name, "cols": cols, "rows": rows, "lineClear": true}),
         ) => sent.is_ok(),
     };
     if !ready {
@@ -354,7 +374,7 @@ async fn run_terminal_socket(
                             }
                         }
                         Some(Ok(Message::Text(text))) => {
-                            if let Some(bytes) = handle_control_message(&master, text.as_str(), &mut visibility_state) {
+                            if let Some(bytes) = handle_control_message(&master, text.as_str(), &mut visibility_state, &line_clear) {
                                 if input_tx.send(bytes).await.is_err() {
                                     break;
                                 }
@@ -447,16 +467,20 @@ state as an OSC. zmx ignores that client's SIGWINCH sizes, since the local
 200-column pin can race ahead of the parked claim. This also keeps resizing
 working for cached bundles that send plain resize controls.
 Returns the bytes to write, if any; the socket loop owns the channel.
+
+CDXC:Terminal 2026-12-03 WHY: `{"type":"clearLine"}` types the session shell's own line clear (`session_line_clear_input`), which the browser build sends for a Mac keyboard's Cmd+Backspace once `ready` says `lineClear`. Its Ctrl+U was a literal `^U` in a native Windows computer's PowerShell, and only gxserver knows which shell runs in the session; an older gxserver never says `lineClear`, so the page keeps sending Ctrl+U to it.
 */
 fn handle_control_message(
     master: &Box<dyn MasterPty + Send>,
     text: &str,
     visibility_state: &mut Option<&'static str>,
+    line_clear: &str,
 ) -> Option<Vec<u8>> {
     let Ok(value) = serde_json::from_str::<Value>(text) else {
         return None;
     };
     let state = match value.get("type").and_then(Value::as_str)? {
+        "clearLine" => return Some(line_clear.as_bytes().to_vec()),
         "resize" => *visibility_state,
         "visibility" => Some(match value.get("state") {
             Some(state) => match state.as_str()? {
