@@ -720,6 +720,13 @@ impl NativeChatView {
         } else if action.command["type"] == ghostex_gx_chat_core::extras::boosts::PILL_COMMAND {
             // Expand, Edit Boost or Remove on a chat box Boost pill's right-click menu (boosts.rs).
             self.boost_pill_command(&action.command, cx);
+        } else if action.command["type"] == super::rich_markdown::TABLE_PICTURE_COMMAND {
+            // Copy as picture on a table's ⋯ menu (rich_markdown.rs).
+            let source = action.command["source"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            self.copy_table_picture(source, cx);
         } else if action.command["type"] == "copyText" {
             // Copy Path, Copy URL and the transcript's Copy, with the feedback every other chat copy gives.
             if let Some(text) = action.command["text"].as_str() {
