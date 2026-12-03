@@ -81,10 +81,12 @@ pub fn rows_split(
             continue;
         }
         let at = at_ms(text(item, "askedAt")).unwrap_or(now_ms);
+        // `needs-you add --recommended`: its answer is starred as an `item ask`'s is.
+        let recommended = text(item, "recommended");
         let button = |label: &str| {
             json!({
                 "label": label,
-                "recommended": false,
+                "recommended": !recommended.is_empty() && label.eq_ignore_ascii_case(recommended),
                 "picked": picked == Some(label),
                 "command": {
                     "type": "coordinatorBoardAnswer",

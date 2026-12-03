@@ -960,7 +960,7 @@ computer, any session but the agent's own. Each clear is in the security log wit
 
 pub fn needs_you_usage() -> String {
     r#"Usage:
-  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--session <alias|id|title>]
+  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--recommended <label>] [--free-text] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n> [--session <alias|id|title>]
@@ -976,11 +976,17 @@ Done or you clear it, even if the chat is cleared. The user reads it with nothin
 often in another chat: its title names what it is about ("Run the signing setup on this computer"),
 never "it", "this" or "that" without the thing. --command shows as a chip the user clicks to copy.
 --detail says what it is about and why, always, and holds everything the user needs to do it: the
-text to paste or post (in a ``` block, which gets a Copy button), the link, the code, the steps.
-The row above the chat shows the title only; the detail is in Details. A to-do whose title starts
-with paste, post, copy, send, reply, run, type, enter, sign in or open is refused until --detail
-holds a ``` block, a link or `code`, or --command is set. --answer (repeated) offers choices such
-as "Works" and "Something's off" instead of a single Done. Also name it (its tag and title, never
+text to paste or post somewhere else (in a ``` block, which gets a Copy button), the link, the
+code, the steps. The row above the chat shows the title only; the detail is in Details. A to-do
+whose title starts with paste, post, copy, send, reply, run, type, enter, sign in or open is
+refused until --detail holds a ``` block, a link or `code`, or --command is set.
+A decision gets buttons: --answer (repeated) puts each choice on its own button instead of a single
+Done ("Keep jump", "No jump"; "Works", "Something's off"), and --recommended "<label>" stars the
+one you recommend. Never type the choices into --detail, not even as ``` blocks to copy back:
+--detail says what each choice does and why you recommend one. A to-do whose title asks a question
+or a decision (ends with "?", or starts with Decide, Choose, Pick, Should, Which, Do you want,
+Want) is refused without --answer, and so is one whose --detail lists choices. --free-text: the
+user answers in their own words ("Tell me the tester count"), so no answers are needed. Also name it (its tag and title, never
 its content) under Needs you in your reply. The user's answer arrives as a message: "Q61: Done" (or the answer they picked, or their
 own words). Inside a coordinator's thread the to-do goes to the coordinator's Needs you list,
 and the user's answer still reaches you.

@@ -284,6 +284,9 @@ fn item_json(item: &store::NeedsYouItem) -> Value {
         "answers": item.answers,
         "askedAt": item.asked_at,
     });
+    if !item.recommended.is_empty() {
+        value["recommended"] = json!(item.recommended);
+    }
     if store::is_snooze_active(item.snoozed_until.as_deref()) {
         if let Some(until) = &item.snoozed_until {
             value["snoozedUntil"] = json!(until);
@@ -324,6 +327,8 @@ pub(crate) fn handle_needs_you_request(
                     .filter_map(Value::as_str)
                     .map(str::to_string)
                     .collect(),
+                recommended: text(params, "recommended"),
+                free_text: params.get("freeText").and_then(Value::as_bool) == Some(true),
             }
             .checked()?;
             if let Some(thread) = thread {
@@ -468,6 +473,8 @@ pub(crate) fn add_ghostex_item(
             detail: detail.to_string(),
             command: String::new(),
             answers: Vec::new(),
+            recommended: String::new(),
+            free_text: false,
         },
         floor,
         &crate::coordinators::now_iso(),

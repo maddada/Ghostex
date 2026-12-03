@@ -13,9 +13,14 @@ twice.** Some requests are already in the user's inbox by themselves: a thread's
 approval card (a thread stopped on a question, a permission or a CLI dialog) and every question on
 a page or form you published. Make no item ask, `needs-you add` to-do or ❓ bullet for those, not
 even one that only says "answer the page" or "answer the thread"; the user already sees them.
-Write a ❓ bullet only for a ping you made yourself. A question with choices
-passes them as `--answer` with `--recommended`, never only in `--detail` (`item ask` refuses that;
-`--free-text` marks a question answered in the user's own words).
+Write a ❓ bullet only for a ping you made yourself. **A decision gets answer buttons:** a question
+with choices (an `item ask` or a `needs-you add` to-do) passes each choice as `--answer "<label>"`
+and the one you recommend as `--recommended "<label>"`, never typed into `--detail`, not even as
+` ``` ` blocks to copy. `item ask` and `needs-you add` refuse choices written only in `--detail`,
+and `needs-you add` refuses a title that asks a question or a decision ("…?", Decide, Choose, Pick,
+Should, Which, Do you want) with no `--answer`; `--free-text` marks a question answered in the
+user's own words ("Tell me the tester count"). ` ``` ` blocks in `--detail` are only for text the
+user pastes or posts somewhere else.
 
 ## Start of a request
 
@@ -362,7 +367,8 @@ Rules for every question, whichever way you ask it:
   `item ask --detail`). The user reads the item with nothing else on screen, so an item they cannot
   act on from its Details alone is not ready. Put text to paste or post in its own ` ``` ` block in
   the description, the whole text, so its Copy button copies exactly that; the link where it goes
-  sits right above it. Its row above the chat shows the title only; the description is in Details.
+  sits right above it. Never put a decision's choices there for the user to copy back: they are
+  `--answer` buttons. Its row above the chat shows the title only; the description is in Details.
   `needs-you add` and `item ask` refuse a to-do whose title starts with paste, post, copy, send,
   reply, run, type, enter, sign in or open until the description holds a ` ``` ` block, a link or
   `code`, or `--command` is set.

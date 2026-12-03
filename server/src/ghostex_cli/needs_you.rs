@@ -27,17 +27,29 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
     params.insert("sessionId".into(), json!(session_id));
     match subcommand {
         "add" => {
+            // `--free-text`: the user answers in their own words (stored camel-cased by args.rs).
+            // A bare `--free-text "Title"` takes the title as its value, so give it back.
+            let (free_text, swallowed) = match parsed.flags.0.get("freeText") {
+                Some(crate::ghostex_cli::args::FlagValue::Text(value)) => {
+                    (true, Some(value.clone()))
+                }
+                _ => (parsed.flags.truthy("freeText"), None),
+            };
             let title = parsed
                 .rest
                 .first()
                 .cloned()
+                .or(swallowed)
                 .or_else(|| flag(&parsed, "title"))
                 .ok_or_else(|| {
                     usage_error("add needs what the user should do, as a short title.")
                 })?;
             params.insert("op".into(), json!("add"));
             params.insert("title".into(), json!(title));
-            for key in ["detail", "command"] {
+            if free_text {
+                params.insert("freeText".into(), json!(true));
+            }
+            for key in ["detail", "command", "recommended"] {
                 if let Some(value) = flag(&parsed, key) {
                     params.insert(key.into(), json!(value));
                 }

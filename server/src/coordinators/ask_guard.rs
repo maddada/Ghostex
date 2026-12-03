@@ -459,7 +459,8 @@ pub fn answers_refusal(answers: &[String]) -> Option<String> {
 // conservative (a missed list is better than refusing a real free-text question): two or more
 // "Option A" / "Choice 2" labels, two or more lines opening with a letter label ("A:", "**B)**"),
 // two short quoted choices joined by "or", or two or more bold-labelled bullets one of which is
-// marked "(recommended)". Fenced code is ignored.
+// marked "(recommended)". Fenced code is ignored. 2026-12-03: also two or more short inline `code`
+// spans the user is told to "reply with" (the why is at `decision_title_refusal`).
 /// The phrases in `detail` that read as a list of choices, empty when none do.
 fn listed_choices(detail: &str) -> Vec<String> {
     let mut prose = Vec::new();
@@ -581,7 +582,114 @@ fn listed_choices(detail: &str) -> Vec<String> {
     {
         found.push("bold-labelled choices with one marked recommended".to_string());
     }
+
+    // 5. Two or more short `code` spans the user is told to reply with: "Reply with one of:
+    //    ```keep jump``` or ```no jump```" (the why is at `decision_title_refusal`).
+    let lower = text.to_lowercase();
+    if REPLY_WITH_LEADS.iter().any(|lead| lower.contains(lead)) {
+        let spans = inline_code_spans(&text);
+        if spans.len() >= 2 {
+            found.push(
+                spans
+                    .iter()
+                    .map(|span| format!("`{span}`"))
+                    .collect::<Vec<_>>()
+                    .join(" or "),
+            );
+        }
+    }
     found
+}
+
+/// Words that tell the user to answer by typing one of the listed `code` spans.
+const REPLY_WITH_LEADS: &[&str] = &[
+    "reply with",
+    "answer with",
+    "respond with",
+    "reply one of",
+    "pick one of",
+    "choose one of",
+    "type one of",
+];
+
+/// The short inline code spans (single or triple backticks) in `text`, each at most 44
+/// characters and on one line, without repeats.
+fn inline_code_spans(text: &str) -> Vec<String> {
+    let mut spans: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('`') {
+        let after_open = &rest[open..];
+        let ticks = after_open.chars().take_while(|c| *c == '`').count();
+        let fence = &after_open[..ticks];
+        let body_start = &after_open[ticks..];
+        let Some(close) = body_start.find(fence) else {
+            break;
+        };
+        let body = body_start[..close].trim();
+        if !body.is_empty() && !body.contains('\n') && body.chars().count() <= 44 {
+            let body = body.to_string();
+            if !spans.contains(&body) {
+                spans.push(body);
+            }
+        }
+        rest = &body_start[close + ticks..];
+    }
+    spans
+}
+
+/// First words of a to-do title that ask the user to decide something.
+const DECISION_LEADS: &[&str] = &[
+    "decide",
+    "choose",
+    "pick",
+    "should",
+    "which",
+    "do you want",
+    "want",
+    "would you like",
+];
+
+// CDXC:Coordinators 2026-12-03 DECISION:
+// User, about a coordinator's to-do "Linux Settings on Hyprland: let the pointer jump to it?" whose
+// --detail said "Reply with one of: ```keep jump``` (recommended ...) or ```no jump```": "WTF IS THIS
+// PING!! WHY NOT GIVE ME CHOICES???" and "we have to fix the playbook or fix coordinators so this
+// never happens again!". The playbook already said choices go in --answer, but only `item ask`
+// enforced it, and its detection missed choices written as code to copy. `needs-you add` now
+// refuses a to-do whose title reads as a question or a decision (ends with "?", or starts with
+// Decide, Choose, Pick, Should, Which, Do you want, Want, Would you like) when it offers no
+// answers, unless `--free-text` says the user answers in their own words ("Tell me the tester
+// count"). A plain step ("Run the signing setup", with a ``` block or --command) still passes.
+/// Why a to-do whose title asks the user to decide is refused when it offers no answers, or
+/// `None` when it may stand.
+pub fn decision_title_refusal(title: &str, answers: &[String], free_text: bool) -> Option<String> {
+    if free_text || answers.iter().any(|answer| !answer.trim().is_empty()) {
+        return None;
+    }
+    let trimmed = title
+        .trim()
+        .trim_end_matches(['"', '\'', ')', '*', '_', '`', ' ']);
+    let asks = trimmed.ends_with('?') || trimmed.ends_with('\u{ff1f}');
+    let words: Vec<String> = title
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+        .take(3)
+        .map(str::to_lowercase)
+        .collect();
+    let leads = DECISION_LEADS.iter().any(|lead| {
+        let lead_words: Vec<&str> = lead.split(' ').collect();
+        words.len() >= lead_words.len()
+            && lead_words
+                .iter()
+                .zip(words.iter())
+                .all(|(expected, word)| *expected == word.as_str())
+    });
+    if !asks && !leads {
+        return None;
+    }
+    Some(format!(
+        "\"{}\" asks the user to decide, but it offers no answers, so the user only gets Done and Reply. Put each choice in --answer \"<label>\" (a few words each), mark the one you recommend with --recommended \"<label>\", and keep --detail for the why: what each choice does, what you recommend and why. Never type the choices into --detail (``` blocks there are only for text the user pastes or posts somewhere else). If the user really answers in their own words (\"Tell me the tester count\"), add --free-text.",
+        title.trim()
+    ))
 }
 
 /// Why `item ask` refuses a description that lists choices when the ask offers no answers, or

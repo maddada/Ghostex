@@ -44,6 +44,10 @@ pub(crate) struct NeedsYouItem {
     /// One-click answers in place of a single Done ("Works", "Something's off").
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) answers: Vec<String>,
+    /// The answer the agent recommends (`--recommended`), one of `answers`; its button is starred
+    /// as an `item ask`'s is. Additive: older clients ignore it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) recommended: String,
     pub(crate) asked_at: String,
     /// A turn end already alerted about it (`api::turn_ended`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -72,6 +76,8 @@ pub(crate) struct SettledItem {
     pub(crate) command: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) answers: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) recommended: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) asked_at: String,
 }
@@ -115,6 +121,7 @@ impl NeedsYouRecord {
             detail: item.detail.clone(),
             command: item.command.clone(),
             answers: item.answers.clone(),
+            recommended: item.recommended.clone(),
             asked_at: item.asked_at.clone(),
         });
         let extra = self.settled.len().saturating_sub(SETTLED_KEEP);
@@ -158,6 +165,7 @@ impl NeedsYouRecord {
             detail: settled.detail,
             command: settled.command,
             answers: settled.answers,
+            recommended: settled.recommended,
             asked_at: if settled.asked_at.is_empty() {
                 settled.at
             } else {
@@ -239,6 +247,10 @@ pub(crate) struct NewItem {
     pub(crate) detail: String,
     pub(crate) command: String,
     pub(crate) answers: Vec<String>,
+    /// `--recommended`: one of `answers`, starred on its button.
+    pub(crate) recommended: String,
+    /// `--free-text`: the user answers in their own words, so a question with no answers stands.
+    pub(crate) free_text: bool,
 }
 
 impl NewItem {
@@ -268,6 +280,36 @@ impl NewItem {
         if let Some(refusal) = paste_refusal(&title, &self.detail, &self.command, &answers) {
             return Err(DomainStateError::bad_request(refusal));
         }
+        // A decision gets its choices as answer buttons, never typed into --detail (the why is at
+        // `decision_title_refusal`).
+        if let Some(refusal) =
+            crate::coordinators::decision_title_refusal(&title, &answers, self.free_text)
+        {
+            return Err(DomainStateError::bad_request(refusal));
+        }
+        if let Some(refusal) =
+            crate::coordinators::choices_refusal(&self.detail, &answers, self.free_text)
+        {
+            return Err(DomainStateError::bad_request(refusal));
+        }
+        let recommended = self.recommended.trim();
+        let recommended = if recommended.is_empty() {
+            String::new()
+        } else if let Some(answer) = answers
+            .iter()
+            .find(|answer| answer.eq_ignore_ascii_case(recommended))
+        {
+            answer.clone()
+        } else if answers.is_empty() {
+            return Err(DomainStateError::bad_request(
+                "--recommended names one of the answers: pass each choice as --answer \"<label>\" too.",
+            ));
+        } else {
+            return Err(DomainStateError::bad_request(format!(
+                "--recommended \"{recommended}\" is not one of the answers ({}). Name one of them exactly.",
+                answers.join(", ")
+            )));
+        };
         Ok(Self {
             title,
             detail: self.detail.trim().chars().take(MAX_DETAIL_CHARS).collect(),
@@ -278,6 +320,8 @@ impl NewItem {
                 .take(MAX_COMMAND_CHARS)
                 .collect(),
             answers,
+            recommended,
+            free_text: self.free_text,
         })
     }
 }
@@ -302,6 +346,7 @@ pub(crate) fn add(
         detail: new.detail,
         command: new.command,
         answers: new.answers,
+        recommended: new.recommended,
         asked_at: at.to_string(),
         notified: false,
         snoozed_until: None,
@@ -383,6 +428,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 "answers": item.answers,
                 "askedAt": item.asked_at,
             });
+            if !item.recommended.is_empty() {
+                value["recommended"] = json!(item.recommended);
+            }
             if is_snooze_active(item.snoozed_until.as_deref()) {
                 if let Some(until) = &item.snoozed_until {
                     value["snoozedUntil"] = json!(until);
