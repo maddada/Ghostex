@@ -196,7 +196,26 @@ pub(crate) fn gpui_focused_chat_hotkey_action_id(action_id: &str) -> bool {
             | "nextChatPrompt"
             | "toggleDictation"
             | "readAloudLastReply"
-    )
+    ) || gpui_question_step_hotkey_action_id(action_id)
+}
+
+/// The six keys that walk waiting pages and forms (`native_chat/question_steps.rs`), and the step
+/// each one asks a page or form for. A Live page's window answers them itself
+/// (`window/visual_page_modal/question_steps.rs`).
+pub(crate) fn gpui_question_step_for_action(action_id: &str) -> Option<&'static str> {
+    Some(match action_id {
+        "nextWaitingQuestion" => "next",
+        "previousWaitingQuestion" => "back",
+        "questionAnswerUp" => "up",
+        "questionAnswerDown" => "down",
+        "questionPick" => "pick",
+        "questionNote" => "note",
+        _ => return None,
+    })
+}
+
+pub(crate) fn gpui_question_step_hotkey_action_id(action_id: &str) -> bool {
+    gpui_question_step_for_action(action_id).is_some()
 }
 
 /// The chord `key` runs on for `action_id` on this platform: a saved macOS default moves to the
@@ -326,6 +345,13 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("inboxPreviousItem", "up"),
     ("inboxOpenItem", "enter"),
     ("inboxSnooze", "s"),
+    // CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs.
+    ("nextWaitingQuestion", "ctrl+alt+n"),
+    ("previousWaitingQuestion", "ctrl+alt+b"),
+    ("questionAnswerUp", "ctrl+alt+up"),
+    ("questionAnswerDown", "ctrl+alt+down"),
+    ("questionPick", "ctrl+alt+enter"),
+    ("questionNote", "ctrl+alt+t"),
     ("copyLastChatCodeBlock", "cmd+shift+;"),
     ("copyLastChatReply", "cmd+shift+c"),
     ("toggleChatSummaryMode", "ctrl+alt+s"),

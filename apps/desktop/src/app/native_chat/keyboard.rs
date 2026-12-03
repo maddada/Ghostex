@@ -194,6 +194,11 @@ impl NativeChatView {
     ) {
         // React dropped a pending pill open on any key press (`onKeyDownCapture` on its composer).
         self.cancel_composer_reference_open();
+        // The question keys (Control+Option+Enter, the arrows) reach their app hotkeys, never the
+        // chat box's own Enter and arrow handling (question_steps.rs).
+        if is_question_step_keystroke(&event.keystroke) {
+            return;
+        }
         // The Work panel's Topic field owns Escape while it has focus: it cancels the rewrite.
         if self.work_topic_key_down(event, window, cx) {
             cx.stop_propagation();
@@ -713,9 +718,9 @@ impl NativeChatView {
         {
             return self.focus_inbox_from_hotkey(window, cx);
         }
-        let Some(current) = self.board.inbox_focus else {
+        if self.board.inbox_focus.is_none() {
             return false;
-        };
+        }
         let focused = self
             .board
             .inbox_focus_handle
@@ -753,19 +758,54 @@ impl NativeChatView {
             cx.notify();
             return false;
         }
+        for action_id in [
+            "inboxNextItem",
+            "inboxPreviousItem",
+            "inboxOpenItem",
+            "inboxSnooze",
+        ] {
+            if matches_configured_inbox_hotkey(action_id, &event.keystroke) {
+                return self.run_inbox_action(action_id, window, cx);
+            }
+        }
+        false
+    }
+
+    /// One Inbox key on the highlighted row (`inbox_key_down`, and Cmd+Shift+P's Inbox rows
+    /// through `run_inbox_hotkey_from_palette` in focused_chat_hotkeys.rs).
+    pub(crate) fn run_inbox_action(
+        &mut self,
+        action_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(current) = self.board.inbox_focus else {
+            return false;
+        };
+        let dock = &self.snapshot["workDock"];
+        let rows: Vec<serde_json::Value> = dock["rows"].as_array().cloned().unwrap_or_default();
+        let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
+        let visible_count = if self.expanded.contains("dock-rows:all") {
+            rows.len()
+        } else {
+            rows.len().min(limit)
+        };
+        if visible_count == 0 {
+            return false;
+        }
         let index = current.min(visible_count - 1);
-        if matches_configured_inbox_hotkey("inboxNextItem", &event.keystroke) {
+        if action_id == "inboxNextItem" {
             self.board.inbox_focus = Some((index + 1) % visible_count);
             cx.notify();
             return true;
         }
-        if matches_configured_inbox_hotkey("inboxPreviousItem", &event.keystroke) {
+        if action_id == "inboxPreviousItem" {
             self.board.inbox_focus = Some((index + visible_count - 1) % visible_count);
             cx.notify();
             return true;
         }
         let row = &rows[index];
-        if matches_configured_inbox_hotkey("inboxOpenItem", &event.keystroke) {
+        if action_id == "inboxOpenItem" {
             let key = row["key"].as_str().unwrap_or_default().to_string();
             if row["kind"] == "pageBundle" {
                 let fold_key = format!("dock-bundle:{key}");
@@ -780,7 +820,7 @@ impl NativeChatView {
             }
             return true;
         }
-        if matches_configured_inbox_hotkey("inboxSnooze", &event.keystroke) {
+        if action_id == "inboxSnooze" {
             let snooze: Vec<serde_json::Value> = row["snooze"]
                 .as_array()
                 .into_iter()
@@ -802,6 +842,21 @@ impl NativeChatView {
         }
         false
     }
+}
+
+/// Whether `keystroke` is one of the question keys (Next, Back, Answer Above and Below, Pick,
+/// Note) as Settings > Hotkeys binds them.
+pub(super) fn is_question_step_keystroke(keystroke: &gpui::Keystroke) -> bool {
+    [
+        "nextWaitingQuestion",
+        "previousWaitingQuestion",
+        "questionAnswerUp",
+        "questionAnswerDown",
+        "questionPick",
+        "questionNote",
+    ]
+    .into_iter()
+    .any(|action_id| matches_configured_inbox_hotkey(action_id, keystroke))
 }
 
 /// Whether `keystroke` matches the user's configured chord for `action_id` in Settings > Hotkeys

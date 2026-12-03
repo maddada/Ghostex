@@ -15,6 +15,12 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Inbox: Previous Item | `up` |  | none |  | While the Session Inbox has keyboard focus, move to the previous item. | `inboxPreviousItem` |
 | Inbox: Open Item | `enter` |  | none |  | While the Session Inbox has keyboard focus, open the highlighted item. | `inboxOpenItem` |
 | Inbox: Snooze Item | `s` |  | none |  | While the Session Inbox has keyboard focus, open the Snooze menu for the highlighted item. | `inboxSnooze` |
+| Next Waiting Page or Question | `ctrl+alt+n` | `cmd+alt+shift+n` | none |  | Open the next page or form waiting in the Session Inbox, then step through its questions, then Anything else?, then Send. Works in a page's window too. | `nextWaitingQuestion` |
+| Previous Question | `ctrl+alt+b` | `cmd+alt+shift+b` | none |  | In a page or form you are stepping through, go back to the question before. | `previousWaitingQuestion` |
+| Answer Above | `ctrl+alt+up` | `cmd+alt+shift+up` | none |  | In a page or form you are stepping through, move to the answer above. | `questionAnswerUp` |
+| Answer Below | `ctrl+alt+down` | `cmd+alt+shift+down` | none |  | In a page or form you are stepping through, move to the answer below. | `questionAnswerDown` |
+| Pick Answer or Send | `ctrl+alt+enter` | `cmd+alt+shift+enter` | none |  | In a page or form you are stepping through, pick the highlighted answer (or tick it, when several can be picked); on Send, send. | `questionPick` |
+| Type a Note | `ctrl+alt+t` | `cmd+alt+shift+t` | none |  | In a page or form you are stepping through, put the keyboard in the question's note box (or Anything else?). | `questionNote` |
 | Copy Last Code Block | `cmd+shift+;` |  | none |  | Copy the last code block the agent wrote in the chat session you are in. | `copyLastChatCodeBlock` |
 | Copy Last Reply | `cmd+shift+c` |  | none |  | Copy the agent's last reply in the chat session you are in. | `copyLastChatReply` |
 | Toggle Summary Mode | `ctrl+alt+s` | `cmd+alt+shift+s` | none |  | Turn Summary view on in the chat session you are in, or off again to Normal view. | `toggleChatSummaryMode` |

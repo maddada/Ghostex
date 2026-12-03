@@ -692,6 +692,22 @@ wrap_keyboard_handler! {
                     handler(BrowserPageMetadataEvent::SettingsRequested);
                     return 1;
                 }
+                // The question keys (CDXC:Hotkeys 2026-12-03 DECISION in
+                // packages/settings-catalog/src/hotkey_definitions.rs): caught before the page,
+                // so a Live page's window steps its questions with them while its page has the
+                // keyboard, on every platform.
+                let bit = |flag: u32, bit: u32| if modifiers & flag != 0 { bit } else { 0 };
+                let chord_modifiers = bit(control, PAGE_CHORD_CONTROL)
+                    | bit(alt, PAGE_CHORD_ALT)
+                    | bit(shift, PAGE_CHORD_SHIFT)
+                    | bit(command, PAGE_CHORD_COMMAND);
+                if let Some(action_id) = crate::app::shell_hotkeys::question_step_page_chord(
+                    event.windows_key_code,
+                    chord_modifiers,
+                ) {
+                    handler(BrowserPageMetadataEvent::QuestionStepRequested(action_id));
+                    return 1;
+                }
             }
             let reload_chord = (event.windows_key_code == 0x74 && modifiers == 0)
                 || (event.windows_key_code == 0x52 && modifiers == primary);

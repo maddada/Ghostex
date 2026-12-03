@@ -15886,6 +15886,54 @@
       "noTerminalBinding": true
     },
     {
+      "id": "nextWaitingQuestion",
+      "title": "Next Waiting Page or Question",
+      "description": "Open the next page or form waiting in the Session Inbox, then step through its questions, then Anything else?, then Send. Works in a page's window too.",
+      "defaultKey": "ctrl+alt+n",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+n",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "previousWaitingQuestion",
+      "title": "Previous Question",
+      "description": "In a page or form you are stepping through, go back to the question before.",
+      "defaultKey": "ctrl+alt+b",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+b",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "questionAnswerUp",
+      "title": "Answer Above",
+      "description": "In a page or form you are stepping through, move to the answer above.",
+      "defaultKey": "ctrl+alt+up",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+up",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "questionAnswerDown",
+      "title": "Answer Below",
+      "description": "In a page or form you are stepping through, move to the answer below.",
+      "defaultKey": "ctrl+alt+down",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+down",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "questionPick",
+      "title": "Pick Answer or Send",
+      "description": "In a page or form you are stepping through, pick the highlighted answer (or tick it, when several can be picked); on Send, send.",
+      "defaultKey": "ctrl+alt+enter",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+enter",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "questionNote",
+      "title": "Type a Note",
+      "description": "In a page or form you are stepping through, put the keyboard in the question's note box (or Anything else?).",
+      "defaultKey": "ctrl+alt+t",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+t",
+      "noTerminalBinding": true
+    },
+    {
       "id": "copyLastChatCodeBlock",
       "title": "Copy Last Code Block",
       "description": "Copy the last code block the agent wrote in the chat session you are in.",

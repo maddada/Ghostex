@@ -26,6 +26,7 @@ mod more_menu;
 mod more_menu_panel;
 pub(crate) mod open_timing;
 mod page;
+mod question_steps;
 mod source;
 
 pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT};
@@ -409,6 +410,19 @@ impl GpuiVisualPageModalWindow {
                 let page_title = match event {
                     cef::BrowserPageMetadataEvent::CloseRequested => None,
                     cef::BrowserPageMetadataEvent::TitleChanged(title) => Some(title),
+                    // A question key while the page has the keyboard (question_steps.rs).
+                    cef::BrowserPageMetadataEvent::QuestionStepRequested(action_id) => {
+                        let modal = modal.clone();
+                        let mut async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                let _ = modal.update(&mut async_cx, |this, cx| {
+                                    this.run_question_step(action_id, cx)
+                                });
+                            })
+                            .detach();
+                        return;
+                    }
                     cef::BrowserPageMetadataEvent::SettingsRequested => {
                         let modal = modal.clone();
                         let mut async_cx = async_cx.clone();
@@ -513,6 +527,7 @@ impl GpuiVisualPageModalWindow {
                                 this.loaded = true;
                                 cx.notify();
                             }
+                            this.send_question_step_keys(cx);
                             (this.host)(
                                 VisualPageModalCommand::PictureStalePage { url: page, remote },
                                 cx,
@@ -971,12 +986,16 @@ impl Render for GpuiVisualPageModalWindow {
             .overflow_hidden()
             .bg(gpui::rgb(page_top))
             .on_key_down(cx.listener(Self::on_key_down))
-            // The Settings hotkey while the window's own band has the keyboard (the page's
-            // keys arrive as `SettingsRequested` instead).
+            // The Settings hotkey and the question keys while the window's own band has the
+            // keyboard (the page's keys arrive as `SettingsRequested` and
+            // `QuestionStepRequested` instead).
             .on_action(cx.listener(
                 |this, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, _, cx| {
                     if action.action_id == "openSettings" {
                         (this.host)(VisualPageModalCommand::OpenSettings, cx);
+                    } else {
+                        // The question keys step this page (question_steps.rs).
+                        this.run_question_step(&action.action_id, cx);
                     }
                 },
             ))
