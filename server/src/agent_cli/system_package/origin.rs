@@ -15,7 +15,6 @@
 //! the app or inject code into it, and could as well run `pkexec` itself; it can never change what
 //! the prompt installs (programs.rs, plan.rs).
 use std::net::SocketAddr;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
 
 use super::programs::{query, query_text, Program};
@@ -64,6 +63,19 @@ fn app_executables() -> Vec<PathBuf> {
         .collect()
 }
 
+/// The owner of a file (Unix only; the Windows and macOS builds compile this module but never
+/// open the prompt, see [`request_grant`]).
+#[cfg(unix)]
+fn uid_of(metadata: &std::fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt as _;
+    Some(metadata.uid())
+}
+
+#[cfg(not(unix))]
+fn uid_of(_metadata: &std::fs::Metadata) -> Option<u32> {
+    None
+}
+
 /// Whether `pid` runs the app's executable as this user. An app an update replaced while it ran
 /// reads as `<path> (deleted)` and still counts.
 fn is_the_app(pid: u32) -> bool {
@@ -80,7 +92,7 @@ fn is_the_app(pid: u32) -> bool {
         std::fs::metadata(format!("/proc/{pid}")),
         std::fs::metadata("/proc/self"),
     ) {
-        (Ok(theirs), Ok(ours)) => theirs.uid() == ours.uid(),
+        (Ok(theirs), Ok(ours)) => uid_of(&theirs).is_some() && uid_of(&theirs) == uid_of(&ours),
         _ => false,
     };
     same_user && apps.iter().any(|app| std::path::Path::new(exe) == app)
@@ -94,10 +106,13 @@ fn is_the_app(pid: u32) -> bool {
 /// lock-session`); Omarchy's own lock screen doesn't, so Omarchy's check of the compositor's lock is
 /// asked too. Other Wayland lockers that don't report to logind read as unlocked.
 pub(super) fn someone_at_the_computer() -> bool {
-    let uid = match std::fs::metadata("/proc/self") {
-        Ok(metadata) => metadata.uid().to_string(),
-        Err(_) => return false,
+    let Some(uid) = std::fs::metadata("/proc/self")
+        .ok()
+        .and_then(|metadata| uid_of(&metadata))
+    else {
+        return false;
     };
+    let uid = uid.to_string();
     let Ok(display) = query_text(
         Program::Loginctl,
         &["show-user", &uid, "-p", "Display", "--value"],
