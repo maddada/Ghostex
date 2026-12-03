@@ -109,6 +109,10 @@ jobs:
         shell: bash
     env:
       OUTPUT_DIR: build/code-grammars/out
+      # The Certum certificate's SHA-1 thumbprint, as release-gpui-windows.yml sets it: the
+      # SimplySign login and certum-sign.ps1 both refuse to run without it (12.9.0's first run
+      # failed here, which held back every desktop platform waiting for this component).
+      GHOSTEX_CERTUM_CERT_SHA1: ${{ vars.CERTUM_CERT_SHA1 || 'E81BEDC91DEA38C8BB2DA3651E161ADA280B6734' }}
     steps:
       - uses: actions/checkout@v6
         with:
