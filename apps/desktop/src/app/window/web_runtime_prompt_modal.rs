@@ -1,8 +1,8 @@
 //! The dialog an app modal that is web content (an extension modal) opens in its place while the
-//! optional web runtime is not installed: the Code view prompt's words, Install (or Retry) and Not
-//! now, and the install's progress. Once the runtime runs, the waiting modal replaces it.
+//! web runtime is still loading (its short loading line and Close) or failed to start (Retry and
+//! Details). Once the runtime runs, the waiting modal replaces it.
 //! SEE-ALSO: apps/desktop/src/app/web_runtime_prompt_modal_lifecycle.rs (open, refresh, commands),
-//! apps/desktop/src/app/helpers/web_runtime.rs (the state and the CDXC:CefRuntime 2026-09-28 decision).
+//! apps/desktop/src/app/helpers/web_runtime.rs (the state and the CDXC:CefRuntime 2026-12-03 decision).
 use super::native_modal_kit::*;
 use gpui::{
     App, Context, FocusHandle, IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _,

@@ -476,10 +476,10 @@ impl GhostexGpuiApp {
         }
         /*
         CDXC:CefRuntime 2026-09-28 WHY:
-        Without the optional web runtime a link opened here would land on the Browser's install prompt, so it opens in the system browser instead; the Open links in setting keeps its value and applies again once the runtime is installed. A remote computer's own localhost is the exception: the system browser cannot reach it, so that link still opens the Browser, which offers the install.
+        Until the web runtime is installed (it downloads on its own after launch, CDXC:CefRuntime 2026-12-03 in app/helpers/web_runtime.rs) a link opened here would land on the Browser's loading card, so it opens in the system browser instead; the Open links in setting keeps its value and applies again once the runtime is installed. A remote computer's own localhost is the exception: the system browser cannot reach it, so that link still opens the Browser, which shows the page once the runtime is in.
 
         CDXC:CefRuntime 2026-11-28 WHY:
-        12.5.0 smoke: the ☰ menu's Browser row (and a project header's New Browser Tab) showed nothing on a fresh home while Cmd+T showed the Browser's Install prompt, because the row's launch page took the link fallback above and went to the system browser. A New Browser Tab is the user asking for the Browser, not a link, so it opens the Browser here like Cmd+T, where the prompt offers the install. The web page keeps its own browser's tab. `ghostex browser open` never falls back either (`open_browser_url_behind_install_prompt`).
+        12.5.0 smoke: the ☰ menu's Browser row (and a project header's New Browser Tab) showed nothing on a fresh home while Cmd+T showed the Browser's Install prompt, because the row's launch page took the link fallback above and went to the system browser. A New Browser Tab is the user asking for the Browser, not a link, so it opens the Browser here like Cmd+T, which says the browser component is loading until it is in. The web page keeps its own browser's tab. `ghostex browser open` never falls back either (`open_browser_url_behind_install_prompt`).
         */
         let new_tab_wants_browser = cfg!(not(ghostex_web)) && message.is_new_browser_tab();
         if link_fallback
@@ -601,7 +601,7 @@ impl GhostexGpuiApp {
             .map(|reference| reference.remote_machine_id);
         if remote_machine_id.is_none() && !crate::app::helpers::web_runtime::web_runtime_available()
         {
-            return Err("The Browser's web runtime is not installed");
+            return Err("The Browser's web runtime is still loading");
         }
         let url = normalize_address(url).ok_or("Not a page address")?;
         if !self.project_switch_pending_requests.is_empty() {

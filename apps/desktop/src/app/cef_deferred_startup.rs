@@ -1,5 +1,6 @@
-// Launch-time CEF start: an installed runtime is warmed up a few seconds after launch, and a web
-// view about to be shown starts it sooner (app/helpers/web_runtime.rs).
+// Launch-time CEF install and start: a missing runtime is downloaded right after launch, an
+// installed one is warmed up a few seconds after launch, and a web view about to be shown starts
+// it sooner (app/helpers/web_runtime.rs).
 
 use futures::StreamExt as _;
 
@@ -18,10 +19,11 @@ pub(crate) struct GpuiAppModalOpenDeferredForCef {
 }
 
 impl GhostexGpuiApp {
-    /// CEF starts on the first browser-creation signal, which only a web view about to be shown
-    /// sends (a Browser tab, a web workarea view, an extension popup or modal, Files' browser
-    /// area, the chat's page window), including one restored at launch, and, when it is
-    /// installed, a few seconds after launch (`warm_up_web_runtime_after_launch`).
+    /// CEF starts on the first browser-creation signal, which a web view about to be shown sends
+    /// (a Browser tab, a web workarea view, an extension popup or modal, Files' browser area, the
+    /// chat's page window), including one restored at launch; when it is installed, a few seconds
+    /// after launch (`warm_up_web_runtime_after_launch`); and when it was missing, once its
+    /// download is in (`install_web_runtime_after_launch`).
     pub(crate) fn begin_deferred_cef_startup(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store_load_remote_recent_projects(cx);
         if let Some(mut demand) = cef::take_runtime_demand_receiver() {
@@ -40,30 +42,37 @@ impl GhostexGpuiApp {
             if crate::app::helpers::web_runtime_pending::take_reinstall_after_launch() {
                 self.install_web_runtime(false, cx);
             } else {
-                self.update_older_web_runtime_after_launch(cx);
+                self.install_web_runtime_after_launch(cx);
             }
             Self::warm_up_web_runtime_after_launch(cx);
         }
     }
 
-    /// CDXC:CefRuntime 2026-11-10 WHY:
-    /// GitHub #530: when an app update sealed a new CEF version, the web views showed the first-install prompt ("an optional install (one-time)") to a user who had installed the runtime. Having installed it is the user's yes, the same as the warm-up below treats an installed runtime: the new version downloads in the background right after launch, and the web views show its progress as "Updating web runtime". A computer that never installed it is left alone.
-    fn update_older_web_runtime_after_launch(&mut self, cx: &mut gpui::Context<Self>) {
+    /// CDXC:CefRuntime 2026-12-03 DECISION:
+    /// User (Q5978, "Yes, all platforms"): Chromium is required, so when it is missing (first launch, or a release that needs a new CEF version) it downloads by itself in the background right after the first window's first frame, while first-run onboarding is on screen, on macOS, Windows and Linux alike (no platform gate: Linux's launcher used to install it before the app started). Nothing asks or shows a size; web views say the browser component is loading until it is in, and a failed download is retried quietly (`retry_web_runtime_download_later` in app/web_runtime_install.rs). Once per launch, from the first window. A build without a sealed component manifest (a development build without a bundled runtime) has nothing to download and is left alone. Supersedes the 2026-11-10 rule that only a computer that had installed an older runtime downloads the new one at launch.
+    fn install_web_runtime_after_launch(&mut self, cx: &mut gpui::Context<Self>) {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             if web_runtime_state() != WebRuntimeState::NotInstalled {
                 return;
             }
-            let older = cx
-                .background_executor()
-                .spawn(async { cef_component_window::older_cef_component_installed() });
+            let downloadable = cx.background_executor().spawn(async {
+                crate::on_demand_component_store()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|store| store.component("cef").is_some())
+            });
             cx.spawn(async move |this, cx| {
-                if !older.await {
+                if !downloadable.await {
                     return;
                 }
                 let _ = this.update(cx, |this, cx| {
                     if web_runtime_state() == WebRuntimeState::NotInstalled {
-                        set_web_runtime_install_is_update(true);
+                        support_logs::append_always(
+                            support_logs::GpuiSupportLog::HostLifecycle,
+                            "gpui.cefRuntime.installAtLaunch",
+                            serde_json::json!({ "sinceLaunchMs": support_logs::ms_since_launch() }),
+                        );
                         this.install_web_runtime(false, cx);
                     }
                 });
@@ -75,7 +84,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:CefRuntime 2026-10-23 DECISION:
-    /// User: asked whether to start the web runtime in the background at launch so the first chat page opens fast (the first page waited about 1.5 s for the runtime), "Yes, warm it up at launch". An installed runtime is started `WEB_RUNTIME_WARM_UP_AFTER` the first window's first frame, so it costs launch nothing; a runtime that is not installed is left alone (no prompt, no download), and web views still start it on demand when they come first. This supersedes the 2026-09-28 rule that only a web view about to be shown starts it (app/helpers/web_runtime.rs).
+    /// User: asked whether to start the web runtime in the background at launch so the first chat page opens fast (the first page waited about 1.5 s for the runtime), "Yes, warm it up at launch". An installed runtime is started `WEB_RUNTIME_WARM_UP_AFTER` the first window's first frame, so it costs launch nothing; a missing runtime is downloaded first and started once it is in (CDXC:CefRuntime 2026-12-03 above, which replaced "left alone" here), and web views still start it on demand when they come first. This supersedes the 2026-09-28 rule that only a web view about to be shown starts it (app/helpers/web_runtime.rs).
     fn warm_up_web_runtime_after_launch(cx: &mut gpui::Context<Self>) {
         if web_runtime_state() != WebRuntimeState::Installed {
             return;
@@ -102,9 +111,9 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// A web view wants CEF. Starts it when it is installed and not started yet; while it is not
-    /// installed, being installed or failed, the web views show the prompt instead and nothing
-    /// is downloaded.
+    /// A web view wants CEF. Starts it when it is installed and not started yet; while it is still
+    /// loading or failed, the web views show their card instead (the download runs on its own,
+    /// `install_web_runtime_after_launch`).
     pub(crate) fn request_cef_runtime(&mut self, cx: &mut gpui::Context<Self>) {
         if self.cef_runtime_requested || web_runtime_state() != WebRuntimeState::Installed {
             return;
@@ -115,7 +124,7 @@ impl GhostexGpuiApp {
     }
 
     /// The modal host creates its page once and does not retry, so an open that lands before CEF is ready is held and replayed instead of showing an empty window. The newest request wins, matching the one-app-modal rule.
-    /// While the runtime is not installed the open is still held, so the modal opens once the user installs it from the prompt (`open_web_runtime_modal_prompt`).
+    /// While the runtime is still loading the open is held behind a short loading dialog (`open_web_runtime_modal_prompt`), and the modal opens once the runtime is up.
     pub(crate) fn defer_gpui_app_modal_open_for_cef(
         &mut self,
         modal: GpuiAppModalKind,

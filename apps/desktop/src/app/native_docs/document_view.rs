@@ -659,16 +659,11 @@ impl GhostexGpuiApp {
             | DocsFileKind::BrowserImage
             | DocsFileKind::Font
             | DocsFileKind::Page => {
-                // The web runtime prompt (app/render/web_runtime_prompt.rs) with this file's Open
-                // in system app beside Install (a published page has no file to open).
+                // The web runtime card (app/render/web_runtime_prompt.rs) with this file's Open in
+                // system app (a published page has no file to open).
                 let published_page = document.kind == DocsFileKind::Page;
-                if let Some(prompt) = crate::app::helpers::web_runtime::web_runtime_install_prompt(
-                    if published_page {
-                        "This page"
-                    } else {
-                        "This file"
-                    },
-                ) {
+                if let Some(prompt) = crate::app::helpers::web_runtime::web_runtime_install_prompt()
+                {
                     let path = (!published_page).then(|| document.path.to_string());
                     return self.render_web_runtime_prompt_card(
                         "native-docs-web-runtime-prompt",
