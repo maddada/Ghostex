@@ -21,6 +21,7 @@ pub mod process_identity;
 #[cfg(target_os = "macos")]
 pub(crate) mod process_table_macos;
 mod prompt_line_clear;
+pub(crate) use prompt_line_clear::session_line_clear_input;
 pub mod provider;
 mod read_text_suggestion;
 pub mod screen_capture;
