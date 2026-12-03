@@ -97,6 +97,8 @@ How to use this file:
 - **Close empty sessions when starting a new one** `closeEmptySessionsOnNew` (boolean, default false) [power user flag]: When you start a new session, close this project's other sessions that have nothing typed, drafted or queued. Only applies when Chat is the default view for that agent; with Terminal it never runs.
 - **Enable session parking** `enableSessionParking` (boolean, default true): Move deferred sessions into a collapsible Parked section at the bottom of the sidebar.
 - **Sleep session when parking** `sleepSessionWhenParking` (boolean, default true): Sleep a session automatically when it is moved into the Parked section.
+- **Park idle sessions after** `autoParkIdleSessions` (one of never | 3 | 7 | 14 | 30; default 7): Move a session to Parked when nothing has happened in it for this long. Never a session that is working or waiting for you, pinned, snoozed, or a coordinator's. Option labels: never = Never, 3 = 3 days, 7 = 7 days, 14 = 14 days, 30 = 30 days.
+- **Park a session when its pull request merges** `autoParkWhenPullRequestMerges` (boolean, default true): Move a session to Parked when the pull request shown on its row is merged.
 - **Ask for a tag when parking or snoozing** `showTagMenuWhenParking` (boolean, default false): Open the Tag as menu when a session is parked or snoozed so it can be tagged right away.
 - **Unpark after sending a message** `unparkAfterSendingMessage` (boolean, default true): Move a parked session out of the Parked section when you send it a message.
 - **Double-click session cards to rename** `renameSessionOnDoubleClick` (boolean, default false) [power user flag]: Makes clicking on a session respond a bit slower so we can detect the double click

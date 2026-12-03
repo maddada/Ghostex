@@ -554,6 +554,8 @@ impl GhostexGpuiApp {
             above deliberately does nothing for the rest.
             */
             self.deliver_held_session_chat_composer_text(session_id, cx);
+            // Files dropped on this chat's sidebar row before its chat box was ready.
+            self.deliver_held_sidebar_file_drop(session_id, cx);
             return;
         }
         /*

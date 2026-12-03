@@ -389,6 +389,7 @@ impl Render for GhostexGpuiApp {
             // Space holds Talk in a voice call while nothing has the keyboard, and the hold's key coming
             // up ends it (voice_agent/hold_to_talk.rs); both run before any field or terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.sidebar_undo_note_key(event);
                 if this.voice_agent_space_down(event, window, cx) {
                     window.prevent_default();
                     cx.stop_propagation();

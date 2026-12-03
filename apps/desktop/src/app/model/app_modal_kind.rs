@@ -26,6 +26,8 @@ pub(crate) enum GpuiAppModalKind {
     DelayedSend,
     RenameSession,
     SessionNote,
+    /// Snooze until a picked time (window/snooze_until_modal.rs, Q5401).
+    SnoozeUntil,
     ExportTranscriptResult,
     /// The message a session dropped on another project opens. Opened directly by the sidebar's
     /// drop, never by a bridge message.
@@ -113,6 +115,7 @@ impl GpuiAppModalKind {
             "delayedSend" => Some(Self::DelayedSend),
             "renameSession" => Some(Self::RenameSession),
             "sessionNote" => Some(Self::SessionNote),
+            "snoozeUntil" => Some(Self::SnoozeUntil),
             "exportTranscriptResult" => Some(Self::ExportTranscriptResult),
             "sessionHandoff" => Some(Self::SessionHandoff),
             "configureAgents" => Some(Self::ConfigureAgents),
@@ -173,6 +176,7 @@ impl GpuiAppModalKind {
             Self::DelayedSend => "delayedSend",
             Self::RenameSession => "renameSession",
             Self::SessionNote => "sessionNote",
+            Self::SnoozeUntil => "snoozeUntil",
             Self::ExportTranscriptResult => "exportTranscriptResult",
             Self::SessionHandoff => "sessionHandoff",
             Self::ConfigureAgents => "configureAgents",
@@ -230,6 +234,7 @@ impl GpuiAppModalKind {
             Self::DelayedSend => "Ghostex Session Automations",
             Self::RenameSession => "Ghostex Rename Session",
             Self::SessionNote => "Ghostex Session Note",
+            Self::SnoozeUntil => "Ghostex Snooze Until",
             Self::ExportTranscriptResult => "Ghostex Handoff / Export",
             Self::SessionHandoff => "Ghostex Handoff",
             Self::ConfigureAgents => "Ghostex Configure Agents",
@@ -341,7 +346,7 @@ impl GpuiAppModalKind {
             so it opens on the same frame and the one-shot fit-height pass sizes
             the child window down to whatever it actually rendered.
             */
-            Self::RenameSession | Self::SessionNote => size(
+            Self::RenameSession | Self::SessionNote | Self::SnoozeUntil => size(
                 px(APP_MODAL_HOST_RENAME_SESSION_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_RENAME_SESSION_WINDOW_HEIGHT),
             ),
@@ -598,6 +603,7 @@ impl GpuiAppModalKind {
             | Self::DelayedSend
             | Self::RenameSession
             | Self::SessionNote
+            | Self::SnoozeUntil
             | Self::RemoteSetup
             | Self::Feedback
             | Self::NewGbot

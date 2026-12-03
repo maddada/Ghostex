@@ -827,6 +827,15 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
+        "/api/recordSessionHandover" => {
+            crate::session_handovers::handle_record_session_handover_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/listSessionHandovers" => {
             crate::session_handovers::handle_list_session_handovers_http(
                 &state,

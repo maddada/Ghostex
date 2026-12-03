@@ -155,6 +155,7 @@ pub(crate) mod sidebar_direct_focus;
 pub(crate) mod sidebar_dispatch;
 pub(crate) mod sidebar_rail;
 mod sleeping_tab_focus;
+pub(crate) mod snooze_until_modal_lifecycle;
 pub(crate) mod space_editor_modal_lifecycle;
 pub(crate) mod stashed_prompt_jump;
 pub(crate) mod status_activation;

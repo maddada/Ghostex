@@ -328,6 +328,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // User: enable parking by default, but keep sleep on park disabled by default.
     ("enableSessionParking", J::Bool(true)),
     ("sleepSessionWhenParking", J::Bool(true)),
+    // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs: tidy idle chats.
+    ("autoParkIdleSessions", J::Str("7")),
+    ("autoParkWhenPullRequestMerges", J::Bool(true)),
     // CDXC:Sessions 2026-09-12 DECISION:
     // User: "Park & Snooze with tags" is on by default, so Park and Snooze open the tag menu unless the user turns it off. Supersedes the 2026-09-11 off-by-default choice for the park-only version of this setting.
     ("showTagMenuWhenParking", J::Bool(false)),

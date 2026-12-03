@@ -57,6 +57,13 @@ impl GhostexGpuiApp {
             .on_action(cx.listener(|this, action: &crate::app::native_docs::actions::NativeDocsAction, window, cx| {
                 this.handle_native_docs_action(action, window, cx);
             }))
+            // Cmd+Z undoes the chat list's last action while its notice shows and nothing was typed
+            // since, before the focused text field sees it (native_sidebar/undo.rs).
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Undo, _window, cx| {
+                if this.run_sidebar_undo(None, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenBrowserHistory, window, cx| {
                 this.show_browser_history_popup(this.browser_tabs.focused_pane, window, cx);
             }))
