@@ -45,6 +45,8 @@ pub enum SuggestionKind {
     Message,
     /// The `*` list of Boosts (`extras/boosts.rs`).
     Boost,
+    /// The `#` list of the project's pull requests (`composer/pull_requests.rs`).
+    PullRequest,
 }
 
 /// The heading above the composer's `*` Boost list.
@@ -86,6 +88,16 @@ pub struct SuggestionRow {
     /// That computer's name, the icon's tooltip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer: Option<String>,
+    /// A `#` row's number (`#1081`), drawn before its title; the row's `detail` is its second
+    /// line (CDXC:SessionChat 2026-12-03 in composer/pull_requests.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+    /// A `#` row's state, `open`, `draft`, `merged` or `closed`, which picks its icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// A `#` row's state word at the row's end (`Open`, `Merged`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_label: Option<String>,
 }
 
 /// The popup as the renderer draws it, or absent when no list is open.
@@ -101,6 +113,9 @@ pub struct SuggestionPopup {
     pub status: Option<String>,
     pub retry: bool,
     pub loading: bool,
+    /// A line under the rows: the `#` list's note (`PULL_REQUEST_LIST_NOTE`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Which corners of a pickable row are rounded.
@@ -139,6 +154,11 @@ pub struct SuggestionSources {
     pub messages: Vec<crate::transcript::message_numbers::MessageChoice>,
     /// The Boosts the `*` list offers: `(id, label, description)` (`extras/boosts.rs`).
     pub boosts: Vec<(String, String, String)>,
+    /// The `#` list: the project's open and recently closed pull requests, `None` until a read
+    /// has answered.
+    pub pull_requests: Option<Vec<crate::composer::pull_requests::PullRequestChoice>>,
+    /// The pull request read in flight.
+    pub pull_requests_request: Option<u64>,
     /// The agent the skills list was read for, so a switch re-reads it.
     pub skills_agent: Option<String>,
     /// The skills read in flight, so a late answer to a retired one is dropped.
@@ -171,6 +191,8 @@ impl Default for SuggestionSources {
             sessions: Vec::new(),
             messages: Vec::new(),
             boosts: Vec::new(),
+            pull_requests: None,
+            pull_requests_request: None,
             skills_agent: None,
             skills_request: None,
             files_request: None,
@@ -197,6 +219,7 @@ pub struct SuggestionDismissals {
     pub session: bool,
     pub message: bool,
     pub boost: bool,
+    pub pull_request: bool,
 }
 
 /// What the three filters produced for one draft and caret.
@@ -225,6 +248,8 @@ pub struct SuggestionMatches {
     pub message_open: bool,
     pub boost_matches: Vec<(String, String, String)>,
     pub boost_open: bool,
+    pub pull_request_matches: Vec<crate::composer::pull_requests::PullRequestChoice>,
+    pub pull_request_open: bool,
 }
 
 /// Which of the two mention pickers the draft has open, without filtering either catalog.
@@ -240,7 +265,7 @@ pub fn picker_edges(
     agent: Option<&str>,
     non_cli: bool,
     dismissed: SuggestionDismissals,
-) -> (bool, bool) {
+) -> (bool, bool, bool) {
     let slash_open = match slash_query(draft) {
         Some(query) if !dismissed.slash => {
             !filter_slash_commands(slash_commands_for_session(agent, non_cli), query).is_empty()
@@ -254,6 +279,7 @@ pub fn picker_edges(
     (
         kind == Some(TriggerKind::Skill) && !dismissed.skill && (slash_skill || !slash_open),
         kind == Some(TriggerKind::Path) && !dismissed.file && !slash_open,
+        kind == Some(TriggerKind::PullRequest) && !dismissed.pull_request && !slash_open,
     )
 }
 
@@ -357,6 +383,19 @@ pub fn composer_suggestions(
         _ => Vec::new(),
     };
     let boost_open = !boost_matches.is_empty();
+    // The `#` list comes from gxserver's read and, like `+`, opens only with a match, so `#tag`
+    // in prose and a project with no pull requests stay plain typing.
+    let pull_request_matches = match (&trigger, &sources.pull_requests) {
+        (Some(trigger), Some(choices))
+            if trigger.kind == TriggerKind::PullRequest
+                && !dismissed.pull_request
+                && !slash_open =>
+        {
+            crate::composer::pull_requests::filter_pull_requests(choices, &trigger.query)
+        }
+        _ => Vec::new(),
+    };
+    let pull_request_open = !pull_request_matches.is_empty();
     SuggestionMatches {
         slash_query,
         slash_skills,
@@ -378,6 +417,8 @@ pub fn composer_suggestions(
         message_open,
         boost_matches,
         boost_open,
+        pull_request_matches,
+        pull_request_open,
     }
 }
 
@@ -638,6 +679,8 @@ pub fn suggestion_popup(
         SuggestionKind::Message
     } else if matches.boost_open {
         SuggestionKind::Boost
+    } else if matches.pull_request_open {
+        SuggestionKind::PullRequest
     } else {
         return None;
     };
@@ -647,9 +690,10 @@ pub fn suggestion_popup(
         SuggestionKind::Slash => sections(&slash, sources),
         SuggestionKind::Skill => sections(&skill_rows, sources),
         SuggestionKind::Boost => boost_sections(&matches.boost_matches),
-        SuggestionKind::Session | SuggestionKind::File | SuggestionKind::Message => {
-            (None, Vec::new())
-        }
+        SuggestionKind::Session
+        | SuggestionKind::File
+        | SuggestionKind::Message
+        | SuggestionKind::PullRequest => (None, Vec::new()),
     };
     let row_label = |row: &SlashRow| match row {
         SlashRow::Skill(skill) => (format!("/{}", skill.name), skill_detail(skill)),
@@ -686,6 +730,22 @@ pub fn suggestion_popup(
             .iter()
             .map(|(_, label, description)| (label.clone(), description.clone()))
             .collect(),
+        SuggestionKind::PullRequest => matches
+            .pull_request_matches
+            .iter()
+            .map(|choice| {
+                (
+                    crate::composer::pull_requests::pull_request_label(choice),
+                    crate::composer::pull_requests::pull_request_detail(choice),
+                )
+            })
+            .collect(),
+    };
+    let pull_request = |row_index: usize| {
+        matches
+            .pull_request_matches
+            .get(row_index)
+            .filter(|_| kind == SuggestionKind::PullRequest)
     };
     let choice = |row_index: usize| {
         matches
@@ -724,6 +784,11 @@ pub fn suggestion_popup(
                     section: row_sections.get(row_index).cloned().flatten(),
                     server_id: choice(row_index).and_then(|choice| row_server(choice, marked)),
                     computer: choice(row_index).and_then(|choice| row_computer(choice, marked)),
+                    number: pull_request(row_index).map(|choice| format!("#{}", choice.number)),
+                    state: pull_request(row_index).map(|choice| choice.state.clone()),
+                    state_label: pull_request(row_index).map(|choice| {
+                        crate::composer::pull_requests::pull_request_state_label(choice).to_string()
+                    }),
                 }
             })
             .collect(),
@@ -739,7 +804,12 @@ pub fn suggestion_popup(
             SuggestionKind::Boost => section_heading
                 .map(|tab| format!("{BOOST_SUGGESTION_HEADING} \u{b7} {tab}"))
                 .unwrap_or_else(|| BOOST_SUGGESTION_HEADING.to_string()),
+            SuggestionKind::PullRequest => {
+                crate::composer::pull_requests::PULL_REQUEST_SUGGESTION_HEADING.to_string()
+            }
         },
+        note: (kind == SuggestionKind::PullRequest)
+            .then(|| crate::composer::pull_requests::PULL_REQUEST_LIST_NOTE.to_string()),
         status: match kind {
             SuggestionKind::Skill => {
                 if sources.skills_loading {
@@ -772,7 +842,8 @@ pub fn suggestion_popup(
             SuggestionKind::Slash
             | SuggestionKind::Session
             | SuggestionKind::Message
-            | SuggestionKind::Boost => false,
+            | SuggestionKind::Boost
+            | SuggestionKind::PullRequest => false,
         },
     })
 }
@@ -841,6 +912,10 @@ pub fn suggestion_replacement(
             .boost_matches
             .get(index)
             .map(|(id, label, _)| crate::extras::boosts::boost_link(id, label)),
+        SuggestionKind::PullRequest => matches
+            .pull_request_matches
+            .get(index)
+            .map(crate::composer::pull_requests::pull_request_link),
     }
 }
 
@@ -904,6 +979,9 @@ pub fn reply_mention_popup(
                         section: row_sections.get(index).cloned().flatten(),
                         server_id: None,
                         computer: None,
+                        number: None,
+                        state: None,
+                        state_label: None,
                     }
                 })
                 .collect();
@@ -945,6 +1023,9 @@ pub fn reply_mention_popup(
                         section: None,
                         server_id,
                         computer,
+                        number: None,
+                        state: None,
+                        state_label: None,
                     }
                 })
                 .collect();
@@ -998,6 +1079,9 @@ pub fn reply_mention_popup(
                         section: row_sections.get(index).cloned().flatten(),
                         server_id: None,
                         computer: None,
+                        number: None,
+                        state: None,
+                        state_label: None,
                     }
                 })
                 .collect();
@@ -1010,7 +1094,7 @@ pub fn reply_mention_popup(
                 loading: sources.skills_loading,
             })
         }
-        TriggerKind::Path | TriggerKind::Message => None,
+        TriggerKind::Path | TriggerKind::Message | TriggerKind::PullRequest => None,
     }
 }
 
@@ -1043,7 +1127,7 @@ pub fn complete_reply_mention(
             let replacement = linked_skill_mention(skill);
             complete_composer_mention(text, caret, &replacement)?
         }
-        TriggerKind::Path | TriggerKind::Message => return None,
+        TriggerKind::Path | TriggerKind::Message | TriggerKind::PullRequest => return None,
     };
     Some(ReplyMentionCompletion {
         text: content,

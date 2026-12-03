@@ -242,6 +242,7 @@ export type GxserverEndpointPath =
   | '/api/readSessionChatSent'
   | '/api/readSessionChatSkills'
   | '/api/readSessionChatFiles'
+  | '/api/readSessionChatPullRequests'
   | '/api/sendSessionChatMessage'
   | '/api/saveSessionChatImage'
   | '/api/saveSessionChatAttachment'

@@ -507,6 +507,7 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         self.sync_composer_references(p, cx);
+        self.sync_composer_code(p, cx);
         let maximized = self.maximized_window.is_some();
         // CDXC:SessionChat 2026-09-19 SEE-ALSO:
         // The chat box's tween, React's `use-session-chat-composer-transition.ts`. Timing, easing and
