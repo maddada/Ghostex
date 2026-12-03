@@ -5,12 +5,6 @@ use serde_json::{Value, json};
 use crate::GhostexGpuiApp;
 
 impl GhostexGpuiApp {
-    /// Web stand-in for the desktop's `focused_chat_hotkeys.rs`, which this crate does not compile:
-    /// the page counts no waiting items for Quick Access.
-    pub(crate) fn focused_chat_waiting_count(&self, _cx: &gpui::App) -> u32 {
-        0
-    }
-
     /// A chat view's `broker` request, which is only ever the presentation cache the next view of the session opens from.
     pub(crate) fn web_relay_chat_broker(&mut self, session: &SessionKey, message: &Value) {
         if message["method"] == "presentation" {
