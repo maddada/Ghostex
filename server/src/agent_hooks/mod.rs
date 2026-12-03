@@ -25,6 +25,7 @@ mod probe_cache;
 pub mod probing;
 pub mod resolution;
 pub mod statusline;
+pub(crate) mod statusline_command;
 #[cfg(windows)]
 mod statusline_launch_windows;
 pub(crate) mod statusline_setting;

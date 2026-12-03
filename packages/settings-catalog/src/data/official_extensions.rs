@@ -399,6 +399,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Chat Status Line")),
+        ("settingKeys", J::Arr(&[J::Str("chatStatusLineCommand")])),
     ]),
     // CDXC:CatchMeUp 2026-11-27 DECISION:
     // User, of the Catch Me Up button's row on Settings > Chat: "move it to extensions", and to people who already turned it on (Q5228): "Keep it on". Catch Me Up is a built-in extension card (Built-in tab and Staff picks) whose switch is the same `chatCatchMeUp` key the Chat row wrote, so nothing is migrated and anyone who had it on keeps it on; the row leaves Settings > Chat. Off by default, as since it shipped (data/defaults.rs). gxserver still tells the phone through the chat read's `catchUp`, so the phone follows the same switch.

@@ -1,0 +1,103 @@
+//! Settings > Chat > Status line command: one line of the user's own for the Chat Status Line.
+//!
+//! CDXC:AgentHooks 2026-12-03 WHY:
+//! GitHub #1047: the terminal shows whatever the user's own Claude Code `statusLine` prints
+//! (account, badges), and chat view had no way to show any of it. The status line helper is the
+//! one place that runs inside the agent's own process tree, so the command runs here: it gets the
+//! session's environment (`CLAUDE_CONFIG_DIR`, a profile switcher's variables), which gxserver's
+//! daemon never sees, and Claude's payload on stdin, as a `statusLine` command does. Its first
+//! line is stored with the payload (`ghostex_status_command`), and the chat's Status command row
+//! shows it. The helper runs before the user's own status line draws, so the command gets a
+//! short time limit, after which it is ended with every process it started; nothing is stored
+//! when it cannot start, times out or prints nothing.
+//! SEE-ALSO: server/src/session_chat_options/selection_sources.rs (`statusCommand`),
+//! packages/gx-chat-core/src/menus/context/rows.rs (the `statusCommand` row).
+
+use std::time::Duration;
+
+use crate::platform::process::{run_bounded, Keep, RunLimits};
+
+/// The key the command's line is stored under in the saved payload.
+pub(crate) const STATUS_COMMAND_PAYLOAD_KEY: &str = "ghostex_status_command";
+
+const STATUS_COMMAND_SETTING: &str = "chatStatusLineCommand";
+const STATUS_COMMAND_TIME_LIMIT: Duration = Duration::from_millis(1500);
+const STATUS_COMMAND_MAX_CHARS: usize = 120;
+
+/// The command Settings > Chat > Status line command holds, `None` while it is empty. Unit tests
+/// read no settings file, so they never run a developer's own command.
+pub(crate) fn configured_status_command() -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    let settings =
+        crate::shared_settings_file::read_shared_settings(&crate::paths::get_gxserver_paths(None))?;
+    let command = settings.get(STATUS_COMMAND_SETTING)?.as_str()?.trim();
+    (!command.is_empty()).then(|| command.to_string())
+}
+
+/// The first line `command` prints with `input` on stdin, or `None` when it cannot start, runs
+/// past the time limit or prints nothing. `run_bounded` ends it with every process it started.
+pub(crate) fn run_status_command(command: &str, input: &str) -> Option<String> {
+    let shell = crate::platform::shell::command_shell();
+    let mut process = crate::platform::process::background_command(&shell.executable);
+    process.args(shell.script_args(command));
+    let output = run_bounded(
+        process,
+        RunLimits {
+            timeout: STATUS_COMMAND_TIME_LIMIT,
+            stdin: Some(input.as_bytes().to_vec()),
+            stdout: Keep::Head(16 * 1024),
+            stderr: Keep::Head(0),
+        },
+    )
+    .ok()?;
+    first_display_line(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The first non-empty line without ANSI escapes or control characters, at most
+/// [`STATUS_COMMAND_MAX_CHARS`] characters.
+fn first_display_line(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(|line| strip_escapes(line).trim().to_string())
+        .find(|line| !line.is_empty())
+        .map(|line| line.chars().take(STATUS_COMMAND_MAX_CHARS).collect())
+}
+
+fn strip_escapes(line: &str) -> String {
+    let mut text = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            match chars.next() {
+                // CSI: parameters up to a final byte in @..~.
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC (hyperlinks, titles): up to BEL or ESC \.
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' {
+                            break;
+                        }
+                        if c == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if c == '\t' {
+            text.push(' ');
+        } else if !c.is_control() {
+            text.push(c);
+        }
+    }
+    text
+}

@@ -65,6 +65,8 @@ export interface SessionChatClaudeStatus {
   /** Claude's own session id, the one `claude --resume` takes. */
   sessionId?: string;
   version?: string;
+  /** The first line of Settings > Chat > Status line command, run by the status line helper. */
+  statusCommand?: string;
   repo?: { host?: string; owner?: string; name?: string };
   addedDirs?: string[];
   projectDir?: string;

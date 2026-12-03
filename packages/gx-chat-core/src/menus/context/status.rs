@@ -352,6 +352,8 @@ pub struct ContextDetailStatus {
     pub project_dir: Option<String>,
     pub current_dir: Option<String>,
     pub pr: Option<PullRequestInfo>,
+    /// The first line of Settings > Chat > Status line command (Claude only).
+    pub status_command: Option<String>,
     // The chat's own additions.
     pub codex: Option<CodexStatus>,
     pub cursor: Option<CursorStatus>,
@@ -424,6 +426,8 @@ pub struct ClaudeStatus {
     pub project_dir: Option<String>,
     pub current_dir: Option<String>,
     pub pr: Option<PullRequestInfo>,
+    /// The first line of Settings > Chat > Status line command (Claude only).
+    pub status_command: Option<String>,
 }
 
 /// `cursorCommonStatus`: Cursor's values under the Claude field names the shared rows read.
@@ -493,6 +497,7 @@ pub fn resolve_context_detail_status(
                     project_dir: claude.project_dir,
                     current_dir: claude.current_dir,
                     pr: claude.pr,
+                    status_command: claude.status_command,
                     ..ContextDetailStatus::default()
                 },
                 None => ContextDetailStatus::default(),

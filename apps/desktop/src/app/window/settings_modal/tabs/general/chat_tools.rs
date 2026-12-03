@@ -211,6 +211,27 @@ fn chat_section(
         false,
         cx,
     ));
+    if g.visible(s, "chatStatusLineCommand") {
+        let spec = g.spec(
+            "chatStatusLineCommand",
+            "Status line command",
+            "A command whose first line shows as Status command, a detail you can pin to the Chat Status Line. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin. Claude sessions only.",
+        );
+        let value = g.values.string("chatStatusLineCommand");
+        rows.push(text_field(
+            page,
+            &g.p,
+            "chatStatusLineCommand",
+            spec,
+            Some(reset_key::<GeneralTab>("chatStatusLineCommand")),
+            &value,
+            Some("~/.claude/my-status.sh"),
+            None,
+            None,
+            window,
+            cx,
+        ));
+    }
     rows.extend(page.bool_choice(g, s, "sessionChatKeepComposerExpanded", "While scrolling, the chat box", "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll.", [("Shrinks", false), ("Stays full size", true)], false, cx));
     rows.extend(page.bool_choice(g, s, "sessionChatConfirmEscapeInterrupt", "Interrupt with", "While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.", [("One Escape", false), ("Two Escapes", true)], false, cx));
     rows.extend(page.toggle(g, s, "chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.", false, cx));

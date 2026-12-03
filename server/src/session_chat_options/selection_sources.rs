@@ -581,6 +581,11 @@ fn claude_statusline_status_value(payload: &Map<String, Value>) -> Option<Value>
     );
     put(&mut status, "sessionId", text(payload.get("session_id")));
     put(&mut status, "version", text(payload.get("version")));
+    put(
+        &mut status,
+        "statusCommand",
+        text(payload.get(crate::agent_hooks::statusline_command::STATUS_COMMAND_PAYLOAD_KEY)),
+    );
 
     let workspace = payload.get("workspace");
     let repo = get(workspace, "repo");

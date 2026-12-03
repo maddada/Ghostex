@@ -3228,6 +3228,14 @@ Reset to recommended returns to the pins above.
 Items without a value are hidden until their data is available again;
 your starred selections stay saved. Wrapped rows are centered and balanced where
 space allows, with separators only between items on the same row.
+To show something of your own in a Claude chat's status line (the account
+you run on, a badge your terminal status line prints), set Settings > Chat >
+Status line command and pin Status command in Customize session details. The
+command runs like a Claude Code statusLine command, in the agent's own
+environment with Claude's status JSON on stdin, each time Claude updates its
+status line; its first line shows, without colors. A command that fails, prints
+nothing or takes longer than 1.5 seconds shows nothing. Settings key:
+`chatStatusLineCommand`.
 
 Codex can ask questions while it keeps working. These appear above the composer,
 so you can keep writing your next message. Choose a suggested answer or write

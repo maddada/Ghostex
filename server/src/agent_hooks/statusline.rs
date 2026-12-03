@@ -896,9 +896,9 @@ fn store_and_render_statusline(
     agent: StatuslineAgent,
     render: bool,
     input: &str,
-    late_since: Option<SystemTime>,
+    mut late_since: Option<SystemTime>,
 ) -> Result<(), DomainStateError> {
-    let payload = serde_json::from_str::<Value>(input)
+    let mut payload = serde_json::from_str::<Value>(input)
         .ok()
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
@@ -916,6 +916,19 @@ fn store_and_render_statusline(
                 })
         }
     };
+    if matches!(agent, StatuslineAgent::Claude) && path.is_some() {
+        if let Some(command) = super::statusline_command::configured_status_command() {
+            // While the command runs, a newer update's helper may store first; this payload is
+            // then stored like a late one, dated to when it arrived, so it never overwrites that.
+            late_since.get_or_insert_with(SystemTime::now);
+            if let Some(line) = super::statusline_command::run_status_command(&command, input) {
+                payload.insert(
+                    super::statusline_command::STATUS_COMMAND_PAYLOAD_KEY.to_string(),
+                    Value::String(line),
+                );
+            }
+        }
+    }
     // CDXC:AgentHooks 2026-11-18 WHY: a payload used at the input limit is up to 5 s old, and a
     // later helper for the same session may already have stored a newer one (seen in review: the
     // file read NEW, then OLD 4 s later), which left the chat's pills and the shared 5h/7d limits
