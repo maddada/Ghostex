@@ -86,6 +86,22 @@ User, on the approval cards page (docs/2026-11-17/approval-ux/index.html): Q3720
 */
 /// How the modal draws `toast`.
 fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
+    // "Trust <project>'s project file?" (app/project_file_trust.rs): asked like an approval, so
+    // Enter never trusts, with the two buttons the user picked (Q5829): Not now, Trust this project.
+    if let Some(GpuiAppToastAction::ProjectFileTrust { .. }) = &toast.action {
+        return NoticeModalItem {
+            id: toast.id.clone(),
+            tone: NoticeModalTone::Approval,
+            title: toast.title.clone(),
+            message: toast.description.clone(),
+            source: Vec::new(),
+            action_label: Some("Trust this project".to_string()),
+            deny_label: Some("Not now".to_string()),
+            copy_text: None,
+            hint: None,
+            pairing: None,
+        };
+    }
     if let Some(GpuiAppToastAction::SecurityApproval {
         request,
         computer,
@@ -107,6 +123,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                     .map(|name| vec![("It says it is".to_string(), name)])
                     .unwrap_or_default(),
                 action_label: Some("Approve".to_string()),
+                deny_label: None,
                 copy_text: None,
                 hint: Some("Approve only if that is the computer you expect.".to_string()),
                 pairing: None,
@@ -121,6 +138,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 message: ask.body,
                 source: Vec::new(),
                 action_label: Some("Approve".to_string()),
+                deny_label: None,
                 copy_text: None,
                 hint: None,
                 pairing: (!ask.words.is_empty()).then(|| NoticeModalPairing {
@@ -159,6 +177,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 ("Computer".to_string(), capitalized_place(&place)),
             ],
             action_label: Some("Approve".to_string()),
+            deny_label: None,
             copy_text: None,
             hint,
             pairing: None,
@@ -179,6 +198,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             .action
             .as_ref()
             .map(|action| action.label().to_string()),
+        deny_label: None,
         copy_text: toast.copy_text.clone(),
         hint: None,
         pairing: None,
@@ -218,8 +238,15 @@ impl GhostexGpuiApp {
     /// missing-agent notices bypass the 10-second repeat cooldown so retrying immediately shows the
     /// notice again.
     pub(crate) fn app_notice_push(&mut self, toast: GpuiAppToast, cx: &mut gpui::Context<Self>) {
+        // A project file question is waited on by a worktree call: it must never be dropped.
         let bypass_repeat = toast.is_approval()
-            || matches!(toast.action, Some(GpuiAppToastAction::OpenAgentSettings));
+            || matches!(
+                toast.action,
+                Some(
+                    GpuiAppToastAction::OpenAgentSettings
+                        | GpuiAppToastAction::ProjectFileTrust { .. }
+                )
+            );
         let toast = if bypass_repeat {
             toast
         } else {
@@ -326,6 +353,16 @@ impl GhostexGpuiApp {
         let Some(index) = self.app_notices.queue.iter().position(|n| n.id == id) else {
             return;
         };
+        // The project file question: Trust this project is the yes; Not now, Escape, Close and
+        // the corner X are all Not now, so the waiting worktree call goes on without the file.
+        if let Some(GpuiAppToastAction::ProjectFileTrust { ask_id }) =
+            self.app_notices.queue[index].action.clone()
+        {
+            self.app_notices.queue.remove(index);
+            self.sync_app_notice_window(cx);
+            crate::app::project_file_trust::answer(&ask_id, !deny && !close);
+            return;
+        }
         if close {
             // Closed without an answer: an approval keeps waiting, anything else is done.
             if self.app_notices.queue[index].is_approval() {

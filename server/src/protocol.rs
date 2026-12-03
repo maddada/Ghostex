@@ -708,6 +708,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/setSessionClaudeChrome"
         | "/api/readSessionChatSkills"
         | "/api/readSessionChatFiles"
+        // CDXC:SessionChat 2026-12-03 WHY: remote-allowed like readSessionChatFiles: the `#` list reads the pull requests of the project on the machine that runs the session, with that machine's `gh` (session_chat_pull_requests.rs). It carries only ids.
+        | "/api/readSessionChatPullRequests"
         | "/api/sendSessionChatMessage"
         // CDXC:SessionChat 2026-11-20 WHY: remote-allowed like sendSessionChatMessage, whose `--with-next` holds the messages it lists and withdraws on the machine that runs the session (session_chat_send/with_next.rs). It carries ids and the held text.
         | "/api/heldWithNext"
@@ -783,6 +785,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/listProjectWorktrees"
         | "/api/createProjectWorktree"
         | "/api/openProjectWorktree"
+        // Remote-allowed like createProjectWorktree: a desktop creating a worktree on another
+        // computer asks that computer's gxserver to trust the project file there. It takes a
+        // project id only; trusting is refused unless the caller is one of the user's devices.
+        | "/api/projectFile"
         | "/api/mergeWorktreeIntoMain"
         | "/api/checkoutProjectNewBranch"
         | "/api/removeProject"

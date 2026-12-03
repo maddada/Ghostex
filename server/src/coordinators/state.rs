@@ -874,12 +874,15 @@ fn screen_fix(notice: &SessionChatTerminalNotice, thread_ref: &str) -> Option<St
         "Ghostex moves a thread to another account itself; do not switch it on your own (only if the user asks: `ghostex accounts status`, then `ghostex agents switch-account {thread_ref} --account <number>`)"
     );
     if notice.missing_login() {
-        let slot = notice
+        // The user reads this as the coordinator repeats it: the account by its short name or
+        // email, never its slot number (CDXC:AgentProviders 2026-12-03 on
+        // `SavedAccount::display_name`).
+        let account = notice
             .missing_login_slot()
-            .map(|slot| format!(" {slot}"))
-            .unwrap_or_default();
+            .map(|slot| crate::session_chat_notice::claude_slot_card_name(&slot))
+            .unwrap_or_else(|| "the account".to_string());
         return Some(format!(
-            "{switch}. If no account works, ask the user to sign in to account{slot} (Settings > Accounts)."
+            "{switch}. If no account works, ask the user to sign in to {account} (Settings > Accounts)."
         ));
     }
     if notice.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT {

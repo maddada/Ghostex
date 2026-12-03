@@ -4365,8 +4365,12 @@ Fable limit is full and SP is manual only") and when it continues on its own,
 including an account turned off on this computer ("is turned off here", with
 Turn on), one added from another computer but never signed in on this one
 ("isn't signed in on this computer", with Sign in, which opens Settings >
-Accounts on its sign-in) and one set to manual only that has room ("has room
-but is manual only", with Use it for this session); the bell gets one
+Accounts on its sign-in), one set to manual only that has room ("has room
+but is manual only", with Use it for this session) and one signed in whose
+usage can't be read right now ("has no usage reading right now", with Switch
+to); accounts are named by the short name you gave them in Settings >
+Accounts, or by their email when they have none. An account you marked as not
+used on this computer is left out. The bell gets one
 notification; both go away once the session switches or
 resumes. The Accounts & limits popup's waiting box says the same. When another
 model has room on an account, the card's main button continues there ("Continue

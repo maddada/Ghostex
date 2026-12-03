@@ -10,6 +10,42 @@ pub(super) async fn request(
     endpoint: &str,
     params: &Value,
 ) -> Result<Value, Value> {
+    use crate::app::project_file_trust as trust;
+    // The chat's worktree tray making a new worktree of a repository whose project file is not
+    // trusted yet: ask, then send again (app/project_file_trust.rs, as gx_store/rpc.rs does).
+    if !trust::marks(endpoint, params) {
+        return request_once(remote, endpoint, params).await;
+    }
+    let first = request_once(remote.clone(), endpoint, &trust::marked(params, true)).await;
+    let refused = matches!(&first, Err(error) if error["code"] == trust::TRUST_ERROR_CODE);
+    let Some(project_id) = trust::project_id(params).filter(|_| refused) else {
+        return first;
+    };
+    let Ok(status) = request_once(
+        remote.clone(),
+        trust::PROJECT_FILE_PATH,
+        &json!({ "projectId": project_id }),
+    )
+    .await
+    else {
+        return first;
+    };
+    let trusted = trust::ask(&status).await
+        && request_once(
+            remote.clone(),
+            trust::PROJECT_FILE_PATH,
+            &json!({ "projectId": project_id, "action": "trust" }),
+        )
+        .await
+        .is_ok();
+    request_once(remote, endpoint, &trust::marked(params, trusted)).await
+}
+
+async fn request_once(
+    remote: Option<GpuiRemoteGxserverRequestTarget>,
+    endpoint: &str,
+    params: &Value,
+) -> Result<Value, Value> {
     let params = &finish_when_approved(endpoint, params);
     let response = match shared_read_key(remote.as_ref(), endpoint, params) {
         Some(key) => shared_read(key, || transport(remote, endpoint, params)),

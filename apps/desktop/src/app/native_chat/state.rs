@@ -277,6 +277,9 @@ pub(crate) struct NativeChatView {
     /// The message whose ⋯ menu was opened last: its ⋯ stays shown while that menu is up
     /// (message_actions.rs).
     pub(super) message_menu: Option<String>,
+    /// The table whose ⋯ copy menu was opened last: its toolbar stays shown while that menu is up
+    /// (rich_markdown.rs).
+    pub(super) table_menu: Option<String>,
     /// Agent work Quiet: the work button and opened steps of the reply row being drawn, which
     /// that reply's hover row takes (hidden_work.rs).
     pub(super) hidden_work: Option<super::hidden_work::HiddenWork>,
@@ -395,6 +398,8 @@ pub(crate) struct NativeChatView {
     /// The draft's markdown references, and the draft they were parsed from.
     pub(super) composer_references: Vec<super::composer_references::ComposerReference>,
     pub(super) composer_reference_draft: Option<String>,
+    /// The chat box's code panels and code colours (`composer_code.rs`).
+    pub(super) composer_code: super::composer_code::ComposerCode,
     pub(super) composer_reference_click: u64,
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
     /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
@@ -826,6 +831,7 @@ impl NativeChatView {
             hovered_message: None,
             closing_rail: Default::default(),
             message_menu: None,
+            table_menu: None,
             hidden_work: None,
             disclosure_motion: Default::default(),
             transcript_focus_follow: Default::default(),
@@ -888,6 +894,7 @@ impl NativeChatView {
             input_caret: None,
             composer_references: Vec::new(),
             composer_reference_draft: None,
+            composer_code: Default::default(),
             composer_reference_click: 0,
             composer_reference_task: None,
             quote_drag: None,

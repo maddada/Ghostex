@@ -43,6 +43,7 @@ mod composer_cards;
 mod composer_drop;
 mod composer_host;
 mod composer_not_ready;
+mod composer_code;
 mod composer_references;
 mod composer_scroll;
 mod coordinator_board;
@@ -154,6 +155,8 @@ mod hidden_work;
 #[allow(dead_code)]
 mod marked_look;
 pub(crate) mod marked_sections;
+mod math;
+mod math_render;
 mod maximized;
 mod mermaid;
 mod mermaid_render;
@@ -209,6 +212,7 @@ pub(crate) mod zoom;
 
 mod save_markdown;
 
+mod table_picture;
 pub(crate) mod table_preview;
 
 /// UTF-16 code-unit offset for a UTF-8 `byte_offset` in `text`, clamped to a char boundary.
