@@ -226,6 +226,13 @@ pub(crate) fn check_page_command(
             println!("  - {warning}");
         }
     }
+    let media = super::visual_page_media::page_warnings(&path);
+    if !media.is_empty() {
+        println!("Video and audio:");
+        for warning in media {
+            println!("  - {warning}");
+        }
+    }
     println!("Look at each screenshot before sending the page.");
     if cards > 0 {
         return Err(CliError::Other(format!(
