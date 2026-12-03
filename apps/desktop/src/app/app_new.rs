@@ -437,6 +437,7 @@ impl GhostexGpuiApp {
                 terminal_text_focus_handle: cx.focus_handle().tab_stop(false),
                 terminal_text_marked_range: None,
                 pending_keyboard_handoff: None,
+                keyboard_handoff_requested_at: None,
                 pending_keyboard_handoff_returns_from_modal: false,
                 composited_terminal_keyboard_owner: None,
                 agents_terminal_startup_body_slot_geometries: HashMap::new(),
@@ -600,6 +601,12 @@ impl GhostexGpuiApp {
                         this.handle_gpui_app_modal_window_closed(window_id, cx);
                     });
                 });
+            })
+            .detach();
+            // A chat box that stops being drawn while it holds the keyboard hands it back
+            // (session_chat_focus.rs, `move_keyboard_off_hidden_chat_field`).
+            cx.on_focus_lost(window, |this, window, cx| {
+                this.move_keyboard_off_hidden_chat_field(window, cx);
             })
             .detach();
             if lead {

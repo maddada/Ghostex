@@ -1,6 +1,83 @@
+use crate::app::model::ShellKeyboardOwner;
 use crate::*;
 
 impl GhostexGpuiApp {
+    /// CDXC:FocusRouting 2026-12-03 WHY:
+    /// GPUI sends a key along the focused element's path in the frame it last drew, and installs a text input handler only for a field drawn while focused. When the focused field is a chat box that is no longer drawn (its chat was switched away), a key reaches only the window's outermost element: not the root's routing that types into the chat in front or holds keys for one still loading, and not any text field, so it is silently lost (#1116, letters missing after switching chats). The render-time handoff moves focus off it only when it runs at the right moment; this is GPUI's own focus-lost signal (the focused element left the drawn frame), so every switch path is covered. It acts only when the shell's keyboard owner is a different chat, parks the keyboard on the root (drawn in every frame, so the very next key is routed) and asks for the handoff again so the next render focuses the new chat box.
+    /// Logs how the root routed a key typed into a chat within a few seconds of a keyboard handoff (a chat switch): `chatBackground` typed it into the chat box, `buffered` held it for a chat still loading, `chatField` found that chat's own field focused, `otherFocus` left it to another focused element. Never the key itself.
+    pub(crate) fn note_chat_key_route_after_handoff(
+        &self,
+        session_id: TerminalSessionId,
+        route: &'static str,
+    ) {
+        let Some(since) = self
+            .keyboard_handoff_requested_at
+            .map(|at| at.elapsed())
+            .filter(|since| since.as_secs() < 3)
+        else {
+            return;
+        };
+        support_logs::append(
+            support_logs::GpuiSupportLog::TerminalFocus,
+            "gpui.terminalFocus.chatKeyRouted",
+            serde_json::json!({
+                "sessionId": session_id.0,
+                "route": route,
+                "sinceHandoffMs": since.as_millis() as u64,
+            }),
+        );
+    }
+
+    pub(crate) fn move_keyboard_off_hidden_chat_field(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let ShellKeyboardOwner::ChatComposer(owner_session_id) = self.shell_keyboard_owner() else {
+            return;
+        };
+        let Some(lost_session_id) = self
+            .native_chat_views
+            .iter()
+            .find(|(_, view)| view.read(cx).chat_text_field_focused(window, cx))
+            .map(|(session_id, _)| *session_id)
+        else {
+            return;
+        };
+        if lost_session_id == owner_session_id {
+            // The chat in front holds focus before its box is drawn. Moving focus here would
+            // fight the handoff that re-focuses it every frame, so it is only recorded.
+            support_logs::append(
+                support_logs::GpuiSupportLog::TerminalFocus,
+                "gpui.terminalFocus.ownerChatFieldNotDrawn",
+                serde_json::json!({
+                    "sessionId": owner_session_id.0,
+                    "handoffPending": self.pending_keyboard_handoff.is_some(),
+                    "sinceHandoffMs": self
+                        .keyboard_handoff_requested_at
+                        .map(|at| at.elapsed().as_millis() as u64),
+                }),
+            );
+            return;
+        }
+        window.focus(&self.root_action_focus_handle, cx);
+        if self.pending_keyboard_handoff.is_none() {
+            self.request_keyboard_handoff_for_shell_focus(cx);
+        }
+        support_logs::append(
+            support_logs::GpuiSupportLog::TerminalFocus,
+            "gpui.terminalFocus.hiddenChatFieldFocusMoved",
+            serde_json::json!({
+                "hiddenSessionId": lost_session_id.0,
+                "ownerSessionId": owner_session_id.0,
+                "sinceHandoffMs": self
+                    .keyboard_handoff_requested_at
+                    .map(|at| at.elapsed().as_millis() as u64),
+            }),
+        );
+        cx.notify();
+    }
+
     /// CDXC:SessionChat 2026-09-06 DECISION:
     /// User: a focused chat pane keeps the composer's focus outline and a steady caret even when the input itself is blurred.
     /// Share the native pane-focus rules with the chat view independently of the optional pane outline and attention colors.

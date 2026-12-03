@@ -116,7 +116,16 @@ pub fn scenario_enabled(scenario: GpuiDiagnosticScenario) -> bool {
 }
 
 pub fn scenario_id_enabled(scenario_id: &str) -> bool {
-    let settings = shared_settings::shared_sidebar_settings_snapshot();
+    scenario_id_enabled_in(
+        &shared_settings::shared_sidebar_settings_snapshot(),
+        scenario_id,
+    )
+}
+
+fn scenario_id_enabled_in(
+    settings: &shared_settings::SharedSidebarSettingsSnapshot,
+    scenario_id: &str,
+) -> bool {
     let Some(state) = settings
         .object()
         .get("diagnosticLogging")
@@ -156,16 +165,57 @@ pub fn append(log: GpuiSupportLog, event: &str, details: serde_json::Value) {
     // Every event's name is kept in memory for a crash report, written to the log or not.
     crate::crash_report::note_event(event);
     let important = is_important_diagnostic(log, event, &details);
-    if !important && !debug_ui_controls_enabled() {
+    if !important {
+        let settings = shared_settings::shared_sidebar_settings_snapshot();
+        let debug_ui_on = settings.debugging_mode();
+        note_area_silenced(log, debug_ui_on, &settings);
+        if !debug_ui_on {
+            return;
+        }
+        if let Some(scenario) = log.scenario()
+            && !scenario_id_enabled_in(&settings, scenario.scenario_id())
+        {
+            return;
+        }
+    }
+    append_unconditionally(log, event, details);
+}
+
+/// CDXC:Diagnostics 2026-12-03 WHY:
+/// A diagnostic area can stay on in the settings file while "Show debug UI controls" is off, and then its log stays empty although the area reads as on (#1116: two areas on for 44 hours, both logs silent). The first routine event such an area drops writes one warning line naming it (once per run until the switch is back on), so a support report says why its log is empty. gxserver does the same (`note_diagnostic_areas_silenced` in server/src/logging/logger.rs).
+fn note_area_silenced(
+    log: GpuiSupportLog,
+    debug_ui_on: bool,
+    settings: &shared_settings::SharedSidebarSettingsSnapshot,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ANNOUNCED: AtomicBool = AtomicBool::new(false);
+    if debug_ui_on {
+        if ANNOUNCED.load(Ordering::Relaxed) {
+            ANNOUNCED.store(false, Ordering::Relaxed);
+        }
         return;
     }
-    if let Some(scenario) = log.scenario()
-        && !important
-        && !scenario_enabled(scenario)
+    if ANNOUNCED.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(scenario) = log.scenario() else {
+        return;
+    };
+    if !scenario_id_enabled_in(settings, scenario.scenario_id())
+        || ANNOUNCED.swap(true, Ordering::Relaxed)
     {
         return;
     }
-    append_unconditionally(log, event, details);
+    append_unconditionally(
+        log,
+        "gpui.diagnostics.areaSilenced",
+        serde_json::json!({
+            "level": "warning",
+            "reason": "debugUiControlsOff",
+            "area": scenario.scenario_id(),
+        }),
+    );
 }
 
 /// Appends a routine event whose scenario is selected by its caller. Missing,
@@ -179,8 +229,11 @@ pub fn append_for_scenario(
 ) {
     crate::crash_report::note_event(event);
     let important = is_important_diagnostic(log, event, &details);
-    if !important && (!debug_ui_controls_enabled() || !scenario_id_enabled(scenario_id)) {
-        return;
+    if !important {
+        let settings = shared_settings::shared_sidebar_settings_snapshot();
+        if !settings.debugging_mode() || !scenario_id_enabled_in(&settings, scenario_id) {
+            return;
+        }
     }
     append_unconditionally(log, event, details);
 }
@@ -211,10 +264,6 @@ pub fn append_startup_timing(event: &str, mut details: serde_json::Value) {
 /// lines per Help menu pick, so it needs no Settings switch.
 pub fn append_help_chat_timing(event: &str, details: serde_json::Value) {
     append_unconditionally(GpuiSupportLog::HelpChatTiming, event, details);
-}
-
-fn debug_ui_controls_enabled() -> bool {
-    shared_settings::shared_sidebar_settings_snapshot().debugging_mode()
 }
 
 fn is_important_diagnostic(log: GpuiSupportLog, event: &str, details: &serde_json::Value) -> bool {
