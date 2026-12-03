@@ -85,14 +85,8 @@ pub(crate) struct HostTailcatCandidates {
 
 /// The tailcat this computer hosts Easy Connect with.
 ///
-/// CDXC:RemotePairing 2026-11-02 DECISION: the user chose to keep every paired phone's address.
-/// A computer that already hosts Easy Connect (it has a server key) keeps the helper that hosted
-/// it: the one recorded beside the key, or for a computer that hosted before the record existed,
-/// the first installed helper in the old order (PATH, the Settings install, `~/go/bin`, Homebrew),
-/// with the copy bundled beside gxserver last. Moving to another helper version changes the address
-/// (v0.6.0 adds a pre-shared key) and would cut off every phone paired with the old one. A computer
-/// without an identity starts on the Settings install, then the bundled copy, so a fresh Linux
-/// package hosts with the copy it ships. `GHOSTEX_TAILCAT_BIN` always wins.
+/// CDXC:RemotePairing 2026-12-03 DECISION:
+/// User (Q353, on Linux hosting Easy Connect only with Ghostex's own checked helper): "yes only ghostex. but please show a message box explaining this ONLY to people who had connection with a linux machine so they know it's to improve security". This supersedes the 2026-11-02 decision that a computer which already hosted Easy Connect keeps whichever helper hosted it (PATH first in the old order) to keep every paired phone's address.
 /// SEE-ALSO: server/src/tailcat/keys.rs (the key and the record), supervisor.rs (writes the record).
 ///
 /// CDXC:RemotePairing 2026-12-03 WHY: security review of the Linux packages without a bundled

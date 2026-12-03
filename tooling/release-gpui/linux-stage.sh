@@ -47,16 +47,26 @@ APP_DIR="$REPO_ROOT/apps/desktop/build/linux/Ghostex"
 	echo "Linux build's Ghostex must be a link to ghostex-gpui-runtime, not a separate setup program" >&2
 	exit 1
 }
+# Each tool's output is read whole before it is searched: with pipefail, `grep -q` stopping early
+# can end the tool with SIGPIPE and turn a match into a failure.
 for program in ghostex-gpui-runtime ghostex-gpui-cef-helper; do
-	if readelf -d "$APP_DIR/$program" | grep -q 'Shared library: \[libcef\.so\]'; then
+	dynamic_section="$(readelf -d "$APP_DIR/$program")" || {
+		echo "Could not read the dynamic section of $program" >&2
+		exit 1
+	}
+	if grep -q 'Shared library: \[libcef\.so\]' <<<"$dynamic_section"; then
 		echo "Linux build's $program still links libcef.so at load time" >&2
 		exit 1
 	fi
 done
 # The GTK module guard (apps/desktop/native/linux/gtk_module_guard.c) only works while the program
 # exports these two, ahead of libgobject and libgmodule in the global lookup order.
+exported_symbols="$(nm -D --defined-only "$APP_DIR/ghostex-gpui-runtime")" || {
+	echo "Could not read the exported symbols of ghostex-gpui-runtime" >&2
+	exit 1
+}
 for symbol in g_object_set g_module_close; do
-	nm -D --defined-only "$APP_DIR/ghostex-gpui-runtime" | grep -q " T $symbol\$" || {
+	grep -q " T $symbol\$" <<<"$exported_symbols" || {
 		echo "Linux build's ghostex-gpui-runtime no longer exports $symbol (GTK module guard)" >&2
 		exit 1
 	}

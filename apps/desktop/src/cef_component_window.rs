@@ -121,14 +121,13 @@ pub(crate) fn cef_runtime_dir() -> Option<PathBuf> {
 
 /// Whether this Linux build seals a CEF component (every release package): then only the
 /// component store's verified copy is used, never a folder beside the app or `GHOSTEX_CEF_DIR`.
+/// A sealed manifest that cannot be read counts as sealed.
 #[cfg(target_os = "linux")]
 fn linux_cef_component_sealed() -> bool {
     static SEALED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SEALED.get_or_init(|| {
-        on_demand_component_store()
-            .ok()
-            .flatten()
-            .is_some_and(|store| store.component(CEF_COMPONENT).is_some())
+    *SEALED.get_or_init(|| match on_demand_component_store() {
+        Ok(store) => store.is_some_and(|store| store.component(CEF_COMPONENT).is_some()),
+        Err(_) => true,
     })
 }
 

@@ -283,18 +283,31 @@ fn helper_directory(destination: &Path) -> Step<PathBuf> {
         .parent()
         .ok_or_else(|| Failure::new(BUILD_FAILED, "missing helper directory"))?
         .to_path_buf();
-    fs::create_dir_all(&parent).map_err(|error| save_failure(&error))?;
-    for directory in [Some(parent.as_path()), parent.parent()]
-        .into_iter()
-        .flatten()
-    {
-        let real = fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.is_dir());
-        if !real {
-            return Err(Failure::new(
-                BUILD_FAILED,
-                format!("{} is not a folder", directory.display()),
-            ));
+    let grandparent = parent
+        .parent()
+        .ok_or_else(|| Failure::new(BUILD_FAILED, "missing helper directory"))?;
+    // The data folder itself is gxserver's; the two levels below it are made one at a time, each
+    // checked before and after, so nothing is ever created through a link.
+    for directory in [grandparent, parent.as_path()] {
+        match fs::symlink_metadata(directory) {
+            Ok(metadata) if metadata.is_dir() => continue,
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match fs::create_dir(directory) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(save_failure(&error)),
+                }
+                if fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.is_dir()) {
+                    continue;
+                }
+            }
+            Err(error) => return Err(save_failure(&error)),
         }
+        return Err(Failure::new(
+            BUILD_FAILED,
+            format!("{} is not a folder", directory.display()),
+        ));
     }
     Ok(parent)
 }
@@ -464,21 +477,8 @@ fn update(paths: &GxserverPaths, runtime: &TailcatRuntime) -> Step<()> {
     let hosts_with_managed = resolve_host_tailcat_binary(paths).as_deref() == Some(&*destination);
     let before = published_addresses(runtime);
     let staged = stage_beside(&built, &parent)?;
-    // The helper in place stays there until one rename swaps the new one in, so a lookup never
-    // finds the place empty; a hard link under a name of its own keeps the old one for going back.
     let previous = parent.join(format!(".tailcat-previous-{}", uuid::Uuid::new_v4()));
-    let had_previous = fs::symlink_metadata(&destination).is_ok_and(|metadata| metadata.is_file());
-    if had_previous {
-        if let Err(error) = fs::hard_link(&destination, &previous) {
-            let _ = fs::remove_file(&staged);
-            return Err(save_failure(&error));
-        }
-    }
-    if let Err(error) = fs::rename(&staged, &destination) {
-        let _ = fs::remove_file(&staged);
-        let _ = fs::remove_file(&previous);
-        return Err(save_failure(&error));
-    }
+    let had_previous = swap_in_helper(&staged, &destination, &previous)?;
     runtime.forget_binary_version();
     let serving = before.0.is_some() || before.1.is_some();
     if !hosts_with_managed || !serving {
@@ -508,6 +508,47 @@ fn update(paths: &GxserverPaths, runtime: &TailcatRuntime) -> Step<()> {
         plain,
         format!("addresses before {before:?}, after {after:?}"),
     ))
+}
+
+/// Puts `staged` in place of `destination`, keeping the helper that was there at `previous` (a
+/// name of its own) for going back. Returns whether there was one.
+///
+/// On Unix the helper in place stays there until one rename swaps the new one in, so a lookup
+/// never finds the place empty; a hard link keeps the old one. Windows cannot rename over a
+/// helper that is running, so there the old one is moved aside first, as before.
+fn swap_in_helper(staged: &Path, destination: &Path, previous: &Path) -> Step<bool> {
+    let had_previous = fs::symlink_metadata(destination).is_ok_and(|metadata| metadata.is_file());
+    #[cfg(unix)]
+    {
+        if had_previous {
+            if let Err(error) = fs::hard_link(destination, previous) {
+                let _ = fs::remove_file(staged);
+                return Err(save_failure(&error));
+            }
+        }
+        if let Err(error) = fs::rename(staged, destination) {
+            let _ = fs::remove_file(staged);
+            let _ = fs::remove_file(previous);
+            return Err(save_failure(&error));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if had_previous {
+            if let Err(error) = fs::rename(destination, previous) {
+                let _ = fs::remove_file(staged);
+                return Err(save_failure(&error));
+            }
+        }
+        if let Err(error) = fs::rename(staged, destination) {
+            let _ = fs::remove_file(staged);
+            if had_previous {
+                let _ = fs::rename(previous, destination);
+            }
+            return Err(save_failure(&error));
+        }
+    }
+    Ok(had_previous)
 }
 
 /// The addresses the helpers publish once every lane that served before serves again; `None`
