@@ -277,6 +277,9 @@ pub(crate) struct NativeChatView {
     /// The message whose ⋯ menu was opened last: its ⋯ stays shown while that menu is up
     /// (message_actions.rs).
     pub(super) message_menu: Option<String>,
+    /// The table whose ⋯ copy menu was opened last: its toolbar stays shown while that menu is up
+    /// (rich_markdown.rs).
+    pub(super) table_menu: Option<String>,
     /// Agent work Quiet: the work button and opened steps of the reply row being drawn, which
     /// that reply's hover row takes (hidden_work.rs).
     pub(super) hidden_work: Option<super::hidden_work::HiddenWork>,
@@ -826,6 +829,7 @@ impl NativeChatView {
             hovered_message: None,
             closing_rail: Default::default(),
             message_menu: None,
+            table_menu: None,
             hidden_work: None,
             disclosure_motion: Default::default(),
             transcript_focus_follow: Default::default(),
