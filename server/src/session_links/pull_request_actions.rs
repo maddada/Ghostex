@@ -1,7 +1,7 @@
 //! What a person can do to a session's PR from its links list: merge it, mark a draft ready for
 //! review or close it (Q5404), and the ready-made tasks the Fix and Resolve buttons put in the
-//! chat box (Q5403). Each runs only on a person's click in the app: no `ghostex` command and no
-//! agent tool reaches them.
+//! chat box (Q5403). The app's links lists run them on a person's click; the phone reaches them
+//! through `ghostex link merge|ready|close|task` (an agent with `gh` could do the same already).
 //!
 //! CDXC:SessionLinks 2026-12-03 DECISION:
 //! User (28 Nov chat features page, Q5404 "Merge or mark a PR ready from the app", Build now; confirmed 3 Dec, Q5843 "Merge, Ready for review and Close on a chat's PR row, with the repo's merge method"). Merge uses a method the repo allows, a merge commit first, then squash, then rebase; the existing merged-PR cleanup then runs as before.
