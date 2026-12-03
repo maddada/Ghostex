@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::session_git_status::run_git_probe_command_with_status;
 
 /// How long one `gh` action may take before the click is answered with an error.
-const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
+const ACTION_TIMEOUT: Duration = Duration::from_secs(45);
 /// Failing checks whose logs a Fix task quotes.
 const MAX_FAILING_LOGS: usize = 3;
 /// Lines of each failing log a Fix task quotes (the end, where the error usually is).
