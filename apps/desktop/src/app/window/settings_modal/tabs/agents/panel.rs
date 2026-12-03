@@ -604,6 +604,10 @@ impl AgentsTab {
                 children.push(group_title(p, "Context"));
                 let rows = self.claude_context_rows(p, window, cx);
                 children.extend(rows.into_iter().map(panel_child));
+                // Suggested prompts in Native chats (claude_context.rs `claude_chat_row`).
+                children.push(group_title(p, "Chat"));
+                let row = self.claude_chat_row(p, cx);
+                children.push(panel_child(row));
             }
             // Compact idle chats, for the agents Ghostex compacts itself (idle_compaction.rs).
             if let Some(row) = super::idle_compaction::row_for(agent) {

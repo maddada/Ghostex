@@ -4,6 +4,10 @@ use super::*;
 /// the session list's own repair (server/session_repair_gate.rs).
 const IDENTITY_PROBE_EVERY: Duration = Duration::from_secs(5);
 
+/// Reconciles probed back to back after a Native Claude turn ends, for the suggested next message
+/// Claude sends a second or two later (about 2 s for Claude Code 2.1.335).
+const PROMPT_SUGGESTION_PROBE_TICKS: u64 = 8;
+
 /*
 Per-session follower task. Runs only while ≥1 client subscribes AND the
 session is running (the server.rs registry enforces both). `resnapshot` is
@@ -142,6 +146,11 @@ pub async fn run_session_chat_follower(
     // CDXC:AgentScreenDetection 2026-09-02: reconciles left in the
     // back-to-back probe burst a `/compact` transcript row starts.
     let mut activity_command_probe_ticks: u64 = 0;
+    // CDXC:SessionChat 2026-12-03 WHY: Claude sends the suggested next message a second or two
+    // after its reply ends (`promptSuggestion`, server/src/acp/driver_claude.rs), when this loop has
+    // already dropped to the idle 30-tick probe, so the guess showed up to 30 s late. A Native
+    // Claude turn's end probes every tick for a few more ticks instead.
+    let mut prompt_suggestion_probe_ticks: u64 = 0;
 
     /*
     CDXC:AgentScreenDetection 2026-08-22:
@@ -724,6 +733,12 @@ pub async fn run_session_chat_follower(
             .as_ref()
             .is_some_and(|next| !next.same_selection(previous_options.as_ref()));
         let became_ready = published_state_valid && published_working && !live.working;
+        if became_ready
+            && crate::acp::channel::live(&config.project_id, &config.session_id, "state")
+                .is_some_and(|channel| channel.agent == "acp:claude")
+        {
+            prompt_suggestion_probe_ticks = PROMPT_SUGGESTION_PROBE_TICKS;
+        }
         // A `⏺` row remains on Claude's primary screen after it stops. Clear
         // that stale status on the ready transition, but retain the
         // screen-proven kinds (`remains_live_when_ready`): a background shell
@@ -890,8 +905,11 @@ pub async fn run_session_chat_follower(
                 config.screen_change_watch.as_ref(),
             )
             .await;
+        let prompt_suggestion_probe_due = prompt_suggestion_probe_ticks > 0;
+        prompt_suggestion_probe_ticks = prompt_suggestion_probe_ticks.saturating_sub(1);
         let periodic_probe_due = became_ready
             || activity_command_probe_due
+            || prompt_suggestion_probe_due
             || statusline_changed
             || screen_changed
             || reconcile_ticks.is_multiple_of(probe_interval_ticks);

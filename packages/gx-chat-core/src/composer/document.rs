@@ -168,6 +168,13 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     if crate::extras::collab::is_guest(state) {
         into.composer_placeholder = "Write a message".to_string();
     }
+    // Only over the box's usual hint: a held box, a question or a guest's box keeps its words.
+    into.composer_next_message = matches!(
+        into.composer_placeholder.as_str(),
+        DESKTOP_COMPOSER_PLACEHOLDER | TOUCH_COMPOSER_PLACEHOLDER
+    )
+    .then(|| crate::composer::next_message::suggestion(state))
+    .flatten();
 
     into.history_active = composer.history.is_active();
     into.pending_attachments = box_pending;

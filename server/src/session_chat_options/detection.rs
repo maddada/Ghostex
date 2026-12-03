@@ -1000,6 +1000,15 @@ pub fn detect_session_chat_terminal_state(
             hermes_status: hermes_sel.and_then(|sel| sel.hermes_status),
             pi_status,
             model_catalog,
+            prompt_suggestion: (family == "claude")
+                .then(|| acp_state.get("promptSuggestion").and_then(Value::as_str))
+                .flatten()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+                // A Claude started while Suggested prompts was on still sends guesses: none show
+                // once it is off (claude_prompt_suggestions.rs).
+                .filter(|_| crate::agents::claude_prompt_suggestions::enabled()),
             ..SessionChatDetectedSelection::default()
         };
         let options = Some(SessionChatDetectedOptions::new(selection));
