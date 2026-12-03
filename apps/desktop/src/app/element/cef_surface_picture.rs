@@ -28,6 +28,10 @@ const CAPTURE_GIVE_UP: Duration = Duration::from_secs(5);
 const FORGET_AFTER: Duration = Duration::from_secs(10);
 /// How often an uncovered page checks whether it has the keyboard (on X11 that asks the server).
 const KEYBOARD_CHECK_EVERY: Duration = Duration::from_millis(200);
+/// A picture that came back another size than the page (taken while the page was resizing) is
+/// retaken after this, at most `REFITS_PER_SIZE` times per page size.
+const REFIT_AFTER: Duration = Duration::from_millis(250);
+const REFITS_PER_SIZE: u8 = 3;
 
 #[derive(Default)]
 pub(crate) struct PagePicture {
@@ -47,7 +51,23 @@ pub(crate) struct PagePicture {
     /// The page had the keyboard when a cover came: what GPUI had focused then, so the page gets
     /// the keyboard back when the cover goes unless something else took it meanwhile.
     focus_restore: Option<Option<FocusHandle>>,
+    /// The page's width, height and scale at its last paint.
+    page_size: Option<PageSize>,
+    /// Pictures asked for at this page size because the latest one did not fit it.
+    refits: u8,
     refresh: Option<Task<()>>,
+}
+
+/// A page's width and height in GPUI pixels, and the window's scale.
+type PageSize = (f32, f32, f32);
+
+/// Whether a picture shows the page at its current size and scale (within a pixel): one taken at
+/// another size or scale (before a resize, on another screen) would show the page squeezed or
+/// shifted, so only one that fits is drawn.
+fn fits(image: &RenderImage, (width, height, scale): PageSize) -> bool {
+    let natural = image.size(0);
+    (natural.width.0 as f32 / scale - width).abs() <= 1.0
+        && (natural.height.0 as f32 / scale - height).abs() <= 1.0
 }
 
 pub(crate) type SharedPagePicture = Rc<RefCell<PagePicture>>;
@@ -162,18 +182,43 @@ impl CefSurface {
                 "gpui.cef.pagePicture",
                 json!({ "browserId": browser_id, "capture": outcome }),
             );
-            {
+            let (drawn_now, refit) = {
                 let mut picture = picture.borrow_mut();
                 picture.in_flight = None;
                 picture.taken_at = Some(Instant::now());
+                let arrived = image.is_some();
                 if let Some(image) = image
                     && let Some(old) = picture.image.replace(image)
                     && std::mem::take(&mut picture.on_atlas)
                 {
                     picture.retired.push(old);
                 }
+                let misfit = arrived
+                    && !picture.covered
+                    && picture.refits < REFITS_PER_SIZE
+                    && picture
+                        .image
+                        .as_deref()
+                        .zip(picture.page_size)
+                        .is_some_and(|(image, page)| !fits(image, page));
+                if misfit {
+                    picture.refits += 1;
+                }
+                (picture.covered || picture.uncovered_at.is_some(), misfit)
+            };
+            // CDXC:CefRuntime 2026-12-03 WHY:
+            // Only a picture GPUI is drawing right now (under a cover, or in the moment after one goes) redraws the window; a fresh one for an uncovered page waits for the next paint. Redrawing for every picture repainted the whole window every 2.5 seconds while a page sat idle on screen, and on Linux every repaint of the window under XWayland can briefly show its own pixels where the page is (issue #1066: a Browser that flickers while nothing happens). That redraw was also how a picture taken mid-resize got retaken (the paint saw it did not fit and asked again), a loop that drew nonstop for as long as pictures came back another size; now such a picture asks again itself a moment later, a few times per page size, without drawing anything.
+            if drawn_now {
+                surface.update(cx, |_, cx| cx.notify()).ok();
             }
-            surface.update(cx, |_, cx| cx.notify()).ok();
+            if refit {
+                cx.background_executor().timer(REFIT_AFTER).await;
+                surface
+                    .update(cx, |surface, cx| {
+                        surface.take_picture_if_due(Duration::ZERO, cx)
+                    })
+                    .ok();
+            }
         })
         .detach();
     }
@@ -239,14 +284,16 @@ pub(super) fn paint_page_picture(
     for old in state.retired.drain(..) {
         window.drop_image(old).ok();
     }
-    // A picture taken at another size or scale (before a resize, on another screen) would show
-    // the page squeezed or shifted, so only one that fits is drawn.
-    let scale = window.scale_factor();
-    let fitting = state.image.clone().filter(|image| {
-        let natural = image.size(0);
-        (natural.width.0 as f32 / scale - bounds.size.width.as_f32()).abs() <= 1.0
-            && (natural.height.0 as f32 / scale - bounds.size.height.as_f32()).abs() <= 1.0
-    });
+    let page_size = (
+        bounds.size.width.as_f32(),
+        bounds.size.height.as_f32(),
+        window.scale_factor(),
+    );
+    if state.page_size != Some(page_size) {
+        state.page_size = Some(page_size);
+        state.refits = 0;
+    }
+    let fitting = state.image.clone().filter(|image| fits(image, page_size));
     if !covered
         && !state.covered
         && state
@@ -276,7 +323,7 @@ pub(super) fn paint_page_picture(
                     }),
                     "pictureFits": fitting.is_some(),
                     "pictureAgeMs": state.taken_at.map(|taken| taken.elapsed().as_millis() as u64),
-                    "page": [bounds.size.width.as_f32(), bounds.size.height.as_f32(), scale],
+                    "page": [page_size.0, page_size.1, page_size.2],
                 }),
             );
             // Off screen once this frame (the picture, or the page's background, and the cover)
@@ -304,7 +351,13 @@ pub(super) fn paint_page_picture(
     } else {
         state.uncovered_at = None;
     }
-    let picture_out_of_date = state.image.is_some() && fitting.is_none() && !state.covered;
+    // The first paint at a new size asks for a picture that fits it; one that still comes back
+    // another size asks again itself (`take_picture_if_due`).
+    let picture_out_of_date =
+        state.image.is_some() && fitting.is_none() && !state.covered && state.refits == 0;
+    if picture_out_of_date {
+        state.refits = 1;
+    }
     if (state.covered || holding)
         && let Some(image) = fitting
     {
