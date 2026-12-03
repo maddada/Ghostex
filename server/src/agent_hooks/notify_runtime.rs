@@ -381,6 +381,27 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
     if has_state_path {
         write_hook_state(Path::new(state_path), &state)?;
     }
+    // A coordinator's question tool call went to the user's Needs you: the tool is refused with
+    // where it went, so the turn goes on (coordinators/question_ping.rs). gxserver answers with it
+    // only for a Claude-contract PreToolUse.
+    if event_name.eq_ignore_ascii_case("PreToolUse")
+        && matches!(agent_key.as_str(), "claude" | "openclaude")
+    {
+        if let Some(ping) = response_result_text(&response, "questionPing") {
+            let answer = json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": ping,
+                },
+            });
+            return Ok(Some(serde_json::to_string(&answer).map_err(|error| {
+                DomainStateError::bad_request(format!(
+                    "Could not serialize the question ping: {error}"
+                ))
+            })?));
+        }
+    }
     let session_start = event_name.eq_ignore_ascii_case("SessionStart")
         || (agent_key == "kiro" && event_name.eq_ignore_ascii_case("agentSpawn"));
     if session_start {
@@ -878,6 +899,17 @@ fn coordinator_additional_context(response: &str) -> Option<String> {
         .or_else(|| value.get("additionalContext"))
         .and_then(Value::as_str)
         .filter(|context| !context.trim().is_empty())
+        .map(str::to_string)
+}
+
+/// A non-empty text field of gxserver's `{ok, result: {…}}` answer.
+fn response_result_text(response: &str, key: &str) -> Option<String> {
+    let body = response.split_once("\r\n\r\n")?.1;
+    let value = serde_json::from_str::<Value>(body.trim()).ok()?;
+    value
+        .pointer(&format!("/result/{key}"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
         .map(str::to_string)
 }
 

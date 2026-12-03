@@ -1242,6 +1242,12 @@ fn spawn_and_init_claude(
     if super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog) {
         argv.push("--chrome".to_string());
     }
+    // A coordinator's Claude starts without its own question tool: a question goes to the user's
+    // Needs you instead (CDXC:Coordinators 2026-12-03 in coordinators/question_ping.rs).
+    if crate::coordinators::launched_as_coordinator() {
+        argv.push("--disallowedTools".to_string());
+        argv.push(crate::coordinators::CLAUDE_QUESTION_TOOL.to_string());
+    }
     // Last: `--mcp-config` and `--allowedTools` each take several values.
     argv.extend(crate::connectors::native_connector_tool_args("claude"));
 

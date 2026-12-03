@@ -1573,6 +1573,12 @@ pub fn build_cli_switch_argv_with_options(
         if let Some(flag) = super::claude_chrome::cli_switch_flag(profile) {
             inner_args.push(flag.to_string());
         }
+        // A coordinator switched to its terminal stays without its question tool
+        // (coordinators/question_ping.rs).
+        if crate::coordinators::launched_as_coordinator() {
+            inner_args.push("--disallowedTools".to_string());
+            inner_args.push(crate::coordinators::CLAUDE_QUESTION_TOOL.to_string());
+        }
     } else if spec.family == "codex" {
         if let Some(m) = model {
             inner_args.push("-m".to_string());
