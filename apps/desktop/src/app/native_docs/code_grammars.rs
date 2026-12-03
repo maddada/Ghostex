@@ -115,12 +115,16 @@ pub(crate) fn install(cx: &mut App) {
                         );
                         let _ = sender.send(());
                     }
-                    Err(error) => {
+                    Err((stage, error)) => {
                         STATE.store(FAILED, Ordering::Release);
+                        // The log redacts text that carries paths or URLs, so `stage` is what
+                        // survives: manifest, install (download, size, SHA-256, signature,
+                        // unpack), library or register.
                         log_event(
                             "codeGrammars.unavailable",
                             serde_json::json!({
-                                "error": error.to_string(),
+                                "stage": stage,
+                                "error": error,
                                 "effect": "those languages stay plain until the next launch",
                             }),
                         );
@@ -131,7 +135,7 @@ pub(crate) fn install(cx: &mut App) {
             STATE.store(FAILED, Ordering::Release);
             log_event(
                 "codeGrammars.unavailable",
-                serde_json::json!({ "error": format!("could not start loading: {error}") }),
+                serde_json::json!({ "stage": "thread", "error": error.to_string() }),
             );
         }
     }));
@@ -146,21 +150,26 @@ pub(crate) fn install(cx: &mut App) {
 }
 
 /// Installs the component when it is missing, loads its library and registers every language.
-/// Runs on its own thread: the download blocks.
-fn load() -> Result<usize, String> {
-    let store = crate::app::helpers::source_server::on_demand_component_store()?
-        .ok_or_else(|| "this build has no on-demand manifest".to_string())?;
+/// Runs on its own thread: the download blocks. An error names the stage it failed at.
+fn load() -> Result<usize, (&'static str, String)> {
+    let manifest = |error| ("manifest", error);
+    let store = crate::app::helpers::source_server::on_demand_component_store()
+        .map_err(manifest)?
+        .ok_or_else(|| manifest("this build has no on-demand manifest".to_string()))?;
     if store.component(COMPONENT).is_none() {
-        return Err(format!("this build's on-demand manifest has no {COMPONENT}"));
+        return Err(manifest(format!(
+            "this build's on-demand manifest has no {COMPONENT}"
+        )));
     }
-    let installed = store.query_current(COMPONENT)?;
+    let install = |error| ("install", error);
+    let installed = store.query_current(COMPONENT).map_err(install)?;
     let installed = if installed.installed {
         installed
     } else {
-        store.install(COMPONENT, &mut |_| {})?
+        store.install(COMPONENT, &mut |_| {}).map_err(install)?
     };
-    let library = library_name(&installed.path)?;
-    register_pack(&installed.path.join(library))
+    let library = library_name(&installed.path).map_err(|error| ("library", error))?;
+    register_pack(&installed.path.join(library)).map_err(|error| ("register", error))
 }
 
 /// The library's file name from the component's `code-grammars.json`.
