@@ -15,7 +15,7 @@ use crate::session::constants::{
     STORE_PERSISTENCE_DEBOUNCE_MS,
 };
 use crate::session::fold::FoldedSnapshot;
-use crate::state::{ChatContext, ChatState};
+use crate::state::{ChatContext, ChatState, PendingSend};
 
 /// One stored conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -28,7 +28,126 @@ pub struct StoredSnapshot {
     /// The window the next read should ask for, so a restored tail is not re-read smaller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_window: Option<u32>,
+    /// The messages sent from this chat that the agent had not recorded yet ([`kept_sends`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_sends: Vec<KeptSend>,
     pub snapshot: FoldedSnapshot,
+}
+
+/// A sent message's echo, kept with the chat until the agent records it.
+///
+/// CDXC:SessionChat 2026-12-03 WHY: GitHub #1050. A message sent while the agent works waits in
+/// the agent's own input queue, and only the core's echo showed it in the chat. The echo lived in
+/// the core alone, so a chat opened again (a phone's chat screen comes back with a new core, and a
+/// desktop core can be let go) had no trace of it until the agent took it in, while the terminal
+/// still showed it queued. The echo is now written with the retained record and read back with
+/// it; the matcher retires it as before once the agent has recorded the message
+/// (`session/pending.rs`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptSend {
+    pub id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_paths: Vec<String>,
+    pub sent_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_message_timestamp: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matching_occurrence: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matching_after_timestamp: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_prompt_id: Option<String>,
+    #[serde(default)]
+    pub sent_while_working: bool,
+    #[serde(default)]
+    pub shell_command: bool,
+}
+
+impl KeptSend {
+    fn of(send: &PendingSend) -> Self {
+        Self {
+            id: send.id.clone(),
+            text: send.text.clone(),
+            image_paths: send.image_paths.clone(),
+            sent_at_ms: send.sent_at_ms,
+            after_message_id: send.after_message_id.clone(),
+            after_message_timestamp: send.after_message_timestamp,
+            matching_occurrence: send.matching_occurrence,
+            matching_after_timestamp: send.matching_after_timestamp,
+            queued_prompt_id: send.queued_prompt_id.clone(),
+            sent_while_working: send.sent_while_working,
+            shell_command: send.shell_command,
+        }
+    }
+
+    fn echo(self) -> PendingSend {
+        PendingSend {
+            id: self.id,
+            queued_prompt_id: self.queued_prompt_id,
+            text: self.text,
+            image_paths: self.image_paths,
+            sent_at_ms: self.sent_at_ms,
+            after_message_id: self.after_message_id,
+            after_message_timestamp: self.after_message_timestamp,
+            matching_occurrence: self.matching_occurrence,
+            matching_after_timestamp: self.matching_after_timestamp,
+            sent_while_working: self.sent_while_working,
+            shell_command: self.shell_command,
+            ..PendingSend::default()
+        }
+    }
+}
+
+/// How long a kept echo is read back after its send. A message the agent has not recorded by then
+/// was not taken in, and a turn that long is rare.
+const KEPT_SEND_MAX_AGE_MS: f64 = 2.0 * 60.0 * 60.0 * 1_000.0;
+
+/// The echoes worth keeping with the chat: messages that left this chat and that no transcript row
+/// shows yet. Not a send still waiting for its pictures (it has not left), nor one rebuilt from
+/// gxserver's queue (`startup:`), which the queue brings back by itself, nor one the queue already
+/// said it has no record of.
+pub fn kept_sends(state: &ChatState) -> Vec<KeptSend> {
+    state
+        .pending
+        .sends
+        .iter()
+        .filter(|send| keeps(send))
+        .map(KeptSend::of)
+        .collect()
+}
+
+/// Whether [`kept_sends`] keeps `send`.
+pub fn keeps(send: &PendingSend) -> bool {
+    !send.awaiting_attachments
+        && !send.id.starts_with("startup:")
+        && send.startup_delivery.as_ref().is_none_or(|delivery| {
+            !matches!(
+                delivery.state.as_str(),
+                "failed" | crate::session::constants::DELIVERY_UNCONFIRMED
+            )
+        })
+}
+
+/// Puts the echoes a stored record kept back in the chat, those that are not there already.
+fn restore_kept_sends(state: &mut ChatState, kept: Vec<KeptSend>, now_ms: f64) {
+    let mut restored = false;
+    for send in kept {
+        if now_ms - send.sent_at_ms as f64 >= KEPT_SEND_MAX_AGE_MS
+            || state.pending.sends.iter().any(|open| open.id == send.id)
+        {
+            continue;
+        }
+        state.pending.sends.push(send.echo());
+        restored = true;
+    }
+    if restored {
+        state.pending.sends.sort_by_key(|send| send.sent_at_ms);
+        state.messages.new_composition_identity();
+    }
 }
 
 /// The managed store the record lives in (`managedStore('chatSnapshots')`).
@@ -70,6 +189,7 @@ pub fn encode(record: &StoredSnapshot) -> Option<String> {
         &record.key,
         record.saved_at,
         record.requested_window,
+        &record.pending_sends,
         &record.snapshot,
         false,
     )
@@ -83,6 +203,8 @@ struct RecordHead<'a> {
     saved_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     requested_window: Option<u32>,
+    #[serde(skip_serializing_if = "<[KeptSend]>::is_empty")]
+    pending_sends: &'a [KeptSend],
 }
 
 /// [`encode`] without a [`StoredSnapshot`] to hold the snapshot: the same bytes
@@ -93,6 +215,7 @@ fn write_record(
     key: &str,
     saved_at: i64,
     requested_window: Option<u32>,
+    pending_sends: &[KeptSend],
     snapshot: &FoldedSnapshot,
     count_first: bool,
 ) -> Option<String> {
@@ -113,6 +236,7 @@ fn write_record(
             key,
             saved_at,
             requested_window,
+            pending_sends,
         },
     )
     .ok()?;
@@ -184,12 +308,17 @@ pub fn read_at_boot() -> Effect {
 /// and the stored one is dropped rather than rolling it back. Everything after that is
 /// `emitSnapshot()`, which is the same fold the host's own cached snapshot takes.
 pub fn adopt(state: &mut ChatState, value: Option<&str>, context: &ChatContext) {
+    let Some(mut stored) = decode(value, context.now_ms) else {
+        return;
+    };
+    // The echoes come back even when a live fold beat the read: the live rows are what retire
+    // them, and they are not in it.
+    let kept = std::mem::take(&mut stored.pending_sends);
+    state.messages.persisted_send_ids = kept.iter().map(|send| send.id.clone()).collect();
+    restore_kept_sends(state, kept, context.now_ms);
     if state.messages.snapshot.is_some() {
         return;
     }
-    let Some(stored) = decode(value, context.now_ms) else {
-        return;
-    };
     state.messages.retained_saved_at_ms = stored.saved_at as f64;
     // `Math.max(SESSION_CHAT_INITIAL_LIMIT, stored.requestedWindow ?? stored.snapshot.messages.length)`.
     let window = stored
@@ -239,11 +368,14 @@ pub fn flush_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         return Vec::new();
     };
     // An oversized snapshot deletes the record (`None`), as `encode` does.
+    let kept = kept_sends(state);
+    state.messages.persisted_send_ids = kept.iter().map(|send| send.id.clone()).collect();
     let value = write_record(
         &state.messages.retained_key,
         // `Date.now()` is an integer, and the record is read back by JavaScript.
         state.messages.retained_saved_at_ms as i64,
         Some(state.messages.limit),
+        &kept,
         snapshot,
         state.messages.persisted_over_bound,
     );
