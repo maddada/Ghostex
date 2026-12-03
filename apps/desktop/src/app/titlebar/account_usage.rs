@@ -182,6 +182,7 @@ pub(crate) fn provider_label(provider: &str) -> &'static str {
         "cursor" => "Cursor",
         "antigravity" => "Antigravity",
         "copilot" => "Copilot",
+        "grok" => "Grok Build",
         _ => "Claude",
     }
 }
@@ -379,9 +380,10 @@ pub(crate) fn account_logo_svg(codex: bool) -> &'static str {
     }
 }
 
-/// The Cursor, Antigravity and Copilot accounts only show usage (server/src/accounts/usage_only/).
+/// The Cursor, Antigravity, Copilot and Grok Build accounts only show usage
+/// (server/src/accounts/usage_only/).
 fn usage_only_provider(provider: &str) -> bool {
-    matches!(provider, "cursor" | "antigravity" | "copilot")
+    matches!(provider, "cursor" | "antigravity" | "copilot" | "grok")
 }
 
 /// A usage-only provider's agent logo, in the chrome's ink where the artwork is plain white.
@@ -400,6 +402,7 @@ pub(crate) fn usage_only_icon(provider: &str) -> Arc<gpui::Image> {
             let key = match provider {
                 "cursor" => "cursor-cli",
                 "antigravity" => "antigravity-cli",
+                "grok" => "grok-build",
                 other => other,
             };
             // Antigravity's logo keeps its brand blue, as in Settings > Accounts.
@@ -467,8 +470,10 @@ pub(crate) fn account_display_name(account: &Value) -> String {
         };
     }
     let name = text(account, "name");
-    let effective = if text(account, "provider") == "antigravity"
-        && (name.trim().is_empty() || name.trim().eq_ignore_ascii_case("antigravity"))
+    let effective = if matches!(text(account, "provider"), "antigravity" | "grok")
+        && (name.trim().is_empty()
+            || name.trim().eq_ignore_ascii_case("antigravity")
+            || name.trim().eq_ignore_ascii_case("grok build"))
     {
         let email = text(account, "email").trim();
         if !email.is_empty() {
@@ -801,7 +806,7 @@ impl GhostexGpuiApp {
         }
         if !matches!(
             text(account, "provider"),
-            "claude" | "codex" | "cursor" | "antigravity" | "copilot"
+            "claude" | "codex" | "cursor" | "antigravity" | "copilot" | "grok"
         ) || account["registered"] != true
         {
             return;

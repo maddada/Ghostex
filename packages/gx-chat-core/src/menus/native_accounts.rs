@@ -414,7 +414,7 @@ pub struct PanelOtherUsage {
     pub identity: AccountIdentity,
     pub id: Option<String>,
     pub name: String,
-    /// "Cursor", "Antigravity" or "Copilot".
+    /// "Cursor", "Antigravity", "Copilot" or "Grok Build".
     pub provider_label: String,
     pub usage_error: Option<String>,
     pub usage: Vec<PanelUsageBar>,
@@ -425,6 +425,7 @@ fn usage_provider_label(provider: Option<&str>) -> &'static str {
         Some("cursor") => "Cursor",
         Some("antigravity") => "Antigravity",
         Some("copilot") => "Copilot",
+        Some("grok") => "Grok Build",
         _ => "",
     }
 }

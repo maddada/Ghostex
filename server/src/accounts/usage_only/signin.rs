@@ -128,6 +128,7 @@ pub(crate) fn start(
             UsageProvider::Cursor => super::cursor::sign_in(&progress),
             UsageProvider::Copilot => super::copilot::sign_in(&progress),
             UsageProvider::Antigravity => super::antigravity::sign_in(&paths, &progress),
+            UsageProvider::Grok => super::grok::sign_in(&progress),
             UsageProvider::Gemini => Err(Failure::Unavailable(super::retire::RETIRED.to_string())),
         }
         .and_then(|signed_in| save(&paths, provider, account_id, signed_in))

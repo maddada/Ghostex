@@ -107,7 +107,7 @@ fn default_text(light: bool) -> [f64; 3] {
 }
 
 /// The settings that move the work area, for a role warning's keys.
-const BACKGROUND_KEYS: [&str; 7] = [
+const BACKGROUND_KEYS: [&str; 9] = [
     "sidebarTheme",
     "darkThemePreset",
     "lightThemePreset",
@@ -115,6 +115,8 @@ const BACKGROUND_KEYS: [&str; 7] = [
     "customSidebarTitlebarLightBackgroundTintColor",
     "themeSidebarContrast",
     "themeWorkAreaContrast",
+    "themeSidebarContrastLight",
+    "themeWorkAreaContrastLight",
 ];
 
 /// What the theme colours of one appearance make hard to read.
@@ -231,11 +233,8 @@ fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn glass_on(settings: &Map<String, Value>, light: bool) -> bool {
-    match text(settings, "windowGlass").as_str() {
-        "frosted" => true,
-        "auto" => !light,
-        _ => false,
-    }
+    let value = text(settings, "windowGlass");
+    !value.is_empty() && ghostex_settings_catalog::setups::window_glass_on(Some(&value), light)
 }
 
 /// Everything `settings` makes hard to read, in the order Settings shows the settings.
@@ -284,28 +283,39 @@ pub(crate) fn warnings(settings: &Map<String, Value>) -> Vec<Warning> {
         }
     }
     if current(settings, "showActivePaneOutline") == Value::Bool(true) {
-        let colour = text(settings, "workspaceActivePaneBorderColor");
-        if let Some(outline) = parse_hex(&colour) {
-            for (light, mode) in appearances(settings) {
-                let ratio = contrast(outline, work_area(settings, light));
-                if ratio < OUTLINE_MIN_CONTRAST {
-                    found.push(Warning {
-                        text: format!(
-                            "The active pane outline ({}) is hard to see on the work area in {mode}: {ratio:.1}:1, where 3:1 reads clearly.",
-                            colour.trim()
-                        ),
-                        keys: keys(&[
-                            "workspaceActivePaneBorderColor",
-                            "showActivePaneOutline",
-                            "sidebarTheme",
-                            "darkThemePreset",
-                            "lightThemePreset",
-                            "customSidebarTitlebarBackgroundTintColor",
-                            "customSidebarTitlebarLightBackgroundTintColor",
-                            "themeWorkAreaContrast",
-                        ]),
-                    });
-                }
+        for (light, mode) in appearances(settings) {
+            // Each setup's own outline colour (CDXC:Theming 2026-12-03 in the settings catalog's
+            // setups.rs).
+            let colour = text(
+                settings,
+                ghostex_settings_catalog::setups::setup_key(
+                    "workspaceActivePaneBorderColor",
+                    light,
+                ),
+            );
+            let Some(outline) = parse_hex(&colour) else {
+                continue;
+            };
+            let ratio = contrast(outline, work_area(settings, light));
+            if ratio < OUTLINE_MIN_CONTRAST {
+                found.push(Warning {
+                    text: format!(
+                        "The active pane outline ({}) is hard to see on the work area in {mode}: {ratio:.1}:1, where 3:1 reads clearly.",
+                        colour.trim()
+                    ),
+                    keys: keys(&[
+                        "workspaceActivePaneBorderColor",
+                        "workspaceActivePaneBorderColorLight",
+                        "showActivePaneOutline",
+                        "sidebarTheme",
+                        "darkThemePreset",
+                        "lightThemePreset",
+                        "customSidebarTitlebarBackgroundTintColor",
+                        "customSidebarTitlebarLightBackgroundTintColor",
+                        "themeWorkAreaContrast",
+                        "themeWorkAreaContrastLight",
+                    ]),
+                });
             }
         }
     }

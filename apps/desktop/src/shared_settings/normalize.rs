@@ -119,15 +119,19 @@ pub(crate) fn normalize_ghostty_theme(value: &str) -> String {
 /// SEE-ALSO: `normalizeTerminalBackgroundMode` in packages/shared/ghostex-settings/normalize-fields.ts (deleted 2026-10-01), whose
 /// migration this mirrors: a file without a mode keeps its custom colour, otherwise it gets the
 /// Black / white default.
+/// `light` reads the Light setup's pair (CDXC:Theming 2026-12-03 in the settings catalog's
+/// setups.rs).
 pub(crate) fn terminal_background(
     object: &serde_json::Map<String, serde_json::Value>,
+    light: bool,
 ) -> SharedTerminalBackground {
+    let key = |key: &'static str| ghostex_settings_catalog::setups::setup_key(key, light);
     let custom = normalize_terminal_background_rgb(read_string_field(
         object,
-        "workspaceBackgroundColor",
+        key("workspaceBackgroundColor"),
         DEFAULT_TERMINAL_BACKGROUND_COLOR,
     ));
-    let mode = read_string_field(object, "terminalBackgroundMode", "");
+    let mode = read_string_field(object, key("terminalBackgroundMode"), "");
     let effective_mode = if !mode.is_empty() {
         mode
     } else if custom.is_some() {
@@ -362,7 +366,7 @@ mod terminal_background_tests {
             object.insert("terminalBackgroundMode".into(), json!(mode));
         }
         object.insert("workspaceBackgroundColor".into(), json!(color));
-        terminal_background(&object)
+        terminal_background(&object, false)
     }
 
     #[test]

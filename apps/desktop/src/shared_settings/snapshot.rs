@@ -384,7 +384,8 @@ impl SharedSidebarSettingsSnapshot {
                 "Ghostex Everforest Light",
             )
             .to_string(),
-            terminal_background: terminal_background(&self.object),
+            terminal_background: terminal_background(&self.object, false),
+            terminal_background_light: terminal_background(&self.object, true),
             background_image_path: read_string_field(
                 &self.object,
                 "terminalBackgroundImage",
