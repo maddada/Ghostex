@@ -295,23 +295,142 @@ pub(crate) fn segments_as_select(
 pub(crate) fn quick_access_keycap(p: &QuickAccessPalette, label: &str) -> AnyElement {
     div()
         .flex_shrink_0()
-        .min_w(px(20.0))
+        .min_w(px(FOOTER_KEYCAP_MIN_WIDTH))
         .h(px(20.0))
-        .px(px(5.0))
+        .px(px(FOOTER_KEYCAP_PAD_X))
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(5.0))
         .bg(hsla(p.keycap))
-        .text_size(px(11.5))
+        .text_size(px(FOOTER_KEYCAP_SIZE))
         .line_height(px(14.0))
         .text_color(hsla(p.muted))
         .child(SharedString::from(label.to_string()))
         .into_any_element()
 }
 
-/// The footer: the four tabs on the left, what Return does to the selected row
-/// and the Actions panel on the right.
+// The footer's measures, shared by its layout and by `FooterFit::choose`.
+const FOOTER_PAD_X: f32 = 8.0;
+const FOOTER_GAP: f32 = 8.0;
+const FOOTER_TEXT_SIZE: f32 = 12.5;
+const FOOTER_TAB_PAD_X: f32 = 9.0;
+const FOOTER_TAB_GAP: f32 = 6.0;
+const FOOTER_TAB_HOTKEY_SIZE: f32 = 11.0;
+const FOOTER_TAB_STRIP_GAP: f32 = 2.0;
+const FOOTER_ACTION_PAD_LEFT: f32 = 9.0;
+const FOOTER_ACTION_PAD_RIGHT: f32 = 6.0;
+const FOOTER_ACTION_GAP: f32 = 7.0;
+const FOOTER_KEYCAP_SIZE: f32 = 11.5;
+const FOOTER_KEYCAP_PAD_X: f32 = 5.0;
+const FOOTER_KEYCAP_MIN_WIDTH: f32 = 20.0;
+const FOOTER_KEYCAP_PAIR_GAP: f32 = 3.0;
+const FOOTER_DIVIDER_WIDTH: f32 = 1.0;
+/// The widest of the one-word Return labels gx-core gives the footer (`primary_action_label` in
+/// packages/gx-core/src/quick_access/controller_rows.rs: Run, Insert, Focus, Resume, Open, Restore).
+const FOOTER_WIDEST_PRIMARY_ACTION: &str = "Restore";
+
+/// How much of the footer is drawn.
+///
+/// CDXC:QuickAccess 2026-12-03 DECISION:
+/// User: "stuff is cut off here please fix" (the Files tab cut mid-word under Focus and Actions on
+/// the Sessions tab). No tab label is ever cut: when the row does not fit, the tabs' ⌘1 to ⌘5 go
+/// first, then the words Focus/Run/... and Actions (their key caps stay), before anything clips.
+/// The widths are measured in the UI font, so a longer Return label, a translated Actions or another
+/// font still fits.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum FooterFit {
+    Full,
+    NoTabHotkeys,
+    KeycapsOnly,
+}
+
+impl FooterFit {
+    fn choose(
+        window: &Window,
+        width: f32,
+        tabs: &[(SharedString, SharedString, bool)],
+        primary_action: &str,
+        actions_word: &str,
+        actions_keycap: &str,
+    ) -> Self {
+        let text = |text: &str, size: f32| -> f32 {
+            if text.is_empty() {
+                return 0.0;
+            }
+            let run = gpui::TextRun {
+                len: text.len(),
+                font: gpui::font(MODAL_UI_FONT),
+                ..Default::default()
+            };
+            f32::from(
+                window
+                    .text_system()
+                    .shape_line(text.to_owned().into(), px(size), &[run], None)
+                    .width,
+            )
+        };
+        let keycap = |label: &str| {
+            (text(label, FOOTER_KEYCAP_SIZE) + FOOTER_KEYCAP_PAD_X * 2.0)
+                .max(FOOTER_KEYCAP_MIN_WIDTH)
+        };
+        let tab_words: f32 = tabs
+            .iter()
+            .map(|(label, _, _)| text(label, FOOTER_TEXT_SIZE) + FOOTER_TAB_PAD_X * 2.0)
+            .sum::<f32>()
+            + FOOTER_TAB_STRIP_GAP * tabs.len().saturating_sub(1) as f32;
+        let tab_hotkeys: f32 = tabs
+            .iter()
+            .filter(|(_, hotkey, _)| footer_tab_hotkey_fits(hotkey))
+            .map(|(_, hotkey, _)| FOOTER_TAB_GAP + text(hotkey, FOOTER_TAB_HOTKEY_SIZE))
+            .sum();
+        let action = |word: &str, keycaps: f32, with_word: bool| {
+            FOOTER_ACTION_PAD_LEFT
+                + FOOTER_ACTION_PAD_RIGHT
+                + keycaps
+                + if with_word {
+                    text(word, FOOTER_TEXT_SIZE) + FOOTER_ACTION_GAP
+                } else {
+                    0.0
+                }
+        };
+        let actions_keycaps = keycap(actions_keycap) + FOOTER_KEYCAP_PAIR_GAP + keycap("K");
+        let primary = |word: &str, with_word: bool| {
+            action(word, keycap("↵"), with_word) + FOOTER_GAP + FOOTER_DIVIDER_WIDTH + FOOTER_GAP
+        };
+        let right = |with_words: bool| {
+            let primary = if primary_action.is_empty() {
+                0.0
+            } else {
+                primary(primary_action, with_words)
+            };
+            primary + action(actions_word, actions_keycaps, with_words)
+        };
+        // The tabs' hotkeys are decided with room kept for the widest Return label, so they do
+        // not come and go as the tab or the selected row changes the label (or hides it).
+        let steady_right = primary(primary_action, true)
+            .max(primary(FOOTER_WIDEST_PRIMARY_ACTION, true))
+            + action(actions_word, actions_keycaps, true);
+        // A point of slack for rounding in the text system.
+        let room = width - FOOTER_PAD_X * 2.0 - FOOTER_GAP - 1.0;
+        if tab_words + tab_hotkeys + steady_right <= room {
+            Self::Full
+        } else if tab_words + right(true) <= room {
+            Self::NoTabHotkeys
+        } else {
+            Self::KeycapsOnly
+        }
+    }
+}
+
+/// `⌘1` fits beside a tab's label; a spelled-out `Ctrl+1` would push the last tab off the footer.
+fn footer_tab_hotkey_fits(hotkey: &str) -> bool {
+    !hotkey.is_empty() && hotkey.chars().count() <= 2
+}
+
+/// The footer: the five tabs on the left, what Return does to the selected row
+/// and the Actions panel on the right. It spans the whole window, and drops the tabs' hotkeys and
+/// then the actions' words when the row would not fit (`FooterFit`).
 pub(crate) fn quick_access_footer<V: 'static>(
     p: &QuickAccessPalette,
     tabs: &[(SharedString, SharedString, bool)],
@@ -320,9 +439,27 @@ pub(crate) fn quick_access_footer<V: 'static>(
     on_select_tab: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + Clone + 'static,
     on_primary: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     on_actions: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    window: &Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let p = *p;
+    // Actions opens on `secondary()`: Cmd on macOS, Ctrl elsewhere.
+    let actions_keycap = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
+    let actions_word = ghostex_i18n::tr("Actions");
+    let fit = FooterFit::choose(
+        window,
+        f32::from(window.viewport_size().width),
+        tabs,
+        primary_action,
+        actions_word,
+        actions_keycap,
+    );
+    let show_tab_hotkeys = fit == FooterFit::Full;
+    let show_action_words = fit != FooterFit::KeycapsOnly;
     let tab_items = tabs
         .iter()
         .enumerate()
@@ -333,11 +470,11 @@ pub(crate) fn quick_access_footer<V: 'static>(
                 .id(("quick-access-tab", index))
                 .flex_shrink_0()
                 .h(px(28.0))
-                .px(px(9.0))
-                .gap(px(6.0))
+                .px(px(FOOTER_TAB_PAD_X))
+                .gap(px(FOOTER_TAB_GAP))
                 .items_center()
                 .rounded(px(7.0))
-                .text_size(px(12.5))
+                .text_size(px(FOOTER_TEXT_SIZE))
                 .line_height(px(18.0))
                 .whitespace_nowrap()
                 .text_color(hsla(if active { p.foreground } else { p.muted }))
@@ -350,18 +487,19 @@ pub(crate) fn quick_access_footer<V: 'static>(
                     on_select_tab(this, index, window, cx);
                 }))
                 .child(label.clone())
-                // `⌘1` fits beside the label; a spelled-out `Ctrl+1` would push the last tab off the footer.
-                .children((hotkey.chars().count() <= 2).then(|| {
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(11.0))
-                        .text_color(hsla(if active {
-                            p.rail_active_hotkey
-                        } else {
-                            p.rail_hotkey
-                        }))
-                        .child(hotkey.clone())
-                }))
+                .children(
+                    (show_tab_hotkeys && footer_tab_hotkey_fits(hotkey)).then(|| {
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(FOOTER_TAB_HOTKEY_SIZE))
+                            .text_color(hsla(if active {
+                                p.rail_active_hotkey
+                            } else {
+                                p.rail_hotkey
+                            }))
+                            .child(hotkey.clone())
+                    }),
+                )
         })
         .collect::<Vec<_>>();
     let footer_action = move |id: &'static str, active: bool| {
@@ -369,12 +507,12 @@ pub(crate) fn quick_access_footer<V: 'static>(
             .id(id)
             .flex_shrink_0()
             .h(px(28.0))
-            .pl(px(9.0))
-            .pr(px(6.0))
-            .gap(px(7.0))
+            .pl(px(FOOTER_ACTION_PAD_LEFT))
+            .pr(px(FOOTER_ACTION_PAD_RIGHT))
+            .gap(px(FOOTER_ACTION_GAP))
             .items_center()
             .rounded(px(7.0))
-            .text_size(px(12.5))
+            .text_size(px(FOOTER_TEXT_SIZE))
             .line_height(px(18.0))
             .whitespace_nowrap()
             .cursor_pointer()
@@ -387,8 +525,8 @@ pub(crate) fn quick_access_footer<V: 'static>(
         .w_full()
         .min_w_0()
         .h(px(QUICK_ACCESS_FOOTER_HEIGHT))
-        .px(px(8.0))
-        .gap(px(8.0))
+        .px(px(FOOTER_PAD_X))
+        .gap(px(FOOTER_GAP))
         .items_center()
         .border_t_1()
         .border_color(hsla(p.hairline))
@@ -397,7 +535,7 @@ pub(crate) fn quick_access_footer<V: 'static>(
             h_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.0))
+                .gap(px(FOOTER_TAB_STRIP_GAP))
                 .items_center()
                 .overflow_hidden()
                 .children(tab_items),
@@ -408,13 +546,15 @@ pub(crate) fn quick_access_footer<V: 'static>(
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     on_primary(this, window, cx);
                 }))
-                .child(SharedString::from(primary_action.to_string()))
+                .when(show_action_words, |this| {
+                    this.child(SharedString::from(primary_action.to_string()))
+                })
                 .child(quick_access_keycap(&p, "↵"))
         }))
         .children((!primary_action.is_empty()).then(|| {
             div()
                 .flex_shrink_0()
-                .w(px(1.0))
+                .w(px(FOOTER_DIVIDER_WIDTH))
                 .h(px(16.0))
                 .bg(hsla(p.hairline))
         }))
@@ -427,19 +567,11 @@ pub(crate) fn quick_access_footer<V: 'static>(
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     on_actions(this, window, cx);
                 }))
-                .child(ghostex_i18n::tr("Actions"))
+                .when(show_action_words, |this| this.child(actions_word))
                 .child(
                     h_flex()
-                        .gap(px(3.0))
-                        // Actions opens on `secondary()`: Cmd on macOS, Ctrl elsewhere.
-                        .child(quick_access_keycap(
-                            &p,
-                            if cfg!(target_os = "macos") {
-                                "⌘"
-                            } else {
-                                "Ctrl"
-                            },
-                        ))
+                        .gap(px(FOOTER_KEYCAP_PAIR_GAP))
+                        .child(quick_access_keycap(&p, actions_keycap))
                         .child(quick_access_keycap(&p, "K")),
                 ),
         )
