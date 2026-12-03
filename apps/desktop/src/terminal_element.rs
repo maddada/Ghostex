@@ -101,6 +101,7 @@ gpui::actions!(
     [
         TerminalContextMenuCopy,
         TerminalContextMenuPaste,
+        TerminalContextMenuSelectAll,
         TerminalContextMenuAddToChat,
         TerminalCopyHotkey,
         TerminalSelectAllHotkey
@@ -3846,6 +3847,11 @@ impl TerminalElement {
             window,
         );
         on_view_action(TypeId::of::<TerminalContextMenuPaste>(), paste, window);
+        on_view_action(
+            TypeId::of::<TerminalContextMenuSelectAll>(),
+            TerminalView::select_all,
+            window,
+        );
         let add_to_chat: fn(&mut TerminalView, &mut Context<TerminalView>) = |view, cx| {
             if let Some(text) = view.selection_text().filter(|text| !text.trim().is_empty()) {
                 cx.emit(TerminalViewEvent::AddToChatRequested(text));

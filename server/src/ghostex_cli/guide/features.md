@@ -2213,6 +2213,8 @@ the text as a code block under "Terminal output:". It goes to the chat of the
 terminal's own agent session (which switches to its chat), else to the chat
 you used last on screen; the row shows only while a chat can take it. A chat
 of a session on another computer gets the code block as text instead of a pill.
+A terminal's right-click menu also has Copy, Paste and Select All, which selects
+the whole scrollback and screen.
 On the computer, pointing at a command in a
 reply shows Copy and Paste in terminal at the command's bottom right.
 **Tips on new chats**: a new chat shows a card of tips under "What should we

@@ -64,6 +64,7 @@ impl GhostexGpuiApp {
                 project_id,
                 startup_text,
                 title,
+                typed_text: None,
             },
         ))
     }
@@ -550,17 +551,77 @@ impl GhostexGpuiApp {
                 reference,
                 title,
                 startup_text,
+                None,
                 cx,
             );
             return;
         }
+        self.start_new_local_command_terminal_for_slot(
+            slot_id,
+            title,
+            startup_text,
+            None,
+            command_id,
+            command_title,
+            cx,
+        );
+    }
+
+    /// A new tab's terminal with `typed_text` waiting at its shell's first prompt, Enter left to
+    /// the user: a chat's Paste in terminal when no idle Commands panel tab can take it
+    /// (`session_chat/run_in_terminal.rs`). `slot_id` is a tab just added, with no session yet.
+    pub(crate) fn start_new_command_terminal_typing_for_slot(
+        &mut self,
+        slot_id: CommandTerminalBodyMountSlotId,
+        title: String,
+        typed_text: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(reference) = self.active_gpui_remote_project_reference() {
+            self.start_new_remote_command_terminal_for_slot(
+                slot_id,
+                reference,
+                title,
+                None,
+                Some(typed_text),
+                cx,
+            );
+            return;
+        }
+        self.start_new_local_command_terminal_for_slot(
+            slot_id,
+            title,
+            None,
+            Some(typed_text),
+            None,
+            None,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_new_local_command_terminal_for_slot(
+        &mut self,
+        slot_id: CommandTerminalBodyMountSlotId,
+        title: String,
+        startup_text: Option<String>,
+        typed_text: Option<String>,
+        command_id: Option<String>,
+        command_title: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let input = match self.command_terminal_create_input_for_active_project(
             title,
             startup_text,
             command_id,
             command_title,
         ) {
-            Ok(GpuiCommandTerminalCreateInputResolution::Ready(input)) => input,
+            Ok(GpuiCommandTerminalCreateInputResolution::Ready(input)) => {
+                GpuiCommandTerminalCreateInput {
+                    typed_text,
+                    ..input
+                }
+            }
             Ok(GpuiCommandTerminalCreateInputResolution::NotReady) => return,
             Err(message) => {
                 self.close_command_terminal_after_gxserver_attach_failure(

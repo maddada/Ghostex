@@ -150,6 +150,20 @@ impl GhostexGpuiApp {
                     .command_gpui_engine_terminals
                     .get(&session_id)
                     .map(|record| record.view.clone());
+                let title = self
+                    .command_pane
+                    .session(session_id)
+                    .map(|session| session.title.clone())
+                    .unwrap_or_else(|| COMMAND_PANE_DEFAULT_SESSION_TITLE.to_string());
+                // A tab with no session behind it yet would start one with the attach input as
+                // its startup command, which runs it; Paste types it at the new prompt instead.
+                let needs_new_session = self
+                    .command_gxserver_session_key_for_command_tab(session_id)
+                    .is_none()
+                    && self
+                        .command_remote_action_session_for_command_tab(session_id)
+                        .is_none()
+                    && !self.command_gxserver_attach_pending.contains(&session_id);
                 if let Some(view) = live_view {
                     view.update(cx, |view, cx| {
                         view.send_text_input(&format!("{CLEAR_PROMPT_LINE}{command}"), cx);
@@ -157,12 +171,14 @@ impl GhostexGpuiApp {
                             view.send_return_key(cx);
                         }
                     });
+                } else if !submit && needs_new_session {
+                    self.start_new_command_terminal_typing_for_slot(
+                        slot,
+                        title,
+                        command.to_string(),
+                        cx,
+                    );
                 } else {
-                    let title = self
-                        .command_pane
-                        .session(session_id)
-                        .map(|session| session.title.clone())
-                        .unwrap_or_else(|| COMMAND_PANE_DEFAULT_SESSION_TITLE.to_string());
                     self.start_command_terminal_gxserver_attach_for_slot(
                         slot,
                         title,
@@ -184,14 +200,26 @@ impl GhostexGpuiApp {
                     group_id,
                     session_id,
                 };
-                self.start_command_terminal_gxserver_attach_for_slot(
-                    slot,
-                    COMMAND_PANE_DEFAULT_SESSION_TITLE.to_string(),
-                    Some(attach_input),
-                    None,
-                    None,
-                    cx,
-                );
+                // Run hands the command over as the new session's startup command; Paste types
+                // it at the new shell's prompt (CDXC:SessionChat 2026-12-03 in
+                // `gpui_type_at_new_shell_prompt`).
+                if submit {
+                    self.start_command_terminal_gxserver_attach_for_slot(
+                        slot,
+                        COMMAND_PANE_DEFAULT_SESSION_TITLE.to_string(),
+                        Some(attach_input),
+                        None,
+                        None,
+                        cx,
+                    );
+                } else {
+                    self.start_new_command_terminal_typing_for_slot(
+                        slot,
+                        COMMAND_PANE_DEFAULT_SESSION_TITLE.to_string(),
+                        command.to_string(),
+                        cx,
+                    );
+                }
                 slot
             }
         };
