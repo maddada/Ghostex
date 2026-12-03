@@ -9614,7 +9614,7 @@ so Ghostex waits until they are idle.
 the system's package manager (pacman, apt or dnf: for example Claude Code or
 Codex from Arch's or Omarchy's repositories) shows "Agent · pacman" and updates
 through that package manager: Update opens the system password prompt (on
-Omarchy its heading says, for example, "Ghostex: update Claude Code to
+Omarchy its heading says, for example, "Ghostex: update Claude (claude-code) to
 2.1.335-1"), then the package manager installs the newer package from its
 repository with its own signature check. Update all asks for the password once
 for all of them. Cancel, or a prompt nobody answers for two minutes, puts the
