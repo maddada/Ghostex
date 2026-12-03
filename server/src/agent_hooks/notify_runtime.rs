@@ -141,6 +141,9 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
     {
         return Ok(None);
     }
+    if agent_key == "antigravity" && antigravity_subagent_hook(&payload) {
+        return Ok(None);
+    }
     // A terminal parked on a daemon conversation reports under its own old id (claude_daemon.rs).
     let (session_id, transcript_path) =
         if !daemon_hosted && super::claude_daemon::terminal_is_parked(&agent_key) {
@@ -434,6 +437,24 @@ fn is_actual_user_message_prompt(prompt: &str) -> bool {
     };
     !crate::agents::activity::is_first_prompt_claim_meta_prompt(&normalized)
         && !crate::agents::activity::is_first_prompt_claim_slash_command(Some(prompt), &normalized)
+}
+
+/// CDXC:SessionIdentity 2026-12-03 WHY:
+/// GitHub #1048: Antigravity runs an `invoke_subagent` child conversation inside the lead's own
+/// `agy` process, so the child fires the same hooks with the lead's GHOSTEX_* environment and the
+/// process-tree rule (nested_agent.rs) cannot tell them apart. Each child hook rebound the session
+/// to the child's conversation (the thread's report then read the child's transcript, so the
+/// lead's real end of turn was never reported), the child's Stop (`fullyIdle: true`) reported the
+/// thread as finished while the lead still waited on it, and the child's SessionStart got the
+/// coordinator and handover notes meant for the lead. Every agy hook payload names its own
+/// `conversationId` and the `rootConversationId` it belongs to (agy 1.5.22, print and ACP alike);
+/// only the root conversation is the session's agent. `ANTIGRAVITY_CONVERSATION_ID` in the hook's
+/// environment is not used: agy set the child's id on some of the lead's own hooks. A payload
+/// without both ids (an older agy) keeps today's behaviour.
+fn antigravity_subagent_hook(payload: &Value) -> bool {
+    let conversation = first_string([payload.get("conversationId")]);
+    let root = first_string([payload.get("rootConversationId")]);
+    matches!((conversation, root), (Some(conversation), Some(root)) if conversation != root)
 }
 
 /// CDXC:AgentHooks 2026-10-06 DECISION:
