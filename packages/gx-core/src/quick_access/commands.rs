@@ -385,16 +385,35 @@ pub(crate) struct Populations {
     pub(crate) built_in: Vec<PaletteCommand>,
     pub(crate) pane_actions: Vec<PaletteCommand>,
     pub(crate) project_actions: Vec<PaletteCommand>,
+    /// The Questions and pages group ([`QUESTION_COMMAND_IDS`]).
+    pub(crate) questions: Vec<PaletteCommand>,
 }
 
 impl Populations {
     pub(crate) fn all(&self) -> impl Iterator<Item = &PaletteCommand> {
-        self.built_in
+        self.questions
             .iter()
+            .chain(&self.built_in)
             .chain(&self.pane_actions)
             .chain(&self.project_actions)
     }
 }
+
+/// CDXC:Hotkeys 2026-12-03 DECISION:
+/// User's pick Q5802 A on the hotkeys page for issue #1069, "A Questions and pages group, Inbox keys included": the keys that walk waiting pages and forms get their own group, with Focus Session Inbox and the four Inbox keys, which the list left out before because they act only while the Inbox has the keyboard (running one from here puts the keyboard there first, apps/desktop/src/app/focused_chat_hotkeys.rs). With nothing typed the group sits at the top, "Questions and pages · 3 waiting", while the focused chat's Inbox lists anything (`QuickAccessData::waiting_questions`), and after the other groups otherwise. Its order follows the page's picture.
+const QUESTION_COMMAND_IDS: &[&str] = &[
+    "nextWaitingQuestion",
+    "previousWaitingQuestion",
+    "questionPick",
+    "questionNote",
+    "questionAnswerUp",
+    "questionAnswerDown",
+    "focusSessionInbox",
+    "inboxOpenItem",
+    "inboxNextItem",
+    "inboxPreviousItem",
+    "inboxSnooze",
+];
 
 /// `quickAccessCommandPopulations`.
 pub(crate) fn populations(data: &QuickAccessData) -> Populations {
@@ -433,6 +452,7 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
                 // Unfocus Terminal only means something while a terminal has the keyboard.
                 && ghostex_settings_catalog::hotkey_has_normal_binding(definition.id)
                 && !PANE_ACTION_COMMAND_IDS.contains(&definition.id)
+                && !QUESTION_COMMAND_IDS.contains(&definition.id)
                 && !hidden.contains(definition.id)
                 // A hotkey of a built-in extension that is off (Session Note while Session notes is).
                 && built_in_extensions::hotkey_shown_with(definition.id, |key| {
@@ -535,10 +555,20 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
             })
         })
         .collect();
+    let questions = QUESTION_COMMAND_IDS
+        .iter()
+        .filter_map(|id| {
+            hotkey_definitions()
+                .iter()
+                .find(|definition| definition.id == *id)
+        })
+        .map(to_hotkey)
+        .collect();
     Populations {
         built_in,
         pane_actions,
         project_actions,
+        questions,
     }
 }
 
@@ -706,7 +736,18 @@ pub(crate) fn command_groups(query: &str, data: &QuickAccessData) -> Vec<QuickAc
         }];
     }
     let mut groups: Vec<QuickAccessGroup> = Vec::new();
-    for (key, heading, commands) in [
+    let waiting = data.waiting_questions;
+    let questions_heading = if waiting > 0 {
+        format!("Questions and pages \u{b7} {waiting} waiting")
+    } else {
+        "Questions and pages".to_string()
+    };
+    let questions = (
+        "questions",
+        questions_heading.as_str(),
+        &populations.questions,
+    );
+    let mut sections = vec![
         ("ghostex", "Ghostex", &populations.built_in),
         ("paneActions", "Pane Actions", &populations.pane_actions),
         (
@@ -714,7 +755,13 @@ pub(crate) fn command_groups(query: &str, data: &QuickAccessData) -> Vec<QuickAc
             "Project Actions",
             &populations.project_actions,
         ),
-    ] {
+    ];
+    if waiting > 0 {
+        sections.insert(0, questions);
+    } else {
+        sections.push(questions);
+    }
+    for (key, heading, commands) in sections {
         if commands.is_empty() {
             continue;
         }

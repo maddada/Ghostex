@@ -117,6 +117,8 @@ impl GhostexGpuiApp {
                         && presentation
                             .is_native_chat_local_session(&session.project_id, &session.session_id)
                 }),
+            // Read from the focused chat's view by the Quick Access host (quick_access/host.rs).
+            waiting_questions: 0,
         }
     }
 }

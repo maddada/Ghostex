@@ -167,6 +167,23 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
             ]),
         ),
     ]),
+    // The keys that walk waiting pages and forms (CDXC:Hotkeys 2026-12-03 DECISION in
+    // hotkey_definitions.rs).
+    J::Obj(&[
+        ("id", J::Str("questions")),
+        ("title", J::Str("Questions and pages")),
+        (
+            "ids",
+            J::Arr(&[
+                J::Str("nextWaitingQuestion"),
+                J::Str("previousWaitingQuestion"),
+                J::Str("questionAnswerUp"),
+                J::Str("questionAnswerDown"),
+                J::Str("questionPick"),
+                J::Str("questionNote"),
+            ]),
+        ),
+    ]),
     J::Obj(&[
         ("id", J::Str("paneActions")),
         ("title", J::Str("Pane Actions")),

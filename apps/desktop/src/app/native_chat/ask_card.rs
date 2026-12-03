@@ -360,6 +360,9 @@ pub(super) struct AskOption {
     pub enabled: bool,
     /// The question was answered and sent: a pick reads green, like the answers card.
     pub answered: bool,
+    /// The answer the question keys have in focus (question_steps.rs): a stronger edge, an outline
+    /// that moves, never a fill.
+    pub stepped: bool,
     pub action: Value,
 }
 
@@ -540,6 +543,7 @@ impl NativeChatView {
             key,
             recommended,
             enabled,
+            stepped,
             action,
             ..
         } = option;
@@ -592,7 +596,9 @@ impl NativeChatView {
             .py(px(10.0 * s))
             .rounded(px(10.0 * s))
             .border_1()
-            .border_color(if picked {
+            .border_color(if stepped {
+                p.foreground.opacity(0.7)
+            } else if picked {
                 hue.opacity(edge)
             } else {
                 p.control_border

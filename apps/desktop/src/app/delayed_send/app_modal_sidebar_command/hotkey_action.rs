@@ -63,6 +63,15 @@ impl GhostexGpuiApp {
                     let _ = self.toggle_gpui_switch_request_external_browser(cx);
                     return;
                 }
+                // Cmd+Shift+P's Inbox rows put the keyboard in the Session Inbox first
+                // (focused_chat_hotkeys.rs).
+                if matches!(
+                    action_id,
+                    "inboxNextItem" | "inboxPreviousItem" | "inboxOpenItem" | "inboxSnooze"
+                ) {
+                    self.run_inbox_hotkey_from_palette(action_id, window, cx);
+                    return;
+                }
                 if gpui_focused_chat_hotkey_action_id(action_id) {
                     self.run_focused_chat_hotkey(action_id, window, cx);
                     return;

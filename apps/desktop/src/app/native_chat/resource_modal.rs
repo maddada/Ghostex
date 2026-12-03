@@ -329,6 +329,7 @@ impl NativeChatView {
                         .min_h_0()
                         .min_w_0()
                         .overflow_y_scroll()
+                        .track_scroll(&self.modal_form_scroll)
                         .child(content),
                 )
                 .into_any_element(),

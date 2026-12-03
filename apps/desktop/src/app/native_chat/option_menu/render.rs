@@ -885,7 +885,27 @@ impl Render for ChatOptionMenuPanel {
             .text_color(foreground)
             .text_size(px(m.text * scale))
             .line_height(px(m.line * scale))
-            .on_key_down(cx.listener(Self::key));
+            .on_key_down(cx.listener(Self::key))
+            // The question keys (issue #1069) pressed while a panel has the keyboard, as the
+            // question form's popup does once Next opened it: they act in the chat's own window,
+            // whose chat steps the form the popup shows.
+            .on_action(cx.listener(
+                |this, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, _, cx| {
+                    if crate::app::hotkeys::gpui_question_step_for_action(&action.action_id)
+                        .is_none()
+                    {
+                        cx.propagate();
+                        return;
+                    }
+                    let source = this.menu.read(cx).source;
+                    let action = action.clone();
+                    cx.defer(move |cx| {
+                        let _ = source.update(cx, |_, window, cx| {
+                            window.dispatch_action(Box::new(action), cx)
+                        });
+                    });
+                },
+            ));
         crate::app::window::popup_frame::popup_open_frame(
             card,
             body,

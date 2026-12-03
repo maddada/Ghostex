@@ -133,6 +133,20 @@ fn compact_answer_width(label: &str, mark: f32, p: &ChatAppearance, cx: &gpui::A
 const ICON_BOX: f32 = 28.0;
 const ICON_SIZE: f32 = 14.0;
 
+/// The Next key under an Inbox row's Open page and Details tooltips: it opens the next waiting
+/// page or form from anywhere (native_chat/question_steps.rs; user's pick Q5801 C "Keys in
+/// tooltips", CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs).
+/// No row while Next has no key.
+fn with_next_waiting(
+    tooltip: gpui_component::tooltip::Tooltip,
+) -> gpui_component::tooltip::Tooltip {
+    let keys = super::composer::hotkey_chord(Some("nextWaitingQuestion"));
+    if keys.is_empty() {
+        return tooltip;
+    }
+    tooltip.row(gpui_component::tooltip::TooltipRow::new("Next waiting").keys(keys))
+}
+
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
 }
@@ -501,9 +515,11 @@ impl NativeChatView {
             p,
         )
         .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("Details")
-                .keys(super::composer::hotkey_chord(Some("inboxOpenItem")))
-                .build(window, cx)
+            with_next_waiting(
+                gpui_component::tooltip::Tooltip::new("Details")
+                    .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
+            )
+            .build(window, cx)
         })
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
@@ -545,9 +561,11 @@ impl NativeChatView {
                     p,
                 )
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label)
-                        .keys(super::composer::hotkey_chord(Some("inboxOpenItem")))
-                        .build(window, cx)
+                    with_next_waiting(
+                        gpui_component::tooltip::Tooltip::new(label)
+                            .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
+                    )
+                    .build(window, cx)
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();

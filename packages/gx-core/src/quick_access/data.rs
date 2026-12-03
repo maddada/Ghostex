@@ -101,6 +101,9 @@ pub struct QuickAccessData {
     /// The focused session is a Native chat, which offers no Sleep or Wake
     /// (CDXC:SessionSleep 2026-11-27 in sidebar_menu/capabilities.rs).
     pub focused_session_is_native_chat: bool,
+    /// How many items the focused chat's Session Inbox lists: the Commands tab's Questions and
+    /// pages group says so and sits at the top while it is above zero (commands.rs).
+    pub waiting_questions: u32,
 }
 
 /// [`HotkeyPlatform`] as the replay files spell it.

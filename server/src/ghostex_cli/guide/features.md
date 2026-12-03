@@ -5403,6 +5403,26 @@ version of the Projects features in Cursor and Claude Code.
   you answered. The ? pill counts only questions too old to be
   shown here. On the computer, the list steps aside while the Work panel is open
   beside the chat and while you type a long message.
+- **Question keys (on the computer)**: six hotkeys walk what waits on you
+  without the mouse, for a keyboard or a macropad. **Next Waiting Page or
+  Question** (Control+Option+N on a Mac, Ctrl+Alt+Shift+N on Windows and Linux)
+  opens the first page or form in the focused chat's Inbox (a page in its
+  window, a form by scrolling the chat to it), then steps through its
+  questions one at a time, then "Anything else?", then Send. **Previous
+  Question** (Control+Option+B) steps back, **Answer Above** and **Answer
+  Below** (Control+Option+Up and Down) move between a question's answers,
+  **Pick Answer or Send** (Control+Option+Enter) picks the answer in focus
+  (ticks it, when several can be picked) and on Send sends, and **Type a Note**
+  (Control+Option+T) puts the keyboard in the note box. The question in focus
+  has an outline. They work while a page's window has the keyboard too. All
+  six are in Settings > Hotkeys > Questions and pages (ids
+  `nextWaitingQuestion`, `previousWaitingQuestion`, `questionAnswerUp`,
+  `questionAnswerDown`, `questionPick`, `questionNote`); on Windows and Linux
+  each is Ctrl+Alt+Shift with the same key. Cmd+Shift+P lists them in a
+  **Questions and pages** group, at the top while something waits, together
+  with Focus Session Inbox and the Inbox's own keys; hovering **Open page** or
+  **Details** on an Inbox row shows the Next key, and a page's Send shows the
+  Pick key.
 - **Nothing you click moves the chat**: the ? pill, a Q12 tag in a message, a
   row of the Resources list and Open on a waiting form open the form in a popup
   over the chat (a page opens as the page), and a coordinator's question or work

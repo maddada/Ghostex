@@ -11,6 +11,22 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        // The question keys step the Live page shown in its window, if one is (CDXC:Hotkeys
+        // 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs).
+        let question_step = crate::app::hotkeys::gpui_question_step_for_action(action_id);
+        if question_step.is_some()
+            && self
+                .update_native_app_modal(
+                    GpuiAppModalKind::VisualPage,
+                    cx,
+                    |modal: &mut crate::app::window::visual_page_modal::GpuiVisualPageModalWindow,
+                     _,
+                     cx| modal.run_question_step(action_id, cx),
+                )
+                .unwrap_or(false)
+        {
+            return true;
+        }
         let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
             return false;
         };
@@ -20,6 +36,12 @@ impl GhostexGpuiApp {
         let Some(view) = self.native_chat_views.get(&session_id).cloned() else {
             return false;
         };
+        // Otherwise the chat's own Session Inbox and forms (native_chat/question_steps.rs).
+        if let Some(step) = question_step {
+            return view.update(cx, |view, cx| {
+                view.question_step_from_hotkey(step, window, cx)
+            });
+        }
         match action_id {
             "focusChatComposer" => {
                 self.reclaim_gpui_root_for_native_chat_composer(window);
@@ -100,6 +122,52 @@ impl GhostexGpuiApp {
             }
             _ => false,
         }
+    }
+
+    /// How many items the focused chat's Session Inbox lists: what Cmd+Shift+P's Questions and
+    /// pages group counts as waiting (gx-core quick_access/commands.rs).
+    pub(crate) fn focused_chat_waiting_count(&self, cx: &gpui::App) -> u32 {
+        let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
+            return 0;
+        };
+        if !self.agents_chat_mode_sessions.contains(&session_id) {
+            return 0;
+        }
+        let Some(view) = self.native_chat_views.get(&session_id) else {
+            return 0;
+        };
+        view.read(cx).snapshot["workDock"]["rows"]
+            .as_array()
+            .map_or(0, |rows| {
+                rows.iter().filter(|row| row["settled"] != true).count() as u32
+            })
+    }
+
+    /// An Inbox key run from Cmd+Shift+P (gx-core quick_access/commands.rs): the keyboard goes to
+    /// the focused chat's Session Inbox first, then the key acts there. False when the focused
+    /// session shows no chat.
+    pub(crate) fn run_inbox_hotkey_from_palette(
+        &mut self,
+        action_id: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
+            return false;
+        };
+        if !self.agents_chat_mode_sessions.contains(&session_id) {
+            return false;
+        }
+        let Some(view) = self.native_chat_views.get(&session_id).cloned() else {
+            return false;
+        };
+        self.reclaim_gpui_root_for_native_chat_composer(window);
+        // Next and Previous Item land on the first row, where the Inbox's own arrows go on from.
+        view.update(cx, |view, cx| {
+            view.focus_inbox_from_hotkey(window, cx)
+                && (matches!(action_id, "inboxNextItem" | "inboxPreviousItem")
+                    || view.run_inbox_action(action_id, window, cx))
+        })
     }
 
     /// Cmd+F that reached the window root while the focused session shows its chat: the chat's own

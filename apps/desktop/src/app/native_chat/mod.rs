@@ -89,6 +89,7 @@ mod paste_watch;
 mod question;
 mod question_exchange;
 mod question_form;
+pub(crate) mod question_steps;
 mod questions_list;
 pub(crate) mod queue;
 mod queued_prompt_panel;

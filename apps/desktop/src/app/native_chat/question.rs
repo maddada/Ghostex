@@ -104,6 +104,7 @@ impl NativeChatView {
                     recommended: false,
                     enabled: !busy,
                     answered: false,
+                    stepped: false,
                     action: json!({"type":"questionOption","index":option_index}),
                 },
                 p,

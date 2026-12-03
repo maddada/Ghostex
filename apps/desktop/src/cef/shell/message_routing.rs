@@ -145,6 +145,8 @@ pub enum BrowserPageMetadataEvent {
     AnnotateRequested,
     /// The Settings hotkey, pressed while the page had the keyboard.
     SettingsRequested,
+    /// One of the question keys (its hotkey id), pressed while the page had the keyboard.
+    QuestionStepRequested(&'static str),
     AddressChanged(String),
     CloseRequested,
     FaviconUrlChanged(Option<String>),
