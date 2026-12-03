@@ -199,6 +199,7 @@ pub const PAGES: &[PageFlags] = &[
         page: "agents",
         keys: &[
             "claudeOneHourPromptCache",
+            "chatStatusLineCommand",
             "piMessagesWhileWorking",
             "customTitleCommand",
             "agentGhostexNote",

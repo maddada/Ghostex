@@ -1,4 +1,5 @@
-//! Settings > Chat > Status line command: one line of the user's own for the Chat Status Line.
+//! Settings > Agents > Claude Code > Chat > Status line command: one line of the user's own for
+//! the Chat Status Line.
 //!
 //! CDXC:AgentHooks 2026-12-03 WHY:
 //! GitHub #1047: the terminal shows whatever the user's own Claude Code `statusLine` prints
@@ -25,9 +26,9 @@ const CHAT_STATUS_LINE_SETTING: &str = "chatStatusLineEnabled";
 const STATUS_COMMAND_TIME_LIMIT: Duration = Duration::from_millis(1500);
 const STATUS_COMMAND_MAX_CHARS: usize = 120;
 
-/// The command Settings > Chat > Status line command holds, `None` while it is empty or the
-/// Chat Status Line extension is off. Unit tests
-/// read no settings file, so they never run a developer's own command.
+/// The command Settings > Agents > Claude Code > Chat > Status line command holds, `None` while it
+/// is empty or the Chat Status Line extension is off. Unit tests read no settings file, so they
+/// never run a developer's own command.
 pub(crate) fn configured_status_command() -> Option<String> {
     if cfg!(test) {
         return None;
@@ -42,12 +43,23 @@ pub(crate) fn configured_status_command() -> Option<String> {
     (!command.is_empty()).then(|| command.to_string())
 }
 
-/// The first line `command` prints with `input` on stdin, or `None` when it cannot start, runs
-/// past the time limit or prints nothing. `run_bounded` ends it with every process it started.
+/// The first line `command` prints with `input` on stdin, or `None` when it cannot start, exits
+/// non-zero, runs past the time limit or prints nothing. `run_bounded` ends it with every process
+/// it started.
 pub(crate) fn run_status_command(command: &str, input: &str) -> Option<String> {
-    let shell = crate::platform::shell::command_shell();
-    let mut process = crate::platform::process::background_command(&shell.executable);
-    process.args(shell.script_args(command));
+    #[cfg(windows)]
+    let process = {
+        let mut process = super::statusline_launch_windows::wrapped_command(command);
+        crate::platform::process::NoConsoleWindow::no_console_window(&mut process);
+        process
+    };
+    #[cfg(not(windows))]
+    let process = {
+        let shell = crate::platform::shell::command_shell();
+        let mut process = crate::platform::process::background_command(&shell.executable);
+        process.args(shell.script_args(command));
+        process
+    };
     let output = run_bounded(
         process,
         RunLimits {
@@ -58,6 +70,9 @@ pub(crate) fn run_status_command(command: &str, input: &str) -> Option<String> {
         },
     )
     .ok()?;
+    if !output.status.success() {
+        return None;
+    }
     first_display_line(&String::from_utf8_lossy(&output.stdout))
 }
 

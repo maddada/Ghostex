@@ -912,7 +912,7 @@ pub fn claude_rows() -> Vec<RowDefinition> {
             id: "statusCommand",
             group: GroupId::Session,
             label: "Status command",
-            description: "What your command in Settings > Chat > Status line command prints",
+            description: "What your command in Settings > Agents > Claude Code > Chat > Status line command prints",
             recommended: false,
             value: value_status_command,
             copy: None,

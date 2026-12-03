@@ -444,18 +444,6 @@
       "agentWritable": true
     },
     {
-      "key": "chatStatusLineCommand",
-      "title": "Status line command",
-      "subtitle": "A command whose first line shows as Status command, a detail you can pin to the Chat Status Line. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin. Claude sessions only.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "string",
-      "default": "",
-      "agentWritable": true
-    },
-    {
       "key": "sessionChatKeepComposerExpanded",
       "title": "While scrolling, the chat box",
       "subtitle": "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll.",
@@ -11643,6 +11631,19 @@
       "type": "boolean",
       "default": true,
       "agentWritable": true
+    },
+    {
+      "key": "chatStatusLineCommand",
+      "title": "Status line command",
+      "subtitle": "A command whose first line shows as Status command, a detail you can pin to the Chat Status Line. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin. Claude sessions only.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "string",
+      "default": "",
+      "powerUserFlag": true,
+      "agentWritable": false
     },
     {
       "key": "claudeMemory",

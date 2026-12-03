@@ -352,7 +352,7 @@ pub struct ContextDetailStatus {
     pub project_dir: Option<String>,
     pub current_dir: Option<String>,
     pub pr: Option<PullRequestInfo>,
-    /// The first line of Settings > Chat > Status line command (Claude only).
+    /// The first line of Settings > Agents > Claude Code > Chat > Status line command (Claude only).
     pub status_command: Option<String>,
     // The chat's own additions.
     pub codex: Option<CodexStatus>,
@@ -426,7 +426,7 @@ pub struct ClaudeStatus {
     pub project_dir: Option<String>,
     pub current_dir: Option<String>,
     pub pr: Option<PullRequestInfo>,
-    /// The first line of Settings > Chat > Status line command (Claude only).
+    /// The first line of Settings > Agents > Claude Code > Chat > Status line command (Claude only).
     pub status_command: Option<String>,
 }
 
