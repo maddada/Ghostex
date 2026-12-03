@@ -305,7 +305,10 @@ fn helper_directory(destination: &Path) -> Step<PathBuf> {
             Err(error) => return Err(save_failure(&error)),
         }
         return Err(Failure::new(
-            BUILD_FAILED,
+            format!(
+                "Ghostex couldn't save Easy Connect on this computer, because {} isn't a folder. Remove it, then try again.",
+                directory.display()
+            ),
             format!("{} is not a folder", directory.display()),
         ));
     }
