@@ -1,0 +1,127 @@
+//! Whether the request being answered may open the password prompt on this computer.
+//!
+//! CDXC:Updates 2026-12-03 DECISION: User, on the Live page for agent CLIs a Linux package
+//! manager installed ("System password prompt"): Update shows the system password prompt and the
+//! package manager installs the new package. The coordinator's brief adds: "A request from the
+//! phone must never leave a password prompt open on an unattended computer." So only a click in
+//! the Ghostex app on this computer opens it, while someone is at the computer: gxserver traces
+//! the request's loopback connection to the process holding it in the kernel's socket table (as
+//! remote_access/ssh_login_trace.rs does; a header or the token proves nothing, every agent here
+//! can read the token), which must be the Ghostex app installed beside this gxserver and run as
+//! this user, and logind must report the user's graphical session active, local and unlocked. The
+//! phone, another computer's Ghostex (their requests arrive through SSH), the web build, the
+//! `ghostex` CLI and agents, and automatic updates never open it; they get the command and Run in
+//! terminal instead. Known limit, the same-user limit: a program running as this user can start
+//! the app or inject code into it, and could as well run `pkexec` itself; it can never change what
+//! the prompt installs (programs.rs, plan.rs).
+use std::net::SocketAddr;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::PathBuf;
+
+use super::programs::{query_text, Program};
+
+/// Proof that the request being answered came from the Ghostex app on this computer while
+/// someone is at it. Only [`request_grant`] makes one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PromptGrant {
+    _proof: (),
+}
+
+/// The grant for the request being answered (`local_port`: this gxserver's local listener).
+pub(crate) async fn request_grant(local_port: u16) -> Option<PromptGrant> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let client = crate::server::request_client_address()?;
+    tokio::task::spawn_blocking(move || grant_for(client, local_port))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn grant_for(client: SocketAddr, local_port: u16) -> Option<PromptGrant> {
+    if !client.ip().is_loopback() {
+        return None;
+    }
+    let pid = crate::remote_access::ssh_login_trace::caller_pid(client, local_port).ok()?;
+    (is_the_app(pid) && someone_at_the_computer()).then_some(PromptGrant { _proof: () })
+}
+
+/// The Ghostex app installed with this gxserver (`<app>/gxserver/bin/gxserver` beside
+/// `<app>/Ghostex`: the Linux packages and the AppImage).
+fn app_executable() -> Option<PathBuf> {
+    let gxserver = std::env::current_exe().ok()?;
+    let app = gxserver.parent()?.parent()?.parent()?.join("Ghostex");
+    std::fs::canonicalize(app).ok()
+}
+
+/// Whether `pid` runs the app's executable as this user. An app an update replaced while it ran
+/// reads as `<path> (deleted)` and still counts.
+fn is_the_app(pid: u32) -> bool {
+    let Some(app) = app_executable() else {
+        return false;
+    };
+    let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else {
+        return false;
+    };
+    let exe = exe.to_string_lossy();
+    let exe = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
+    let same_user = match (
+        std::fs::metadata(format!("/proc/{pid}")),
+        std::fs::metadata("/proc/self"),
+    ) {
+        (Ok(theirs), Ok(ours)) => theirs.uid() == ours.uid(),
+        _ => false,
+    };
+    same_user && std::path::Path::new(exe) == app
+}
+
+/// Whether this user's graphical session (logind's Display session) is active, local and
+/// unlocked, so a prompt opens in front of someone.
+fn someone_at_the_computer() -> bool {
+    let uid = match std::fs::metadata("/proc/self") {
+        Ok(metadata) => metadata.uid().to_string(),
+        Err(_) => return false,
+    };
+    let Ok(display) = query_text(
+        Program::Loginctl,
+        &["show-user", &uid, "-p", "Display", "--value"],
+    ) else {
+        return false;
+    };
+    let session = display.trim();
+    if session.is_empty()
+        || !session
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        return false;
+    }
+    let Ok(facts) = query_text(
+        Program::Loginctl,
+        &[
+            "show-session",
+            session,
+            "-p",
+            "Active",
+            "-p",
+            "Remote",
+            "-p",
+            "LockedHint",
+            "-p",
+            "Type",
+        ],
+    ) else {
+        return false;
+    };
+    let fact = |name: &str| {
+        facts
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+            .map(str::trim)
+    };
+    fact("Active") == Some("yes")
+        && fact("Remote") == Some("no")
+        && fact("LockedHint") != Some("yes")
+        && matches!(fact("Type"), Some("wayland" | "x11" | "mir"))
+}

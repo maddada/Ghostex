@@ -32,6 +32,8 @@ Ids:
                        The tool's install command (offered after its install failed)
   agentCli:<agent id>
                        The command of that agent CLI's last install or update (only after it failed)
+  agentSystemUpdate:<agent id>
+                       The package manager's update of an agent CLI Linux installed (pacman, apt, dnf)
   linuxGoBack          Go back to an older version on a deb or rpm install (--version)
   ghAuthLogin          gh auth login
   glabAuthLogin        glab auth login

@@ -8,4 +8,6 @@ pub(crate) mod npm_age;
 pub(crate) mod opencode;
 pub(crate) mod path_setup;
 pub(crate) mod process;
+pub(crate) mod system_jobs;
+pub(crate) mod system_package;
 pub(crate) mod update_check;

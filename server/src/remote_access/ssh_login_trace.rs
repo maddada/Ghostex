@@ -111,7 +111,9 @@ fn base_name(name: &str) -> String {
 // macOS: `lsof` and `ps`, by absolute path (never PATH).
 
 #[cfg(target_os = "macos")]
-fn caller_pid(client: SocketAddr, server_port: u16) -> Result<u32, String> {
+/// The process at the other end of the loopback connection from `client` to `server_port`
+/// (also agent_cli/system_package/origin.rs).
+pub(crate) fn caller_pid(client: SocketAddr, server_port: u16) -> Result<u32, String> {
     use crate::remote_access::tailnet_owner::{client_process, parse_lsof};
     let listed = run(
         "/usr/sbin/lsof",
@@ -181,7 +183,9 @@ fn run(program: &str, args: &[&str]) -> Result<String, String> {
 // sockets (the SSH server's per-login process hides its own, which is why the command is traced).
 
 #[cfg(target_os = "linux")]
-fn caller_pid(client: SocketAddr, server_port: u16) -> Result<u32, String> {
+/// The process at the other end of the loopback connection from `client` to `server_port`
+/// (also agent_cli/system_package/origin.rs).
+pub(crate) fn caller_pid(client: SocketAddr, server_port: u16) -> Result<u32, String> {
     let inode = ["/proc/net/tcp", "/proc/net/tcp6"]
         .iter()
         .filter_map(|table| std::fs::read_to_string(table).ok())
@@ -295,7 +299,9 @@ fn process_facts(pid: u32) -> Result<ProcessFacts, String> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn caller_pid(_client: SocketAddr, _server_port: u16) -> Result<u32, String> {
+/// The process at the other end of the loopback connection from `client` to `server_port`
+/// (also agent_cli/system_package/origin.rs).
+pub(crate) fn caller_pid(_client: SocketAddr, _server_port: u16) -> Result<u32, String> {
     Err("this computer can't trace an SSH login".to_string())
 }
 

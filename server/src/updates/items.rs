@@ -166,6 +166,24 @@ async fn reread_ended_agents(state: &AppState, usage: &Usage) {
     }
 }
 
+/// Of `ids`, the agents whose listed row updates through the system's package manager
+/// (system_packages.rs), which Update runs together with one password prompt. The row may be
+/// older than the package manager's answer, which the run reads again.
+pub(super) fn system_package_agents(ids: &[String]) -> Vec<String> {
+    let groups = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+    ids.iter()
+        .filter(|id| {
+            groups.values().any(|group| {
+                group
+                    .items
+                    .iter()
+                    .any(|item| item["id"] == id.as_str() && item["systemPackage"].is_object())
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether a kind is checked now: never checked, read again on purpose (`stale`), or its time has
 /// come; Only on Check now (`None`) is never due by itself.
 fn due(check: Option<&GroupCheck>, interval: Option<Duration>) -> bool {
@@ -787,6 +805,10 @@ pub(super) fn method_label(method: &str) -> &str {
 /// User, of a failed Codex row of a connected computer: "i dont see the error when i hover on the i icon". Its tooltip said only "Command exited with exit status: 1.", the job's error, while the reason was in the job's output. The last line the CLI printed now follows the error, the way `agent_cli::endpoint::run_and_wait` reports a failed job.
 fn agent_job_error(job: &Value) -> String {
     let error = job["error"].as_str().unwrap_or("The update failed.");
+    // A system-package update's line already says why (agent_cli/system_jobs.rs).
+    if job["plainError"] == true {
+        return error.to_string();
+    }
     let last_line = job["output"]
         .as_str()
         .unwrap_or_default()
@@ -811,7 +833,7 @@ fn is_major(installed: Option<&str>, latest: Option<&str>) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn item(
+pub(super) fn item(
     id: String,
     kind: &str,
     group: &str,
@@ -837,7 +859,7 @@ fn item(
     item
 }
 
-fn job_active(job: &Value) -> bool {
+pub(super) fn job_active(job: &Value) -> bool {
     matches!(job["status"].as_str(), Some("queued" | "running"))
 }
 
@@ -882,6 +904,11 @@ fn agent_item(agent: &Value, usage: &Usage) -> Option<Value> {
         .as_str()
         .unwrap_or(&definition.binary)
         .to_string();
+    if let Some(package) = agent["systemPackage"].as_object() {
+        return Some(super::system_packages::agent_item(
+            agent, package, id, name, usage,
+        ));
+    }
     let version_line = agent["version"].as_str();
     let installed = version_line.map(|line| version_in(line).unwrap_or_else(|| line.to_string()));
     let latest = agent["updateInstallable"]

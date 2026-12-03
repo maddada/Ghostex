@@ -6,7 +6,8 @@
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
-use super::{install, items, store};
+use super::{install, items, store, system_packages};
+use crate::agent_cli::system_package;
 use crate::domain::read_domain_rpc_params;
 use crate::protocol::{rpc_error, rpc_success};
 use crate::server::{routed_json, AppState, RoutedResponse};
@@ -37,6 +38,11 @@ pub(crate) async fn handle_updates_http(
 
 async fn dispatch(state: &AppState, params: &Map<String, Value>) -> Result<Value, String> {
     let fresh = params.get("fresh").and_then(Value::as_bool) == Some(true);
+    let port = state.config.listeners.local.port;
+    // Whether this request may open the password prompt here (agent_cli/system_package/origin.rs),
+    // traced only when a system-package update is in play.
+    let mut grant = None;
+    let mut traced = false;
     match params
         .get("action")
         .and_then(Value::as_str)
@@ -44,8 +50,12 @@ async fn dispatch(state: &AppState, params: &Map<String, Value>) -> Result<Value
     {
         "list" => {}
         "install" => {
+            grant = system_package::request_grant(port).await;
+            traced = true;
             let ids: Vec<String> = if params.get("all").and_then(Value::as_bool) == Some(true) {
-                update_all_ids(&items::list(state, false).await)
+                let mut items = items::list(state, false).await;
+                system_packages::present(&mut items, grant);
+                update_all_ids(&items)
             } else {
                 params
                     .get("ids")
@@ -56,7 +66,7 @@ async fn dispatch(state: &AppState, params: &Map<String, Value>) -> Result<Value
                     .map(str::to_string)
                     .collect()
             };
-            install::start(state, ids, "request");
+            install::start(state, ids, "request", grant);
         }
         "setAuto" => {
             let id = params
@@ -87,7 +97,11 @@ async fn dispatch(state: &AppState, params: &Map<String, Value>) -> Result<Value
         }
         _ => return Err("Unknown updates action.".to_string()),
     }
-    let items = items::list(state, fresh).await;
+    let mut items = items::list(state, fresh).await;
+    if !traced && system_packages::wants_grant(&items) {
+        grant = system_package::request_grant(port).await;
+    }
+    system_packages::present(&mut items, grant);
     // A row its own Settings page is updating (an agent job queued behind another install) runs
     // too, so the desktop keeps reading the list until it ends.
     let running = store::any_running() || items.iter().any(|item| item["state"] == "updating");
