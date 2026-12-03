@@ -11,9 +11,9 @@
 use serde_json::{json, Value};
 
 use crate::core::Core;
-use crate::keys::SessionKey;
+use crate::keys::{ProjectKey, SessionKey};
 use crate::sidebar_view::{
-    DropLanding, DropWrites, SidebarInputs, SidebarViewModel, TreeDropTarget,
+    DropLanding, DropWrites, ProjectSessionOrder, SidebarInputs, SidebarViewModel, TreeDropTarget,
 };
 
 use super::inventory::{group_by_id, group_of_session};
@@ -485,15 +485,26 @@ fn drop_writes(
             }
             Some("syncSessionOrder") => {
                 writes.group_id = text("groupId")?.to_string();
-                writes.order = Some(
-                    message
-                        .get("sessionIds")?
-                        .as_array()?
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect(),
-                );
+                let order: Vec<String> = message
+                    .get("sessionIds")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                // A project's rows are drawn by `sidebarOrder` under Manual session order, and
+                // `updateSessionOrder` writes `(index + 1) * 1000` for every id it is given.
+                if inputs.settings.project_session_order == ProjectSessionOrder::Manual
+                    && ProjectKey::parse_sidebar_group_id(&writes.group_id).is_some()
+                {
+                    writes.sidebar_orders.extend(
+                        order
+                            .iter()
+                            .enumerate()
+                            .map(|(index, id)| (id.clone(), ((index + 1) * 1000) as i64)),
+                    );
+                }
+                writes.order = Some(order);
             }
             Some("moveSessionToGroup") => {
                 let target = group_by_id(core, inputs, text("groupId")?)?;

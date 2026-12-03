@@ -345,6 +345,9 @@ pub const PINNED_SESSION_ORDER_SETTING_KEY: &str = "pinnedSessionOrder";
 /// The setting behind Settings > Sidebar's Session order, shown while the Unified sidebar is on.
 pub const UNIFIED_SESSION_ORDER_SETTING_KEY: &str = "unifiedSessionOrder";
 
+/// The setting behind Settings > Sidebar's Session order, shown while the Project sidebar is on.
+pub const PROJECT_SESSION_ORDER_SETTING_KEY: &str = "projectSessionOrder";
+
 /// How pinned sessions are ordered, in the Project sidebar's Pinned and among the Unified
 /// sidebar's pinned cards.
 ///
@@ -368,6 +371,34 @@ pub enum UnifiedSessionOrder {
     Alphabetical,
     /// Newest session first, by when it was created.
     Created,
+}
+
+/// How the Project sidebar orders the sessions of its Working and Sessions sections; see
+/// `ordering::order_kind` for the rule.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProjectSessionOrder {
+    /// Needs you first, then the working stint, then the last interaction (`sort_by_activity`).
+    #[default]
+    Recent,
+    /// By title, A to Z.
+    Alphabetical,
+    /// Newest session first, by when it was created.
+    Created,
+    /// The order the user drags the sessions into (`sidebarOrder`); nothing moves a row on its
+    /// own, and a new session leads until it is moved.
+    Manual,
+}
+
+impl ProjectSessionOrder {
+    /// The saved value: `alphabetical`, `created` or `manual`; anything else is Recent.
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("alphabetical") => Self::Alphabetical,
+            Some("created") => Self::Created,
+            Some("manual") => Self::Manual,
+            _ => Self::Recent,
+        }
+    }
 }
 
 impl UnifiedSessionOrder {
@@ -450,6 +481,9 @@ pub struct SidebarSettings {
     pub unified_working_section: bool,
     /// The Unified sidebar's Session order (`unifiedSessionOrder`, Recent by default).
     pub unified_session_order: UnifiedSessionOrder,
+    /// The Project sidebar's Session order (`projectSessionOrder`, Recent by default); Manual also
+    /// sets `sort_mode` to Manual.
+    pub project_session_order: ProjectSessionOrder,
     /// The Unified sidebar's own hover strip (`unifiedSessionCardHoverButtons`); `session_card_hover_buttons`
     /// stays the Project sidebar's.
     pub unified_card_hover_buttons: Value,
@@ -517,6 +551,7 @@ impl Default for SidebarSettings {
             unified_sidebar: false,
             unified_working_section: true,
             unified_session_order: UnifiedSessionOrder::Recent,
+            project_session_order: ProjectSessionOrder::Recent,
             unified_card_hover_buttons: Value::Null,
             unified_group_by_project: false,
             group_sessions_by_tags: false,
@@ -543,6 +578,11 @@ impl SidebarSettings {
                 .and_then(Value::as_bool)
                 .unwrap_or(fallback)
         };
+        let project_session_order = ProjectSessionOrder::from_setting(
+            settings
+                .get(PROJECT_SESSION_ORDER_SETTING_KEY)
+                .and_then(Value::as_str),
+        );
         Self {
             enable_session_parking: boolean(
                 "enableSessionParking",
@@ -561,7 +601,13 @@ impl SidebarSettings {
                 .get("sidebarSessionTagListItems")
                 .cloned()
                 .unwrap_or(Value::Null),
-            sort_mode,
+            // CDXC:Sidebar 2026-12-03 WHY: Manual order is the one thing that makes the drag
+            // pipeline (`sidebar_drag/session_move.rs`) accept an in-section move of an unpinned row.
+            sort_mode: if project_session_order == ProjectSessionOrder::Manual {
+                SessionSortMode::Manual
+            } else {
+                sort_mode
+            },
             session_card_hover_buttons: settings
                 .get("sessionCardHoverButtons")
                 .cloned()
@@ -601,6 +647,7 @@ impl SidebarSettings {
                     .get(UNIFIED_SESSION_ORDER_SETTING_KEY)
                     .and_then(Value::as_str),
             ),
+            project_session_order,
             unified_card_hover_buttons: settings
                 .get("unifiedSessionCardHoverButtons")
                 .cloned()

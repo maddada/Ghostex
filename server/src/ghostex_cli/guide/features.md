@@ -1243,6 +1243,17 @@ its agent stops. The session you have open, and a working session with an
 unanswered question (pink), stay in Sessions. Pinned, draft, parked and snoozed
 sessions keep their own sections (`groupWorkingSessions`).
 
+**Session order** in the Project sidebar (More menu > Sort & Filter, and
+Settings > Sidebar while the Project sidebar is selected, `projectSessionOrder`)
+sets how the Working and Sessions sections are sorted. Recent activity, the
+default, moves a session up when it needs you, starts working or you send it a
+message. For a list that stays put, pick Alphabetical (by title) or Created
+(newest first): a session then keeps its place when it works, finishes or you
+open it. Manual (drag to rearrange) never moves a session on its own: drag a
+session to where you want it, and a new session appears at the top until you
+move it. Pinned, Drafts, Parked and Snoozed sessions are not affected. The phone
+does not follow this setting.
+
 **Hide projects without sessions** (same two places, off by default,
 `sidebarHideProjectsWithoutSessions`) leaves projects with no session in any state
 out of the Project sidebar. The open project always stays, and a Show all projects
@@ -7697,7 +7708,7 @@ agents, a connection from either side is enough.
   order), project groups, Project or Unified sidebar, Computers,
   Merge copies of the same repository, Worktree sessions, the Spaces switch, Show Ghostex AI on all Spaces, Hide projects
   without sessions, Group working sessions, session parking, Pinned order, the
-  Unified sidebar's Moving section, Session order, Group by project, Group
+  Project sidebar's Session order, the Unified sidebar's Moving section, Session order, Group by project, Group
   sessions by tags and project order, and your Session Tags (the tags you made
   and the tag list's order, including where the status entries stand). A change
   shows on your other computers within a minute, without a restart. A project
