@@ -138,6 +138,19 @@ fn easy_connect_devices(paths: &GxserverPaths) -> Vec<NoticeDevice> {
         .collect()
 }
 
+/// Easy Connect is turned on, so Ghostex's helper will start and serve its address.
+fn easy_connect_on(paths: &GxserverPaths) -> bool {
+    crate::storage::open_gxserver_database(paths)
+        .ok()
+        .and_then(|db| {
+            super::repository::read_tailcat_state_or_default(
+                &super::repository::TailcatRepository::new(&db),
+            )
+            .ok()
+        })
+        .is_some_and(|state| state.enabled)
+}
+
 fn paired_devices(paths: &GxserverPaths) -> Vec<RemotePairedDeviceRecord> {
     crate::storage::open_gxserver_database(paths)
         .ok()
@@ -232,7 +245,11 @@ fn device_statuses(
 }
 
 /// The notice as a client draws it.
-pub(crate) fn view(notice: &HelperNotice, current: &[RemotePairedDeviceRecord]) -> Value {
+pub(crate) fn view(
+    notice: &HelperNotice,
+    current: &[RemotePairedDeviceRecord],
+    easy_connect_on: bool,
+) -> Value {
     let devices: Vec<Value> = device_statuses(notice, current)
         .into_iter()
         .map(|(device, status)| {
@@ -250,9 +267,13 @@ pub(crate) fn view(notice: &HelperNotice, current: &[RemotePairedDeviceRecord]) 
         .filter(|device| device["status"] == "waiting")
         .count();
     // Pending: the helper has not served its address yet this start (it may still be downloading),
-    // so a client keeps asking instead of taking `show: false` as the answer for this run.
-    let pending =
-        !notice.settled && notice.changed_at_ms.is_none() && !notice.seen && !devices.is_empty();
+    // so a client keeps asking instead of taking `show: false` as the answer for this run. With
+    // Easy Connect off no helper starts, so nothing is pending until it is turned on.
+    let pending = easy_connect_on
+        && !notice.settled
+        && notice.changed_at_ms.is_none()
+        && !notice.seen
+        && !devices.is_empty();
     json!({
         "show": notice.changed_at_ms.is_some() && !notice.seen && waiting > 0,
         "pending": pending,
@@ -293,11 +314,15 @@ pub(crate) fn handle_endpoint(
 ) -> Result<Value> {
     let path = notice_path(paths);
     let Some(mut notice) = read_file(&path) else {
-        return Ok(view(&HelperNotice::default(), &[]));
+        return Ok(view(&HelperNotice::default(), &[], false));
     };
     if params.get("op").and_then(Value::as_str) == Some("done") && !notice.seen {
         notice.seen = true;
         write(&path, &notice)?;
     }
-    Ok(view(&notice, &paired_devices(paths)))
+    Ok(view(
+        &notice,
+        &paired_devices(paths),
+        easy_connect_on(paths),
+    ))
 }

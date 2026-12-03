@@ -18,6 +18,9 @@ const ALL_RECONNECTED_LINGER: Duration = Duration::from_secs(2);
 /// Connect a device opens after a moment (it reads this computer's state first); until then no
 /// dialog being up does not mean the user closed it.
 const CONNECT_OPENS_WITHIN: Duration = Duration::from_secs(6);
+/// How long the app keeps asking while the helper's new address is not known yet (a slow or
+/// failed download); the notice then waits for the next run.
+const PENDING_GIVES_UP_AFTER: Duration = Duration::from_secs(10 * 60);
 /// How often a due notice looks again while another dialog is up.
 const WAIT_FOR_OTHER_DIALOG: Duration = Duration::from_secs(5);
 
@@ -91,6 +94,7 @@ impl GhostexGpuiApp {
         }
         self.easy_connect_helper_notice.checked = true;
         cx.spawn(async move |this, cx| {
+            let asked_since = std::time::Instant::now();
             let view = loop {
                 let Ok(view) = gx_rpc(None, ENDPOINT, json!({ "op": "read" })).await else {
                     // An older gxserver has no such notice; any other failure asks again next time.
@@ -103,7 +107,9 @@ impl GhostexGpuiApp {
                 }
                 // On the first start after an update the helper is still downloading, so whether
                 // its address changed is not known yet: ask again until it is.
-                if view["pending"].as_bool() != Some(true) {
+                if view["pending"].as_bool() != Some(true)
+                    || asked_since.elapsed() >= PENDING_GIVES_UP_AFTER
+                {
                     return;
                 }
                 cx.background_executor().timer(POLL_EVERY).await;
