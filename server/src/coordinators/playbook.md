@@ -154,8 +154,8 @@ Right after `start-thread`:
    it anything else. On a failure, or a report that your message did not reach it, read its chat and
    send once more; if that fails too, tell the user.
    On `starting` (another computer was slow to answer), do not start another: Ghostex finishes the
-   start by itself and tells you if a step fails. The thread shows in `ghostex coordinator status`
-   once it exists.
+   start by itself and sends you one message when it ends: the thread's ref once it started, or the
+   step that failed. The thread shows in `ghostex coordinator status` once it exists.
 2. Unasked, link every issue, PR, ticket or other tracked item the task is about, one call each, and
    again when a follow-up brings a new one (nothing links by itself):
    `ghostex link add <ABC-123|url|#123|owner/repo#123> --session <thread ref>` (`--issue` for a bare

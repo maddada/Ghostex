@@ -146,7 +146,7 @@ fn titlebar_help_popup_header() -> impl IntoElement {
                         .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(titlebar_active_text_color())
-                        .child("Ghostex Help"),
+                        .child(ghostex_i18n::tr("Ghostex Help")),
                 )
                 .child(
                     div()

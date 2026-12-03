@@ -113,15 +113,29 @@ fn released_manifest_path() -> Option<PathBuf> {
     find_above_executable("released-components.json")
 }
 
-fn sealed_from(path: Option<PathBuf>, name: &str) -> Option<SealedComponent> {
+fn sealed_from(path: Option<PathBuf>, name: &str, platform: &str) -> Option<SealedComponent> {
     let manifest: Value = serde_json::from_str(&std::fs::read_to_string(path?).ok()?).ok()?;
-    sealed_in(&manifest, name, &platform_dir())
+    sealed_in(&manifest, name, platform)
 }
 
 /// The sealed component `name` for this platform: the app's sealed manifest, else (a local build)
 /// the released component it carries, or `None` when it has neither (an app released before it).
 pub(crate) fn sealed(name: &str) -> Option<SealedComponent> {
-    sealed_from(manifest_path(), name).or_else(|| sealed_from(released_manifest_path(), name))
+    sealed_on(name, &platform_dir())
+}
+
+/// The platform of a component that is the same everywhere (a language file).
+pub(crate) const ANY_PLATFORM: &str = "any";
+
+/// [`sealed`] for `platform` (`<os>-<arch>`, or [`ANY_PLATFORM`]).
+pub(crate) fn sealed_on(name: &str, platform: &str) -> Option<SealedComponent> {
+    sealed_from(manifest_path(), name, platform)
+        .or_else(|| sealed_from(released_manifest_path(), name, platform))
+}
+
+/// The first `name` beside or above gxserver's own executable (see [`manifest_path`]).
+pub(crate) fn file_above_executable(name: &str) -> Option<PathBuf> {
+    find_above_executable(name)
 }
 
 pub(crate) fn sealed_in(manifest: &Value, name: &str, platform: &str) -> Option<SealedComponent> {

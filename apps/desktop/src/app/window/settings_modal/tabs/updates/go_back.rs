@@ -40,7 +40,7 @@ impl UpdatesTab {
         }
         rows.push(settings_list_item_wrapped(
             p,
-            div().child("Older versions"),
+            div().child(ghostex_i18n::tr("Older versions")),
             muted(
                 p,
                 "Every earlier version of Ghostex can be downloaded from GitHub.",

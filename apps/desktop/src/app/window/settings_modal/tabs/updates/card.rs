@@ -485,7 +485,7 @@ impl UpdatesTab {
                     .text_size(px(12.0))
                     .text_color(hsla(p.muted))
                     .child(spinner(p, &format!("updates-updating-{id}"), 13.0))
-                    .child("Updating")
+                    .child(ghostex_i18n::tr("Updating"))
                     .into_any_element(),
             )
         } else if state == "needsYou" {
@@ -580,7 +580,7 @@ impl UpdatesTab {
                         .text_ellipsis()
                         .text_size(px(12.0))
                         .text_color(hsla(p.muted))
-                        .child("Auto-update"),
+                        .child(ghostex_i18n::tr("Auto-update")),
                 )
         });
 
@@ -680,7 +680,7 @@ fn release_link(
         .text_color(hsla(p.muted))
         .hover(move |this| this.text_color(hsla(hover)))
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-        .child("Release page")
+        .child(ghostex_i18n::tr("Release page"))
         .into_any_element()
 }
 

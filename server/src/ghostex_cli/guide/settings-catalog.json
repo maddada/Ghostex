@@ -3,6 +3,64 @@
   "generatedBy": "packages/settings-catalog",
   "settings": [
     {
+      "key": "language",
+      "title": "Language",
+      "subtitle": "The language of Ghostex's own menus and settings. Chats and what agents write stay as they are. Default: English.",
+      "tab": "experience",
+      "tabTitle": "Experience",
+      "section": "experience",
+      "sectionTitle": "Experience",
+      "type": "enum",
+      "default": "en",
+      "options": [
+        {
+          "label": "English",
+          "value": "en"
+        },
+        {
+          "label": "Bahasa Indonesia",
+          "value": "id"
+        },
+        {
+          "label": "Русский",
+          "value": "ru"
+        },
+        {
+          "label": "简体中文",
+          "value": "zh-CN"
+        },
+        {
+          "label": "日本語",
+          "value": "ja"
+        },
+        {
+          "label": "Français",
+          "value": "fr"
+        },
+        {
+          "label": "Deutsch",
+          "value": "de"
+        },
+        {
+          "label": "Português (Brasil)",
+          "value": "pt-BR"
+        },
+        {
+          "label": "Español",
+          "value": "es"
+        },
+        {
+          "label": "Polski",
+          "value": "pl"
+        },
+        {
+          "label": "Türkçe",
+          "value": "tr"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "experiencePreset",
       "title": "Experience",
       "subtitle": "Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box in Auto mode, one-line status while agents work, and a clean sidebar with names only. Regular: mode picker and Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.",
@@ -11337,6 +11395,18 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "claudePromptSuggestions",
+      "title": "Suggested prompts",
+      "subtitle": "After each reply in a Native chat, Claude guesses your next message: the empty chat box shows it as faint text (Tab puts it in the box), and the phone shows it as a pill above the chat box. Ghostex turns them on or off for its Claude chats, whatever Claude Code's own setting says. Turning it off hides them right away; turning it on applies to Claude sessions started or resumed after you change it.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": true,
       "agentWritable": true
     },
     {

@@ -741,7 +741,9 @@ impl AccountsTab {
                 "No computer connected",
                 Some(
                     div()
-                        .child("Connect to a computer to manage its accounts.")
+                        .child(ghostex_i18n::tr(
+                            "Connect to a computer to manage its accounts.",
+                        ))
                         .into_any_element(),
                 ),
                 None,

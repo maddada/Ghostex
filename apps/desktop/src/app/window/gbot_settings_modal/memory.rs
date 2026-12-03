@@ -297,7 +297,7 @@ impl GpuiGbotSettingsModalWindow {
                         div()
                             .text_size(px(13.0))
                             .text_color(hsla(p.foreground))
-                            .child("MEMORY.md"),
+                            .child(ghostex_i18n::tr("MEMORY.md")),
                     )
                     .child(
                         div()

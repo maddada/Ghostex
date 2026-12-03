@@ -436,7 +436,7 @@ impl AccountsTab {
                 .tooltip(tooltip_text(format!(
                     "{reason} Ghostex turned Auto-switch off for this account. Set Use this account back to Automatically, reconnect it, or pick it for a session when its access works again."
                 )))
-                .child("Subscription access disabled")
+                .child(ghostex_i18n::tr("Subscription access disabled"))
         });
         h_flex()
             .px(px(DETAIL_INSET))
@@ -846,7 +846,7 @@ impl AccountsTab {
                     div()
                         .text_size(px(14.0))
                         .text_color(hsla(p.foreground))
-                        .child("Advanced"),
+                        .child(ghostex_i18n::tr("Advanced")),
                 )
                 .child(
                     div()
@@ -856,7 +856,7 @@ impl AccountsTab {
                         .text_ellipsis()
                         .text_size(px(12.5))
                         .text_color(hsla(p.muted))
-                        .child("Session badge, account number"),
+                        .child(ghostex_i18n::tr("Session badge, account number")),
                 )
                 .into_any_element(),
         );
@@ -1217,7 +1217,7 @@ fn placeholder_select(p: &SettingsPalette, select: AnyElement) -> AnyElement {
                 .items_center()
                 .text_size(px(14.0))
                 .text_color(hsla(p.muted))
-                .child("Swap with…"),
+                .child(ghostex_i18n::tr("Swap with…")),
         )
         .into_any_element()
 }

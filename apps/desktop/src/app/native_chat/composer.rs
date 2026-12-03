@@ -818,11 +818,26 @@ impl NativeChatView {
         } else {
             metrics.expanded_line_height_px
         } * s;
-        let placeholder_line = input
-            .read(cx)
-            .value()
-            .is_empty()
-            .then(|| self.input_placeholder.lines().next().unwrap_or_default())
+        // The suggested next message stands in the hint's place, with the Tab key that takes it
+        // (CDXC:SessionChat 2026-12-03 in gx-chat-core composer/next_message.rs).
+        let next_message = self.snapshot["composerNextMessage"]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+        let input_empty = input.read(cx).value().is_empty();
+        let next_message =
+            next_message.filter(|_| input_empty && super::keyboard::prompt_suggestions_on());
+        let placeholder_line = input_empty
+            .then(|| {
+                next_message.clone().unwrap_or_else(|| {
+                    self.input_placeholder
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+            })
             .filter(|line| !line.is_empty());
         let content = div()
             .flex()
@@ -906,17 +921,28 @@ impl NativeChatView {
                         // gpui-component's TextElement shapes placeholder lines without ellipsis;
                         // TextareaState keeps the placeholder string for accessibility with transparent ink.
                         .when_some(placeholder_line, |this, line| {
+                            let suggested = next_message.is_some();
                             this.child(
                                 div()
                                     .absolute()
                                     .top_0()
                                     .left_0()
                                     .right(px(2.0 * s))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0 * s))
                                     .text_size(px(14.0 * s))
                                     .line_height(px(editor_line_height))
                                     .text_color(p.muted.opacity(0.6))
-                                    .truncate()
-                                    .child(line.to_owned()),
+                                    .child(div().min_w_0().flex_1().truncate().child(line))
+                                    .when(suggested, |row| {
+                                        row.child(super::ask_card::keycap(
+                                            "Tab".to_owned(),
+                                            false,
+                                            false,
+                                            p,
+                                        ))
+                                    }),
                             )
                         })
                         .child(

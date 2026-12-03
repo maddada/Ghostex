@@ -643,7 +643,7 @@ impl GpuiWorkLinkPickerModalWindow {
                         .flex_shrink_0()
                         .text_size(px(11.5))
                         .text_color(hsla(p.accent))
-                        .child("Linked"),
+                        .child(ghostex_i18n::tr("Linked")),
                 )
             })
             .into_any_element()

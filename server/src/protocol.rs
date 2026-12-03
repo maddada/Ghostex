@@ -438,6 +438,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/moveProjectFolder" => remote_blocked(path),
         // The GPUI web build's settings (server/shared_settings_watch.rs): this computer's own clients.
         "/api/readSharedSettings" => full_local(path),
+        // The app's language files (server/src/languages.rs): the desktop and the web page read
+        // their Language's file and its download from this computer.
+        crate::languages::LANGUAGES_ENDPOINT => full_local(path),
         "/api/readAgentSettings"
         | "/api/updateAgentSettings"
         | "/api/ingestAgentHookEvent"

@@ -807,6 +807,13 @@ impl SidebarViewModel {
             {
                 drawn_focus.active_group_id = Some(entry.clone());
             }
+            // A thread drawn under another computer's coordinator: that coordinator's entry.
+            if let Some((_, _, to)) = outcome.thread_moves.iter().find(|(from, session, _)| {
+                drawn_focus.focused_session_id.as_deref() == Some(session.as_str())
+                    && drawn_focus.active_group_id.as_deref() == Some(from.as_str())
+            }) {
+                drawn_focus.active_group_id = Some(to.clone());
+            }
             project_copies = outcome.copies;
             merged_project_rows = outcome.rows;
         }
@@ -1163,6 +1170,33 @@ fn foreign_session_row(
     inputs: &SidebarInputs,
     context: &RowContext<'_>,
 ) -> Option<RowRef> {
+    borrowed_session_row(
+        &mut state.box_rows,
+        &mut state.next_row_id,
+        &mut state.work,
+        store,
+        own_machine,
+        parent,
+        thread,
+        inputs,
+        context,
+    )
+}
+
+/// [`foreign_session_row`] with its row cache and counters passed in, for the one list of every
+/// computer (`merged.rs`), which keeps its own.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn borrowed_session_row(
+    rows: &mut BTreeMap<SessionKey, RowRef>,
+    next_row_id: &mut u64,
+    work: &mut SidebarUpdateWork,
+    store: &PresentationStore,
+    own_machine: &MachineId,
+    parent: Option<&SessionKey>,
+    thread: &ghostex_gx_protocol::presentation::PresentationRemoteThread,
+    inputs: &SidebarInputs,
+    context: &RowContext<'_>,
+) -> Option<RowRef> {
     let machine = store
         .machine_for_server_session(&thread.server_id, &thread.project_id, &thread.session_id)
         .filter(|machine| machine != own_machine)?;
@@ -1190,7 +1224,7 @@ fn foreign_session_row(
         .machine(machine_id)
         .map(|tab| tab.short_name.trim().to_string())
         .filter(|short| !short.is_empty());
-    if let Some(row) = state.box_rows.get(&key).filter(|row| {
+    if let Some(row) = rows.get(&key).filter(|row| {
         row.row.coordinator_parent.as_ref() == parent
             && row.row.thread_state == thread.thread_state
             && row.row.computer_name.as_deref() == Some(computer_name.as_str())
@@ -1213,13 +1247,13 @@ fn foreign_session_row(
     row.thread_state = thread.thread_state.clone();
     row.computer_name = Some(computer_name);
     row.machine_short_name = short_name;
-    state.next_row_id += 1;
-    state.work.rows_built += 1;
+    *next_row_id += 1;
+    work.rows_built += 1;
     let row = RowRef {
-        id: state.next_row_id,
+        id: *next_row_id,
         row: Arc::new(row),
     };
-    state.box_rows.insert(key, row.clone());
+    rows.insert(key, row.clone());
     Some(row)
 }
 

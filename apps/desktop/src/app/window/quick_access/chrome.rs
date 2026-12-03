@@ -336,7 +336,8 @@ const FOOTER_WIDEST_PRIMARY_ACTION: &str = "Restore";
 /// User: "stuff is cut off here please fix" (the Files tab cut mid-word under Focus and Actions on
 /// the Sessions tab). No tab label is ever cut: when the row does not fit, the tabs' ⌘1 to ⌘5 go
 /// first, then the words Focus/Run/... and Actions (their key caps stay), before anything clips.
-/// The widths are measured in the UI font, so a longer Return label or another font still fits.
+/// The widths are measured in the UI font, so a longer Return label, a translated Actions or another
+/// font still fits.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum FooterFit {
     Full,
@@ -350,6 +351,7 @@ impl FooterFit {
         width: f32,
         tabs: &[(SharedString, SharedString, bool)],
         primary_action: &str,
+        actions_word: &str,
         actions_keycap: &str,
     ) -> Self {
         let text = |text: &str, size: f32| -> f32 {
@@ -402,13 +404,13 @@ impl FooterFit {
             } else {
                 primary(primary_action, with_words)
             };
-            primary + action("Actions", actions_keycaps, with_words)
+            primary + action(actions_word, actions_keycaps, with_words)
         };
         // The tabs' hotkeys are decided with room kept for the widest Return label, so they do
         // not come and go as the tab or the selected row changes the label (or hides it).
         let steady_right = primary(primary_action, true)
             .max(primary(FOOTER_WIDEST_PRIMARY_ACTION, true))
-            + action("Actions", actions_keycaps, true);
+            + action(actions_word, actions_keycaps, true);
         // A point of slack for rounding in the text system.
         let room = width - FOOTER_PAD_X * 2.0 - FOOTER_GAP - 1.0;
         if tab_words + tab_hotkeys + steady_right <= room {
@@ -447,11 +449,13 @@ pub(crate) fn quick_access_footer<V: 'static>(
     } else {
         "Ctrl"
     };
+    let actions_word = ghostex_i18n::tr("Actions");
     let fit = FooterFit::choose(
         window,
         f32::from(window.viewport_size().width),
         tabs,
         primary_action,
+        actions_word,
         actions_keycap,
     );
     let show_tab_hotkeys = fit == FooterFit::Full;
@@ -563,7 +567,7 @@ pub(crate) fn quick_access_footer<V: 'static>(
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     on_actions(this, window, cx);
                 }))
-                .when(show_action_words, |this| this.child("Actions"))
+                .when(show_action_words, |this| this.child(actions_word))
                 .child(
                     h_flex()
                         .gap(px(FOOTER_KEYCAP_PAIR_GAP))

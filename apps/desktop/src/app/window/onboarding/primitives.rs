@@ -958,5 +958,5 @@ pub(crate) fn guide_button(s: S, id: impl Into<SharedString>) -> Stateful<Div> {
         .text_color(hex(0xeef1f7))
         .whitespace_nowrap()
         .cursor_pointer()
-        .child("Install guide")
+        .child(ghostex_i18n::tr("Install guide"))
 }

@@ -294,6 +294,23 @@ pub fn overall(value: &dyn Fn(&str) -> Value) -> Option<Preset> {
         .find(|preset| matches.iter().all(|area| area.contains(preset)))
 }
 
+/// Whether a Native chat offers Switch to Terminal-based, read from a settings file's saved keys
+/// (`settings`; a key it does not hold reads as its default). Off only while the whole of
+/// Experience is on Regular, as the Experience row shows it.
+///
+/// CDXC:Experience 2026-12-03 DECISION:
+/// User: "when user picks "Regular" experience please don't show this [Switch to Terminal-based] just show switching from terminal based to native, not other way around". On Regular a Native chat offers no way to Terminal-based (its ••• row, its chat box button, the cards' Terminal view buttons, the toggle hotkey); Switch to Native stays. Chill and Advanced keep both. The phone reads its own Experience the same way (apps/mobile/app src/settings/experience.ts `composerRowSettings`).
+/// SEE-ALSO: packages/gx-chat-core/src/extras/native_switch.rs (`switch_to_terminal_based_hidden`), apps/desktop/src/app/session_chat/drafts_and_attachments.rs (the host gate).
+pub fn offers_switch_to_terminal_based(settings: &serde_json::Map<String, Value>) -> bool {
+    overall(&|key: &str| {
+        settings
+            .get(key)
+            .cloned()
+            .or_else(|| crate::default_value(key).map(|value| value.to_json().to_value()))
+            .unwrap_or(Value::Null)
+    }) != Some(Preset::Regular)
+}
+
 /// The preset an area's row selects; `None` is Custom. An area that matches several presets shows
 /// the one the whole of Experience is on, else the one most other areas match, else the calmest.
 pub fn shown(area: &Area, value: &dyn Fn(&str) -> Value) -> Option<Preset> {

@@ -464,7 +464,7 @@ impl GpuiBrowserHistoryModalWindow {
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.request(true, cx);
                     }))
-                    .child("Load more")
+                    .child(ghostex_i18n::tr("Load more"))
                     .into_any_element(),
             );
         }
@@ -621,7 +621,7 @@ impl GpuiBrowserHistoryModalWindow {
                     .min_w_0()
                     .text_size(px(12.5))
                     .text_color(hsla(p.muted))
-                    .child("Browser History"),
+                    .child(ghostex_i18n::tr("Browser History")),
             )
             .children(can_open.then(|| {
                 h_flex()
@@ -641,7 +641,7 @@ impl GpuiBrowserHistoryModalWindow {
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.open_entry(this.selected, cx);
                     }))
-                    .child("Open in New Tab")
+                    .child(ghostex_i18n::tr("Open in New Tab"))
                     .child(quick_access_keycap(&p, "↵"))
             }))
             .into_any_element()

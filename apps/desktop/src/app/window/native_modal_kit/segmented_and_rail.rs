@@ -65,7 +65,7 @@ pub(crate) fn modal_segmented_control_with_extras<V: 'static>(
         h_flex()
             .id((id, index))
             .role(gpui::Role::RadioButton)
-            .aria_label(item.label)
+            .aria_label(ghostex_i18n::tr(item.label))
             .aria_toggled(a11y_toggled(pressed))
             .flex_1()
             .flex_basis(px(0.0))
@@ -107,7 +107,7 @@ pub(crate) fn modal_segmented_control_with_extras<V: 'static>(
             .children(item.icon.map(|icon| {
                 modal_icon(icon, 16.0, if pressed { active_text } else { text }).flex_shrink_0()
             }))
-            .child(item.label)
+            .child(ghostex_i18n::tr(item.label))
             .children(extra)
     });
     h_flex()
@@ -264,7 +264,7 @@ pub(crate) fn modal_raised_tab_rail<V: 'static>(
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(item.label.clone()),
+                    .child(tr_text(item.label.clone())),
             )
             .children(item.trailing.clone().map(|hint| {
                 div()
@@ -361,7 +361,7 @@ pub(crate) fn modal_bordered_segmented_control<V: 'static>(
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(item.label.clone()),
+                    .child(tr_text(item.label.clone())),
             )
             .children(item.dot.map(|dot| {
                 div()

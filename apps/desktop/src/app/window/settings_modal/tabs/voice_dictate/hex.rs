@@ -632,7 +632,7 @@ impl VoiceAgentTab {
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
-                .child("This is the command Ghostex will run:")
+                .child(ghostex_i18n::tr("This is the command Ghostex will run:"))
                 .into_any_element(),
             command_block(p, command),
             div()
