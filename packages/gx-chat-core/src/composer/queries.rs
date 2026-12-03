@@ -73,8 +73,9 @@ pub fn transcript_menu(
     selection: &str,
     question_active: bool,
     quote_pills: bool,
+    agent_text: bool,
 ) -> Vec<ReferenceMenuRow> {
-    transcript_menu_rows(href, selection, question_active, quote_pills)
+    transcript_menu_rows(href, selection, question_active, quote_pills, agent_text)
 }
 
 /// The toast a blocked Send raises.
