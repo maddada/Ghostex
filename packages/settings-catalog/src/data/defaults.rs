@@ -802,7 +802,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("darkThemePreset", J::Str("custom")),
     ("lightThemePreset", J::Str("custom")),
     ("themeSidebarContrast", J::Num(0.0)),
+    ("themeSidebarContrastLight", J::Num(0.0)), // Light setup twin (setups.rs)
     ("themeWorkAreaContrast", J::Num(0.0)),
+    ("themeWorkAreaContrastLight", J::Num(0.0)), // Light setup twin (setups.rs)
     (
         "themeRoles",
         J::Obj(&[
@@ -1071,6 +1073,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("showActivePaneOutline", J::Bool(false)),
     // The default dark look's pane outline since 2026-11-22 (see `darkThemePreset`); #d8664f before.
     ("workspaceActivePaneBorderColor", J::Str("#5581a9")),
+    ("workspaceActivePaneBorderColorLight", J::Str("#5581a9")), // Light setup twin (setups.rs)
     // CDXC:Settings 2026-11-08 DECISION: User: "to show traffic lights on macos when sidebar is collapsed (default to yes)". On: the window's buttons stay with the sidebar collapsed, as they did before the 2026-11-06 floating-sidebar change (GitHub #432), which off restores.
     ("showWindowButtonsWhenSidebarCollapsed", J::Bool(false)),
     // CDXC:Workarea 2026-11-25 DECISION in apps/desktop/src/app/helpers/work_area_frame.rs: the work area stays the framed card by default; Floating sidebar is a choice.
@@ -1082,10 +1085,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("windowArt", J::Str("polar-night")),
     ("windowArtLight", J::Str("gm-light")),
     ("windowArtDim", J::Num(45.0)),
+    ("windowArtDimLight", J::Num(45.0)), // Light setup twin (setups.rs)
     ("windowArtBlur", J::Num(0.0)),
+    ("windowArtBlurLight", J::Num(0.0)), // Light setup twin (setups.rs)
     // CDXC:Theming 2026-11-25 (`stylise_artwork` in apps/desktop/src/app/helpers/window_art.rs): the artwork's style (Picture, the default, or ASCII or Dither) and whether it is drawn in the theme's text colour or greys (Black and white) or its own colours.
     ("windowArtMonochrome", J::Bool(false)),
+    ("windowArtMonochromeLight", J::Bool(false)), // Light setup twin (setups.rs)
     ("windowArtStyle", J::Str("picture")),
+    ("windowArtStyleLight", J::Str("picture")), // Light setup twin (setups.rs)
     // CDXC:Theming 2026-11-22 (`YOUR_IMAGE_ART_ID` in data/themes.rs): the user's own picture
     // behind the window, per computer; `savedThemes` are the looks saved under Your themes
     // (apps/desktop/src/app/window/settings_modal/tabs/theme/user_themes.rs).
@@ -1106,11 +1113,15 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("windowGlassLiveStyleLight", J::Str("ink")),
     // CDXC:Theming 2026-11-22 DECISION: User: "Make the effect for Animated more noticeable by default: it's super not apparent now by default." Raised from 0.3 and 25 (2026-11-21) to 1.0 and 80 so motion is clearly visible on first pick while keeping text readable.
     ("windowGlassLiveSpeed", J::Num(1.0)),
+    ("windowGlassLiveSpeedLight", J::Num(1.0)), // Light setup twin (setups.rs)
     ("windowGlassLiveBrightness", J::Num(50.0)),
+    ("windowGlassLiveBrightnessLight", J::Num(50.0)), // Light setup twin (setups.rs)
     ("windowGlassBlurRadius", J::Num(4.0)),
+    ("windowGlassBlurRadiusLight", J::Num(4.0)), // Light setup twin (setups.rs)
     ("windowGlassWindowsBlur", J::Str("acrylic")),
     // CDXC:Theming 2026-11-20 DECISION: User (Q4288): "yes, make pane gap 6 and menu blur 17 defaults too", from their own look (see `darkThemePreset`). Menu blur applies in light mode too. Supersedes 20.
     ("windowGlassMenuBlurRadius", J::Num(17.0)),
+    ("windowGlassMenuBlurRadiusLight", J::Num(17.0)), // Light setup twin (setups.rs)
     // CDXC:Theming 2026-11-20 DECISION:
     // User: "pls make the sidebar and main area default to having the same strength for the transparency by default" (2026-10-23), then "make my current theme values the default for Ghostex in dark mode, with transparency and all that" (2026-11-20, see `darkThemePreset`), then "I want my current theme to be the default one for Ghostex (same art, same everything)" (2026-11-22: 61/67 dark, 64/64 light, Strength 45).
     // SEE-ALSO: apps/desktop/src/app/helpers/window_glass.rs, apps/desktop/src/app/window/onboarding/model.rs, apps/desktop/src/app/window/settings_modal/tabs/theme/colours.rs.
@@ -1119,7 +1130,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("windowGlassSidebarOpacityLight", J::Num(64.0)),
     ("windowGlassWorkAreaTintLight", J::Num(64.0)),
     ("terminalBackgroundMode", J::Str("theme")),
+    ("terminalBackgroundModeLight", J::Str("theme")), // Light setup twin (setups.rs)
     ("workspaceBackgroundColor", J::Str("")),
+    ("workspaceBackgroundColorLight", J::Str("")), // Light setup twin (setups.rs)
     ("clickToWakeSleepingSessions", J::Bool(true)),
     ("dimSleepingSessions", J::Bool(false)),
     ("dimInactiveProjects", J::Bool(false)),

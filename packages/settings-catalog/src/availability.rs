@@ -30,12 +30,22 @@ const ROWS: &[RowAvailability] = &[
         hidden_while: Some((Platform::Windows, "windowGlassSource", "desktopAndWindows")),
     },
     RowAvailability {
+        key: "windowGlassBlurRadiusLight",
+        only_on: &[],
+        hidden_while: Some((Platform::Windows, "windowGlassSource", "desktopAndWindows")),
+    },
+    RowAvailability {
         key: "windowGlassWindowsBlur",
         only_on: &[Platform::Windows],
         hidden_while: None,
     },
     RowAvailability {
         key: "windowGlassMenuBlurRadius",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "windowGlassMenuBlurRadiusLight",
         only_on: &[Platform::MacOs],
         hidden_while: None,
     },

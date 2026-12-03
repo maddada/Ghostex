@@ -9,6 +9,11 @@
 - Cursor CLI is no longer offered for new chats, because Cursor's terminal agent is now part of Grok Build. Open Cursor sessions keep working. It will be removed in the next release.
 - Sessions that report to a lead: a Native Codex that hides Ghostex's variables can tell which session it is again, the answer a background job brings back after the session said it was waiting now reaches the lead, and `ghostex agents unlink` works on a closed session (GitHub #985).
 
+### 🩹 Fixes and polish
+
+- **`ghostex sessions` works inside Codex's sandbox.** It printed "Access is denied" instead of the list when Codex ran it; now it lists the sessions as usual.
+- **Main Hub no longer shows another project's Git state:** the Git button in a chat in your home folder showed the branch, changes and behind count of projects inside it, and its Push failed. A home folder that is not a git checkout now shows no Git state ([#1103](https://github.com/maddada/Ghostex/issues/1103)).
+
 ## 12.8.0 - 2026-12-03
 
 **Ghostex 12.8.0 is out.** The side panel pops out into its own window, Settings gets an icon rail with a page list, hotkeys step through the Session Inbox, Claude Code and Codex get a Memory switch, merged worktrees move into the coordinator's Links pop-out, and a batch of crash, chat and Linux fixes.

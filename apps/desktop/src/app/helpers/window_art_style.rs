@@ -81,7 +81,15 @@ pub(crate) fn art_choice(
     light: bool,
 ) -> Option<ArtChoice> {
     let art_key = if light { "windowArtLight" } else { "windowArt" };
-    let percent = |key: &str, max: f64| art_percent(object, key, max);
+    // Dimming and blur are the setup's own (CDXC:Theming 2026-12-03 in the settings catalog's
+    // setups.rs).
+    let percent = |key: &str, max: f64| {
+        art_percent(
+            object,
+            ghostex_settings_catalog::setups::setup_key(key, light),
+            max,
+        )
+    };
     let chosen = object
         .get(art_key)
         .and_then(serde_json::Value::as_str)
@@ -165,14 +173,19 @@ pub(crate) fn art_surface_percents(
 /// draws in that text colour, and the style (`windowArtStyle`, Picture by default).
 fn art_tone(object: &serde_json::Map<String, serde_json::Value>, light: bool) -> ArtTone {
     let monochrome = object
-        .get("windowArtMonochrome")
+        .get(ghostex_settings_catalog::setups::setup_key(
+            "windowArtMonochrome",
+            light,
+        ))
         .and_then(serde_json::Value::as_bool)
-        .or_else(
-            || match ghostex_settings_catalog::default_value("windowArtMonochrome") {
+        .or_else(|| {
+            match ghostex_settings_catalog::default_value(
+                ghostex_settings_catalog::setups::setup_key("windowArtMonochrome", light),
+            ) {
                 Some(ghostex_settings_catalog::J::Bool(on)) => Some(*on),
                 _ => None,
-            },
-        )
+            }
+        })
         .unwrap_or(true);
     let base =
         ghostex_settings_catalog::theme_colours::work_area_background_for_variant(object, light);
@@ -188,11 +201,17 @@ fn art_tone(object: &serde_json::Map<String, serde_json::Value>, light: bool) ->
         })
         .unwrap_or(if light { 0x262626 } else { 0xe6e6e6 });
     let style = match object
-        .get("windowArtStyle")
+        .get(ghostex_settings_catalog::setups::setup_key(
+            "windowArtStyle",
+            light,
+        ))
         .and_then(serde_json::Value::as_str)
         .or_else(|| {
-            ghostex_settings_catalog::default_value("windowArtStyle")
-                .and_then(ghostex_settings_catalog::J::as_str)
+            ghostex_settings_catalog::default_value(ghostex_settings_catalog::setups::setup_key(
+                "windowArtStyle",
+                light,
+            ))
+            .and_then(ghostex_settings_catalog::J::as_str)
         }) {
         Some("ascii") => ArtStyle::Ascii,
         Some("dither") => ArtStyle::Dither,

@@ -27,12 +27,15 @@ fn session_alias_cache_path() -> PathBuf {
 /// writeSessionAliasCache: the human sessions CLI uses global aliases from the
 /// last printed live list so follow-up commands such as `ghostex a 2` and
 /// `ghostex k 4` target the rows the user just saw.
-pub fn write_session_alias_cache(cache: &Value) -> CliResult<()> {
-    std::fs::create_dir_all(cli_dir())?;
-    let text =
-        serde_json::to_string_pretty(cache).map_err(|error| CliError::Other(error.to_string()))?;
-    std::fs::write(session_alias_cache_path(), text)?;
-    Ok(())
+///
+/// CDXC:Cli 2026-12-03 WHY: a failed write only loses the aliases, never the verb that listed the sessions. Codex's sandbox refuses writes outside the chat's folder (Windows: "Access is denied. (os error 5)"), and `ghostex sessions` inside it stopped there instead of printing the list. Like the summary memo (`summary_memo.rs`), the cache is skipped, with no other place tried.
+pub fn write_session_alias_cache(cache: &Value) {
+    let Ok(text) = serde_json::to_string_pretty(cache) else {
+        return;
+    };
+    if std::fs::create_dir_all(cli_dir()).is_ok() {
+        let _ = std::fs::write(session_alias_cache_path(), text);
+    }
 }
 
 /// readSessionAliasCache: missing/unreadable/invalid cache files are simply

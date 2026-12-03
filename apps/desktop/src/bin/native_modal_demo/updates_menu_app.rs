@@ -129,6 +129,12 @@ pub(crate) mod helpers {
         .clone()
     }
 
+    /// app/helpers/titlebar/chrome_colors.rs: the computer's own light or dark mode, which Auto
+    /// follows. The demo is in dark mode unless `GHOSTEX_DEMO_SYSTEM_LIGHT` is set.
+    pub(crate) fn real_system_uses_light_appearance() -> bool {
+        std::env::var_os("GHOSTEX_DEMO_SYSTEM_LIGHT").is_some()
+    }
+
     /// app/helpers/remote/ssh_connection_share.rs: whether a saved computer's last connect asked
     /// for an SSH sign-in in a terminal. The demo says so when `GHOSTEX_DEMO_SSH_SIGN_IN` is set.
     pub(crate) fn gpui_remote_ssh_sign_in_needed(_remote_machine_id: &str) -> bool {
@@ -483,6 +489,38 @@ pub(crate) mod helpers {
                             .child(preview),
                     ),
             )
+    }
+}
+
+/// app/gx_store/language_files.rs, which Settings > Experience reads for the Language row's
+/// status line. The preview asks no gxserver for a language file, so nothing is ever downloading
+/// or failed and the row shows no status line.
+pub(crate) mod gx_store {
+    pub(crate) mod language_files {
+        use ghostex_i18n::Language;
+
+        #[allow(dead_code)]
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub(crate) enum LanguageFileStatus {
+            Downloading {
+                language: Language,
+                total_bytes: u64,
+            },
+            Failed {
+                language: Language,
+                error: String,
+            },
+        }
+
+        pub(crate) fn status() -> Option<LanguageFileStatus> {
+            None
+        }
+
+        pub(crate) fn status_text(_status: &LanguageFileStatus) -> String {
+            String::new()
+        }
+
+        pub(crate) fn try_again() {}
     }
 }
 

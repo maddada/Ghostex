@@ -144,6 +144,9 @@ pub struct SharedGpuiTerminalEngineSettings {
     pub color_scheme: String,
     pub light_theme: String,
     pub terminal_background: SharedTerminalBackground,
+    /// The Light setup's Terminal background (CDXC:Theming 2026-12-03 in the settings catalog's
+    /// setups.rs); `terminal_background` is the Dark setup's.
+    pub terminal_background_light: SharedTerminalBackground,
     pub background_image_path: String,
     pub background_image_opacity: f32,
     pub background_image_fit: String,
@@ -168,9 +171,13 @@ impl SharedGpuiTerminalEngineSettings {
     /// terminal's appearance, or the theme's colour when that choice follows the theme. The pane
     /// body paints this same colour around the grid (`GPUI_TERMINAL_PADDING_BACKGROUND_RGB`).
     pub fn grid_background_rgb(&self, light: bool, theme_background: [u8; 3]) -> [u8; 3] {
-        self.terminal_background
-            .override_rgb(light)
-            .unwrap_or(theme_background)
+        if light {
+            self.terminal_background_light
+        } else {
+            self.terminal_background
+        }
+        .override_rgb(light)
+        .unwrap_or(theme_background)
     }
 }
 

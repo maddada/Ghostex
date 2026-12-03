@@ -53,7 +53,7 @@ pub(super) fn fetch_session_list_result(flags: &Flags, write_cache: bool) -> Cli
         );
         insert_present(&mut cache, "revision", result.get("revision"));
         cache.insert("sessions".to_string(), Value::Array(sessions.clone()));
-        selector::write_session_alias_cache(&Value::Object(cache))?;
+        selector::write_session_alias_cache(&Value::Object(cache));
     }
     let mut merged = result.as_object().cloned().unwrap_or_default();
     merged.insert("sessions".to_string(), Value::Array(sessions));
