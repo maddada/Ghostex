@@ -50,7 +50,7 @@ const SHORT_PERCENT: f64 = 95.0;
 const SHORT_RESET_HOURS: i64 = 1;
 
 /// The agents whose accounts report usage, in the order status lists them. The key is the
-/// roster's `provider`; Antigravity's is what the Antigravity CLI's status line reports on this computer.
+/// roster's `provider`; Antigravity's is what the Antigravity CLI on this computer reports (`agy usage`).
 const AGENTS: [(&str, &str); 5] = [
     ("claude", "Claude"),
     ("codex", "Codex"),
