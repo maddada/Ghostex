@@ -48,6 +48,8 @@ pub(crate) struct GpuiSettingsModalWindow {
     pub(crate) rail_scroll: ScrollHandle,
     tabs: HashMap<SettingsTabId, AnyView>,
     search_input: Entity<InputState>,
+    /// The language the search box's hint is in, so a new Language redraws it (CDXC:Languages).
+    search_hint_language: ghostex_i18n::Language,
     focus_handle: FocusHandle,
     /// The debounced save of the pages' open forms (settings_modal/restore.rs).
     open_forms_save: Option<Task<()>>,
@@ -125,6 +127,7 @@ impl GpuiSettingsModalWindow {
             rail_scroll: ScrollHandle::new(),
             tabs: HashMap::new(),
             search_input,
+            search_hint_language: ghostex_i18n::language(),
             focus_handle: cx.focus_handle(),
             open_forms_save: None,
             _subscriptions: vec![search_subscription, store_subscription],
@@ -462,6 +465,12 @@ impl Focusable for GpuiSettingsModalWindow {
 
 impl Render for GpuiSettingsModalWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.search_hint_language != ghostex_i18n::language() {
+            self.search_hint_language = ghostex_i18n::language();
+            self.search_input.update(cx, |input, cx| {
+                input.set_placeholder(ghostex_i18n::tr("Search settings"), window, cx)
+            });
+        }
         let (p, pages, active_tab) = {
             let store = self.store.read(cx);
             (store.palette(), rail_pages(store), store.active_tab())
