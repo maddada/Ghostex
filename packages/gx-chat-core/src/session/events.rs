@@ -54,6 +54,10 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     if state.messages.persisted_revision != state.messages.authoritative_revision {
         state.messages.persisted_revision = state.messages.authoritative_revision;
         crate::session::persistence::schedule(state, context);
+    } else if kept_sends_changed(state) {
+        // A message sent or recorded since the last write: the record keeps the echoes of the
+        // ones the agent has not recorded yet (`session::persistence::kept_sends`, #1050).
+        crate::session::persistence::schedule(state, context);
     }
     effects
         .into_iter()
@@ -61,6 +65,27 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         .chain(crate::session::persistence::flush_due(state, context))
         .chain(crate::session::presentation::settle(state, context))
         .collect()
+}
+
+/// Whether the echoes the record should keep differ from those the last write was asked to keep.
+fn kept_sends_changed(state: &ChatState) -> bool {
+    if state.pending.sends.is_empty() {
+        return !state.messages.persisted_send_ids.is_empty();
+    }
+    let mut kept = state
+        .pending
+        .sends
+        .iter()
+        .filter(|send| crate::session::persistence::keeps(send))
+        .map(|send| &send.id);
+    let mut written = state.messages.persisted_send_ids.iter();
+    loop {
+        match (kept.next(), written.next()) {
+            (None, None) => return false,
+            (Some(kept), Some(written)) if kept == written => {}
+            _ => return true,
+        }
+    }
 }
 
 /// `useEffect(() => { options.onDeliveredDrafts(syncedDraft?.deliveredDrafts ?? []) },

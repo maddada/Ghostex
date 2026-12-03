@@ -108,6 +108,9 @@ pub struct MessagesState {
     /// The last retained write found the snapshot over the record bound, so the next one counts
     /// it before keeping any of it (`session::persistence::flush_due`).
     pub persisted_over_bound: bool,
+    /// The ids of the sends the last retained write was asked to keep with the chat
+    /// (`session::persistence::kept_sends`), so a send coming or going asks for another.
+    pub persisted_send_ids: Vec<String>,
     /// The fold the last [`crate::session::persistence::schedule`] was made for, so one fold asks
     /// for one write.
     pub persisted_revision: u64,

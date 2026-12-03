@@ -25,6 +25,10 @@ const IDLE_RETENTION: std::time::Duration = std::time::Duration::from_secs(5 * 6
 const MAX_RETAINED_MESSAGES: usize = 1_200;
 /// `MAX_RETAINED_BYTES`.
 const MAX_RETAINED_BYTES: usize = 4 * 1024 * 1024;
+/// How long after a send a chat holding it unrecorded is kept whatever the limits say
+/// (`Retained::holds_unrecorded_send`): longer than an agent's long turn, so a forgotten echo
+/// cannot keep a chat for good.
+const UNRECORDED_SEND_HOLD: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
 /// How often an idle chat's size is re-measured. Measuring it is a walk of the whole transcript.
 const SIZE_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -147,6 +151,26 @@ impl Retained {
         }
     }
 
+    /// Whether the chat holds a message that was sent but that the agent has not recorded yet: its
+    /// echo is all that shows it, and a core started again would not have it.
+    ///
+    /// CDXC:SessionChat 2026-12-03 WHY: GitHub #1050. A message sent while the agent was busy
+    /// waits in the agent's own input queue, and only this core's echo shows it in the chat. A chat
+    /// nobody watched was dropped after five minutes, at once when it was long (over 1,200 rows or
+    /// 4 MB), or as the oldest of 12, so leaving the session and coming back opened a new core and
+    /// the message was gone from the chat while the terminal still showed it queued. Such a chat
+    /// is kept as if a view watched it, for at most [`UNRECORDED_SEND_HOLD`] after the send.
+    fn holds_unrecorded_send(&self) -> bool {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as i64);
+        let hold_ms = UNRECORDED_SEND_HOLD.as_millis() as i64;
+        self.core.state().pending.sends.iter().any(|send| {
+            now_ms.saturating_sub(send.sent_at_ms) < hold_ms
+                && ghostex_gx_chat_core::session::persistence::keeps(send)
+        })
+    }
+
     /// Whether this chat has outgrown what the store keeps.
     ///
     /// The size is measured at most every five seconds, because it is a walk of the whole
@@ -209,8 +233,10 @@ impl ChatStore {
     /// Drops what the four limits no longer keep, and names what it dropped.
     ///
     /// A chat with a listener is never dropped, whatever its size: the view attached to it is
-    /// drawing from it. An oversized chat is DISPOSED rather than sliced, because slicing the
-    /// transcript would leave the server's pagination cursor pointing at a row that is gone.
+    /// drawing from it. Nor is one holding a sent message the agent has not recorded yet
+    /// (`Retained::holds_unrecorded_send`). An oversized chat is DISPOSED rather than sliced,
+    /// because slicing the transcript would leave the server's pagination cursor pointing at a row
+    /// that is gone.
     ///
     /// The answer is the retention key of each dropped chat, because the maps BESIDE this one are
     /// keyed by it and a chat's entry in them must not outlive the chat: the timers, the retry
@@ -220,7 +246,7 @@ impl ChatStore {
         let mut dropped: Vec<String> = Vec::new();
         let mut expired: Vec<String> = Vec::new();
         for (key, retained) in self.retained.iter_mut() {
-            if retained.listeners > 0 {
+            if retained.listeners > 0 || retained.holds_unrecorded_send() {
                 continue;
             }
             if retained.touched_at.elapsed() >= IDLE_RETENTION || retained.oversized() {
@@ -237,7 +263,9 @@ impl ChatStore {
             let Some(oldest) = self
                 .retained
                 .iter()
-                .filter(|(_, retained)| retained.listeners == 0)
+                .filter(|(_, retained)| {
+                    retained.listeners == 0 && !retained.holds_unrecorded_send()
+                })
                 .min_by_key(|(_, retained)| retained.touched_at)
                 .map(|(key, _)| key.clone())
             else {

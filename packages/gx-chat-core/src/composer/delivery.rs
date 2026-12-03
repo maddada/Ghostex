@@ -521,6 +521,50 @@ pub fn sent_row_state(row: &SentRow, now_ms: i64) -> ChatState {
     state
 }
 
+/// What the transcript's user rows must read as to be the message the chat box sent as `text`: the
+/// content key the echo is matched by (`session::pending::content_key`), of the text as the echo
+/// draws it.
+pub fn sent_text_key(text: &str) -> String {
+    let drawn = crate::composer::quote_pills::expand_quote_pills(
+        &crate::composer::review_comments::expand_held_pills(text),
+    );
+    crate::session::pending::content_key(&drawn, &[])
+}
+
+/// How many user rows of a built transcript read as `key` ([`sent_text_key`]): the core's own
+/// echoes and the rows the agent recorded.
+///
+/// CDXC:SessionChat 2026-12-03 WHY: GitHub #1049. The chat box's row for a message it just sent
+/// (apps/desktop/src/app/native_chat/send_watch.rs) gave way only when the core listed the send
+/// in `sendsTaken`, with no other end. A core that never lists it (a chat the host let go and
+/// started again, so the box sends it to a core that holds no record of it) left that row
+/// spinning forever beside the core's own copy. The host counts the rows reading as the message
+/// at Enter and lets its row go once there are more.
+pub fn rows_reading_as(items: &[TranscriptItem], key: &str) -> usize {
+    items
+        .iter()
+        .filter(|item| match item {
+            TranscriptItem::Message { message } => user_model_reads_as(message, key),
+            TranscriptItem::Summary { user, .. } => user_model_reads_as(user, key),
+            _ => false,
+        })
+        .count()
+}
+
+fn user_model_reads_as(model: &serde_json::Value, key: &str) -> bool {
+    if model["role"] != "user" {
+        return false;
+    }
+    let row = serde_json::json!({
+        "id": model["id"],
+        "role": "user",
+        "blocks": model["blocks"],
+        "source": model["source"],
+    });
+    serde_json::from_value::<ghostex_gx_protocol::ChatMessage>(row)
+        .is_ok_and(|message| crate::session::pending::user_row_content_key(&message) == key)
+}
+
 /// The transcript row of the one message in a [`sent_row_state`], projected as every row is.
 pub fn sent_row(state: &ChatState, context: &ChatContext) -> Option<TranscriptItem> {
     crate::transcript::rows::rows(state, context)

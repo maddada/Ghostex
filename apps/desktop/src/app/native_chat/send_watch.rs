@@ -68,6 +68,10 @@ struct Unconfirmed {
     /// message on its way. `None` for a queue or a compact, which the queue strip and the
     /// command's marker show.
     rows: Option<[TranscriptItem; 2]>,
+    /// What the transcript's user rows read as when they are this message
+    /// (`gx-chat-core composer::delivery::sent_text_key`), and how many read so at Enter: once
+    /// the core's list holds more, the core draws the message and this row gives way.
+    shown: Option<(String, usize)>,
 }
 
 /// The sends the core has not taken yet.
@@ -196,12 +200,20 @@ impl NativeChatView {
             wait: SLOW_AFTER,
         });
         let rows = self.sent_rows_for(&id, &action);
+        let shown = rows.as_ref().and_then(|_| {
+            let key =
+                ghostex_gx_chat_core::composer::delivery::sent_text_key(action["text"].as_str()?);
+            let before =
+                ghostex_gx_chat_core::composer::delivery::rows_reading_as(&self.items, &key);
+            Some((key, before))
+        });
         let watch = self.send_watch.as_mut().expect("the watch made above");
         watch.sends.push(Unconfirmed {
             id,
             action,
             left: now,
             rows,
+            shown,
         });
         watch.token = token;
         watch.heard_since = false;
@@ -330,6 +342,11 @@ impl NativeChatView {
     }
 
     /// A frame from the core: it says which sends it has, or at least shows the thread is alive.
+    ///
+    /// CDXC:SessionChat 2026-12-03 WHY: GitHub #1049. A send also leaves the watch once the core's
+    /// list holds one more user row reading as it than at Enter (its echo or the agent's own
+    /// record): the core draws the message then, whether or not it ever lists the send as taken.
+    /// Without that, a core that never listed it left this row spinning beside the core's copy.
     pub(super) fn note_send_progress(&mut self) {
         let session = self.session_key();
         let Some(watch) = self.send_watch.as_mut() else {
@@ -340,8 +357,13 @@ impl NativeChatView {
             return;
         }
         let taken = self.snapshot["sendsTaken"].as_array();
+        let items = &self.items;
         watch.sends.retain(|send| {
-            let has = taken.is_some_and(|taken| taken.iter().any(|id| id == send.id.as_str()));
+            let has = taken.is_some_and(|taken| taken.iter().any(|id| id == send.id.as_str()))
+                || send.shown.as_ref().is_some_and(|(key, before)| {
+                    ghostex_gx_chat_core::composer::delivery::rows_reading_as(items, key)
+                        > *before
+                });
             if !has {
                 return true;
             }
