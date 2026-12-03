@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Ghostex in 10 more languages:** pick Bahasa Indonesia, Русский, 简体中文, 日本語, Français, Deutsch, Português (Brasil), Español, Polski or Türkçe in Settings > Experience > Language, on the computer, the browser build and the phone. Ghostex starts in English until you pick one; chats and what agents write stay as they are.
+
 ## 12.8.0 - 2026-12-03
 
 **Ghostex 12.8.0 is out.** Settings gets an icon rail with a page list, merged worktrees move into the coordinator's Links pop-out, Antigravity usage works on Windows, Claude chats in fast mode show the bolt, and a batch of crash and chat fixes, including terminals on macOS that no longer start by forking the app.
