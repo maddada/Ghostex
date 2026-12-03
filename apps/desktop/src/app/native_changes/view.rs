@@ -20,7 +20,9 @@ use serde_json::json;
 use super::comments::{
     ChangesComment, CommentRange, CommentState, auto_resolve, now_ms, review_comment,
 };
-use super::model::{ChangesData, ChangesScope, HunkLine, LineAnchor, LineKind, Row, build_rows};
+use super::model::{
+    ChangesData, ChangesScope, CompareRefs, HunkLine, LineAnchor, LineKind, Row, build_rows,
+};
 use super::style::ChangesStyle;
 use crate::app::gx_store::git::calls;
 use crate::app::window::native_modal_kit::{ModalPalette, ModalSelect};
@@ -270,6 +272,8 @@ pub(crate) struct CommentEditor {
 #[derive(Default)]
 struct ProjectMemory {
     scope: ChangesScope,
+    compare_branch: Option<String>,
+    compare_commit: Option<String>,
     collapsed: HashSet<String>,
     viewed: HashMap<String, u64>,
     comments: Vec<ChangesComment>,
@@ -282,6 +286,12 @@ pub(crate) struct ChangesView {
     pub(crate) info: Option<ChangesHostInfo>,
     pub(crate) style: Option<ChangesStyle>,
     pub(crate) scope: ChangesScope,
+    /// The branch `ChangesScope::Branch` compares against.
+    pub(crate) compare_branch: Option<String>,
+    /// The commit (full hash) `ChangesScope::Commit` shows.
+    pub(crate) compare_commit: Option<String>,
+    /// What the compare picker offers, read when it opens (`load_compare_refs`).
+    pub(crate) compare_refs: Option<CompareRefs>,
     pub(crate) split: bool,
     pub(crate) wrap: bool,
     pub(crate) hide_whitespace: bool,
@@ -373,6 +383,9 @@ impl ChangesView {
             info: None,
             style: None,
             scope: ChangesScope::AgainstMain,
+            compare_branch: None,
+            compare_commit: None,
+            compare_refs: None,
             split: false,
             wrap: true,
             hide_whitespace: false,
@@ -517,6 +530,8 @@ impl ChangesView {
                 old.project_key,
                 ProjectMemory {
                     scope: self.scope,
+                    compare_branch: self.compare_branch.take(),
+                    compare_commit: self.compare_commit.take(),
                     collapsed: std::mem::take(&mut self.collapsed),
                     viewed: std::mem::take(&mut self.viewed),
                     comments: std::mem::take(&mut self.comments),
@@ -529,6 +544,9 @@ impl ChangesView {
             .and_then(|target| self.memory.remove(&target.project_key))
             .unwrap_or_default();
         self.scope = memory.scope;
+        self.compare_branch = memory.compare_branch;
+        self.compare_commit = memory.compare_commit;
+        self.compare_refs = None;
         self.collapsed = memory.collapsed;
         self.viewed = memory.viewed;
         self.comments = memory.comments;
@@ -557,10 +575,7 @@ impl ChangesView {
         if reset {
             cx.notify();
         }
-        let params = json!({
-            "scope": self.scope.wire(),
-            "ignoreWhitespace": self.hide_whitespace,
-        });
+        let params = self.scope_params();
         cx.spawn(async move |this, cx| {
             let answer = calls::git_action(
                 target.remote.clone(),
@@ -725,6 +740,68 @@ impl ChangesView {
         self.rows.clear();
         self.list.reset(0);
         self.load(true, cx);
+    }
+
+    /// The scope as `changesDiff` and `changesRevert` take it, with the branch or commit picked.
+    fn scope_params(&self) -> serde_json::Value {
+        let mut params = json!({
+            "scope": self.scope.wire(),
+            "ignoreWhitespace": self.hide_whitespace,
+        });
+        match (self.scope, &self.compare_branch, &self.compare_commit) {
+            (ChangesScope::Branch, Some(branch), _) => {
+                params["compareBranch"] = json!(branch);
+            }
+            (ChangesScope::Commit, _, Some(commit)) => {
+                params["commit"] = json!(commit);
+            }
+            // A branch or commit scope with nothing picked shows the whole branch.
+            (ChangesScope::Branch | ChangesScope::Commit, _, _) => {
+                params["scope"] = json!(ChangesScope::AgainstMain.wire());
+            }
+            _ => {}
+        }
+        params
+    }
+
+    /// Compares against `branch` (Q5407).
+    pub(crate) fn compare_with_branch(&mut self, branch: String, cx: &mut Context<Self>) {
+        self.compare_branch = Some(branch);
+        self.scope = ChangesScope::AgainstMain;
+        self.set_scope(ChangesScope::Branch, cx);
+    }
+
+    /// Shows the one commit `sha` (Q5407).
+    pub(crate) fn show_commit(&mut self, sha: String, cx: &mut Context<Self>) {
+        self.compare_commit = Some(sha);
+        self.scope = ChangesScope::AgainstMain;
+        self.set_scope(ChangesScope::Commit, cx);
+    }
+
+    /// Reads the branches and commits the compare picker offers (`changesRefs`).
+    pub(crate) fn load_compare_refs(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let answer = calls::git_action(
+                target.remote.clone(),
+                target.rpc_project_id.clone(),
+                "changesRefs",
+                json!({}),
+            )
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target.as_ref().map(|t| &t.project_key) != Some(&target.project_key) {
+                    return;
+                }
+                if let Ok(answer) = answer {
+                    this.compare_refs = Some(CompareRefs::from_answer(&answer));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn set_split(&mut self, split: bool, cx: &mut Context<Self>) {
@@ -1137,12 +1214,9 @@ impl ChangesView {
             Confirm::Merge => return,
         };
         self.confirm = None;
-        let params = json!({
-            "scope": self.scope.wire(),
-            "ignoreWhitespace": self.hide_whitespace,
-            "filePath": path,
-            "hunk": hunk,
-        });
+        let mut params = self.scope_params();
+        params["filePath"] = json!(path);
+        params["hunk"] = json!(hunk);
         let host = self.host.clone();
         let project_key = target.project_key.clone();
         let window_handle = window.window_handle();

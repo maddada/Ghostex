@@ -106,8 +106,12 @@ impl ChangesView {
             match self.scope {
                 // CDXC:Changes 2026-10-25 DECISION: User: "remove '(uncommitted)' which comes after the main branch name there"; on the default branch the toolbar names just the branch.
                 ChangesScope::AgainstMain if data.on_default_branch => branch,
-                ChangesScope::AgainstMain => format!("{branch} \u{2192} {}", data.base_label),
+                ChangesScope::AgainstMain | ChangesScope::Branch => {
+                    format!("{branch} \u{2192} {}", data.base_label)
+                }
                 ChangesScope::Uncommitted => branch,
+                // The commit's short hash.
+                ChangesScope::Commit => data.base_label.clone(),
             }
         });
         let file_count = data.map_or(0, |data| data.files.len());
@@ -313,7 +317,7 @@ impl ChangesView {
     fn render_scope_button(&mut self, s: &ChangesStyle, cx: &mut Context<Self>) -> AnyElement {
         let anchor = cx.entity().downgrade();
         let icon = match self.scope {
-            ChangesScope::AgainstMain => ICON_BRANCH,
+            ChangesScope::AgainstMain | ChangesScope::Branch | ChangesScope::Commit => ICON_BRANCH,
             ChangesScope::Uncommitted => ICON_PENCIL,
         };
         h_flex()
@@ -485,6 +489,8 @@ impl ChangesView {
                 ChangesScope::AgainstMain if data.on_default_branch => "No uncommitted changes.",
                 ChangesScope::AgainstMain => "This branch has no changes against its base.",
                 ChangesScope::Uncommitted => "No uncommitted changes.",
+                ChangesScope::Branch => "No changes against that branch.",
+                ChangesScope::Commit => "This commit changed no files.",
             };
             return message(s, text, None);
         }
