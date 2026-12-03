@@ -605,6 +605,10 @@ pub(crate) enum SettingsModalCommand {
     /// A message the React modal posted with `vscode.postMessage` (it reached the app as
     /// `{ type: "sidebarCommand", message }`), handled exactly as that message is.
     PostMessage(Value),
+    /// In Auto, the Themes page shows the setup the computer is not using (`Some(light)`) live
+    /// while it is edited, or goes back to the computer's (`None`) (CDXC:Theming 2026-12-03 in
+    /// helpers/titlebar/chrome_colors.rs).
+    PreviewAppearance(Option<bool>),
     /// A toast in the app's toast window.
     Toast {
         level: String,

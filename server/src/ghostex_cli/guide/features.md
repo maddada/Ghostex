@@ -4590,8 +4590,8 @@ behind dark terminals and pure white behind light ones. Choose Follow theme to u
 the theme's background color instead, or Custom color to pick your own for both
 dark and light mode.
 
-Terminals are see-through only while the window is: set Transparency to Dark only
-or Always (Settings > Themes > Window transparency; it starts Off on Windows and Dark only on
+Terminals are see-through only while the window is: turn Transparency on in the setup
+(Settings > Themes > Window transparency; it starts off on Windows, and on in the Dark setup only on
 macOS and Linux). Terminal background opacity (Settings > Themes > Terminal colours, shown
 while Transparency is on) then sets how much of the work area's tint terminals keep: 100%
 matches the rest of the work area, lower shows more of your desktop through them. Terminal
@@ -9832,10 +9832,28 @@ the card and the command say what is hard to read. `ghostex theme undo` and `gho
 step through the last 20 changes, kept across restarts, and `ghostex theme history` lists them
 with when they were made, by which agent or by you, and what changed; Undo is refused once a
 setting it would put back was changed again.
-Settings > Themes shows this in the Themes group, under Appearance, in two tabs: **Built-in
-themes** (Ghostex's own) and **Community themes** (themes people made and shared). Both are a grid
-of cards with search and an All / Dark / Light filter, two and a half rows tall (scroll for the
-rest); a card shows the theme's picture and name, and **Applied** on the one that is on. One click
+Ghostex keeps two complete looks, the **Dark setup** and the **Light setup**: each has its own
+colour, Colourfulness, theme, artwork and its Dimming, Blur, Style and Black and white, Animated
+background with its Speed and Brightness, Transparency (on or off) with its Strength, tints, Blur
+and Menu blur, terminal palette and background, theme colours and active pane outline colour.
+Fonts, sizes and text strength are shared. **Ghostex uses**, the line at the top of Settings >
+Themes, picks which one the app shows: **Dark**, **Light** or **Auto** (follows your computer's
+light or dark mode; `sidebarTheme` `dark-2`, `plain-light` or `system`). With Dark or Light the
+Themes page is that setup only, titled Dark setup or Light setup. With Auto it opens on the setup
+your computer wants and a round sun or moon button by the title flips to the other one; while you
+edit the setup your computer is not using, Ghostex shows it live, and goes back when you flip back
+or leave Themes. Someone who had Ghostex before the two setups sees nothing change: the settings
+that were one for both (Colourfulness, the artwork's controls, the Animated background's speed and
+brightness, the blurs and the outline colour) are copied into both setups once, and Transparency's
+Dark only and Always become off or on in each. The light setup's copies are the same settings with
+`Light` at the end (`windowArtDimLight`, `windowGlassBlurRadiusLight`,
+`workspaceActivePaneBorderColorLight` and so on), and `windowGlass` gains `lightOnly`.
+Settings > Themes shows this in the Themes group, under Ghostex uses, in two tabs: **Built-in
+themes** (Ghostex's own) and **Community themes** (themes people made and shared). Both list only
+the setup's own themes (dark themes in the Dark setup, light themes in the Light setup), one row of
+cards at a time with search and, beside it, arrows and "1 / 5" to turn the page; it opens on the
+page with the applied theme, and a new search starts at page 1. A card shows the theme's picture
+and name, and **Applied** on the one that setup uses. One click
 on a card applies it. Before the first one, Ghostex keeps the look you have, all of it, and a
 **Your theme** card, first in the grid, puts it back; trying more themes never replaces it. **Keep
 this theme** on the line under the cards (or switching to or saving one of Your themes) forgets it
@@ -9851,8 +9869,8 @@ area and keeps the window solid, so your desktop never shows through; its colour
 text and accent come from the artwork. Then four **Light** art themes: Tide (Morning Tide, a misty
 coastline in sea glass blue and sand), Sage (Sage Hill, soft meadows in sage and cream), Lilac
 (Lilac Hour, hills over a still lake at first light) and Paper (Rice Paper, an ink wash landscape
-on warm paper with a cinnabar accent); applying one switches Appearance to Light and sets light
-mode's colours and artwork, leaving dark mode as it was. Then come five **Agent-made** looks
+on warm paper with a cinnabar accent); applying one sets the Light setup's colours and artwork,
+leaving the Dark setup as it was. Then come five **Agent-made** looks
 (Firefly, Ember, Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84,
 Inkstone and Orchid Dusk). Every card shows a screenshot of Ghostex in that theme.
 **Community themes** come from the Ghostex extensions repository on GitHub, each credited to its
@@ -9883,7 +9901,7 @@ transparency) and adds it as a tile showing a small Ghostex window in its colour
 artwork behind; clicking one switches to it (with **Undo** until the next switch), and its …
 button renames it, updates it to the current look, deletes it or submits it to Community themes. Saved themes sync with
 Appearance (`savedThemes`). **Artwork**, under it, is what is painted behind the sidebar and the
-work area in the appearance on screen, with any theme: None, every theme's artwork, **Your
+work area in the setup on show, with any theme: None, every theme's artwork, **Your
 image…** (any picture you choose; Ghostex keeps a copy on this computer, and it stays on this
 computer when settings sync) and **Animated** (a calm animation in your theme's colours, or your
 own video, behind the glass), with Animated's previews and controls (Strength, Speed, Brightness,
@@ -9908,9 +9926,10 @@ when a Codex account is added in Settings > Accounts): it asks what mood, colour
 want, generates a custom artwork image with Codex, applies it with
 `ghostex theme background image <path>` together with matching theme colours, and offers to tweak
 it or save it to **Your themes** (`ghostex theme save <name>`). **Describe a look**, under
-that, has **Ask an agent**, which opens a Help chat with a starter prompt as its draft. The
-dark themes and looks switch an app showing light mode to Dark, and the light themes switch it to
-Light. No theme changes your fonts. The looks share Inkstone's calm way:
+that, has **Ask an agent**, which opens a Help chat with a starter prompt as its draft. In
+Settings a theme fills the setup on show and never changes Ghostex uses; from a terminal,
+`ghostex theme apply` still switches an app showing light mode to Dark for a dark theme. No theme
+changes your fonts. The looks share Inkstone's calm way:
 a deep, muted colour, paper-white text, a muted accent, faint borders and an Animated
 background, each in its own hue. Inkstone is also how dark mode looks out of the box: the
 custom colour #46506a, Inkstone's theme colours (a cinnabar accent) and the Ink Animated background
@@ -10044,16 +10063,16 @@ were.
 
 Window glass lets the blurred desktop show through the sidebar, the work area,
 terminals, and chat on macOS, Windows and Linux. On macOS and Windows, menus and most dialogs (Rename
-Session, Quick Access and the like) turn frosted to match. The Transparency group's Transparency
-control picks Off, Dark only or Always (Dark only, the default on macOS and Linux,
-keeps light mode solid; Off, so the window is fast and solid, is the default on
-Windows), and
-Strength sets how see-through it is, from 0 (fully solid) to 100 (fully clear); the default
-is 20, and out of the box the sidebar and the work area get the same tint. The four tint settings
-under More transparency options set them apart by hand, in dark and light mode separately; moving
+Session, Quick Access and the like) turn frosted to match. The Transparency group edits the setup on show (Dark setup or Light
+setup): its Transparency control is Off or On for that setup (out of the box on in the Dark setup
+and off in the Light setup on macOS and Linux, and off in both on Windows; `windowGlass` keeps
+`auto` for dark only, `frosted` for both, `opaque` for neither and `lightOnly` for light only), and
+Strength sets how see-through that setup is, from 0 (fully solid) to 100 (fully clear); the default
+is 20, and out of the box the sidebar and the work area get the same tint. The setup's two tint
+settings under More transparency options set them apart by hand; moving
 Strength afterwards moves both and keeps that difference (it narrows only where a tint reaches 0
 or 100). Blur sets how soft what shows behind the window looks, from 0 (sharp) to 100 points;
-the default is 4. On Windows, Fully transparent uses Windows' own blur, which has no amount
+the default is 4, and each setup has its own (`windowGlassBlurRadiusLight`). On Windows, Fully transparent uses Windows' own blur, which has no amount
 to set, so there Blur is a choice instead: Acrylic (the default, Windows' frosted blur, which stays
 blurred while Ghostex is in the background), Plain blur (the same blur without Windows' grey
 frost, so Strength can go fully clear; it takes more work to draw) or Off (what is behind shows
@@ -10062,11 +10081,10 @@ glass is Wallpaper only, Custom image or Animated, where it softens the wallpape
 and video (`windowGlassBlurRadius`).
 On macOS, Menu blur (in the Themes page's Power User Flags) does the same for menus, panels, dialogs
 and tooltips: menus, panels and dialogs blur a quarter more than the number (21.25 at the default
-17) and tooltips use it as is (default 17; menus opened after the change use it; macOS only)
-(`windowGlassMenuBlurRadius`). Show behind sits in
-the Window transparency card; More transparency options holds Same for light
-and dark, the wallpaper position and Fine-tune the tints. With Dark only, light mode stays opaque, so the light-mode picture, video
-and tints are hidden until Always is picked.
+17) and tooltips use it as is (default 17; menus opened after the change use it; macOS only;
+each setup has its own) (`windowGlassMenuBlurRadius`, `windowGlassMenuBlurRadiusLight`). Show
+behind sits in the Window transparency card; More transparency options holds the wallpaper
+position and Fine-tune the tints.
 Files, Beads, the browser, and the code editor stay opaque. Turning on Reduce
 transparency in the macOS accessibility settings, or turning off Transparency effects
 in Windows Settings > Personalization > Colors, always makes the window opaque. Turning

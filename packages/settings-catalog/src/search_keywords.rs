@@ -97,7 +97,9 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "windowGlassLiveStyleDark"
         | "windowGlassLiveStyleLight"
         | "windowGlassLiveSpeed"
+        | "windowGlassLiveSpeedLight"
         | "windowGlassLiveBrightness"
+        | "windowGlassLiveBrightnessLight"
         | "windowGlassVideoOnlyOnPower" => &["live", "live background"],
         "acceptAll" | "agentAcceptAllEnabled" => &[
             "skip permissions",

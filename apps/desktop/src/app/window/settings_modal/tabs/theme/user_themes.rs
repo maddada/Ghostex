@@ -389,7 +389,7 @@ impl ThemeTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let themes = saved_themes(&values);
         let initial = match &target {
             Some(id) => themes
@@ -431,7 +431,7 @@ impl ThemeTab {
         if naming {
             self.start_naming(None, window, cx);
         } else {
-            let values = self.store.read(cx).values();
+            let values = self.store.read(cx).raw_values();
             self.user_themes.managing = saved_themes(&values).first().map(|theme| theme.id.clone());
         }
     }
@@ -462,7 +462,7 @@ impl ThemeTab {
         if name.is_empty() {
             return;
         }
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let mut themes = saved_themes(&values);
         match target {
             Some(id) => {
@@ -488,7 +488,7 @@ impl ThemeTab {
     /// Switches to saved theme `id` in one save, keeping the look before it for Undo.
     pub(super) fn switch_to_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
         self.forget_look_before_trying(cx);
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let Some(theme) = saved_themes(&values)
             .into_iter()
             .find(|theme| theme.id == id)
@@ -506,13 +506,13 @@ impl ThemeTab {
             return;
         }
         self.user_themes.before_switch = Some((theme.name.clone(), snapshot(&values)));
-        self.save_patch(patch, cx);
+        self.save_look(patch, cx);
     }
 
     /// Before a library card applies a theme: keeps the look on screen, unless the look from
     /// before trying is kept already.
     pub(super) fn keep_look_before_trying(&mut self, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         if look_before_trying(&values).is_some() {
             return;
         }
@@ -525,7 +525,7 @@ impl ThemeTab {
 
     /// The Your theme card: the look from before trying, in one save, and it is forgotten.
     pub(super) fn back_to_look_before_trying(&mut self, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let Some(kept) = look_before_trying(&values) else {
             return;
         };
@@ -535,12 +535,12 @@ impl ThemeTab {
             .filter(|(key, _)| keys.contains(key))
             .collect();
         patch.insert(BEFORE_TRYING_KEY.into(), Value::Null);
-        self.save_patch(patch, cx);
+        self.save_look(patch, cx);
     }
 
     /// Keep this theme: the look on screen is the user's, so the one from before trying goes.
     pub(super) fn forget_look_before_trying(&mut self, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         if !values.value(BEFORE_TRYING_KEY).is_null() {
             self.save(BEFORE_TRYING_KEY, Value::Null, cx);
         }
@@ -570,12 +570,12 @@ impl ThemeTab {
 
     fn undo_switch(&mut self, cx: &mut Context<Self>) {
         if let Some((_, before)) = self.user_themes.before_switch.take() {
-            self.save_patch(before, cx);
+            self.save_look(before, cx);
         }
     }
 
     fn update_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let mut themes = saved_themes(&values);
         if let Some(theme) = themes.iter_mut().find(|theme| theme.id == id) {
             theme.settings = snapshot(&values);
@@ -585,7 +585,7 @@ impl ThemeTab {
     }
 
     fn delete_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let themes: Vec<SavedTheme> = saved_themes(&values)
             .into_iter()
             .filter(|theme| theme.id != id)
