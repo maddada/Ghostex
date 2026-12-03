@@ -57,6 +57,33 @@ expand button **expands it fully**, hiding the sidebar as well
 (Cmd+Ctrl+Shift+E, `expandViewPanelFully`). The same buttons bring everything
 back.
 
+The third part of that button, **Pop out side panel**, moves the whole side
+panel, its tabs and every page in them, into a window of its own, for a second
+monitor. Pages keep running as they move: nothing reloads, and you stay signed
+in. The window's title bar is the panel's tab strip, with the project's name
+before the tabs and two buttons after them: the pin keeps the window above
+other apps (**Keep on Top**; not on Linux Wayland) and **Bring Back** puts the
+panel back on the right of the main window. Closing the window brings it back
+too. Each project has its own window, and it stays open on its project while
+the main window shows another one, so two projects' panels can sit in two
+windows. A window whose project is not in the main window keeps its browser
+pages live and usable; its other tabs (Files, Changes, Code) are hidden there
+and come back once that project is back in the main window, and its shortcuts
+do nothing meanwhile. A window that
+was open when Ghostex quit opens again with its project. While the panel is
+out, the main window's side panel button
+(highlighted, with a small arrow) brings its window to the front. Pop out and
+bring back is also in Cmd+Shift+P (**Pop Out Side Panel**, `popOutSidePanel`,
+no key by default; set one in Settings > Keyboard).
+
+To pop out one browser tab instead, right-click it and pick **Pop Out**. Its
+page moves live into a small window with its title, the pin (**Keep on Top**)
+and **Bring Back**; the panel shows its next tab. Another tab popped out from
+the same project joins that window as a second tab, each with its own Bring
+Back arrow. Closing the window sends its tabs back to the panel. Like the side
+panel's window, it stays open while the main window shows another project.
+Popped-out tabs go back to the panel when Ghostex restarts.
+
 The **view panel toggle** in the work area header (Cmd+Option+B,
 `toggleViewPanel`) opens and closes the whole panel; opening it comes back to
 the view this project last had open, and shows **Open a view** when the project
@@ -4338,8 +4365,12 @@ Fable limit is full and SP is manual only") and when it continues on its own,
 including an account turned off on this computer ("is turned off here", with
 Turn on), one added from another computer but never signed in on this one
 ("isn't signed in on this computer", with Sign in, which opens Settings >
-Accounts on its sign-in) and one set to manual only that has room ("has room
-but is manual only", with Use it for this session); the bell gets one
+Accounts on its sign-in), one set to manual only that has room ("has room
+but is manual only", with Use it for this session) and one signed in whose
+usage can't be read right now ("has no usage reading right now", with Switch
+to); accounts are named by the short name you gave them in Settings >
+Accounts, or by their email when they have none. An account you marked as not
+used on this computer is left out. The bell gets one
 notification; both go away once the session switches or
 resumes. The Accounts & limits popup's waiting box says the same. When another
 model has room on an account, the card's main button continues there ("Continue

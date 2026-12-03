@@ -91,6 +91,10 @@ impl GhostexGpuiApp {
                 let Some(tab) = self.browser_tabs.tab(pane_tab.tab_id) else {
                     continue;
                 };
+                // A tab popped out on its own is listed in its window, not here.
+                if self.browser_tab_popped_out(tab.id) {
+                    continue;
+                }
                 if browser_is_open_view || tab.state == BrowserTabState::Loaded {
                     tabs.push(ViewStripBrowserTab {
                         pane_id,

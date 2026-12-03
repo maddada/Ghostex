@@ -81,7 +81,8 @@ impl GhostexGpuiApp {
         if self.view_panel_maximized() {
             self.panel_motion.view_panel.reset();
         } else {
-            let open = self.view_panel_open();
+            // The panel in its own window is closed as far as the main window's layout goes.
+            let open = self.view_panel_open() && !self.side_panel_popped_out();
             if open {
                 self.panel_motion.view_panel_showed_picker = self.view_picker_open();
             }
@@ -97,7 +98,7 @@ impl GhostexGpuiApp {
 
         // The Agents Panel folds only beside an open panel (a view or the picker); without one it is
         // the whole workarea.
-        if self.view_panel_open() {
+        if self.view_panel_open() && !self.side_panel_popped_out() {
             let open = !self.view_panel_maximized();
             let extent = self.workarea_header_row_width_at_rest(window);
             self.panel_motion

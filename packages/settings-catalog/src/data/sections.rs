@@ -136,6 +136,7 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("toggleViewPanel"),
                 J::Str("expandViewPanel"),
                 J::Str("expandViewPanelFully"),
+                J::Str("popOutSidePanel"),
                 J::Str("zoomInFocusedView"),
                 J::Str("zoomOutFocusedView"),
                 J::Str("resetFocusedViewZoom"),

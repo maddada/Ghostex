@@ -507,6 +507,8 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         self.sync_composer_references(p, cx);
+        self.sync_composer_code(p, cx);
+        let code_outset = self.composer_code_outset(s);
         let maximized = self.maximized_window.is_some();
         // CDXC:SessionChat 2026-09-19 SEE-ALSO:
         // The chat box's tween, React's `use-session-chat-composer-transition.ts`. Timing, easing and
@@ -935,6 +937,11 @@ impl NativeChatView {
                                 .scrollbar_show(gpui_component::scroll::ScrollbarMode::Scrolling)
                                 .w_full()
                                 .p_0()
+                                // A draft with a code panel gives the panel room on both sides
+                                // (`composer_code_outset` in composer_code.rs); the text stays put.
+                                .when(code_outset > px(0.0), |this| {
+                                    this.px(code_outset).mx(-code_outset)
+                                })
                                 .text_size(px(14.0 * s))
                                 .text_color(p.primary)
                                 .line_height(px(editor_line_height))

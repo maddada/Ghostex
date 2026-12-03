@@ -83,6 +83,19 @@ impl GhostexGpuiApp {
                 browser_tab_id: Some(tab_id.0),
             }),
         );
+        /*
+        CDXC:SidePanel 2026-12-03 DECISION:
+        User: "i want ability to pop out just 1 tab of the side panel by right clicking the tab and
+        selecting pop out". Offered for a tab with a page; the address-only New Tab has nothing to
+        show in a window.
+        */
+        if self
+            .browser_tabs
+            .tab(tab_id)
+            .is_some_and(|tab| tab.state == BrowserTabState::Loaded)
+        {
+            menu = menu.menu("Pop Out", Box::new(PopOutBrowserTab { tab_id: tab_id.0 }));
+        }
         if self.browser_surfaces.contains_key(&tab_id) {
             menu = menu.menu(
                 "Sleep",

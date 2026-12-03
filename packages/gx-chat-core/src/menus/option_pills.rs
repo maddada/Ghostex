@@ -77,13 +77,18 @@ pub fn account_sign_in_note(
     if !signed_out {
         return None;
     }
-    let label = account_indicator(Some(accounts)).unwrap_or_else(|| {
-        if active.name.trim().is_empty() {
-            "This account".to_string()
-        } else {
-            active.name.trim().to_string()
-        }
-    });
+    // Its short name (indicator, then nickname), else its email; never the bare slot number the
+    // pill's mark falls back to (CDXC:AgentProviders 2026-12-03 in server/src/accounts/model.rs).
+    let known = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != "-")
+            .map(str::to_string)
+    };
+    let label = known(active.indicator.as_deref())
+        .or_else(|| known(Some(active.name.as_str())))
+        .or_else(|| known(active.email.as_deref()))
+        .unwrap_or_else(|| "This account".to_string());
     let place = match computer.map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => format!("on {name}"),
         None => "on this computer".to_string(),

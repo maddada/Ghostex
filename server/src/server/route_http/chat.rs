@@ -245,6 +245,15 @@ pub(super) async fn route_chat_http(
         "/api/readSessionChatFiles" => {
             handle_read_session_chat_files_http(&state, endpoint.path, request_id, &body_json).await
         }
+        "/api/readSessionChatPullRequests" => {
+            crate::session_chat_pull_requests::handle_read_session_chat_pull_requests_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/sendSessionChatMessage" => {
             // Who the text is from is the caller's to say, never the text's
             // (session_chat_send/sender_mark.rs).

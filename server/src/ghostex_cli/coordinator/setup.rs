@@ -1322,6 +1322,17 @@ fn never_use_section(room: &Value, never_use: &[String]) -> String {
         let mut rows = String::new();
         for detail in &details {
             let name = format!("{label} {}", agents::text(detail, "account"));
+            // The page shows the account by its short name (ST), else its email; `name` (Claude #2)
+            // stays the pick's value the setup reads back (CDXC:AgentProviders 2026-12-03 on
+            // `SavedAccount::display_name`).
+            let shown = match (
+                agents::text(detail, "nickname"),
+                agents::text(detail, "email"),
+            ) {
+                ("", "") => name.clone(),
+                ("", email) => format!("{label} {email}"),
+                (nickname, _) => format!("{label} {nickname}"),
+            };
             let mut tags = String::new();
             if detail["default"] == true {
                 tags.push_str(r#" <span class="tag">default</span>"#);
@@ -1345,8 +1356,9 @@ fn never_use_section(room: &Value, never_use: &[String]) -> String {
                 .map(|text| format!(" · {text}"))
                 .unwrap_or_default();
             rows.push_str(&format!(
-                "\n      <article data-pick=\"{name}\"{picked}><h4>{name}</h4><div class=\"acct\"><span>{email}{used}</span>{tags}</div></article>",
+                "\n      <article data-pick=\"{name}\"{picked}><h4>{shown}</h4><div class=\"acct\"><span>{email}{used}</span>{tags}</div></article>",
                 name = esc(&name),
+                shown = esc(&shown),
                 picked = if never_use.contains(&name) { " data-picked" } else { "" },
                 email = esc(agents::text(detail, "email")),
                 used = esc(&used),

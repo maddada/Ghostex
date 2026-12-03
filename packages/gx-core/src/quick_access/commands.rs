@@ -641,6 +641,7 @@ fn hotkey_action_icon(action: &J) -> &'static str {
         "toggleSidebarCollapsed" => "layout-sidebar",
         "toggleViewPanel" => "layout-sidebar-right-expand",
         "expandViewPanel" | "expandViewPanelFully" => "arrows-diagonal",
+        "popOutSidePanel" => "window-restore",
         "renameActiveSession" => "edit",
         "focusedPaneAction" => focused_pane_icon(text("focusedPaneAction")),
         "focusAdjacentGroup" | "cyclePaneTab" => {
