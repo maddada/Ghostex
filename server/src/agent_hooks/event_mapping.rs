@@ -288,6 +288,18 @@ pub(crate) fn activity_for_hook_event(
             return Some("idle".to_string());
         }
     }
+    /*
+    CDXC:Notifications 2026-12-03 WHY:
+    Grok Build's Notification names why it fired (`notificationType`, also sent as `notification_type`). `idle_prompt` fires about a minute after any turn ends and the session settles, and `task_complete` when background work finishes; both are information about a session that already settled through Stop (and Grok's own OSC 7501 report), not a wait on the user. Read as attention, every finished Grok thread turned "waiting for an answer" a minute after its Stop: the coordinator was told it waited on its screen and the phone's inbox showed "Approval needed" with nothing to approve (thread G9owk, 2026-12-03). `permission_prompt` fires only while a permission, question or plan-approval UI waits, so it and any type Grok adds later keep the attention.
+    */
+    if agent_key == "grok" && compact == "notification" {
+        let kind = first_string([
+            payload.get("notificationType"),
+            payload.get("notification_type"),
+        ]);
+        return (!matches!(kind.as_deref(), Some("idle_prompt" | "task_complete")))
+            .then(|| "attention".to_string());
+    }
     if matches!(agent_key, "copilot" | "codebuddy" | "droid" | "qoder") {
         if matches!(
             lower.as_str(),
