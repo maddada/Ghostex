@@ -2278,6 +2278,9 @@ On the computer, Ghostex saves pasted images at up to 32 MiB; it converts BMP
 and TIFF to PNG and reduces very large pictures when needed. OpenCode reduces large
 images further when sending them to its service. If an image still cannot fit,
 the chat box shows its size and the limit.
+A picture pasted straight into Claude Code outside Ghostex (as in a chat brought
+in with Import Chats...) shows in its message the same way as one pasted in
+Ghostex: Ghostex keeps one copy of it on this computer and shows its thumbnail.
 Press Enter while a pasted, dropped or attached picture is still being saved and
 the message is sent at once: it moves into the chat with a loading tile where the
 picture will be, and goes to the agent the moment the picture is in. When saving

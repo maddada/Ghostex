@@ -102,6 +102,23 @@ pub fn image_prompt_marker_starts_message(message: &ChatMessage) -> bool {
         .is_some_and(|text| image_prompt_marker_len(text).is_some())
 }
 
+/// Whether `message`'s words open with a picture reference that names its file
+/// (`[Image #N](path)`), the form a Ghostex paste and a kept Claude Code paste take.
+fn filled_image_marker_starts_message(message: &ChatMessage) -> bool {
+    message
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            ChatBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .and_then(|text| text.strip_prefix("[Image #"))
+        .is_some_and(|rest| {
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            digits > 0 && rest[digits..].starts_with("](")
+        })
+}
+
 /// Folds a `[Image: source: …]` marker row onto the prompt that follows it, so a picture the reader
 /// attached renders as an image block rather than as two lines of bookkeeping.
 pub fn normalize_image_transcript_messages(messages: &[ChatRow]) -> Vec<ChatRow> {
@@ -123,6 +140,21 @@ pub fn normalize_image_transcript_messages(messages: &[ChatRow]) -> Vec<ChatRow>
                     && next.source == message.source
                     && image_prompt_marker_starts_message(next)
             });
+        // CDXC:ChatImport 2026-12-03: gxserver now writes the picture Claude Code kept as base64
+        // into the prompt's marker (`[Image #1](path)`, session_chat_decode_claude.rs
+        // `keep_claude_pasted_pictures`), so the prompt already shows it, as a Ghostex paste does:
+        // the source row folds away instead of showing the picture a second time.
+        let absorbed = image_path.is_some()
+            && next.is_some_and(|next| {
+                next.role == ChatRole::User
+                    && next.source == message.source
+                    && filled_image_marker_starts_message(next)
+            });
+        if absorbed {
+            normalized.push(next.expect("a fold implies a following message").clone());
+            index += 2;
+            continue;
+        }
         if merges {
             let next = next.expect("a merge implies a following message");
             let mut folded = next.clone();
