@@ -7,6 +7,7 @@
 ### 🤖 Agents
 
 - Cursor CLI is no longer offered for new chats, because Cursor's terminal agent is now part of Grok Build. Open Cursor sessions keep working. It will be removed in the next release.
+- Sessions that report to a lead: a Native Codex that hides Ghostex's variables can tell which session it is again, the answer a background job brings back after the session said it was waiting now reaches the lead, and `ghostex agents unlink` works on a closed session (GitHub #985).
 
 ### 🩹 Fixes and polish
 
