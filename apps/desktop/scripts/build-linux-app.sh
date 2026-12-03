@@ -14,10 +14,9 @@
 # CARGO_MANIFEST_DIR candidate, and otherwise install the published component
 # matching the checkout from the manifest staged in step 4.
 #
-# Development layouts keep CEF beside the executable. Release layouts stage a
-# CEF-free native bootstrap plus the internal runtime; the bootstrap installs
-# the sealed component and starts that runtime with the component directory on
-# LD_LIBRARY_PATH.
+# Development layouts keep CEF beside the executable. Release layouts stage the
+# runtime without CEF (`Ghostex` is a link to it); the runtime loads libcef.so
+# from the installed component when CEF starts (src/cef/linux_libcef_loader.rs).
 #   build/linux/Ghostex/
 #     Ghostex
 #     ghostex-gpui-cef-helper          <- cef/linux_x11.rs sets this as
@@ -206,6 +205,20 @@ prepare_cef_component() {
 	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
 	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.
 	"$REPO_ROOT/tooling/code-grammars/seal-component.sh" "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
+	# The Easy Connect helper, which this package leaves out and gxserver downloads the first time
+	# Easy Connect needs it (CDXC:RemotePairing 2026-12-03 in server/src/tailcat/install.rs). It is
+	# the gxserver package's own prebuilt tailcat; linux-publish-components.sh publishes it.
+	local tailcat_component_version
+	tailcat_component_version="$("$REPO_ROOT/tooling/tailcat/build-component.sh" \
+		--platform "linux-$CEF_COMPONENT_ARCH" \
+		--binary "$REPO_ROOT/build/remote-gxserver-linux/$CEF_COMPONENT_ARCH/package/bin/tailcat" \
+		--out "$asset_dir")"
+	node "$REPO_ROOT/tooling/release-gpui/publish-component.mjs" \
+		--metadata-only \
+		--component tailcat \
+		--version "$tailcat_component_version" \
+		--asset-dir "$asset_dir" \
+		--output "$component_manifest"
 	node "$REPO_ROOT/tooling/release-gpui/on-demand-manifest.mjs" seal \
 		--build-manifest "$build_manifest" \
 		--component-manifest "$component_manifest" \
@@ -218,12 +231,17 @@ rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR"
 
 if [[ "$ON_DEMAND_COMPONENTS" == "1" ]]; then
-	cp "$CARGO_OUTPUT_ROOT/release/ghostex-gpui-cef-bootstrap" "$APP_DIR/Ghostex"
+	# CDXC:CefRuntime 2026-12-03 DECISION:
+	# User (Q5946): no separate setup program; the main program opens without Chromium and loads
+	# it from the installed component when it starts CEF (src/cef/linux_libcef_loader.rs). `Ghostex` stays the name
+	# the desktop entry, AppRun, the CLI and older updaters start, as a link to the program, so the
+	# running process is still `ghostex-gpui-runtime` to everything that looks for it.
 	cp "$CARGO_OUTPUT_ROOT/release/ghostex-gpui" "$APP_DIR/ghostex-gpui-runtime"
-	# The launcher refuses a sealed CEF component whose version differs from the
-	# one build.rs compiled in, which no release job would notice before users.
-	grep -a -q -F -- "$CEF_COMPONENT_VERSION" "$APP_DIR/Ghostex" || {
-		echo "The launcher does not expect CEF component $CEF_COMPONENT_VERSION; apps/desktop/build.rs and this script disagree on LINUX_CEF_COMPONENT_SUFFIX" >&2
+	ln -s ghostex-gpui-runtime "$APP_DIR/Ghostex"
+	# The app refuses a sealed CEF component whose version differs from the one
+	# build.rs compiled in, which no release job would notice before users.
+	grep -a -q -F -- "$CEF_COMPONENT_VERSION" "$APP_DIR/ghostex-gpui-runtime" || {
+		echo "The app does not expect CEF component $CEF_COMPONENT_VERSION; apps/desktop/build.rs and this script disagree on LINUX_CEF_COMPONENT_SUFFIX" >&2
 		exit 1
 	}
 else
@@ -283,5 +301,10 @@ if [[ ! -x "$GXSERVER_PACKAGE/bin/gxserver" ]]; then
 	exit 1
 fi
 cp -R "$GXSERVER_PACKAGE" "$APP_DIR/gxserver"
+# A release package leaves the Easy Connect helper out; it is the sealed `tailcat` component
+# (prepare_cef_component). Local starts keep it.
+if [[ "$ON_DEMAND_COMPONENTS" == "1" ]]; then
+	rm -f "$APP_DIR/gxserver/bin/tailcat"
+fi
 
 echo "Staged $APP_DIR"
