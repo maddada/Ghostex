@@ -1,7 +1,9 @@
 //! Preview host for the notice modal: every toast that used to carry a button, in the words the
 //! app raises it with. States: `approval-remote` (default, a plain Approve), `approval-local`,
 //! `approval-presence` (Settings > Security's switch on), `approval-pairing` (a computer joining,
-//! "Let m7-arch connect to M7-Desktop?"), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
+//! "Let m7-arch connect to M7-Desktop?"), `approval-link` (a server link, "Let m7-arch link its
+//! agents with this Mac?", opening with Deny focused; `GHOSTEX_NATIVE_MODAL_DEMO_KEYS=tab` shows
+//! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
 //! `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
 //! `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
@@ -91,6 +93,29 @@ fn case(state: &str) -> NoticeModalItem {
                 "approval-pairing",
                 Approval,
                 "Let m7-arch connect to M7-Desktop?",
+                "",
+                Some("Approve"),
+                None,
+            )
+        },
+        // A computer asking for a server link (`plain_ask`'s "link its agents" card).
+        "approval-link" => NoticeModalItem {
+            source: Vec::new(),
+            message: Some(
+                "Agents on m7-arch can then start, message and read agents on this Mac, and the two keep your synced settings the same. It gets no sign-in to this Mac."
+                    .to_string(),
+            ),
+            pairing: Some(NoticeModalPairing {
+                name: String::new(),
+                kind_label: String::new(),
+                phone: false,
+                words: vec!["harbor".into(), "koala".into(), "angle".into()],
+                check: "Approve only if m7-arch shows the same words.".to_string(),
+            }),
+            ..item(
+                "approval-link",
+                Approval,
+                "Let m7-arch link its agents with this Mac?",
                 "",
                 Some("Approve"),
                 None,

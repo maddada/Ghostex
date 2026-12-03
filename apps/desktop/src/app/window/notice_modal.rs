@@ -2,7 +2,10 @@
 //! Copy details), shown in the middle of the window instead of as a toast.
 //!
 //! CDXC:AppModal 2026-11-08 DECISION:
-//! User: "please 1 thing we must fix is to never show toasts with buttons inside them 1- they look ugly 2- they can be missed. show a nice modal middle of screen for all such cases so the user doesnt' miss it and make sure the dialog looks nice please". On Windows they nearly missed a Windows Hello approval that came as a toast while adding a remote computer. Every app toast that carries a button (`GpuiAppToast::has_buttons`) opens this modal instead, centred over the main window in the dialog style: an icon, a clear title, one or two plain lines, who asked and on which computer when there is one, and the buttons. Several waiting show one at a time with "1 of 3" and move on after each answer; they never stack. An approval never approves on Enter: only a click on Approve (and then the system prompt) does, and Escape, Close or the corner X only puts it aside, still waiting, until the next notice arrives. Toasts stay for plain information with no button.
+//! User: "please 1 thing we must fix is to never show toasts with buttons inside them 1- they look ugly 2- they can be missed. show a nice modal middle of screen for all such cases so the user doesnt' miss it and make sure the dialog looks nice please". On Windows they nearly missed a Windows Hello approval that came as a toast while adding a remote computer. Every app toast that carries a button (`GpuiAppToast::has_buttons`) opens this modal instead, centred over the main window in the dialog style: an icon, a clear title, one or two plain lines, who asked and on which computer when there is one, and the buttons. Several waiting show one at a time with "1 of 3" and move on after each answer; they never stack. Escape, Close or the corner X only puts an approval aside, still waiting, until the next notice arrives (a pairing card's Escape denies since 2026-12-03, below). Toasts stay for plain information with no button.
+//!
+//! CDXC:AppModal 2026-12-03 DECISION:
+//! User, on Warchief (Hyprland, no mouse): the "Let <computer> link its agents with this computer?" card had focus but Tab did nothing, so Approve couldn't be reached. "Tab/Shift+Tab move focus between Deny and Approve with a visible focus ring, Enter/Space activate the focused button, and Escape = Deny. Keep the 'real user input only' safety check intact." This supersedes "an approval never approves on Enter" of 2026-11-08: an approval card opens with Deny focused, so a stray Enter or Space can only deny; Approve takes a deliberate Tab first. Deny and Approve are the window's only GPUI tab stops; Tab did nothing before because the window's `Root` binds Tab and Shift+Tab to walk tab stops and the card had none, so do not handle Tab in the card. Escape denies on a card with three words to compare (a phone or computer pairing, a server link); any other approval keeps Escape as put aside. A keyboard Approve sends the same `Act` as a click, so gxserver's check of who approved (`link_approval` in server/src/remote_access/server_links.rs: only this app's owner session or a paired phone, never a terminal or an agent) and Settings > Security's Touch ID or password apply to it unchanged.
 //!
 //! The view only draws the notices it is given and reports clicks; the app keeps the queue
 //! (app/notice_modal_host.rs). It holds no app types, so the native-modal-demo draws it too.
@@ -43,7 +46,7 @@ pub(crate) enum NoticeModalTone {
     Success,
     Warning,
     Error,
-    /// An owner approval: Deny and Approve, and Enter does nothing.
+    /// An owner approval: Deny and Approve as keyboard stops, Deny focused first.
     Approval,
 }
 
@@ -98,6 +101,43 @@ pub(crate) enum NoticeModalCommand {
 
 pub(crate) type NoticeModalHost = Rc<dyn Fn(NoticeModalCommand, &mut App)>;
 
+/// What a key pressed on the notice modal does (CDXC:AppModal 2026-12-03 above).
+///
+/// Tab and Shift+Tab never come here: the window's `Root` binds them and walks GPUI's tab stops,
+/// which on an approval are Deny and Approve alone, wrapping round. Enter and Space don't either:
+/// GPUI presses the focused button itself, on the key's release and only when the key went down
+/// on that same button, so they reach exactly the button the ring is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoticeKey {
+    /// Escape on a card with three words to compare.
+    Deny,
+    /// Escape (an approval is put aside, still waiting), or Enter on a notice that is no approval.
+    Close,
+    /// Not the modal's key.
+    Pass,
+}
+
+/// Whether the shown notice opens with Deny focused: every approval does, so a stray Enter or
+/// Space never approves. Any other notice gives the dialog itself the keys.
+pub(crate) fn opens_on_deny(item: Option<&NoticeModalItem>) -> bool {
+    item.is_some_and(|item| item.tone == NoticeModalTone::Approval)
+}
+
+/// What `key` does on the shown notice `item`. `plain` is no modifier at all.
+pub(crate) fn notice_key(item: Option<&NoticeModalItem>, key: &str, plain: bool) -> NoticeKey {
+    let Some(item) = item else {
+        return NoticeKey::Pass;
+    };
+    let approval = item.tone == NoticeModalTone::Approval;
+    match key {
+        "escape" if approval && item.pairing.is_some() && plain => NoticeKey::Deny,
+        "escape" => NoticeKey::Close,
+        // Enter on a notice that is no approval closes it, as its Close button does.
+        "enter" if !approval => NoticeKey::Close,
+        _ => NoticeKey::Pass,
+    }
+}
+
 pub(crate) struct GpuiNoticeModalWindow {
     host: NoticeModalHost,
     palette: ModalPalette,
@@ -107,6 +147,11 @@ pub(crate) struct GpuiNoticeModalWindow {
     copied: Option<String>,
     fit: ModalFit,
     focus_handle: FocusHandle,
+    /// An approval's Deny and Approve, as tab stops.
+    deny_focus: FocusHandle,
+    approve_focus: FocusHandle,
+    /// Another notice came to the front: focus it on the next frame ([`opens_on_deny`]).
+    refocus: bool,
 }
 
 impl GpuiNoticeModalWindow {
@@ -117,24 +162,40 @@ impl GpuiNoticeModalWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus_handle = cx.focus_handle();
-        focus_handle.focus(window, cx);
-        Self {
+        let mut this = Self {
             host,
             palette,
             items,
             copied: None,
             fit: ModalFit::new(),
-            focus_handle,
+            focus_handle: cx.focus_handle(),
+            // Tab stops, the window's only two: Root's Tab and Shift+Tab move between them.
+            deny_focus: cx.focus_handle().tab_stop(true),
+            approve_focus: cx.focus_handle().tab_stop(true),
+            refocus: true,
+        };
+        this.apply_initial_focus(window, cx);
+        this
+    }
+
+    /// Focuses what the shown notice starts on: Deny on an approval, the dialog otherwise.
+    fn apply_initial_focus(&mut self, window: &mut Window, cx: &mut App) {
+        self.refocus = false;
+        if opens_on_deny(self.items.first()) {
+            self.deny_focus.focus(window, cx);
+        } else {
+            self.focus_handle.focus(window, cx);
         }
     }
 
     /// The waiting notices changed: a new one joined, or the shown one was answered.
     pub(crate) fn set_items(&mut self, items: Vec<NoticeModalItem>, cx: &mut Context<Self>) {
         if items.first().map(|item| &item.id) != self.items.first().map(|item| &item.id) {
-            // Another notice is shown: fit the window to it, shrinking too.
+            // Another notice is shown: fit the window to it, shrinking too, and start it on its
+            // own first focus, so the next card never inherits a focused Approve.
             self.fit.refit();
             self.copied = None;
+            self.refocus = true;
         }
         self.items = items;
         cx.notify();
@@ -169,15 +230,15 @@ impl GpuiNoticeModalWindow {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let approval = self
-            .items
-            .first()
-            .is_some_and(|item| item.tone == NoticeModalTone::Approval);
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_current(cx),
-            // Enter never approves; on any other notice it closes it, as its Close button does.
-            "enter" if !approval => self.close_current(cx),
-            _ => return,
+        let keystroke = &event.keystroke;
+        match notice_key(
+            self.items.first(),
+            keystroke.key.as_str(),
+            !keystroke.modifiers.modified(),
+        ) {
+            NoticeKey::Deny => self.send(|id| NoticeModalCommand::Deny { id }, cx),
+            NoticeKey::Close => self.close_current(cx),
+            NoticeKey::Pass => return,
         }
         cx.stop_propagation();
     }
@@ -392,26 +453,26 @@ impl GpuiNoticeModalWindow {
     fn footer(&self, item: &NoticeModalItem, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         if item.tone == NoticeModalTone::Approval {
+            // A click and Enter or Space on the focused button run the same handler, so a key
+            // press is approved exactly as a click is (CDXC:AppModal 2026-12-03 above).
             return modal_footer(vec![
-                modal_action_button(
+                modal_focusable_action_button(
                     &p,
                     "notice-modal-deny",
                     item.deny_label.clone().unwrap_or_else(|| "Deny".into()),
-                    None,
                     ModalButtonTone::Neutral,
-                    false,
+                    &self.deny_focus,
                     |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Deny { id }, cx),
                     cx,
                 ),
-                modal_action_button(
+                modal_focusable_action_button(
                     &p,
                     "notice-modal-approve",
                     item.action_label
                         .clone()
                         .unwrap_or_else(|| "Approve".into()),
-                    None,
                     ModalButtonTone::Primary,
-                    false,
+                    &self.approve_focus,
                     |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Act { id }, cx),
                     cx,
                 ),
@@ -454,7 +515,10 @@ impl GpuiNoticeModalWindow {
 }
 
 impl Render for GpuiNoticeModalWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.refocus {
+            self.apply_initial_focus(window, cx);
+        }
         let p = self.palette;
         let Some(item) = self.items.first().cloned() else {
             return div().id("ghostex-gpui-notice-modal").size_full();
@@ -517,5 +581,264 @@ impl Render for GpuiNoticeModalWindow {
 impl ModalCornerClose for GpuiNoticeModalWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.close_current(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The notice modal's keyboard (CDXC:AppModal 2026-12-03 above): Deny focused first, Tab and
+    //! Shift+Tab between Deny and Approve, Enter and Space on the focused button, Escape.
+    //!
+    //! The key map is tested as a plain function. The `window` tests open the real view inside
+    //! gpui-component's `Root`, as the app's notice window does (Root owns Tab and Shift+Tab), and
+    //! send each key down and up as the platform delivers it; they need GPUI's test platform:
+    //! `cargo test --bin ghostex-gpui --features modal-demo-snapshot notice_modal`.
+
+    use super::*;
+
+    fn approval(id: &str, words: bool) -> NoticeModalItem {
+        NoticeModalItem {
+            id: id.to_string(),
+            tone: NoticeModalTone::Approval,
+            title: "Let m7-arch link its agents with this Mac?".to_string(),
+            message: Some(
+                "Agents on m7-arch can then start, message and read agents on this Mac."
+                    .to_string(),
+            ),
+            source: Vec::new(),
+            action_label: Some("Approve".to_string()),
+            deny_label: None,
+            copy_text: None,
+            hint: None,
+            pairing: words.then(|| NoticeModalPairing {
+                name: String::new(),
+                kind_label: String::new(),
+                phone: false,
+                words: vec!["harbor".into(), "koala".into(), "angle".into()],
+                check: "Approve only if m7-arch shows the same words.".to_string(),
+            }),
+        }
+    }
+
+    fn info(id: &str) -> NoticeModalItem {
+        NoticeModalItem {
+            id: id.to_string(),
+            tone: NoticeModalTone::Warning,
+            title: "Account unavailable".to_string(),
+            message: None,
+            source: Vec::new(),
+            action_label: Some("Open Accounts".to_string()),
+            deny_label: None,
+            copy_text: None,
+            hint: None,
+            pairing: None,
+        }
+    }
+
+    #[test]
+    fn an_approval_opens_with_deny_focused() {
+        assert!(opens_on_deny(Some(&approval("a", true))));
+        assert!(opens_on_deny(Some(&approval("a", false))));
+        assert!(!opens_on_deny(Some(&info("i"))));
+        assert!(!opens_on_deny(None));
+    }
+
+    #[test]
+    fn enter_space_and_tab_are_left_to_gpui_on_an_approval() {
+        let card = approval("a", true);
+        for key in ["enter", "space", "tab"] {
+            assert_eq!(notice_key(Some(&card), key, true), NoticeKey::Pass, "{key}");
+        }
+    }
+
+    #[test]
+    fn escape_denies_a_card_with_words_and_puts_any_other_approval_aside() {
+        assert_eq!(
+            notice_key(Some(&approval("a", true)), "escape", true),
+            NoticeKey::Deny
+        );
+        // Shift+Escape or another chord is no Deny; it only puts the card aside.
+        assert_eq!(
+            notice_key(Some(&approval("a", true)), "escape", false),
+            NoticeKey::Close
+        );
+        assert_eq!(
+            notice_key(Some(&approval("a", false)), "escape", true),
+            NoticeKey::Close
+        );
+    }
+
+    #[test]
+    fn notices_that_are_no_approval_keep_their_keys() {
+        assert_eq!(
+            notice_key(Some(&info("i")), "enter", true),
+            NoticeKey::Close
+        );
+        assert_eq!(
+            notice_key(Some(&info("i")), "escape", true),
+            NoticeKey::Close
+        );
+        assert_eq!(notice_key(Some(&info("i")), "tab", true), NoticeKey::Pass);
+        assert_eq!(notice_key(None, "escape", true), NoticeKey::Pass);
+    }
+
+    #[cfg(feature = "modal-demo-snapshot")]
+    mod window {
+        use super::*;
+        use gpui::{
+            AppContext as _, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
+        };
+        use gpui_component::Root;
+        use std::cell::RefCell;
+
+        type Sent = Rc<RefCell<Vec<NoticeModalCommand>>>;
+
+        /// The approval button that has the keyboard.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Button {
+            Deny,
+            Approve,
+        }
+        use Button::{Approve, Deny};
+
+        fn open(
+            items: Vec<NoticeModalItem>,
+            cx: &mut TestAppContext,
+        ) -> (Entity<GpuiNoticeModalWindow>, &mut VisualTestContext, Sent) {
+            cx.update(gpui_component::init);
+            let sent: Sent = Rc::default();
+            let host: NoticeModalHost = {
+                let sent = sent.clone();
+                Rc::new(move |command, _| sent.borrow_mut().push(command))
+            };
+            let palette = ModalPalette::resolve(false, None);
+            let slot: Rc<RefCell<Option<Entity<GpuiNoticeModalWindow>>>> = Rc::default();
+            let (_, cx) = cx.add_window_view({
+                let slot = slot.clone();
+                move |window, cx| {
+                    let view =
+                        cx.new(|cx| GpuiNoticeModalWindow::new(palette, host, items, window, cx));
+                    *slot.borrow_mut() = Some(view.clone());
+                    Root::new(view, window, cx)
+                }
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let view = slot.borrow_mut().take().expect("the notice view");
+            (view, cx, sent)
+        }
+
+        fn focused(
+            view: &Entity<GpuiNoticeModalWindow>,
+            cx: &mut VisualTestContext,
+        ) -> Option<Button> {
+            cx.update(|window, cx| {
+                let view = view.read(cx);
+                if view.deny_focus.is_focused(window) {
+                    Some(Deny)
+                } else if view.approve_focus.is_focused(window) {
+                    Some(Approve)
+                } else {
+                    None
+                }
+            })
+        }
+
+        /// One key as a keyboard sends it: down, then up.
+        fn press(cx: &mut VisualTestContext, key: &'static str) {
+            cx.simulate_keystrokes(key);
+            let keystroke = Keystroke::parse(key).unwrap();
+            cx.simulate_event(KeyUpEvent { keystroke });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
+
+        #[gpui::test]
+        fn deny_has_focus_and_a_stray_enter_only_denies(cx: &mut TestAppContext) {
+            let (view, cx, sent) = open(vec![approval("link", true)], cx);
+            assert_eq!(focused(&view, cx), Some(Deny));
+            press(cx, "enter");
+            assert_eq!(
+                *sent.borrow(),
+                vec![NoticeModalCommand::Deny { id: "link".into() }]
+            );
+        }
+
+        #[gpui::test]
+        fn tab_then_enter_approves(cx: &mut TestAppContext) {
+            let (view, cx, sent) = open(vec![approval("link", true)], cx);
+            press(cx, "tab");
+            assert_eq!(focused(&view, cx), Some(Approve));
+            assert!(sent.borrow().is_empty(), "Tab only moves the focus");
+            press(cx, "enter");
+            assert_eq!(
+                *sent.borrow(),
+                vec![NoticeModalCommand::Act { id: "link".into() }]
+            );
+        }
+
+        #[gpui::test]
+        fn tab_wraps_and_shift_tab_goes_back(cx: &mut TestAppContext) {
+            let (view, cx, sent) = open(vec![approval("link", true)], cx);
+            press(cx, "tab");
+            press(cx, "tab");
+            assert_eq!(focused(&view, cx), Some(Deny));
+            press(cx, "shift-tab");
+            assert_eq!(focused(&view, cx), Some(Approve));
+            press(cx, "shift-tab");
+            assert_eq!(focused(&view, cx), Some(Deny));
+            assert!(sent.borrow().is_empty());
+        }
+
+        #[gpui::test]
+        fn space_presses_the_focused_button(cx: &mut TestAppContext) {
+            let (_, cx, sent) = open(vec![approval("link", true)], cx);
+            press(cx, "space");
+            press(cx, "tab");
+            press(cx, "space");
+            assert_eq!(
+                *sent.borrow(),
+                vec![
+                    NoticeModalCommand::Deny { id: "link".into() },
+                    NoticeModalCommand::Act { id: "link".into() },
+                ]
+            );
+        }
+
+        #[gpui::test]
+        fn escape_denies_even_with_approve_focused(cx: &mut TestAppContext) {
+            let (_, cx, sent) = open(vec![approval("link", true)], cx);
+            press(cx, "tab");
+            press(cx, "escape");
+            assert_eq!(
+                *sent.borrow(),
+                vec![NoticeModalCommand::Deny { id: "link".into() }]
+            );
+        }
+
+        /// A key that went down somewhere else (Enter in the chat composer as the card opened) and
+        /// is released over the card presses nothing: GPUI presses a button only when the key went
+        /// down on it.
+        #[gpui::test]
+        fn a_key_released_without_its_press_does_nothing(cx: &mut TestAppContext) {
+            let (_, cx, sent) = open(vec![approval("link", true)], cx);
+            cx.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse("enter").unwrap(),
+            });
+            cx.run_until_parked();
+            assert!(sent.borrow().is_empty());
+        }
+
+        /// The next card in the queue starts on its own Deny, never on the Approve the last one had.
+        #[gpui::test]
+        fn the_next_card_starts_on_deny(cx: &mut TestAppContext) {
+            let (view, cx, _) = open(vec![approval("first", true), approval("second", true)], cx);
+            press(cx, "tab");
+            assert_eq!(focused(&view, cx), Some(Approve));
+            view.update(cx, |view, cx| {
+                view.set_items(vec![approval("second", true)], cx)
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(focused(&view, cx), Some(Deny));
+        }
     }
 }

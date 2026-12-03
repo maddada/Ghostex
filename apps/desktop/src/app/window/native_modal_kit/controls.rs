@@ -438,6 +438,32 @@ pub(crate) fn modal_action_button<V: 'static>(
         tone,
         disabled,
         bind_press(cx, on_click),
+        None,
+    )
+}
+
+/// [`modal_action_button`] that is a keyboard stop: it takes focus through `focus`, shows the
+/// focus ring whenever it has focus (not only after a key press, so a keyboard-only user sees
+/// where they are as soon as the dialog opens), and GPUI presses it on Enter or Space while it is
+/// focused. The caller decides how focus moves between its buttons.
+pub(crate) fn modal_focusable_action_button<V: 'static>(
+    p: &ModalPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    tone: ModalButtonTone,
+    focus: &gpui::FocusHandle,
+    on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    modal_action_button_bound(
+        p,
+        id,
+        tr_text(label),
+        None,
+        tone,
+        false,
+        bind_press(cx, on_click),
+        Some(focus.clone()),
     )
 }
 
@@ -449,6 +475,7 @@ fn modal_action_button_bound(
     tone: ModalButtonTone,
     disabled: bool,
     on_click: BoundPress,
+    focus: Option<gpui::FocusHandle>,
 ) -> AnyElement {
     let p = *p;
     let (fills, text) = match tone {
@@ -486,6 +513,20 @@ fn modal_action_button_bound(
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
                 .on_bound_press(on_click)
+        })
+        .when_some(focus.filter(|_| !disabled), |this, focus| {
+            // The ring stays on the edge (the border plus an inset line): an outer shadow shows
+            // through the neutral fill, which made a focused Deny look like the primary button.
+            let ring = p.focus_border;
+            this.track_focus(&focus).focus(move |this| {
+                this.border_color(hsla(ring)).shadow(vec![gpui::BoxShadow {
+                    color: hsla(ring),
+                    offset: gpui::point(px(0.0), px(0.0)),
+                    blur_radius: px(0.0),
+                    spread_radius: px(1.0),
+                    inset: true,
+                }])
+            })
         })
         .children(leading)
         .child(label)
