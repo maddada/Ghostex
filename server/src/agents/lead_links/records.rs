@@ -19,6 +19,9 @@ pub struct LeadLink {
     pub reported_prompt_key: Option<String>,
     pub reported_quiet_since: Option<i64>,
     pub created_at: String,
+    /// The `owed_since` of the turn last reported, so a later turn the agent's own background
+    /// work started can be reported as that turn's continuation (`mark_lead_continuation`).
+    pub reported_owed_since: Option<String>,
 }
 
 impl LeadLink {
@@ -31,7 +34,7 @@ impl LeadLink {
     }
 }
 
-const COLUMNS: &str = "projectId, sessionId, leadProjectId, leadSessionId, owedSince, observedWorking, reportedAt, reportedPromptKey, reportedQuietSince, createdAt";
+const COLUMNS: &str = "projectId, sessionId, leadProjectId, leadSessionId, owedSince, observedWorking, reportedAt, reportedPromptKey, reportedQuietSince, createdAt, reportedOwedSince";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<LeadLink> {
     Ok(LeadLink {
@@ -45,6 +48,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<LeadLink> {
         reported_prompt_key: row.get(7)?,
         reported_quiet_since: row.get(8)?,
         created_at: row.get(9)?,
+        reported_owed_since: row.get(10)?,
     })
 }
 
@@ -144,6 +148,9 @@ pub fn write_lead_link(
           reportedQuietSince = CASE WHEN lead_links.leadProjectId = excluded.leadProjectId
                                       AND lead_links.leadSessionId = excluded.leadSessionId
             THEN lead_links.reportedQuietSince ELSE NULL END,
+          reportedOwedSince = CASE WHEN lead_links.leadProjectId = excluded.leadProjectId
+                                     AND lead_links.leadSessionId = excluded.leadSessionId
+            THEN lead_links.reportedOwedSince ELSE NULL END,
           leadProjectId = excluded.leadProjectId,
           leadSessionId = excluded.leadSessionId,
           updatedAt = excluded.updatedAt
@@ -231,6 +238,21 @@ pub fn mark_lead_send(db: &Connection, linked: &SessionKey) -> Result<bool, Doma
     Ok(changed > 0)
 }
 
+/// The agent's own background work started a new turn of the task the lead's last reported turn
+/// was on: that turn is owed again, from the same lead message, unless the lead sent since.
+pub fn mark_lead_continuation(
+    db: &Connection,
+    linked: &SessionKey,
+    reported_owed_since: &str,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE lead_links SET owedSince = ?3, updatedAt = ?4 WHERE projectId = ?1 AND sessionId = ?2 AND owedSince IS NULL AND reportedOwedSince = ?3",
+        params![linked.0, linked.1, reported_owed_since, now_iso()],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 pub fn set_link_observed_working(
     db: &Connection,
     linked: &SessionKey,
@@ -248,7 +270,7 @@ pub fn set_link_observed_working(
 pub fn settle_finished(db: &Connection, linked: &SessionKey) -> Result<(), DomainStateError> {
     let now = now_iso();
     db.execute(
-        "UPDATE lead_links SET owedSince = NULL, observedWorking = 0, reportedAt = ?3, reportedPromptKey = NULL, reportedQuietSince = NULL, updatedAt = ?3 WHERE projectId = ?1 AND sessionId = ?2",
+        "UPDATE lead_links SET reportedOwedSince = owedSince, owedSince = NULL, observedWorking = 0, reportedAt = ?3, reportedPromptKey = NULL, reportedQuietSince = NULL, updatedAt = ?3 WHERE projectId = ?1 AND sessionId = ?2",
         params![linked.0, linked.1, now],
     )
     .map_err(sql_error)?;

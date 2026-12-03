@@ -361,6 +361,9 @@ pub(crate) struct TurnRow {
     pub user: bool,
     pub text: String,
     pub at: Option<i64>,
+    /// The harness handed the agent its own background work back (`<task-notification>`): nobody
+    /// typed it, so `user` is false and `text` empty.
+    pub hand_back: bool,
 }
 
 /// A lead's message reaches its transcript a moment after the send that marked the link owed.
@@ -441,6 +444,61 @@ pub(crate) fn lead_turn(
             .iter()
             .any(|row| row.user && !from_lead(row) && !from_own_linked(row)),
     })
+}
+
+/// Whether the agent wrote new words after the lead's turn was reported (`reported_ms`) in a turn
+/// its own background work started: after the lead's message (`reported_owed_ms`, the reported
+/// turn's `owedSince`) nobody typed anything, the harness handed a background job back, and the
+/// agent answered after that hand-back and after the report.
+///
+/// CDXC:LeadLinks 2026-12-03 WHY:
+/// GitHub #985: a linked Claude Code session starts a background agent, says it is waiting and
+/// ends the lead's turn, which is reported. The agent's hand-back (`<task-notification>`) then
+/// starts a new turn with the real answer, and that turn was never reported, since only a turn
+/// the lead's message starts is owed. Nobody typed the hand-back, so it continues the lead's task
+/// (Codex hands back inside the same turn, so it never needed this). The user's own turns still
+/// never reach the lead: anything they type there ends the lead's task. A report from a sub-lead's
+/// own linked session is not a hand-back: the turn it starts is the sub-lead's own, which it sends
+/// on itself (`ghostex agents guide leads`).
+pub(crate) fn lead_turn_continued(
+    rows: &[TurnRow],
+    lead_ref: &str,
+    own_linked_refs: &[String],
+    reported_owed_ms: i64,
+    reported_ms: i64,
+) -> bool {
+    let from_lead = |row: &TurnRow| {
+        row.user && crate::coordinators::find_own_agent_message_block(&row.text, lead_ref).is_some()
+    };
+    let from_own_linked = |row: &TurnRow| {
+        row.user
+            && own_linked_refs.iter().any(|linked| {
+                crate::coordinators::find_own_agent_message_block(&row.text, linked).is_some()
+            })
+    };
+    let Some(start) = rows.iter().rposition(|row| {
+        from_lead(row)
+            && row
+                .at
+                .is_none_or(|at| at + LEAD_MESSAGE_SLACK_MS >= reported_owed_ms)
+    }) else {
+        return false;
+    };
+    let mut handed_back = false;
+    for row in &rows[start + 1..] {
+        if row.user && !from_own_linked(row) {
+            return false;
+        }
+        handed_back |= row.hand_back;
+        if handed_back
+            && !row.user
+            && !row.text.trim().is_empty()
+            && row.at.is_some_and(|at| at > reported_ms)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// How far a lead's message may come before `owedSince` (the send is marked after it is typed).

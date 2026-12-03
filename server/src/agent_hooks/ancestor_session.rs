@@ -41,7 +41,7 @@ pub(crate) fn adopt_ancestor_session_for_cli() {
     if named.is_some() && has_token {
         return;
     }
-    let Some((zmx_name, agent)) = ancestor_zmx_session() else {
+    let Some((zmx_name, agent)) = ancestor_zmx_session().or_else(ancestor_native_host) else {
         return;
     };
     let same_session = match &named {
@@ -295,6 +295,50 @@ fn ancestor_zmx_session() -> Option<(String, u32)> {
 #[cfg(not(unix))]
 fn ancestor_zmx_session() -> Option<(String, u32)> {
     None
+}
+
+/// CDXC:AgentSandbox 2026-12-03 WHY:
+/// GitHub #985: a Native Codex that hides Ghostex's variables (`inherit = "core"`) still answered
+/// "Cannot identify the caller" on 12.6.0, because `ancestor_zmx_session` only knows the agents
+/// by their process name: a Codex binary named after its platform (`codex-x86_64-unknown-linux-musl`,
+/// as some installs name it) failed the same way on Linux. A Native session's agent runs
+/// under Ghostex's own `ghostex acp-host`, which Ghostex started in the pane with the session's
+/// variables, so for the `ghostex` CLI that host names the session whatever the agent and the
+/// programs between it and the command are called. The host must sit straight under its pane
+/// (only shells between it and `zmx run`), and the session's token is still taken only from the
+/// host's own environment when that names the same pane (`adopt_agent_session_token`). Hooks keep
+/// the stricter walk: an agent another agent started reports nothing.
+#[cfg(unix)]
+fn ancestor_native_host() -> Option<(String, u32)> {
+    let table = super::nested_agent::ProcessTable::read();
+    let mut current = std::process::id();
+    for _ in 0..64 {
+        let parent = table.parent(current)?;
+        let stem = table
+            .executable_stem(parent)?
+            .trim_start_matches('-')
+            .to_ascii_lowercase();
+        if stem == "zmx" {
+            return None;
+        }
+        if stem == NATIVE_HOST && is_native_host(parent) {
+            return zmx_session_owning_agent(parent).map(|zmx_name| (zmx_name, parent));
+        }
+        current = parent;
+    }
+    None
+}
+
+#[cfg(not(unix))]
+fn ancestor_native_host() -> Option<(String, u32)> {
+    None
+}
+
+/// Whether `pid` runs `ghostex acp-host`, read from its own arguments.
+#[cfg(unix)]
+fn is_native_host(pid: u32) -> bool {
+    crate::accounts::process_arguments(i64::from(pid))
+        .is_some_and(|arguments| arguments.get(1).is_some_and(|word| word == "acp-host"))
 }
 
 /// Points this hook at the Ghostex session the zmx pane `zmx_name` belongs to, replacing whatever

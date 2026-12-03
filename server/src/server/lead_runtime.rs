@@ -19,8 +19,9 @@
 use super::*;
 
 use crate::agents::lead_links::{
-    lead_turn, list_lead_links, read_lead_link, remove_lead_link, set_link_observed_working,
-    settle_finished, settle_quiet, settle_waiting, LeadLink, TurnRow, LEAD_TURN_SLACK_MS,
+    lead_turn, lead_turn_continued, list_lead_links, mark_lead_continuation, read_lead_link,
+    remove_lead_link, set_link_observed_working, settle_finished, settle_quiet, settle_waiting,
+    LeadLink, TurnRow, LEAD_TURN_SLACK_MS,
 };
 use crate::coordinators::{
     agent_message, classify_thread_session, report_body, SessionKey, ThreadProgress, ThreadReport,
@@ -130,6 +131,9 @@ const WRAPPER_OPENINGS: &[&str] = &[
     "<scheduled-wakeup>",
 ];
 
+/// A background job the agent started was handed back to it (`lead_turn_continued`).
+const HAND_BACK_OPENING: &str = "<task-notification>";
+
 fn is_wrapper(text: &str) -> bool {
     WRAPPER_OPENINGS
         .iter()
@@ -163,15 +167,23 @@ fn turn_rows(messages: &[crate::session_chat::SessionChatMessage]) -> Vec<TurnRo
                 .collect::<Vec<_>>()
                 .join("\n\n");
             match message.role {
+                SessionChatRole::User if text.starts_with(HAND_BACK_OPENING) => Some(TurnRow {
+                    user: false,
+                    text: String::new(),
+                    at: message.timestamp,
+                    hand_back: true,
+                }),
                 SessionChatRole::User if !text.is_empty() && !is_wrapper(&text) => Some(TurnRow {
                     user: true,
                     text: ghostex_gx_chat_core::session::appended_notes::without_notes(&text),
                     at: message.timestamp,
+                    hand_back: false,
                 }),
                 SessionChatRole::Assistant if !text.is_empty() => Some(TurnRow {
                     user: false,
                     text,
                     at: message.timestamp,
+                    hand_back: false,
                 }),
                 _ => None,
             }
@@ -394,6 +406,13 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                     &lead_key.0,
                     &lead_key.1,
                 );
+            } else if let Some(reported_owed) = session
+                .as_ref()
+                .filter(|session| running_or_sleeping(session))
+                .and_then(|session| continued_after_report(state, &db, &mut memory, &link, session))
+            {
+                // Owed again from the same lead message: the next ticks report it as usual.
+                let _ = mark_lead_continuation(&db, &key, &reported_owed);
             }
             continue;
         };
@@ -447,17 +466,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
             &lead_key.1,
         );
         // The lead's turn as the transcript shows it, read only where a report could go out.
-        let own_linked_refs = crate::agents::lead_links::links_of_lead(&db, &key.0, &key.1)
-            .unwrap_or_default()
-            .iter()
-            .map(|own| {
-                crate::ids::create_global_session_ref(
-                    state.metadata.server_id.as_str(),
-                    &own.project_id,
-                    &own.session_id,
-                )
-            })
-            .collect::<Vec<_>>();
+        let own_linked_refs = own_linked_refs(state, &db, &key);
         let lead_turn_now = |memory: &mut WatchMemory| {
             let rows = lead_turn_rows(
                 memory.transcripts.entry(key.clone()).or_default(),
@@ -546,6 +555,63 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
         }
     }
     deliveries
+}
+
+/// The Global Refs of the sessions linked to `key` (it is a sub-lead): their reports typed into it
+/// belong to its turn (`lead_turn`).
+fn own_linked_refs(state: &AppState, db: &rusqlite::Connection, key: &SessionKey) -> Vec<String> {
+    crate::agents::lead_links::links_of_lead(db, &key.0, &key.1)
+        .unwrap_or_default()
+        .iter()
+        .map(|own| {
+            crate::ids::create_global_session_ref(
+                state.metadata.server_id.as_str(),
+                &own.project_id,
+                &own.session_id,
+            )
+        })
+        .collect()
+}
+
+/// BLOCKING (a transcript tail read, only when the session moved since the report). The
+/// reported turn's `owedSince` when the agent's own background work started a later turn of that
+/// same task after it was reported (`lead_turn_continued`).
+fn continued_after_report(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    memory: &mut WatchMemory,
+    link: &LeadLink,
+    session: &Value,
+) -> Option<String> {
+    let reported_owed = link.reported_owed_since.as_deref()?;
+    let reported_owed_ms = iso_ms(reported_owed)?;
+    let reported_ms = link.reported_at.as_deref().and_then(iso_ms)?;
+    // Nothing happened in the session since the report.
+    if super::coordinator_remote_runtime::activity_marker_ms(session)
+        .is_some_and(|at| at <= reported_ms)
+    {
+        return None;
+    }
+    let key = link.key();
+    let lead_key = link.lead_key();
+    let lead_ref = crate::ids::create_global_session_ref(
+        state.metadata.server_id.as_str(),
+        &lead_key.0,
+        &lead_key.1,
+    );
+    let rows = lead_turn_rows(
+        memory.transcripts.entry(key.clone()).or_default(),
+        session,
+        reported_owed_ms,
+    );
+    lead_turn_continued(
+        &rows,
+        &lead_ref,
+        &own_linked_refs(state, db, &key),
+        reported_owed_ms,
+        reported_ms,
+    )
+    .then(|| reported_owed.to_string())
 }
 
 fn sender_of(
