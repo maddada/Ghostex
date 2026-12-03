@@ -269,6 +269,13 @@ impl GhostexGpuiApp {
             } => {
                 self.dispatch_gpui_workspace_action_toast(&level, &title, &description, cx);
             }
+            SettingsModalCommand::PreviewAppearance(light) => {
+                // Auto draws in the previewed mode until it ends; the settings refresh redraws
+                // everything that follows the computer's mode (chrome_colors.rs).
+                set_appearance_preview(light);
+                self.refresh_sidebar_runtime_settings_if_changed(cx);
+                cx.notify();
+            }
             SettingsModalCommand::PickSystemColor { key, initial } => {
                 self.open_settings_system_color_panel(kind, key, &initial, cx);
             }

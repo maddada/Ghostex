@@ -643,7 +643,10 @@ fn upkeep(state: &AppState, previous: Option<bool>) -> bool {
     }
     // Read live status from Claude Code and Cursor is not a hook setting, but it keeps the same
     // configs, so it rides on this pass (agent_hooks/statusline_setting.rs).
-    let changed = crate::agent_hooks::statusline_setting::keep_in_step(&state.paths);
+    let mut changed = crate::agent_hooks::statusline_setting::keep_in_step(&state.paths);
+    // Ghostex's Cursor hooks and status line, once no Cursor CLI session runs
+    // (agent_hooks/cursor_retired.rs).
+    changed.extend(crate::agent_hooks::cursor_retired::remove_when_no_cursor_session(state));
     if !changed.is_empty() {
         // Like the cleanup below: the paths in the comparison area, the count always.
         let entry = |details: Value| GxserverLogInput {

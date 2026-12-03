@@ -437,6 +437,7 @@ impl GhostexGpuiApp {
                 terminal_text_focus_handle: cx.focus_handle().tab_stop(false),
                 terminal_text_marked_range: None,
                 pending_keyboard_handoff: None,
+                keyboard_handoff_requested_at: None,
                 pending_keyboard_handoff_returns_from_modal: false,
                 composited_terminal_keyboard_owner: None,
                 agents_terminal_startup_body_slot_geometries: HashMap::new(),
@@ -602,6 +603,12 @@ impl GhostexGpuiApp {
                 });
             })
             .detach();
+            // A chat box that stops being drawn while it holds the keyboard hands it back
+            // (session_chat_focus.rs, `move_keyboard_off_hidden_chat_field`).
+            cx.on_focus_lost(window, |this, window, cx| {
+                this.move_keyboard_off_hidden_chat_field(window, cx);
+            })
+            .detach();
             if lead {
                 this.register_app_wide_callback_targets(cx);
             }
@@ -668,6 +675,8 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
+                // Cursor CLI is now Grok Build: the one-time note (app/cursor_retired_note.rs).
+                this.show_cursor_retired_note_if_due(cx);
             }
         });
 

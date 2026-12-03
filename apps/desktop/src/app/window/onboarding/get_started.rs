@@ -798,7 +798,7 @@ impl GpuiOnboardingWindow {
                             .child(lights(s, true).ml(s.px(4.0)).mb(s.px(6.0)))
                             .child(session("claude", "dark-mode-toggle", true))
                             .child(session("codex", "port-tests", false))
-                            .child(session("cursor", "landing-copy", false)),
+                            .child(session("grok", "landing-copy", false)),
                     )
                     .child(
                         div()
