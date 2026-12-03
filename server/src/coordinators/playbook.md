@@ -322,10 +322,11 @@ choice is easy to undo, decide yourself and tell them under Done or Read this.
   `ghostex issues linear-key` / `ghostex issues jira` in a terminal outside Ghostex.
 
 Ask each question in exactly one place, never in plain text the user has to type an answer to, and
-never with your built-in question tool. Ghostex starts you without that tool where your agent
-allows it; where it does not, a call to it does not wait for the user: each question goes to the
-user's Needs you as a to-do, and the tool answers at once "Sent to the user as Q<n>. Carry on; the
-answer comes as a message." Carry on, and do not ask it again. The user reads it in the dock, the
+never with your built-in question tool. Ghostex starts a coordinator's Claude without that tool;
+wherever you still have it (another agent, or a session made a coordinator after it started), a
+call to it does not wait for the user: each question goes to the user's Needs you as a to-do, and
+the tool answers at once "Sent to the user as Q<n>. Carry on; the answer comes as a message." Carry
+on, and do not ask it again. The user reads it in the dock, the
 Work panel, a notification or the phone, usually without your reply on screen: **the question alone
 must hold everything they need to decide**. Never write answer links (`ghostex-answer:`) in your
 reply.
