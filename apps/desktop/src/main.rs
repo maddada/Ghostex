@@ -361,6 +361,9 @@ fn main() {
     // Move existing default-theme settings off the dark `#5581a9` accent to `#95d7f6` (and `#0c74a6`
     // in light mode) once (shared_settings/dark_look_default.rs).
     shared_settings::dark_look_default::migrate_default_theme_accent_once();
+    // The look settings that were one value for both appearances get a Light setup twin holding the
+    // same value, once, after the steps above filled in old defaults (shared_settings/setups_split.rs).
+    shared_settings::setups_split::split_setups_once();
     // Fresh installs whose preferred view is Chat default Native mode for Antigravity, Claude Code
     // and Codex; existing installs and Terminal-preferred installs keep what they have.
     shared_settings::native_mode_intro::seed_fresh_install_native_mode_once();
@@ -421,6 +424,9 @@ fn main() {
         // Every text field's right-click menu is Ghostex's own (window/text_field_menu.rs).
         crate::app::window::text_field_menu::install(cx);
         crate::app::native_docs::grammars::register();
+        // SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir and PowerShell colour once their
+        // grammars are downloaded, the first time one is needed (native_docs/code_grammars.rs).
+        crate::app::native_docs::code_grammars::install(cx);
         // CDXC:Clipboard 2026-11-14 WHY: the terminal's copy and paste keys work in every text
         // field as they do in the terminal: the CUA keys (Ctrl+Insert / Shift+Insert) on Windows
         // and Linux, and on Linux Ghostty's Ctrl+Shift+C / Ctrl+Shift+V too. Ghostex tags its

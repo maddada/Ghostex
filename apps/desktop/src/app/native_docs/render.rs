@@ -128,6 +128,7 @@ impl GhostexGpuiApp {
             self.native_docs.highlights_stale = true;
         }
         self.native_docs_refresh_highlights(cx);
+        self.native_docs_adopt_code_grammars(cx);
         self.native_docs_sync_browser_area(cx);
         crate::ui_fonts::sync_files_zoom(
             crate::shared_settings::shared_sidebar_settings_snapshot().object(),

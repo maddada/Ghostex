@@ -88,6 +88,8 @@ pub enum BrowserPageMetadataEvent {
 
 pub type BrowserPageMetadataHandler = Rc<dyn Fn(BrowserPageMetadataEvent)>;
 
+pub type PageFirstPaintHandler = Rc<dyn Fn()>;
+
 /// Plain Rust shared with the native app; see `app/helpers/web_bridge_types.rs`.
 pub use crate::app::helpers::web_bridge_types::{
     BrowserPageContextMenu, BrowserPageContextMenuEntry, PageLoadEndHandler,
@@ -309,6 +311,10 @@ impl CefBrowser {
     }
 
     pub fn set_motion_hidden(&self, _hidden: bool, _fade_in: std::time::Duration) {}
+
+    pub fn hold_until_first_paint(&self, _painted: PageFirstPaintHandler) {}
+
+    pub fn end_first_paint_hold(&self) {}
 
     pub fn set_covered(&self, _covered: bool) {}
 

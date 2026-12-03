@@ -6,6 +6,7 @@
 
 ### 🤖 Agents
 
+- Cursor CLI is no longer offered for new chats, because Cursor's terminal agent is now part of Grok Build. Open Cursor sessions keep working. It will be removed in the next release.
 - **A custom agent that works like OMP runs its own Command (#1091):** in Native mode too, and it starts on the model its command picks instead of the last one picked for OMP.
 
 ## 12.8.0 - 2026-12-03
