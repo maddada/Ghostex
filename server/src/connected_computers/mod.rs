@@ -25,6 +25,8 @@ pub(crate) use registry::{
 };
 #[cfg(test)]
 use relay::parse_relay_path;
+#[cfg(test)]
+pub(crate) use relay::relayed_user_header;
 pub(crate) use relay::{
     access_off_message, peer_refusal, relay, relay_base_url, RELAY_ROUTE_PREFIX,
 };

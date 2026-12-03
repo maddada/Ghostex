@@ -103,6 +103,11 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // <path>` publishes a page file there (visual_pages/forward.rs). Reads only: a stored page, or
     // an absolute `.html` file prepared as `ghostex show` does.
     "/api/readVisualPage",
+    // `ghostex extensions builtin <id> [on|off] --computer <name>`: that computer's GBots and
+    // CLIProxyAPI switches. Anyone the relay lets through reads them; only a `set` the relay
+    // vouches came from the user here changes one (CDXC:Extensions 2026-12-03 in
+    // machine_extensions.rs).
+    crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT,
 ];
 
 pub(crate) fn is_peer_allowed(path: &str) -> bool {
