@@ -254,7 +254,12 @@ impl AccountsTab {
                 .child(settings_sized_button(
                     p,
                     SharedString::from(format!("usage-{provider}-start")),
-                    "Sign in with browser",
+                    // Grok Build's sign-in is its own: adding it only reads it.
+                    if provider == "grok" {
+                        "Read Grok Build's usage"
+                    } else {
+                        "Sign in with browser"
+                    },
                     None,
                     None,
                     SizedButtonVariant::Primary,
@@ -322,6 +327,11 @@ impl AccountsTab {
                 (
                     "Reading Antigravity usage…".to_string(),
                     "Ghostex is asking the Antigravity CLI on this computer.".to_string(),
+                )
+            } else if provider == "grok" {
+                (
+                    "Reading Grok Build usage…".to_string(),
+                    "Ghostex is reading the plan usage of Grok Build on this computer.".to_string(),
                 )
             } else if starting || status == "starting" {
                 (
@@ -568,7 +578,7 @@ impl AccountsTab {
                             .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(if provider == "antigravity" {
+                            .child(if matches!(provider, "antigravity" | "grok") {
                                 format!("Add {label}")
                             } else {
                                 format!("Sign in to {label}")
@@ -582,6 +592,8 @@ impl AccountsTab {
                     .text_color(hsla(p.muted))
                     .child(if provider == "antigravity" {
                         "Ghostex shows the usage of the Antigravity CLI signed in on this computer, in the sidebar and here. It starts the CLI in the background now and then to read it.".to_string()
+                    } else if provider == "grok" {
+                        "Ghostex shows the plan usage of Grok Build signed in on this computer (a Cursor plan moved to Grok Build included), in the sidebar and here. It uses Grok Build's own sign-in and never signs in itself: run `grok login` to change the account.".to_string()
                     } else {
                         format!(
                             "Ghostex shows this account's {label} usage in the sidebar and here. It doesn't run sessions on it."
@@ -637,6 +649,15 @@ impl AccountsTab {
                     "Sign in with another Google account in your browser."
                 })
                 .enabled(!open),
+            );
+        } else if provider == "grok" && !account.user_disabled() {
+            // Grok Build's sign-in is its own (`grok login`): Ghostex only looks at it again.
+            let (again_provider, again_id) = (provider.clone(), id.clone());
+            menu.push(
+                MenuRow::action("Check Grok Build's sign-in", move |page, cx| {
+                    page.start_usage_sign_in(&again_provider, Some(again_id.clone()), cx)
+                })
+                .detail("After `grok login` or after opening Grok Build."),
             );
         } else if !account.user_disabled() {
             let (again_provider, again_id) = (provider.clone(), id.clone());
@@ -758,6 +779,11 @@ impl AccountsTab {
                 (
                     "The Antigravity CLI on this computer is signed out, so Ghostex can't read its usage.",
                     "Sign in",
+                )
+            } else if provider == "grok" {
+                (
+                    "Grok Build on this computer is signed out or its sign-in expired. Run `grok login` or open Grok Build, then check again.",
+                    "Check again",
                 )
             } else {
                 (

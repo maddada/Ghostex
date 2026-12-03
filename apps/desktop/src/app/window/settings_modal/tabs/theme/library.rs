@@ -1,12 +1,16 @@
 //! The themes library at the top of the Themes group: two tabs, Built-in themes (Default, the art
 //! themes and the agent-made looks, `gallery_themes`) and Community themes (community.rs), a
-//! search field and All / Dark / Light, and one card per theme with its picture, name and author
-//! (Applied on the theme on screen). One click on a card applies it; the look from before trying
-//! is kept (user_themes.rs, `BEFORE_TRYING_KEY`) and comes back from the Your theme card, first
-//! in the grid. Under it, the applied theme's line with Keep this theme while that look is kept.
+//! search field with the page arrows, and one card per theme of the setup on show (Dark or Light)
+//! with its picture, name and author (Applied on the theme that setup uses). One click on a card
+//! applies it to that setup; the look from before trying is kept (user_themes.rs,
+//! `BEFORE_TRYING_KEY`) and comes back from the Your theme card, first in the grid. Under it, the
+//! applied theme's line with Keep this theme while that look is kept.
+//!
+//! CDXC:Theming 2026-12-03 DECISION:
+//! User: "i don't like the area here scrolling inside the scroll of the themes, let's make it pages instead please and show just 1 row at a time ... i dont wanna show light mode themes when i'm in dark mode configuratino". Q5957 picked arrows and "1 / 5" beside the search: the grid shows one row of cards (as many as fit across) and pages sideways, never scrolling inside the page; only the setup on show's themes are listed, so All / Dark / Light is gone. A new search goes back to page 1, and the library opens on the page holding the setup's applied theme. This replaces the 2026-11-30 two and a half rows that scrolled.
 //!
 //! CDXC:Theming 2026-11-30 DECISION:
-//! User, on the Community themes Ship-it page (Q5542 note): "show max of 2.5 rows (scroll to see the rest) keep area same height always". The grid scrolls inside an area two and a half cards tall on both tabs, whatever the number of cards; what shows instead of cards (loading, nothing found) takes the same area.
+//! User, on the Community themes Ship-it page (Q5542 note): "show max of 2.5 rows (scroll to see the rest) keep area same height always". (The rows became pages on 2026-12-03; the area keeps one height.) The grid scrolls inside an area two and a half cards tall on both tabs, whatever the number of cards; what shows instead of cards (loading, nothing found) takes the same area.
 //!
 //! CDXC:Theming 2026-11-29 DECISION:
 //! User, of the community themes mockups: "i want the ui for themes to be like the library you're showing below and it shouldn't be a pop up should be in the same themes page and include the built in themes and community themes as 2 tabs and i want people to be able to submit themes basically to ghostex extensions". The sideways themes row (2026-11-08) is this library: no popup, both tabs draw the same grid of cards (picture, name, "by <author>", Applied) with search and All / Dark / Light. The applied theme says Applied on its card in its own tab; community themes join no other row. The applied line stays under the library (its Undo gave way to the Your theme card on 2026-11-30). The first community themes are eleven of the presets Cagatay Ünlü made (removed from the built-in themes on 2026-11-28), credited to them, each Catppuccin one with its MIT note.
@@ -26,8 +30,8 @@ use super::user_themes::look_before_trying;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, Image, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, Window, canvas, div, img, px,
+    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Subscription, Window, canvas, div, img, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
@@ -45,10 +49,6 @@ const INSET: f32 = 16.0;
 const PICTURE_RATIO: f32 = 0.56;
 /// The card under its picture: name, author and one credit line, so every card is as tall.
 const META_HEIGHT: f32 = 79.0;
-/// How many rows of cards the grid's area shows before it scrolls.
-const ROWS_IN_VIEW: f32 = 2.5;
-/// Below this width the search field and All / Dark / Light stack.
-const TOOLS_SIDE_BY_SIDE: f32 = 460.0;
 const AUTHOR_BUILT_IN: &str = "Ghostex";
 
 /// Which tab of the library shows.
@@ -59,17 +59,19 @@ pub(super) enum LibraryTab {
     Community,
 }
 
-/// The library's tab, its All / Dark / Light pick, its search field and its last measured width.
+/// The library's tab, its page, its search field and its last measured width.
 #[derive(Default)]
 pub(super) struct ThemeLibrary {
     tab: LibraryTab,
-    /// 0 All, 1 Dark, 2 Light.
-    mode: usize,
+    /// The page of cards on show, from 0.
+    page: usize,
+    /// The tab and setup (light or not) the page was last opened for; while they differ from what
+    /// shows, the page goes to the applied theme's.
+    opened_for: Option<(LibraryTab, bool)>,
     search: Option<Entity<InputState>>,
     _search_subscription: Option<Subscription>,
     query: String,
     width: Rc<Cell<f32>>,
-    scroll: ScrollHandle,
 }
 
 /// What a card presses.
@@ -103,13 +105,9 @@ struct Card {
 }
 
 impl Card {
-    fn matches(&self, query: &str, mode: usize) -> bool {
-        let mode_ok = match mode {
-            1 => self.dark,
-            2 => !self.dark,
-            _ => true,
-        };
-        mode_ok
+    /// Whether the card belongs to the `light` setup and matches the search `query`.
+    fn matches(&self, query: &str, light: bool) -> bool {
+        self.dark != light
             && (query.is_empty()
                 || [&self.name, &self.author, &self.description]
                     .iter()
@@ -130,7 +128,11 @@ impl ThemeTab {
             window,
             |page: &mut Self, input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
-                    page.library.query = input.read(cx).value().trim().to_lowercase();
+                    let query = input.read(cx).value().trim().to_lowercase();
+                    if query != page.library.query {
+                        page.library.query = query;
+                        page.library.page = 0;
+                    }
                     cx.notify();
                 }
             },
@@ -252,8 +254,8 @@ impl ThemeTab {
         }
     }
 
-    /// The library: tabs, search and All / Dark / Light, then the grid (or what the Community
-    /// tab is waiting on).
+    /// The library: tabs, search and the page arrows, then one row of the setup's cards (or what
+    /// the Community tab is waiting on).
     pub(super) fn theme_library(
         &mut self,
         p: &SettingsPalette,
@@ -264,16 +266,16 @@ impl ThemeTab {
         self.ensure_library_search(window, cx);
         let community_on = self.community.applied_theme().is_some();
         let query = self.library.query.clone();
-        let mode = self.library.mode;
+        let light = self.store.read(cx).setup_light();
         let built_in: Vec<Card> = self
             .built_in_cards(values, community_on)
             .into_iter()
-            .filter(|card| card.matches(&query, mode))
+            .filter(|card| card.matches(&query, light))
             .collect();
         let community: Vec<Card> = self
             .community_cards()
             .into_iter()
-            .filter(|card| card.matches(&query, mode))
+            .filter(|card| card.matches(&query, light))
             .collect();
         let community_count = match self.community.catalog {
             CatalogState::Ready(_) => Some(community.len().to_string().into()),
@@ -318,35 +320,32 @@ impl ThemeTab {
             measured if measured > 1.0 => measured,
             _ => 640.0,
         };
-        let your_theme = self.your_theme_card(values, width);
-        let modes = [
-            ModalSegmentedItem {
-                icon: None,
-                label: "All",
-            },
-            ModalSegmentedItem {
-                icon: Some(ICON_DARK),
-                label: "Dark",
-            },
-            ModalSegmentedItem {
-                icon: Some(ICON_LIGHT),
-                label: "Light",
-            },
-        ];
-        let mode_control = div()
-            .w(px(230.0))
-            .flex_shrink_0()
-            .child(modal_segmented_control(
-                &p.modal,
-                "theme-library-mode",
-                &modes,
-                mode,
-                |page: &mut Self, index, _window, cx| {
-                    page.library.mode = index;
-                    cx.notify();
-                },
-                cx,
-            ));
+        // The look from before trying is the whole look (both setups), so it is read from the
+        // saved settings, not the setup on show.
+        let raw = self.store.read(cx).raw_values();
+        let your_theme = self.your_theme_card(&raw, width);
+        let (columns, _) = grid_columns(width);
+        let shown = match self.library.tab {
+            LibraryTab::BuiltIn => &built_in,
+            LibraryTab::Community => &community,
+        };
+        let count = shown.len() + usize::from(your_theme.is_some());
+        let pages = count.div_ceil(columns).max(1);
+        if self.library.opened_for != Some((self.library.tab, light)) {
+            // Opened (or switched tab or setup): go to the page holding the applied theme.
+            let applied = shown.iter().position(|card| card.applied);
+            self.library.page = applied.map_or(0, |index| {
+                (index + usize::from(your_theme.is_some())) / columns
+            });
+            if self.library.tab == LibraryTab::BuiltIn
+                || matches!(self.community.catalog, CatalogState::Ready(_))
+            {
+                self.library.opened_for = Some((self.library.tab, light));
+            }
+        }
+        self.library.page = self.library.page.min(pages - 1);
+        let page = self.library.page;
+        let pager = library_pager(p, page, pages, cx);
         let search = self.library.search.clone().map(|input| {
             div()
                 .flex_1()
@@ -354,29 +353,22 @@ impl ThemeTab {
                 .w_full()
                 .child(settings_text_input(p, &input, None, false, window, cx))
         });
-        let tools = if width < TOOLS_SIDE_BY_SIDE {
-            v_flex()
-                .w_full()
-                .gap(px(8.0))
-                .children(search)
-                .child(mode_control)
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .gap(px(10.0))
-                .items_center()
-                .children(search)
-                .child(mode_control)
-                .into_any_element()
-        };
+        let tools = h_flex()
+            .w_full()
+            .gap(px(10.0))
+            .items_center()
+            .children(search)
+            .child(pager)
+            .into_any_element();
         let body = match self.library.tab {
-            LibraryTab::BuiltIn => self.library_grid(p, your_theme, built_in, width, cx),
+            LibraryTab::BuiltIn => self.library_grid(p, your_theme, built_in, width, page, cx),
             LibraryTab::Community => match &self.community.catalog {
                 CatalogState::Ready(themes) if themes.is_empty() && your_theme.is_none() => {
                     library_note(p, "No community themes yet.", None)
                 }
-                CatalogState::Ready(_) => self.library_grid(p, your_theme, community, width, cx),
+                CatalogState::Ready(_) => {
+                    self.library_grid(p, your_theme, community, width, page, cx)
+                }
                 CatalogState::Idle | CatalogState::Loading => {
                     library_note(p, "Loading community themes\u{2026}", None)
                 }
@@ -418,7 +410,7 @@ impl ThemeTab {
                 )
         });
         let measured = self.library.width.clone();
-        let page = cx.entity_id();
+        let entity = cx.entity_id();
         Some(
             v_flex()
                 .relative()
@@ -443,7 +435,7 @@ impl ThemeTab {
                         move |bounds, _, cx| {
                             let next = f32::from(bounds.size.width) - 2.0 * INSET;
                             if (measured.replace(next) - next).abs() > 0.5 {
-                                cx.notify(page);
+                                cx.notify(entity);
                             }
                         },
                         |_, _, _, _| {},
@@ -455,14 +447,15 @@ impl ThemeTab {
         )
     }
 
-    /// The cards, `width` wide, in as many columns as fit, with the Your theme card first; the
-    /// area scrolls past two and a half rows.
+    /// Page `page` of the cards, `width` wide: one row of as many columns as fit, with the Your
+    /// theme card first.
     fn library_grid(
         &mut self,
         p: &SettingsPalette,
         your_theme: Option<Card>,
         cards: Vec<Card>,
         width: f32,
+        page: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if cards.is_empty() && your_theme.is_none() {
@@ -471,32 +464,24 @@ impl ThemeTab {
         let (columns, card_width) = grid_columns(width);
         let picture_height = (card_width * PICTURE_RATIO).round();
         let any_busy = self.prompt_gallery.busy.is_some() || self.community.busy.is_some();
-        let mut rows = Vec::new();
-        let mut cards = your_theme.into_iter().chain(cards).peekable();
-        while cards.peek().is_some() {
-            let mut row = Vec::with_capacity(columns);
-            for _ in 0..columns {
-                let element = match cards.next() {
-                    Some(card) => self.library_card(p, card, picture_height, any_busy, cx),
-                    None => div().into_any_element(),
-                };
-                row.push(div().flex_1().min_w_0().child(element));
-            }
-            rows.push(h_flex().w_full().gap(px(GRID_GAP)).children(row));
+        let mut cards = your_theme
+            .into_iter()
+            .chain(cards)
+            .skip(page * columns)
+            .take(columns);
+        let mut row = Vec::with_capacity(columns);
+        for _ in 0..columns {
+            let element = match cards.next() {
+                Some(card) => self.library_card(p, card, picture_height, any_busy, cx),
+                None => div().into_any_element(),
+            };
+            row.push(div().flex_1().min_w_0().child(element));
         }
-        div()
-            .relative()
-            .size_full()
-            .child(
-                v_flex()
-                    .id("theme-library-grid")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.library.scroll)
-                    .gap(px(GRID_GAP))
-                    .children(rows),
-            )
-            .child(grid_wheel_layer(&self.library.scroll))
+        h_flex()
+            .id("theme-library-grid")
+            .w_full()
+            .gap(px(GRID_GAP))
+            .children(row)
             .into_any_element()
     }
 
@@ -695,7 +680,8 @@ impl ThemeTab {
         values: &SettingsValues,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let keep = look_before_trying(values).is_some().then(|| {
+        let kept = look_before_trying(&self.store.read(cx).raw_values()).is_some();
+        let keep = kept.then(|| {
             settings_sized_button(
                 p,
                 "theme-library-keep",
@@ -739,37 +725,6 @@ impl ThemeTab {
     }
 }
 
-/// Over the grid: a wheel or swipe scrolls the grid while it can move that way and stops there,
-/// so the Settings page behind it only scrolls once the grid is at its top or bottom. GPUI's own
-/// scroll listener never stops the event, so without this both scrolled at once (as the sideways
-/// strips found, native_modal_kit/strip_wheel.rs).
-fn grid_wheel_layer(handle: &ScrollHandle) -> impl IntoElement {
-    let handle = handle.clone();
-    canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-        move |_, hitbox, window, _| {
-            let handle = handle.clone();
-            window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
-                if phase != gpui::DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
-                    return;
-                }
-                let delta = event.delta.pixel_delta(window.line_height()).y;
-                let offset = handle.offset();
-                let next = (offset.y + delta).clamp(-handle.max_offset().y, px(0.0));
-                if next != offset.y {
-                    cx.stop_propagation();
-                    handle.set_offset(gpui::point(offset.x, next));
-                    window.refresh();
-                }
-            });
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
 /// How many columns fit in `width`, and how wide each card is.
 fn grid_columns(width: f32) -> (usize, f32) {
     let columns =
@@ -780,11 +735,65 @@ fn grid_columns(width: f32) -> (usize, f32) {
     )
 }
 
-/// The grid's area: two and a half rows of cards at `width`, the same on both tabs.
+/// The grid's area: one row of cards at `width`, the same on both tabs.
 fn grid_area_height(width: f32) -> f32 {
     let (_, card_width) = grid_columns(width);
-    let card_height = (card_width * PICTURE_RATIO).round() + META_HEIGHT + 2.0;
-    (ROWS_IN_VIEW * card_height + ROWS_IN_VIEW.floor() * GRID_GAP).round()
+    (card_width * PICTURE_RATIO).round() + META_HEIGHT + 2.0
+}
+
+/// Beside the search: the previous page arrow, "1 / 5" and the next page arrow.
+fn library_pager(
+    p: &SettingsPalette,
+    page: usize,
+    pages: usize,
+    cx: &mut Context<ThemeTab>,
+) -> AnyElement {
+    let back = settings_icon_button(
+        p,
+        "theme-library-previous",
+        "modals/settings/chevron-left.svg",
+        12.0,
+        28.0,
+        ButtonVariant::Outline,
+        Some("Previous themes".into()),
+        page == 0,
+        |page: &mut ThemeTab, _window, cx| {
+            page.library.page = page.library.page.saturating_sub(1);
+            cx.notify();
+        },
+        cx,
+    );
+    let next = settings_icon_button(
+        p,
+        "theme-library-next",
+        "modals/settings/chevron-right.svg",
+        12.0,
+        28.0,
+        ButtonVariant::Outline,
+        Some("More themes".into()),
+        page + 1 >= pages,
+        |page: &mut ThemeTab, _window, cx| {
+            page.library.page += 1;
+            cx.notify();
+        },
+        cx,
+    );
+    h_flex()
+        .flex_shrink_0()
+        .gap(px(6.0))
+        .items_center()
+        .child(back)
+        .child(
+            div()
+                .min_w(px(44.0))
+                .text_center()
+                .text_size(px(12.5))
+                .line_height(px(17.0))
+                .text_color(hsla(p.muted))
+                .child(format!("{} / {}", page + 1, pages)),
+        )
+        .child(next)
+        .into_any_element()
 }
 
 /// A quiet line in place of the grid, with an optional button.

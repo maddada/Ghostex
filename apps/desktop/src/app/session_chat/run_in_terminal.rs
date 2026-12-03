@@ -10,7 +10,8 @@ use gpui::Window;
 use crate::app::model::*;
 use crate::*;
 
-/// Ctrl-U: the shell clears the line being typed at its prompt.
+/// Ctrl-U: the shell clears the line being typed at its prompt. Sent through gxserver, which writes
+/// it as the session's own shell's line clear (PowerShell has none on Ctrl-U).
 const CLEAR_PROMPT_LINE: &str = "\u{15}";
 
 impl GhostexGpuiApp {
@@ -131,9 +132,6 @@ impl GhostexGpuiApp {
         } else {
             command.to_string()
         };
-        // A reused tab's prompt may hold half-typed text (a command pasted earlier and never run),
-        // which Ctrl-U clears so the command is not appended to it.
-        let reused_input = format!("{CLEAR_PROMPT_LINE}{attach_input}");
         let slot = match self.idle_command_pane_terminal() {
             Some((group_id, session_id)) => {
                 self.command_pane
@@ -157,16 +155,25 @@ impl GhostexGpuiApp {
                     .unwrap_or_else(|| COMMAND_PANE_DEFAULT_SESSION_TITLE.to_string());
                 // A tab with no session behind it yet would start one with the attach input as
                 // its startup command, which runs it; Paste types it at the new prompt instead.
-                let needs_new_session = self
-                    .command_gxserver_session_key_for_command_tab(session_id)
-                    .is_none()
+                let gxserver_key = self.command_gxserver_session_key_for_command_tab(session_id);
+                let needs_new_session = gxserver_key.is_none()
                     && self
                         .command_remote_action_session_for_command_tab(session_id)
                         .is_none()
                     && !self.command_gxserver_attach_pending.contains(&session_id);
-                if let Some(view) = live_view {
+                // A reused tab's prompt may hold half-typed text (a command pasted earlier and
+                // never run), which is cleared so the command is not appended to it. A tab with
+                // no gxserver session yet has had nothing typed at its prompt.
+                if let Some(key) = gxserver_key {
+                    self.type_into_command_terminal_through_gxserver(key, command, submit, cx);
+                    if live_view.is_none() {
+                        self.start_command_terminal_gxserver_attach_for_slot(
+                            slot, title, None, None, None, cx,
+                        );
+                    }
+                } else if let Some(view) = live_view {
                     view.update(cx, |view, cx| {
-                        view.send_text_input(&format!("{CLEAR_PROMPT_LINE}{command}"), cx);
+                        view.send_text_input(command, cx);
                         if submit {
                             view.send_return_key(cx);
                         }
@@ -182,7 +189,7 @@ impl GhostexGpuiApp {
                     self.start_command_terminal_gxserver_attach_for_slot(
                         slot,
                         title,
-                        Some(reused_input),
+                        Some(attach_input),
                         None,
                         None,
                         cx,
@@ -234,5 +241,32 @@ impl GhostexGpuiApp {
         self.persist_shell_layout_state();
         self.refresh_sidebar_command_pane_sessions_if_changed(cx);
         cx.notify();
+    }
+
+    /// Types `command` into a running Commands panel session through gxserver, after the prompt
+    /// line is cleared, and presses Enter after it when `submit`: the steps `ghostex
+    /// run-in-terminal` takes.
+    ///
+    /// CDXC:SessionChat 2026-12-03 WHY: The user, of Paste in terminal on Windows: the reused tab showed `PS C:\dev\Ghostex> ^UWrite-Output "paste-in-terminal test"`. The pane typed Ctrl-U itself, which PowerShell inserts as a character. gxserver knows the session's shell and writes a leading Ctrl-U as that shell's own line clear (`server/src/zmx/prompt_line_clear.rs`), so a tab with a gxserver session is typed into through it.
+    fn type_into_command_terminal_through_gxserver(
+        &self,
+        key: GpuiLocalWorkspaceSessionKey,
+        command: &str,
+        submit: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let ids = serde_json::json!({ "projectId": key.project_id, "sessionId": key.session_id });
+        let mut typed = ids.clone();
+        typed["text"] = serde_json::json!(format!("{CLEAR_PROMPT_LINE}{command}"));
+        cx.spawn(async move |_, _| {
+            if crate::app::gx_store::gx_rpc(None, "/api/sendSessionText", typed)
+                .await
+                .is_ok()
+                && submit
+            {
+                let _ = crate::app::gx_store::gx_rpc(None, "/api/sendSessionEnter", ids).await;
+            }
+        })
+        .detach();
     }
 }

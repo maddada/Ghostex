@@ -435,6 +435,21 @@ fn decode_image(path: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![Frame::new(rgba)])))
 }
 
+/// Colours `editor`'s code blocks again from scratch: once the downloaded languages arrive
+/// (`code_grammars.rs`), the blocks drawn plain before must not keep their cached colours.
+pub(crate) fn recolour_code(
+    editor: &Entity<EditorState>,
+    cache: &SharedCache,
+    light: bool,
+    cx: &mut App,
+) {
+    cache.borrow_mut().code.clear();
+    let code = cache.clone();
+    editor.update(cx, |editor, _| {
+        editor.set_code_highlighter(move |lang, text| highlight(&code, lang, text, light));
+    });
+}
+
 fn highlight(
     cache: &SharedCache,
     lang: &str,

@@ -286,6 +286,9 @@ pub(crate) enum GpuiAppToastAction {
     /// Settings > Agents, where an agent that isn't installed is installed or another one picked
     /// (gx_store/create/agent.rs `show_agent_not_installed_notice`).
     OpenAgentSettings,
+    /// Set up Grok Build on the note that Cursor CLI is now Grok Build: Grok Build turned on and
+    /// Settings > Agents (app/cursor_retired_note.rs).
+    SetUpGrokBuild,
     /// The release page of the update a failed AppImage update was installing (Linux).
     #[cfg_attr(not(all(target_os = "linux", not(ghostex_web))), allow(dead_code))]
     OpenUpdateDownloadPage,
@@ -347,6 +350,7 @@ impl GpuiAppToastAction {
             Self::OpenViewSettings => "Open Settings",
             Self::OpenCanvas => "Open Canvas",
             Self::OpenAgentSettings => "Install or pick another agent",
+            Self::SetUpGrokBuild => "Set up Grok Build",
             Self::OpenUpdateDownloadPage => "Open download page",
             Self::ChatUndo(undo) => undo.label.as_deref().unwrap_or("Undo"),
             Self::UndoSyncedChange { .. } => "Undo",

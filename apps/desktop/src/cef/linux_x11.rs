@@ -1009,6 +1009,13 @@ pub(super) fn set_native_view_motion_hidden(
     set_native_view_visible(native_view, !hidden);
 }
 
+/// A child X window cannot be made see-through, and an unmapped one is one Chromium may stop
+/// drawing, so a page is never held out of sight until it paints here (CDXC:CefRuntime 2026-12-03
+/// in cef/shell/page_first_paint.rs).
+pub(super) fn set_native_view_paint_held(_native_view: *mut c_void, _held: bool) -> bool {
+    false
+}
+
 pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
     let Some(window) = x11_window(native_view) else {
         return;

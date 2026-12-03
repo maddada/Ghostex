@@ -257,64 +257,6 @@ fn swatch_frame(
         })
 }
 
-/// One preview card of the Appearance row: a small Ghostex window in that appearance's colours
-/// (System shows light and dark side by side), and its name under it.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn appearance_card(
-    p: &SettingsPalette,
-    id: SharedString,
-    label: &str,
-    windows: Vec<(Rgb, Rgb, Rgb)>,
-    selected: bool,
-    on_select: impl Fn(&mut ThemeTab, &mut Context<ThemeTab>) + 'static,
-    cx: &mut Context<ThemeTab>,
-) -> AnyElement {
-    let edge = if selected {
-        p.foreground_alpha(0.7)
-    } else {
-        p.hairline
-    };
-    let hover = p.foreground_alpha(0.35);
-    // GPUI's `overflow_hidden` clips to the rectangle, not the rounded corners, so the card's
-    // outermost windows round their own outer corners to the radius inside the border.
-    let border = if selected { 2.0 } else { 1.0 };
-    let inner_radius = MODAL_RADIUS_SECTION - border;
-    let count = windows.len();
-    v_flex()
-        .id(id)
-        .flex_1()
-        .min_w_0()
-        .gap(px(8.0))
-        .items_center()
-        .cursor_pointer()
-        .on_click(cx.listener(move |page, _: &ClickEvent, _window, cx| on_select(page, cx)))
-        .child(
-            h_flex()
-                .w_full()
-                .h(px(112.0))
-                .rounded(px(MODAL_RADIUS_SECTION))
-                .overflow_hidden()
-                .when(selected, |this| this.border_2())
-                .when(!selected, |this| {
-                    this.border_1()
-                        .hover(move |this| this.border_color(hsla(hover)))
-                })
-                .border_color(hsla(edge))
-                .children(windows.into_iter().enumerate().map(|(index, colours)| {
-                    mini_window(colours, index == 0, index + 1 == count, inner_radius)
-                })),
-        )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(18.57))
-                .text_color(hsla(if selected { p.foreground } else { p.muted }))
-                .when(selected, |this| this.font_weight(gpui::FontWeight::MEDIUM))
-                .child(ghostex_i18n::tr(label).to_string()),
-        )
-        .into_any_element()
-}
-
 /// A Ghostex window drawn small: the sidebar with three cards, and the work area with a message,
 /// a few lines of text and the composer.
 /// `first` and `last` say which outer edges of the card this window sits on; those corners take
