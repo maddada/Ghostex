@@ -207,7 +207,7 @@ impl GeneralTab {
                                 div()
                                     .text_size(px(12.0))
                                     .text_color(hsla(g.p.muted))
-                                    .child("In use"),
+                                    .child(ghostex_i18n::tr("In use")),
                             )
                         }),
                 )
@@ -241,7 +241,7 @@ impl GeneralTab {
             "Marked sections styles",
             Some(
                 div()
-                    .child("The same reply in each style.")
+                    .child(ghostex_i18n::tr("The same reply in each style."))
                     .into_any_element(),
             ),
             1180.0,

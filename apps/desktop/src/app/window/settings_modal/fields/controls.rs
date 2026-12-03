@@ -367,6 +367,8 @@ fn settings_button_bound(
     disabled_reason: Option<SharedString>,
     on_click: BoundPress,
 ) -> AnyElement {
+    let label = tr_text(label);
+    let disabled_reason = tr_text_opt(disabled_reason);
     let variant = match variant {
         ButtonVariant::Ghost => ButtonVariant::Outline,
         other => other,

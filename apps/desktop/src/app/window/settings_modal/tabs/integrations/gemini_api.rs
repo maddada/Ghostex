@@ -220,7 +220,7 @@ impl IntegrationsTab {
                 .text_size(px(12.0))
                 .line_height(px(19.2))
                 .text_color(hsla(p.muted))
-                .child("No key yet?")
+                .child(ghostex_i18n::tr("No key yet?"))
                 .child(
                     h_flex()
                         .id("gemini-api-ai-studio")
@@ -236,7 +236,7 @@ impl IntegrationsTab {
                                 cx,
                             );
                         }))
-                        .child("Get one in Google AI Studio")
+                        .child(ghostex_i18n::tr("Get one in Google AI Studio"))
                         .child(settings_icon(EXTERNAL, 13.0, p.muted)),
                 )
                 .into_any_element(),

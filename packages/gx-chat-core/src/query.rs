@@ -41,11 +41,15 @@ pub fn answer_query(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let question_active = request.get("questionActive") == Some(&Value::Bool(true));
+            // `agentText` (2026-12-03): the selection is the agent's words, which offer no Save
+            // as Boost. Phones from before it send none and keep the row.
+            let agent_text = request.get("agentText") == Some(&Value::Bool(true));
             to_json(&transcript_menu(
                 href,
                 selection,
                 question_active,
                 state.session.quote_pills,
+                agent_text,
             ))
         }
         Query::TranscriptReply => {

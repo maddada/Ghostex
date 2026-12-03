@@ -193,7 +193,7 @@ impl ExtensionsTab {
             p,
             "",
             div()
-                .child("Everything you have turned on, from every tab. Something you turn off here stays until you leave the tab.")
+                .child(ghostex_i18n::tr("Everything you have turned on, from every tab. Something you turn off here stays until you leave the tab."))
                 .into_any_element(),
             None,
             body,

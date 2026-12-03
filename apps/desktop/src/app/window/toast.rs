@@ -1013,7 +1013,7 @@ impl GpuiAppToastWindow {
                         });
                     }),
                 )
-                .child("Always")
+                .child(ghostex_i18n::tr("Always"))
         });
         if sr.external_url.is_some() {
             // CDXC:SwitchRequests 2026-11-26 DECISION: User (Q5026 = A, Q5027 = A, #762): the
@@ -1096,7 +1096,7 @@ impl GpuiAppToastWindow {
                                 .bg(knob_bg),
                         ),
                 )
-                .child("External browser")
+                .child(ghostex_i18n::tr("External browser"))
                 .when(show_external_hotkey, |button| {
                     button.when_some(external_hotkey.clone(), |button, hotkey| {
                         button.child(

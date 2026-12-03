@@ -185,6 +185,8 @@ fn held_pill_block(kind: ReferenceKind, href: &str) -> Option<String> {
 /// The text the agent receives: every pill that holds text (a review comment, terminal output)
 /// replaced by its block.
 pub fn expand_held_pills(text: &str) -> String {
+    // A model pill is its plain words, in the line it sits in (`model_mentions.rs`).
+    let text = &crate::composer::model_mentions::as_text(text);
     let references: Vec<_> = composer_references(text)
         .into_iter()
         .filter(|reference| {

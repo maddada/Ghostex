@@ -21,6 +21,10 @@ const ONE_HOUR_CACHE: &str = "claudeOneHourPromptCache";
 const OFFER_COMPACT_BEFORE_SENDING: &str = "offerCompactBeforeSending";
 /// CDXC:Coordinators 2026-11-15 DECISION in server/src/carry_on_compaction.rs: on by default.
 const COMPACT_WORKERS: &str = "compactWorkersBeforeReturn";
+/// The Chat group's switch. CDXC:SessionChat 2026-12-03 DECISION in
+/// server/src/agents/claude_prompt_suggestions.rs: on by default, and Ghostex's value wins over
+/// Claude Code's own setting (Q5936).
+const PROMPT_SUGGESTIONS: &str = "claudePromptSuggestions";
 
 /// The agent whose panel holds the group.
 pub(super) const CLAUDE_AGENT_ID: &str = "claude";
@@ -35,12 +39,30 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
             OFFER_COMPACT_BEFORE_SENDING,
             ONE_HOUR_CACHE,
             COMPACT_WORKERS,
+            PROMPT_SUGGESTIONS,
         ]
         .iter()
         .any(|key| section.visible_keys.contains(*key))
 }
 
 impl AgentsTab {
+    /// The Chat group's row: Suggested prompts.
+    pub(super) fn claude_chat_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        let values = self.store.read(cx).values();
+        toggle_field(
+            self,
+            p,
+            PROMPT_SUGGESTIONS,
+            RowSpec::new("Suggested prompts")
+                .description(
+                    "After each reply in a Native chat, Claude guesses your next message: the empty chat box shows it as faint text (Tab puts it in the box), and the phone shows it as a pill above the chat box. Ghostex turns them on or off for its Claude chats, whatever Claude Code's own setting says. Turning it off hides them right away; turning it on applies to Claude sessions started or resumed after you change it.",
+                )
+                .keyed(&values, PROMPT_SUGGESTIONS),
+            values.bool(PROMPT_SUGGESTIONS),
+            cx,
+        )
+    }
+
     /// The group's rows, each in the panel's own row shape (`panel_child`).
     pub(super) fn claude_context_rows(
         &mut self,

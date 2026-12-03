@@ -186,7 +186,7 @@ impl GpuiOnboardingWindow {
                 .child(
                     sans(s, 17.0, 500.0, hex(0xe5e9f1))
                         .line_height(s.px(17.0))
-                        .child("Ghostex"),
+                        .child(ghostex_i18n::tr("Ghostex")),
                 )
                 .into_any_element(),
         ]
@@ -351,7 +351,7 @@ impl GpuiOnboardingWindow {
                     centered()
                         .gap(s.px(14.0))
                         .child(spinner(s, 22.0, 2.0, intro.changed_at, now))
-                        .child(sans(s, 14.5, 400.0, hex(0xc3c9d4)).child("Loading the video…")),
+                        .child(sans(s, 14.5, 400.0, hex(0xc3c9d4)).child(ghostex_i18n::tr("Loading the video…"))),
                 )
                 .into_any_element(),
             Status::Offline => div()
@@ -452,7 +452,7 @@ impl GpuiOnboardingWindow {
                                             .bg(rgba(10, 12, 18, 0.6))
                                             .child(
                                                 sans(s, 13.0, 400.0, hex(0xd6dbe5))
-                                                    .child("Opens in your web browser"),
+                                                    .child(ghostex_i18n::tr("Opens in your web browser")),
                                             ),
                                     )
                                 }),

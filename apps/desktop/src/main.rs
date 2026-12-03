@@ -497,6 +497,8 @@ fn main() {
         // Native app menu bar (macOS installMainMenu parity); menu actions
         // dispatch through the focused window's normal action chain.
         cx.set_menus(ghostex_gpui_main_menus_for_source_focus(false));
+        // The Language's file, from gxserver (CDXC:Languages 2026-12-03 in packages/i18n).
+        crate::app::gx_store::language_files::start(cx);
         /*
         CDXC:Hotkeys 2026-08-03:
         Do not bind Cmd+A in CEF_KEY_CONTEXT. Source must receive the original

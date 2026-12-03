@@ -213,7 +213,7 @@ impl AccountsTab {
         let description = div()
             .text_size(px(12.0))
             .line_height(px(19.2))
-            .child("Add an account for usage stats on the computer where your sessions run. This is optional, even for a single account.")
+            .child(ghostex_i18n::tr("Add an account for usage stats on the computer where your sessions run. This is optional, even for a single account."))
             .into_any_element();
         let focus = self.guide_focus.clone();
         Some(settings_dialog_sheet(

@@ -812,6 +812,11 @@ impl GhostexGpuiApp {
                         .menu(
                             "Paste",
                             Box::new(terminal_element::TerminalContextMenuPaste),
+                        )
+                        // CDXC:Terminal 2026-12-03 DECISION: User: "in the terminal let's please add right click for select all not just copy and paste please". It runs the terminal's own Select All (Cmd+A, Edit > Select All).
+                        .menu(
+                            "Select All",
+                            Box::new(terminal_element::TerminalContextMenuSelectAll),
                         );
                     // Add to Chat shows while text is selected and a chat can take it
                     // (terminal_add_to_chat.rs).

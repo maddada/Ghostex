@@ -575,7 +575,7 @@ impl ThemeTab {
                         .line_height(px(18.57))
                         .text_color(hsla(p.muted))
                         .whitespace_nowrap()
-                        .child("Set per area")
+                        .child(ghostex_i18n::tr("Set per area"))
                         .into_any_element(),
                 })
                 .child(colourfulness_preview(

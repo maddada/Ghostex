@@ -364,7 +364,7 @@ impl GpuiFindPromptsModalWindow {
                                 .text_size(px(14.0))
                                 .line_height(px(20.0))
                                 .text_color(hsla(p.foreground))
-                                .child("No projects found."),
+                                .child(ghostex_i18n::tr("No projects found.")),
                         )
                     }),
             );

@@ -60,6 +60,12 @@ impl SharedSidebarSettingsSnapshot {
         ghostex_settings_catalog::migrate_marked_handovers(&mut object);
         // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
         ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
+        // The language Ghostex's own words show in (CDXC:Languages 2026-12-03 in packages/i18n).
+        ghostex_i18n::set_language_from_setting(
+            object
+                .get(ghostex_i18n::SETTING_KEY)
+                .and_then(Value::as_str),
+        );
         Self {
             revision,
             content_hash,

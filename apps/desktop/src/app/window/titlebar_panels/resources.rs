@@ -64,7 +64,7 @@ impl GpuiTitlebarReadingPanel {
                         18.0,
                         chrome_ink().opacity(0.96).into(),
                     ))
-                    .child("Resources"),
+                    .child(ghostex_i18n::tr("Resources")),
             )
             .child(self.render_resource_icon_button(
                 "gpui-resources-info",
@@ -324,10 +324,10 @@ impl GpuiTitlebarReadingPanel {
                 .text_size(px(12.0))
                 .line_height(px(16.2))
                 .text_color(chrome_ink().opacity(0.62))
-                .child("This app uses native Ghostty terminals as they're lighter on CPU & RAM than electron/web terminals.")
-                .child("The RAM use you see here is the lowest possible for the Agent CLI that you're using.")
-                .child("Keep in mind that each CLI uses more/less RAM based on a lot of factors.")
-                .child("You can easily sleep all inactive terminals here (Auto-sleep can be configured in settings).")
+                .child(ghostex_i18n::tr("This app uses native Ghostty terminals as they're lighter on CPU & RAM than electron/web terminals."))
+                .child(ghostex_i18n::tr("The RAM use you see here is the lowest possible for the Agent CLI that you're using."))
+                .child(ghostex_i18n::tr("Keep in mind that each CLI uses more/less RAM based on a lot of factors."))
+                .child(ghostex_i18n::tr("You can easily sleep all inactive terminals here (Auto-sleep can be configured in settings)."))
                 .into_any_element(),
         )
     }
@@ -357,7 +357,9 @@ impl GpuiTitlebarReadingPanel {
                     .py(px(10.0))
                     .text_size(px(12.0))
                     .text_color(chrome_ink().opacity(0.54))
-                    .child("No grouped sessions matched running processes.")
+                    .child(ghostex_i18n::tr(
+                        "No grouped sessions matched running processes.",
+                    ))
                     .into_any_element(),
             );
         }

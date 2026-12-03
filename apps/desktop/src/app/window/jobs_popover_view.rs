@@ -378,7 +378,7 @@ fn job_row<V: 'static>(
         JobStatus::Canceling => div()
             .text_size(px(12.0))
             .text_color(p.ink(0.6))
-            .child("Canceling…")
+            .child(ghostex_i18n::tr("Canceling…"))
             .into_any_element(),
         JobStatus::Failed(_) => h_flex()
             .gap(px(4.0))

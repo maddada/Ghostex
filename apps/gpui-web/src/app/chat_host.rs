@@ -74,6 +74,13 @@ impl GhostexGpuiApp {
                     .filter(|row| row.non_cli_mode)
                     .map(|row| row.activity.as_str() == "working");
                 if let Some(is_working) = non_cli_info {
+                    // Regular offers no Switch to Terminal-based (CDXC:Experience 2026-12-03 in
+                    // packages/settings-catalog/src/experience.rs), as on the desktop.
+                    if !ghostex_settings_catalog::experience::offers_switch_to_terminal_based(
+                        crate::shared_settings::shared_sidebar_settings_snapshot().object(),
+                    ) {
+                        return;
+                    }
                     let remote_target = match &session.machine {
                         ghostex_gx_core::MachineId::Local => Ok(None),
                         ghostex_gx_core::MachineId::Remote(machine_id) => self

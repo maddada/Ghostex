@@ -304,7 +304,7 @@ impl UpdatesTab {
                             .line_height(px(20.8))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("Updates"),
+                            .child(ghostex_i18n::tr("Updates")),
                     )
                     .child(
                         h_flex()
@@ -327,7 +327,7 @@ impl UpdatesTab {
                                                 cx,
                                             );
                                         }))
-                                        .child("Check now"),
+                                        .child(ghostex_i18n::tr("Check now")),
                                 )
                             }),
                     ),

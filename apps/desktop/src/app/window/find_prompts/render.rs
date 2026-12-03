@@ -1124,7 +1124,7 @@ impl GpuiFindPromptsModalWindow {
                     .line_height(px(16.8))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.muted))
-                    .child("FORK PROMPT INTO"),
+                    .child(ghostex_i18n::tr("FORK PROMPT INTO")),
             )
             .child(
                 div().flex_1().min_h_0().child(
@@ -1140,7 +1140,9 @@ impl GpuiFindPromptsModalWindow {
                     .text_size(px(12.0))
                     .line_height(px(16.8))
                     .text_color(hsla(p.muted))
-                    .child("Press 1-6, or click an agent · Esc cancels"),
+                    .child(ghostex_i18n::tr(
+                        "Press 1-6, or click an agent · Esc cancels",
+                    )),
             )
             .into_any_element()
     }
@@ -1269,7 +1271,7 @@ impl GpuiFindPromptsModalWindow {
                                         cx.notify();
                                     }),
                                 )
-                                .child("Close"),
+                                .child(ghostex_i18n::tr("Close")),
                         ),
                 )
                 .child(

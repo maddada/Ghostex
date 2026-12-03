@@ -216,7 +216,7 @@ pub(crate) fn modal_legacy_action_button<V: 'static>(
                     on_click(this, window, cx);
                 }))
         })
-        .child(label.into())
+        .child(tr_text(label))
         .into_any_element()
 }
 

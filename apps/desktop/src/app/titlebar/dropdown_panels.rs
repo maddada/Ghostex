@@ -161,7 +161,7 @@ impl GhostexGpuiApp {
                                         .justify_center()
                                         .text_size(px(12.0))
                                         .text_color(titlebar_inactive_text_color())
-                                        .child("Starting extension…"),
+                                        .child(ghostex_i18n::tr("Starting extension…")),
                                 )
                             }
                         }),

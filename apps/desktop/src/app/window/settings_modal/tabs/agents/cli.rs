@@ -1052,7 +1052,7 @@ impl AgentsTab {
                         store.post_message(json!({ "type": "openExternalUrl", "url": url }), cx)
                     });
                 })
-                .child("Install docs")
+                .child(ghostex_i18n::tr("Install docs"))
                 .child(settings_icon(icons::EXTERNAL_LINK, 14.0, link_color))
                 .into_any_element()
         });
@@ -1104,7 +1104,7 @@ impl AgentsTab {
                                     .text_size(px(14.0))
                                     .line_height(px(20.0))
                                     .text_color(hsla(p.foreground))
-                                    .child("Agent CLI"),
+                                    .child(ghostex_i18n::tr("Agent CLI")),
                             )
                             .child(small(status_line, muted)),
                     )
@@ -1398,7 +1398,7 @@ impl AgentsTab {
                             cx.notify();
                         })
                         .child(disclosure_triangle(output_open, muted))
-                        .child("Command output"),
+                        .child(ghostex_i18n::tr("Command output")),
                 );
                 if output_open {
                     job_block = job_block.child(

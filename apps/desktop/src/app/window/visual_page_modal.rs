@@ -951,11 +951,11 @@ impl Render for GpuiVisualPageModalWindow {
                     .justify_center()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
-                    .child(if web_runtime_loading() {
+                    .child(ghostex_i18n::tr(if web_runtime_loading() {
                         WEB_RUNTIME_LOADING_MESSAGE
                     } else {
                         "Opening the page…"
-                    })
+                    }))
             })
             .when_some(self.error.clone(), |this, error| {
                 this.flex()

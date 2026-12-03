@@ -167,7 +167,7 @@ pub(crate) fn chief_header_row(
                     .flex_shrink_0()
                     .text_size(px(12.0 * scale))
                     .text_color(colors.muted)
-                    .child("Start here"),
+                    .child(ghostex_i18n::tr("Start here")),
             )
         })
         .children(status)
