@@ -42,6 +42,7 @@ mod profiling;
 #[cfg(any(not(target_os = "macos"), test))]
 mod session_link_handoff;
 mod shared_settings;
+mod spawn_without_fork;
 mod support_logs;
 mod terminal_chat_claim;
 mod terminal_element;

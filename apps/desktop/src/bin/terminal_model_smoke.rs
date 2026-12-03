@@ -18,6 +18,8 @@ single small file. Run with:
 
 #[path = "../ghostty_vt/mod.rs"]
 mod ghostty_vt;
+#[path = "../spawn_without_fork.rs"]
+mod spawn_without_fork;
 #[path = "../terminal_environment.rs"]
 mod terminal_environment;
 #[path = "../terminal_model.rs"]

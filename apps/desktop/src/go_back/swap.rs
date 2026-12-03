@@ -73,35 +73,25 @@ rm -rf "$aside"
 
 #[cfg(target_os = "macos")]
 fn spawn_swap(kept: &std::path::Path) -> Result<(), String> {
-    use std::os::unix::process::CommandExt as _;
+    use std::ffi::OsString;
     let app = super::keep::running_app_bundle().ok_or("can't tell where Ghostex runs from")?;
     let bundle_id = bundle_identifier(&app).unwrap_or_default();
     // The build to skip is the running one: the kept file names the one going back to.
     let skip_build = running_build(&app).unwrap_or_default();
-    let mut command = std::process::Command::new("/bin/sh");
-    command
-        .arg("-c")
-        .arg(SWAP_SCRIPT)
-        .arg("ghostex-go-back")
-        .arg(std::process::id().to_string())
-        .arg(&app)
-        .arg(kept)
-        .arg(kept_dir())
-        .arg(log_path())
-        .arg(bundle_id)
-        .arg(skip_build)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    // SAFETY: setsid only detaches the child from this process's session; it allocates nothing.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    command
-        .spawn()
+    let args: Vec<OsString> = vec![
+        "-c".into(),
+        SWAP_SCRIPT.into(),
+        "ghostex-go-back".into(),
+        std::process::id().to_string().into(),
+        app.into_os_string(),
+        kept.as_os_str().to_owned(),
+        kept_dir().into_os_string(),
+        log_path().into_os_string(),
+        bundle_id.into(),
+        skip_build.into(),
+    ];
+    // Its own session, started without forking the app (spawn_without_fork.rs).
+    crate::spawn_without_fork::spawn_detached_session(std::path::Path::new("/bin/sh"), &args)
         .map(|_| ())
         .map_err(|error| format!("Could not start going back: {error}"))
 }
