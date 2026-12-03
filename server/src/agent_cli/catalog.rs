@@ -776,10 +776,49 @@ fn brew_package(path: &str) -> Option<String> {
     .then(|| name.to_string())
 }
 
+/// Omarchy's account dispatchers: one small script per agent CLI that picks the selected
+/// subscription account and runs the CLI PATH finds past this folder.
+const OMARCHY_DISPATCHERS: &str = "/.local/share/omarchy/agent-accounts/bin/";
+
+/// The CLI an Omarchy account dispatcher at `path` runs (`omarchy-agent-account-exec`: the same
+/// name, first on PATH without the dispatchers' folder), or `None` when `path` is no dispatcher.
+///
+/// CDXC:Updates 2026-12-03 FIX:
+/// User, of the top bar's Updates list showing "Codex · m7-arch" failed (an Omarchy Arch Linux computer). Codex there is `~/.local/share/omarchy/agent-accounts/bin/codex`, a dispatcher in front of `/usr/bin/codex` from the `openai-codex` pacman package. The dispatcher's `/.local/` folder read as Codex's own installer, so the update ran `codex update`, which answered "Could not detect the Codex installation method" and exited 1. The install method is now read from the CLI the dispatcher runs; launches keep the dispatcher, so the selected account still applies.
+fn omarchy_dispatched_cli(path: &str) -> Option<PathBuf> {
+    let is_dispatchers = |folder: &Path| {
+        let folder = folder.to_string_lossy().replace('\\', "/");
+        format!("{}/", folder.trim_end_matches('/')).ends_with(OMARCHY_DISPATCHERS)
+    };
+    let file = Path::new(path);
+    if !is_dispatchers(file.parent()?) {
+        return None;
+    }
+    let name = file.file_name()?.to_str()?;
+    let past: Vec<PathBuf> = crate::platform::live_path::directories()
+        .into_iter()
+        .filter(|directory| !is_dispatchers(directory))
+        .collect();
+    crate::platform::live_path::find_in(name, &past)
+}
+
+/// Whether `normalized` (a resolved, lowercased path) is in the system's own program folders on
+/// Linux, where only the distribution's package manager (pacman, apt, dnf) installs: Ghostex can't
+/// update it, and the CLI's own updater refuses it (`codex update` on Arch's `openai-codex`). A
+/// global npm install under `/usr` resolves into `node_modules` and is detected as npm before this.
+fn linux_system_package(normalized: &str) -> bool {
+    cfg!(target_os = "linux")
+        && ["/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
+            .iter()
+            .any(|folder| normalized.starts_with(folder))
+}
+
 /// CDXC:AgentProviders 2026-09-14 WHY:
 /// A global npm install can leave a second CLI behind a Homebrew or native binary on PATH.
 /// Resolve symlinks before choosing an updater. An unknown installation never gets a package manager's updater (that installs a second copy); since 2026-10-17 it updates through the CLI's own updater when it has one (`copilot update`, `pi update self`, see `Definition::self_updater`), which knows how it was installed, and only a CLI without one needs an explicit method selection.
 pub(crate) fn detected_method(path: &str, definition: &Definition) -> Option<String> {
+    let dispatched = omarchy_dispatched_cli(path).map(|cli| cli.to_string_lossy().into_owned());
+    let path = dispatched.as_deref().unwrap_or(path);
     if super::mise::looks_managed(path) {
         // Unresolved shims must not offer a native self-updater that would modify mise's installation.
         return Some("manual".into());
@@ -816,6 +855,9 @@ pub(crate) fn detected_method(path: &str, definition: &Definition) -> Option<Str
         {
             return Some("npm".into());
         }
+    }
+    if linux_system_package(&normalized) {
+        return Some("manual".into());
     }
     if let Some(native) = &definition.native {
         if native.path_markers.iter().any(|marker| {

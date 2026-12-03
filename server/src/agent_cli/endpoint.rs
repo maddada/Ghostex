@@ -285,7 +285,7 @@ async fn start(
         .ok_or_else(|| refused("Choose an installation method."))?;
     if method_id == "manual" {
         return Err(refused(format!(
-            "Another tool (mise, Scoop or Nix) manages {} at {}, so Ghostex does not update it. Update it with that tool.",
+            "Another tool (mise, Scoop, Nix or the system's package manager) manages {} at {}, so Ghostex does not update it. Update it with that tool.",
             definition.binary,
             state["executablePath"].as_str().unwrap_or_default()
         )));
