@@ -86,10 +86,10 @@ fn strip_escapes(output: &str) -> String {
                         }
                     }
                 }
-                // OSC, DCS, SOS, PM, APC: a string up to BEL or ESC \.
-                Some(']' | 'P' | 'X' | '^' | '_') => {
+                // OSC ends at BEL or ESC \; DCS, SOS, PM and APC only at ESC \.
+                Some(kind @ (']' | 'P' | 'X' | '^' | '_')) => {
                     while let Some(c) = chars.next() {
-                        if c == '\u{7}' {
+                        if c == '\u{7}' && kind == ']' {
                             break;
                         }
                         if c == '\u{1b}' && chars.peek() == Some(&'\\') {
