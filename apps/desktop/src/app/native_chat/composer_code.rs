@@ -72,10 +72,27 @@ impl NativeChatView {
             background: super::markdown_style::fenced_code_fill(p),
             border: Some(p.border),
             corner_radius: px(8.0 * p.scale),
-            inset_x: px(6.0 * p.scale),
+            inset_x: composer_code_inset(p.scale),
         });
         input.update(cx, |input, cx| input.set_code_panels(panels, style, cx));
     }
+
+    /// How far the text field reaches past its text on each side while the draft has a code
+    /// panel: the field clips what it paints to its own box, which otherwise sits exactly on the
+    /// text and cut off the panel's margin and rounded corners. `composer.rs` pads the field by
+    /// this and takes it back with an equal negative margin, so the text does not move.
+    pub(super) fn composer_code_outset(&self, scale: f32) -> gpui::Pixels {
+        if self.composer_code.panels.is_empty() {
+            px(0.0)
+        } else {
+            composer_code_inset(scale)
+        }
+    }
+}
+
+/// How far a code panel reaches past the text on the left and right.
+fn composer_code_inset(scale: f32) -> gpui::Pixels {
+    px(6.0 * scale)
 }
 
 /// The fence lines in the faint colour and each block's code in its language's colours.
