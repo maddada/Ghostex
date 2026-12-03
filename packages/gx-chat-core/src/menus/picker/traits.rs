@@ -436,10 +436,24 @@ pub fn model_menu_pill_labels(
         crate::menus::catalog::humanize_raw_model_slug(clean).unwrap_or_else(|| clean.to_string())
     });
     let suffix = (!parts.is_empty()).then(|| parts.join(" · "));
-    // The pill cuts a long name to its width, so its tooltip carries the whole of it.
-    let tooltip = label.as_ref().map(|label| match &suffix {
-        Some(suffix) => format!("{label} \u{b7} {suffix}"),
-        None => label.clone(),
+    // The pill cuts a long name to its width, so its tooltip carries the whole of it, and names
+    // fast mode while the pill wears its bolt (GitHub #1047).
+    let fast = traits.iter().any(|trait_row| {
+        trait_row.id == "fastMode"
+            && trait_row
+                .choices
+                .iter()
+                .any(|choice| choice.selected && choice.value == "on")
+    });
+    let tooltip = label.as_ref().map(|label| {
+        let mut tooltip = match &suffix {
+            Some(suffix) => format!("{label} \u{b7} {suffix}"),
+            None => label.clone(),
+        };
+        if fast {
+            tooltip.push_str(" \u{b7} Fast mode on");
+        }
+        tooltip
     });
     json!({
         "label": label,
