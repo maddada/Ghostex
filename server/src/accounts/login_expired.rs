@@ -262,7 +262,7 @@ fn mark(
     account.login_expired_at = DateTime::<Utc>::from_timestamp_millis(at)
         .map(|at| at.to_rfc3339())
         .or_else(|| Some(Utc::now().to_rfc3339()));
-    let label = launch::saved_account_label(account);
+    let label = launch::account_label(&account.selector, &account.name);
     let email = super::runtime::current_snapshot()
         .accounts
         .iter()
@@ -298,8 +298,7 @@ fn announce(
     else {
         return;
     };
-    // `label` is "account ST", or "account <email>" for an account with no short name.
-    let who = if email.is_empty() || label.contains(email) {
+    let who = if email.is_empty() {
         label.to_string()
     } else {
         format!("{label} ({email})")
@@ -308,10 +307,10 @@ fn announce(
         project_id: pid.to_string(),
         session_id: sid.to_string(),
         kind: NOTIFICATION_FEED_KIND_CUSTOM,
-        title: format!("Claude {label} needs to sign in again"),
+        title: format!("Claude account {label} needs to sign in again"),
         subtitle: session["title"].as_str().unwrap_or_default().to_string(),
         body: format!(
-            "The login of Claude {who} expired. New sessions no longer start on it, and sessions that hit this move to another ready account. Reconnect it in Settings > Accounts, or run /login in a session on it."
+            "The login of Claude account {who} expired. New sessions no longer start on it, and sessions that hit this move to another ready account. Reconnect it in Settings > Accounts, or run /login in a session on it."
         ),
         agent_name: notification_agent_icon(session),
         attention_event_id: None,

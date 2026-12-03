@@ -278,21 +278,6 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The desktop's `focused_chat_waiting_count` (focused_chat_hotkeys.rs, not linked here): how
-    /// many items the open chat's Session Inbox lists, for Quick Access's Questions and pages
-    /// group; zero while the work area shows the terminal.
-    pub(crate) fn focused_chat_waiting_count(&self, cx: &gpui::App) -> u32 {
-        if self.show_terminal {
-            return 0;
-        }
-        let Some(open) = self.open_session.as_ref() else {
-            return 0;
-        };
-        self.native_chats
-            .get(open)
-            .map_or(0, |(_, view)| view.read(cx).waiting_inbox_count())
-    }
-
     /// The desktop's model picker hotkey; the chat's own model pill opens the picker here.
     pub(crate) fn request_focused_session_model_picker(
         &mut self,

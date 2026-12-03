@@ -732,7 +732,6 @@ pub(super) fn decide_prompt(
             act: PromptAct::Wait,
         });
     };
-    super::autopilot_write_reach::note_claude_config_folder(session, project_path);
     let read_only_thread = crate::coordinators::is_read_only_thread(
         session.get("runtimeSettings").and_then(Value::as_object),
     );

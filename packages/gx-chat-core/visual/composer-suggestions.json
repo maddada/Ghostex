@@ -21,12 +21,6 @@
   "retryHeightPx": 28,
   "retryPaddingInlinePx": 12,
   "retryRadiusPx": 10,
-  "detailFontSizePx": 12,
-  "detailLineHeightPx": 16,
-  "twoLineGapPx": 2,
-  "noteFontSizePx": 12,
-  "noteLineHeightPx": 16,
-  "notePaddingBlockPx": 7,
   "shadows": [
     { "offsetYPx": 20, "blurPx": 25, "spreadPx": -5, "alpha": 0.1 },
     { "offsetYPx": 8, "blurPx": 10, "spreadPx": -6, "alpha": 0.1 }

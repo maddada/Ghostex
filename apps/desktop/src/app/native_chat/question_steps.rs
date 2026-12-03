@@ -109,17 +109,6 @@ fn first_answer(form: &Value, index: usize) -> Option<usize> {
 }
 
 impl NativeChatView {
-    /// How many items this chat's Session Inbox lists: what Cmd+Shift+P's Questions and pages
-    /// group counts as waiting (gx-core quick_access/commands.rs). The desktop and the GPUI web
-    /// build both ask it here (`focused_chat_waiting_count`).
-    pub(crate) fn waiting_inbox_count(&self) -> u32 {
-        self.snapshot["workDock"]["rows"]
-            .as_array()
-            .map_or(0, |rows| {
-                rows.iter().filter(|row| row["settled"] != true).count() as u32
-            })
-    }
-
     /// Runs a question key (`next`, `back`, `up`, `down`, `pick`, `note`) in this chat. False when
     /// it did nothing, so the key keeps its ordinary meaning.
     pub(crate) fn question_step_from_hotkey(

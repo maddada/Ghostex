@@ -24,7 +24,6 @@ mod credentials_sealed;
 mod details_share;
 mod feeds;
 mod github;
-pub(crate) use github::checks_state;
 mod github_batch;
 mod github_projects;
 mod github_tickets;

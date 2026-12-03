@@ -151,24 +151,9 @@ pub(crate) async fn delete_worktree_project_from_plan(
     } else {
         None
     };
-    // A trusted project file's cleanup command (Conductor's archive) runs in it first
-    // (server/src/project_file.rs).
-    let mut cleanup_params = Map::new();
-    cleanup_params.insert(
-        "projectId".to_string(),
-        Value::String(plan.params.project_id.clone()),
-    );
-    cleanup_params.insert(
-        "setupCommandProjectPath".to_string(),
-        Value::String(plan.parent_path.clone()),
-    );
-    let cleanup_warning = run_worktree_cleanup_command(&plan.projects, cleanup_params).await;
     let checkout_removal = remove_worktree_checkout(&plan).await?;
     let project = remove_worktree_project_row(state, &plan.params.project_id)?;
     let mut warnings = delete_selected_worktree_branches(&plan, branch_name).await?;
-    if let Some(message) = cleanup_warning {
-        warnings.push(json!({ "kind": "cleanupFailed", "message": message }));
-    }
     let prune =
         run_delete_worktree_action(&plan.projects, "prune", &plan.parent_path, Map::new()).await?;
     if exit_code(&prune) != 0 {

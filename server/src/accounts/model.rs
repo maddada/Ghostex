@@ -136,38 +136,6 @@ pub(crate) struct SavedAccount {
     pub sign_in_ignored: bool,
 }
 impl SavedAccount {
-    /// The name a user reads for this account in cards, notifications and Needs you lines: the
-    /// short name they gave it (ST, 70), else its indicator, else its email.
-    ///
-    /// CDXC:AgentProviders 2026-12-03 DECISION:
-    /// User, of "Claude #2 is at 96% of its week ... # isn't signed in on this computer, # is turned
-    /// off here": "I really hate on mobile app that we write #5 for accounts instead of the email
-    /// itself or the short name the user gave each account". An account synced from another
-    /// computer has no slot here, so "#{selector}" printed a bare "#". Every account card and
-    /// notice names an account by this, never by its slot number; masking for Hide account emails
-    /// is the caller's.
-    pub(crate) fn display_name(&self) -> String {
-        let known = |value: &str| {
-            let value = value.trim();
-            (!value.is_empty() && value != "-").then(|| value.to_string())
-        };
-        known(&self.name)
-            .or_else(|| known(&self.indicator))
-            .or_else(|| self.synced.as_ref().and_then(|synced| known(&synced.email)))
-            .or_else(|| {
-                // A Claude identity is `<email>:<organization>`.
-                let email = self
-                    .identity
-                    .split_once(':')
-                    .map_or(self.identity.as_str(), |(email, _)| email);
-                email.contains('@').then(|| email.trim().to_string())
-            })
-            .unwrap_or_else(|| match self.selector.trim() {
-                "" => "an account".to_string(),
-                selector => format!("account {selector}"),
-            })
-    }
-
     /// Automatic switching and the automatic new-session rules may pick this account.
     pub(crate) fn auto_switchable(&self) -> bool {
         self.eligible

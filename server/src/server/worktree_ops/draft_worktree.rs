@@ -402,13 +402,6 @@ pub(crate) async fn draft_worktree(
     }
     if params.get("start").is_some_and(Value::is_object) {
         let request = DraftMoveRequest::read(params)?;
-        // Asked before the move starts in the background, so the refusal reaches the caller.
-        if request.mode == DraftWorktreeMode::NewWorktree {
-            let mut context_params = Map::new();
-            context_params.insert("projectId".to_string(), json!(request.project_id));
-            let context = resolve_project_worktree_operation_context(state, &context_params)?;
-            refuse_untrusted_project_file(&context, params)?;
-        }
         start_draft_move(state, request, from_user)?;
         return Ok(json!({ "move": move_value(&project_id, &session_id) }));
     }

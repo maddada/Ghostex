@@ -110,7 +110,6 @@ pub(crate) mod page_dictation;
 pub(crate) mod panel_motion;
 pub(crate) mod path_links;
 pub(crate) mod project_editor;
-pub(crate) mod project_file_trust;
 pub(crate) mod project_keep_alive;
 pub(crate) mod project_views;
 pub(crate) mod project_websites;

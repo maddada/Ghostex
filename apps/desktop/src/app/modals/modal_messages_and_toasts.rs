@@ -274,9 +274,6 @@ impl GhostexGpuiApp {
             } => {
                 self.owner_security_ask_to_manage(machine_id.clone(), (**request).clone(), cx);
             }
-            GpuiAppToastAction::ProjectFileTrust { ask_id } => {
-                crate::app::project_file_trust::answer(ask_id, true);
-            }
         }
     }
 

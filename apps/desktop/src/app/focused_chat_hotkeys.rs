@@ -124,9 +124,8 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// How many items the focused chat's Session Inbox lists (`NativeChatView::waiting_inbox_count`);
-    /// zero when the focused session shows no chat. The GPUI web build has its own twin in
-    /// apps/gpui-web/src/app/web_app.rs.
+    /// How many items the focused chat's Session Inbox lists: what Cmd+Shift+P's Questions and
+    /// pages group counts as waiting (gx-core quick_access/commands.rs).
     pub(crate) fn focused_chat_waiting_count(&self, cx: &gpui::App) -> u32 {
         let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
             return 0;
@@ -137,7 +136,11 @@ impl GhostexGpuiApp {
         let Some(view) = self.native_chat_views.get(&session_id) else {
             return 0;
         };
-        view.read(cx).waiting_inbox_count()
+        view.read(cx).snapshot["workDock"]["rows"]
+            .as_array()
+            .map_or(0, |rows| {
+                rows.iter().filter(|row| row["settled"] != true).count() as u32
+            })
     }
 
     /// An Inbox key run from Cmd+Shift+P (gx-core quick_access/commands.rs): the keyboard goes to

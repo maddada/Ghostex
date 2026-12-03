@@ -155,30 +155,14 @@ fn known_projects(state: &AppState) -> Vec<PathBuf> {
 
 // ---------- Which folders ----------
 
-/// A label for a folder under an account root: cswap's `sessions/<slot>-<email>` is "account ST",
-/// by the account's short name in Settings > Accounts, else "account <email>" (never its slot
-/// number, CDXC:AgentProviders 2026-12-03 on `SavedAccount::display_name`); anything else is
-/// numbered in order.
-fn account_label(
-    kind: &str,
-    provider: crate::accounts::model::Provider,
-    name: &str,
-    index: usize,
-) -> String {
+/// A label for a folder under an account root: cswap's `sessions/<slot>-<email>` is "account
+/// <slot>"; anything else is numbered in order.
+fn account_label(kind: &str, name: &str, index: usize) -> String {
     let slot: String = name.chars().take_while(char::is_ascii_digit).collect();
     if slot.is_empty() {
-        return format!("{kind} {}", index + 1);
-    }
-    let email = name[slot.len()..].trim_start_matches('-');
-    let label = crate::accounts::store::saved_name(provider, &slot)
-        .filter(|name| !name.trim().is_empty())
-        .or_else(|| email.contains('@').then(|| email.to_string()));
-    match label {
-        Some(label) if kind == "account" => format!(
-            "{kind} {}",
-            crate::session_chat_notice::card_account_name(&slot, Some(&label), None)
-        ),
-        _ => format!("{kind} {slot}"),
+        format!("{kind} {}", index + 1)
+    } else {
+        format!("{kind} {slot}")
     }
 }
 
@@ -226,7 +210,7 @@ fn claude_folders(home: &Path) -> Vec<Folder> {
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_default();
             folders.push(Folder {
-                label: account_label(kind, crate::accounts::model::Provider::Claude, &name, index),
+                label: account_label(kind, &name, index),
                 file: folder.join("settings.json"),
             });
         }
@@ -264,7 +248,7 @@ fn codex_folders(home: &Path) -> Vec<Folder> {
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_default();
             folders.push(Folder {
-                label: account_label(kind, crate::accounts::model::Provider::Codex, &name, index),
+                label: account_label(kind, &name, index),
                 file: folder.join("config.toml"),
             });
         }

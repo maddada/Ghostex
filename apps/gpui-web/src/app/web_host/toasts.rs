@@ -208,11 +208,6 @@ impl GhostexGpuiApp {
             // Raised only by the app's approval notices (app/owner_security/ui.rs); asking to
             // manage a computer needs this computer's own owner keys, which a page has not.
             GpuiAppToastAction::AskToManage { .. } => {}
-            // A page's calls never ask gxserver to wait for this question
-            // (app/project_file_trust.rs); answered for completeness.
-            GpuiAppToastAction::ProjectFileTrust { ask_id } => {
-                crate::app::project_file_trust::answer(ask_id, true);
-            }
         }
     }
 

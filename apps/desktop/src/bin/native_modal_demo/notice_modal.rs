@@ -26,7 +26,6 @@ fn item(
         message: Some(message.to_string()),
         source: Vec::new(),
         action_label: action.map(str::to_string),
-        deny_label: None,
         copy_text: copy.map(str::to_string),
         hint: None,
         pairing: None,

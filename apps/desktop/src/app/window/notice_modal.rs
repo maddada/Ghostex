@@ -60,9 +60,6 @@ pub(crate) struct NoticeModalItem {
     /// The notice's own button (Open Accounts, Undo, Install with Homebrew); Approve on an
     /// approval.
     pub(crate) action_label: Option<String>,
-    /// An approval's other button when it is not Deny ("Not now" on the project file question,
-    /// app/project_file_trust.rs).
-    pub(crate) deny_label: Option<String>,
     /// The raw error behind Copy details.
     pub(crate) copy_text: Option<String>,
     /// A small line under the rest: what Approve does next (the system prompt).
@@ -396,7 +393,7 @@ impl GpuiNoticeModalWindow {
                 modal_action_button(
                     &p,
                     "notice-modal-deny",
-                    item.deny_label.clone().unwrap_or_else(|| "Deny".into()),
+                    "Deny",
                     None,
                     ModalButtonTone::Neutral,
                     false,

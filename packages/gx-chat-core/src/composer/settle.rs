@@ -431,14 +431,13 @@ fn request_catalogs(state: &mut ChatState) -> Vec<Effect> {
         sources.skills_loading = true;
         effects.extend(load_skills(state));
     }
-    let (skill_active, file_active, pull_request_active) =
-        crate::composer::suggestions::picker_edges(
-            &state.composer.suggestions.text,
-            state.composer.suggestions.caret,
-            state.session.agent.as_deref(),
-            state.session.non_cli_mode,
-            state.composer.suggestions.dismissed,
-        );
+    let (skill_active, file_active) = crate::composer::suggestions::picker_edges(
+        &state.composer.suggestions.text,
+        state.composer.suggestions.caret,
+        state.session.agent.as_deref(),
+        state.session.non_cli_mode,
+        state.composer.suggestions.dismissed,
+    );
     // `if (matches.skillPickerActive && !this.skillActive) sources.requestSkills();`, then the
     // latch, in that order.
     if skill_active && !state.composer.suggestions.skill_active {
@@ -446,21 +445,6 @@ fn request_catalogs(state: &mut ChatState) -> Vec<Effect> {
     }
     state.composer.suggestions.skill_active = skill_active;
     state.composer.suggestions.file_active = file_active;
-    // The `#` list is read again each time it opens, so a pull request opened or merged since
-    // shows; the last answer stays on screen meanwhile (gxserver caches it for a minute).
-    if pull_request_active
-        && !state.composer.suggestions.pull_request_active
-        && state.composer.sources.pull_requests_request.is_none()
-    {
-        let request_id = state.core.allocate_request_id();
-        state.composer.sources.pull_requests_request = Some(request_id);
-        effects.push(Effect::SendRpc {
-            request_id,
-            method: ChatRpcMethod::ReadSessionChatPullRequests,
-            params: Box::new(Value::Object(Default::default())),
-        });
-    }
-    state.composer.suggestions.pull_request_active = pull_request_active;
     // `computeSessionChatFiles` reads nothing on mount: it hands back a `requestFiles` callback
     // the `@` list calls the first time it opens, and `filesLoading` is false until then. The
     // callback's own `requested` latch is `files_asked`; the caller's guard is `files === undefined`.
@@ -502,20 +486,6 @@ fn settle_catalog(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) 
                 sources.skills_error = Some(SKILLS_ERROR.to_string());
             }
         }
-        return;
-    }
-    if sources.pull_requests_request == Some(request_id) {
-        sources.pull_requests_request = None;
-        // A refused read (no `gh`, not a GitHub project, an older gxserver) keeps the list empty,
-        // so `#` stays plain typing.
-        let read = match outcome {
-            RpcOutcome::Ok { result } => result
-                .get("pullRequests")
-                .and_then(|list| serde_json::from_value(list.clone()).ok())
-                .unwrap_or_default(),
-            RpcOutcome::Err { .. } => Vec::new(),
-        };
-        sources.pull_requests = Some(read);
         return;
     }
     if sources.files_request == Some(request_id) {

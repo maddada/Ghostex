@@ -44,7 +44,7 @@ pub(crate) fn bring_claude_conversation(
     if slot.names_default_login(home) && !targets.contains(&shared) {
         targets.push(shared);
     }
-    let label = super::launch::saved_account_label(target);
+    let label = super::launch::account_label(&target.selector, &target.name);
     for root in targets {
         let folder = root.join(project_folder);
         let dest = folder.join(&file_name);

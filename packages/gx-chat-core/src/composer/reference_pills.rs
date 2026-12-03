@@ -76,9 +76,6 @@ pub enum ReferenceKind {
     /// Text added from a terminal, `[Terminal, 18 lines](ghostex-terminal:…)`
     /// (`terminal_snippets.rs`).
     Terminal,
-    /// A pull request the `#` list picked, `[#1081](https://github.com/o/r/pull/1081)`
-    /// (`pull_requests.rs`).
-    PullRequest,
 }
 
 impl ReferenceKind {
@@ -101,7 +98,6 @@ impl ReferenceKind {
             Self::PageRef => "pageRef",
             Self::Quote => "quote",
             Self::Terminal => "terminal",
-            Self::PullRequest => "pullRequest",
         }
     }
 }
@@ -342,7 +338,6 @@ pub fn reference_path_label(label: &str, path: &str, kind: ReferenceKind) -> Opt
             | ReferenceKind::Quote
             | ReferenceKind::Terminal
             | ReferenceKind::Session
-            | ReferenceKind::PullRequest
     ) {
         return None;
     }
@@ -387,7 +382,6 @@ pub fn reference_display_label(label: &str, path: &str, kind: ReferenceKind) -> 
     if kind == ReferenceKind::Skill
         || kind == ReferenceKind::Comment
         || kind == ReferenceKind::Terminal
-        || kind == ReferenceKind::PullRequest
     {
         return label.to_string();
     }
@@ -873,21 +867,6 @@ pub fn composer_references(text: &str) -> Vec<ComposerReference> {
                 end: indexed.offset(destination.end),
                 identity: format!("quote:{}", destination.path.trim()),
                 kind: ReferenceKind::Quote,
-                label,
-                path: destination.path.trim().to_string(),
-                start: indexed.offset(start),
-            });
-            continue;
-        }
-        // A pull request the `#` list picked: its number in a pull request pill.
-        if label.starts_with('#')
-            && crate::composer::pull_requests::pull_request_number_of_url(&destination.path)
-                .is_some()
-        {
-            references.push(ComposerReference {
-                end: indexed.offset(destination.end),
-                identity: format!("pullRequest:{}", destination.path.trim()),
-                kind: ReferenceKind::PullRequest,
                 label,
                 path: destination.path.trim().to_string(),
                 start: indexed.offset(start),

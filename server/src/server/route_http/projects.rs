@@ -496,10 +496,6 @@ pub(super) async fn route_projects_http(
             handle_worktree_session_http(&state, &caller, endpoint.path, request_id, &body_json)
                 .await
         }
-        // A repository's project file and the user's trust in it (worktree_ops/project_file.rs).
-        "/api/projectFile" => {
-            handle_project_file_http(&state, &caller, endpoint.path, request_id, &body_json).await
-        }
         // A new chat's worktree tray (worktree_ops/draft_worktree.rs).
         "/api/draftWorktree" => {
             handle_draft_worktree_http(&state, &caller, endpoint.path, request_id, &body_json).await

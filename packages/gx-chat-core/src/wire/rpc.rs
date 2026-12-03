@@ -20,8 +20,6 @@ pub enum ChatRpcMethod {
     ReadSessionChat,
     ReadSessionChatSkills,
     ReadSessionChatFiles,
-    /// The `#` list's pull requests (`composer/pull_requests.rs`).
-    ReadSessionChatPullRequests,
     ReadSessionChatImage,
     /// The whole text of a tool output gxserver cut (`transcript::output_cut`).
     ReadSessionChatToolOutput,
@@ -144,7 +142,6 @@ impl ChatRpcMethod {
             Self::ReadSessionChat => "readSessionChat",
             Self::ReadSessionChatSkills => "readSessionChatSkills",
             Self::ReadSessionChatFiles => "readSessionChatFiles",
-            Self::ReadSessionChatPullRequests => "readSessionChatPullRequests",
             Self::ReadSessionChatImage => "readSessionChatImage",
             Self::ReadSessionChatToolOutput => "readSessionChatToolOutput",
             Self::ReadSessionChatResource => "readSessionChatResource",
@@ -218,7 +215,6 @@ impl ChatRpcMethod {
             "readSessionChat" => Self::ReadSessionChat,
             "readSessionChatSkills" => Self::ReadSessionChatSkills,
             "readSessionChatFiles" => Self::ReadSessionChatFiles,
-            "readSessionChatPullRequests" => Self::ReadSessionChatPullRequests,
             "readSessionChatImage" => Self::ReadSessionChatImage,
             "readSessionChatToolOutput" => Self::ReadSessionChatToolOutput,
             "readSessionChatResource" => Self::ReadSessionChatResource,

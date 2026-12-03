@@ -506,14 +506,6 @@ pub fn selection_changed(state: &mut ChatState, text: &str, caret: usize) -> boo
     {
         composer.suggestions.dismissed.boost = false;
     }
-    if next
-        .as_ref()
-        .map(|trigger| trigger.kind != crate::composer::trigger::TriggerKind::PullRequest)
-        .unwrap_or(true)
-        || next_start != previous_start
-    {
-        composer.suggestions.dismissed.pull_request = false;
-    }
     let is_boost = |trigger: &crate::composer::trigger::ComposerTrigger| {
         trigger.kind == crate::composer::trigger::TriggerKind::Boost
     };
@@ -573,7 +565,6 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
             SuggestionKind::Session => state.composer.suggestions.dismissed.session = true,
             SuggestionKind::Message => state.composer.suggestions.dismissed.message = true,
             SuggestionKind::Boost => state.composer.suggestions.dismissed.boost = true,
-            SuggestionKind::PullRequest => state.composer.suggestions.dismissed.pull_request = true,
         }
         return Vec::new();
     }
@@ -787,9 +778,6 @@ pub(crate) fn apply_recall(state: &mut ChatState, up: bool) -> Vec<Effect> {
                     }),
                     boost: trigger.as_ref().is_some_and(|trigger| {
                         trigger.kind == crate::composer::trigger::TriggerKind::Boost
-                    }),
-                    pull_request: trigger.as_ref().is_some_and(|trigger| {
-                        trigger.kind == crate::composer::trigger::TriggerKind::PullRequest
                     }),
                 };
             vec![Effect::SetComposerText {

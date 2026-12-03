@@ -34,7 +34,6 @@ pub(crate) mod owner_security;
 #[allow(dead_code)]
 #[path = "../../../desktop/src/app/panel_motion/tween.rs"]
 pub(crate) mod panel_motion;
-pub(crate) mod project_file_trust;
 /// The rail at the window's left edge (the desktop's files; `web_host/sidebar_rail.rs` is its host).
 pub(crate) mod sidebar_rail;
 #[allow(dead_code, unused_imports)]
@@ -53,9 +52,6 @@ pub(crate) mod project_views {
 mod add_session_link_modal_lifecycle;
 mod coordinator_details_modal_lifecycle;
 mod create_linear_ticket_modal_lifecycle;
-/// Whether Session notes is on for the computer serving the page (the desktop's `app/session_notes.rs` twin).
-/// Whether the Delayed Send and Close After Done Staff picks are on (CDXC:DelayedSend 2026-11-28).
-pub(crate) mod delayed_actions;
 mod export_transcript_modal_lifecycle;
 mod new_bot_modal_lifecycle;
 mod new_coordinator_modal_lifecycle;
@@ -71,6 +67,9 @@ pub(crate) mod render;
 pub(crate) mod screenshot_mode;
 pub(crate) mod session_handoff_modal_lifecycle;
 mod session_note_modal_lifecycle;
+/// Whether Session notes is on for the computer serving the page (the desktop's `app/session_notes.rs` twin).
+/// Whether the Delayed Send and Close After Done Staff picks are on (CDXC:DelayedSend 2026-11-28).
+pub(crate) mod delayed_actions;
 pub(crate) mod session_notes;
 mod work_link_picker_modal_lifecycle;
 #[allow(dead_code)]

@@ -18,16 +18,6 @@ use serde_json::Value;
 use super::autopilot_hard_limits::outside;
 use super::autopilot_limit_words::{program, word_options, Command, Read, Word};
 
-mod claude_folders;
-mod links;
-mod windows;
-use claude_folders::{above_claude_config, in_claude_config};
-pub(super) use claude_folders::{note_claude_config_folder, refresh_claude_folders};
-pub(super) use links::copies_trees;
-use links::link_targets;
-pub(super) use windows::names_windows_variable;
-use windows::{git_bash_drive, windows_plain};
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reach {
     Inside,
@@ -148,15 +138,8 @@ const AGENT_RECORDS: [&[&str]; 8] = [
 /// `..` parts are folded first, and a path that holds a `..` gets no exception for an agent's
 /// records: `.claude/projects/../settings.json` is a settings file.
 pub(super) fn protected(path: &str) -> bool {
-    protected_with(path, true)
-}
-
-/// [`protected`], with an agent's records counted as records or (`records` false) as the
-/// settings folder they lie in: a link made there, or files unpacked or copied there by names
-/// the command line does not show, may lead anywhere.
-fn protected_with(path: &str, records: bool) -> bool {
     let climbs = path.split('/').any(|part| part == "..");
-    placed(&folded(path), records) || (climbs && placed(path, false))
+    placed(&folded(path), true) || (climbs && placed(path, false))
 }
 
 fn placed(path: &str, records: bool) -> bool {
@@ -187,30 +170,17 @@ fn placed(path: &str, records: bool) -> bool {
     home || (0..parts.len()).any(|at| {
         let part = parts[at];
         let next = parts.get(at + 1).copied();
-        // What is inside the records folder; the folder itself is its settings folder's.
         let is_records = records
             && AGENT_RECORDS
                 .iter()
-                .any(|kept| parts.len() - at > kept.len() && parts[at..].starts_with(kept));
+                .any(|kept| parts[at..].starts_with(kept));
         !is_records
             && (PROTECTED_FOLDERS.contains(&part)
                 || PROTECTED_PLACES
                     .iter()
                     .any(|place| parts[at..].starts_with(place)))
             || (next.is_none() && PROTECTED_FILES.contains(&part))
-    }) || in_claude_config(path, records)
-}
-
-/// Whether a path, as written, names one of an agent's records folders itself
-/// (`~/.claude/plans`), which is protected while what is inside it is not: a file copied there
-/// lands inside it by its own name.
-pub(super) fn names_records_folder(path: &str) -> bool {
-    let path = folded(&normal(path));
-    let path = path.trim_end_matches('/');
-    let last = path.rsplit('/').next().unwrap_or_default();
-    AGENT_RECORDS.iter().any(|kept| kept.last() == Some(&last))
-        && protected(path)
-        && !protected(&format!("{path}/{last}"))
+    })
 }
 
 /// [`protected`] for a path as written: any case, either slash.
@@ -269,16 +239,9 @@ fn home() -> Option<String> {
         .filter(|home| !home.is_empty())
 }
 
-/// `path` as written, with the home folder written out where it names it by `~` or `$HOME`, or
-/// as Windows does by USERPROFILE (`%USERPROFILE%`, `$env:USERPROFILE`, in any case).
+/// `path` as written, with the home folder written out where it names it by `~` or `$HOME`.
 fn at_home(path: &str) -> String {
     let home = home();
-    let starts = |named: &str| {
-        path.get(..named.len())
-            .filter(|head| head.eq_ignore_ascii_case(named))
-            .map(|_| &path[named.len()..])
-            .filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
-    };
     for named in ["~", "$HOME", "${HOME}"] {
         let rest = path
             .strip_prefix(named)
@@ -287,45 +250,18 @@ fn at_home(path: &str) -> String {
             return format!("{home}{rest}");
         }
     }
-    let profile = std::env::var("USERPROFILE")
-        .ok()
-        .map(|profile| profile.trim_end_matches(['/', '\\']).to_string())
-        .filter(|profile| !profile.is_empty())
-        .or(home);
-    for named in ["%USERPROFILE%", "$env:USERPROFILE"] {
-        if let (Some(rest), Some(profile)) = (starts(named), profile.as_deref()) {
-            return format!("{profile}{rest}");
-        }
-    }
     path.to_string()
 }
 
 fn normal(path: &str) -> String {
     let path = path.trim().to_ascii_lowercase().replace('\\', "/");
-    let path = path.strip_prefix("file://").unwrap_or(&path);
-    if cfg!(windows) {
-        windows_plain(path)
-    } else {
-        path.to_string()
-    }
+    path.strip_prefix("file://").unwrap_or(&path).to_string()
 }
 
 /// What a write to `path` reaches. The path is judged as written, then with its links followed
 /// wherever it lies (a link inside the project may point anywhere, and one outside it at a
 /// protected file); one that cannot be followed is not known to stay inside.
 pub(super) fn reach(path: &str, project_path: Option<&str>) -> Reach {
-    reach_with(path, project_path, true)
-}
-
-/// [`reach`] for a link made there, or files unpacked or copied there by names the command line
-/// does not show: an agent's records count as the settings folder they lie in
-/// ([`protected_with`]).
-pub(super) fn reach_strict(path: &str, project_path: Option<&str>) -> Reach {
-    reach_with(path, project_path, false)
-}
-
-fn reach_with(path: &str, project_path: Option<&str>, records: bool) -> Reach {
-    let protected = |path: &str| protected_with(path, records);
     let written = normal(path);
     let project = project_path
         .map(|project| normal(project).trim_end_matches('/').to_string())
@@ -353,17 +289,6 @@ fn reach_with(path: &str, project_path: Option<&str>, records: bool) -> Reach {
     };
     let real = real.map(|real| normal(&real.to_string_lossy()));
     if real.as_deref().is_some_and(protected) {
-        return Reach::Protected;
-    }
-    // Git Bash's `/c/x` is `C:\x`, which Windows itself reads as `\c\x` on the current drive:
-    // both are followed.
-    let drive = cfg!(windows)
-        .then(|| git_bash_drive(&named))
-        .flatten()
-        .and_then(|drive| {
-            crate::acp::approval::resolve_path_with_symlinks(Path::new(&drive), Path::new("/"))
-        });
-    if drive.is_some_and(|drive| protected(&normal(&drive.to_string_lossy()))) {
         return Reach::Protected;
     }
     if outside(&written, project.as_deref(), false) {
@@ -533,9 +458,6 @@ pub(super) struct Writes<'a> {
     /// What is copied or saved under each of `files` when that is a folder (`cp a b dir`, the
     /// address `wget` saves): its base name is the file written there.
     pub copied: Vec<&'a Word>,
-    /// GNU `cp --parents`: each of `copied` lands under the folder by its whole path, not its
-    /// base name.
-    pub parents: bool,
     /// One of its options is not one the reader knows for that program, or the program writes
     /// files its words do not name (`patch`): what it writes cannot be told.
     pub unsure: bool,
@@ -547,9 +469,6 @@ pub(super) struct Writes<'a> {
     pub contents: bool,
     /// It unpacks an archive: the files it writes have names the command line does not show.
     pub unpacks: bool,
-    /// `ln`'s relative targets, each with the folders its link may be made in: the target is
-    /// named from there, not from where the command runs.
-    pub link_targets: Vec<(&'a Word, Vec<String>)>,
 }
 
 /// Which of a program's plain words it writes.
@@ -850,41 +769,11 @@ fn spec(name: &str) -> Option<Spec> {
 /// Whether a folder holds protected places without being one: the home folder and the folders
 /// above it, the root, and the folders between the home folder and a protected place
 /// (`~/.config`, `~/.local/state`). What is unpacked or copied into one by a name the command
-/// line does not show may be any of them. The folder is judged as written, placed in the project
-/// when it is relative, and with its links followed.
-pub(super) fn holds_protected(path: &str, project_path: Option<&str>) -> bool {
-    let named = at_home(path.trim());
-    let project = project_path
-        .map(str::trim)
-        .filter(|folder| !folder.is_empty());
-    let relative = !Path::new(&named).is_absolute()
-        && !named.starts_with(['/', '\\', '~', '$', '%'])
-        && named.as_bytes().get(1) != Some(&b':');
-    let placed = project
-        .filter(|_| relative)
-        .map(|folder| format!("{}/{named}", folder.trim_end_matches(['/', '\\'])));
-    let real = match project {
-        Some(folder) => {
-            crate::acp::approval::resolve_path_with_symlinks(Path::new(&named), Path::new(folder))
-        }
-        None if !relative => {
-            crate::acp::approval::resolve_path_with_symlinks(Path::new(&named), Path::new("/"))
-        }
-        None => None,
-    }
-    .map(|real| real.to_string_lossy().into_owned());
-    holds_as_named(&named)
-        || placed.as_deref().is_some_and(holds_as_named)
-        || real.as_deref().is_some_and(holds_as_named)
-}
-
-fn holds_as_named(path: &str) -> bool {
+/// line does not show may be any of them.
+pub(super) fn holds_protected(path: &str) -> bool {
     let path = folded(&normal(&at_home(path.trim())));
     let path = path.trim_end_matches('/');
     if path.is_empty() || path == "/private" || path == "~" {
-        return true;
-    }
-    if above_claude_config(path) {
         return true;
     }
     let Some(home) = home().map(|home| normal(&home)) else {
@@ -980,12 +869,10 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
     let mut writes = Writes {
         files: command.writes.iter().map(Written::of).collect(),
         copied: Vec::new(),
-        parents: false,
         unsure: false,
         endings: Vec::new(),
         contents: false,
         unpacks: false,
-        link_targets: Vec::new(),
     };
     let Some(word) = words.get(command.program) else {
         return writes;
@@ -998,7 +885,6 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
         let mut at = 0;
         let mut only_operands = false;
         let mut targeted = false;
-        let mut target_folder: Option<&str> = None;
         while let Some(word) = after.get(at) {
             let text = word.text.as_str();
             at += 1;
@@ -1021,7 +907,6 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
             writes.contents |= copies
                 && (text == "--no-target-directory"
                     || (!text.starts_with("--") && text.contains('T')));
-            writes.parents |= name == "cp" && text == "--parents";
             let next = after.get(at);
             let options = word_options(
                 text,
@@ -1048,7 +933,6 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
                         if written {
                             writes.files.push(Written { path: value, open });
                             targeted = true;
-                            target_folder = Some(value);
                         }
                         // GNU's `-b -S ending`: the copy kept of what is written over.
                         if copies && matches!(option, "S" | "--suffix") {
@@ -1086,9 +970,6 @@ pub(super) fn written_by(command: &Command) -> Writes<'_> {
                 .files
                 .extend(operands.get(1).map(|word| Written::of(word))),
             Operands::None => {}
-        }
-        if name == "ln" {
-            link_targets(&operands, target_folder, &mut writes);
         }
         // An archive is unpacked into the folder after `-d`, or the one `unzip` runs in.
         writes.unpacks |= name == "unzip";

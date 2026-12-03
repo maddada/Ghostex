@@ -26,8 +26,6 @@ pub enum TriggerKind {
     Message,
     /// `*`: a Boost for this message (`extras/boosts.rs`).
     Boost,
-    /// `#`: one of the project's pull requests (`composer/pull_requests.rs`).
-    PullRequest,
 }
 
 /// The mention under the caret.
@@ -90,8 +88,6 @@ pub fn detect_composer_trigger(text: &str, caret: Option<usize>) -> Option<Compo
         TriggerKind::Message
     } else if is_boost_token(&token) {
         TriggerKind::Boost
-    } else if is_pull_request_token(&token) {
-        TriggerKind::PullRequest
     } else {
         return session_words_trigger(&indexed, cursor);
     };
@@ -132,34 +128,17 @@ fn session_words_trigger(indexed: &Utf16Text, cursor: usize) -> Option<ComposerT
         if character == '\n' {
             return None;
         }
-        if character != '+' && character != '#' {
+        if character != '+' {
             continue;
         }
         let starts_word = index == 0 || indexed.at(index - 1).is_some_and(is_js_whitespace);
         let token = indexed.slice(index, cursor);
         let after = token.chars().nth(1);
-        // `#` takes words too, for pull request titles (`#side panel`). A `#` that starts no pull
-        // request (`##`, `a#b`, `# heading`) is skipped like any other character, so a `+` before
-        // it still opens the session list.
-        let kind = if character == '#' {
-            let first_word: String = token
-                .chars()
-                .take_while(|c| !is_js_whitespace(*c))
-                .collect();
-            if !starts_word
-                || after.is_none_or(is_js_whitespace)
-                || !is_pull_request_token(&first_word)
-            {
-                continue;
-            }
-            TriggerKind::PullRequest
-        } else if !starts_word || after.is_none_or(is_js_whitespace) || !is_session_token(&token) {
+        if !starts_word || after.is_none_or(is_js_whitespace) || !is_session_token(&token) {
             return None;
-        } else {
-            TriggerKind::Session
-        };
+        }
         return Some(ComposerTrigger {
-            kind,
+            kind: TriggerKind::Session,
             slash: false,
             query: token.chars().skip(1).collect(),
             start: indexed.offset(index),
@@ -177,16 +156,6 @@ fn is_message_token(token: &str) -> bool {
         .strip_prefix("#M")
         .or_else(|| token.strip_prefix("#m"))
         .is_some_and(|digits| digits.chars().all(|c| c.is_ascii_digit()))
-}
-
-/// A `#` token that is a pull request being picked: `#`, `#12`, `#side`, but not `#M12` (a
-/// message), `##` or `# ` (a heading). The list opens only while a pull request matches
-/// (`composer/suggestions.rs`), so a `#tag` in prose stays text.
-fn is_pull_request_token(token: &str) -> bool {
-    let Some(rest) = token.strip_prefix('#') else {
-        return false;
-    };
-    !is_message_token(token) && rest.chars().next().is_none_or(char::is_alphanumeric)
 }
 
 /// A `*` token that is a Boost being picked: `*`, `*ch`, but not `**` (bold) or `*` followed by

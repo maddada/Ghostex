@@ -326,9 +326,6 @@ pub(crate) enum GpuiAppToastAction {
         machine_id: String,
         request: Box<ghostex_gx_protocol::approval::ApprovalRequest>,
     },
-    /// "Trust <project>'s project file?": Not now or Trust this project, answered to the call
-    /// waiting on it (app/project_file_trust.rs).
-    ProjectFileTrust { ask_id: String },
 }
 
 impl GpuiAppToastAction {
@@ -344,7 +341,6 @@ impl GpuiAppToastAction {
             Self::UndoSyncedChange { .. } => "Undo",
             Self::ResetInterfaceScale => "Set to 100%",
             Self::RepairSpaceo => "Repair",
-            Self::ProjectFileTrust { .. } => "Trust this project",
             Self::SecurityApproval { deny: false, .. } => "Approve",
             Self::SecurityApproval { deny: true, .. } => "Deny",
             Self::NativeProjectPathAction { label, .. }

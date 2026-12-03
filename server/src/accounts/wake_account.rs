@@ -107,7 +107,7 @@ fn refuse_turned_off(
         Some(account.provider),
         &format!(
             "{}, which is turned off in Settings > Accounts, and no other {other} account is ready to take it over. Turn an account on, or switch this session to another account",
-            launch::saved_account_label(account),
+            launch::account_label(&account.selector, &account.name),
         ),
     ))
 }
