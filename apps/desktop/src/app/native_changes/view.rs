@@ -268,6 +268,15 @@ pub(crate) struct CommentEditor {
     pub(crate) input: Entity<TextareaState>,
 }
 
+/// The scope menu's page (Q5914 "In the scope menu").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ScopePage {
+    #[default]
+    Scopes,
+    Branches,
+    Commits,
+}
+
 /// What a project keeps while the view shows another one.
 #[derive(Default)]
 struct ProjectMemory {
@@ -305,6 +314,10 @@ pub(crate) struct ChangesView {
     pub(crate) jump_anchor: gpui::Bounds<gpui::Pixels>,
     /// The scope menu (Whole branch / Uncommitted only), and where its button is.
     pub(crate) scope_open: bool,
+    /// Which page of the scope menu shows: the four scopes, or the branch or commit list.
+    pub(crate) scope_page: ScopePage,
+    /// The search field over the branch and commit lists.
+    pub(crate) scope_filter: Option<Entity<TextareaState>>,
     pub(crate) scope_anchor: gpui::Bounds<gpui::Pixels>,
     pub(crate) data: Option<ChangesData>,
     pub(crate) loading: bool,
@@ -396,6 +409,8 @@ impl ChangesView {
             hovered_header: None,
             jump_anchor: gpui::Bounds::default(),
             scope_open: false,
+            scope_page: ScopePage::Scopes,
+            scope_filter: None,
             scope_anchor: gpui::Bounds::default(),
             data: None,
             loading: false,
@@ -776,6 +791,61 @@ impl ChangesView {
         self.compare_commit = Some(sha);
         self.scope = ChangesScope::AgainstMain;
         self.set_scope(ChangesScope::Commit, cx);
+    }
+
+    /// Opens the scope menu's branch or commit list, with its search field focused.
+    pub(crate) fn open_scope_page(
+        &mut self,
+        page: ScopePage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.scope_page = page;
+        let input = match self.scope_filter.clone() {
+            Some(input) => input,
+            None => {
+                let input = cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .placeholder("Find")
+                        .auto_grow(1, 1)
+                });
+                let subscription = cx.subscribe_in(
+                    &input,
+                    window,
+                    |_: &mut Self, _, event: &InputEvent, _, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    },
+                );
+                self._subscriptions.push(subscription);
+                self.scope_filter = Some(input.clone());
+                input
+            }
+        };
+        input.update(cx, |input, cx| input.set_value("", window, cx));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        if self.compare_refs.is_none() {
+            self.load_compare_refs(cx);
+        }
+        cx.notify();
+    }
+
+    /// What the scope menu's search field holds, lower-cased.
+    pub(crate) fn scope_filter_text(&self, cx: &gpui::App) -> String {
+        self.scope_filter
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// The scope button's words: the scope, or the branch or commit it shows.
+    pub(crate) fn scope_button_label(&self) -> String {
+        match (self.scope, &self.compare_branch, &self.compare_commit) {
+            (ChangesScope::Branch, Some(branch), _) => format!("vs {branch}"),
+            (ChangesScope::Commit, _, Some(commit)) => commit.chars().take(7).collect(),
+            (scope, _, _) => scope.label().to_string(),
+        }
     }
 
     /// Reads the branches and commits the compare picker offers (`changesRefs`).
