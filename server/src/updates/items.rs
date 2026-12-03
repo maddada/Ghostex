@@ -122,6 +122,15 @@ pub(crate) fn agent_job_ended(agent: &str) {
     }
 }
 
+/// Whether an agent's job ended after the last list took the agents to read again: a list that was
+/// reading one agent when another's job ended answers with the other's row from before its update.
+pub(super) fn rows_pending() -> bool {
+    !ENDED_AGENT_JOBS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_empty()
+}
+
 /// Reads again the agents whose job ended, into the Agents check (never an agent turned off, whose
 /// row goes instead).
 async fn reread_ended_agents(state: &AppState, usage: &Usage) {

@@ -217,6 +217,30 @@ fn failure(manager: Manager, plans: &[Plan], output: &str) -> String {
             "pacman didn't install {what}: its signature isn't from a key this computer trusts. Nothing was changed."
         );
     }
+    if manager == Manager::Apt {
+        // A download that doesn't match the signed lists also fails to fetch: checked first.
+        if lowered.contains("hash sum mismatch") || lowered.contains("file has unexpected size") {
+            return "The download didn't match what the repository signed, so apt installed nothing. Run sudo apt update in a terminal, then try again.".to_string();
+        }
+        if lowered.contains("unable to fetch some archives") || lowered.contains("failed to fetch")
+        {
+            return "apt couldn't download the update, so nothing was installed. Run sudo apt update in a terminal, then try again.".to_string();
+        }
+        if lowered.contains("dpkg returned an error code") {
+            return "apt couldn't finish the install. Run sudo dpkg --configure -a in a terminal to see why.".to_string();
+        }
+    }
+    if manager == Manager::Dnf {
+        if lowered.contains("signature verification failed")
+            || lowered.contains("openpgp check")
+            || lowered.contains("gpg check failed")
+        {
+            return "dnf couldn't verify the update's signature with a key this computer trusts, so nothing was installed.".to_string();
+        }
+        if lowered.contains("cannot download") || lowered.contains("failed to download packages") {
+            return "dnf couldn't download the update, so nothing was installed. Run sudo dnf upgrade --refresh in a terminal, or try again later.".to_string();
+        }
+    }
     let line = output
         .lines()
         .map(str::trim)

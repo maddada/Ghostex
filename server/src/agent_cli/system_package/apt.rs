@@ -29,10 +29,24 @@ fn read(plan: &mut Plan, package: &str) -> Result<(), String> {
     if !debian_name(package) {
         return Err("its package name can't be used".to_string());
     }
-    let installed = query_text(Program::DpkgQuery, &["-W", "-f=${Version}", "--", package])?;
-    let installed = installed.trim();
+    let answer = query_text(
+        Program::DpkgQuery,
+        &["-W", "-f=${db:Status-Status}\t${Version}", "--", package],
+    )?;
+    let (status, installed) = answer
+        .trim()
+        .split_once('\t')
+        .ok_or("its installed version can't be read")?;
     if !version_text(installed) {
         return Err("its installed version can't be read".to_string());
+    }
+    // An install dpkg didn't finish (unpacked, half-configured) has the new version's number but
+    // isn't installed: it never counts as that version.
+    if status != "installed" {
+        plan.refusal = Some(format!(
+            "{package} isn't fully installed. Run sudo dpkg --configure -a in a terminal to finish it."
+        ));
+        return Ok(());
     }
     plan.installed = Some(installed.to_string());
     plan.homepage = query_text(Program::DpkgQuery, &["-W", "-f=${Homepage}", "--", package])

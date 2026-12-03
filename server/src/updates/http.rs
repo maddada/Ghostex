@@ -103,8 +103,11 @@ async fn dispatch(state: &AppState, params: &Map<String, Value>) -> Result<Value
     }
     system_packages::present(&mut items, grant);
     // A row its own Settings page is updating (an agent job queued behind another install) runs
-    // too, so the desktop keeps reading the list until it ends.
-    let running = store::any_running() || items.iter().any(|item| item["state"] == "updating");
+    // too, so the desktop keeps reading the list until it ends, and once more for a row that
+    // ended while this list was being read (Update all's last agent).
+    let running = store::any_running()
+        || items.iter().any(|item| item["state"] == "updating")
+        || items::rows_pending();
     let (checked_at, unchecked) = items::checks();
     Ok(json!({
         "items": items,

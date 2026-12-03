@@ -270,7 +270,12 @@ async fn run(
                 RootOutcome::Installed => (verify(definition, &home, &key, plan).await, false),
                 RootOutcome::Cancelled => (SystemOutcome::Cancelled, false),
                 RootOutcome::NoPrompt => (SystemOutcome::Failed(NO_PROMPT.to_string()), true),
-                RootOutcome::Failed(message) => (SystemOutcome::Failed(message.clone()), false),
+                // apt configures each package on its own: one that failed leaves the others
+                // installed, and those are updated.
+                RootOutcome::Failed(message) => match verify(definition, &home, &key, plan).await {
+                    SystemOutcome::Updated => (SystemOutcome::Updated, false),
+                    _ => (SystemOutcome::Failed(message.clone()), false),
+                },
             };
             end_job(&key, &outcome, no_prompt);
             crate::updates::items::agent_job_ended(&definition.agent_id);
@@ -280,8 +285,8 @@ async fn run(
     outcomes
 }
 
-/// Reads the CLI again after the package manager exited successfully: the package must be the
-/// version it was asked for.
+/// Reads the CLI again after the package manager ran: the package must be the version it was
+/// asked for.
 async fn verify(
     definition: &'static Definition,
     home: &std::path::Path,
