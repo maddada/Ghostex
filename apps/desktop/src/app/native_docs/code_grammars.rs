@@ -72,6 +72,16 @@ pub(crate) fn loaded_generation() -> u64 {
     LOADED.load(Ordering::Acquire)
 }
 
+/// Writes to gpui-host-lifecycle.log whatever the debug switches say. Not `log::warn!`: the
+/// support log keeps warnings only from `gpui*` targets, so a failed download would leave no line.
+fn log_event(event: &str, details: serde_json::Value) {
+    crate::support_logs::append_always(
+        crate::support_logs::GpuiSupportLog::HostLifecycle,
+        event,
+        details,
+    );
+}
+
 /// Starts listening for the pack's languages; called once at start-up, after
 /// `gpui_component::init`.
 pub(crate) fn install(cx: &mut App) {
@@ -88,7 +98,10 @@ pub(crate) fn install(cx: &mut App) {
         let Some(sender) = sender.lock().ok().and_then(|mut sender| sender.take()) else {
             return;
         };
-        log::info!("code colouring for {name} needs the {COMPONENT} component; loading it");
+        log_event(
+            "codeGrammars.loadStarted",
+            serde_json::json!({ "language": name }),
+        );
         let spawned = std::thread::Builder::new()
             .name("code-grammars".into())
             .spawn(move || {
@@ -96,20 +109,30 @@ pub(crate) fn install(cx: &mut App) {
                     Ok(count) => {
                         STATE.store(READY, Ordering::Release);
                         LOADED.fetch_add(1, Ordering::AcqRel);
-                        log::info!("{COMPONENT}: {count} languages ready");
+                        log_event(
+                            "codeGrammars.loaded",
+                            serde_json::json!({ "languages": count }),
+                        );
                         let _ = sender.send(());
                     }
                     Err(error) => {
                         STATE.store(FAILED, Ordering::Release);
-                        log::warn!(
-                            "{COMPONENT} is unavailable, so those languages stay plain until the next launch: {error}"
+                        log_event(
+                            "codeGrammars.unavailable",
+                            serde_json::json!({
+                                "error": error.to_string(),
+                                "effect": "those languages stay plain until the next launch",
+                            }),
                         );
                     }
                 }
             });
         if let Err(error) = spawned {
             STATE.store(FAILED, Ordering::Release);
-            log::warn!("{COMPONENT}: could not start loading: {error}");
+            log_event(
+                "codeGrammars.unavailable",
+                serde_json::json!({ "error": format!("could not start loading: {error}") }),
+            );
         }
     }));
     // Redraw every window once the languages are in: chat fences re-colour through the registry's
@@ -227,7 +250,10 @@ fn register_pack(path: &Path) -> Result<usize, String> {
     for grammar in grammars {
         let name = pack_text(&grammar.name)?;
         let Some((_, aliases)) = LANGUAGES.iter().find(|(canonical, _)| *canonical == name) else {
-            log::warn!("{COMPONENT}: skipping {name:?}, which this build does not expect");
+            log_event(
+                "codeGrammars.skipped",
+                serde_json::json!({ "language": name, "reason": "not expected by this build" }),
+            );
             continue;
         };
         // SAFETY: the entry point is the parser's own `tree_sitter_<lang>`, which returns its
@@ -242,7 +268,10 @@ fn register_pack(path: &Path) -> Result<usize, String> {
         if !(tree_sitter::MIN_COMPATIBLE_LANGUAGE_VERSION..=tree_sitter::LANGUAGE_VERSION)
             .contains(&abi)
         {
-            log::warn!("{COMPONENT}: skipping {name}, built for tree-sitter language ABI {abi}");
+            log_event(
+                "codeGrammars.skipped",
+                serde_json::json!({ "language": name, "reason": format!("language ABI {abi}") }),
+            );
             continue;
         }
         let injection_languages = pack_text(&grammar.injection_languages)?
