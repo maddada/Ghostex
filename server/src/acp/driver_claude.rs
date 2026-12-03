@@ -1159,6 +1159,8 @@ fn stop_claude_gracefully(
 #[allow(clippy::too_many_arguments)]
 /// CDXC:SessionChat 2026-12-03 DECISION:
 /// User (build page Q5820 "faint", Q5821 ["claude"]; note: "Keep in mind all care about is native chat no need support this for terminal based"): after a reply, a Native chat shows the agent's guess at the next message as faint text in the empty chat box, Tab puts it in the box and Esc dismisses it, for Claude only (Codex would need an extra request per reply). Native Claude asks Claude Code for it with `--prompt-suggestions true`, and it arrives as a `prompt_suggestion` message after each `result`. Claude Code also drops it when the account's `promptSuggestionEnabled` setting is false, so this variable turns it on for the Claude Ghostex starts in Native chats only; Terminal-based chats are left alone.
+/// Since Q5936 Ghostex's own switch decides, on or off, whatever the account's setting says
+/// (CDXC:SessionChat 2026-12-03 DECISION in server/src/agents/claude_prompt_suggestions.rs).
 /// SEE-ALSO: `promptSuggestion` in server/src/session_chat_options/detection.rs, packages/gx-chat-core/src/composer/next_message.rs.
 const PROMPT_SUGGESTION_ENV: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 
@@ -1253,8 +1255,9 @@ fn spawn_and_init_claude(
     if super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog) {
         argv.push("--chrome".to_string());
     }
-    let prompt_suggestions =
-        super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(&prog));
+    let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
+    let prompt_suggestions = suggestions_on
+        && super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(&prog));
     if prompt_suggestions {
         // The value is required: a bare flag takes the next argument as its value.
         argv.push("--prompt-suggestions".to_string());
@@ -1283,6 +1286,9 @@ fn spawn_and_init_claude(
     }
     if prompt_suggestions {
         command.env(PROMPT_SUGGESTION_ENV, "1");
+    } else if !suggestions_on {
+        // Off in Ghostex: off whatever the account's own `promptSuggestionEnabled` says.
+        command.env(PROMPT_SUGGESTION_ENV, "false");
     }
     let mut child = super::child_lifetime::end_with_host(&mut command)
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)

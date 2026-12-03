@@ -3,6 +3,8 @@
 //!
 //! CDXC:SessionChat 2026-12-03 DECISION:
 //! User (note: "List all the available models to the user in that list grouped by the agent (claude, pi, opencode etc)"; build page Q5824 "headers": "A heading per agent. Each agent's logo and name as a small heading, its models under it."). The `@` list shows the files first, then each agent's models under a heading with the agent's logo and name, in Settings > Agents order, from the same lists the model menu shows (`pickers.catalogs`, which keeps only the agents that are on). Typing after `@` narrows both. A pick puts a model pill in the chat box (`[Sonnet 5.5](model:claude/claude-sonnet-5-5)`), and the agent receives it as plain words, "Sonnet 5.5 (Claude)" ([`as_text`], run by `expand_held_pills` on every send).
+//! CDXC:SessionChat 2026-12-03 DECISION:
+//! User (Q5937): "Claude Code so it's clear cuz we can sometimes have same claude model as part of grok build for example". Claude's models are named after Claude Code, both in their `@` heading and in what the agent receives: "Sonnet 5.5 (Claude Code)". Supersedes "(Claude)" above. The model menu's own heading is unchanged.
 //! SEE-ALSO: composer/suggestions.rs (the rows and their headings), composer/reference_pills.rs (`ReferenceKind::Model`), apps/desktop/src/app/native_chat/ (the heading's logo and the pill).
 
 use serde::{Deserialize, Serialize};
@@ -37,7 +39,7 @@ pub fn model_mentions(state: &ChatState) -> Vec<ModelMention> {
             mentions.push(ModelMention {
                 provider: provider.as_str().to_string(),
                 icon: entry.icon.clone(),
-                agent_name: entry.agent_name.clone(),
+                agent_name: mention_agent_name(provider, &entry.agent_name),
                 value: entry.value.clone(),
                 label: entry.label.clone(),
             });
@@ -45,6 +47,19 @@ pub fn model_mentions(state: &ChatState) -> Vec<ModelMention> {
     }
     mentions
 }
+
+/// The agent's name in the `@` list and in what the agent receives: Claude Code for Claude's
+/// models (Q5937), the model menu's name for the rest.
+fn mention_agent_name(provider: ModelPickerProvider, menu_name: &str) -> String {
+    if provider == ModelPickerProvider::Claude {
+        CLAUDE_MENTION_NAME.to_string()
+    } else {
+        menu_name.to_string()
+    }
+}
+
+/// Claude's models' agent, named so they read apart from the same models under another agent.
+const CLAUDE_MENTION_NAME: &str = "Claude Code";
 
 /// The models whose name, id or agent holds the query, case aside; every one for an empty query.
 pub fn filter_model_mentions(models: &[ModelMention], query: &str) -> Vec<ModelMention> {
@@ -83,13 +98,16 @@ pub fn is_model_href(href: &str) -> bool {
 }
 
 /// The agent's name a model pill's link names, by its model family.
-fn agent_name_of_href(href: &str) -> Option<&'static str> {
+fn agent_name_of_href(href: &str) -> Option<String> {
     let (provider, _) = href
         .trim()
         .strip_prefix(MODEL_LINK_SCHEME)?
         .split_once('/')?;
     let provider = ModelPickerProvider::from_wire(provider)?;
-    Some(crate::menus::picker::agents::picker_agent(provider).name)
+    Some(mention_agent_name(
+        provider,
+        crate::menus::picker::agents::picker_agent(provider).name,
+    ))
 }
 
 /// The logo of the agent a model pill's link names, for the pill's icon.
@@ -102,7 +120,7 @@ pub fn icon_of_href(href: &str) -> Option<&'static str> {
     Some(crate::menus::picker::agents::picker_agent(provider).icon)
 }
 
-/// What the agent receives for a model pill: its name and its agent, "Sonnet 5.5 (Claude)".
+/// What the agent receives for a model pill: its name and its agent, "Sonnet 5.5 (Claude Code)".
 pub fn sent_text(label: &str, href: &str) -> String {
     match agent_name_of_href(href) {
         Some(agent) => format!("{label} ({agent})"),

@@ -824,7 +824,8 @@ impl NativeChatView {
             .filter(|text| !text.is_empty())
             .map(str::to_owned);
         let input_empty = input.read(cx).value().is_empty();
-        let next_message = next_message.filter(|_| input_empty);
+        let next_message =
+            next_message.filter(|_| input_empty && super::keyboard::prompt_suggestions_on());
         let placeholder_line = input_empty
             .then(|| {
                 next_message.clone().unwrap_or_else(|| {

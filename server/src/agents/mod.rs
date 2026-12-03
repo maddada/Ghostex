@@ -2,6 +2,7 @@ pub mod accept_all;
 pub mod activity;
 mod bypass_consent;
 pub(crate) mod claude_idle_compaction;
+pub(crate) mod claude_prompt_suggestions;
 mod claude_launch_ultracode;
 pub(crate) mod cli_missing;
 mod codex_daemon;
