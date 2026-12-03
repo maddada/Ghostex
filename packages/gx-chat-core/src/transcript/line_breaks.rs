@@ -54,7 +54,20 @@ fn hard_breaks(markdown: &str, mode: AgentLineBreaks, marker: &str) -> String {
     if !markdown.contains('\n') {
         return markdown.to_string();
     }
-    let Ok(tree) = markdown::to_mdast(markdown, &ParseOptions::gfm()) else {
+    // CDXC:SessionChat 2026-12-03 WHY: a `$$` formula on its own lines is typeset by both
+    // renderers (desktop `native_chat/math.rs`, phone `markdown/parse.ts`), which read the lines
+    // between the `$$` fences as LaTeX. Parsed as plain GFM those lines were a paragraph, so each
+    // got a hard-break backslash and the formula failed to typeset and showed raw. With the maths
+    // block construct on, the block is a `Math` node, which `collect` leaves alone like code.
+    // Inline `$...$` stays off: it sits inside a single line, which gets no break.
+    let options = ParseOptions {
+        constructs: markdown::Constructs {
+            math_flow: true,
+            ..markdown::Constructs::gfm()
+        },
+        ..ParseOptions::gfm()
+    };
+    let Ok(tree) = markdown::to_mdast(markdown, &options) else {
         return markdown.to_string();
     };
     let mut edits = Vec::new();

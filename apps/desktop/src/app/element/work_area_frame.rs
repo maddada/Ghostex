@@ -363,8 +363,12 @@ pub(crate) fn refresh_native_work_area_frame_clip(
             height: f64,
             radius: f64,
         );
+        fn GhostexGpuiCEFClearNativeViewWorkAreaCardCorners(native_view: *mut std::ffi::c_void);
     }
+    // A window with no card (a popped-out side panel, the Floating layout) clears the clip: one
+    // made in the window the page was last drawn in would cut it to that window's card.
     let Some(inner) = work_area_frame_inner_bounds(window) else {
+        unsafe { GhostexGpuiCEFClearNativeViewWorkAreaCardCorners(native_view) };
         return;
     };
     unsafe {

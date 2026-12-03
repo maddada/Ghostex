@@ -17,7 +17,10 @@ pub(crate) async fn run_project_setup_command(
     context: &TypedOperationContext,
 ) -> Result<Value, TypedOperationError> {
     let action = params.get("action").and_then(Value::as_str);
-    if action != Some("worktreeSetupCommand") {
+    if !matches!(
+        action,
+        Some("worktreeSetupCommand" | "worktreeCleanupCommand")
+    ) {
         return Err(TypedOperationError::bad_request(format!(
             "Unsupported project setup action: {}",
             setup_action_value_to_string(params.get("action"))
@@ -25,49 +28,84 @@ pub(crate) async fn run_project_setup_command(
     }
     let action = action.expect("validated setup action");
     let setup_project = resolve_project_setup_command_project(params, context)?;
-    /*
-    CDXC:Projects 2026-08-02:
-    A project without its own worktree command now runs the Global Default. With
-    no global configured this resolves to None and the operation still no-ops
-    below, which is the pre-feature behavior.
-    */
-    let resolved_setup_command = crate::global_project_defaults::resolve_with_global_default(
-        setup_project
-            .get("gitConfig")
-            .and_then(Value::as_object)
-            .and_then(|config| config.get("worktreeCommand"))
-            .and_then(Value::as_str),
-        &crate::global_project_defaults::read_global_project_defaults().worktree_command,
-    );
-    let command_text =
-        normalize_project_setup_command(resolved_setup_command.map(Value::String).as_ref())?;
-    if command_text.is_empty() {
-        return Ok(json!({
+    let worktree = Path::new(&context.cwd);
+    let (commands, env) = if action == "worktreeCleanupCommand" {
+        // Only a trusted project file has a cleanup command (Conductor's archive script); Ghostex's
+        // own settings have none.
+        match crate::project_file::project_root(Some(&setup_project))
+            .filter(|root| crate::project_file::is_trusted(root))
+            .and_then(|root| {
+                crate::project_file::read_project_file(Some(worktree), &root)
+                    .map(|file| (file, root))
+            }) {
+            Some((file, root)) => {
+                let env = crate::project_file::script_environment(file.kind, &root, worktree);
+                (file.cleanup, env)
+            }
+            None => (Vec::new(), Vec::new()),
+        }
+    } else {
+        /*
+        CDXC:Projects 2026-08-02:
+        A project without its own worktree command now runs the Global Default. With
+        no global configured this resolves to None and the operation still no-ops
+        below, which is the pre-feature behavior.
+        */
+        // A trusted project file comes between the two (CDXC:Worktrees 2026-12-03 in
+        // server/src/project_file.rs).
+        match crate::project_file::resolve_worktree_setup(Some(&setup_project), Some(worktree)) {
+            None => (Vec::new(), Vec::new()),
+            Some(crate::project_file::WorktreeSetup::Command(text)) => (vec![text], Vec::new()),
+            Some(crate::project_file::WorktreeSetup::File { file, root }) => {
+                let env = crate::project_file::script_environment(file.kind, &root, worktree);
+                (file.setup, env)
+            }
+        }
+    };
+    let mut last = None;
+    for command_text in commands {
+        let command_text = normalize_project_setup_command(Some(&Value::String(command_text)))?;
+        if command_text.is_empty() {
+            continue;
+        }
+        let shell = command_shell();
+        let command = ProcessCommand {
+            args: vec![shell.command_flag(false).to_string(), command_text],
+            cwd: context.cwd.clone(),
+            env: env.clone(),
+            executable: shell.executable.clone(),
+            preserve_stdout_whitespace: false,
+            result_command: Some(CommandSummary {
+                args: vec![
+                    shell.command_flag(false).to_string(),
+                    if action == "worktreeCleanupCommand" {
+                        "<worktree cleanup command>"
+                    } else {
+                        "<worktree setup command>"
+                    }
+                    .to_string(),
+                ],
+                cwd: context.cwd.clone(),
+                executable: shell.executable.clone(),
+            }),
+            stdin: None,
+        };
+        let output = run_process_command(&command, context).await?;
+        let failed = output.exit_code != 0;
+        last = Some(typed_result(action, &command, output));
+        // One after another, as Cursor runs a file's list; the first that fails stops the rest.
+        if failed {
+            break;
+        }
+    }
+    Ok(last.unwrap_or_else(|| {
+        json!({
             "action": action,
             "exitCode": 0,
             "stderr": "",
             "stdout": "",
-        }));
-    }
-    let shell = command_shell();
-    let command = ProcessCommand {
-        args: vec![shell.command_flag(false).to_string(), command_text],
-        cwd: context.cwd.clone(),
-        env: Vec::new(),
-        executable: shell.executable.clone(),
-        preserve_stdout_whitespace: false,
-        result_command: Some(CommandSummary {
-            args: vec![
-                shell.command_flag(false).to_string(),
-                "<worktree setup command>".to_string(),
-            ],
-            cwd: context.cwd.clone(),
-            executable: shell.executable.clone(),
-        }),
-        stdin: None,
-    };
-    let output = run_process_command(&command, context).await?;
-    Ok(typed_result(action, &command, output))
+        })
+    }))
 }
 
 fn normalize_project_setup_command(input: Option<&Value>) -> Result<String, TypedOperationError> {

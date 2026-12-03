@@ -1376,16 +1376,27 @@ fn spawn_and_init_claude(
                     if gen_out.load(Ordering::Acquire) != my_gen {
                         return;
                     }
-                    {
+                    /*
+                    CDXC:SessionIdentity 2026-12-03 WHY:
+                    A fresh Claude prints its conversation id only once the first message reaches it, after the turn's `working` report already went out without one, and with Full permissions (or a turn without tools) nothing else reports until Stop. gxserver then had no transcript for the whole first turn, so the chat showed only the sent message and, after 30 s, called it "Not confirmed" (seen on Windows, a 69 s turn). Report the id the moment it is learned or changes.
+                    */
+                    let learned_session_id = {
                         let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                         s.last_event_at_ms = now_ms();
-                        if let Some(sid) = msg
+                        match msg
                             .get("session_id")
                             .and_then(Value::as_str)
                             .filter(|v| !v.is_empty())
                         {
-                            s.native_session_id = Some(sid.to_string());
+                            Some(sid) if s.native_session_id.as_deref() != Some(sid) => {
+                                s.native_session_id = Some(sid.to_string());
+                                true
+                            }
+                            _ => false,
                         }
+                    };
+                    if learned_session_id {
+                        act_out.sync();
                     }
 
                     let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();

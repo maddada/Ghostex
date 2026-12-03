@@ -81,5 +81,5 @@ pub use quick_fit::{
     fit_quick_rows, is_quick_overflow, quick_tiles_that_fit, QUICK_TILE_GAP, QUICK_TILE_MIN_WIDTH,
 };
 pub(crate) use run_in_box::{run_in_box_agents_page, run_in_box_locations_page};
-pub use session::SessionActions;
+pub use session::{SessionActions, SNOOZE_PICK_TIME_ACTION};
 pub use workspace::{machine_workspace_menu, workspace_menu, workspace_switch_target};

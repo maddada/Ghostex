@@ -1,6 +1,7 @@
 //! Running updates: one item, a few, or Update all. Each goes through the path its own Settings
 //! row uses; tools go first (an npm-installed agent may need the new Node), then the rest a few at
 //! a time, and the Ghostex app last, because it restarts the app (Q1364).
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt as _;
@@ -8,6 +9,8 @@ use serde_json::{json, Map, Value};
 
 use super::items::{self, definition, Usage};
 use super::store::{self, Outcome};
+use crate::agent_cli::system_jobs::SystemOutcome;
+use crate::agent_cli::system_package::PromptGrant;
 use crate::server::AppState;
 
 /// How many updates run at once after the tools.
@@ -25,8 +28,14 @@ fn failed(message: impl Into<String>) -> Outcome {
 }
 
 /// Starts the updates of `ids` in the background and returns the ones it started (an id already
-/// updating is left to its run).
-pub(super) fn start(state: &AppState, ids: Vec<String>, source: &'static str) -> Vec<String> {
+/// updating is left to its run). `grant`: the request may open the password prompt here, for the
+/// agent CLIs the system's package manager installed (system_packages.rs).
+pub(super) fn start(
+    state: &AppState,
+    ids: Vec<String>,
+    source: &'static str,
+    grant: Option<PromptGrant>,
+) -> Vec<String> {
     let mut started: Vec<String> = Vec::new();
     for id in ids {
         if !started.contains(&id) && store::begin(&id, "Waiting…") {
@@ -45,6 +54,20 @@ pub(super) fn start(state: &AppState, ids: Vec<String>, source: &'static str) ->
         for id in tools {
             run(&state, &id, source).await;
         }
+        // One password prompt for every system package (each package manager's together).
+        let others = match grant {
+            Some(grant) => {
+                let system = items::system_package_agents(&others);
+                if !system.is_empty() {
+                    update_system_agents(&state, system.clone(), grant).await;
+                }
+                others
+                    .into_iter()
+                    .filter(|id| !system.contains(id))
+                    .collect()
+            }
+            None => others,
+        };
         futures_util::stream::iter(others)
             .for_each_concurrent(PARALLEL, |id| {
                 let state = state.clone();
@@ -136,9 +159,15 @@ async fn update_agent(state: &AppState, id: &str, agent: &str) -> Result<(), Out
     crate::agent_cli::endpoint::update_and_wait(&state.paths, agent, &method)
         .await
         .map_err(failed)?;
+    restart_sessions(state, agent, &name).await;
+    Ok(())
+}
+
+/// Every running session of `agent` restarts into the same chat once idle (Q1363).
+async fn restart_sessions(state: &AppState, agent: &str, name: &str) {
     for (project_id, session_id) in usage(state).await.running_sessions(agent) {
         let state = state.clone();
-        let name = name.clone();
+        let name = name.to_string();
         tokio::spawn(async move {
             if let Err(reason) = crate::session_chat_agent_restart::restart_when_idle(
                 &state,
@@ -155,7 +184,52 @@ async fn update_agent(state: &AppState, id: &str, agent: &str) -> Result<(), Out
             }
         });
     }
-    Ok(())
+}
+
+/// The agent CLIs `ids` names that the system's package manager installed, updated with one
+/// password prompt (agent_cli/system_jobs.rs). Its updater never stops sessions, so it doesn't
+/// wait for them to go idle; they restart on the new version once idle, as after any update.
+async fn update_system_agents(state: &AppState, ids: Vec<String>, grant: PromptGrant) {
+    for id in &ids {
+        store::set_phase(id, "Updating…");
+    }
+    let agents: Vec<String> = ids
+        .iter()
+        .filter_map(|id| id.strip_prefix("agent:").map(str::to_string))
+        .collect();
+    let phase_ids = ids.clone();
+    let phase = Arc::new(move |phase: &'static str| {
+        for id in &phase_ids {
+            store::set_phase(id, phase);
+        }
+    });
+    let outcomes =
+        crate::agent_cli::system_jobs::update_system_packages(&state.paths, &agents, grant, phase)
+            .await;
+    // Every row is re-read before its run ends, and all end before any session restart is awaited,
+    // so no list in between serves a row from before the update with nothing running.
+    let mut updated_agents = Vec::new();
+    for (agent, outcome) in outcomes {
+        let id = format!("agent:{agent}");
+        let updated = matches!(outcome, SystemOutcome::Updated);
+        items::changed(&id, updated);
+        match outcome {
+            SystemOutcome::Updated | SystemOutcome::UpToDate | SystemOutcome::Cancelled => {
+                store::finish(&id, None)
+            }
+            SystemOutcome::Failed(message) => store::finish(&id, Some(failed(message))),
+        }
+        if updated {
+            updated_agents.push(agent);
+        }
+    }
+    for agent in updated_agents {
+        let name = crate::sidebar_hud::default_agent_name(&agent)
+            .map(str::to_string)
+            .or_else(|| definition(&agent).map(|definition| definition.binary.clone()))
+            .unwrap_or_else(|| agent.clone());
+        restart_sessions(state, &agent, &name).await;
+    }
 }
 
 fn helper_params(operation: &str) -> Map<String, Value> {

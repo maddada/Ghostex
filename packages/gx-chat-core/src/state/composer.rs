@@ -187,6 +187,8 @@ pub struct ComposerSuggestionState {
     pub skill_active: bool,
     /// Whether the `@` list was active last frame, which is what asks for the file catalog.
     pub file_active: bool,
+    /// Whether the `#` pull request list was active last frame, which asks for the list again.
+    pub pull_request_active: bool,
     /// The draft and caret the dismissals were judged against.
     pub text: String,
     pub caret: usize,

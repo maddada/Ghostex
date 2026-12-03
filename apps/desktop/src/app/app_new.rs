@@ -557,7 +557,9 @@ impl GhostexGpuiApp {
                 native_docs: Default::default(),
                 canvas: Default::default(),
                 native_kanban: Default::default(),
+                usage_window: Default::default(),
                 session_popups: Default::default(),
+                side_panel_windows: crate::app::side_panel_window::SidePanelWindows::load(),
                 native_beads: None,
                 floating_reveal: Default::default(),
                 ghostex_capture: Default::default(),
@@ -656,6 +658,7 @@ impl GhostexGpuiApp {
             this.start_prompt_editor_daemon_polling(cx);
             this.start_gpui_remote_gxserver_watchdog(cx);
             this.start_updates_watch(cx);
+            this.start_project_file_trust_asks(cx);
             this.sync_gx_store_transport(cx);
             this.refresh_titlebar_actions_in_background(cx);
             this.refresh_extensions_in_background(cx);

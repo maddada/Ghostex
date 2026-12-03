@@ -12,6 +12,7 @@ mod install;
 pub(crate) mod items;
 mod missing;
 mod store;
+mod system_packages;
 
 pub(crate) use auto::spawn_updates_auto_task;
 pub(crate) use http::handle_updates_http;

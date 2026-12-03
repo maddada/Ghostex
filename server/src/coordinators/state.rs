@@ -215,6 +215,27 @@ pub fn classify_thread_session(
     ThreadState::Finished
 }
 
+/// True when a running thread waits only because its hooks left it in attention: no turn-complete
+/// or manual-unread source, no stored card, no question, no screen reading and no usage limit.
+/// That is the "waiting for someone to look at its screen" fallback (`waiting_report_prompt` in
+/// server/src/server/coordinator_runtime.rs), which `thread_needs_user_approval` counts as an
+/// approval.
+pub fn waits_only_on_bare_attention(session: &Value) -> bool {
+    effective_lifecycle_state(session) == "running"
+        && presentation_activity(session, &crate::presentation::now_iso()) == "attention"
+        && !matches!(
+            attention_source(session).as_deref(),
+            Some(
+                TURN_COMPLETE_ATTENTION_SOURCE
+                    | crate::session_status::MANUAL_UNREAD_ATTENTION_SOURCE
+            )
+        )
+        && recorded_screen_wait(session).is_none()
+        && thread_prompt(session).is_none()
+        && !crate::session_approval::session_has_question(session)
+        && session_usage_limit_info(session, None, false).is_none()
+}
+
 fn session_has_seen_working(session: &Value) -> bool {
     session
         .pointer("/runtimeSettings/agentActivity/hasSeenWorking")
@@ -874,12 +895,15 @@ fn screen_fix(notice: &SessionChatTerminalNotice, thread_ref: &str) -> Option<St
         "Ghostex moves a thread to another account itself; do not switch it on your own (only if the user asks: `ghostex accounts status`, then `ghostex agents switch-account {thread_ref} --account <number>`)"
     );
     if notice.missing_login() {
-        let slot = notice
+        // The user reads this as the coordinator repeats it: the account by its short name or
+        // email, never its slot number (CDXC:AgentProviders 2026-12-03 on
+        // `SavedAccount::display_name`).
+        let account = notice
             .missing_login_slot()
-            .map(|slot| format!(" {slot}"))
-            .unwrap_or_default();
+            .map(|slot| crate::session_chat_notice::claude_slot_card_name(&slot))
+            .unwrap_or_else(|| "the account".to_string());
         return Some(format!(
-            "{switch}. If no account works, ask the user to sign in to account{slot} (Settings > Accounts)."
+            "{switch}. If no account works, ask the user to sign in to {account} (Settings > Accounts)."
         ));
     }
     if notice.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT {

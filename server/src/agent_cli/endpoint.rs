@@ -1,6 +1,8 @@
 use super::{
     catalog::{self, Definition, CATALOG},
-    latest, mise, mise_keep, npm_age, path_setup, process, update_check,
+    latest, mise, mise_keep, npm_age, path_setup, process, system_jobs,
+    system_package::{self, PromptGrant},
+    update_check,
 };
 use crate::{domain::DomainStateError, paths::GxserverPaths};
 use serde_json::{json, Map, Value};
@@ -12,18 +14,28 @@ use std::{
 };
 
 #[derive(Clone)]
-struct Job {
-    state: Value,
-    progress: Value,
+pub(super) struct Job {
+    pub(super) state: Value,
+    pub(super) progress: Value,
 }
 
-static JOBS: LazyLock<Mutex<HashMap<(PathBuf, String), Job>>> =
+pub(super) static JOBS: LazyLock<Mutex<HashMap<(PathBuf, String), Job>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 pub(crate) async fn dispatch(
     paths: &GxserverPaths,
     params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    dispatch_with(paths, params, None).await
+}
+
+/// [`dispatch`] for a request that may open the password prompt here (`grant`, from
+/// system_package/origin.rs): a Start of an agent CLI the system's package manager installed.
+pub(crate) async fn dispatch_with(
+    paths: &GxserverPaths,
+    params: &Map<String, Value>,
+    grant: Option<PromptGrant>,
 ) -> Result<Value, DomainStateError> {
     let home = paths.agent_config_home_dir().to_path_buf();
     let action = params
@@ -52,7 +64,7 @@ pub(crate) async fn dispatch(
         .ok_or_else(|| refused("Unknown agent CLI."))?;
     match action {
         "read" => read(definition, &home).await,
-        "start" => start(definition, paths, params).await,
+        "start" => start(definition, paths, params, grant).await,
         "addToPath" => add_to_path(definition, &home).await,
         _ => Err(refused("Unknown CLI action.")),
     }
@@ -200,9 +212,9 @@ async fn list(home: &Path, only: Option<&[String]>) -> Result<Value, DomainState
 }
 
 /// How long an install or update waits for its turn behind another one before it fails.
-const QUEUE_WAIT: Duration = Duration::from_secs(15 * 60);
+pub(super) const QUEUE_WAIT: Duration = Duration::from_secs(15 * 60);
 
-fn is_active(progress: &Value) -> bool {
+pub(super) fn is_active(progress: &Value) -> bool {
     matches!(progress["status"].as_str(), Some("queued" | "running"))
 }
 
@@ -257,6 +269,7 @@ async fn start(
     definition: &'static Definition,
     paths: &GxserverPaths,
     params: &Map<String, Value>,
+    grant: Option<PromptGrant>,
 ) -> Result<Value, DomainStateError> {
     let home = paths.agent_config_home_dir();
     let key = (home.to_path_buf(), definition.agent_id.clone());
@@ -283,6 +296,12 @@ async fn start(
         .get("methodId")
         .and_then(Value::as_str)
         .ok_or_else(|| refused("Choose an installation method."))?;
+    if installed
+        && state["systemPackage"]["manager"] == method_id
+        && system_package::Manager::parse(method_id).is_some()
+    {
+        return system_jobs::start(definition, paths, state, grant).await;
+    }
     if method_id == "manual" {
         return Err(refused(format!(
             "Another tool (mise, Scoop, Nix or the system's package manager) manages {} at {}, so Ghostex does not update it. Update it with that tool.",
@@ -499,7 +518,7 @@ async fn prepare_prerequisite(
 
 /// Re-checks the CLI after its installer exited successfully, and puts its folder on PATH when the
 /// installer did not (see `path_setup::ensure_on_path`).
-async fn finish(
+pub(super) async fn finish(
     definition: &'static Definition,
     home: &Path,
     key: &(PathBuf, String),
@@ -646,7 +665,7 @@ async fn install_chat_hooks(
     }
 }
 
-fn set_job_status(key: &(PathBuf, String), status: &str) {
+pub(super) fn set_job_status(key: &(PathBuf, String), status: &str) {
     if let Ok(mut jobs) = JOBS.lock() {
         if let Some(job) = jobs.get_mut(key) {
             job.progress["status"] = json!(status);
@@ -654,7 +673,7 @@ fn set_job_status(key: &(PathBuf, String), status: &str) {
     }
 }
 
-fn append_output(key: &(PathBuf, String), chunk: &str) {
+pub(super) fn append_output(key: &(PathBuf, String), chunk: &str) {
     if let Ok(mut jobs) = JOBS.lock() {
         if let Some(job) = jobs.get_mut(key) {
             let mut output = job.progress["output"]
@@ -674,7 +693,7 @@ fn append_output(key: &(PathBuf, String), chunk: &str) {
     }
 }
 
-async fn read_state(
+pub(super) async fn read_state(
     definition: &'static Definition,
     home: &Path,
 ) -> Result<Value, DomainStateError> {
@@ -693,7 +712,7 @@ async fn read_state_with(
 ) -> Result<Value, DomainStateError> {
     let _permit = PROBES.acquire().await.map_err(error)?;
     let owned_home = home.to_path_buf();
-    let (executable, methods, detected_method, path_directory, mise_tool) =
+    let (executable, methods, detected_method, path_directory, mise_tool, system) =
         tokio::task::spawn_blocking(move || {
             crate::agent_hooks::probing::refresh_cli_environment(&owned_home);
             let install_dirs = definition.install_dirs(&owned_home);
@@ -746,6 +765,21 @@ async fn read_state_with(
                 methods.push(catalog::self_method(definition)?);
                 Some("self".to_string())
             });
+            // An agent CLI the system's package manager installed updates through that manager.
+            let system = (detected.as_deref() == Some("manual"))
+                .then(|| {
+                    executable
+                        .as_deref()
+                        .and_then(|path| system_package::plan_for(path, &definition.binary))
+                })
+                .flatten();
+            let detected = match &system {
+                Some(plan) => {
+                    methods.push(system_jobs::method(plan, &definition.agent_id));
+                    Some(plan.manager.id().to_string())
+                }
+                None => detected,
+            };
             let mise_tool = mise
                 .as_ref()
                 .and_then(|installation| installation.tool.clone());
@@ -760,7 +794,14 @@ async fn read_state_with(
                 })
                 .filter(|directory| !path_setup::on_path(directory, &owned_home))
                 .map(Path::to_path_buf);
-            (executable, methods, detected, path_directory, mise_tool)
+            (
+                executable,
+                methods,
+                detected,
+                path_directory,
+                mise_tool,
+                system,
+            )
         })
         .await
         .map_err(error)?;
@@ -782,6 +823,9 @@ async fn read_state_with(
     if let Some(directory) = path_directory {
         state["pathDirectory"] = json!(directory.to_string_lossy());
     }
+    if let Some(plan) = &system {
+        state["systemPackage"] = plan.json();
+    }
     let output = Arc::new(Mutex::new(String::new()));
     let capture = output.clone();
     let args = definition
@@ -796,7 +840,14 @@ async fn read_state_with(
                 }
             }
         }),
-        latest::latest(definition),
+        async {
+            // The package manager, not the CLI's own release feed, says what is newer here.
+            if system.is_some() {
+                None
+            } else {
+                latest::latest(definition).await
+            }
+        },
     );
     match version {
         Ok(()) => {
@@ -814,6 +865,13 @@ async fn read_state_with(
             }
         }
         Err(reason) => state["versionError"] = json!(reason),
+    }
+    if let Some(plan) = &system {
+        state["updateAvailable"] = json!(plan.candidate.is_some());
+        if let Some(candidate) = &plan.candidate {
+            state["latestVersion"] = json!(candidate);
+        }
+        return Ok(state);
     }
     if let Some(latest_version) = latest_version {
         let current = state["version"].as_str().and_then(latest::version_in);
@@ -909,14 +967,14 @@ fn same_directory(left: &Path, right: &Path) -> bool {
 
 /// CDXC:AgentProviders 2026-10-16 WHY:
 /// Every answer here used the 500-mapped `invalidParams` code, so a refused request (a busy job, an unavailable method, a stale page) logged as a server failure and a real one could not be told apart (GitHub #243). A request the user can correct is `badRequest` (400); only Ghostex's own failures stay 500.
-fn refused(message: impl std::fmt::Display) -> DomainStateError {
+pub(super) fn refused(message: impl std::fmt::Display) -> DomainStateError {
     DomainStateError {
         code: "badRequest",
         message: message.to_string(),
     }
 }
 
-fn error(message: impl std::fmt::Display) -> DomainStateError {
+pub(super) fn error(message: impl std::fmt::Display) -> DomainStateError {
     DomainStateError {
         code: "internalError",
         message: message.to_string(),

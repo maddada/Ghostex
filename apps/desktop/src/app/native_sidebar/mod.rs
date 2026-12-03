@@ -67,9 +67,28 @@ mod sticky;
 pub(crate) mod threads;
 // The Unified store builds the Project sidebar's "N older threads" row for its cards (gx_store/unified_sidebar.rs).
 pub(crate) use threads::OlderThreadsRow;
+#[cfg(not(ghostex_web))]
+pub(crate) mod file_drop;
 mod screenshot_chip;
 pub(crate) mod tooltips;
+#[cfg(not(ghostex_web))]
+pub(crate) mod undo;
 pub(crate) mod unified;
 pub(crate) mod usage;
 pub(crate) mod work_chips;
 pub(crate) mod workspace_tile;
+
+/// The web build takes no files dropped on a row (file_drop.rs is the desktop's).
+#[cfg(ghostex_web)]
+impl crate::GhostexGpuiApp {
+    pub(crate) fn sidebar_file_drop_target(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        _session: &model::NativeSidebarSession,
+        _stale: bool,
+        _scale: f32,
+        _cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        row
+    }
+}

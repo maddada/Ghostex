@@ -589,6 +589,10 @@ impl GhostexGpuiApp {
         }
 
         let tab_id = self.browser_tabs.active_loaded_tab_id_for_leaf(leaf)?;
+        // A tab out in its own window draws its page there (side_panel_window/tab_window.rs).
+        if self.browser_tab_popped_out(tab_id) {
+            return None;
+        }
         self.browser_surfaces.get(&tab_id).cloned()
     }
 

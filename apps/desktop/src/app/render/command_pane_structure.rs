@@ -37,9 +37,12 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        match self.open_view_mode() {
+        // The panel in its own window leaves the main window as if it were closed
+        // (app/side_panel_window/).
+        let popped_out = self.side_panel_popped_out();
+        match self.open_view_mode().filter(|_| !popped_out) {
             Some(mode) => self.render_workarea_with_open_view(Some(mode), window, cx),
-            None if self.view_picker_open() => {
+            None if self.view_picker_open() && !popped_out => {
                 self.render_workarea_with_open_view(None, window, cx)
             }
             None => {

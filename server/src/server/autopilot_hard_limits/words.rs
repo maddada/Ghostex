@@ -598,7 +598,7 @@ pub(super) fn word_limits(
                 }
                 if names_protected(&place)
                     || found.reach(&place, project_path) == Reach::Protected
-                    || (word.globs && may_match_protected(&place))
+                    || (word.globs && may_match_protected(&place, project_path))
                 {
                     found.wait(true, Unread::Protected);
                 }
@@ -713,8 +713,14 @@ pub(super) fn word_limits(
             _ if word.raw.starts_with('-') => Vec::new(),
             _ => vec![word.raw.as_str()],
         };
-        // A word that holds several (`-c 'w! .git/config'`) names each of them.
-        for path in named.iter().flat_map(|path| path.split_whitespace()) {
+        // A word that holds several (`-c 'w! .git/config'`, `open("/x/settings.json", "w")`)
+        // names each of them.
+        let apart = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '(' | ')' | ',' | ';');
+        for path in named
+            .iter()
+            .flat_map(|path| path.split(apart))
+            .filter(|path| !path.is_empty())
+        {
             let places = placed(&command.cwd, path).unwrap_or_else(|| vec![path.to_string()]);
             for place in places {
                 // Every name looked at is work: a word made of thousands of them is not read.
@@ -723,15 +729,14 @@ pub(super) fn word_limits(
                 }
                 // By its name, and for a word that is one path of its own, with its links
                 // followed (a sentence handed to a program is judged by its names only).
-                let follows = !word.raw.starts_with('-')
-                    && !word.open()
-                    && !word.raw.contains(char::is_whitespace);
+                let follows =
+                    !word.raw.starts_with('-') && !word.open() && !word.raw.contains(apart);
                 if holds_programs(&place) {
                     continue;
                 }
                 if names_protected(&place)
                     || (follows && found.reach(&place, project_path) == Reach::Protected)
-                    || (word.globs && may_match_protected(&place))
+                    || (word.globs && may_match_protected(&place, project_path))
                 {
                     found.wait(true, Unread::Protected);
                 }
@@ -743,7 +748,7 @@ pub(super) fn word_limits(
 /// Whether a path with a wildcard in it may name a protected place: a part that holds the
 /// wildcard starts with a `.` (a `*` alone never matches a name that starts with one), or the
 /// folder before that part is a protected place or holds some (`/e*/hosts`, `~/.config/*`).
-fn may_match_protected(place: &str) -> bool {
+fn may_match_protected(place: &str, project_path: Option<&str>) -> bool {
     let wild = |part: &str| part.contains(['*', '?', '[']);
     let parts: Vec<&str> = place.split('/').collect();
     let Some(first) = parts.iter().position(|part| wild(part)) else {
@@ -756,7 +761,8 @@ fn may_match_protected(place: &str) -> bool {
         folder.as_str()
     };
     parts.iter().any(|part| wild(part) && part.starts_with('.'))
-        || (!folder.is_empty() && (names_protected(folder) || holds_protected(folder)))
+        || (!folder.is_empty()
+            && (names_protected(folder) || holds_protected(folder, project_path)))
 }
 
 /// `find` that deletes or changes what it finds (`-delete`, or `-exec` with a program that is

@@ -53,6 +53,7 @@ mod sleep_sweep;
 mod snooze;
 mod sort;
 mod terminal_lifecycle;
+mod undo;
 
 pub use agent_run::{owns_agent_run_command, plan_agent_run};
 pub(crate) use bulk::coordinators_with_inactive_threads;
@@ -133,3 +134,4 @@ pub use snooze::{
 };
 pub use sort::{plan_sort_action, SORT_ACTIONS};
 pub use terminal_lifecycle::{provider_transition_committed, terminal_lifecycle_fallback_focus};
+pub use undo::{plan_sidebar_undo, sidebar_undo_title, SidebarUndoStep};

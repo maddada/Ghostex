@@ -57,6 +57,33 @@ expand button **expands it fully**, hiding the sidebar as well
 (Cmd+Ctrl+Shift+E, `expandViewPanelFully`). The same buttons bring everything
 back.
 
+The third part of that button, **Pop out side panel**, moves the whole side
+panel, its tabs and every page in them, into a window of its own, for a second
+monitor. Pages keep running as they move: nothing reloads, and you stay signed
+in. The window's title bar is the panel's tab strip, with the project's name
+before the tabs and two buttons after them: the pin keeps the window above
+other apps (**Keep on Top**; not on Linux Wayland) and **Bring Back** puts the
+panel back on the right of the main window. Closing the window brings it back
+too. Each project has its own window, and it stays open on its project while
+the main window shows another one, so two projects' panels can sit in two
+windows. A window whose project is not in the main window keeps its browser
+pages live and usable; its other tabs (Files, Changes, Code) are hidden there
+and come back once that project is back in the main window, and its shortcuts
+do nothing meanwhile. A window that
+was open when Ghostex quit opens again with its project. While the panel is
+out, the main window's side panel button
+(highlighted, with a small arrow) brings its window to the front. Pop out and
+bring back is also in Cmd+Shift+P (**Pop Out Side Panel**, `popOutSidePanel`,
+no key by default; set one in Settings > Keyboard).
+
+To pop out one browser tab instead, right-click it and pick **Pop Out**. Its
+page moves live into a small window with its title, the pin (**Keep on Top**)
+and **Bring Back**; the panel shows its next tab. Another tab popped out from
+the same project joins that window as a second tab, each with its own Bring
+Back arrow. Closing the window sends its tabs back to the panel. Like the side
+panel's window, it stays open while the main window shows another project.
+Popped-out tabs go back to the panel when Ghostex restarts.
+
 The **view panel toggle** in the work area header (Cmd+Option+B,
 `toggleViewPanel`) opens and closes the whole panel; opening it comes back to
 the view this project last had open, and shows **Open a view** when the project
@@ -4338,8 +4365,12 @@ Fable limit is full and SP is manual only") and when it continues on its own,
 including an account turned off on this computer ("is turned off here", with
 Turn on), one added from another computer but never signed in on this one
 ("isn't signed in on this computer", with Sign in, which opens Settings >
-Accounts on its sign-in) and one set to manual only that has room ("has room
-but is manual only", with Use it for this session); the bell gets one
+Accounts on its sign-in), one set to manual only that has room ("has room
+but is manual only", with Use it for this session) and one signed in whose
+usage can't be read right now ("has no usage reading right now", with Switch
+to); accounts are named by the short name you gave them in Settings >
+Accounts, or by their email when they have none. An account you marked as not
+used on this computer is left out. The bell gets one
 notification; both go away once the session switches or
 resumes. The Accounts & limits popup's waiting box says the same. When another
 model has room on an account, the card's main button continues there ("Continue
@@ -9042,6 +9073,23 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Claude and Codex histories stay separate. Switching account buttons changes
   the live limits; the shared history remains the same. Totals come from saved
   conversation logs, so they may omit usage whose logs are missing.
+- The **Usage window** shows Claude and Codex usage from this computer and every
+  connected computer together. Open it with the line chart at the rail's foot
+  (third from the bottom, over the Account usage switch; pinned by default, unpin
+  it from its right-click menu and pin it again from ⋯), **Open Usage** in
+  Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
+  default); the same opens and closes it. Pick Today (by hour), 7, 30 or 90 days
+  on the left, and Cost, Tokens or Limits at the top (keys C, T and L). Cost is what the same tokens would cost at
+  the public API prices, also on a subscription. It shows the total and sessions,
+  a row per agent and per computer, a line per agent on the chart (hover for each
+  day's figures), token totals with cache savings, cost or tokens by type, and a
+  breakdown by model, day or computer; click a model for its card (cost, tokens,
+  price per million tokens, cache hit). A model the public price list lacks shows
+  as Unpriced: set your own prices per million tokens under Set price, saved on
+  every computer. Filter by computer and by agent. Limits lists your accounts'
+  limits with a mark where even spending would be. With CLIProxyAPI the same
+  window counts the records Claude and Codex keep on each computer. A computer
+  with an older Ghostex says to update it.
 - An extension you install from Settings > Extensions opens where it says on its card. A view
   extension (Canvas, Tower) gets a view tab in the view picker. A terminal-pane
   extension, such as Lazygit, opens its command in a terminal split beside the
@@ -9647,6 +9695,24 @@ agent whose CLI changed restarts into the same chat as soon as it finishes its
 turn, so it runs the new version without losing the conversation (a session
 you put to sleep stays asleep). Droid's updater stops running Droid sessions,
 so Ghostex waits until they are idle.
+
+**Agents from Linux's package manager.** On Linux, an agent CLI that came from
+the system's package manager (pacman, apt or dnf: for example Claude Code or
+Codex from Arch's or Omarchy's repositories) shows "Agent · pacman" and updates
+through that package manager: Update opens the system password prompt (on
+Omarchy its heading says, for example, "Ghostex: update Claude (claude-code) to
+2.1.335-1"), then the package manager installs the newer package from its
+repository with its own signature check. Update all asks for the password once
+for all of them. Cancel, or a prompt nobody answers for two minutes, puts the
+card back as it was. Ghostex offers it only when nothing else on the computer has
+to change first; otherwise the card says to run a full system update (for
+example `sudo pacman -Syu`) in a terminal. The prompt opens only for a click in
+the Ghostex app on that computer while someone is at it (unlocked): from the
+phone, another computer's Ghostex, Ghostex in a browser or the `ghostex` CLI,
+and on a computer where no password prompt can open (one you only reach over
+SSH), the card shows the update command with Copy command and Run in terminal
+instead (`ghostex shown-command open agentSystemUpdate:<agent>`). These agents
+have no Update automatically.
 
 A version that is really a build id (the VS Code view's code-server) shows no
 number on its pill; point at the pill to see it whole.

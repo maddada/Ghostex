@@ -542,6 +542,8 @@ impl GhostexGpuiApp {
                 .children(self.render_native_session_link_line(session, indent, tooltip_span, appearance, cx))
                 .when(can_drag && self.native_sidebar.menu.is_none(), |row| row.sidebar_drag_source(dragged, cx))
                 .when(place == SessionRowPlace::ProjectList, |row| row.sidebar_drop_target("session", drag_id, Some(drag_group_id), cx))
+                // Files from Finder dropped on the row open the chat with them attached (file_drop.rs).
+                .map(|row| self.sidebar_file_drop_target(row, session, stale, scale, cx))
                 .on_mouse_down(MouseButton::Middle, |_, window, _| {
                     window.prevent_default();
                 })

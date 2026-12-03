@@ -578,7 +578,6 @@ impl CefSurface {
         self.browser.take_claude_cloud_page_answer()
     }
 
-    #[cfg(target_os = "macos")]
     pub(crate) fn reparent_native_view(
         &self,
         parent: *mut std::ffi::c_void,
@@ -599,7 +598,8 @@ impl CefSurface {
 
 impl Render for CefSurface {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        #[cfg(target_os = "macos")]
+        // A page drawn in another window than the one holding it moves there live (the side
+        // panel's own window, app/side_panel_window/).
         if let Ok(parent) = cef_parent_native_view(window) {
             self.reparent_native_view(parent, std::ptr::null_mut());
         }

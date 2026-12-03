@@ -115,6 +115,7 @@ async fn run_pass(state: &AppState) {
         due.push(id);
     }
     if !due.is_empty() {
-        install::start(state, due, "auto");
+        // Never with a password prompt (system_packages.rs): nobody may be at the computer.
+        install::start(state, due, "auto", None);
     }
 }

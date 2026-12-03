@@ -198,6 +198,7 @@ pub(crate) use http_dispatch::{blocking_section, request_client_address};
 pub(crate) use security_http::require_owner_presence;
 pub(crate) use security_http::{presence_outcome, presence_outcome_response};
 pub mod beads_view_http;
+mod session_auto_park;
 mod session_repair_gate;
 pub mod session_state_sync;
 mod shared_settings_watch;

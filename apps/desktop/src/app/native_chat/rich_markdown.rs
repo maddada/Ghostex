@@ -437,6 +437,7 @@ pub(super) fn parse(lines: &[&str], strips: bool) -> Vec<Segment> {
     segments
 }
 
+use crate::app::helpers::markdown_table_csv::table_chat_text;
 pub(super) use crate::app::helpers::markdown_table_csv::table_csv;
 
 /// One button in the table's toolbar.
@@ -514,27 +515,60 @@ pub(super) fn table_copy_action(
         .into_any_element()
 }
 
+/// The toggle key of a table's ⋯ copy menu (menu_toggle.rs).
+const TABLE_MENU_TRIGGER: &str = "chat-table-more";
+
+/// The rows of a table's ⋯ copy menu: For chat apps, then As picture where this host can draw one.
+///
+/// CDXC:SessionChat 2026-12-03 DECISION:
+/// User picked "Build now" for "Copy a table as a picture or for chat apps" (Q5380; the 28 Nov proposal: "A small menu on tables with For chat apps and As picture, drawn from the existing table preview"). On the options page (3 Dec) the user picked "MD and CSV stay, a ... button holds the new two" (Q5870, "more menu"), the picture "As it looks in the chat" (Q5871, "as on screen") and For chat apps "Lined-up columns in a code block" (Q5872, "code block"). The phone has the same menu (Q5876, "both").
+fn table_menu_rows(source: &str) -> Vec<Value> {
+    let mut rows = vec![json!({
+        "label": "Copy for chat apps",
+        "iconPath": "chat-actions/copy",
+        "command": {"type": "copyText", "text": table_chat_text(source)},
+    })];
+    if super::table_picture::HAS_PICTURE {
+        rows.push(json!({
+            "label": "Copy as picture",
+            "iconPath": "chat-actions/copy",
+            "command": {"type": TABLE_PICTURE_COMMAND, "source": source},
+        }));
+    }
+    rows
+}
+
+/// The menu command that copies a table as a picture (`NativeChatView::copy_table_picture`).
+pub(super) const TABLE_PICTURE_COMMAND: &str = "copyTablePicture";
+
 /// The right-aligned toolbar under a table: what a reader can do with it.
 ///
 /// It keeps its row of space and fades in with the pointer, because a two-by-two
 /// table of short cells is the common case and deserves no chrome at all. It
-/// opens the table in the larger preview, and copies it as Markdown or as CSV.
+/// opens the table in the larger preview, copies it as Markdown or as CSV, and
+/// its ⋯ holds the other ways to copy it (`table_menu_rows`); it stays shown
+/// while that menu is up.
 fn table_actions(
+    key: String,
     source: String,
-    chat: &gpui::WeakEntity<NativeChatView>,
+    pinned: bool,
     p: &ChatAppearance,
+    cx: &gpui::Context<NativeChatView>,
 ) -> AnyElement {
     let s = p.scale;
     let markdown = source.clone();
     let csv = source.clone();
-    let open_chat = chat.clone();
+    let menu_source = source.clone();
+    let open_chat = cx.weak_entity();
     div()
         .flex()
         .justify_end()
         .w_full()
         .gap(px(2.0 * s))
-        .opacity(0.0)
-        .group_hover(TABLE_GROUP, |style| style.opacity(1.0))
+        .when(!pinned, |row| {
+            row.opacity(0.0)
+                .group_hover(TABLE_GROUP, |style| style.opacity(1.0))
+        })
         .child(table_action(
             "open-table",
             "titlebar/external-link.svg",
@@ -556,6 +590,50 @@ fn table_actions(
                 cx,
             );
         }))
+        .child(
+            div()
+                .id("copy-table-more")
+                .role(gpui::Role::Button)
+                .aria_label("More ways to copy")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(22.0 * s))
+                .rounded(px(6.0 * s))
+                .chat_cursor_pointer()
+                .when(pinned, |button| button.bg(p.border.opacity(0.7)))
+                .hover(|style| style.bg(p.border.opacity(0.7)))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("More ways to copy").build(window, cx)
+                })
+                .child(
+                    svg()
+                        .path("titlebar/dots.svg")
+                        .size(px(14.0 * s))
+                        .text_color(p.muted)
+                        .flex_shrink_0(),
+                )
+                .on_click(
+                    cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if chat.chat_menu_toggled_shut(TABLE_MENU_TRIGGER, cx) {
+                            return;
+                        }
+                        chat.table_menu = Some(key.clone());
+                        let rows = table_menu_rows(&menu_source);
+                        let at = event.position();
+                        // A chat drawn in one of its own windows (the floating chat) keeps the menu there.
+                        let in_main = chat
+                            .open_main_window(cx)
+                            .is_none_or(|main| main == window.window_handle());
+                        if in_main {
+                            chat.show_chat_menu_at(rows, at, 200.0, window, cx);
+                        } else {
+                            chat.show_chat_menu_in_window_at(rows, at, 200.0, window, cx);
+                        }
+                    }),
+                ),
+        )
         .into_any_element()
 }
 
@@ -606,6 +684,36 @@ impl NativeChatView {
         }
         self.list.remeasure();
         cx.notify();
+    }
+
+    /// Copy as picture from a table's ⋯ menu: the table drawn in the chat's own colours
+    /// (`table_picture.rs`), off the UI thread, then put on the clipboard as a PNG.
+    pub(super) fn copy_table_picture(&mut self, source: String, cx: &mut gpui::Context<Self>) {
+        let p = ChatAppearance::current(&self.snapshot);
+        let colors = super::table_picture::PictureColors {
+            background: p.background,
+            text: p.prose,
+            head: p.foreground,
+            rule: p.border,
+        };
+        let font = p.font.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { super::table_picture::table_png(&source, colors, &font) });
+        cx.spawn(async move |_, cx| {
+            if let Some(png) = task.await {
+                let _ = cx.update(|cx| {
+                    crate::app::helpers::gpui_copy_to_clipboard(
+                        ClipboardItem::new_image(&gpui::Image::from_bytes(
+                            gpui::ImageFormat::Png,
+                            png,
+                        )),
+                        cx,
+                    )
+                });
+            }
+        })
+        .detach();
     }
 
     /// CDXC:SessionChat 2026-10-08 WHY:
@@ -713,6 +821,7 @@ impl NativeChatView {
                 && !expanded_blocks.contains(&key))
             .then(|| super::markdown_style::code_block_cap(PROSE_LINE_HEIGHT, CODE_PADDING, scale))
         })
+        .markdown_extensions(super::math::extensions(look.color, look.size, p))
         .selectable(true)
         .style(style.with_arrow_over_text(look.arrow))
         .text_size(px(look.size * p.scale))
@@ -837,7 +946,14 @@ impl NativeChatView {
                     .min_w_0()
                     .gap(px(2.0 * s))
                     .child(self.text_view(key.clone(), source.clone(), references, p, cx))
-                    .child(table_actions(source.clone(), &cx.weak_entity(), p))
+                    .child(table_actions(
+                        key.clone(),
+                        source.clone(),
+                        self.chat_menu_is_open(TABLE_MENU_TRIGGER)
+                            && self.table_menu.as_deref() == Some(key.as_str()),
+                        p,
+                        cx,
+                    ))
                     .into_any_element()
             }
             Segment::Mermaid(fence) => self.mermaid_card(format!("{id}:{index}"), fence, p, cx),

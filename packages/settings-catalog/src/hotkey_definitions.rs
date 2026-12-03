@@ -288,6 +288,21 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("toggleVoiceAgent")), ("kind", J::Str("toggleVoiceAgent"))]),
     },
+    // CDXC:AgentProviders 2026-12-03 DECISION:
+    // User (Q5951 "No shortcut by default" for the Usage window): the action has no key until the
+    // user sets one in Hotkeys; once set it opens the Usage window and closes it again. Commands
+    // lists it as Open Usage (Q5864 options page: "in Commands as Open Usage").
+    // SEE-ALSO: apps/desktop/src/app/window/usage_window/.
+    HotkeyDefinition {
+        id: "toggleUsageWindow",
+        title: "Open Usage",
+        description: "Open the Usage window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to close the window.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("toggleUsageWindow")), ("kind", J::Str("toggleUsageWindow"))]),
+    },
     // CDXC:VoiceMode 2026-10-23 DECISION:
     // User, asked "Where do you start a voice call about one session on the computer?", picked the header headset's arrow; every entry point also gets a hotkey with no key set (the question's note). Voice Call About This Session starts a voice call limited to the session the work area shows, or moves the open call to it.
     HotkeyDefinition {
@@ -582,6 +597,18 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         alternate_default_keys: &[],
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("expandViewPanelFully")), ("kind", J::Str("expandViewPanelFully"))]),
+    },
+    // CDXC:SidePanel 2026-12-03 DECISION:
+    // User: "pop out all the side panel tabs ... in separate window". Pop Out Side Panel moves the project's side panel into a window of its own and brings it back; no default key, so it is set in Settings > Keyboard and run from Cmd+Shift+P.
+    HotkeyDefinition {
+        id: "popOutSidePanel",
+        title: "Pop Out Side Panel",
+        description: "Move the side panel, with all its tabs, into a window of its own, or bring it back.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("popOutSidePanel")), ("kind", J::Str("popOutSidePanel"))]),
     },
     // Ctrl+R is reverse history search in the terminal.
     HotkeyDefinition {

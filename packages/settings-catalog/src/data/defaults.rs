@@ -328,6 +328,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // User: enable parking by default, but keep sleep on park disabled by default.
     ("enableSessionParking", J::Bool(true)),
     ("sleepSessionWhenParking", J::Bool(true)),
+    // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs: tidy idle chats.
+    ("autoParkIdleSessions", J::Str("7")),
+    ("autoParkWhenPullRequestMerges", J::Bool(true)),
     // CDXC:Sessions 2026-09-12 DECISION:
     // User: "Park & Snooze with tags" is on by default, so Park and Snooze open the tag menu unless the user turns it off. Supersedes the 2026-09-11 off-by-default choice for the park-only version of this setting.
     ("showTagMenuWhenParking", J::Bool(false)),
@@ -528,7 +531,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarSpaceSwitchBehavior", J::Str("restore")),
     ("sidebarView", J::Str("project")),
     ("sidebarLayout", J::Str("rail")),
-    // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
+    // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Usage, at the rail's foot over the Account usage switch since 2026-12-03); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
     (
         "sidebarRailPins",
         J::Arr(&[
@@ -539,6 +542,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("hermes"),
             J::Str("claude"),
             J::Str("grok"),
+            J::Str("usage"),
             J::Str("settings"),
         ]),
     ),
@@ -940,6 +944,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("openCommandsPanel", J::Str("cmd+j")),
             ("openCommandsPanelSecondKey", J::Str("shift+escape")),
             ("openSettings", J::Str("cmd+,")),
+            ("toggleUsageWindow", J::Str("")),
             ("openExtensions", J::Str("")),
             ("openGhostexHelp", J::Str("")),
             ("toggleScreenshotMode", J::Str("")),
@@ -949,6 +954,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("toggleViewPanel", J::Str("cmd+alt+b")),
             ("expandViewPanel", J::Str("cmd+ctrl+e")),
             ("expandViewPanelFully", J::Str("cmd+ctrl+shift+e")),
+            ("popOutSidePanel", J::Str("")),
             ("renameActiveSession", J::Str("cmd+r")),
             ("openBrowserPane", J::Str("cmd+t")),
             ("switchAgentsView", J::Str("")),
