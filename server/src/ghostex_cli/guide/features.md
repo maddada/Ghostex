@@ -4639,8 +4639,17 @@ Settings > Size & Zoom), `terminalGhosttyTheme`, `terminalColorScheme`, `termina
 
 ## Agents, actions, and orchestration
 
-Agents are the launch buttons per project: Claude Code, Codex, Cursor,
-OpenCode, Pi, Antigravity and more are built in. Gemini CLI is no longer
+Agents are the launch buttons per project: Claude Code, Codex, Grok Build,
+OpenCode, Pi, Antigravity and more are built in. Cursor CLI is no longer offered
+for new chats, because Cursor's terminal agent is now part of Grok Build: an open
+Cursor session keeps running until you close it, then stays in the sidebar as
+history (searchable and exportable) and isn't reopened. A default agent of Cursor
+CLI becomes Grok Build when Grok Build is installed, otherwise Claude Code, also
+when settings sync brings it from another computer. If you used Cursor CLI, a
+one-time note says so, and its row in Settings > Agents reads Now part of Grok
+Build with a Use Grok Build button. Once no Cursor session runs, Ghostex takes its
+own hooks and status line out of `~/.cursor` and leaves your Cursor settings
+alone. Gemini CLI is no longer
 supported (Google refuses its sign-in for individuals); Antigravity runs
 Google's Gemini models instead. An older Gemini CLI session stays in the
 sidebar, but Ghostex no longer resumes its conversation or tracks its activity. In Settings > Agents every agent has a
@@ -4677,7 +4686,7 @@ agent) and default view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
 that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,
-Hermes Agent, Cursor CLI, Pi Agent, OMP, Kiro CLI and Muse Code), the row also offers
+Hermes Agent, Pi Agent, OMP, Kiro CLI and Muse Code), the row also offers
 **Session mode** (`agentSessionMode`): **Native** (default on new Chat-first installs;
 structured host inside `zmx` that is faster, more stable, and survives Ghostex reloads
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
@@ -4817,7 +4826,7 @@ scope toggle for **All**, **Prompts**, or **Answers**. Session Handoff / Export
 also offers a **Final answers only** toggle (and `preset: "prompts_and_answers"`
 plus `/api/handoffToExistingSession` delta handovers tracked in
 `session_handovers`) for compact transfers between Terminal-based and Native
-sessions. Claude Code, Codex, Cursor Agent
+sessions. Claude Code, Codex
 and Grok Build install through their official installers (PowerShell on
 Windows; Claude Code doesn't need Git for Windows to install). Pi installs with
 its official installer too, which needs Node.js 22.19 or newer and npm (Ghostex
@@ -4881,12 +4890,10 @@ agents it can't follow from their own files (every agent except Claude Code,
 Codex and OpenCode), for chat and notifications. Installing the Claude Code hooks also
 sets Claude Code's transcript retention (`cleanupPeriodDays`) so past
 conversations stay on disk instead of being deleted after 30 days; a value you
-set yourself is left unchanged. Installing the Claude Code or Cursor hooks also
-registers a Ghostex status line command for that agent, which still runs your
+set yourself is left unchanged. Installing the Claude Code hooks also
+registers a Ghostex status line command, which still runs your
 own status line script so the terminal footer looks the same; it is what feeds
-the chat's status line and More details (for Cursor: context use, output tokens,
-version, Max Mode, auto-run, worktree, plus the branch, lines changed, and pull
-request). Removing the hooks restores your own command. The Hermes Agent hooks
+the chat's status line and More details. Removing the hooks restores your own command. The Hermes Agent hooks
 cover every Hermes profile as well as the default one, so each bot's sessions
 report their status and fill their chat; a profile you add later gets them the
 next time Ghostex starts. Claude Code, Codex and OpenCode need no hooks:
