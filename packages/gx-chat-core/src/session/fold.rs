@@ -704,6 +704,7 @@ fn empty_result() -> ReadSessionChatResult {
         catch_up: None,
         session_details: None,
         send_on_pick: None,
+        branch_changed_card: None,
         answers_wait_for_idle: None,
         all_orchestrator_efforts: None,
         varied_working_words: None,

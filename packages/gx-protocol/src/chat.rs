@@ -761,6 +761,10 @@ pub struct ReadSessionChatResult {
     /// Whether the Send when you pick an answer setting is on, the same way as `catch_up`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_on_pick: Option<bool>,
+    /// Whether the Branch changed card setting (`chatBranchChangedCard`) is on, the same way as
+    /// `catch_up`; absent on older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_changed_card: Option<bool>,
     /// Whether form and page answers wait for an idle agent; absent on older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_wait_for_idle: Option<bool>,

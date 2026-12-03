@@ -506,6 +506,9 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
     if let Some(send_on_pick) = result.send_on_pick {
         state.core.send_on_pick_enabled = send_on_pick;
     }
+    if let Some(enabled) = result.branch_changed_card {
+        state.core.branch_changed_card_enabled = enabled;
+    }
     if let Some(wait) = result.answers_wait_for_idle {
         state.core.answers_wait_for_idle = wait;
     }
