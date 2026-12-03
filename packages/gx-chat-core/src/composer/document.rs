@@ -111,7 +111,10 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         note: composer.actions.note && state.session.agent_session_id.is_some(),
         stash: composer.actions.stash,
         attach: composer.actions.attach,
-        terminal: composer.actions.terminal,
+        // On a Native chat the terminal control is Switch to Terminal-based, which Regular leaves
+        // out (extras/native_switch.rs).
+        terminal: composer.actions.terminal
+            && !crate::extras::native_switch::switch_to_terminal_based_hidden(state),
         files: state.session.agent_session_id.is_some(),
     };
     into.composer_chrome = composer
