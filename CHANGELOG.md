@@ -21,6 +21,7 @@
 - **Typing right after switching chats no longer loses letters:** keys typed while the chat you left still held the keyboard now land in the chat you switched to. Diagnostic logs also note once why they are empty when an area is on but Show debug UI controls is off.
 - **Windows: clearing a PowerShell prompt line no longer types ^U or presses Escape:** Paste in terminal and messages sent to a plain PowerShell terminal clear the line cleanly first.
 - **A project on a network share comes back once the share is mounted (#1130):** its "drive isn't connected" mark used to stay until Ghostex's background service restarted; now it clears within about 15 seconds of the share being mounted.
+- **Linux: smaller downloads, and Easy Connect is more secure:** the packages are about 15 MB smaller, with no separate setup program. Ghostex downloads its own checked Easy Connect helper when you first use Easy Connect. If that gives Easy Connect a new address, a one-time notice lists your devices with Reconnect for each.
 - **Ghostex says when the browser component could not be downloaded:** the Browser, Live pages and other web views show "Couldn't download the browser component" (or that you're offline) with a Try again link instead of loading forever, and show how far the download is while it runs.
 
 ## 12.8.0 - 2026-12-03

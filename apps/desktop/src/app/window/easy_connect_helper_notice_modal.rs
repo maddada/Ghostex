@@ -103,7 +103,8 @@ impl GpuiEasyConnectHelperNoticeWindow {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "escape" | "enter" => self.close(cx),
+            // Escape only: Enter typed for a chat as the notice opens would dismiss it for good.
+            "escape" => self.close(cx),
             _ => return,
         }
         cx.stop_propagation();

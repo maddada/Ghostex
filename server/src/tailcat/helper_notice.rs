@@ -249,8 +249,13 @@ pub(crate) fn view(notice: &HelperNotice, current: &[RemotePairedDeviceRecord]) 
         .iter()
         .filter(|device| device["status"] == "waiting")
         .count();
+    // Pending: the helper has not served its address yet this start (it may still be downloading),
+    // so a client keeps asking instead of taking `show: false` as the answer for this run.
+    let pending =
+        !notice.settled && notice.changed_at_ms.is_none() && !notice.seen && !devices.is_empty();
     json!({
         "show": notice.changed_at_ms.is_some() && !notice.seen && waiting > 0,
+        "pending": pending,
         "waiting": waiting,
         "devices": devices,
         "changedAtMs": notice.changed_at_ms,

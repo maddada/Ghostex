@@ -91,14 +91,23 @@ impl GhostexGpuiApp {
         }
         self.easy_connect_helper_notice.checked = true;
         cx.spawn(async move |this, cx| {
-            let Ok(view) = gx_rpc(None, ENDPOINT, json!({ "op": "read" })).await else {
-                // An older gxserver has no such notice; any other failure asks again next time.
-                let _ = this.update(cx, |app, _| app.easy_connect_helper_notice.checked = false);
-                return;
+            let view = loop {
+                let Ok(view) = gx_rpc(None, ENDPOINT, json!({ "op": "read" })).await else {
+                    // An older gxserver has no such notice; any other failure asks again next time.
+                    let _ =
+                        this.update(cx, |app, _| app.easy_connect_helper_notice.checked = false);
+                    return;
+                };
+                if view["show"].as_bool() == Some(true) {
+                    break view;
+                }
+                // On the first start after an update the helper is still downloading, so whether
+                // its address changed is not known yet: ask again until it is.
+                if view["pending"].as_bool() != Some(true) {
+                    return;
+                }
+                cx.background_executor().timer(POLL_EVERY).await;
             };
-            if view["show"].as_bool() != Some(true) {
-                return;
-            }
             // Another dialog is up (the 11.0.1 notice, onboarding, Settings): it waits its turn.
             loop {
                 let opened = this.update(cx, |app, cx| {
