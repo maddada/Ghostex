@@ -156,7 +156,15 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("gbotsEnabled", J::Bool(false)),
     // CDXC:GBots 2026-11-09 DECISION: User (Q2103 A): Chief of Staff adds GBots on its own, on by default; off, each add asks you first (server/src/server/security_gates.rs).
     ("gbotsChiefAddsOnItsOwn", J::Bool(true)),
-    ("notificationsTitlebarButtonHidden", J::Bool(false)),
+    // CDXC:Extensions 2026-12-03 DECISION:
+    // User: "please disable the notifications bell extension n settings by default i dont like it".
+    // The Notifications bell (the sidebar top row's bell, its unread count and panel) is off until
+    // Settings > Extensions turns it on. No migration: stored settings omit keys never changed from
+    // their default, so everyone who never touched the switch loses the bell too (what the user
+    // asked for), while anyone who saved `false` keeps theirs. Without the bell the app icon's
+    // unread badge stays clear (apps/desktop/src/app_icon_badge.rs) and a reset warning's usage
+    // popup hangs from the sidebar's menu button (apps/desktop/src/app/titlebar/account_reset.rs).
+    ("notificationsTitlebarButtonHidden", J::Bool(true)),
     ("helpTitlebarButtonHidden", J::Bool(false)),
     ("resourcesTitlebarButtonHidden", J::Bool(false)),
     ("devServersTitlebarButtonHidden", J::Bool(false)),

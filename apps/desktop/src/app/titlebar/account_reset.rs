@@ -16,7 +16,15 @@ impl GhostexGpuiApp {
             .iter()
             .find(|a| a["id"].as_str() == Some(account_id) && a["titlebarMachine"] == "local")
             .and_then(|a| ExtensionId::new(a["titlebarKey"].as_str().unwrap_or("")));
-        let anchor = self.titlebar_notification_bell_bounds.get();
+        // CDXC:Extensions 2026-12-03 WHY: the bell is off by default now (packages/settings-catalog
+        // defaults.rs), so a warning opened from its system notification has no bell to hang from,
+        // and the bell's last spot is stale once it is turned off. The popup then hangs from the
+        // sidebar's menu button instead of opening Settings > Accounts.
+        let anchor = if self.titlebar_notification_bell_visible() {
+            self.titlebar_notification_bell_bounds.get()
+        } else {
+            Some(self.sidebar_menu_panel_trigger_bounds())
+        };
         let (Some(id), Some(main), Some(anchor)) = (usage, self.main_window_handle, anchor) else {
             self.open_gpui_settings_accounts_page(None, cx);
             return;

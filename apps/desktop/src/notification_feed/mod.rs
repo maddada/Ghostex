@@ -638,6 +638,20 @@ fn civil_from_days(days: i64) -> String {
     format!("{} {day}", MONTHS[(month - 1) as usize])
 }
 
+/// Whether the Notifications bell extension is on in Settings > Extensions, its saved switch or the
+/// catalog's default (off since CDXC:Extensions 2026-12-03 in packages/settings-catalog defaults.rs).
+/// Not the per-view scope: the app icon badge (app_icon_badge.rs) follows this too.
+pub(crate) fn notification_bell_enabled_in_settings() -> bool {
+    let settings = shared_settings::shared_sidebar_settings_snapshot();
+    ghostex_settings_catalog::built_in_extensions::enabled_with("notifications", |key| {
+        debug_assert_eq!(key, NOTIFICATIONS_TITLEBAR_BUTTON_HIDDEN_SETTINGS_KEY);
+        settings
+            .object()
+            .get(key)
+            .and_then(serde_json::Value::as_bool)
+    })
+}
+
 pub(crate) fn notification_feed_badge_label(unread_count: usize) -> String {
     if unread_count > 99 {
         "99+".to_string()
@@ -758,12 +772,7 @@ impl GhostexGpuiApp {
     pub(crate) fn titlebar_notification_bell_visible(&self) -> bool {
         // CDXC:Extensions 2026-09-18 SEE-ALSO:
         // The bell is scoped like every other titlebar button; apps/desktop/src/app/view_scopes.rs owns the rule.
-        !shared_settings::shared_sidebar_settings_snapshot()
-            .object()
-            .get(NOTIFICATIONS_TITLEBAR_BUTTON_HIDDEN_SETTINGS_KEY)
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
-            && self.official_view_scope_allows("notifications")
+        notification_bell_enabled_in_settings() && self.official_view_scope_allows("notifications")
     }
 
     /// Toggles the Notifications dropdown anchored to the last bell painted in the main window,
