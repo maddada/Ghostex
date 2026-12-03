@@ -132,13 +132,18 @@ impl ThemeTab {
             changes.insert(art_key(dark).into(), json!("none"));
         }
         changes.insert("windowGlassSource".into(), json!("live"));
+        // The page shows the setup's own On or Off; turning it on keeps the other setup's as it is
+        // (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs).
         if glass == "opaque" {
+            let raw = self.store.read(cx).raw_values();
             changes.insert(
                 "windowGlass".into(),
-                json!(if dark { "auto" } else { "frosted" }),
+                json!(ghostex_settings_catalog::setups::window_glass_with(
+                    raw.map(),
+                    !dark,
+                    true
+                )),
             );
-        } else if glass == "auto" && !dark {
-            changes.insert("windowGlass".into(), json!("frosted"));
         }
         self.theme_call(
             "artwork-live",
