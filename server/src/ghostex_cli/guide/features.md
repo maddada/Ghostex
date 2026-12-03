@@ -5277,7 +5277,9 @@ version of the Projects features in Cursor and Claude Code.
   you**, **Blocked** (stopped until you act), **In progress**, **Waiting** (on
   another item, a question or something outside), **Later** and **Finished**.
   Threads, steps and what it asks you belong to the item, and a wait on another
-  item or question clears itself once that's done. An ordinary session keeps
+  item or question clears itself once that's done. A Later item no thread is on
+  comes back to the coordinator every 3 days, to start it, ask you or drop it.
+  An ordinary session keeps
   its own work items the same way while the Work items extension is on (see
   Extensions). Agents keep them with `ghostex work item add|now|step|ask|wait|done`
   (`ghostex coordinator item` is the same command) and `ghostex work list`. Anything a coordinator needs

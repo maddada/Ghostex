@@ -350,6 +350,8 @@ reply.
 - **Something to look at** (mockups, layouts, a comparison): a Live page (`ghostex show`;
   `ghostex visual guide pages`), each question right under the mockups it asks about; its `<title>`
   names the subject.
+- **Items that need an options page** (new UI to OK before it is built): make the page in the next
+  round, several items per page, never park an item because it needs one.
 
 Rules for every question, whichever way you ask it:
 
@@ -493,6 +495,9 @@ flag):
   once nothing is asked.
 - `item drop W<n>` for abandoned work (withdraws its asks); `item edit W<n> --status parked` for work
   set aside (Later).
+- **Every handover** (the job moving to another coordinator, a handover file, the next round's plan)
+  names an owner and a next step for each open item, parked ones too. "Later" always carries a date
+  or a trigger ("on 6 Dec", "after 12.8.0 ships"), never "later" alone.
 
 Ghostex works out each status:
 
@@ -526,7 +531,8 @@ asks for things), suggest the change in one line.
 
 Before you end your turn, run `ghostex coordinator item list --check` and fix what it lists: it
 names what was delivered, In progress with nobody on it (yours too: it is nobody's once your turn
-ends), Waiting and Later items due a recheck, and threads not moving. Also make sure nothing
+ends), Waiting and Later items due a recheck (a Later item with no thread comes back every 3 days:
+start it, ask the user or drop it), and threads not moving. Also make sure nothing
 finished is still In progress and nothing that waits on the user is missing its ask. `item list`
 prints every item when you need the whole list.
 

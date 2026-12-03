@@ -608,6 +608,10 @@ fn print_item(item: &Value, full: bool) {
     if !recheck.is_empty() {
         println!("      recheck: {recheck}");
     }
+    let parked = agents::text(item, "parked");
+    if !parked.is_empty() {
+        println!("      parked: {parked}: start it, ask the user or drop it");
+    }
     // Only the coordinator sees this: the user reads In progress and nothing to do.
     let quiet = agents::text(item, "quiet");
     if !quiet.is_empty() {
@@ -725,7 +729,7 @@ fn print_list(work: &Value, all: bool) {
 
 /// One thing the end-of-turn check finds on an item.
 pub(super) struct Problem {
-    /// `delivered`, `idle`, `mine`, `recheck` or `quiet`.
+    /// `delivered`, `idle`, `mine`, `recheck`, `parked` or `quiet`.
     pub kind: &'static str,
     pub reference: String,
     pub title: String,
@@ -735,7 +739,7 @@ pub(super) struct Problem {
 
 /// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
 /// `status` uses for "Needs a look", and the commands that settle one (`W<n>` stands for its item).
-pub(super) const PROBLEM_KINDS: [(&str, &str, &str, &str); 5] = [
+pub(super) const PROBLEM_KINDS: [(&str, &str, &str, &str); 6] = [
     (
         "delivered",
         "Delivered (what it waited on happened)",
@@ -761,6 +765,12 @@ pub(super) const PROBLEM_KINDS: [(&str, &str, &str, &str); 5] = [
         "Happened or shipped? item done W<n> \"<line>\"; else item wait W<n> --on ... or item edit W<n> --status parked. Any item command counts as a recheck.",
     ),
     (
+        "parked",
+        "Later for 3 days or more with no thread",
+        "parked with no thread",
+        "Start it (start-thread, then item edit W<n> --thread <ref>), ask the user whether to keep it (item ask W<n>), or drop it (item drop W<n>). Any item command puts it off for 3 days.",
+    ),
+    (
         "quiet",
         "A thread on it is not moving, even after Ghostex nudged it",
         "with a thread not moving",
@@ -774,7 +784,8 @@ pub(super) const PROBLEM_KINDS: [(&str, &str, &str, &str); 5] = [
 /// problems. `item list --check` prints only those, the playbook's end-of-turn rules: what it
 /// waited on was delivered, In progress with nobody on it (Not being worked on, or the
 /// coordinator's own In progress that ends with its turn), a Waiting or Later item due a recheck,
-/// and a thread on it that is not moving even after Ghostex nudged it. `coordinator status`
+/// a Later item left 3 days with no thread (`parked`), and a thread on it that is not moving even
+/// after Ghostex nudged it. `coordinator status`
 /// prints the same list as its "Needs a look" line.
 pub(super) fn turn_problems(work: &Value) -> Vec<Problem> {
     let mut problems = Vec::new();
@@ -799,6 +810,10 @@ pub(super) fn turn_problems(work: &Value) -> Vec<Problem> {
         let recheck = agents::text(item, "recheck");
         if !recheck.is_empty() {
             add("recheck", recheck);
+        }
+        let parked = agents::text(item, "parked");
+        if !parked.is_empty() {
+            add("parked", parked);
         }
         let quiet = agents::text(item, "quiet");
         if !quiet.is_empty() {
