@@ -197,6 +197,12 @@ impl GhostexPaths {
         self.state_dir.join("sidebar-rail-settings-pinned")
     }
 
+    /// Written once Usage (the line chart at the rail's foot) has been pinned on the rail's saved
+    /// pins (`migrate_sidebar_rail_usage_once` in the desktop app).
+    pub fn sidebar_rail_usage_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-usage-pinned")
+    }
+
     pub fn hub_secret_folders_marker_file(&self) -> PathBuf {
         self.state_dir.join("hub-secret-folders-added")
     }

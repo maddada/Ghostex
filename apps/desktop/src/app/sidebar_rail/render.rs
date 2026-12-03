@@ -14,7 +14,9 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
-use ghostex_gx_core::sidebar_rail::{RAIL_FOOT_ITEM, RAIL_ITEMS, RailSection, rail_item};
+use ghostex_gx_core::sidebar_rail::{
+    RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_USAGE_ITEM, RailSection, is_rail_foot_item, rail_item,
+};
 
 use super::model::*;
 use crate::GhostexGpuiApp;
@@ -302,8 +304,8 @@ impl GhostexGpuiApp {
                 ));
                 continue;
             }
-            // The gear's pin shows it at the foot, wherever it sits in the list.
-            let Some(item) = rail_item(key).filter(|item| item.key != RAIL_FOOT_ITEM) else {
+            // The gear's and Usage's pins show them at the foot, wherever they sit in the list.
+            let Some(item) = rail_item(key).filter(|item| !is_rail_foot_item(item.key)) else {
                 continue;
             };
             let state = self.sidebar_rail_item_state(item.key, cx);
@@ -374,7 +376,7 @@ impl GhostexGpuiApp {
         // views and the feed are no rail items (CDXC:Sidebar 2026-11-21 on gx-core's `RAIL_ITEMS`),
         // so an open view never shows here.
         let temporary = RAIL_ITEMS.iter().find(|item| {
-            !layout.contains(item.key) && on_rail(item.key) && {
+            !layout.contains(item.key) && !is_rail_foot_item(item.key) && on_rail(item.key) && {
                 let state = self.sidebar_rail_item_state(item.key, cx);
                 state.available && state.showing
             }
@@ -395,6 +397,25 @@ impl GhostexGpuiApp {
         let more = self.render_sidebar_rail_more_button(layout.top.len(), &appearance, cx);
         let usage = (!self.account_usage_meters().is_empty())
             .then(|| self.render_sidebar_rail_usage_toggle(&appearance, cx));
+        // CDXC:Sidebar 2026-12-03 DECISION in gx-core `RAIL_USAGE_ITEM`: while pinned, the Usage
+        // button is third from the bottom, over the Account usage switch and the gear.
+        let usage_window = layout
+            .contains(RAIL_USAGE_ITEM)
+            .then(|| self.sidebar_rail_item_state(RAIL_USAGE_ITEM, cx))
+            .filter(|state| state.available)
+            .map(|state| {
+                self.render_sidebar_rail_button(
+                    RAIL_USAGE_ITEM.to_string(),
+                    rail_item_face(RAIL_USAGE_ITEM),
+                    RailButtonLook {
+                        on: state.showing,
+                        temporary: false,
+                    },
+                    None,
+                    &appearance,
+                    cx,
+                )
+            });
         // CDXC:Sidebar 2026-11-25 DECISION in gx-core `RAIL_MENU_GROUPS`: while pinned, the
         // Settings gear is the rail's very last button, under the usage switch; it neither drags
         // nor takes drops, and its own menu only unpins it.
@@ -415,26 +436,49 @@ impl GhostexGpuiApp {
                     cx,
                 )
             });
-        let has_gear = gear.is_some();
+        // The foot's last button is in a slot with its own bottom pad (the gear, or Usage alone).
+        let has_gear = gear.is_some() || (usage.is_none() && usage_window.is_some());
         let has_foot = usage.is_some() || has_gear;
         let foot_drop_target = RailDropTarget {
             section: RailSection::Bottom,
             index: layout.bottom.len(),
         };
         let foot_slot = if has_foot {
+            // Usage and the gear come in their slots (`rail_drop_slot`), whose pads and line make
+            // up part of the rail's gap; the Account usage switch has none. Each space between two
+            // buttons is what is left of the rail's gap once their slots' share is taken.
+            let parts: Vec<(AnyElement, bool)> = usage_window
+                .map(|button| (button, true))
+                .into_iter()
+                .chain(usage.map(|button| (button, false)))
+                .chain(gear.map(|button| (button, true)))
+                .collect();
+            let mut children: Vec<AnyElement> = Vec::new();
+            let mut above_slotted: Option<bool> = None;
+            for (button, slotted) in parts {
+                if let Some(above) = above_slotted {
+                    let space = RAIL_GAP
+                        - if above { RAIL_SLOT_PAD_Y } else { 0.0 }
+                        - if slotted {
+                            RAIL_SLOT_PAD_Y + RAIL_DROP_LINE_HEIGHT
+                        } else {
+                            0.0
+                        };
+                    children.push(
+                        div()
+                            .h(px(space.max(0.0)))
+                            .flex_shrink_0()
+                            .into_any_element(),
+                    );
+                }
+                children.push(button);
+                above_slotted = Some(slotted);
+            }
             let foot = v_flex()
                 .id("ghostex-gpui-sidebar-rail-foot")
                 .w(px(RAIL_BUTTON))
                 .items_center()
-                // The gear comes in its slot (`rail_drop_slot`), whose top pad and line make up
-                // the rest of the rail's gap.
-                .gap(px(if has_gear {
-                    RAIL_GAP - RAIL_SLOT_PAD_Y - RAIL_DROP_LINE_HEIGHT
-                } else {
-                    RAIL_GAP
-                }))
-                .children(usage)
-                .children(gear)
+                .children(children)
                 .into_any_element();
             rail_drop_slot(foot, Some(foot_drop_target), cx)
         } else {

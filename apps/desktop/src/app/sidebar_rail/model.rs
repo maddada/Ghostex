@@ -113,6 +113,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "voiceCall" => "titlebar/headset.svg",
         "settings" => "titlebar/settings.svg",
         "theme" => "titlebar/palette.svg",
+        "usage" => "titlebar/chart-line.svg",
         _ => "titlebar/dots.svg",
     }
 }
@@ -132,6 +133,7 @@ pub(crate) fn rail_item_hotkey(key: &str) -> Option<&'static str> {
         "commands" => Some("openCommandPalette"),
         "settings" => Some("openSettings"),
         "voiceCall" => Some("toggleVoiceAgent"),
+        "usage" => Some("toggleUsageWindow"),
         _ => None,
     }
 }

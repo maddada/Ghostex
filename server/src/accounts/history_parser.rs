@@ -10,6 +10,23 @@ pub(super) struct Entry {
     pub day: NaiveDate,
     pub tokens: u64,
     pub sidechain: bool,
+    /// When the record was written (Unix seconds), for the Usage window's hourly and daily buckets.
+    pub at: i64,
+    /// The model that answered, as the transcript names it ("" when the transcript has none).
+    pub model: String,
+    /// The conversation the record belongs to, for the Usage window's session counts.
+    pub session: String,
+    pub parts: Parts,
+}
+
+/// One record's tokens by type, priced separately (usage_summary.rs). Codex counts its cached input
+/// inside `input_tokens`; here `input` is always the uncached part, so the four add up.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Parts {
+    pub input: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub output: u64,
 }
 
 #[derive(Default)]
@@ -20,6 +37,8 @@ pub(super) struct Parser {
     created: Option<i64>,
     previous: Option<u64>,
     detailed: bool,
+    /// Codex names the model in each turn's `turn_context`; its usage records don't.
+    model: String,
 }
 
 fn stamp(value: &Value) -> Option<DateTime<chrono::FixedOffset>> {
@@ -33,6 +52,19 @@ fn number(value: &Value, key: &str) -> u64 {
 fn codex_tokens(value: &Value) -> u64 {
     // Cached input and reasoning output are subsets, not additional tokens.
     number(value, "input_tokens").saturating_add(number(value, "output_tokens"))
+}
+
+fn codex_parts(value: &Value) -> Parts {
+    let cache_read = number(value, "cached_input_tokens");
+    let cache_write = number(value, "cache_write_input_tokens");
+    Parts {
+        input: number(value, "input_tokens")
+            .saturating_sub(cache_read)
+            .saturating_sub(cache_write),
+        cache_read,
+        cache_write,
+        output: number(value, "output_tokens"),
+    }
 }
 
 fn present(value: &Value) -> bool {
@@ -53,6 +85,7 @@ impl Parser {
             },
             Provider::Codex => [
                 b"session_meta".as_slice(),
+                b"turn_context",
                 b"task_started",
                 b"token_count",
                 b"token_usage_record",
@@ -93,11 +126,27 @@ impl Parser {
                 .or_else(|| record["uuid"].as_str())
                 .map(str::to_owned)
                 .unwrap_or_else(|| hex::encode(Sha256::digest(line)));
+            let timestamp = timestamp?;
             return Some(Entry {
                 key,
-                day: timestamp?.with_timezone(&Local).date_naive(),
+                day: timestamp.with_timezone(&Local).date_naive(),
                 tokens,
                 sidechain: record["isSidechain"] == true,
+                at: timestamp.timestamp(),
+                model: record["message"]["model"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                session: record["sessionId"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| file.to_owned()),
+                parts: Parts {
+                    input: number(usage, "input_tokens"),
+                    cache_read: number(usage, "cache_read_input_tokens"),
+                    cache_write: number(usage, "cache_creation_input_tokens"),
+                    output: number(usage, "output_tokens"),
+                },
             });
         }
         let payload = &record["payload"];
@@ -112,6 +161,12 @@ impl Parser {
                 || present(&payload["source"]["subagent"]);
             return None;
         }
+        if kind == "turn_context" {
+            if let Some(model) = payload["model"].as_str().filter(|m| !m.is_empty()) {
+                self.model = model.to_owned();
+            }
+            return None;
+        }
         if kind == "event_msg" && payload["type"] == "task_started" {
             if let (Some(started), Some(created)) = (
                 payload["started_at"].as_f64(),
@@ -123,7 +178,7 @@ impl Parser {
             }
             return None;
         }
-        let (key, tokens) = if kind == "token_usage_record" {
+        let (key, tokens, parts) = if kind == "token_usage_record" {
             self.detailed = true;
             if self.replay {
                 return None;
@@ -132,6 +187,7 @@ impl Parser {
             (
                 format!("response:{response}"),
                 codex_tokens(&payload["usage"]),
+                codex_parts(&payload["usage"]),
             )
         } else if kind == "event_msg" && payload["type"] == "token_count" && !self.detailed {
             let info = &payload["info"];
@@ -149,27 +205,41 @@ impl Parser {
                 return None;
             }
             let last = &info["last_token_usage"];
-            let tokens = if last.is_object() {
-                codex_tokens(last)
+            let (tokens, parts) = if last.is_object() {
+                (codex_tokens(last), codex_parts(last))
             } else {
-                totals?.saturating_sub(previous.unwrap_or(0))
+                // An old log with only running totals: its type split is unknown, so the whole
+                // step counts as uncached input (priced at the input rate).
+                let tokens = totals?.saturating_sub(previous.unwrap_or(0));
+                (
+                    tokens,
+                    Parts {
+                        input: tokens,
+                        ..Parts::default()
+                    },
+                )
             };
             let session = self.session.as_deref().unwrap_or(file);
             let snapshot = totals
                 .map(|t| t.to_string())
                 .unwrap_or_else(|| hex::encode(Sha256::digest(line)));
-            (format!("{session}:{snapshot}"), tokens)
+            (format!("{session}:{snapshot}"), tokens, parts)
         } else {
             return None;
         };
         if tokens == 0 {
             return None;
         }
+        let timestamp = timestamp?;
         Some(Entry {
             key,
-            day: timestamp?.with_timezone(&Local).date_naive(),
+            day: timestamp.with_timezone(&Local).date_naive(),
             tokens,
             sidechain: false,
+            at: timestamp.timestamp(),
+            model: self.model.clone(),
+            session: self.session.clone().unwrap_or_else(|| file.to_owned()),
+            parts,
         })
     }
 }

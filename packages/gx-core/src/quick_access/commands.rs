@@ -636,6 +636,7 @@ fn hotkey_action_icon(action: &J) -> &'static str {
         "reopenClosedSession" => "history",
         "openCommandsPanel" => "terminal-2",
         "openSettings" => "settings",
+        "toggleUsageWindow" => "chart-line",
         "openHotkeys" => "keyboard",
         "toggleScreenshotMode" => "camera",
         "toggleSidebarCollapsed" => "layout-sidebar",

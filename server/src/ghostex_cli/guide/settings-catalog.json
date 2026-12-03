@@ -10341,6 +10341,7 @@
         "hermes",
         "claude",
         "grok",
+        "usage",
         "settings"
       ],
       "agentWritable": false
@@ -10455,6 +10456,7 @@
         "openCommandsPanel": "cmd+j",
         "openCommandsPanelSecondKey": "shift+escape",
         "openSettings": "cmd+,",
+        "toggleUsageWindow": "cmd+u",
         "openExtensions": "",
         "openGhostexHelp": "",
         "toggleScreenshotMode": "",
@@ -16067,6 +16069,15 @@
       "windowsLinuxDefaultKey": "cmd+alt+shift+v",
       "terminalDefaultKey": "ctrl+alt+v",
       "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+v"
+    },
+    {
+      "id": "toggleUsageWindow",
+      "title": "Open Usage",
+      "description": "Open the Usage window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to close the window.",
+      "defaultKey": "cmd+u",
+      "windowsLinuxDefaultKey": "ctrl+alt+u",
+      "terminalDefaultKey": "cmd+u",
+      "windowsLinuxTerminalDefaultKey": "ctrl+alt+u"
     },
     {
       "id": "voiceCallAboutSession",

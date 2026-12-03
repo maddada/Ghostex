@@ -288,6 +288,21 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("toggleVoiceAgent")), ("kind", J::Str("toggleVoiceAgent"))]),
     },
+    // CDXC:AgentProviders 2026-12-03 DECISION:
+    // User (Q5864 "keys"): Cmd+U opens the Usage window and closes it again, as the other agent
+    // GUI's Usage page does; Commands lists it as Open Usage (the options page: "in Commands as
+    // Open Usage"). Ctrl+U is the terminal's erase-line on Windows and Linux, so there it is
+    // Ctrl+Alt+U. SEE-ALSO: apps/desktop/src/app/window/usage_window/.
+    HotkeyDefinition {
+        id: "toggleUsageWindow",
+        title: "Open Usage",
+        description: "Open the Usage window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to close the window.",
+        default_key: "cmd+u",
+        windows_linux_default_key: Some("ctrl+alt+u"),
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("toggleUsageWindow")), ("kind", J::Str("toggleUsageWindow"))]),
+    },
     // CDXC:VoiceMode 2026-10-23 DECISION:
     // User, asked "Where do you start a voice call about one session on the computer?", picked the header headset's arrow; every entry point also gets a hotkey with no key set (the question's note). Voice Call About This Session starts a voice call limited to the session the work area shows, or moves the open call to it.
     HotkeyDefinition {

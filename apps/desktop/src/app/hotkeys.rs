@@ -278,6 +278,7 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("openCommandsPanel", "cmd+j"),
     ("openCommandsPanelSecondKey", "shift+escape"),
     ("openSettings", "cmd+,"),
+    ("toggleUsageWindow", "cmd+u"),
     ("openExtensions", ""),
     ("openGhostexHelp", ""),
     ("toggleScreenshotMode", ""),
@@ -942,6 +943,8 @@ pub(crate) fn gpui_keyboard_owner_allows_hotkey(
             | "expandViewPanelFully"
             | "popOutSidePanel"
             | "toggleVoiceAgent"
+            // Open Usage opens and closes its window from any surface (window/usage_window/).
+            | "toggleUsageWindow"
             | "voiceCallAboutSession"
             | "holdToTalk"
             | "readAloudStop"

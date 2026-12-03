@@ -46,6 +46,23 @@ pub const RAIL_MENU_GROUPS: [&str; 3] = ["Go to", "Agents", "Appearance"];
 /// its own menu only unpins it.
 pub const RAIL_FOOT_ITEM: &str = "settings";
 
+/// The Usage button (app/window/usage_window/), which while pinned sits at the rail's foot above
+/// the Account usage switch and the gear, third from the bottom, rather than among the pins.
+///
+/// CDXC:Sidebar 2026-12-03 DECISION:
+/// User (Q5862 "foot", Q5863 "line"): "Should be pinned by default but this one when pinned
+/// appears as 3rd from bottom not at top area". So Usage is pinned by default (and on saved pins
+/// once, `pin_usage_on_saved_rail_pins` in packages/settings-catalog), drawn with the line chart at
+/// the foot over the Account usage switch whatever its place in `sidebarRailPins`, never dragged,
+/// and its own menu only unpins it, like the gear. Unpinned it is hidden; ⋯ (Go to) opens the
+/// window and pins it again.
+pub const RAIL_USAGE_ITEM: &str = "usage";
+
+/// Whether `key` is drawn at the rail's foot rather than among the pins.
+pub fn is_rail_foot_item(key: &str) -> bool {
+    key == RAIL_FOOT_ITEM || key == RAIL_USAGE_ITEM
+}
+
 /// Every item, in ⋯ menu order.
 ///
 /// CDXC:Sidebar 2026-11-21 DECISION:
@@ -59,6 +76,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("agentsHub", "Agents Hub", "Go to"),
     item("allAutomations", "All Automations", "Go to"),
     item("commands", "Commands", "Go to"),
+    item("usage", "Usage", "Go to"),
     item("settings", "Settings", "Go to"),
     item("hermes", "Hermes bots", "Agents"),
     item("claude", "Claude", "Agents"),
@@ -79,6 +97,7 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "hermes",
     "claude",
     "grok",
+    "usage",
     "settings",
 ];
 

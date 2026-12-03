@@ -557,6 +557,7 @@ impl GhostexGpuiApp {
                 native_docs: Default::default(),
                 canvas: Default::default(),
                 native_kanban: Default::default(),
+                usage_window: Default::default(),
                 session_popups: Default::default(),
                 side_panel_windows: crate::app::side_panel_window::SidePanelWindows::load(),
                 native_beads: None,

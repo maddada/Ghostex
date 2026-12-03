@@ -58,6 +58,22 @@ pub fn migrate_sidebar_rail_settings_once() {
     );
 }
 
+/// Pins Usage (the line chart at the rail's foot) on `sidebarRailPins` in an existing settings
+/// file, once, when the Usage window arrived (CDXC:Sidebar 2026-12-03 DECISION on
+/// `pin_usage_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs). The same shape as the
+/// gear's step, with its own marker, `sidebar-rail-usage-pinned`.
+pub fn migrate_sidebar_rail_usage_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths().sidebar_rail_usage_marker_file(),
+        ghostex_settings_catalog::pin_usage_on_saved_rail_pins,
+        (
+            "saved rail pins, usage pinned",
+            "no saved rail pins without usage",
+        ),
+        "pin Usage on the rail",
+    );
+}
+
 /// Runs `edit` over the settings file once, behind `marker`, writing the file when it changed
 /// something; `notes` are the marker's text when it did and when it did not, `what` the error's.
 fn edit_rail_pins_once(
