@@ -77,7 +77,8 @@ pub(super) fn with_current_block(html: String, policy: &str) -> String {
 /// A Ghostex App's version with an app's built-in block in place of the page block `prepare` wrote:
 /// the policy tag with `policy`, the theme, `app_api` (which must come before the bootstrap, since
 /// the bootstrap drops the `#gx-…` fragment the app API reads its launch token from), the bootstrap,
-/// the kit's look and the narrow-screen fit. No page API and no question kit: an app has no
+/// the media guard (media.rs: video and audio play only when the reader starts them), the kit's
+/// look and the narrow-screen fit. No page API and no question kit: an app has no
 /// questions or answers, it has `window.ghostex.app` (server/src/ghostex_apps/serve.rs).
 pub(crate) fn with_app_block(html: String, policy: &str, app_api: &str) -> String {
     let Some(range) = published_block(&html) else {
@@ -92,6 +93,7 @@ pub(crate) fn with_app_block(html: String, policy: &str, app_api: &str) -> Strin
     out.push_str(THEME_STYLE);
     out.push_str(app_api);
     out.push_str(PAGE_BOOTSTRAP);
+    out.push_str(MEDIA_SCRIPT);
     out.push_str(KIT_STYLE);
     out.push_str(FIT_STYLE);
     out.push_str(FIT_SCRIPT);
