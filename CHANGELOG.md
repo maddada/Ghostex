@@ -4,7 +4,11 @@
 
 ## 12.8.0 - 2026-12-03
 
-**Ghostex 12.8.0 is out.** Settings gets an icon rail with a page list, merged worktrees move into the coordinator's Links pop-out, Antigravity usage works on Windows, Claude chats in fast mode show the bolt, and a batch of crash and chat fixes, including terminals on macOS that no longer start by forking the app.
+**Ghostex 12.8.0 is out.** The side panel pops out into its own window, Settings gets an icon rail with a page list, hotkeys step through the Session Inbox, Claude Code and Codex get a Memory switch, merged worktrees move into the coordinator's Links pop-out, and a batch of crash, chat and Linux fixes.
+
+### 🪟 Side panel
+
+- **Pop the side panel out into its own window from its Expand button:** pages move without reloading, the window's title bar holds the tabs with Keep on Top and Bring Back, and closing the window brings the panel back. Each project keeps its own window.
 
 ### ⚙️ Settings
 
@@ -15,12 +19,24 @@
 - **Merged worktrees move into the coordinator's Links pop-out:** hover a coordinator to see its merged worktrees with Clean up and Keep, instead of a strip under its threads, on the computer and the phone.
 - **Coordinators never block on their own question tool:** a coordinator's question goes to your Needs you with its choices as buttons while the coordinator keeps working, and a decision ping without answer buttons is refused.
 - **Inbox rows show Details as an icon button:** a row whose question has details gets the same square button as Reply and Open.
+- **Six hotkeys step through the Session Inbox without the mouse:** next waiting page or question, previous question, answer above or below, pick or send, and type a note (Control+Option on macOS, Ctrl+Alt+Shift on Windows and Linux).
 - **Left rail buttons show their hotkeys:** hover Search, Commands, Settings or Voice Call in the rail to see its key, following your bindings.
 
 ### 💬 Chat
 
 - **Claude chats in fast mode show the bolt in the model pill (#1047):** as Codex chats already did, on the computer, the browser build and the phone, and the phone's Session details shows its areas as two folding sections.
+- **The "+" session mention list is one list with the closest match first:** most recent first before you type, and each row ends with its computer icon when sessions come from more than one computer.
+- **The "Branch changed" card above the chat box is off by default:** turn it back on in Settings > Chat > Branch changed card.
 - **Question forms and pages drop the "Other / none of these" row:** the note box under the choices is always ready for your own answer.
+
+### 🤖 Agents
+
+- **Claude Code and Codex get a Memory switch in Settings > Agents:** one per computer, this one or a connected remote one.
+
+### 🐧 Linux
+
+- **Agents installed with pacman, apt or dnf get a real Update in Settings > Updates:** it asks for your password with the system prompt, then installs the newer package.
+- **An idle Browser no longer redraws the window every 2.5 seconds,** which fixes the Browser flickering on Hyprland and XWayland (#1066).
 
 ### 📊 Accounts and usage
 
@@ -32,6 +48,8 @@
 - **A sent message shows once and stays until the agent records it (#1049, #1050),** Antigravity sub-agents no longer take over their lead's session (#1048), and Ghostex AI's chat no longer jumps to another project while you type (#1061).
 - **Windows opens remote Mac sessions with long or non-Latin titles (#1046),** a terminal that can't start says why, and Settings stays on screen on Hyprland with mixed-scale monitors (#1051).
 - **The Updates list shows why an update failed when you point at its icon,** and agents installed by Linux's package manager (such as Omarchy's Claude and Codex) are no longer updated with the wrong command.
+- **Git menu: Sync upstream works in a repo with submodules,** pulling a branch that is only behind and bringing moved submodules along, and the menu keeps showing its state while it reads.
+- **The Notifications bell is off by default:** Settings > Extensions > Notifications turns it back on, and the app icon's unread count needs it.
 - **Hidden voice approvals name only known tools,** thanks to @cagatay-io.
 
 ## 12.7.0 - 2026-12-02
