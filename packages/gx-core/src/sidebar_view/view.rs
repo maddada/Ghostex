@@ -954,6 +954,11 @@ pub struct SessionRow {
     /// A GBot chat Chief of Staff opened (gxserver's `gbotsChat.openedBy`): its row carries a small
     /// "Chief" tag under the bot (apps/desktop/src/app/native_sidebar/gbots_rows.rs).
     pub opened_by_chief: bool,
+    /// An imported chat's small tag after its title: `Read-only` for read-only history, else the
+    /// app it came from (`Claude App`, `T3 Code`); `None` for a chat Ghostex started or one
+    /// imported from the Claude Code CLI, which Ghostex runs itself
+    /// (apps/desktop/src/app/native_sidebar/import_card.rs).
+    pub imported_tag: Option<&'static str>,
     /// gxserver's `sidebarOrder`: the manual place the Project sidebar gives the row among its
     /// project's rows (and the order of its Pinned), which the Unified sidebar's pinned cards
     /// follow too (unified_sidebar/build.rs). `None` when the row has none.

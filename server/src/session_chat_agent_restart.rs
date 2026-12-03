@@ -44,6 +44,9 @@ pub(crate) async fn restart(
         Some(crate::zmx::LOST_FOLDER_ACCESS_ACTION_RESTART) => {
             return crate::zmx::restart_after_lost_folder_access(state, params).await
         }
+        Some(crate::chat_import::notice::ACTION_START_NEW_CHAT) => {
+            return crate::chat_import::notice::answer_start_new_chat(state, params).await
+        }
         Some(crate::memory_guard::ACTION_RESUME) => {
             return crate::server::resume_after_memory_stop(state, params).await
         }

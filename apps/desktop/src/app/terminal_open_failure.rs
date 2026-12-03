@@ -50,6 +50,16 @@ pub(crate) fn terminal_open_failure_words(
             },
         };
     }
+    // CDXC:ChatImport 2026-12-03 DECISION:
+    // An imported chat whose agent no longer has its transcript (the import page's read-only
+    // chats) has no agent to resume; it is read in Native chat, where a button starts a new chat
+    // from its summary. So the refusal names that, not a reconnect failure.
+    if code == Some(RESTORE_BLOCKED_READ_ONLY_IMPORT) {
+        return TerminalOpenFailureWords {
+            title: "This chat is read-only",
+            message: "It was imported after its agent's history was gone, so it can't resume. Read it in Native chat, or start a new chat from its summary there.".to_string(),
+        };
+    }
     if code == Some("notFound") {
         return TerminalOpenFailureWords {
             title: "This terminal no longer exists",
@@ -105,6 +115,11 @@ impl GhostexGpuiApp {
             if opened_by_user {
                 self.open_folder_popover_for_local_project(&key.project_id, cx);
             }
+            return;
+        }
+        // A read-only imported chat: its chat already says so on its card, with Start new chat
+        // with summary, so opening it shows the chat and no notice.
+        if error.code.as_deref() == Some(RESTORE_BLOCKED_READ_ONLY_IMPORT) {
             return;
         }
         let words = terminal_open_failure_words(

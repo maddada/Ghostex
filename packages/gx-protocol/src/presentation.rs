@@ -1281,6 +1281,14 @@ pub struct PresentationSession {
     /// for every other session and while GBots are off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gbots_chat: Option<PresentationGbotsChat>,
+    /// The app an imported chat came from (`claudeCode`, `claudeDesktop`, `t3Code`;
+    /// server/src/chat_import); absent for every chat Ghostex started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_from: Option<String>,
+    /// An imported chat kept as read-only history: its agent's own history was gone, so it can be
+    /// read but never resumed (server/src/chat_import/notice.rs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub imported_read_only: bool,
     /// `coordinator` for a coordinator session, `thread` for a session a coordinator started;
     /// absent otherwise. A coordinator that is also another coordinator's thread says
     /// `coordinator` and still carries the thread fields below.

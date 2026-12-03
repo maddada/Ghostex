@@ -1183,9 +1183,9 @@ Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
 Top chrome holds tag filters, Spaces, and the sidebar's menu (More Options, the
 three-lines button at the top of the sidebar): Sort & Filter and Collapse All;
 then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
-Connect a Computer and Keep Awake (while it is switched on); then, between lines,
-Join Discord and Send Bug / Feedback; then two submenus: Tools (Import Sessions,
-Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
+Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (while it is
+switched on); then, between lines, Join Discord and Send Bug / Feedback; then two
+submenus: Tools (Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
 for Updates, Restart Ghostex and the Quit rows); and Settings as the last row
 (there is no Settings gear at the bottom of the sidebar). Add Project is
 the folder button right of Search; it is the menu's first row only while the
@@ -1993,8 +1993,8 @@ first, and repeats send only turns added since the last Bring back:
   same thing, and Settings is the sidebar menu's last row
   (Cmd+, opens it too).
   The Search button at the top of the sidebar opens Quick Access > Sessions,
-  which lists past conversations from every agent CLI with resume and fork;
-  Import Sessions (Tools in the sidebar's menu) opens it on External. History in a project's menu (its ⋯ button or a
+  which lists past conversations from every agent CLI with resume and fork,
+  with the ones from outside Ghostex on its External tab. History in a project's menu (its ⋯ button or a
   right-click on the project) opens Quick Access > Sessions with that project
   selected and Closed active, ready to search sessions you closed. Enter or a
   click on a closed session brings it back and keeps Quick Access open, so you
@@ -2024,12 +2024,24 @@ first, and repeats send only turns added since the last Bring back:
   (`hermes chat -q`) are left out.
 - Import Chats brings chats from Claude Code (the CLI and the Claude desktop
   app's Code tab) and T3 Code into the sidebar, each inside its project folder
-  as a sleeping chat with its original title and date. Opening one resumes it
+  as a sleeping chat with its original title and date. In the desktop app it is
+  Import Chats... in the sidebar's menu (More Options, the three-lines button):
+  one window lists each app with its new chats and the ones already in Ghostex,
+  a date range (Last 7 days, Last 30 days, All time), Skip duplicates, Active
+  folders and the projects to bring in, then imports with live progress.
+  Onboarding offers the same as its Import chats step (right after Agents, only
+  when one of those apps has chats on this computer), and while you have fewer
+  than three chats a "Bring your chats over" card under Add Project offers it
+  until you import or dismiss it. Imported rows from the Claude desktop app or
+  T3 Code carry a small "Claude App" or "T3 Code" tag, and read-only ones a
+  "Read-only" tag. Opening one resumes it
   with the agent it was made with (`claude --resume <id>`, or `codex resume
   <id>` for a T3 Code Codex chat), in Native chat when that is on. A chat whose
   agent transcript is gone (a T3 Code thread whose Claude or Codex history was
-  cleaned up) comes in as read-only history: its messages and pictures show,
-  and sending to it says to start a new chat. Chats whose project folder no
+  cleaned up) comes in as read-only history: its messages and pictures show in
+  Native chat with a "Start new chat with summary" button, which starts a new
+  chat of the same agent in the project with the old chat's handover waiting in
+  its message box, and sending to it says to start a new chat. Chats whose project folder no
   longer exists are left out unless you include them, and then come in
   read-only too. Only local Claude desktop app sessions are listed: cloud
   sessions live only on Anthropic's servers, and Cowork sessions are not
@@ -4062,8 +4074,8 @@ copy they have), and hides your Claude and Codex
 accounts (Cursor, Copilot and Antigravity stay); the rest of Ghostex keeps working, and Allow
 on the same row turns them back on. Until you choose, Ghostex reads them as
 before. **Read chats from outside
-Ghostex** (on by default) lets Search by Prompt, Import Sessions (Quick Access >
-Sessions > External), session search and the Last 30 days chart also use the
+Ghostex** (on by default) lets Search by Prompt, Import Chats, Quick Access >
+Sessions > External, session search and the Last 30 days chart also use the
 chats you had outside Ghostex. Turned off, they use only chats started in
 Ghostex, and chats imported earlier are hidden. Both reach your other computers
 on this version, even with Settings > Sync off, and both keep your choice when you reset all

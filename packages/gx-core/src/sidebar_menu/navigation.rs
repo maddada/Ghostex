@@ -31,6 +31,8 @@ pub const EXPAND_ALL_ICON: &str = "arrows-diagonal";
 /// The menu's Commands row, which opens Quick Access on its Commands tab; the host adds the
 /// hotkey's current binding as the row's hint.
 pub const COMMANDS_ACTION: &str = "commands";
+/// Opens the Import Chats window (CDXC:ChatImport).
+pub const IMPORT_CHATS_ACTION: &str = "importChats";
 
 /// The menu's Add Project row, which the host leaves out while the top row shows its Add project
 /// button.
@@ -379,6 +381,13 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         "device-laptop",
         "connectComputer",
     ));
+    // CDXC:ChatImport 2026-12-03 DECISION: User (import page Q6000 A): Import Chats... sits right
+    // below Connect a Computer with a New tag, grouping the rows that bring things into Ghostex, and
+    // the old Tools > Import Sessions row leaves Tools so there is one place only.
+    // It reads this computer's folders, so only the desktop app offers it (not a page in a browser).
+    if input.host.app_lifecycle {
+        more.push(intent("Import Chats...", "download", IMPORT_CHATS_ACTION).with_tag("New"));
+    }
     if input.settings.keep_awake_enabled && !input.settings.hide_keep_awake_titlebar_control {
         let active = input.host.keep_awake_minutes;
         let mut children: Vec<MenuItem> = KEEP_AWAKE_OPTIONS
@@ -433,17 +442,17 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     more.push(intent("Send Bug / Feedback", "message-circle", "feedback"));
     more.push(MenuItem::separator());
 
-    let mut tools = vec![
-        // Search by Prompt left Tools on 2026-11-27 (CDXC:Sessions in gx-core sidebar_rail.rs).
-        intent("Import Sessions", "download", "importSessions"),
-    ];
+    // Search by Prompt left Tools on 2026-11-27 (CDXC:Sessions in gx-core sidebar_rail.rs), and
+    // Import Sessions on 2026-12-03 for Import Chats... above (CDXC:ChatImport).
+    let mut tools = Vec::new();
     if input.host.menu_panels {
-        tools.push(MenuItem::separator());
         tools.push(panel("Extensions", "puzzle", MENU_PANEL_EXTENSIONS));
         tools.push(panel("Dev servers", "world", MENU_PANEL_DEV_SERVERS));
         tools.push(panel("Resources", "device-desktop", MENU_PANEL_RESOURCES));
     }
-    more.push(MenuItem::submenu("Tools", "tools", tools).with_beside());
+    if !tools.is_empty() {
+        more.push(MenuItem::submenu("Tools", "tools", tools).with_beside());
+    }
 
     if input.host.app_lifecycle {
         let mut app = Vec::new();

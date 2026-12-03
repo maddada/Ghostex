@@ -10820,7 +10820,7 @@
     {
       "key": "readChatsOutsideGhostex",
       "title": "Read chats from outside Ghostex",
-      "subtitle": "Search by Prompt, Import Sessions, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.",
+      "subtitle": "Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "agentReads",

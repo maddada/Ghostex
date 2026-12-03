@@ -21,6 +21,9 @@ pub(crate) struct Filters {
     pub(crate) include_missing_folders: bool,
     /// The project folders to take; `None` is all of them.
     pub(crate) projects: Option<HashSet<String>>,
+    /// Project folders the user unticked on the import screen, so a project that a wider date
+    /// range brings in starts ticked.
+    pub(crate) exclude_projects: HashSet<String>,
 }
 
 impl Filters {
@@ -57,6 +60,16 @@ impl Filters {
                     .map(str::to_string)
                     .collect()
             });
+        let exclude_projects = params
+            .get("excludeProjects")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             sources,
             range,
@@ -64,7 +77,16 @@ impl Filters {
             skip_duplicates: flag("skipDuplicates", true),
             include_missing_folders: flag("includeMissingFolders", false),
             projects,
+            exclude_projects,
         }
+    }
+
+    fn takes_project(&self, key: &str) -> bool {
+        !self.exclude_projects.contains(key)
+            && self
+                .projects
+                .as_ref()
+                .is_none_or(|projects| projects.contains(key))
     }
 
     fn in_range(&self, candidate: &Candidate) -> bool {
@@ -97,12 +119,7 @@ pub(crate) fn select<'a>(
         .filter(|candidate| filters.sources.contains(&candidate.source) && filters.shown(candidate))
         .map(|candidate| (candidate, known.contains(candidate)))
         .filter(|(_, already)| !(*already && filters.skip_duplicates))
-        .filter(|(candidate, _)| {
-            filters
-                .projects
-                .as_ref()
-                .is_none_or(|projects| projects.contains(&candidate.project_key()))
-        })
+        .filter(|(candidate, _)| filters.takes_project(&candidate.project_key()))
         .collect()
 }
 
@@ -163,7 +180,7 @@ pub(crate) fn summarize(
                 "path": path,
                 "folderExists": folder_exists,
                 "chats": chats,
-                "selected": filters.projects.as_ref().is_none_or(|picked| picked.contains(&key)),
+                "selected": filters.takes_project(&key),
             })
         })
         .collect();

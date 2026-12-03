@@ -14,6 +14,7 @@
 
 mod claude_desktop;
 mod locations;
+pub(crate) mod notice;
 mod plan;
 mod read_only;
 mod t3_code;

@@ -962,6 +962,10 @@ fn build_session(
     if row.opened_by_chief {
         details.insert("openedByChief".to_string(), Value::Bool(true));
     }
+    // An imported chat's source tag (native_sidebar/import_card.rs `imported_tag`).
+    if let Some(tag) = row.imported_tag {
+        details.insert("importedTag".to_string(), Value::String(tag.to_string()));
+    }
     // The coordinator tree (gx-core `RowNesting`), drawn by native_sidebar/threads.rs.
     if row.is_coordinator {
         details.insert("isCoordinator".to_string(), Value::Bool(true));

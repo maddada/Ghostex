@@ -67,6 +67,10 @@ impl GhostexGpuiApp {
                         })),
                     )
                 })
+                // A new user's import card (native_sidebar/import_card.rs).
+                .when(add_project, |column| {
+                    column.children(self.render_native_sidebar_import_card_for(0, appearance, cx))
+                })
         });
         let drafts = (!unified.drafts.is_empty()).then(|| UnifiedShelfView {
             shelf: ghostex_gx_core::unified_sidebar::UnifiedShelf::Drafts,

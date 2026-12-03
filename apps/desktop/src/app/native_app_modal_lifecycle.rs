@@ -388,6 +388,9 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::Feedback => {
                 self.open_gpui_feedback_modal(false, cx);
             }
+            GpuiAppModalKind::ImportChats => {
+                self.open_gpui_import_chats_modal(cx);
+            }
             GpuiAppModalKind::CreateLinearTicket => {
                 self.open_gpui_create_linear_ticket_modal(open_message, cx);
             }

@@ -249,6 +249,20 @@ pub(crate) fn project_presentation_session(
     output.insert("activity".to_string(), Value::String(activity.clone()));
     // A GBot's chat: its bot and who opened it (server/src/gbots/presentation.rs).
     crate::gbots::insert_gbots_session_presentation(session, &mut output);
+    // An imported chat: the app it came from, and whether it is read-only history
+    // (server/src/chat_import), for its row's source tag.
+    if let Some(from) = session
+        .pointer(&format!(
+            "/runtimeSettings/{}",
+            crate::chat_import::IMPORTED_FROM_KEY
+        ))
+        .and_then(Value::as_str)
+    {
+        output.insert("importedFrom".to_string(), Value::String(from.to_string()));
+        if crate::chat_import::is_read_only_import(session) {
+            output.insert("importedReadOnly".to_string(), Value::Bool(true));
+        }
+    }
     // The open ```questions forms and question pages count too, while the agent works as well
     // (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions.rs). Only a running
     // session publishes them; `attention.kind` reads them in every lifecycle state.
