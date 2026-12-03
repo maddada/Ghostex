@@ -255,7 +255,7 @@ Put everything on one Live page with Requests and Messages sections and one card
 
 1. Run `ghostex computers` to see reachable computers, then ask the user in one Ghostex question form (a ```questions block, checked with `ghostex visual check`; run `ghostex visual guide forms` if needed): which computer or computers to run on, which model to use for UI work and which for non-UI work (recommended defaults: Claude Opus high for UI, Neon high through the Antigravity agent for non-UI), and the max parallel threads per computer (recommended default: 3). Wait for the answers before starting workers.
 
-2. Split the request into one Markdown requirement file per item in `~/.local/share/agent-work/<project>/<task>/reqs/` (the user's decision, design picks, verbatim note, research and a Status block), plus `tracker.md` in that task folder: one row per item with state (todo, in progress, PR open, merged, blocked, dropped), thread ref, machine, model, branch, PR link and note. Group tightly related items into one PR.
+2. Split the request into one Markdown requirement file per item in `~/.local/share/agent-work/<project>/<task>/reqs/` (the user's decision, design picks, verbatim note, research and a Status block), plus `tracker.md` in that task folder: one row per item with state (todo, in progress, PR open, merged, blocked, dropped), thread ref, machine, model, branch, PR link and note. Group tightly related items into one PR. Add one coordinator Work item for the whole job (`ghostex coordinator item add "<job>"`) and keep it open until no item is left to do: attach each worker thread to it, and keep its `item now` line saying how many are left ("12 of 34 left: 3 in progress, 9 to start"), so the end-of-turn check keeps naming it.
 
 3. Message each chosen computer's main coordinator first (`ghostex agents send --main-coordinator --computer <name> --path <checkout> ...`) about branch rules and what not to disturb; if it cannot answer (such as a usage limit), carry on with safe defaults.
 
@@ -265,7 +265,7 @@ Put everything on one Live page with Requests and Messages sections and one card
 
 6. Workers on another computer cannot read the coordinator's files: paste the worker rules and the requirement text into each brief. Mock pages for new UI get committed on the worker's branch so you can fetch and publish them.
 
-7. New visible UI gets the user's OK on a Live page (`ghostex show`) before it is built; combine several items' questions into one page. Ask every question through Ghostex forms, item asks or Live pages, never plain text.
+7. New visible UI gets the user's OK on a Live page (`ghostex show`) before it is built; combine several items' questions into one page. Make those pages in the next round, never park an item because it needs one. Ask every question through Ghostex forms, item asks or Live pages, never plain text.
 
 8. Security-sensitive work (auth, tokens, permissions, merge actions) gets a review thread before it is marked ready.
 

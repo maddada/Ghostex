@@ -57,6 +57,9 @@ const PANEL_RECENT_DAYS: i64 = 3;
 /// A Waiting item the coordinator has not rechecked for this long is named in `item list` and
 /// `status` until it does (`recheck_reason`).
 const RECHECK_WAITING_DAYS: i64 = 2;
+/// A Later item with no running thread that the coordinator has not touched for this long is
+/// named in `item list --check` and `status` until it does (`parked_reason`).
+const RECHECK_PARKED_DAYS: i64 = 3;
 /// Where the delivery events are kept (the `metadata` table): `{projectId: {kind: Delivery}}`.
 const DELIVERIES_KEY: &str = "coordinatorDeliveries";
 
@@ -1428,6 +1431,8 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     }
     if let Some(reason) = recheck_reason(item, status, context, Utc::now()) {
         out["recheck"] = json!(reason);
+    } else if let Some(reason) = parked_reason(item, status, context, Utc::now()) {
+        out["parked"] = json!(reason);
     }
     if let Some(hint) = quiet_hint(&item.threads, status, context) {
         out["quiet"] = json!(hint);
@@ -1578,6 +1583,38 @@ fn recheck_reason(
         }
         _ => None,
     }
+}
+
+/// "Later 4d with no thread": a Later item no thread is working or waiting on, which the
+/// coordinator has not touched (any item command) for `RECHECK_PARKED_DAYS`. Any item command
+/// restarts the count, so it comes back once every 3 days, not every turn.
+///
+/// CDXC:Coordinators 2026-12-03 DECISION:
+/// User picked "Raise threadless Later items again after 3 days" (Q5818) after the side panel
+/// pop-out and 34 other items sat parked from 28 Nov to 3 Dec: the check raised a Later item
+/// only when its threads finished, so one with no thread (W32, parked since 15 Nov) was never
+/// raised again. It now comes back after 3 days, to be started, asked about or dropped.
+fn parked_reason(
+    item: &WorkItem,
+    status: &str,
+    context: &WorkContext<'_>,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    if item.for_thread || status != "later" {
+        return None;
+    }
+    let running = item
+        .threads
+        .iter()
+        .filter_map(|thread| context.thread(thread))
+        .any(|row| matches!(text(row, "state").as_str(), "working" | "waiting"));
+    if running {
+        return None;
+    }
+    let days = now
+        .signed_duration_since(parse_time(checked_at(item))?)
+        .num_days();
+    (days >= RECHECK_PARKED_DAYS).then(|| format!("Later {days}d with no thread"))
 }
 
 fn recent(at: &str, now: DateTime<Utc>, days: i64) -> bool {
@@ -1756,6 +1793,18 @@ pub fn idle_notice(work: &Value) -> Option<String> {
         parts.push(format!(
             "Recheck: {}. Has it happened or shipped? Finish it (`item done {first} \"<line>\"`), say what it waits on now (`item wait {first} --on ...`), ask the user (`item ask`) or park it (`item edit {first} --status parked`). Any item command on it counts as a recheck.",
             recheck.join("; ")
+        ));
+    }
+    let parked: Vec<String> = rows
+        .iter()
+        .filter(|item| !text(item, "parked").is_empty())
+        .map(|item| format!("{} ({})", named(item), text(item, "parked")))
+        .collect();
+    if !parked.is_empty() {
+        let first = first(&parked);
+        parts.push(format!(
+            "Parked with no thread: {}. Start it (`start-thread`, then `item edit {first} --thread <ref>`), ask the user whether to keep it (`item ask`) or drop it (`item drop {first}`). Any item command on it puts this off for {RECHECK_PARKED_DAYS} days.",
+            parked.join("; ")
         ));
     }
     (!parts.is_empty()).then(|| parts.join("\n"))

@@ -335,9 +335,10 @@ WORK ITEMS
   another item, a question (an ask, or a tag a page or form asked in the
   chat) or an event clears itself once that finishes, is answered or happens
   (the coordinator has the ball again). A wait on words never clears: item
-  list and status name it for a recheck after 2 days without a change, and a
-  Later item whose threads are all done until you change it; any item
-  command on it counts as a recheck. Who has the ball (You, the coordinator, a
+  list and status name it for a recheck after 2 days without a change, a
+  Later item whose threads are all done until you change it, and a Later
+  item with no running thread after 3 days without a change (start it, ask
+  or drop it); any item command on it counts as a recheck. Who has the ball (You, the coordinator, a
   thread, what it waits on) follows from the status.
   add starts an item (Later until something moves it; --now starts it In progress)
   and prints its W number; --thread attaches a thread (repeat it for more).
