@@ -82,6 +82,8 @@ serde_json = { version = "1", features = ["raw_value"] }
 sha1 = "0.11"
 sha2 = "0.11"
 subtle = "2"
+# Unpacks signed component archives in process (server/src/components/mod.rs); already in Cargo.lock.
+tar = "0.4"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 toml_edit = "0.25"
