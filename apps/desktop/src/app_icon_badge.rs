@@ -23,12 +23,17 @@ struct BadgeState {
 
 static STATE: LazyLock<Mutex<BadgeState>> = LazyLock::new(|| Mutex::new(BadgeState::default()));
 
+/// CDXC:Extensions 2026-12-03 WHY:
+/// The badge mirrors the bell's unread count, and only opening the bell's panel marks rows seen.
+/// With the bell off (its default since 2026-12-03, packages/settings-catalog defaults.rs) a count
+/// on the app icon could never be cleared, so the badge is off whenever the bell is.
 pub(crate) fn enabled_in_settings() -> bool {
     shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get(SHOW_APP_ICON_UNREAD_BADGE_SETTINGS_KEY)
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(true)
+        && crate::notification_feed::notification_bell_enabled_in_settings()
 }
 
 /// Updates the OS app icon badge to `count` (or 0 when the setting is off).

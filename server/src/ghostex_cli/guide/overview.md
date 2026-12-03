@@ -51,8 +51,8 @@ hotkeys Every shortcut and its default binding
   Ghostex, and Quit Ghostex & BG Service, which also stops the background
   service and every session; Tools holds Import
   Sessions, Extensions, Dev servers and Resources). The
-  sidebar's top row holds Search, Add project, the Notifications bell and that
-  menu button. Under it, the New session button (Cmd+N) starts a one-click chat
+  sidebar's top row holds Search, Add project, the Notifications bell (off by
+  default, Settings > Extensions) and that menu button. Under it, the New session button (Cmd+N) starts a one-click chat
   draft with a setup bar above the message box to pick the project, folder,
   branch, or the No project and Coordinator toggle pills; the agent and model
   are picked from the model pill at the bottom left (Option+P, or Option+A). The bottom of the sidebar holds your

@@ -205,7 +205,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Terminal")),
     ]),
     J::Obj(&[
-        ("description", J::Str("A bell in the sidebar's top row that lists what your agents finished or need from you.")),
+        ("description", J::Str("A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default.")),
         ("category", J::Str("header-buttons")),
         ("id", J::Str("notifications")),
         ("placement", J::Str("titlebar-button")),

@@ -8083,8 +8083,8 @@ off by default. Enable it under Settings > Notifications > Sounds to also hear a
 short sound when copying from a terminal, a chat message, the chat composer
 (including its right-click Copy menu), a copy button, or a menu (`copySound`).
 
-On the computer, the Notifications bell sits in the sidebar's top row, just before the sidebar
-menu button, and shows how many notifications are unread; the badge turns red while a
+On the computer, the Notifications bell is off by default; turn it on in Settings > Extensions
+(Notifications). It sits in the sidebar's top row, just before the sidebar menu button, and shows how many notifications are unread; the badge turns red while a
 permission or approval request waits for your answer. Click it to open the Notifications
 panel: one row per session, newest first, saying whether the agent finished a
 turn, needs your input or failed, with the last thing it said. A Not sent row stays
