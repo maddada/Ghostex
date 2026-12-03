@@ -334,8 +334,8 @@ describe('pinned toolchain values track the workflows', () => {
   });
 
   /*
-   * Every gxserver Linux package carries (and every Linux desktop package seals
-   * as its on-demand component) a tailcat that server/package-remote-linux.mjs builds with
+   * Every gxserver Linux package, and through it every Linux desktop package,
+   * carries a tailcat that server/package-remote-linux.mjs builds with
    * `go install <module>@<pin>`. The pin there, the one Settings installs, the
    * oldest version clients dial with, and the Go the release jobs set up must
    * agree with TOOLCHAIN, so a pin change is a declared input of every product

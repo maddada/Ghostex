@@ -116,14 +116,6 @@ pub(super) async fn route_control_http(
                 &body_json,
             )
         }
-        crate::tailcat::helper_notice::EASY_CONNECT_HELPER_NOTICE_ENDPOINT => {
-            crate::tailcat::helper_notice::handle_http(
-                &state.paths,
-                endpoint.path,
-                request_id,
-                &body_json,
-            )
-        }
         crate::audit::SECURITY_LOG_ENDPOINT => {
             crate::audit::handle_security_log_http(endpoint.path, request_id, &body_json).await
         }

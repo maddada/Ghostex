@@ -142,6 +142,8 @@ impl GhostexGpuiApp {
             self.native_app_modal
                 .as_ref()
                 .map(|modal| modal.window.into()),
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            self.cef_component_window.map(Into::into),
         ]
         .into_iter()
         .flatten()

@@ -119,15 +119,9 @@ pub(crate) fn current_platform() -> Result<String, String> {
     Ok(format!("{os}-{arch}"))
 }
 
-/// Where a component archive is downloaded from: GitHub's release downloads, or
-/// `GHOSTEX_ON_DEMAND_BASE_URL` (any address in debug builds; an https one in release builds,
-/// where a tester serves a build-only run's archives, tooling/release-gpui/linux-publish-components.sh).
-/// Every archive is still checked against the sealed size, digest and signature.
 pub(crate) fn download_url(repo: &str, tag: &str, asset_name: &str) -> String {
     let base = env::var("GHOSTEX_ON_DEMAND_BASE_URL")
-        .ok()
-        .filter(|base| cfg!(debug_assertions) || base.starts_with("https://"))
-        .unwrap_or_else(|| format!("https://github.com/{repo}/releases/download"));
+        .unwrap_or_else(|_| format!("https://github.com/{repo}/releases/download"));
     format!("{}/{tag}/{asset_name}", base.trim_end_matches('/'))
 }
 

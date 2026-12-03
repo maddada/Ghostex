@@ -13,10 +13,8 @@ value through set_property, which unloads the modules the same way.
 This executable exports g_object_set and g_module_close. The empty pin is
 ignored. If an unload still reaches g_module_close, those modules stay
 mapped and their callbacks keep running real code. Every other call is
-forwarded. The app loads libcef.so with RTLD_GLOBAL after it starts
-(src/cef/linux_libcef_loader.rs), and the executable comes first in the
-global lookup order, so libcef's calls reach these definitions; LD_PRELOAD
-set from main is too late.
+forwarded. libcef.so is DT_NEEDED, so the symbols have to be in the
+executable; LD_PRELOAD set from main is too late.
 */
 
 #define _GNU_SOURCE

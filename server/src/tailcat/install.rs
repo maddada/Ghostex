@@ -12,8 +12,8 @@ use serde::Deserialize;
 use crate::paths::GxserverPaths;
 
 use super::{
-    binary::managed_tailcat_binary, read_tailcat_binary_version, resolve_host_tailcat_binary,
-    start_tailcat_from_persisted_state, TailcatRuntime,
+    binary::managed_tailcat_binary, read_tailcat_binary_version, resolve_client_tailcat_binary,
+    resolve_host_tailcat_binary, start_tailcat_from_persisted_state, TailcatRuntime,
 };
 
 /// The tailcat version this gxserver installs, and the newest Settings > Updates offers.
@@ -73,15 +73,6 @@ type Step<T> = Result<T, Failure>;
 
 const NO_NETWORK: &str = "Ghostex couldn't download what the Easy Connect helper needs. Check that this computer is online, then try again.";
 const BUILD_FAILED: &str = "The Easy Connect helper didn't build on this computer. Try again; if it fails the same way, send feedback so we can look at it.";
-#[cfg(target_os = "linux")]
-const DOWNLOAD_REFUSED: &str = "The Easy Connect helper download didn't pass Ghostex's safety checks, so it wasn't installed. Try again; if it fails the same way, send feedback so we can look at it.";
-
-/// The prebuilt helper a Linux release seals as an on-demand component (`components.tailcat` in
-/// on-demand-resources.json, tooling/tailcat/build-component.sh).
-#[cfg(target_os = "linux")]
-const TAILCAT_COMPONENT: &str = "tailcat";
-#[cfg(target_os = "linux")]
-const TAILCAT_COMPONENT_TITLE: &str = "Easy Connect helper";
 
 /// Whether the build's output says it couldn't reach the network (the Go module proxy).
 fn looks_offline(output: &str) -> bool {
@@ -113,22 +104,7 @@ pub(crate) fn start_installation(paths: GxserverPaths, runtime: TailcatRuntime) 
     start_job(paths, runtime, false);
 }
 
-/// At gxserver's start on Linux: Easy Connect is on and no helper is left, which is what a
-/// computer that hosted with the copy an older Linux package carried finds after updating to a
-/// package without it (CDXC:RemotePairing 2026-12-03 below), so the helper downloads again. The
-/// same version from the same saved key serves the same address, so paired devices reconnect.
-#[cfg(target_os = "linux")]
-pub(crate) fn install_helper_missing_at_start(paths: &GxserverPaths, runtime: &TailcatRuntime) {
-    if crate::components::sealed(TAILCAT_COMPONENT).is_none() {
-        return;
-    }
-    let status = super::read_tailcat_status_payload_for_paths(paths, runtime);
-    if status.enabled && !status.binary_found {
-        start_installation(paths.clone(), runtime.clone());
-    }
-}
-
-/// Builds (Linux: downloads) the pinned helper again over Ghostex's own install and, when Easy Connect hosts with
+/// Builds the pinned helper again over Ghostex's own install and, when Easy Connect hosts with
 /// it, starts the helpers again on it (`update`). `false` when an install or update already runs.
 pub(crate) fn start_update(paths: GxserverPaths, runtime: TailcatRuntime) -> bool {
     start_job(paths, runtime, true)
@@ -208,17 +184,18 @@ impl Drop for InstallDirectory {
 }
 
 fn install(paths: &GxserverPaths) -> Step<()> {
-    // Only Ghostex's own install counts as installed: a `tailcat` elsewhere (PATH, `~/go/bin`) is
-    // nothing Ghostex checked, so it never stands in for the download.
-    if managed_helper_is_current() && resolve_host_tailcat_binary(paths).is_some() {
+    // An older helper elsewhere (`~/go/bin`) does not count: it can't dial a current server.
+    if resolve_client_tailcat_binary().is_some() && resolve_host_tailcat_binary(paths).is_some() {
         return Ok(());
     }
     let directory = build_directory(paths)?;
-    let built = obtain(&directory.0)?;
+    let built = build(&directory.0)?;
     progress("Finishing up…");
     let destination = managed_tailcat_binary();
-    let parent = helper_directory(&destination)?;
-    let staged = stage_beside(&built, &parent)?;
+    let parent = destination
+        .parent()
+        .ok_or_else(|| Failure::new(BUILD_FAILED, "missing helper directory"))?;
+    let staged = stage_beside(&built, parent)?;
     let result = fs::rename(&staged, &destination);
     if result.is_err() {
         let _ = fs::remove_file(&staged);
@@ -243,165 +220,6 @@ fn save_failure(error: &std::io::Error) -> Failure {
         format!("Ghostex couldn't save the Easy Connect helper on this computer ({error}). Check that the disk has room, then try again."),
         error,
     )
-}
-
-/// The pinned helper in `directory`, ready to move into place: on Linux the prebuilt one the
-/// release sealed (`download_prebuilt`), elsewhere (and in a Linux build that sealed none) built
-/// with a private Go toolchain (`build`).
-fn obtain(directory: &Path) -> Step<PathBuf> {
-    #[cfg(target_os = "linux")]
-    {
-        if let Some(sealed) = crate::components::sealed(TAILCAT_COMPONENT) {
-            return download_prebuilt(&sealed, directory);
-        }
-        // A Linux desktop release always seals the helper; without a usable entry the package is
-        // broken, and building an unchecked helper instead would hide that.
-        if crate::components::manifest_is_linux_desktop_release() {
-            return Err(Failure::new(
-                DOWNLOAD_REFUSED,
-                "this package's sealed manifest has no usable Easy Connect helper entry",
-            ));
-        }
-    }
-    build(directory)
-}
-
-/// Whether Ghostex's own install is in place (a regular file, not a link) and reports a version
-/// that can dial a current server.
-fn managed_helper_is_current() -> bool {
-    let managed = managed_tailcat_binary();
-    fs::symlink_metadata(&managed).is_ok_and(|metadata| metadata.is_file())
-        && read_tailcat_binary_version(&managed)
-            .is_some_and(|version| ghostex_paths::tailcat::tailcat_version_supported(&version))
-}
-
-/// The folders Ghostex's install lives in (`tailcat/` and `tailcat/bin/` in the data folder),
-/// made when missing. A link in their place is refused: it would put the helper Ghostex runs
-/// somewhere else.
-fn helper_directory(destination: &Path) -> Step<PathBuf> {
-    let parent = destination
-        .parent()
-        .ok_or_else(|| Failure::new(BUILD_FAILED, "missing helper directory"))?
-        .to_path_buf();
-    let grandparent = parent
-        .parent()
-        .ok_or_else(|| Failure::new(BUILD_FAILED, "missing helper directory"))?;
-    // The data folder itself is gxserver's; the two levels below it are made one at a time, each
-    // checked before and after, so nothing is ever created through a link.
-    for directory in [grandparent, parent.as_path()] {
-        match fs::symlink_metadata(directory) {
-            Ok(metadata) if metadata.is_dir() => continue,
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                match fs::create_dir(directory) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(error) => return Err(save_failure(&error)),
-                }
-                if fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.is_dir()) {
-                    continue;
-                }
-            }
-            Err(error) => return Err(save_failure(&error)),
-        }
-        return Err(Failure::new(
-            format!(
-                "Ghostex couldn't save Easy Connect on this computer, because {} isn't a folder. Remove it, then try again.",
-                directory.display()
-            ),
-            format!("{} is not a folder", directory.display()),
-        ));
-    }
-    Ok(parent)
-}
-
-/*
-CDXC:RemotePairing 2026-12-03 DECISION:
-User (Q5944, app-size page): "Linux packages: install the Easy Connect helper (tailcat) only when used?": "Do it". The Linux packages no longer carry the helper (about 7 MB of every download), so the first Easy Connect use downloads it like on Mac and Windows, but as the prebuilt helper the Linux release already builds, sealed as the `tailcat` component, instead of minutes of building with Go. The archive is checked against the size, SHA-256 and Ghostex's Ed25519 signature the release sealed before it is unpacked (crate::components), and the helper must report the pinned version before it is moved into place. The steps and plain failure words are the install's own (GitHub #559 above); Settings > Updates offers Update the same way.
-SEE-ALSO: tooling/tailcat/build-component.sh (the archive), tooling/release-gpui/linux-stage.sh (drops the helper from the desktop packages), server/package-remote-linux.mjs (remote computers and Cloud Boxes keep it bundled).
-*/
-#[cfg(target_os = "linux")]
-fn download_prebuilt(
-    sealed: &crate::components::SealedComponent,
-    directory: &Path,
-) -> Step<PathBuf> {
-    // The version is signed with the archive (`<pinned version>-<first 12 of the helper's
-    // SHA-256>`, tooling/tailcat/build-component.sh): an entry for another tailcat version is
-    // refused before anything is downloaded, and the unpacked helper must hash to it before it runs.
-    let Some(helper_sha_prefix) = sealed
-        .component_version
-        .strip_prefix(&format!("{TAILCAT_VERSION}-"))
-        .filter(|prefix| prefix.len() == 12 && prefix.chars().all(|c| c.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase)
-    else {
-        return Err(Failure::new(
-            DOWNLOAD_REFUSED,
-            format!(
-                "the sealed helper is {}, not {TAILCAT_VERSION}",
-                sealed.component_version
-            ),
-        ));
-    };
-    progress("Downloading the Easy Connect helper…");
-    let archive = directory.join("tailcat-component.tar.gz");
-    let shown = std::cell::Cell::new(None);
-    crate::components::fetch_verified(sealed, TAILCAT_COMPONENT_TITLE, &archive, &|done, total| {
-        let Some(percent) = (done * 100).checked_div(total) else {
-            return;
-        };
-        if shown.replace(Some(percent)) != Some(percent) {
-            progress(&format!(
-                "Downloading the Easy Connect helper… {percent}% of {} MB",
-                total.div_ceil(1024 * 1024)
-            ));
-        }
-    })
-    .map_err(|error| {
-        let plain = if error == crate::components::unreachable_message(TAILCAT_COMPONENT_TITLE) {
-            NO_NETWORK
-        } else {
-            DOWNLOAD_REFUSED
-        };
-        Failure::new(plain, error)
-    })?;
-    progress("Unpacking the Easy Connect helper…");
-    let unpacked = directory.join("component");
-    let name = managed_tailcat_binary()
-        .file_name()
-        .map(|name| name.to_os_string())
-        .unwrap_or_else(|| "tailcat".into());
-    crate::components::unpack_into_place(
-        &archive,
-        &directory.join("component-staging"),
-        &unpacked,
-        TAILCAT_COMPONENT_TITLE,
-        &|staging| {
-            fs::symlink_metadata(staging.join(&name))
-                .is_ok_and(|metadata| metadata.is_file())
-                .then_some(())
-                .ok_or_else(|| "the download holds no tailcat".to_string())
-        },
-    )
-    .map_err(|error| Failure::new(DOWNLOAD_REFUSED, error))?;
-    let helper = unpacked.join(&name);
-    use sha2::Digest as _;
-    let helper_sha = fs::read(&helper)
-        .map(|bytes| hex::encode(sha2::Sha256::digest(&bytes)))
-        .map_err(|error| Failure::new(DOWNLOAD_REFUSED, error))?;
-    if !helper_sha.starts_with(&helper_sha_prefix) {
-        return Err(Failure::new(
-            DOWNLOAD_REFUSED,
-            format!("the unpacked helper hashes to {helper_sha}, not {helper_sha_prefix}…"),
-        ));
-    }
-    let version = read_tailcat_binary_version(&helper);
-    if version.as_deref() != Some(TAILCAT_VERSION) {
-        return Err(Failure::new(
-            DOWNLOAD_REFUSED,
-            format!("the downloaded helper reports {version:?}, not {TAILCAT_VERSION}"),
-        ));
-    }
-    Ok(helper)
 }
 
 /// Downloads a private Go toolchain and builds the pinned helper with it; returns the built file.
@@ -473,15 +291,32 @@ SEE-ALSO: server/src/tailcat/binary.rs (`select_host_tailcat_binary`: an update 
 */
 fn update(paths: &GxserverPaths, runtime: &TailcatRuntime) -> Step<()> {
     let destination = managed_tailcat_binary();
-    let parent = helper_directory(&destination)?;
+    let parent = destination
+        .parent()
+        .ok_or_else(|| Failure::new(BUILD_FAILED, "missing helper directory"))?
+        .to_path_buf();
     let directory = build_directory(paths)?;
-    let built = obtain(&directory.0)?;
+    let built = build(&directory.0)?;
     progress("Finishing up…");
     let hosts_with_managed = resolve_host_tailcat_binary(paths).as_deref() == Some(&*destination);
     let before = published_addresses(runtime);
     let staged = stage_beside(&built, &parent)?;
-    let previous = parent.join(format!(".tailcat-previous-{}", uuid::Uuid::new_v4()));
-    let had_previous = swap_in_helper(&staged, &destination, &previous)?;
+    let previous = parent.join(".tailcat-previous");
+    let had_previous = destination.is_file();
+    if had_previous {
+        let _ = fs::remove_file(&previous);
+        if let Err(error) = fs::rename(&destination, &previous) {
+            let _ = fs::remove_file(&staged);
+            return Err(save_failure(&error));
+        }
+    }
+    if let Err(error) = fs::rename(&staged, &destination) {
+        let _ = fs::remove_file(&staged);
+        if had_previous {
+            let _ = fs::rename(&previous, &destination);
+        }
+        return Err(save_failure(&error));
+    }
     runtime.forget_binary_version();
     let serving = before.0.is_some() || before.1.is_some();
     if !hosts_with_managed || !serving {
@@ -511,47 +346,6 @@ fn update(paths: &GxserverPaths, runtime: &TailcatRuntime) -> Step<()> {
         plain,
         format!("addresses before {before:?}, after {after:?}"),
     ))
-}
-
-/// Puts `staged` in place of `destination`, keeping the helper that was there at `previous` (a
-/// name of its own) for going back. Returns whether there was one.
-///
-/// On Unix the helper in place stays there until one rename swaps the new one in, so a lookup
-/// never finds the place empty; a hard link keeps the old one. Windows cannot rename over a
-/// helper that is running, so there the old one is moved aside first, as before.
-fn swap_in_helper(staged: &Path, destination: &Path, previous: &Path) -> Step<bool> {
-    let had_previous = fs::symlink_metadata(destination).is_ok_and(|metadata| metadata.is_file());
-    #[cfg(unix)]
-    {
-        if had_previous {
-            if let Err(error) = fs::hard_link(destination, previous) {
-                let _ = fs::remove_file(staged);
-                return Err(save_failure(&error));
-            }
-        }
-        if let Err(error) = fs::rename(staged, destination) {
-            let _ = fs::remove_file(staged);
-            let _ = fs::remove_file(previous);
-            return Err(save_failure(&error));
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        if had_previous {
-            if let Err(error) = fs::rename(destination, previous) {
-                let _ = fs::remove_file(staged);
-                return Err(save_failure(&error));
-            }
-        }
-        if let Err(error) = fs::rename(staged, destination) {
-            let _ = fs::remove_file(staged);
-            if had_previous {
-                let _ = fs::rename(previous, destination);
-            }
-            return Err(save_failure(&error));
-        }
-    }
-    Ok(had_previous)
 }
 
 /// The addresses the helpers publish once every lane that served before serves again; `None`
