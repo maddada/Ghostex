@@ -302,6 +302,24 @@ fn display_name(root: &Path, path: &Path, rel: &str) -> String {
     rel.to_string()
 }
 
+/// Whether `folder` is this computer's home folder or a folder above it (`/`, `/Users`).
+///
+/// CDXC:MultiRepo 2026-12-03 WHY: the home folder is Main Hub's project, and every project the user has sits somewhere inside it. Read as a folder of repos, Main Hub's Git button showed the first of those repos' branch and the changes and upstream counts of all of them summed (GitHub #1103: another project's `+7 −1` and a `↓10` from a third), and a Commit or Push there would have acted on them. So the home folder and the folders above it cover no repos: they are not a project of several repos, only the folder everything else lives in. A home folder that is itself a repo (a dotfiles checkout) is still read as that one repo.
+fn holds_home_folder(folder: &Path) -> bool {
+    let home = crate::resume_lookup::home_dir();
+    if !home.is_absolute() {
+        return false;
+    }
+    if home.starts_with(folder) {
+        return true;
+    }
+    // `/home` may be a link, and a project may be stored by either spelling.
+    match (fs::canonicalize(&home), fs::canonicalize(folder)) {
+        (Ok(home), Ok(folder)) => home.starts_with(folder),
+        _ => false,
+    }
+}
+
 /// The repos `folder` covers, found on disk. `None` when `folder` is not a folder or sits inside
 /// a repo without being its root.
 pub fn discover(folder: &Path) -> Option<RepoSet> {
@@ -315,6 +333,14 @@ pub fn discover(folder: &Path) -> Option<RepoSet> {
     let root_is_repo = mark != GitMark::None;
     if !root_is_repo && inside_repo(folder) {
         return None;
+    }
+    if !root_is_repo && holds_home_folder(folder) {
+        return Some(RepoSet {
+            root: folder.to_string_lossy().to_string(),
+            root_is_repo,
+            repos: Vec::new(),
+            session: None,
+        });
     }
     let mut repos: Vec<RepoEntry> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();

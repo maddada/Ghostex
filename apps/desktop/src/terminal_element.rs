@@ -1607,7 +1607,11 @@ impl TerminalView {
         }
 
         if let Some(input) = terminal_line_editing_input(keystroke) {
-            let _ = self.model.write_input(input);
+            let _ = if input == b"\x15" {
+                self.model.write_line_clear()
+            } else {
+                self.model.write_input(input)
+            };
             self.after_send_input(cx);
             cx.stop_propagation();
             return;
