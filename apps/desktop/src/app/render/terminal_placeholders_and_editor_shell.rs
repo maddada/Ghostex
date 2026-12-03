@@ -156,7 +156,18 @@ impl GhostexGpuiApp {
                             .text_size(px(12.5))
                             .line_height(px(18.0))
                             .text_color(workspace_terminal_placeholder_message_color())
-                            .child(presentation_state.placeholder_message()),
+                            .child(
+                                match (
+                                    presentation_state,
+                                    self.agents_terminal_spawn_failures.get(&session_id),
+                                ) {
+                                    (
+                                        TerminalSessionPresentationState::StartupFailed,
+                                        Some(failure),
+                                    ) => failure.placeholder_message(),
+                                    _ => presentation_state.placeholder_message(),
+                                },
+                            ),
                     )
                     .child(
                         div()

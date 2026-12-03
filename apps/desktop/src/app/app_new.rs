@@ -520,6 +520,7 @@ impl GhostexGpuiApp {
                 agents_terminal_chat_claims: HashMap::new(),
                 agents_terminal_warm_viewers: Default::default(),
                 agents_terminal_last_shown_grid: None,
+                agents_terminal_spawn_failures: HashMap::new(),
                 terminal_viewer_reconcile_pending: false,
                 retiring_gpui_terminal_viewers: HashMap::new(),
                 agents_gpui_terminal_viewer_recipes: HashMap::new(),

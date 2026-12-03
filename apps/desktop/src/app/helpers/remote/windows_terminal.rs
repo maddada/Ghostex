@@ -28,17 +28,20 @@ fn windows_process_argument(argument: &str) -> String {
 
 /// CDXC:RemoteMachines 2026-09-23 WHY:
 /// Windows PowerShell's native argument conversion can strip quotes inside the remote shell program. Supply a fully quoted Windows command line to Start-Process so paths and scripts arrive at OpenSSH byte-for-byte while stdin and stdout stay attached to ConPTY.
+///
+/// CDXC:RemoteMachines 2026-12-03 WHY (GitHub #1046):
+/// The launch runs inline in the reconnect loop and sets `$LASTEXITCODE` instead of ending with `exit`. It used to go through a second `powershell.exe -EncodedCommand` process, and the terminal's own `-EncodedCommand` encoded that again, so a Mac session with a long or non-Latin title passed Windows' 32,767-character command-line limit and its terminal could not start. The loop sets the console to UTF-8 as that process did.
 pub(crate) fn gpui_windows_remote_ssh_terminal_command(arguments: &[String]) -> String {
     let arguments = arguments
         .iter()
         .map(|argument| windows_process_argument(argument))
         .collect::<Vec<_>>()
         .join(" ");
-    gpui_remote_powershell_command(&format!(
-        "$gxStart=@{{FilePath={};ArgumentList={};NoNewWindow=$true;PassThru=$true;Wait=$true}}; if ($env:GHOSTEX_REMOTE_SSH_STDERR) {{ $gxStart.RedirectStandardError=$env:GHOSTEX_REMOTE_SSH_STDERR }}; $gxSsh=Start-Process @gxStart; exit $gxSsh.ExitCode",
+    format!(
+        "$gxStart=@{{FilePath={};ArgumentList={};NoNewWindow=$true;PassThru=$true;Wait=$true}}; if ($env:GHOSTEX_REMOTE_SSH_STDERR) {{ $gxStart.RedirectStandardError=$env:GHOSTEX_REMOTE_SSH_STDERR }}; try {{ $gxSsh=Start-Process @gxStart -ErrorAction Stop; $global:LASTEXITCODE=$gxSsh.ExitCode }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); $global:LASTEXITCODE=1 }}",
         gpui_powershell_quote(&gpui_remote_ssh_executable()),
         gpui_powershell_quote(&arguments),
-    ))
+    )
 }
 
 pub(crate) fn gpui_remote_attach_terminal_process_command(
@@ -47,6 +50,8 @@ pub(crate) fn gpui_remote_attach_terminal_process_command(
     ssh_port: Option<u16>,
 ) -> String {
     let script = r#"
+[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $gxHost=__HOST__
 $gxPort=__PORT__
 function Test-GxRemote {
@@ -117,7 +122,8 @@ try {
         .replace("__PORT__", &ssh_port.unwrap_or(22).to_string())
         .replace("__SSH__", ssh_command);
     // The native terminal backend supplies -EncodedCommand. Wrapping this local
-    // program in another encoded PowerShell process expands ordinary SSH attach
-    // commands past Windows' process command-line limit before ConPTY can start.
+    // program, or the ssh launch inside it, in another encoded PowerShell process
+    // expands SSH attach commands past Windows' process command-line limit before
+    // ConPTY can start (GitHub #1046).
     script
 }
