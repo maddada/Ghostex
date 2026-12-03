@@ -109,22 +109,34 @@ impl Render for SidePanelWindowRoot {
         sync_own_window_glass(window);
         let kind = self.kind;
         let project = self.project.clone();
+        let focus = self.focus.clone();
         let body = app.update(cx, |app, cx| {
             let on_screen = app.side_panel_project_id() == Some(project.as_str());
-            match kind {
+            let inner = match kind {
                 SidePanelWindowKind::Panel if on_screen => app.render_side_panel_window(window, cx),
                 SidePanelWindowKind::Panel => {
                     app.render_parked_side_panel_window(&project, window, cx)
                 }
                 SidePanelWindowKind::Tabs => app.render_browser_tab_window(&project, window, cx),
-            }
+            };
+            // The element holding the window's focus carries the app's action handlers and key
+            // context, so menu rows and shortcuts dispatched here reach them: GPUI dispatches
+            // from the focused element up to its ancestors, never down to its children.
+            let browser_keys = kind == SidePanelWindowKind::Panel
+                && on_screen
+                && app.active_mode == TitlebarMode::Browser;
+            app.with_root_action_handlers(v_flex(), cx)
+                .size_full()
+                .track_focus(&focus)
+                .when(browser_keys, |this| this.key_context(BROWSER_KEY_CONTEXT))
+                .child(inner)
+                .into_any_element()
         });
         let art = crate::app::helpers::window_art_backdrop(cx);
         div()
             .relative()
             .size_full()
             .children(art)
-            .track_focus(&self.focus)
             .child(body)
             .into_any_element()
     }
@@ -183,15 +195,12 @@ impl GhostexGpuiApp {
                 Some(mode) => self.render_project_editor_surface(mode, window, cx),
                 None => self.render_view_picker(cx),
             });
-        self.with_root_action_handlers(v_flex(), cx)
+        v_flex()
             .id("side-panel-window")
             .size_full()
             .min_w_0()
             .min_h_0()
             .bg(glass_clear(project_editor_shell_background_color()))
-            .when(self.active_mode == TitlebarMode::Browser, |this| {
-                this.key_context(BROWSER_KEY_CONTEXT)
-            })
             // Drags that started here (a divider between browser panes, a tab) follow the pointer
             // anywhere in the window, as in the main window.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
@@ -277,7 +286,7 @@ impl GhostexGpuiApp {
             )),
         };
         let body = self.popped_out_window_body(surface, card, project, &name, cx);
-        self.with_root_action_handlers(v_flex(), cx)
+        v_flex()
             .id("side-panel-window-parked")
             .size_full()
             .min_w_0()
@@ -425,7 +434,7 @@ impl GhostexGpuiApp {
             });
             self.popped_out_window_body(surface, card, project, &name, cx)
         };
-        self.with_root_action_handlers(v_flex(), cx)
+        v_flex()
             .id("browser-tab-window")
             .size_full()
             .min_w_0()
