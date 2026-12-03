@@ -780,6 +780,25 @@ pub(super) fn method_label(method: &str) -> &str {
     }
 }
 
+/// A failed agent update's reason: the job's error, then the last line the CLI printed, which
+/// says why ("Error: Could not detect the Codex installation method…").
+///
+/// CDXC:Updates 2026-12-03 FIX:
+/// User, of a failed Codex row of a connected computer: "i dont see the error when i hover on the i icon". Its tooltip said only "Command exited with exit status: 1.", the job's error, while the reason was in the job's output. The last line the CLI printed now follows the error, the way `agent_cli::endpoint::run_and_wait` reports a failed job.
+fn agent_job_error(job: &Value) -> String {
+    let error = job["error"].as_str().unwrap_or("The update failed.");
+    let last_line = job["output"]
+        .as_str()
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty());
+    match last_line {
+        Some(line) if line != error => format!("{error}\n{line}"),
+        _ => error.to_string(),
+    }
+}
+
 fn major(version: &str) -> Option<u64> {
     version.split(['.', '-']).next()?.parse().ok()
 }
@@ -945,10 +964,7 @@ fn agent_item(agent: &Value, usage: &Usage) -> Option<Value> {
         );
     }
     if failed {
-        item.insert(
-            "error".into(),
-            json!(job["error"].as_str().unwrap_or("The update failed.")),
-        );
+        item.insert("error".into(), json!(agent_job_error(job)));
         item.insert("settledState".into(), json!(settled));
     }
     if let Some(summary) = agent["updateSummary"].as_str() {
