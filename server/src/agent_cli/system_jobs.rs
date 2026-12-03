@@ -67,12 +67,13 @@ fn name(definition: &Definition) -> String {
         .to_string()
 }
 
-async fn plan_now(state: &Value) -> Result<Plan, String> {
+async fn plan_now(definition: &Definition, state: &Value) -> Result<Plan, String> {
     let executable = state["executablePath"]
         .as_str()
         .ok_or("This CLI isn't installed anymore. Refresh its status.")?
         .to_string();
-    tokio::task::spawn_blocking(move || system_package::plan_for(&executable))
+    let binary = definition.binary.clone();
+    tokio::task::spawn_blocking(move || system_package::plan_for(&executable, &binary))
         .await
         .map_err(|error| error.to_string())?
         .ok_or_else(|| {
@@ -89,7 +90,7 @@ pub(super) async fn start(
     mut state: Value,
     grant: Option<PromptGrant>,
 ) -> Result<Value, DomainStateError> {
-    let plan = plan_now(&state).await.map_err(refused)?;
+    let plan = plan_now(definition, &state).await.map_err(refused)?;
     if let Some(refusal) = &plan.refusal {
         return Err(refused(refusal));
     }
@@ -152,7 +153,7 @@ pub(crate) async fn update_system_packages(
                 continue;
             }
         };
-        let plan = match plan_now(&state).await {
+        let plan = match plan_now(definition, &state).await {
             Ok(plan) => plan,
             Err(message) => {
                 outcomes.push(failed(message));
@@ -226,6 +227,33 @@ async fn run(
         }
         return outcomes;
     };
+    // Each update is read again now, just before its prompt: the turn may have come long after
+    // the click, and the root step installs only what this fresh read names.
+    let mut fresh = Vec::new();
+    for (definition, plan) in entries {
+        let earlier = plan.clone();
+        let again = tokio::task::spawn_blocking(move || system_package::plan_again(&earlier))
+            .await
+            .map_err(|error| error.to_string());
+        let outcome = match again {
+            Ok(again) if again.ready() => {
+                fresh.push((definition, again));
+                continue;
+            }
+            Ok(again) if again.refusal.is_none() && again.candidate.is_none() => {
+                SystemOutcome::UpToDate
+            }
+            Ok(again) => SystemOutcome::Failed(again.refusal.unwrap_or_else(|| {
+                format!("Ghostex couldn't read {}'s update again.", again.package)
+            })),
+            Err(message) => SystemOutcome::Failed(message),
+        };
+        let key = key(definition);
+        end_job(&key, &outcome, false);
+        crate::updates::items::agent_job_ended(&definition.agent_id);
+        outcomes.push((definition.agent_id.clone(), outcome));
+    }
+    let entries = fresh;
     let mut managers: Vec<Manager> = Vec::new();
     for (_, plan) in &entries {
         if !managers.contains(&plan.manager) {
@@ -248,7 +276,13 @@ async fn run(
         let names: Vec<(String, String)> = group
             .iter()
             .map(|(definition, plan)| {
-                (name(definition), plan.candidate.clone().unwrap_or_default())
+                let shown = name(definition);
+                let shown = if shown.eq_ignore_ascii_case(&plan.package) {
+                    shown
+                } else {
+                    format!("{shown} ({})", plan.package)
+                };
+                (shown, plan.candidate.clone().unwrap_or_default())
             })
             .collect();
         let log_keys = keys.clone();

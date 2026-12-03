@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::origin::PromptGrant;
+use super::origin::{someone_at_the_computer, PromptGrant};
 use super::plan::{root_argv, Manager, Plan};
 use super::programs::{query_text, query_within, Program};
 
@@ -28,7 +28,8 @@ pub(crate) enum RootOutcome {
 }
 
 /// Runs the update of `plans` (one manager's) with one password prompt. `names` are the agents'
-/// names with their versions, for Omarchy's prompt heading; `log` gets the output as it comes and
+/// names (with their package's when it differs) and versions, for Omarchy's prompt heading; `log`
+/// gets the output as it comes and
 /// `answered` is called once the prompt was answered and the package manager started.
 pub(crate) fn run_root(
     plans: &[Plan],
@@ -46,12 +47,19 @@ pub(crate) fn run_root(
             "pacman is busy with another install. Try again once it finishes.".to_string(),
         );
     }
+    // The click may have been long ago (an Update all waits for the updates before it).
+    if !someone_at_the_computer() {
+        return RootOutcome::Failed(
+            "The computer was locked or left, so Ghostex didn't ask for the password. Update again when you're back.".to_string(),
+        );
+    }
     label_prompt(&argv[2..].join(" "), names);
     let mut child = match Command::new(&argv[0])
         .args(&argv[1..])
         .env_clear()
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
         .env("LC_ALL", "C")
+        .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -119,10 +127,20 @@ pub(crate) fn run_root(
             answered();
         }
         if !running_program && started.elapsed() > PROMPT_WAIT {
-            closed_unanswered = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
+            match child.kill() {
+                Ok(()) => {
+                    closed_unanswered = true;
+                    let _ = child.wait();
+                    break None;
+                }
+                // Answered just now: pkexec already runs the program as root, which can't be
+                // stopped from here, so it runs to its end and its result counts.
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    running_program = true;
+                    answered();
+                }
+                Err(_) => {}
+            }
         }
         std::thread::sleep(Duration::from_millis(200));
     };
@@ -168,8 +186,8 @@ fn pacman_busy() -> bool {
 }
 
 /// CDXC:Updates 2026-12-03 DECISION: User, Q1 on the Live page ("ghostex label"): the prompt's
-/// heading names the update ("Ghostex: update Claude Code to 2.1.335-1"), with pkexec's own
-/// command line under it. Omarchy's prompt shows a label a program asked for just before
+/// heading names the update ("Ghostex: update Claude (claude-code) to 2.1.335-1", the package in
+/// brackets so the heading names what is installed), with pkexec's own command line under it. Omarchy's prompt shows a label a program asked for just before
 /// (`omarchy-shell -q omarchy.polkit expect <command line> <label>`, kept 60 seconds and shown only
 /// on the prompt for that exact command line); other desktops show their usual prompt, which
 /// names the command line itself.

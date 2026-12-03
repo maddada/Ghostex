@@ -10,5 +10,5 @@ mod programs;
 mod root;
 
 pub(crate) use origin::{request_grant, PromptGrant};
-pub(crate) use plan::{plan_for, Manager, Plan};
+pub(crate) use plan::{plan_again, plan_for, Manager, Plan};
 pub(crate) use root::{run_root, RootOutcome};

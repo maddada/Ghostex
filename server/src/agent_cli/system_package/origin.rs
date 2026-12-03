@@ -18,7 +18,7 @@ use std::net::SocketAddr;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
 
-use super::programs::{query_text, Program};
+use super::programs::{query, query_text, Program};
 
 /// Proof that the request being answered came from the Ghostex app on this computer while
 /// someone is at it. Only [`request_grant`] makes one.
@@ -47,20 +47,30 @@ fn grant_for(client: SocketAddr, local_port: u16) -> Option<PromptGrant> {
     (is_the_app(pid) && someone_at_the_computer()).then_some(PromptGrant { _proof: () })
 }
 
-/// The Ghostex app installed with this gxserver (`<app>/gxserver/bin/gxserver` beside
-/// `<app>/Ghostex`: the Linux packages and the AppImage).
-fn app_executable() -> Option<PathBuf> {
-    let gxserver = std::env::current_exe().ok()?;
-    let app = gxserver.parent()?.parent()?.parent()?.join("Ghostex");
-    std::fs::canonicalize(app).ok()
+/// The Ghostex app installed with this gxserver (`<app>/gxserver/bin/gxserver` beside it: the
+/// Linux packages and the AppImage). `<app>/Ghostex` starts `<app>/ghostex-gpui-runtime` in its own
+/// process on a release build, so the window's process runs that file; a local build runs
+/// `<app>/Ghostex` itself. The browser's helper (`ghostex-gpui-cef-helper`) never counts.
+fn app_executables() -> Vec<PathBuf> {
+    let Some(app) = std::env::current_exe()
+        .ok()
+        .and_then(|gxserver| Some(gxserver.parent()?.parent()?.parent()?.to_path_buf()))
+    else {
+        return Vec::new();
+    };
+    ["Ghostex", "ghostex-gpui-runtime"]
+        .iter()
+        .filter_map(|name| std::fs::canonicalize(app.join(name)).ok())
+        .collect()
 }
 
 /// Whether `pid` runs the app's executable as this user. An app an update replaced while it ran
 /// reads as `<path> (deleted)` and still counts.
 fn is_the_app(pid: u32) -> bool {
-    let Some(app) = app_executable() else {
+    let apps = app_executables();
+    if apps.is_empty() {
         return false;
-    };
+    }
     let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else {
         return false;
     };
@@ -73,12 +83,17 @@ fn is_the_app(pid: u32) -> bool {
         (Ok(theirs), Ok(ours)) => theirs.uid() == ours.uid(),
         _ => false,
     };
-    same_user && std::path::Path::new(exe) == app
+    same_user && apps.iter().any(|app| std::path::Path::new(exe) == app)
 }
 
 /// Whether this user's graphical session (logind's Display session) is active, local and
-/// unlocked, so a prompt opens in front of someone.
-fn someone_at_the_computer() -> bool {
+/// unlocked, so a prompt opens in front of someone. Asked again just before the prompt opens
+/// (root.rs): an Update all can wait a long time for the updates before it.
+///
+/// CDXC:Updates 2026-12-03 WHY: logind only knows of a lock a locker reported (`loginctl
+/// lock-session`); Omarchy's own lock screen doesn't, so Omarchy's check of the compositor's lock is
+/// asked too. Other Wayland lockers that don't report to logind read as unlocked.
+pub(super) fn someone_at_the_computer() -> bool {
     let uid = match std::fs::metadata("/proc/self") {
         Ok(metadata) => metadata.uid().to_string(),
         Err(_) => return false,
@@ -122,6 +137,14 @@ fn someone_at_the_computer() -> bool {
     };
     fact("Active") == Some("yes")
         && fact("Remote") == Some("no")
-        && fact("LockedHint") != Some("yes")
+        && fact("LockedHint") == Some("no")
         && matches!(fact("Type"), Some("wayland" | "x11" | "mir"))
+        && !omarchy_locked()
+}
+
+/// Omarchy's answer to whether the compositor holds a lock: exit 0 locked, 1 unlocked, 2 can't
+/// tell (read as unlocked, as Omarchy's own callers do).
+fn omarchy_locked() -> bool {
+    Program::OmarchySessionLocked.exists()
+        && query(Program::OmarchySessionLocked, &[]).is_ok_and(|answer| answer.code == Some(0))
 }

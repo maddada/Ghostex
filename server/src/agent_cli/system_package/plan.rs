@@ -33,10 +33,18 @@ impl Manager {
         }
     }
 
-    /// The program and arguments the root step runs for `targets`, each one a [`Plan`]'s own.
+    /// The program and arguments the root step runs for `plans`, each target a [`Plan`]'s own.
     /// Nothing in it comes from a request, a setting, PATH or the CLI's output: the program is
-    /// its system path and every target was read from the manager's own database and checked.
-    fn root_args(self, targets: &[&str]) -> Vec<String> {
+    /// its system path and every target and repository was read from the manager's own database
+    /// and checked.
+    ///
+    /// CDXC:Updates 2026-12-03 WHY: the command line turns the package manager's signature checks
+    /// on itself rather than trusting the configuration it read: apt's `-o …=false` options, and
+    /// for dnf the repository's own `<repo>.gpgcheck=1` with only the plans' repositories enabled
+    /// (dnf5 5.4 ignores a global `gpgcheck=1` for a repository set to 0; the per-repository
+    /// option was proven to refuse an unsigned package there). `--` ends the options before the
+    /// targets.
+    fn root_args(self, plans: &[&Plan]) -> Vec<String> {
         let mut args: Vec<String> = match self {
             // pacman checks each download's signature (RemoteFileSigLevel, checked in pacman.rs).
             Manager::Pacman => vec![
@@ -44,27 +52,55 @@ impl Manager {
                 "-U".into(),
                 "--noconfirm".into(),
             ],
-            Manager::Apt => vec![
-                Program::Env.system_path().into(),
-                "DEBIAN_FRONTEND=noninteractive".into(),
-                Program::AptGet.system_path().into(),
-                "install".into(),
-                "--only-upgrade".into(),
-                "--no-install-recommends".into(),
-                "-y".into(),
-                "-o".into(),
-                "Dpkg::Options::=--force-confdef".into(),
-                "-o".into(),
-                "Dpkg::Options::=--force-confold".into(),
-            ],
-            Manager::Dnf => vec![
-                Program::Dnf.system_path().into(),
-                "upgrade".into(),
-                "-y".into(),
-                "--setopt=install_weak_deps=False".into(),
-            ],
+            Manager::Apt => {
+                let mut args: Vec<String> = vec![
+                    Program::Env.system_path().into(),
+                    "DEBIAN_FRONTEND=noninteractive".into(),
+                    Program::AptGet.system_path().into(),
+                    "install".into(),
+                    "--only-upgrade".into(),
+                    "--no-install-recommends".into(),
+                    "-y".into(),
+                ];
+                for option in [
+                    "Dpkg::Options::=--force-confdef",
+                    "Dpkg::Options::=--force-confold",
+                    "APT::Get::AllowUnauthenticated=false",
+                    "APT::Get::force-yes=false",
+                    "Acquire::AllowInsecureRepositories=false",
+                    "Acquire::AllowDowngradeToInsecureRepositories=false",
+                ] {
+                    args.extend(["-o".to_string(), option.to_string()]);
+                }
+                args
+            }
+            Manager::Dnf => {
+                let mut args: Vec<String> = vec![
+                    Program::Dnf.system_path().into(),
+                    "upgrade".into(),
+                    "-y".into(),
+                    "--setopt=install_weak_deps=False".into(),
+                    "--setopt=gpgcheck=1".into(),
+                    "--setopt=localpkg_gpgcheck=1".into(),
+                    "--disablerepo=*".into(),
+                ];
+                let mut repositories: Vec<&str> = Vec::new();
+                for plan in plans {
+                    if let Some(repository) = plan.repository.as_deref() {
+                        if !repositories.contains(&repository) {
+                            repositories.push(repository);
+                        }
+                    }
+                }
+                for repository in repositories {
+                    args.push(format!("--enablerepo={repository}"));
+                    args.push(format!("--setopt={repository}.gpgcheck=1"));
+                }
+                args
+            }
         };
-        args.extend(targets.iter().map(|target| target.to_string()));
+        args.push("--".into());
+        args.extend(plans.iter().filter_map(|plan| plan.target.clone()));
         args
     }
 }
@@ -144,34 +180,39 @@ impl Plan {
 /// they aren't one manager's or one isn't ready.
 pub(crate) fn root_argv(plans: &[Plan]) -> Option<Vec<String>> {
     let manager = plans.first()?.manager;
-    if plans
-        .iter()
-        .any(|plan| plan.manager != manager || !plan.ready())
-    {
+    if plans.iter().any(|plan| {
+        plan.manager != manager
+            || !plan.ready()
+            || (manager == Manager::Dnf && plan.repository.is_none())
+    }) {
         return None;
     }
-    let targets: Vec<&str> = plans
-        .iter()
-        .filter_map(|plan| plan.target.as_deref())
-        .collect();
+    let plans: Vec<&Plan> = plans.iter().collect();
     let mut argv = vec![
         Program::Pkexec.path().to_string_lossy().into_owned(),
         // No text-mode password question on gxserver's own terminal: no prompt fails at once.
         "--disable-internal-agent".to_string(),
     ];
-    argv.extend(manager.root_args(&targets));
+    argv.extend(manager.root_args(&plans));
     Some(argv)
 }
 
-/// The system-package update of the agent CLI at `executable` (an Omarchy account dispatcher is
-/// read as the CLI it runs), or `None` when no package manager Ghostex knows owns it. Blocking:
-/// it asks the package manager.
-pub(crate) fn plan_for(executable: &str) -> Option<Plan> {
+/// The system-package update of the agent CLI `binary` at `executable` (an Omarchy account
+/// dispatcher is read as the CLI it runs), or `None` when no package manager Ghostex knows owns
+/// it. Blocking: it asks the package manager.
+///
+/// CDXC:Updates 2026-12-03 WHY: the CLI must be found in a system program folder under its own
+/// name before it is resolved: a link elsewhere on PATH (any program can make one in a folder of
+/// the user's) would otherwise name another system package for the agent's Update.
+pub(crate) fn plan_for(executable: &str, binary: &str) -> Option<Plan> {
     if !cfg!(target_os = "linux") {
         return None;
     }
     let cli = super::super::catalog::omarchy_dispatched_cli(executable)
         .unwrap_or_else(|| PathBuf::from(executable));
+    if !in_system_folder(&cli) || cli.file_name() != Some(std::ffi::OsStr::new(binary)) {
+        return None;
+    }
     let real = std::fs::canonicalize(&cli).ok()?;
     let normalized = real.to_string_lossy().to_lowercase();
     if !super::super::catalog::linux_system_package(&normalized) {
@@ -183,6 +224,37 @@ pub(crate) fn plan_for(executable: &str) -> Option<Plan> {
         Manager::Apt => apt::plan(&package),
         Manager::Dnf => dnf::plan(&package),
     })
+}
+
+/// The same update read again just before the password prompt opens, pacman's from lists
+/// downloaded for it alone (pacman.rs): what the root step installs never comes from a copy made
+/// earlier.
+pub(crate) fn plan_again(plan: &Plan) -> Plan {
+    match plan.manager {
+        Manager::Pacman => pacman::plan_for_root(&plan.package),
+        Manager::Apt => apt::plan(&plan.package),
+        Manager::Dnf => dnf::plan(&plan.package),
+    }
+}
+
+/// Whether `path` is a file named directly in `/usr/bin`, `/usr/sbin`, `/bin` or `/sbin`.
+fn in_system_folder(path: &Path) -> bool {
+    use std::path::Component;
+    let mut components = path.components();
+    if components.next() != Some(Component::RootDir) {
+        return false;
+    }
+    let names: Vec<&std::ffi::OsStr> = components
+        .map(|component| match component {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
+    matches!(
+        names.as_slice(),
+        [usr, folder, _] if *usr == "usr" && (*folder == "bin" || *folder == "sbin")
+    ) || matches!(names.as_slice(), [folder, _] if *folder == "bin" || *folder == "sbin")
 }
 
 /// The paths a package database may record the CLI under: as found, resolved, and its other

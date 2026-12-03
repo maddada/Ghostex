@@ -767,7 +767,11 @@ async fn read_state_with(
             });
             // An agent CLI the system's package manager installed updates through that manager.
             let system = (detected.as_deref() == Some("manual"))
-                .then(|| executable.as_deref().and_then(system_package::plan_for))
+                .then(|| {
+                    executable
+                        .as_deref()
+                        .and_then(|path| system_package::plan_for(path, &definition.binary))
+                })
                 .flatten();
             let detected = match &system {
                 Some(plan) => {

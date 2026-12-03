@@ -24,9 +24,30 @@ const REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
 /// When the private lists were last refreshed (or tried), and why the try failed.
 static REFRESHED: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
 
+/// Where the lists a read uses come from.
+enum Lists {
+    /// The private copy the Updates list reads, refreshed every [`LISTS_FRESH_FOR`].
+    Shared,
+    /// Lists downloaded for this read alone into a new folder, for the root step.
+    ForRoot,
+}
+
 pub(super) fn plan(package: &str) -> Plan {
+    plan_with(package, Lists::Shared)
+}
+
+/// The plan the root step installs, from lists downloaded for it alone.
+///
+/// CDXC:Updates 2026-12-03 WHY: the shared copy sits in the user's cache for 15 minutes, where
+/// any program of the user's can edit it; just before the prompt the lists are downloaded again
+/// into a new folder of their own, and a failed download refuses instead of reading an older copy.
+pub(super) fn plan_for_root(package: &str) -> Plan {
+    plan_with(package, Lists::ForRoot)
+}
+
+fn plan_with(package: &str, lists: Lists) -> Plan {
     let mut plan = Plan::new(Manager::Pacman, package, String::new());
-    if let Err(reason) = read(&mut plan, package) {
+    if let Err(reason) = read(&mut plan, package, lists) {
         plan.candidate = None;
         plan.refusal = Some(format!(
             "Ghostex couldn't ask pacman about {package}: {reason}."
@@ -35,7 +56,7 @@ pub(super) fn plan(package: &str) -> Plan {
     plan
 }
 
-fn read(plan: &mut Plan, package: &str) -> Result<(), String> {
+fn read(plan: &mut Plan, package: &str, lists: Lists) -> Result<(), String> {
     let installed = query_text(Program::Pacman, &["-Q", "--", package])?;
     let installed = installed
         .split_whitespace()
@@ -51,7 +72,13 @@ fn read(plan: &mut Plan, package: &str) -> Result<(), String> {
                 (key.trim() == "URL").then(|| web_address(value)).flatten()
             })
         });
-    let lists = lists()?;
+    let (lists, _own) = match lists {
+        Lists::Shared => (shared_lists()?, None),
+        Lists::ForRoot => {
+            let own = OwnLists::download()?;
+            (own.path().to_path_buf(), Some(own))
+        }
+    };
     let lists_text = lists.to_string_lossy().into_owned();
     let answer = query(
         Program::Pacman,
@@ -124,7 +151,7 @@ fn read(plan: &mut Plan, package: &str) -> Result<(), String> {
     }
     let server = server(repository)?;
     let url = format!("{}/{file}", server.trim_end_matches('/'));
-    plan.command = format!("sudo pacman -U --noconfirm {url}");
+    plan.command = format!("sudo pacman -U {url}");
     plan.target = Some(url);
     Ok(())
 }
@@ -142,27 +169,37 @@ fn package_file(file: &str) -> bool {
         })
 }
 
-/// The private copy of the package lists, refreshed when it is older than [`LISTS_FRESH_FOR`];
-/// the system's own lists where `fakeroot` (which the refresh needs) isn't installed.
-///
-/// CDXC:Updates 2026-12-03 WHY: without `fakeroot` pacman refuses `-Sy` to a non-root user, and the
-/// system's own lists are still a true (if older) answer: they were what `pacman -Syu` last read.
-fn lists() -> Result<PathBuf, String> {
-    let system = PathBuf::from(
+/// The system's own package lists folder (pacman's DBPath).
+fn system_lists() -> Result<PathBuf, String> {
+    Ok(PathBuf::from(
         query_text(Program::PacmanConf, &["DBPath"])?
             .lines()
             .next()
             .map(str::trim)
             .filter(|path| path.starts_with('/'))
             .ok_or("pacman's database folder can't be read")?,
-    );
+    ))
+}
+
+/// The folder Ghostex's private lists live in, under the app's cache.
+fn private_root() -> PathBuf {
+    crate::paths::get_gxserver_paths(None)
+        .app_cache_dir
+        .join("system-packages")
+}
+
+/// The private copy of the package lists the Updates list reads, refreshed when it is older than
+/// [`LISTS_FRESH_FOR`]; the system's own lists where `fakeroot` (which the refresh needs) isn't
+/// installed.
+///
+/// CDXC:Updates 2026-12-03 WHY: without `fakeroot` pacman refuses `-Sy` to a non-root user, and the
+/// system's own lists are still a true (if older) answer: they were what `pacman -Syu` last read.
+fn shared_lists() -> Result<PathBuf, String> {
+    let system = system_lists()?;
     if !Program::Fakeroot.exists() {
         return Ok(system);
     }
-    let private = crate::paths::get_gxserver_paths(None)
-        .app_cache_dir
-        .join("system-packages")
-        .join("pacman");
+    let private = private_root().join("pacman");
     let mut refreshed = REFRESHED.lock().unwrap_or_else(|e| e.into_inner());
     let has_lists = std::fs::read_dir(private.join("sync")).is_ok_and(|entries| {
         entries
@@ -179,14 +216,26 @@ fn lists() -> Result<PathBuf, String> {
         }
     }
     prepare(&private, &system.join("local"))?;
-    let private_text = private.to_string_lossy().into_owned();
+    // Only this lock's holder refreshes: a lock file left by a refresh that was stopped is stale.
+    let _ = std::fs::remove_file(private.join("db.lck"));
+    let failure = refresh(&private).err();
+    *refreshed = Some((Instant::now(), failure.clone()));
+    match failure {
+        Some(reason) if !has_lists => Err(reason),
+        _ => Ok(private),
+    }
+}
+
+/// `fakeroot pacman -Sy` into `folder` (prepared), as `checkupdates` does.
+fn refresh(folder: &Path) -> Result<(), String> {
+    let folder_text = folder.to_string_lossy().into_owned();
     let pacman = Program::Pacman.path().to_string_lossy().into_owned();
     let mut args = vec![
         "--",
         pacman.as_str(),
         "-Sy",
         "--dbpath",
-        private_text.as_str(),
+        folder_text.as_str(),
         "--logfile",
         "/dev/null",
     ];
@@ -195,23 +244,70 @@ fn lists() -> Result<PathBuf, String> {
     if has_sandbox_option() {
         args.push("--disable-sandbox-filesystem");
     }
-    let failure = match query_within(Program::Fakeroot, &args, REFRESH_TIMEOUT) {
-        Ok(answer) if answer.ok() => None,
-        Ok(answer) => Some(
-            answer
-                .stderr
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .unwrap_or("its package lists couldn't be downloaded")
-                .to_string(),
-        ),
-        Err(reason) => Some(reason),
-    };
-    *refreshed = Some((Instant::now(), failure.clone()));
-    match failure {
-        Some(reason) if !has_lists => Err(reason),
-        _ => Ok(private),
+    match query_within(Program::Fakeroot, &args, REFRESH_TIMEOUT) {
+        Ok(answer) if answer.ok() => Ok(()),
+        Ok(answer) => Err(answer
+            .stderr
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("its package lists couldn't be downloaded")
+            .to_string()),
+        Err(reason) => Err(reason),
+    }
+}
+
+/// Lists downloaded for one root step into a new folder of their own, removed when dropped.
+struct OwnLists(PathBuf);
+
+impl OwnLists {
+    /// The system's own lists where `fakeroot` isn't installed (only root can change those).
+    fn download() -> Result<Self, String> {
+        let system = system_lists()?;
+        if !Program::Fakeroot.exists() {
+            return Ok(Self(system));
+        }
+        let root = private_root();
+        std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+        // One root step runs at a time (managed_tools::INSTALL_LOCK): another such folder was left
+        // by one that was stopped.
+        for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("pacman-update-")
+            {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+        let folder = root.join(format!("pacman-update-{}", uuid::Uuid::new_v4().simple()));
+        let own = Self(folder);
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&own.0)
+                .map_err(|error| error.to_string())?;
+        }
+        prepare(&own.0, &system.join("local"))?;
+        refresh(&own.0)?;
+        Ok(own)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for OwnLists {
+    fn drop(&mut self) {
+        if self
+            .0
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("pacman-update-"))
+        {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 }
 
@@ -221,9 +317,13 @@ fn has_sandbox_option() -> bool {
         .is_ok_and(|help| help.contains("--disable-sandbox-filesystem"))
 }
 
-/// The private folder, only this account's, with the installed packages (`local`) linked in.
+/// The private folder, only this account's, with the installed packages (`local`) linked in. A
+/// link in the folder's place is removed, never followed.
 fn prepare(private: &Path, local: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
+    if std::fs::symlink_metadata(private).is_ok_and(|metadata| !metadata.is_dir()) {
+        std::fs::remove_file(private).map_err(|error| error.to_string())?;
+    }
     std::fs::create_dir_all(private).map_err(|error| error.to_string())?;
     std::fs::set_permissions(private, std::fs::Permissions::from_mode(0o700))
         .map_err(|error| error.to_string())?;
@@ -268,18 +368,19 @@ fn signatures_required() -> Result<bool, String> {
     Ok(required && !trust_all)
 }
 
-/// The repository's first `https` server, else its first `http` one (the signature, not the
-/// connection, proves the file).
+/// The repository's first `https` server.
+///
+/// CDXC:Updates 2026-12-03 WHY: `pacman -U <url>` checks that the download carries a trusted
+/// signature, not that it is the package and version the lists named, so the file only comes over
+/// https; a repository with no https server is updated with a full system update instead.
 fn server(repository: &str) -> Result<String, String> {
     let servers = query_text(Program::PacmanConf, &["--repo", repository, "Server"])?;
-    let usable = |prefix: &str| {
-        servers
-            .lines()
-            .map(str::trim)
-            .find(|server| server.starts_with(prefix) && plain(server, 300, b"-._~:/%+@"))
-            .map(str::to_string)
-    };
-    usable("https://")
-        .or_else(|| usable("http://"))
-        .ok_or_else(|| format!("the {repository} repository has no server to download from"))
+    servers
+        .lines()
+        .map(str::trim)
+        .find(|server| server.starts_with("https://") && plain(server, 300, b"-._~:/%+@"))
+        .map(str::to_string)
+        .ok_or_else(|| {
+            format!("the {repository} repository has no https server to download it from")
+        })
 }

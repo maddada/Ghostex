@@ -238,10 +238,11 @@ fn socket_inode(table: &str, client: SocketAddr, server_port: u16) -> Option<u64
             return None;
         }
         let (local_ip, local_port) = proc_address(local)?;
-        let (_, remote_port) = proc_address(remote)?;
+        let (remote_ip, remote_port) = proc_address(remote)?;
         (local_port == client.port()
             && remote_port == server_port
-            && same_ip(local_ip, client.ip()))
+            && same_ip(local_ip, client.ip())
+            && loopback(remote_ip))
         .then(|| inode.parse::<u64>().ok())
         .flatten()
     })
@@ -263,6 +264,17 @@ fn proc_address(text: &str) -> Option<(std::net::IpAddr, u16)> {
         _ => return None,
     };
     Some((ip, port))
+}
+
+/// A loopback address, an IPv4 one also in its IPv6-mapped form.
+#[cfg(target_os = "linux")]
+fn loopback(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map_or(v6.is_loopback(), |v4| v4.is_loopback()),
+        std::net::IpAddr::V4(v4) => v4.is_loopback(),
+    }
 }
 
 /// The same address, an IPv4 one also matching its IPv6-mapped form.

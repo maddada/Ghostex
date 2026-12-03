@@ -30,7 +30,27 @@ pub(super) enum Program {
     Dnf,
     Loginctl,
     OmarchyShell,
+    OmarchySessionLocked,
 }
+
+/// Variables that change what a package manager, the loader or a scripting runtime reads, never
+/// passed to the programs Ghostex starts: the answers it parses must be the system's own.
+const OVERRIDES: [&str; 14] = [
+    "APT_CONFIG",
+    "DPKG_ADMINDIR",
+    "DPKG_ROOT",
+    "RPM_CONFIGDIR",
+    "FAKEROOTKEY",
+    "FAKED_MODE",
+    "GCONV_PATH",
+    "LOCPATH",
+    "NLSPATH",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PYTHONUSERBASE",
+    "PERL5LIB",
+];
 
 impl Program {
     /// Where a Linux system keeps it. The root step names only these (after `pkexec`).
@@ -51,6 +71,9 @@ impl Program {
             Program::Dnf => "/usr/bin/dnf",
             Program::Loginctl => "/usr/bin/loginctl",
             Program::OmarchyShell => "/usr/bin/omarchy-shell",
+            Program::OmarchySessionLocked => {
+                "/usr/share/omarchy/bin/omarchy-hyprland-session-locked"
+            }
         }
     }
 
@@ -58,23 +81,22 @@ impl Program {
     /// name when the stand-in folder has one.
     ///
     /// CDXC:Updates 2026-12-03 WHY: the root step can't be proven with the real `pkexec` (it opens
-    /// the user's password prompt), so a test server (`cargo xtask test-server`, recognised by the
-    /// owner-key file store it alone opts into) may name a folder of stand-ins. A real install's
-    /// gxserver has no `GHOSTEX_HOME`, so the variable is ignored there.
+    /// the user's password prompt), so a debug gxserver on a test server (`cargo xtask
+    /// test-server`, recognised by the owner-key file store it alone opts into) may name a folder
+    /// of stand-ins. A release build never reads the variable, and while stand-ins are on `pkexec`
+    /// is always the folder's own (missing means no prompt), never the system's.
     pub(super) fn path(self) -> PathBuf {
         let system = PathBuf::from(self.system_path());
-        if !ghostex_owner_keys::opted_in_to_file_store() {
-            return system;
-        }
-        let Some(folder) = std::env::var_os(STAND_INS).map(PathBuf::from) else {
-            return system;
-        };
-        let name = system.file_name().map(PathBuf::from).unwrap_or_default();
-        let stand_in = folder.join(name);
-        if folder.is_absolute() && stand_in.is_file() {
-            stand_in
-        } else {
-            system
+        match stand_in_folder() {
+            Some(folder) => {
+                let stand_in = folder.join(system.file_name().unwrap_or_default());
+                if self == Program::Pkexec || stand_in.is_file() {
+                    stand_in
+                } else {
+                    system
+                }
+            }
+            None => system,
         }
     }
 
@@ -82,15 +104,39 @@ impl Program {
         self.path().is_file()
     }
 
-    /// The program with a fixed PATH and the C locale (its output is parsed), no input.
+    /// The program with a fixed PATH and the C locale (its output is parsed), run from `/` with no
+    /// input and without the variables that would change what it reads.
     pub(super) fn command(self) -> Command {
         let mut command = Command::new(self.path());
         command
             .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
             .env("LC_ALL", "C")
+            .current_dir("/")
             .stdin(Stdio::null());
+        for (name, _) in std::env::vars_os() {
+            let text = name.to_string_lossy();
+            if text.starts_with("LD_") || OVERRIDES.contains(&text.as_ref()) {
+                command.env_remove(&name);
+            }
+        }
         command
     }
+}
+
+/// The test server's stand-in folder, only in a debug gxserver.
+#[cfg(debug_assertions)]
+fn stand_in_folder() -> Option<PathBuf> {
+    if !ghostex_owner_keys::opted_in_to_file_store() {
+        return None;
+    }
+    std::env::var_os(STAND_INS)
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+}
+
+#[cfg(not(debug_assertions))]
+fn stand_in_folder() -> Option<PathBuf> {
+    None
 }
 
 /// A finished read-only query.

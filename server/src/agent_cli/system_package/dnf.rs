@@ -4,20 +4,11 @@
 //!
 //! dnf can't simulate an upgrade without root, so the newer package's requirements are checked
 //! one by one against what is installed (rpm's own database); a requirement Ghostex can't check
-//! (a rich dependency) counts as unmet. Update is offered only when the package's repository has
-//! signature checks on.
-use std::path::Path;
-
+//! (a rich dependency) counts as unmet. Update isn't offered when dnf says the package's
+//! repository has signature checks off, and the root step turns them on for it anyway (plan.rs).
 use super::owner::rpm_name;
 use super::plan::{plain, web_address, Manager, Plan};
 use super::programs::{query, query_text, Program};
-
-/// Where dnf keeps repository definitions (dnf5 adds the distribution's own folder).
-const REPO_FOLDERS: [&str; 3] = [
-    "/etc/yum.repos.d",
-    "/etc/distro.repos.d",
-    "/usr/share/dnf5/repos.d",
-];
 
 pub(super) fn plan(package: &str) -> Plan {
     let plan = Plan::new(Manager::Dnf, package, format!("sudo dnf upgrade {package}"));
@@ -35,17 +26,29 @@ fn read(plan: &mut Plan, package: &str) -> Result<(), String> {
     if !rpm_name(package) {
         return Err("its package name can't be used".to_string());
     }
+    // With its epoch when it has one, as dnf names versions.
     let installed = query_text(
         Program::Rpm,
-        &["-q", "--qf", "%{VERSION}-%{RELEASE}\\n", "--", package],
+        &[
+            "-q",
+            "--qf",
+            "%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\\t%{ARCH}\\n",
+            "--",
+            package,
+        ],
     )?;
-    let installed = match installed
+    let (installed, installed_arch) = match installed
         .lines()
         .map(str::trim)
         .collect::<Vec<_>>()
         .as_slice()
     {
-        [version] if version_text(version) => version.to_string(),
+        [line] => match line.split_once('\t') {
+            Some((version, arch)) if version_text(version) && plain(arch, 32, b"_") => {
+                (version.to_string(), arch.to_string())
+            }
+            _ => return Err("its installed version can't be read".to_string()),
+        },
         _ => return Err("its installed version can't be read".to_string()),
     };
     plan.installed = Some(installed);
@@ -69,13 +72,19 @@ fn read(plan: &mut Plan, package: &str) -> Result<(), String> {
     }) else {
         return Ok(());
     };
-    if !plain(arch, 32, b"_") || !version_text(version) || !plain(repository, 100, b"._:-") {
+    // The new package is built for this computer as the installed one was (or for any): a name
+    // that ends in anything else (`.rpm`) is never passed on.
+    if (arch != "noarch" && arch != installed_arch)
+        || !version_text(version)
+        || !plain(repository, 100, b"._:-")
+        || repository.starts_with('-')
+    {
         return Err("dnf's answer can't be read".to_string());
     }
     plan.candidate = Some(version.to_string());
     plan.repository = Some(repository.to_string());
     let target = format!("{package}-{version}.{arch}");
-    if !signatures_checked(repository) {
+    if !signatures_checked(repository)? {
         plan.refusal = Some(format!(
             "Ghostex couldn't confirm dnf checks the signatures of the {repository} repository, so it won't install {package} for you."
         ));
@@ -122,7 +131,7 @@ fn met(requirement: &str) -> Result<bool, String> {
         [name, op, version] if version_text(version) => (*name, Some((*op, *version))),
         _ => return Ok(false),
     };
-    if !plain(name, 255, b"._+-()/:,=") {
+    if !plain(name, 255, b"._+-()/:,=") || name.starts_with('-') {
         return Ok(false);
     }
     let provides = query(
@@ -179,52 +188,25 @@ fn vercmp(left: &str, right: &str) -> Result<i32, String> {
         .map_err(|_| "rpm couldn't compare versions".to_string())
 }
 
-/// Whether dnf checks the signatures of `repository`'s packages: its own `gpgcheck` (dnf4) or
-/// `pkg_gpgcheck` (dnf5), else the one in dnf.conf's `[main]`. Not found counts as off.
-fn signatures_checked(repository: &str) -> bool {
-    let section = format!("[{repository}]");
-    let mut repo_setting = None;
-    for folder in REPO_FOLDERS {
-        let Ok(entries) = std::fs::read_dir(folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("repo") {
-                continue;
-            }
-            if let Some(setting) = setting_in(&path, &section) {
-                repo_setting = Some(setting);
-            }
-        }
+/// Whether dnf checks the signatures of `repository`'s packages, as dnf itself reads its whole
+/// configuration (dnf5's `repo info`: "Verify packages"). dnf4 has no such answer; there the root
+/// step's own `<repo>.gpgcheck=1` (plan.rs) is the check, and a package that fails it is refused
+/// then.
+fn signatures_checked(repository: &str) -> Result<bool, String> {
+    let answer = query(
+        Program::Dnf,
+        &["-q", "-C", "repo", "info", "--", repository],
+    )?;
+    if !answer.ok() {
+        return Ok(true);
     }
-    repo_setting
-        .or_else(|| setting_in(Path::new("/etc/dnf/dnf.conf"), "[main]"))
-        .is_some_and(|on| on)
-}
-
-/// `gpgcheck` or `pkg_gpgcheck` in `section` of an ini file, when set.
-fn setting_in(path: &Path, section: &str) -> Option<bool> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut inside = false;
-    let mut found = None;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            inside = line == section;
-            continue;
-        }
-        if !inside {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        if matches!(key.trim(), "gpgcheck" | "pkg_gpgcheck") {
-            found = Some(matches!(
-                value.trim().to_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            ));
-        }
+    let verify = answer.stdout.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        (key.trim() == "Verify packages").then(|| value.trim().to_string())
+    });
+    match verify.as_deref() {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        _ => Err("dnf's repository settings can't be read".to_string()),
     }
-    found
 }
