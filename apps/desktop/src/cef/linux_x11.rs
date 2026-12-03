@@ -84,8 +84,7 @@ impl PlatformCefRuntime {
 }
 
 pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
-    let runtime_dir = std::env::var_os(crate::cef_component_window::CEF_RUNTIME_DIR_ENV)
-        .map(std::path::PathBuf::from)
+    let runtime_dir = crate::cef_component_window::cef_runtime_dir()
         .context("verified CEF runtime directory is not configured")?;
     let library = runtime_dir.join("libcef.so");
     if !library.is_file() {
@@ -384,8 +383,7 @@ pub(super) fn apply_platform_settings(settings: &mut cef::Settings) {
         .expect("GPUI executable path has no parent directory")
         .join("ghostex-gpui-cef-helper");
     settings.browser_subprocess_path = cef::CefString::from(helper.to_string_lossy().as_ref());
-    let runtime_dir = std::env::var_os(crate::cef_component_window::CEF_RUNTIME_DIR_ENV)
-        .map(std::path::PathBuf::from)
+    let runtime_dir = crate::cef_component_window::cef_runtime_dir()
         .expect("verified CEF runtime directory must be configured before CEF initialization");
     settings.resources_dir_path = cef::CefString::from(runtime_dir.to_string_lossy().as_ref());
     settings.locales_dir_path =

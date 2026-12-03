@@ -15,9 +15,13 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 include!(concat!(env!("OUT_DIR"), "/libcef_stubs.rs"));
 
-/// What a stub jumps to before libcef is loaded. It ignores whatever arguments the call carried.
+/// What a stub jumps to before libcef is loaded. It ignores whatever arguments the call carried,
+/// and writes with write(2) because it may run where Rust's stderr is not usable yet.
 unsafe extern "C" fn libcef_not_loaded() {
-    eprintln!("Ghostex called into Chromium before its libcef.so was loaded; stopping.");
+    const MESSAGE: &[u8] =
+        b"Ghostex called into Chromium before its libcef.so was loaded; stopping.\n";
+    // SAFETY: writes a static buffer to the standard error descriptor.
+    unsafe { libc::write(2, MESSAGE.as_ptr().cast(), MESSAGE.len()) };
     std::process::abort();
 }
 
@@ -44,8 +48,10 @@ pub(crate) fn loaded_libcef() -> Option<PathBuf> {
 ///
 /// `RTLD_GLOBAL` puts libcef's own dependencies (libgobject, libglib) in the global scope, where
 /// the GTK module guard's `RTLD_NEXT` lookups find the real functions (native/linux/gtk_module_guard.c).
-/// A function this libcef lacks keeps the stopping stub; a libcef from another CEF build is
-/// refused by the `cef_api_hash` check that runs right after loading (cef/shell/lifecycle.rs).
+/// A function this libcef lacks keeps the stopping stub. Nothing changes until the library passed
+/// every check: `library` must be an absolute path to a regular file, and its `cef_api_hash` must
+/// report exactly this build's Linux API hash (`GHOSTEX_CEF_API_HASH`, from the CEF headers by
+/// build.rs); otherwise it is closed again and the stubs keep stopping the process.
 pub(crate) fn load_libcef(library: &Path) -> Result<(), String> {
     use std::os::unix::ffi::OsStrExt as _;
     let mut loaded = LOADED_LIBRARY
@@ -61,6 +67,14 @@ pub(crate) fn load_libcef(library: &Path) -> Result<(), String> {
                 library.display()
             ))
         };
+    }
+    if !library.is_absolute()
+        || !std::fs::symlink_metadata(library).is_ok_and(|metadata| metadata.is_file())
+    {
+        return Err(format!(
+            "{} is not a Chromium runtime library file.",
+            library.display()
+        ));
     }
     let path = std::ffi::CString::new(library.as_os_str().as_bytes())
         .map_err(|_| format!("{} is not a usable file name.", library.display()))?;
@@ -81,21 +95,48 @@ pub(crate) fn load_libcef(library: &Path) -> Result<(), String> {
         };
         return Err(format!("Could not load {}: {reason}", library.display()));
     }
-    let mut found_api_hash = false;
-    for (slot, name) in LIBCEF_FUNCTION_SLOTS.iter().zip(LIBCEF_FUNCTION_NAMES) {
+    let refuse = |reason: String| {
+        // SAFETY: `handle` came from the dlopen above and no slot points into it.
+        unsafe { libc::dlclose(handle) };
+        Err(reason)
+    };
+    let functions: Vec<*mut c_void> = LIBCEF_FUNCTION_NAMES
+        .iter()
         // SAFETY: `handle` came from a successful dlopen and `name` is NUL-terminated.
-        let function = unsafe { libc::dlsym(handle, name.as_ptr()) };
-        if function.is_null() {
-            continue;
-        }
-        found_api_hash |= name.to_bytes() == b"cef_api_hash";
-        slot.store(function, Ordering::Release);
-    }
-    if !found_api_hash {
-        return Err(format!(
+        .map(|name| unsafe { libc::dlsym(handle, name.as_ptr()) })
+        .collect();
+    let api_hash = LIBCEF_FUNCTION_NAMES
+        .iter()
+        .position(|name| name.to_bytes() == b"cef_api_hash")
+        .map(|index| functions[index])
+        .filter(|function| !function.is_null());
+    let Some(api_hash) = api_hash else {
+        return refuse(format!(
             "{} is not a Chromium runtime library (it has no cef_api_hash).",
             library.display()
         ));
+    };
+    // SAFETY: `cef_api_hash(int version, int entry)` returns a NUL-terminated string the library
+    // owns, or null for a version it does not support. Entry 0 is CEF_API_HASH_PLATFORM.
+    let reported = unsafe {
+        let api_hash: unsafe extern "C" fn(
+            std::os::raw::c_int,
+            std::os::raw::c_int,
+        ) -> *const std::os::raw::c_char = std::mem::transmute(api_hash);
+        let hash = api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+        (!hash.is_null()).then(|| std::ffi::CStr::from_ptr(hash).to_bytes().to_vec())
+    };
+    if reported.as_deref() != Some(env!("GHOSTEX_CEF_API_HASH").as_bytes()) {
+        return refuse(format!(
+            "{} is not the Chromium build this Ghostex needs (CEF {}).",
+            library.display(),
+            env!("GHOSTEX_CEF_VERSION")
+        ));
+    }
+    for (slot, function) in LIBCEF_FUNCTION_SLOTS.iter().zip(functions) {
+        if !function.is_null() {
+            slot.store(function, Ordering::Release);
+        }
     }
     *loaded = Some(library.to_path_buf());
     Ok(())

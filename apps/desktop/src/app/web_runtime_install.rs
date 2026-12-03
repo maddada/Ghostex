@@ -112,10 +112,8 @@ impl GhostexGpuiApp {
                     "elsewhere"
                 }
             }),
-            "runtimeFolder": std::env::var_os(cef_component_window::CEF_RUNTIME_DIR_ENV)
-                .map(|folder| {
-                    cef_component_window::cef_runtime_folder_log_name(std::path::Path::new(&folder))
-                }),
+            "runtimeFolder": cef_component_window::cef_runtime_dir()
+                .map(|folder| cef_component_window::cef_runtime_folder_log_name(&folder)),
         });
         support_logs::append(
             support_logs::GpuiSupportLog::CrashReports,

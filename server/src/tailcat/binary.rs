@@ -18,6 +18,24 @@ fn tailcat_binary_candidates() -> Vec<PathBuf> {
     candidates
 }
 
+/// Whether this gxserver may use a `tailcat` it did not install: one on PATH, in `~/go/bin`,
+/// Homebrew's, or one beside it. Not on a Linux desktop package (its sealed manifest carries the
+/// CEF component), whether or not that manifest's helper entry is usable.
+///
+/// CDXC:RemotePairing 2026-12-03 WHY: that package ships no helper, so before (or instead of)
+/// the signed download any `tailcat` on PATH would have hosted and dialed Easy Connect with the
+/// computer's keys. There only `GHOSTEX_TAILCAT_BIN` and Ghostex's own checked install count; a
+/// copy still beside gxserver is one an older tarball left behind (extracting a newer one deletes
+/// nothing), so it is not used either.
+fn other_helpers_allowed() -> bool {
+    static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALLOWED.get_or_init(|| {
+        !(cfg!(target_os = "linux")
+            && (crate::components::sealed("tailcat").is_some()
+                || crate::components::manifest_is_linux_desktop_release()))
+    })
+}
+
 fn override_tailcat_binary() -> Option<PathBuf> {
     env::var_os("GHOSTEX_TAILCAT_BIN")
         .filter(|value| !value.is_empty())
@@ -27,19 +45,24 @@ fn override_tailcat_binary() -> Option<PathBuf> {
 /// Beside gxserver: the Linux package (remote computers, Cloud Boxes, the Linux desktop packages)
 /// ships tailcat in its bin/.
 fn bundled_tailcat_binary() -> Option<PathBuf> {
+    if !other_helpers_allowed() {
+        return None;
+    }
     let exe = env::current_exe().ok()?;
     ghostex_paths::tailcat::bundled_tailcat_binary(&exe)
 }
 
-/// Every tailcat installed on this computer apart from the bundled one, in the order Easy Connect
-/// hosted with before Ghostex packages shipped their own.
+/// Every tailcat installed on this computer apart from the bundled one: Ghostex's own install
+/// first, then (where [`other_helpers_allowed`]) PATH, `~/go/bin` and Homebrew.
 fn installed_tailcat_binaries() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
+    let mut candidates = vec![managed_tailcat_binary()];
+    if !other_helpers_allowed() {
+        return candidates;
+    }
     if let Some(path) = env::var_os("PATH") {
         candidates
             .extend(env::split_paths(&path).map(|directory| directory.join(executable_name())));
     }
-    candidates.push(managed_tailcat_binary());
     if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
         candidates.push(home.join("go").join("bin").join(executable_name()));
     }
@@ -71,6 +94,12 @@ pub(crate) struct HostTailcatCandidates {
 /// without an identity starts on the Settings install, then the bundled copy, so a fresh Linux
 /// package hosts with the copy it ships. `GHOSTEX_TAILCAT_BIN` always wins.
 /// SEE-ALSO: server/src/tailcat/keys.rs (the key and the record), supervisor.rs (writes the record).
+///
+/// CDXC:RemotePairing 2026-12-03 WHY: security review of the Linux packages without a bundled
+/// helper: Ghostex's own install now comes before PATH in the installed order, and on a Linux
+/// package that seals the helper ([`other_helpers_allowed`]) a recorded helper counts only when it
+/// is Ghostex's install, so one that is gone (the copy an older package carried) moves hosting to
+/// Ghostex's install, never to PATH. The same version from the same key serves the same address.
 pub(crate) fn select_host_tailcat_binary(
     candidates: HostTailcatCandidates,
     is_executable: impl Fn(&Path) -> bool,
@@ -101,7 +130,9 @@ pub fn resolve_host_tailcat_binary(paths: &crate::paths::GxserverPaths) -> Optio
     select_host_tailcat_binary(
         HostTailcatCandidates {
             override_binary: override_tailcat_binary(),
-            recorded: read_recorded_host_tailcat_binary(paths),
+            recorded: read_recorded_host_tailcat_binary(paths).filter(|recorded| {
+                other_helpers_allowed() || *recorded == managed_tailcat_binary()
+            }),
             has_identity: super::keys::tailcat_key_file(paths).is_file(),
             managed: managed_tailcat_binary(),
             bundled: bundled_tailcat_binary(),

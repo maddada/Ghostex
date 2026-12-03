@@ -461,6 +461,15 @@ wrap_browser_process_handler! {
                 command_line.append_switch(Some(&CefString::from(
                     "disable-backgrounding-occluded-windows",
                 )));
+                // The helper loads libcef.so from this folder (src/bin/ghostex_gpui_cef_helper.rs;
+                // CDXC:CefRuntime 2026-12-03 in cef_component_window.rs, `LINUX_CEF_RUNTIME_DIR`).
+                #[cfg(target_os = "linux")]
+                if let Some(runtime_dir) = crate::cef_component_window::cef_runtime_dir() {
+                    command_line.append_switch_with_value(
+                        Some(&CefString::from("ghostex-cef-dir")),
+                        Some(&CefString::from(runtime_dir.to_string_lossy().as_ref())),
+                    );
+                }
             }
         }
 

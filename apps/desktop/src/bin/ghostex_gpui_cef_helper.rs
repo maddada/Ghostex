@@ -37,7 +37,7 @@ use std::{
 
 #[cfg(target_os = "macos")]
 const CEF_FRAMEWORK_EXECUTABLE_ENV: &str = "GHOSTEX_CEF_FRAMEWORK_EXECUTABLE";
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(target_os = "windows")]
 const CEF_RUNTIME_DIR_ENV: &str = "GHOSTEX_CEF_DIR";
 #[cfg(target_os = "macos")]
 const CEF_FRAMEWORK_EXECUTABLE_RELATIVE_PATH: &str =
@@ -68,10 +68,28 @@ fn main() {
     );
 }
 
+/// The runtime folder the app chose: on Linux its `--ghostex-cef-dir` switch (the app passes it to
+/// every helper it starts, cef/shell/lifecycle.rs), on Windows `GHOSTEX_CEF_DIR`. Only an absolute
+/// folder is used.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn configured_cef_runtime_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    let configured = {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::env::args_os().find_map(|arg| {
+            arg.as_bytes()
+                .strip_prefix(b"--ghostex-cef-dir=")
+                .map(|dir| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(dir)))
+        })
+    };
+    #[cfg(target_os = "windows")]
+    let configured = std::env::var_os(CEF_RUNTIME_DIR_ENV).map(std::path::PathBuf::from);
+    configured.filter(|dir| dir.is_absolute())
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn verify_external_cef_runtime_dir() {
-    let runtime_dir = std::env::var_os(CEF_RUNTIME_DIR_ENV)
-        .map(std::path::PathBuf::from)
+    let runtime_dir = configured_cef_runtime_dir()
         .expect("verified helper CEF runtime directory is not configured");
     #[cfg(target_os = "windows")]
     let library = runtime_dir.join("libcef.dll");

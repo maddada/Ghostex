@@ -77,6 +77,13 @@ pub(crate) fn configure_cef_framework_path_for_process() -> bool {
         })
         .or_else(installed_cef_component_dir);
     let found = runtime_dir.is_some();
+    #[cfg(target_os = "linux")]
+    {
+        *LINUX_CEF_RUNTIME_DIR
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = runtime_dir;
+    }
+    #[cfg(not(target_os = "linux"))]
     unsafe {
         if let Some(runtime_dir) = runtime_dir {
             env::set_var(CEF_RUNTIME_DIR_ENV, &runtime_dir);
@@ -92,6 +99,37 @@ pub(crate) fn configure_cef_framework_path_for_process() -> bool {
         }
     }
     found
+}
+
+/// The runtime folder a Linux process chose (`configure_cef_framework_path_for_process`).
+///
+/// CDXC:CefRuntime 2026-12-03 WHY:
+/// Linux installs the runtime while Ghostex runs and then chooses it again, long after other threads started, and changing the process environment then is not thread safe. So the folder lives here, and CEF's helper processes get it as their `--ghostex-cef-dir` switch (cef/shell/lifecycle.rs, `on_before_child_process_launch`) instead of through `GHOSTEX_CEF_DIR`.
+#[cfg(target_os = "linux")]
+static LINUX_CEF_RUNTIME_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The CEF runtime folder this process is pointed at.
+pub(crate) fn cef_runtime_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    return LINUX_CEF_RUNTIME_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    #[cfg(not(target_os = "linux"))]
+    env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from)
+}
+
+/// Whether this Linux build seals a CEF component (every release package): then only the
+/// component store's verified copy is used, never a folder beside the app or `GHOSTEX_CEF_DIR`.
+#[cfg(target_os = "linux")]
+fn linux_cef_component_sealed() -> bool {
+    static SEALED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SEALED.get_or_init(|| {
+        on_demand_component_store()
+            .ok()
+            .flatten()
+            .is_some_and(|store| store.component(CEF_COMPONENT).is_some())
+    })
 }
 
 /// The folder `GHOSTEX_CEF_DIR` names, unless it is another Ghostex version's runtime.
@@ -202,9 +240,7 @@ pub(crate) fn cef_runtime_folder_log_name(runtime_dir: &Path) -> String {
 /// them.
 pub(crate) fn path_is_in_cef_runtime_folder(path: &Path) -> bool {
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    env::var_os(CEF_RUNTIME_DIR_ENV)
-        .map(PathBuf::from)
-        .is_some_and(|folder| real(path).starts_with(real(&folder)))
+    cef_runtime_dir().is_some_and(|folder| real(path).starts_with(real(&folder)))
 }
 
 /// An install or start error as the log can keep it. The log drops any text with a path in it or
@@ -217,7 +253,7 @@ pub(crate) fn path_is_in_cef_runtime_folder(path: &Path) -> bool {
 pub(crate) fn cef_runtime_log_text(text: &str) -> String {
     let mut text = text.to_string();
     let folders = [
-        env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from),
+        cef_runtime_dir(),
         component_store::component_store_root().ok(),
     ];
     for folder in folders.into_iter().flatten() {
@@ -252,8 +288,7 @@ pub(crate) fn cef_runtime_log_text(text: &str) -> String {
 /// Whether the runtime this process is pointed at is the component Ghostex downloaded, which it
 /// can download again: not one carried beside the app, and not a folder a developer named.
 pub(crate) fn cef_runtime_is_downloaded_component() -> bool {
-    env::var_os(CEF_RUNTIME_DIR_ENV)
-        .map(PathBuf::from)
+    cef_runtime_dir()
         .is_some_and(|runtime_dir| component_store::read_install_marker(&runtime_dir).is_some())
 }
 
@@ -371,8 +406,10 @@ pub(crate) fn uninstall_cef_component() -> Result<bool, String> {
 /// bundles made without on-demand components), which Uninstall cannot remove.
 pub(crate) fn cef_runtime_is_bundled() -> bool {
     #[cfg(target_os = "linux")]
-    return bundled_cef_runtime_dir()
-        .is_some_and(|dir| cef_runtime_folder_matches_build(&dir, expected_cef_version()).is_ok());
+    return !linux_cef_component_sealed()
+        && bundled_cef_runtime_dir().is_some_and(|dir| {
+            cef_runtime_folder_matches_build(&dir, expected_cef_version()).is_ok()
+        });
     #[cfg(not(target_os = "linux"))]
     bundled_cef_runtime_dir().is_some()
 }
@@ -420,14 +457,23 @@ fn linux_cef_runtime_source(
     )
 }
 
-/// `linux_cef_runtime_source` for this process: the folder beside the executable, then
+/// `linux_cef_runtime_source` for this process: in a build that seals a CEF component, always the
+/// component; otherwise (development builds) the folder beside the executable, then an absolute
 /// `GHOSTEX_CEF_DIR`. Each skipped folder is reported on stderr once per process.
+///
+/// CDXC:CefRuntime 2026-12-03 WHY:
+/// Release packages download a signed, digest-checked CEF into the component store. A libcef.so left beside the app or named by an inherited `GHOSTEX_CEF_DIR` carries no such check, so a package with a sealed CEF never loads one; folders are only for development builds, which have no component.
 #[cfg(target_os = "linux")]
 fn linux_cef_runtime_source_for_process() -> (LinuxCefRuntimeSource, Vec<String>) {
     static REPORTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let candidates = bundled_cef_runtime_dir()
-        .into_iter()
-        .chain(env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from));
+    if linux_cef_component_sealed() {
+        return (LinuxCefRuntimeSource::Component, Vec::new());
+    }
+    let candidates = bundled_cef_runtime_dir().into_iter().chain(
+        env::var_os(CEF_RUNTIME_DIR_ENV)
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute()),
+    );
     let (source, skipped) = linux_cef_runtime_source(candidates, expected_cef_version());
     if let Ok(mut reported) = REPORTED.lock() {
         for reason in &skipped {

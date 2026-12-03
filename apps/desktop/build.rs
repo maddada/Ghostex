@@ -143,6 +143,46 @@ fn generate_linux_libcef_stubs(manifest_dir: &Path) {
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("libcef_stubs.rs");
     fs::write(&out, generated)
         .unwrap_or_else(|error| panic!("failed to write {}: {error}", out.display()));
+    emit_linux_cef_api_hash();
+}
+
+/// Sets `GHOSTEX_CEF_API_HASH` to the Linux `CEF_API_HASH_<n>` of the distribution's
+/// `CEF_API_VERSION_LAST`: what `cef_api_hash(CEF_API_VERSION_LAST, 0)` returns from exactly this
+/// CEF build, which the libcef loader requires before it uses a library (src/cef/linux_libcef_loader.rs).
+fn emit_linux_cef_api_hash() {
+    let cef_dir = env::var("DEP_CEF_DLL_WRAPPER_CEF_DIR")
+        .expect("cef-dll-sys did not report its CEF distribution (DEP_CEF_DLL_WRAPPER_CEF_DIR)");
+    let header = Path::new(&cef_dir).join("include/cef_api_versions.h");
+    println!("cargo:rerun-if-changed={}", header.display());
+    let text = fs::read_to_string(&header)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", header.display()));
+    let last = text
+        .lines()
+        .find_map(|line| line.strip_prefix("#define CEF_API_VERSION_LAST CEF_API_VERSION_"))
+        .map(str::trim)
+        .unwrap_or_else(|| panic!("{} defines no CEF_API_VERSION_LAST", header.display()));
+    let wanted = format!("#define CEF_API_HASH_{last} ");
+    let mut platform = "";
+    let mut hash = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line
+            .strip_prefix("#if defined(")
+            .or_else(|| line.strip_prefix("#elif defined("))
+        {
+            platform = rest.trim_end_matches(')');
+        } else if line.starts_with("#endif") {
+            platform = "";
+        } else if platform == "OS_LINUX" {
+            if let Some(value) = line.strip_prefix(&wanted) {
+                hash = Some(value.trim().trim_matches('"').to_string());
+            }
+        }
+    }
+    let hash = hash
+        .filter(|hash| hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+        .unwrap_or_else(|| panic!("{} has no Linux hash for API {last}", header.display()));
+    println!("cargo:rustc-env=GHOSTEX_CEF_API_HASH={hash}");
 }
 
 /*
@@ -1098,8 +1138,10 @@ fn main() {
         of their DT_NEEDED and they start with no CEF on the computer. Both load the runtime
         folder's libcef.so by full path when CEF starts (src/cef/linux_libcef_loader.rs). This
         supersedes the 2026-07-04 contract (an $ORIGIN runpath for development layouts, and the
-        `Ghostex` setup program putting the component on LD_LIBRARY_PATH for release ones); the
-        $ORIGIN runpath stays only for the demo binaries, which still link libcef.so.
+        `Ghostex` setup program putting the component on LD_LIBRARY_PATH for release ones). The
+        $ORIGIN runpath stays for the demo binaries, which still link libcef.so, and for the
+        libraries the AppImage carries beside the executable (libxkbcommon and the others
+        tooling/release-gpui/appimage-bundle-libraries.mjs copies in).
         */
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
         generate_linux_libcef_stubs(&manifest_dir);
