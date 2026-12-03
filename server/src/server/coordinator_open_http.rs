@@ -116,6 +116,21 @@ fn open_thread(
                 "The thread's session could not be resumed. Try `ghostex coordinator reopen` for it.",
             ));
         }
+    } else if crate::coordinators::waits_only_on_bare_attention(&session) {
+        /*
+        CDXC:Coordinators 2026-12-03 WHY:
+        User (thread G9owk): "I see approval needed here but it doesn't actually show any approval when I click on that when I go to the other thread there's no approval there". A thread in attention with no card, question, screen prompt or usage limit is reported as "waiting for someone to look at its screen" and listed in Needs you as "Approval needed", and nothing cleared it: the phone opens a thread from that row through this endpoint, which never acknowledged it (its sidebar and terminal taps do), so the row stayed after the user had looked and found nothing. Opening the thread is that look, so it acknowledges the attention the way a sidebar click does, on every client. A thread with a stored card, a question or a screen prompt keeps waiting: those are read from their own records, not from this attention.
+        */
+        let mut acknowledge = Map::new();
+        acknowledge.insert("projectId".into(), json!(thread_project_id));
+        acknowledge.insert("sessionId".into(), json!(thread_session_id));
+        acknowledge.insert("event".into(), json!("acknowledge"));
+        let _ = crate::server::dispatch_agent_http_blocking(
+            state,
+            "/api/updateAgentActivity".to_string(),
+            format!("open-thread-seen-{}", uuid::Uuid::new_v4()),
+            acknowledge,
+        );
     }
     Ok(json!({
         "projectId": thread_project_id,

@@ -1398,6 +1398,19 @@ pub(crate) fn normalize_agent_hook_event_activity(params: &Map<String, Value>) -
         .or_else(|| {
             normalize_agent_hook_activity(params.get("status"), event, params.get("agentName"))
         })
+    } else if agent.as_deref() == Some("grok")
+        && event
+            .and_then(Value::as_str)
+            .is_some_and(|event| event.trim().eq_ignore_ascii_case("notification"))
+    {
+        // Grok's Notification needs its type: `idle_prompt` and `task_complete` change nothing
+        // (CDXC:Notifications 2026-12-03 in event_mapping.rs). A notify hook too old to forward
+        // the type leaves it unknown, which keeps the attention it always had.
+        crate::agent_hooks::event_mapping::activity_for_hook_event(
+            "grok",
+            "Notification",
+            &Value::Object(params.clone()),
+        )
     } else if let Some(agent @ ("mastra" | "hermes-agent" | "copilot")) = agent.as_deref() {
         // These decide from the payload; Hermes needs the tool name, Copilot the notification type.
         crate::agent_hooks::event_mapping::activity_for_hook_event(
